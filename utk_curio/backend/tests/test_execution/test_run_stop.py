@@ -421,7 +421,7 @@ def test_a_run_stopped_before_its_request_goes_is_never_sent(node, monkeypatch, 
 @pytest.mark.parametrize("refused", [False, True], ids=["on their way", "as one did not come"])
 def test_a_run_stopped_while_its_map_tiles_come_is_never_sent(node, monkeypatch, refused):
     """And a tile that did not come by then is no failure of the node."""
-    from utk_curio.backend.app.execution.run_tiles import Brought
+    from utk_curio.backend.app.execution.run_tiles import Brought, Looked
     from utk_curio.backend.app.execution.tile_asks import Refused
 
     told = _Told(monkeypatch)
@@ -431,7 +431,7 @@ def test_a_run_stopped_while_its_map_tiles_come_is_never_sent(node, monkeypatch,
         stop.set()
         return Brought(refused=Refused("One tile is missing.", in_code=False) if refused else None)
 
-    monkeypatch.setattr(node_exec, "bring_tiles", bring)
+    monkeypatch.setattr(Looked, "bring", bring)
     _sandbox(monkeypatch, node, "whole")
 
     assert node.run("python", stop) == _stopped()

@@ -112,14 +112,17 @@ class Tiles:
             # The farther from the equator, the less ground a tile covers.
             north = seg.WORLD_HALF_WIDTH - (y0 + y1) / 2 * seg.TILE_SPAN
             side = seg.STITCH_STEP * seg.TILE_SPAN / math.cosh(math.pi * north / seg.WORLD_HALF_WIDTH) / 1000
-            raise ValueError(f"The selected tiles lie in a box of {box:,} Tile2Net windows, and this node reads a box "
-                             f"of at most {largest:,}, about {largest * side**2:,.0f} km². Select tiles closer together.")
+            raise ValueError(
+                f"The selected tiles lie in a box of {box:,} Tile2Net windows, and this node reads a box of at most "
+                f"{largest:,}, about {largest * side**2:,.0f} km². Select tiles closer together."
+            )
         if not self.windows:
             raise ValueError(seg.NO_COVERAGE)
         if most is not None and len(self.windows) > most:
-            raise ValueError(f"The selected tiles fall in {len(self.windows):,} Tile2Net windows of 4 by 4 tiles, and "
-                             f"this run reads at most {most:,}. Select tiles closer together, or raise Maximum windows "
-                             "per run.")
+            raise ValueError(
+                f"The selected tiles fall in {len(self.windows):,} Tile2Net windows of 4 by 4 tiles, and this run "
+                f"reads at most {most:,}. Select tiles closer together, or raise Maximum windows per run."
+            )
         return self.bounds
 
     def part_windows_note(self, part):

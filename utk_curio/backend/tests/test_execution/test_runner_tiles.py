@@ -16,7 +16,7 @@ import threading
 import pytest
 
 from utk_curio.backend.app.discovery.application.tile_rules import REFUSED, Answer
-from utk_curio.backend.app.execution import run_starter, run_tiles, runner, tile_words
+from utk_curio.backend.app.execution import node_exec, run_starter, run_tiles, runner, tile_words
 from utk_curio.backend.app.execution.run_tiles import Photos
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.execution.tile_words import Count
@@ -188,6 +188,23 @@ def test_a_node_that_fails_before_it_runs_asks_for_no_tile(
 
     assert words in report["nodes"]["node-1"]["stderrTail"], report
     assert sandbox.runs == [] and calls.made == []
+
+
+def test_a_node_that_is_refused_its_tiles_downloads_no_weights_and_any_other_does_before_its_tiles(
+    alice, source, photo, tiles, sandbox, calls, monkeypatch,
+):
+    came = []
+    monkeypatch.setattr(node_exec, "resolve_models_for", lambda *_asked, **_more: came.append("a model") or {})
+    calls.after = lambda name, _answer: came.append(name)
+    loads = 'model = curio_load_model("model.example.big")\n'
+
+    refused = _through(alice, _chain(loads + code_of(photo, [])))
+
+    assert refused["nodes"]["node-1"]["stderrTail"] == tile_words.none_named(photo_of(source))
+    assert came == [] and sandbox.runs == []
+
+    assert _through(alice, _chain(loads + code_of(photo, tiles)))["ok"]
+    assert came[:2] == ["a model", "begin"] and len(sandbox.runs) == 1
 
 
 def test_a_sandbox_that_cannot_be_asked_for_the_photo_on_a_circle_is_no_failure_of_the_node(

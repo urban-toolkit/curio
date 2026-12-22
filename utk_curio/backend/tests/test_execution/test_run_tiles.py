@@ -24,7 +24,7 @@ from utk_curio.backend.app.discovery.application import cache_collection
 from utk_curio.backend.app.discovery.application.tile_rules import NONE, REFUSED, Answer
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.execution import run_starter, run_tiles, tile_words
-from utk_curio.backend.app.execution.run_tiles import Brought, InCatalog, Photos
+from utk_curio.backend.app.execution.run_tiles import Brought, InCatalog, Looked, Photos
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.app.projects import output_reads
@@ -95,10 +95,15 @@ def no_input(_slot: int):
     raise AssertionError("an input was read")
 
 
+def look(code: str, photos: Photos | None, *, first_row=no_input) -> Looked:
+    """What a run of *code* that reads *photos* finds before it downloads anything."""
+    return run_tiles.look(tile_runs.as_played(code), first_row=first_row, photos=photos)
+
+
 def bring(user, code: str, *, by=None, first_row=no_input, stopped=lambda: False) -> Brought:
     """What a run of *code* for *user* brings, started by them, or by *by*."""
     photos = run_tiles.photos_for(user, None, by or run_starter.of(user))
-    return run_tiles.bring(tile_runs.as_played(code), first_row=first_row, photos=photos, stopped=stopped)
+    return look(code, photos, first_row=first_row).bring(stopped)
 
 
 def said(brought: Brought) -> str:
@@ -208,11 +213,11 @@ def test_a_run_a_visitor_started_reads_the_tiles_and_adds_them_to_nobodys(alice,
 
 def test_a_run_nobody_is_known_to_have_started_is_refused_and_asks_nothing(alice, photo, tiles, service, calls):
     """Not even which tiles are here, and it is never taken for the owner's."""
-    code = tile_runs.as_played(code_of(photo, tiles))
     look_up = run_tiles.photos_for(alice, None, None).look_up
 
     for photos in (Photos(None, look_up), None):
-        assert said(run_tiles.bring(code, first_row=no_input, photos=photos)) == tile_words.NOBODY_KNOWN
+        looked = look(code_of(photo, tiles), photos)
+        assert str(looked.refused) == said(looked.bring()) == tile_words.NOBODY_KNOWN
     assert calls.made == [] and linked(alice, photo) == []
 
 
@@ -232,7 +237,7 @@ def test_a_run_on_a_thread_of_its_own_finds_the_photo(alice, photo, tiles, diges
     code, came = code_of(photo, tiles), []
 
     def run() -> None:
-        came.append(run_tiles.bring(tile_runs.as_played(code), first_row=no_input, photos=photos))
+        came.append(look(code, photos).bring())
 
     thread = threading.Thread(target=run)
     thread.start()
@@ -254,7 +259,7 @@ def test_a_look_up_holds_the_turn_it_is_given_and_a_download_does_not(alice, pho
     calls.after = lambda call, _answer: seen.append((call, turn.locked()))
     photos = Photos(hers.started_by, look_up).carried(turn)
 
-    brought = run_tiles.bring(tile_runs.as_played(code_of(photo, tiles)), first_row=no_input, photos=photos)
+    brought = look(code_of(photo, tiles), photos).bring()
 
     assert brought.tiles and len(service.asked) == len(tiles)
     assert dict(seen) == {"look-up": True, "begin": False, "ask": False, "end": False}
@@ -272,9 +277,9 @@ def test_code_with_no_such_call_reads_nothing_and_asks_nothing(code, calls):
     def look_up(_dataset_id):
         raise AssertionError("a dataset was looked up")
 
-    photos = Photos(None, look_up)
+    looked = look(code, Photos(None, look_up))
 
-    assert run_tiles.bring(tile_runs.as_played(code), first_row=no_input, photos=photos) == Brought()
+    assert looked == Looked() and looked.bring() == Brought()
     assert calls.made == []
 
 
@@ -370,15 +375,16 @@ WRONG = {
 def test_a_call_that_cannot_have_its_tiles_ends_the_run_with_nothing_asked(
     alice, source, photo, tiles, service, calls, wrong,
 ):
+    """The look says so by itself, before anything is downloaded for the run."""
     arguments, words = WRONG[wrong]
     ids = [tile.tile_id for tile in tiles]
     code = f'return curio_load_tiles(curio_load_collection("{photo}"), {arguments(photo_of(source), ids)})'
     words = words(photo_of(source))
 
-    brought = bring(alice, code)
+    looked = look(code, run_tiles.photos_for(alice, None, run_starter.of(alice)))
 
-    assert said(brought) == words
-    assert brought.refused.in_code, "other code would get its tiles"
+    assert str(looked.refused) == said(looked.bring()) == words
+    assert looked.refused.in_code, "other code would get its tiles"
     assert calls.made == [] and service.asked == []
 
 
@@ -550,6 +556,23 @@ def test_a_photo_deleted_under_a_run_that_adds_nothing_to_it_ends_that_run_too(a
     assert calls.made == ["begin", "end"]
 
 
+def test_a_photo_deleted_between_the_look_and_its_tiles_ends_the_run_with_none_asked_for(
+    alice, photo, tiles, service, calls,
+):
+    """What else the node reads comes in between, which may take minutes."""
+    looked = look(code_of(photo, tiles), run_tiles.photos_for(alice, None, run_starter.of(alice)))
+    DatasetCatalogService(alice).delete_dataset(photo)
+
+    assert said(looked.bring()) == tile_words.deleted(Count(4, 0))
+    assert calls.made == ["begin", "end"] and service.asked == []
+    assert not cache_collection.objects_dir(tile_runs.key_of(alice), photo, create=False).exists()
+
+
+def test_a_run_that_was_stopped_before_its_tiles_asks_for_none(alice, photo, tiles, calls):
+    assert bring(alice, code_of(photo, tiles), stopped=lambda: True) == Brought()
+    assert calls.made == []
+
+
 def test_a_run_that_is_stopped_asks_for_nothing_more_and_keeps_what_came(alice, source, photo, calls):
     """Of twenty tiles, the first answer brings sixteen at most, so the run is
     still on its way when it is stopped."""
@@ -651,9 +674,8 @@ def test_two_datasets_of_one_photo_download_it_as_one_and_each_keeps_its_own_cal
         mine.started_by, lambda dataset: an_examples if dataset == an_examples.dataset else mine.look_up(dataset),
     )
     first, second = code_of(photo, tiles[:3]), code_of(an_examples.dataset, tiles[2:])
-    code = tile_runs.as_played(f"{first.replace('return ', 'west = ')}\n{second}")
 
-    brought = run_tiles.bring(code, first_row=no_input, photos=photos)
+    brought = look(f"{first.replace('return ', 'west = ')}\n{second}", photos).bring()
 
     assert brought.tiles == {
         **asked_for(first, photo, digest, tiles[:3]), **asked_for(second, an_examples.dataset, digest, tiles[2:]),
