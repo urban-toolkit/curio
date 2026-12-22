@@ -288,6 +288,15 @@ def _invite(backend: str, token: str, dataflow: str, username: str) -> None:
     api_json(f"{backend}/api/projects/{dataflow}/editors", token, method="POST", payload={"username": username})
 
 
+def _pin(backend: str, token: str, dataflow: str) -> None:
+    """Pin SHOWS to the dashboard of *dataflow*, whose owner is signed in as
+    *token*: from then on whoever opens the dashboard sees what MAKES made."""
+    spec = api_json(f"{backend}/api/projects/{dataflow}", token)["spec"]
+    for node in spec["dataflow"]["nodes"]:
+        node["dashboardPinned"] = node["id"] == SHOWS
+    api_json(f"{backend}/api/projects/{dataflow}", token, method="PUT", payload={"spec": spec})
+
+
 def _answered_by(backend: str, dataflow: str, *, names: str | None = None) -> int:
     """The number of the backend process that answers a request on the path of
     *dataflow*, with no header, as a map asks for a tile, or with one that
@@ -439,7 +448,8 @@ def test_someone_who_only_opens_a_dataflow_gets_no_link_to_files_its_owner_and_e
     whose output is saved and which no card of the dashboard reads. The owner
     and an editor they invited draw its files. Another account that opens the
     dataflow reads the table, and is refused its files; a visitor of the
-    dashboard is told no card reads it."""
+    dashboard is told no card reads it. Once the owner pins the view that
+    reads it, the dashboard shows its files to everyone, and both draw them."""
     backend = current_server
     _name, owner = _account(backend, "owner")
     editors_name, editor = _account(backend, "editor")
@@ -461,6 +471,11 @@ def test_someone_who_only_opens_a_dataflow_gets_no_link_to_files_its_owner_and_e
     assert rows.status == 200, f"the table's rows answered {rows.status}: {rows.text()[:500]}"
     _refused(_asked_for(backend, _canvas(dataflow), table, token=reader), 403, "collection-not-readable")
     _refused(_asked_for(backend, _dashboard(dataflow), table), 404, "not-found")
+
+    _pin(backend, owner, dataflow)
+    for route, token in ((_canvas(dataflow), reader), (_dashboard(dataflow), None)):
+        link = _link(backend, route, table, token=token)
+        _draws(backend, link, ITS_COLOR, at=MIDDLE_OF_THE_FIRST, near=A_FEW_CELLS)
 
 
 # ---------------------------------------------------------------------------
