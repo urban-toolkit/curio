@@ -60,11 +60,12 @@ describe('the range a player has played', () => {
 });
 
 describe("the player's select", () => {
-  test('is an interval over t_s, sent from Simple View', () => {
+  test('is an interval over t_s, sent from Simple View, for the views linked to it', () => {
     expect(playerSelect([0, 4.5])).toEqual({
       type: VisInteractionType.INTERVAL,
       data: { [PLAYED_TIME_COLUMN]: [0, 4.5] },
       source: NodeType.VIS_SIMPLE,
+      forOthers: true,
     });
     expect(isActiveSelect(playerSelect([0, 4.5]))).toBe(true);
   });

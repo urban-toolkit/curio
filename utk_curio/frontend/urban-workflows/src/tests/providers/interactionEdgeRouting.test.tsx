@@ -5,7 +5,8 @@
  * Every view's selection is recorded, whatever its edges, and
  * applyNewInteractions, the one writer of a node's `data.interactions`, sends
  * it along each edge whose both handles are `in/out`: to a Data Pool, or to
- * the view at the other end, one hop. Two other paths reach views with no
+ * the view at the other end, one hop. A chart or a Simple View linked to
+ * another view gets its own back too. Two other paths reach views with no
  * interaction edge, by design: a Data Pool echoes the rows a selection flags
  * to every node it feeds on data edges, and a selection tag reads any view.
  *
@@ -292,6 +293,11 @@ const pick = (rows: number[]) => ({
   pick: { type: VisInteractionType.POINT, data: rows, priority: 1, source: NodeType.VIS_VEGA },
 });
 
+/** What a chart tells as it is drawn: its select holds nothing yet. */
+const EMPTY = { pick: { type: VisInteractionType.UNDETERMINED, data: [], source: NodeType.VIS_VEGA } };
+/** A pick on *rows* as a chart's draw tells it, back from its tags. */
+const putBack = (rows: number[]) => ({ pick: { ...pick(rows).pick, drawnAgain: true } });
+
 /** An Autark view's pick on *rows* of its table (adapters/node/autkGrammarBehavior, utils/autkSelects). */
 const autkPick = (rows: number[], priority: number) => ({
   type: VisInteractionType.POINT, data: rows, priority, source: NodeType.AUTK_GRAMMAR, layerRef: 'input_0',
@@ -474,6 +480,211 @@ describe('views linked two by two share one selection', () => {
       expect(picksFrom(id, 'A')).toEqual([]);
       expect(picksFrom(id, 'B')).toEqual([]);
     }
+  });
+});
+
+/**
+ * A Vega-Lite chart and a Simple View light rows only by the selections they
+ * receive, so one linked straight to another view gets its own back, as if one
+ * more view told it (providers/flow/interactionRoutes `ownRoutes`): the views
+ * at both ends show the newest selection, whichever it was made in.
+ */
+describe('a view linked straight to another holds the newest selection, its own included', () => {
+  const PACKAGE_CHART = 'ai.example.charts/bars@1';
+  /** A package's chart, whose template names Vega-Lite's grammar (registry/vegaLiteNodes). */
+  const registerChart = (id: string) => registerNode({ ...shippedDescriptor('vis-vega'), id, grammarId: 'vega-lite' });
+  beforeAll(() => registerChart(PACKAGE_CHART));
+
+  /** All a node holds once a selection of *view* is its newest. */
+  const from = (view: string, details: Record<string, unknown>) => [{ nodeId: view, details, priority: 1 }];
+  /** What each of *ids* holds. */
+  const held = (...ids: string[]) => Object.fromEntries(ids.map((id) => [id, heldBy(id)]));
+
+  /** A and B, of these types, linked. */
+  async function linked(a = VEGA, b = VEGA) {
+    await renderFlow();
+    await addNodes(makeNode('A', a), makeNode('B', b));
+    await draw('A', 'B', 'interaction');
+    expectDrawn([['A', 'B', 'interaction']]);
+  }
+
+  async function removeEdge(id: string) {
+    await act(async () => {
+      canvas.deleteElements({ edges: [{ id }] });
+    });
+    await flush();
+    expect(api.edges.map((edge) => edge.id)).not.toContain(id);
+  }
+
+  test.each([
+    ['two charts', VEGA, VEGA],
+    ["a package's chart and a chart", PACKAGE_CHART, VEGA],
+    ['a Simple View and a chart', SIMPLE, VEGA],
+    ['two Simple Views', SIMPLE, SIMPLE],
+  ])('%s: both hold the selection made last, whichever it was made in', async (_, a, b) => {
+    const types: Record<string, string> = { A: a, B: b };
+    await linked(a, b);
+
+    for (const [id, row] of [['A', 1], ['B', 2], ['A', 0]] as const) {
+      const details = types[id] === SIMPLE ? cardClick(row) : pick([row]);
+      await select(id, details);
+      expect(held('A', 'B')).toEqual({ A: from(id, details), B: from(id, details) });
+    }
+  });
+
+  test('guard: an Autark map holds none of its own, which it lights as it is made', async () => {
+    const details = { autk_selection: autkPick([2], 1) };
+    await linked(VEGA, AUTARK);
+
+    await select('B', details);
+
+    expect(held('A', 'B')).toEqual({ A: from('B', details), B: [] });
+  });
+
+  const DIRECT = saved('direct', 'A', 'B', 'interaction');
+  const FED = [saved('feed', 'rows', 'pool', 'data'), saved('out', 'pool', 'A', 'data')];
+
+  // The rows of a chart that a linked Data Pool feeds come marked by the pool, its own picks among them.
+  test.each([
+    ['with no interaction edge', [], false],
+    ['linked to a Data Pool alone', [saved('link', 'A', 'pool', 'interaction')], false],
+    ['linked to the Data Pool that feeds it and to another chart', [...FED, saved('link', 'A', 'pool', 'interaction'), DIRECT], true],
+    ['linked to another chart and fed by a Data Pool a third is linked to', [...FED, saved('link', 'C', 'pool', 'interaction'), DIRECT], true],
+  ])('guard: a chart %s holds none of its own', async (_, edges, reachesB) => {
+    await renderFlow();
+    await addNodes(makeNode('rows', LOADER), makeNode('pool', POOL), ...['A', 'B', 'C'].map((id) => makeNode(id, VEGA)));
+    await load(edges);
+
+    await select('A', pick([1]));
+
+    expect(held('A', 'B')).toEqual({ A: [], B: reachesB ? from('A', pick([1])) : [] });
+  });
+
+  test('a chart linked to another, and to a Data Pool that feeds it no rows, holds its own', async () => {
+    await renderFlow();
+    await addNodes(makeNode('pool', POOL), makeNode('A', VEGA), makeNode('B', VEGA));
+    await load([saved('link', 'A', 'pool', 'interaction'), DIRECT]);
+
+    await select('A', pick([1]));
+
+    expect(held('A', 'B', 'pool')).toEqual({ A: from('A', pick([1])), B: from('A', pick([1])), pool: from('A', pick([1])) });
+  });
+
+  // `forOthers` (utils/references/selectionTags): the view that made it marks none of its rows by it.
+  test.each([
+    ['a brush in a plot that shows only the selected rows', VEGA, {
+      brush: { type: VisInteractionType.INTERVAL, data: { height: [10, 30] }, priority: 1, source: NodeType.VIS_VEGA, forOthers: true },
+    }],
+    ["what a Simple View's player has played", SIMPLE, latestSelect(null, PLAYER_SELECT, playerSelect(playedRange({}, 4.5)))],
+  ])("guard: %s goes to the other view, and its own keeps the other's pick", async (_, type, details) => {
+    await linked(type);
+    await select('B', pick([2]));
+
+    await select('A', details);
+
+    expect(held('A', 'B')).toEqual({ A: from('B', pick([2])), B: from('A', details) });
+  });
+
+  test("a pick cleared goes off both views, and leaves another view's newer one in both", async () => {
+    await renderFlow();
+    await addNodes(...['A', 'B', 'C'].map((id) => makeNode(id, VEGA)));
+    await load([DIRECT, saved('ac', 'A', 'C', 'interaction'), saved('bc', 'B', 'C', 'interaction')]);
+    await select('A', pick([1]));
+    expect(picksFrom('A', 'A')).toEqual([1]);
+    await select('A', pick([]));
+    expect([picksFrom('A', 'A'), picksFrom('B', 'A')]).toEqual([[], []]);
+
+    await select('A', pick([1]));
+    await select('B', pick([2]));
+    await select('A', pick([]));
+
+    // C, which made neither, takes the clear as the newest: a selection cleared leaves the others with none.
+    expect(held('A', 'B', 'C')).toEqual({ A: from('B', pick([2])), B: from('B', pick([2])), C: from('A', pick([])) });
+  });
+
+  test('guard: a click beside every mark, with nothing selected, gives a chart nothing of its own', async () => {
+    await linked();
+
+    await select('A', pick([]));
+
+    expect(heldBy('A')).toEqual([]);
+  });
+
+  test("drawn again, a chart takes its own pick off both views, and one it puts back leaves the other's newer one", async () => {
+    await linked();
+    await select('A', pick([1]));
+    expect(picksFrom('A', 'A')).toEqual([1]);
+
+    await select('A', EMPTY);
+    expect([picksFrom('A', 'A'), picksFrom('B', 'A')]).toEqual([[], []]);
+
+    await select('B', pick([2]));
+    await select('A', putBack([1]));
+    expect(held('A', 'B')).toEqual({ A: from('B', pick([2])), B: from('B', pick([2])) });
+  });
+
+  test.each([['A', 'B'], ['B', 'A']])('two charts linked once %s, then %s, has picked: both hold the later pick', async (first, last) => {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA));
+    await select(first, pick([0]));
+    await select(last, pick([2]));
+    expect(held('A', 'B')).toEqual({ A: [], B: [] });
+
+    await draw('A', 'B', 'interaction');
+
+    expect(held('A', 'B')).toEqual({ A: from(last, pick([2])), B: from(last, pick([2])) });
+  });
+
+  // A map lights its own, and takes what a new edge brings it.
+  test.each([['A', 'M'], ['M', 'A']])('a chart A and a map M linked once %s, then %s, has picked: the chart holds the later pick', async (first, last) => {
+    const picks: Record<string, Record<string, unknown>> = { A: pick([0]), M: { autk_selection: autkPick([2], 1) } };
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('M', AUTARK));
+    await select(first, picks[first]);
+    await select(last, picks[last]);
+
+    await draw('A', 'M', 'interaction');
+
+    expect(held('A', 'M')).toEqual({ A: from(last, picks[last]), M: from('A', picks.A) });
+  });
+
+  test('its own goes with its last interaction edge, and stays while it has another', async () => {
+    await renderFlow();
+    await addNodes(...['A', 'B', 'C'].map((id) => makeNode(id, VEGA)));
+    await load([DIRECT, saved('ac', 'A', 'C', 'interaction')]);
+    await select('A', pick([1]));
+
+    await removeEdge('direct');
+    expect(held('A', 'B', 'C')).toEqual({ A: from('A', pick([1])), B: [], C: from('A', pick([1])) });
+
+    await removeEdge('ac');
+    expect(held('A', 'B', 'C')).toEqual({ A: [], B: [], C: [] });
+  });
+
+  test('its own goes once a Data Pool another chart selects into feeds it', async () => {
+    await renderFlow();
+    await addNodes(makeNode('rows', LOADER), makeNode('pool', POOL), ...['A', 'B', 'C'].map((id) => makeNode(id, VEGA)));
+    await load([FED[0], saved('link', 'C', 'pool', 'interaction'), DIRECT]);
+    await select('A', pick([1]));
+    expect(heldBy('A')).toEqual(from('A', pick([1])));
+
+    await draw('pool', 'A', 'data');
+
+    expect(held('A', 'B')).toEqual({ A: [], B: from('A', pick([1])) });
+  });
+
+  test("a package's chart whose template came after it gets its own, and none once its last interaction edge goes", async () => {
+    const late = 'ai.example.late/bars@1';
+    await renderFlow();
+    await addNodes(makeNode('A', late), makeNode('B', VEGA));
+    await load([DIRECT]);
+    await act(async () => registerChart(late));
+    await select('A', pick([1]));
+    expect(held('A', 'B')).toEqual({ A: from('A', pick([1])), B: from('A', pick([1])) });
+
+    await removeEdge('direct');
+
+    expect(held('A', 'B')).toEqual({ A: [], B: [] });
   });
 });
 
@@ -1085,11 +1296,6 @@ describe('routing per view', () => {
  * `staysNewest`), in a view linked to both or in a Data Pool (#1329).
  */
 describe('a selection no person made leaves the newest one another view made', () => {
-  /** What a chart tells as it is drawn: its select holds nothing yet. */
-  const EMPTY = { pick: { type: VisInteractionType.UNDETERMINED, data: [], source: NodeType.VIS_VEGA } };
-  /** A pick on *rows* as a chart's draw tells it, back from its tags. */
-  const putBack = (rows: number[]) => ({ pick: { ...pick(rows).pick, drawnAgain: true } });
-
   /** The charts A and B, each linked to C. */
   async function linkedToC() {
     await renderFlow();

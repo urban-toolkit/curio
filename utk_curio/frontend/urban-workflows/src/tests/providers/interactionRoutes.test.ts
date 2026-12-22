@@ -19,8 +19,10 @@ const routes = () =>
     deliveriesOver: (sender: string, details: unknown, over: readonly Route[]) => any[];
     sameDelivery: (a: unknown, b: unknown) => boolean;
     staysNewest: (held: unknown, given: unknown) => boolean;
-    received: (held: any[], given: any[]) => any[];
+    received: (held: any[], given: any[], receiver: string) => any[];
     byNewestHeld: (held: readonly any[]) => (a: any, b: any) => number;
+    ownRoutes: (edges: readonly unknown[], isPool: (id: string) => boolean, takesItsOwn: (id: string) => boolean) => Map<string, Route>;
+    madeLast: (choices: any[][], selectedIn: readonly string[]) => any[] | undefined;
   };
 
 /** An interaction edge as a saved dataflow holds it, a node's own handle at an end with no view. */
@@ -74,8 +76,47 @@ describe("an interaction edge is two routes", () => {
   });
 });
 
+/**
+ * A chart or a Simple View linked straight to another gets its own selection
+ * back too, as if one more view told it (#1329). Not one fed by a Data Pool
+ * that takes selections: its rows come with the pool's marks.
+ */
+describe("the views that get their own selection back", () => {
+  const link = (source: string, target: string) => edge(`${source}-${target}`, source, null, target, null);
+  const feed = (source: string, target: string) => ({ id: `${source}>${target}`, source, target, sourceHandle: "out", targetHandle: "in" });
+  const isPool = (id: string) => ["P", "Q"].includes(id);
+  /** The ids of the views that do, in a dataflow whose Data Pools are P and Q and whose Autark map is M. */
+  const own = (...edges: unknown[]) =>
+    [...routes().ownRoutes(edges, isPool, (id) => id !== "M" && !isPool(id)).keys()].sort();
+
+  test("each view of an interaction edge between two views, once, from it whole to it whole", () => {
+    const found = routes().ownRoutes(
+      [edge("a", "A", null, "M", "city"), edge("b", "A", null, "M", "heights"), link("A", "B")], () => false, () => true,
+    );
+    expect([...found]).toEqual(["A", "M", "B"].map((id) => [id, { from: id, fromView: null, to: id, toView: null }]));
+  });
+
+  test("not a node that lights its own by itself, one linked to a Data Pool alone, a pool, nor one with no link", () => {
+    expect(own(link("A", "M"))).toEqual(["A"]);
+    expect(own(feed("S", "P"), feed("P", "C"), link("A", "P"), link("P", "Q"), feed("A", "B"))).toEqual([]);
+  });
+
+  test.each([
+    ["linked to it", [link("A", "P")], ["B"]],
+    ["that another view is linked to", [link("C", "P")], ["B"]],
+    ["that another pool is linked to", [link("Q", "P")], ["B"]],
+    ["that no interaction edge reaches", [], ["A", "B"]],
+  ])("a view fed by a Data Pool %s", (_, links, expected) => {
+    expect(own(feed("S", "P"), feed("P", "A"), feed("S", "B"), link("A", "B"), ...links)).toEqual(expected);
+  });
+
+  test("a view linked to a Data Pool that does not feed it, and to another view, does", () => {
+    expect(own(feed("S", "P"), feed("P", "C"), feed("S", "A"), feed("S", "B"), link("A", "P"), link("A", "B"))).toEqual(["A", "B"]);
+  });
+});
+
 describe("what a route delivers", () => {
-  const route = (fromView: string | null, toView: string | null): Route => ({ from: "views", fromView, to: "chart", toView });
+  const route =(fromView: string | null, toView: string | null): Route => ({ from: "views", fromView, to: "chart", toView });
 
   test("out of a node's own handle into another's: every select as it was sent, as before", () => {
     expect(routes().deliveriesOver("views", VIEWS, [route(null, null)])).toEqual([
@@ -174,13 +215,48 @@ describe("what a view tells by itself, and the selection a node holds", () => {
   test("a view holds one view's deliveries: the ones that reach it, or still those it held", () => {
     const { received } = routes();
     const held = [clicked];
-    expect(received(held, [drawn(cleared)])).toBe(held);
+    expect(received(held, [drawn(cleared)], "other")).toBe(held);
     const given = [drawn(cleared, "chart")];
-    expect(received(held, given)).toBe(given);
+    expect(received(held, given, "other")).toBe(given);
     // Of a node's two views over two edges, one brushed and one told again: a person's, so both.
     const both = [drawn(cleared), { ...clicked, nodeId: "map" }];
-    expect(received(held, both)).toBe(both);
-    expect(received([], [drawn(cleared)])).toEqual([drawn(cleared)]);
+    expect(received(held, both, "other")).toBe(both);
+    expect(received([], [drawn(cleared)], "other")).toEqual([drawn(cleared)]);
+  });
+
+  // The view "chart" gets its own back: whose selection it shows, and who tells what.
+  test.each([
+    ["its own selection takes the place of another view's", "map", clicked, "given"],
+    ["another view's selection takes the place of its own", "chart", { ...clicked, nodeId: "map" }, "given"],
+    ["its own selection cleared leaves another view's", "map", cleared, "held"],
+    ["another view's selection cleared leaves its own", "chart", { ...cleared, nodeId: "map" }, "held"],
+    ["its own selection cleared takes its own off", "chart", cleared, "given"],
+    ["another view's selection cleared takes that view's off", "map", { ...cleared, nodeId: "map" }, "given"],
+    ["another view's selection cleared takes a third view's off, as in a view that gets none of its own", "plot", { ...cleared, nodeId: "map" }, "given"],
+  ])("a view that gets its own back: %s", (_, shown, told, expected) => {
+    const lists = { held: [{ ...clicked, nodeId: shown }], given: [told] };
+    expect(routes().received(lists.held, lists.given, "chart")).toBe(lists[expected as "held" | "given"]);
+  });
+
+  test("a view with nothing lit holds none of its own that selects nothing, so its rows keep no mark", () => {
+    const nothing: any[] = [];
+    expect(routes().received(nothing, [cleared], "chart")).toBe(nothing);
+    expect(routes().received(nothing, [drawn(cleared, "chart")], "chart")).toBe(nothing);
+  });
+
+  test("a hover that names no row takes no other view's selection off, though the view's click still holds one", () => {
+    const hovered = { nodeId: "chart", details: { hover: { ...CLEARED.pick }, pick: { ...PICK.pick, priority: 0 } }, priority: 1 };
+    const held = [{ ...clicked, nodeId: "map" }];
+    expect(routes().received(held, [hovered], "chart")).toBe(held);
+  });
+
+  test("of several views' selections, the one of the view people selected in last; the first when none is known to be later", () => {
+    const [a, b, c] = ["a", "b", "c"].map((nodeId) => [{ ...clicked, nodeId }]);
+    const { madeLast } = routes();
+    expect(madeLast([a, b, c], ["b", "c", "a"])).toBe(a);
+    expect(madeLast([a, b, c], ["a", "b"])).toBe(b);
+    expect(madeLast([a, b, c], [])).toBe(a);
+    expect(madeLast([], ["a"])).toBeUndefined();
   });
 
   test("of deliveries in one moment, what the views of the selections held told by themselves goes first, the newest's before", () => {
