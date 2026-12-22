@@ -471,6 +471,18 @@ class DiscoverySourceManifest:
         spec = self.resource(resource_id) if resource_id else None
         return P.merge(self.parameters, spec.parameters if spec else ())
 
+    def offered_to_agents(self, resource_id: str | None = None) -> bool:
+        """Whether an agent may find the declared resource *resource_id* and
+        propose to add it, or, with no id, any resource of the source: one of
+        a service whose add requires no answer of a person. One that needs an
+        area or tags is added on its source's page, where a person gives them,
+        and so is a storage source's, which is narrowed there."""
+        return self.is_service and any(
+            not any(parameter.required for parameter in self.declared_parameters(spec.id))
+            for spec in self.resources
+            if resource_id is None or spec.id == resource_id
+        )
+
 
 def _require_str(raw: object, field_name: str) -> str:
     if not isinstance(raw, str) or not raw.strip():

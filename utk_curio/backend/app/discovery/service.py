@@ -378,9 +378,19 @@ class DiscoveryService:
 
     def search_all(
         self, *, q: str = "", fmt: str | None = None, limit: int | None = None,
-        provider: str | None = None, auth: str | None = None, include_storage: bool = True,
+        provider: str | None = None, auth: str | None = None, source: str | None = None,
+        include_storage: bool = True,
     ) -> dict[str, Any]:
+        """The rows a search finds over every source, or in *source* alone (its
+        id with its major), and how each source answered.
+
+        Without *include_storage* it finds what an agent is offered: the
+        portals' rows, and those of a service's rows an agent may propose to
+        add (``offered_to_agents``). The others are added from their source's
+        own page, with its form."""
         manifests = self._catalog.manifests()
+        if source:
+            manifests = [m for m in manifests if m.dir_name == source]
         if provider:
             manifests = [m for m in manifests if m.provider.type == provider]
         # The access filter the roster takes, so every row has its source listed.
@@ -389,9 +399,10 @@ class DiscoveryService:
         # A model source holds models, not datasets: searched on its own page.
         manifests = [m for m in manifests if not m.is_model]
         if not include_storage:
-            # A storage or service source is added from its own page, with its
-            # own form; a caller that wants portals only gets portals.
-            manifests = [m for m in manifests if not m.is_storage and not m.is_service]
+            manifests = [
+                m for m in manifests
+                if (m.offered_to_agents() if m.is_service else not m.is_storage)
+            ]
         portals = [m for m in manifests if not m.is_storage and not m.is_service]
         query = _query(q, fmt, limit, None)
         storage_pages = []
@@ -400,7 +411,10 @@ class DiscoveryService:
         storage_groups: dict[tuple[str, str], scanning.Group] = {}
         for manifest in (m for m in manifests if m.is_service):
             # A service searches what it declares, with no network.
-            found = _matching(manifest, self._service_for(manifest).rows(), query.text, query.fmt)
+            declared = self._service_for(manifest).rows()
+            if not include_storage:
+                declared = [r for r in declared if manifest.offered_to_agents(r.resource_id)]
+            found = _matching(manifest, declared, query.text, query.fmt)
             storage_pages.append(SearchPage(resources=tuple(found)))
             storage_legs.append({"sourceId": manifest.id, "status": "ok", "count": len(found)})
         for manifest in (m for m in manifests if m.is_storage):

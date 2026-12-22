@@ -39,11 +39,17 @@ export interface AgentDatasetCandidateRow {
    *  name a source, it may not claim the run can act on one. A row Curio
    *  downloads offers only that, never the portal steps. */
   acquirable?: boolean;
+  /** An endpoint's row alone, both set by the runtime: what its request
+   *  answers with, such as `tiles`, and where it lies, `[west, south, east,
+   *  north]` in degrees. An endpoint is added, and adding it downloads
+   *  nothing. */
+  returns?: string;
+  bounds?: [number, number, number, number];
   /** A confirmed pick Curio downloaded, or is downloading: where it came from. */
   discoverySource?: { sourceId?: string; resourceId?: string };
   /** A confirmed pick whose download is still running. */
   acquiring?: { jobId: string };
-  /** Why a confirmed row's download failed. */
+  /** Why a confirmed row's download failed, or an endpoint's add. */
   acquireError?: string;
   /** dev/67-4 (DEC-053): the deterministic verification verdict — external
    * rows only; runtime-probed through the egress policy, never model-claimed. */
@@ -199,11 +205,14 @@ export interface AgentDatasetSelection {
   /** Every chat that asked for the candidates and holds the same card, each
    * of which says the source is recorded too. */
   askers?: string[];
-  /** The Discovery Catalog downloads the confirmation started, one per acquirable row. */
+  /** The Discovery Catalog downloads and adds the confirmation started, one per
+   * acquirable row; an endpoint's says so as its row does (`returns`). */
   acquisitions?: {
     name?: string;
     sourceId: string;
     resourceId: string;
+    returns?: string;
+    bounds?: [number, number, number, number];
     status: "acquired" | "acquiring" | "failed" | string;
     datasetId?: string;
     jobId?: string;

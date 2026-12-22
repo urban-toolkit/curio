@@ -14,11 +14,13 @@ export const SOLVE_NODE_HINT =
 export const SOLVE_NODE_RUNNING_HINT = "Solve keeps running if you close this panel.";
 
 /** What a node's source waits on, once a Solve ended waiting for it: the
- * user's pick, a download into the Data Catalog, an install, the dataflow
- * owner's review of the request an invited editor's pick or build filed,
+ * user's pick, a download into the Data Catalog, an endpoint's add to it
+ * (`add`: a wait for a download whose payload says `endpoint`, since an
+ * endpoint downloads nothing), an install, the dataflow owner's review of the
+ * request an invited editor's pick or build filed,
  * which only she applies, or, when its Dataset Finder found no usable
  * source, the user's ask in that Finder's chat for another search. */
-type SourceWait = "pick" | "download" | "install" | "review" | "search";
+type SourceWait = "pick" | "download" | "add" | "install" | "review" | "search";
 
 /** The waits a Solve's done payload names (`sourceWait`) other than a pick. */
 const OTHER_WAITS: ReadonlySet<string> = new Set(["download", "install", "review", "search"]);
@@ -36,8 +38,8 @@ const OTHER_WAITS: ReadonlySet<string> = new Set(["download", "install", "review
  * waiting for the node's source says what the source waits on (the done
  * payload's `sourceWait`): the user's pick, on the card this chat holds
  * because its Solve asked for it (*onShowCard*) or in its Finder's chat, a
- * download into the Data Catalog, an install, the dataflow owner's review of
- * an invited editor's request, by her name (the payload's `reviewer`), or,
+ * download into the Data Catalog, an endpoint's add to it, an install, the
+ * dataflow owner's review of an invited editor's request, by her name (the payload's `reviewer`), or,
  * when the Finder found no usable source, the user's ask in its chat for
  * another search, whose card then holds the pick. Only a pick, and that
  * search, is asked for.
@@ -109,6 +111,7 @@ export const NodeSolveRow: React.FC<{
             remedy?: AgentRemedy;
             stoppedBy?: string;
             sourceWait?: string;
+            endpoint?: boolean;
             reviewer?: string;
             notRun?: string;
           }
@@ -121,7 +124,7 @@ export const NodeSolveRow: React.FC<{
       else if (done?.verdict === "awaiting-source") {
         // A server from before the wait was named asked for a pick.
         const wait = done.sourceWait && OTHER_WAITS.has(done.sourceWait) ? (done.sourceWait as SourceWait) : "pick";
-        setAwaitingSource(wait);
+        setAwaitingSource(wait === "download" && done.endpoint ? "add" : wait);
         setReviewer(done.reviewer ?? "");
         setRoundsFailed(wait === "search" ? done.rounds ?? 0 : 0);
       }
@@ -159,6 +162,8 @@ export const NodeSolveRow: React.FC<{
   const shownNotice =
     awaitingSource === "download"
       ? "Awaiting its source: it is downloading into the Data Catalog. Solve this node again once it lands."
+      : awaitingSource === "add"
+        ? "Awaiting its source: it is being added to the Data Catalog. Solve this node again once it lands."
       : awaitingSource === "install"
         ? "Awaiting its source: the dataset picked for it is not installed yet. Install it from the Data Catalog, " +
           "then Solve this node again."

@@ -273,7 +273,11 @@ def test_a_call_that_is_not_read_whole_names_the_first_thing_in_the_way_and_has_
 
 
 def test_a_call_has_the_key_of_the_arguments_it_is_made_with_and_no_other():
-    call = only_call(f"picked = {PICKED}\nrows = curio_load_tiles(input_0, picked, zoom=19.0, most=2 * 8)\npicked.append('a')")
+    call = only_call(
+        f"picked = {PICKED}\n"
+        "rows = curio_load_tiles(input_0, picked, zoom=19.0, most=2 * 8)\n"
+        "picked.append('a')"
+    )
 
     assert call.key == call_key(tiles=list(IDS), zoom=19, most=16)
     assert call.key != call_key(tiles=[*IDS, "a"], zoom=19, most=16)
@@ -346,7 +350,10 @@ def test_the_function_finds_each_call_by_what_was_read_of_it(code):
 
 
 def test_each_call_of_a_photo_finds_its_own_tiles():
-    names = run_after_its_calls_are_read("a = curio_load_tiles(input_0, zoom=1)\nb = curio_load_tiles(input_0, zoom=3)\n")
+    names = run_after_its_calls_are_read(
+        "a = curio_load_tiles(input_0, zoom=1)\n"
+        "b = curio_load_tiles(input_0, zoom=3)\n"
+    )
 
     assert (names["a"]["tile_id"].tolist(), names["b"]["tile_id"].tolist()) == (["16/0/0"], ["16/1/0"])
 

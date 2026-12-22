@@ -45,6 +45,12 @@ class DiscoveryResource:
     #: None means all of them. A Socrata dataset with no location column, for
     #: one, takes no area.
     parameter_ids: tuple[str, ...] | None = None
+    #: An endpoint's rows only, a resource whose files its service is asked for
+    #: as they are used: what its request answers with (``tiles``), and where
+    #: it lies: west, south, east and north, in degrees. Adding one downloads
+    #: nothing.
+    returns: str | None = None
+    bounds: tuple[float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)

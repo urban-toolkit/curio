@@ -67,6 +67,7 @@ from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import spec_reads
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application import verify
+from utk_curio.backend.app.agents.domain import content as agents_content
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.agents.repositories import sessions
@@ -203,6 +204,50 @@ def _picks_detail(record: dict) -> str:
     return ", ".join(n for n in names if n)[:200]
 
 
+def ways_in(rows: list[dict]) -> list[tuple[str, str]]:
+    """How each of *rows*, all on their way into the Data Catalog, comes into
+    it: the names of those that are "downloading into" it, then of the
+    endpoints, which download nothing and are "being added to" it."""
+    ways = []
+    for way, endpoint in (("downloading into", False), ("being added to", True)):
+        names = [str(row.get("name") or row.get("resourceId")) for row in rows
+                 if agents_content.is_endpoint(row) is endpoint]
+        if names:
+            ways.append((", ".join(names), way))
+    return ways
+
+
+def _on_their_way(record: dict) -> list[tuple[str, str]]:
+    """How the picks of *record* that wait for the Data Catalog come into it
+    (:func:`ways_in`). With no endpoint among the picks all of them are named;
+    with one, those still on their way, since an endpoint is there before the
+    file of a dataset picked with it."""
+    picks = [pick for pick in record.get("picks") or [] if isinstance(pick, dict)]
+    if not any(agents_content.is_endpoint(pick) for pick in picks):
+        return [(_picks_detail(record) or "the source picked for it", "downloading into")]
+    return ways_in([pick for pick in picks if pick.get("acquiring")] or picks)
+
+
+def on_its_way_said(record: dict, *, it: str | None = None) -> str:
+    """What the picks of *record* that wait for the Data Catalog do, as a
+    clause: "Chicago wards is downloading into the Data Catalog", and of an
+    endpoint "Chicago photo is being added to the Data Catalog". *it* stands
+    for picks named already, but for an endpoint picked beside another
+    source: each is named then, as they come in different ways."""
+    picks = record.get("picks") or []
+    if len(picks) > 1 and any(agents_content.is_endpoint(pick) for pick in picks):
+        it = None
+    return " and ".join(f"{it or names} is {way} the Data Catalog" for names, way in _on_their_way(record))
+
+
+def adds_alone(record: dict | None) -> bool:
+    """Whether each pick of *record* still on its way into the Data Catalog is
+    an endpoint, so that nothing said of the wait speaks of a download."""
+    picks = (record.get("picks") or []) if isinstance(record, dict) else []
+    waiting = [pick for pick in picks if isinstance(pick, dict) and pick.get("acquiring")]
+    return bool(waiting) and all(agents_content.is_endpoint(pick) for pick in waiting)
+
+
 def _counted(total: int) -> str:
     """*total* candidates in the words a person reads: "1 candidate", "3
     candidates"."""
@@ -213,7 +258,7 @@ def _pending_detail(record: dict, status: str) -> str:
     if status == STATE_AWAITING_INSTALL and any(
         p.get("acquiring") for p in record.get("picks") or [] if isinstance(p, dict)
     ):
-        return f"{_picks_detail(record)}: downloading into the Data Catalog"
+        return "; ".join(f"{names}: {way} the Data Catalog" for names, way in _on_their_way(record))
     if status == STATE_AWAITING_INSTALL:
         return f"{_picks_detail(record)}: waiting for the reviewed install"
     count = record.get("candidates")
@@ -786,10 +831,13 @@ def selection_status(picks: list[dict]) -> str:
     return STATE_RESOLVED
 
 
-def download_failed_said(name: object, error: object) -> str:
+def download_failed_said(name: object, error: object, *, endpoint: bool = False) -> str:
     """Why the download of the row *name* failed, as what comes of a pick
     says it: "the download of Chicago wards failed: hub.arcgis.com answered
-    404" (``proposals/acquire._acquisition_outcome``)."""
+    404" (``proposals/acquire._acquisition_outcome``); of an *endpoint*, which
+    downloads nothing, why it could not be added."""
+    if endpoint:
+        return f"the endpoint {name} could not be added: {error}"
     return f"the download of {name} failed: {error}"
 
 
@@ -798,7 +846,8 @@ def download_failed_next(pick: dict) -> str:
     (``acquireError``): why, and that the card waits for another pick, the
     words of a download that failed within the confirmation's wait
     (``dataset_selection._what_comes_next``)."""
-    said = download_failed_said(pick.get("name") or pick.get("resourceId"), pick.get("acquireError"))
+    said = download_failed_said(pick.get("name") or pick.get("resourceId"), pick.get("acquireError"),
+                                endpoint=agents_content.is_endpoint(pick))
     return agent_text.message("dataset.pick-download-failed", failed=sentence(said))
 
 
@@ -946,6 +995,11 @@ def source_wait(record: dict | None) -> str | None:
 #: which only she applies: the plan's ledger reads such a loader as waiting
 #: for its install.
 WAITS_FOR_REVIEW = "review"
+
+#: What a pause says of a loader that waits for an endpoint's add to the Data
+#: Catalog alone (:func:`adds_alone`): the plan's ledger reads it as waiting
+#: for a download, and an endpoint downloads nothing.
+WAITS_FOR_ADD = "add"
 
 
 def reviewer_of(record: dict | None) -> str | None:
@@ -1306,7 +1360,8 @@ def _from(origin: str | None) -> dict:
 def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> dict:
     """The catalog pick a downloaded external row becomes. The file is in the
     account store, so ``curio_data_path("<id>")`` resolves it like an import.
-    *origin* is where its data comes from (:func:`_from`)."""
+    *origin* is where its data comes from (:func:`_from`). A pick made from an
+    endpoint's row says so still (``content.endpoint_fields``)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or dataset_id)[:120],
@@ -1315,6 +1370,7 @@ def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> d
         "installed": False,
         "imported": True,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
+        **agents_content.endpoint_fields(row),
         **_from(origin),
     }
 
@@ -1334,6 +1390,7 @@ def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None, star
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
         "acquiring": {"jobId": str(job_id or ""), **({"start": str(start)} if start else {})},
         "pickedRow": {key: value for key, value in row.items() if key != "acquirable"},
+        **agents_content.endpoint_fields(row),
         **_from(origin),
     }
 
@@ -1341,7 +1398,8 @@ def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None, star
 def acquiring_jobs(spec: dict | None) -> list[tuple[str, str | None, dict]]:
     """Each download a pick of *spec* waits for: its job's id, the store of
     download jobs that ran it (None for a pick recorded before picks named
-    one) and the coordinate of its resource."""
+    one) and the coordinate of its resource, with what says it is an endpoint
+    (``content.endpoint_fields``)."""
     jobs: list[tuple[str, str | None, dict]] = []
     for record in attachments.list_attachments(spec or {}):
         state = record.get(RECORD_KEY)
@@ -1349,7 +1407,7 @@ def acquiring_jobs(spec: dict | None) -> list[tuple[str, str | None, dict]]:
             acquiring = pick.get("acquiring") if isinstance(pick, dict) else None
             if isinstance(acquiring, dict) and acquiring.get("jobId"):
                 jobs.append((str(acquiring["jobId"]), acquiring.get("start") or None,
-                             dict(pick.get("discoverySource") or {})))
+                             {**(pick.get("discoverySource") or {}), **agents_content.endpoint_fields(pick)}))
     return jobs
 
 
@@ -1403,7 +1461,8 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
         state["status"] = selection_status(picks)
         # What came next was the download: it failed.
         state["next"] = download_failed_next(ended[0]) if state["status"] == STATE_CANDIDATES_PENDING else sentence(
-            download_failed_said(ended[0].get("name"), ended[0].get("acquireError")),
+            download_failed_said(ended[0].get("name"), ended[0].get("acquireError"),
+                                 endpoint=agents_content.is_endpoint(ended[0])),
         )
         state["recordedAt"] = _now()
         record["revision"] = int(record.get("revision", 1)) + 1
@@ -1444,7 +1503,8 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
             dataset_id = held.get((discovered.get("sourceId"), discovered.get("resourceId")))
             if dataset_id:
                 picks[index] = acquired_pick(
-                    {**discovered, "name": pick.get("name")}, dataset_id, origin=pick.get("provider"),
+                    {**discovered, "name": pick.get("name"), **agents_content.endpoint_fields(pick)}, dataset_id,
+                    origin=pick.get("provider"),
                 )
                 settled = True
         if not settled:
@@ -1929,7 +1989,9 @@ def confirmed_source(spec: dict | None, node_id: str, *, user_key: str | None = 
               "verification", "access", "accessWhy", "downloadSteps",
               # The Discovery Catalog coordinate, and whether Curio downloads it: a
               # builder must not write fetch code for a row Curio downloads.
-              "sourceId", "resourceId", "acquirable", "discoverySource")}
+              "sourceId", "resourceId", "acquirable", "discoverySource",
+              # What an endpoint's request answers with, and where it lies.
+              *agents_content.ENDPOINT_FIELDS)}
             for pick in picks
         ],
     }

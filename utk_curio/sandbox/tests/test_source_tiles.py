@@ -354,7 +354,8 @@ def test_a_runs_tiles_are_the_stores_own_files(keep, tmp_path):
     linked = sorted((tmp_path / "tiles" / "0").iterdir())
     assert [path.name for path in linked] == [f"{NORTH_WEST.file_id}.jpg", f"{NORTH_EAST.file_id}.png"]
     assert all(same_file(one, other) for one, other in zip(linked, kept, strict=True))
-    assert [oct(path.stat().st_mode & 0o777) for path in (tmp_path / "tiles", tmp_path / "tiles" / "0")] == ["0o755"] * 2
+    folders = (tmp_path / "tiles", tmp_path / "tiles" / "0")
+    assert [oct(path.stat().st_mode & 0o777) for path in folders] == ["0o755", "0o755"]
 
 
 def test_each_photo_has_a_folder_and_a_tile_two_calls_name_is_linked_once(keep, tmp_path):

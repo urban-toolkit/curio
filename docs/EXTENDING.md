@@ -92,7 +92,10 @@ Never call third-party APIs from the browser directly:
 2. **CORS.** Most public APIs (Google, Nominatim) reject browser-origin requests.
 3. **Rate-limit hygiene.** Centralising in the backend lets you add caching, retries, and per-user quota in one place.
 
-A `request` source's manifest holds the address its map tiles are asked for at ([DISCOVERY-CATALOG.md, Request sources](DISCOVERY-CATALOG.md#request-sources)). A map asks this address from the browser of whoever opens the map, so write no key in it.
+**Map tiles are the exception.** The browser of whoever opens a map asks a tile service for the tiles in view: a preset of the map's `basemap`, an address typed in its document, or an endpoint, whose `request` source's manifest holds the address its map tiles are asked for at ([DISCOVERY-CATALOG.md, Request sources](DISCOVERY-CATALOG.md#request-sources)). Everyone who sees the map can read that address, so write no key in it. Before you write such a manifest, check two things:
+
+- the service lets browsers read its tiles: its answers carry `Access-Control-Allow-Origin`;
+- the photo's license lets people keep its pictures: a node that reads tiles downloads them, and Curio keeps them.
 
 Every Discovery request leaves the backend through one transport, [`discovery/infrastructure/transport.py`](../utk_curio/backend/app/discovery/infrastructure/transport.py): `HttpDiscoveryTransport` sends it under the egress policy with a timeout (`METADATA_TIMEOUT_S`) and a size bound, and refuses an answer that is not a 2xx. A source's `limits.requestsPerMinute` bounds each account's requests to it. A behavior hook that needs the backend calls a Curio route, as the scaffold's hook keeps its rows with `window.curio.storeOutput`, which posts them to `${backendUrl()}/storeOutput` ([`services/api.ts`](../utk_curio/frontend/urban-workflows/src/services/api.ts)).
 

@@ -65,6 +65,7 @@ class RequestService(BaseProvider):
         return tuple(self.row(spec) for spec in self.manifest.resources)
 
     def row(self, spec: ResourceSpec) -> DiscoveryResource:
+        request = _request_of(spec)
         return DiscoveryResource(
             source_id=self.manifest.id,
             resource_id=spec.id,
@@ -73,6 +74,8 @@ class RequestService(BaseProvider):
             publisher=self.manifest.publisher,
             formats=(spec.dataset_format,),
             kind=spec.kind,
+            returns=request.returns,
+            bounds=request.tile.bounds,
         )
 
     def tile_address(self, spec: ResourceSpec, tile: Tile) -> str:

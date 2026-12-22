@@ -860,6 +860,27 @@ class TestASearch:
         assert (manifest.id, "photo") in {(row["sourceId"], row["resourceId"]) for row in everywhere["resources"]}
 
 
+class TestItsRows:
+    """What says that a row is an endpoint's: what its request answers with,
+    and where it lies, as its source's manifest says."""
+
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_each_says_what_its_request_answers_with_and_where_it_lies(self, client, auth, live, source):
+        [photo] = shipped(source).resources
+        page = f"/api/discovery/sources/{source}"
+        [declared] = client.get(page, headers=auth).get_json()["resources"]
+        [found] = client.get(f"{page}/search", headers=auth).get_json()["resources"]
+        described = client.get(f"{page}/resources/photo", headers=auth).get_json()
+        for row in (declared, found, described):
+            assert (row["returns"], row["bounds"]) == ("tiles", list(photo.request.tile.bounds))
+
+    def test_no_row_of_another_kind_says_either(self, client, auth, live):
+        sources = client.get("/api/discovery/catalog", headers=auth).get_json()["sources"]
+        others = [row for source in sources if source["dirName"] not in PHOTOS for row in source["resources"]]
+        assert others
+        assert all((row["returns"], row["bounds"]) == (None, None) for row in others)
+
+
 class TestAnAdd:
     def test_its_row_asks_nothing(self, client, auth, live):
         [row] = client.get(f"/api/discovery/sources/{SOURCE}/search", headers=auth).get_json()["resources"]
