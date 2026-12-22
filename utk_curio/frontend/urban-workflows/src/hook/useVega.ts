@@ -29,13 +29,13 @@ import {
   type AgentSelectionEntry,
 } from "../utils/references/agentSelections";
 import {
+  brushesInFilteredPlots,
   carriedSelections,
   heldOf,
   isPointSelection,
   pointStoreOf,
   pointStoreTuples,
   pointValues,
-  selectsInFilteredPlots,
   startingSelects,
   viewSelects,
   withMovedIds,
@@ -176,8 +176,8 @@ export const useVega = ({
   // The same spec as it was handed in, before its inputs went into it: a view
   // built again for new inputs starts from this, not from the last datasets.
   const authoredSpecRef = React.useRef<string>("null");
-  // Its selects made in a plot that shows only the rows a selection leaves.
-  const inFilteredRef = React.useRef<ReadonlySet<string>>(new Set());
+  // Its brushes made in a plot that shows only the rows a selection leaves.
+  const filteredBrushesRef = React.useRef<ReadonlySet<string>>(new Set());
 
   // The same spec after container sizing, which says whether the view's width
   // and height follow its mount (#496).
@@ -292,10 +292,9 @@ export const useVega = ({
    * first draw takes it when that ends (compileGrammar). False when the view
    * holds other rows.
    *
-   * The chart's own selection leaves the flags as they are when it is made in a
-   * plot that shows only selected rows (`selectsInFilteredPlots`): the rest
-   * would go from under the pointer that selects. Cleared, it brings every row
-   * back, once the press that clears it ends, which may start another brush.
+   * The chart's own brush in a plot that shows only selected rows
+   * (`brushesInFilteredPlots`) goes in once its press ends: until then, the rows
+   * it has yet to reach would go from under the pointer.
    */
   const takeSelection = (): boolean => {
     const view = currentViewRef.current;
@@ -308,12 +307,9 @@ export const useVega = ({
       ([circle, rows]) => rows !== null && rows.length === heldRows(circle)?.length,
     );
     if (!viewHoldsThem) return false;
-    const [select, held] = newestSelect();
-    const ownInFiltered = inFilteredRef.current.has(select) && selectionEchoSource(input, heldInputRef.current) === data.nodeId;
-    if (ownInFiltered && !isActiveSelect(held) && pressedRef.current) return true;
+    if (pressedRef.current && filteredBrushesRef.current.has(newestSelect()[0])
+      && selectionEchoSource(input, heldInputRef.current) === data.nodeId) return true;
     heldInputRef.current = input;
-    if (!isSelectionEcho(input)) data.outputCallback(data.nodeId, input, { ranNothing: true });
-    if (ownInFiltered && isActiveSelect(held)) return true;
     if (echoRows.has(0)) keepInputFlags(echoRows.get(0));
     const flagOf = (t: any, circle: number) => echoRows.get(circle)?.[t.__row_index__]?.interacted ?? t.interacted;
     const flagRows = (circle: number) => setInteracted(view, (t: any) => flagOf(t, circle), inputTableName(circle));
@@ -323,6 +319,7 @@ export const useVega = ({
     others.reduce((flagged, circle) => flagged.then(() => flagRows(circle)), flagRows(first))
       .then(() => stacked ? setInteracted(view, (t: any) => flagOf(t, t.__input__), INPUTS_DATASET) : undefined)
       .then(() => applyDirectSelection(view));
+    if (!isSelectionEcho(input)) data.outputCallback(data.nodeId, input, { ranNothing: true });
     return true;
   };
   const takeSelectionRef = React.useRef(takeSelection);
@@ -923,7 +920,7 @@ export const useVega = ({
     // row values those encodings will read.
     lastSpecRef.current = specObj;
     authoredSpecRef.current = JSON.stringify(specObj);
-    inFilteredRef.current = selectsInFilteredPlots(specObj);
+    filteredBrushesRef.current = brushesInFilteredPlots(specObj);
     const prepared = await prepareVegaInputs(data.input, specObj, inputLabelsRef.current);
     setEmptyState(prepared);
     const values = prepared.datasets[0]?.values ?? [];

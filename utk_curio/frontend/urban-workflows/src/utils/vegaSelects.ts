@@ -78,32 +78,36 @@ function filtersBySelection(steps: any[]): boolean {
   });
 }
 
+/** The names of the *params* that select by a brush. */
+const brushNames = (params: any[]): string[] =>
+  params.filter(({ select }) => (select.type ?? select) === "interval").map(({ name }) => name);
+
 /**
- * The selects of a chart made in a plot that shows only selected rows, by name:
+ * The brushes of a chart made in a plot that shows only selected rows, by name:
  * one whose every layer of the node's rows filters them by the selection. The
- * select's own selection, back on those rows, would take all it did not pick
- * from under the pointer. A select declared above several plots is made in all
- * of them, and a layer with rows of its own is no layer of the node's.
+ * brush's own selection, back on those rows, would take the ones it has yet to
+ * reach from under the pointer. A brush declared above several plots is made in
+ * all of them, and a layer with rows of its own is no layer of the node's.
  */
-export function selectsInFilteredPlots(spec: unknown): Set<string> {
+export function brushesInFilteredPlots(spec: unknown): Set<string> {
   // A plot is a unit view, or the outermost view that layers some.
-  const plots = new Map<object, { selects: string[]; filtered: boolean[] }>();
+  const plots = new Map<object, { brushes: string[]; filtered: boolean[] }>();
   for (const path of viewPaths(spec)) {
     const unit = path[path.length - 1];
     if (unit.mark === undefined) continue;
     const view = path.find(({ layer }) => Array.isArray(layer)) ?? unit;
-    const plot = plots.get(view) ?? { selects: [], filtered: [] };
+    const plot = plots.get(view) ?? { brushes: [], filtered: [] };
     plots.set(view, plot);
-    plot.selects.push(...selectParams(path).map(({ name }) => name));
+    plot.brushes.push(...brushNames(selectParams(path)));
     // A view below the top with `data` starts from its rows as they are. The top's own is the node's input.
     const from = path.reduce((last, { data }, depth) => (depth > 0 && data !== undefined ? depth : last), 0);
     if (from > 0 && !namesDataset(path[from].data)) continue;
     plot.filtered.push(filtersBySelection(path.slice(from).flatMap(({ transform }) => (Array.isArray(transform) ? transform : []))));
   }
   const all = [...plots.values()];
-  const madeInFiltered = (select: string) =>
-    all.every(({ selects, filtered }) => !selects.includes(select) || (filtered.length > 0 && filtered.every(Boolean)));
-  return new Set(all.flatMap(({ selects }) => selects).filter(madeInFiltered));
+  const madeInFiltered = (brush: string) =>
+    all.every(({ brushes, filtered }) => !brushes.includes(brush) || (filtered.length > 0 && filtered.every(Boolean)));
+  return new Set(all.flatMap(({ brushes }) => brushes).filter(madeInFiltered));
 }
 
 /**
