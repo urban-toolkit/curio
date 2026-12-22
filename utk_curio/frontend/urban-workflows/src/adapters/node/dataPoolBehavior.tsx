@@ -153,9 +153,8 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   const peers = useMemo(() => interactionPeers(poolEdges, data.nodeId), [poolEdges, data.nodeId]);
   const peersRef = useRef(new Map<string, InteractionRoute>());
   const [peerLeft, setPeerLeft] = useState(0);
-  // Whether the chart that left had made the newest selection, so the pool
-  // goes back to an older one.
-  const wentBackRef = useRef(false);
+  // The older selection the pool went back to when the chart of the newest left.
+  const wentBackToRef = useRef<unknown>(undefined);
   useEffect(() => {
     const linked = new Set([...peersRef.current.values()].map(({ from }) => from));
     peersRef.current = peers;
@@ -173,7 +172,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
     selectionsRef.current = kept;
     if (kept.size < held.size) {
       const [newest, before] = [kept, held].map((all) => Array.from(all.values()).pop());
-      wentBackRef.current ||= newest?.details !== before.details;
+      if (newest?.details !== before.details) wentBackToRef.current = newest?.details;
       setPeerLeft((count) => count + 1);
     }
   }, [peers]);
@@ -275,8 +274,6 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
           told.add(interaction);
         }
       }
-      const wentBack = wentBackRef.current && told.size === 0;
-      wentBackRef.current = false;
       const kept = Array.from(held.values());
       // No linked chart holds a selection any more: every layer's flags go.
       const nothingHeld = kept.length === 0;
@@ -451,7 +448,8 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
         // leaves the echo alone (#541) while the other charts show the rows
         // the modes resolved. One a draw told is named as no chart's: a map
         // drawn again, its pick lost, still shows the old flags. So is one the
-        // pool goes back to: its chart still shows the picks of the one that left.
+        // pool went back to: its chart still shows the picks of the one that left.
+        const wentBack = latest?.details === wentBackToRef.current;
         const selectionSource = wentBack || isDrawnAgainReport(latest?.details) ? undefined : latest?.nodeId;
         data.outputCallback(data.nodeId, clonedOutput,
           selectionSource ? { selectionEcho: true, selectionSource } : { selectionEcho: true });
