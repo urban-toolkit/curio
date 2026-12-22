@@ -846,6 +846,36 @@ of the person who asked leaves the count out while the view holds them all.
 - A view that no longer has the key field shows none, and its badge says so.
 - The dashboard page shows none.
 
+### Checking a network of lines
+
+Ask the View Analyst whether the lines of an Autark map join up, such as "Check
+the sidewalk network", and it finds the places where they do not. Its reply shows
+a card, such as "Network check: 19 problems in 39 lines", with how many there are
+of each kind:
+
+- **Ends short of a line**: a line ends within 3 m of another and does not reach
+  it.
+- **Crossings without a shared vertex**: two lines cross, or one ends on
+  another, and they have no corner in common there.
+- **Near-duplicate lines**: a line runs beside another all the way, within
+  1.5 m of it.
+- **Cut-off parts**: lines joined to each other and to nothing else.
+
+It then selects those lines on the map for everyone in the dataflow, as
+[an agent's selection](#an-agents-selection), and says which places look real,
+such as a path that ends at a wall. It changes no line: mend them with the tools
+of the [Map Editor](#the-map-editor-node), then ask it to check again.
+
+- It checks the lines as the map draws them, with the edits its Map Editor
+  holds, committed or not.
+- Ask for another distance than 3 m, from 0.5 to 10 m, when the lines are coarse
+  or run close together: "Check it again with 5 metres". Below 3 m, a
+  near-duplicate runs within half the distance you ask for.
+- The lines need a column that gives each its own id, such as `segment_id`, and
+  a coordinate system with an EPSG code. To be selected, their layer names that
+  column in `selectFields`.
+- A check takes at most 10,000 lines.
+
 ## Several inputs
 
 Data Loading, Python Computation, JS Computation, Data Pool, Simple View,
@@ -2639,7 +2669,8 @@ Agents are AI assistants you attach to your dataflow. The catalog lists six:
   finding with its evidence. It changes nothing.
 - **View Analyst**: looks at what the dataflow made: reads outputs, sees
   charts, maps and the images nodes made, selects in charts and maps for
-  everyone, and reads, changes and tries the dashboard.
+  everyone, checks the network of lines a map draws, and reads, changes and
+  tries the dashboard.
 
 Every dataflow you have or make starts with all six, in the left Tools panel's
 **Agent Catalog** dropdown.
