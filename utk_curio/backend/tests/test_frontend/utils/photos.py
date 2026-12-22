@@ -13,8 +13,12 @@ reads the numbers a map filled in and finds the tile whose edges they are.
 
 :meth:`PhotoService.seen` sets the recorded tiles out as a map that looks
 straight down (:class:`MapView`) shows them, and :func:`unlike_the_photo` says
-where a map's canvas shows something else. All of it but the page is tested in
-``tests/test_photos_in_a_page.py``.
+where a map's canvas shows something else.
+
+A map of an image that Curio's own server gives the tiles of asks no service:
+:func:`no_host_but_the_stacks` holds a page to that.
+
+All of it but the page is tested in ``tests/test_photos_in_a_page.py``.
 """
 
 from __future__ import annotations
@@ -239,6 +243,25 @@ def photo_service(
         service.end()
 
 
+@contextlib.contextmanager
+def no_host_but_the_stacks(page) -> Iterator[None]:
+    """Refuse every request of *page* to a host outside the test stack, and fail
+    as the block ends when there was one, naming each: a map drawn inside needs
+    no network. Enter it before the page opens. A map still on the page after
+    the block is refused too."""
+    asked: list[str] = []
+
+    def refuse(route) -> None:
+        asked.append(route.request.url)
+        route.abort()
+
+    page.route(_outside_the_stack(), refuse)
+    try:
+        yield
+    finally:
+        assert not asked, "the page asked hosts outside the test stack:\n" + "\n".join(dict.fromkeys(asked))
+
+
 # ---------------------------------------------------------------------------
 # What a map shows
 # ---------------------------------------------------------------------------
@@ -247,6 +270,8 @@ def photo_service(
 _RADIUS = 6378137.0
 #: How much wider than what it opens on a map's view is, as autk-map fits it.
 _TO_SPARE = 1.08
+#: How much a map's camera sees from the bottom of its canvas to the top.
+_FIELD_OF_VIEW = math.radians(45)
 #: How far a channel of a cell's mean color may be from the photo's: a map that
 #: is two pixels off its place still passes, one that is a tile off does not.
 NEAR = 14
@@ -286,6 +311,17 @@ class MapView:
         a latitude, and its *zoom*."""
         x, y = _from_to("EPSG:4326", "EPSG:3395").transform(*center)
         return cls(x, y, 2 * math.pi * _RADIUS / (256 * 2 ** zoom), width, height)
+
+    @classmethod
+    def standing(cls, view: dict, width: int, height: int) -> MapView:
+        """The view a map has now, wherever a person took it: *view* is what
+        the page tells of its camera (``window.__curio_mapViews``), whose places
+        are counted from the map's origin. The camera must look straight down."""
+        eye, look, origin = view["eye"], view["lookAt"], view["origin"]
+        assert math.dist(eye[:2], look[:2]) < eye[2] * 1e-4, (
+            f"the map does not look straight down: from {eye} it looks at {look}")
+        return cls(eye[0] + origin[0], eye[1] + origin[1], 2 * math.tan(_FIELD_OF_VIEW / 2) * eye[2] / height,
+                   width, height)
 
     def tiles(self, zoom: int) -> tuple[np.ndarray, np.ndarray]:
         """The tile of *zoom* in the middle of each column of pixels, and of each

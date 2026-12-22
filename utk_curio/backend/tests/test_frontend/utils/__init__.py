@@ -168,7 +168,7 @@ from .servers import (  # noqa: F401
     serve_built_frontend,
 )
 from .routes import close_after_routes, end_routes  # noqa: F401
-from .photos import MapView, PhotoService, photo_service, unlike_the_photo  # noqa: F401
+from .photos import MapView, PhotoService, no_host_but_the_stacks, photo_service, unlike_the_photo  # noqa: F401
 from .auth import (  # noqa: F401
     DEFAULT_TEST_PASSWORD,
     signup_e2e_user,

@@ -185,8 +185,9 @@ def _wrong_squares(canvas: np.ndarray, view: MapView) -> list[str]:
 # Dataflows
 # ---------------------------------------------------------------------------
 
-#: The basemap of the document an Autark node starts with when a photo feeds it.
-STARTS_WITH = {"source": {"urlTemplate": "input_0", "attribution": ""}}
+#: The basemap of the document an Autark node starts with when the county's photo
+#: feeds it: a double click selects its tiles, of the zoom the photo's row says.
+STARTS_WITH = {"source": {"urlTemplate": "input_0", "attribution": ""}, "isPick": True, "pickZoom": CHICAGO.z}
 
 
 def _loads(photo: str) -> str:
@@ -499,9 +500,10 @@ def test_a_photo_whose_service_names_a_tile_by_its_zoom_row_and_column_draws(
         before, asked = photo.asked_by_the_backend(backend), TileRequests(page)
         added = _add_photo(backend, token, USGS)
         camera = {"center": _corner(WASHINGTON), "zoom": WASHINGTON.z + 1}
+        starts_with = {**STARTS_WITH, "pickZoom": WASHINGTON.z}
         spec = _spec("A photo by zoom, row and column", [
             _node(LOADER, LOADING, 0, _loads(added)),
-            _map(MAP, {"basemap": STARTS_WITH, "layerRefs": [], "camera": camera}),
+            _map(MAP, {"basemap": starts_with, "layerRefs": [], "camera": camera}),
         ], [(LOADER, MAP, "in")])
         _open_and_run(page, base, _new_dataflow(backend, token, spec, added), MAP)
         frame_nodes(page, [MAP])
@@ -600,38 +602,47 @@ def _next(mode: str) -> str:
     return MODES[(MODES.index(mode) + 1) % len(MODES)]
 
 
-def _is_in(page, layer: str, mode: str):
-    """The button of *layer* in the map's open menu, which says that the layer
-    is in *mode* and what a press switches it to."""
-    button = node_locator(page, MAP).get_by_role("button", name=f"{layer}: {mode}. Switch to {_next(mode)}", exact=True)
+def _is_in(page, layer: str, mode: str, *, node: str = MAP):
+    """The button of *layer* in the open menu of *node*'s map, which says that
+    the layer is in *mode* and what a press switches it to."""
+    button = node_locator(page, node).get_by_role("button", name=f"{layer}: {mode}. Switch to {_next(mode)}", exact=True)
     expect(button).to_be_visible(timeout=15000)
     return button
 
 
-def _press(page, layer: str, *, now: str) -> None:
+def _press(page, layer: str, *, now: str, node: str = MAP) -> None:
     """Press the button of *layer*, in the mode *now*, which goes to the next.
     The menu makes its rows anew at each press."""
-    _is_in(page, layer, now).click()
-    _is_in(page, layer, _next(now))
+    _is_in(page, layer, now, node=node).click()
+    _is_in(page, layer, _next(now), node=node)
 
 
-def _pick(page, square: tuple, view: MapView) -> None:
+def _pick(page, square: tuple, view: MapView, *, node: str = MAP) -> None:
     """Double click, as a pick on an Autark map is made, on the middle of
-    *square* on the map, whose canvas shows *view*."""
+    *square*, its west, south, east and north in Web Mercator metres, on the map
+    of *node*, whose canvas shows *view*."""
     left, top, right, bottom = _place(square, view)
-    box = page.locator(f"#autk-grammar-map-{MAP}").bounding_box()
+    box = page.locator(f"#autk-grammar-map-{node}").bounding_box()
     assert box, "the map is not on the page"
     x = box["x"] + (left + right) / 2 * box["width"] / view.width
     y = box["y"] + (top + bottom) / 2 * box["height"] / view.height
-    assert page.evaluate(_ON_MAP_JS, {"id": MAP, "x": x, "y": y}), f"something lies over the map at {(x, y)}"
+    assert page.evaluate(_ON_MAP_JS, {"id": node, "x": x, "y": y}), f"something lies over the map at {(x, y)}"
     page.mouse.dblclick(x, y)
 
 
-def _rows_told(page) -> list | None:
-    """The rows the linked map was told are picked on the map, None before it
-    is told of any pick."""
-    for told in page.evaluate(_INTERACTIONS_JS, LINKED) or []:
-        if told.get("nodeId") == MAP:
+def _tiles_lit(drawn: dict, title: str = "Basemap", zoom: int = CHICAGO.z) -> list[str]:
+    """The ids of the tiles lit in the map tiles *title* of the map *drawn*
+    (:func:`_drawing`), in order. The map names each by its number: its row times
+    the columns of *zoom*, the zoom its tiles are selected at, and its column."""
+    numbers = _layer(drawn, title).get("highlighted") or []
+    return sorted(Tile(zoom, number % 2 ** zoom, number // 2 ** zoom).tile_id for number in numbers)
+
+
+def _rows_told(page, *, by: str = MAP, to: str = LINKED) -> list | None:
+    """What the node *to* was told is picked on the map *by* it is linked to,
+    None before it is told of any pick."""
+    for told in page.evaluate(_INTERACTIONS_JS, to) or []:
+        if told.get("nodeId") == by:
             return ((told.get("details") or {}).get("autk_selection") or {}).get("data")
     return None
 
@@ -644,14 +655,15 @@ def _is_told(page, rows: list, when: str) -> None:
         page.wait_for_timeout(250)
 
 
-def test_the_photos_button_in_the_maps_menu_goes_through_its_modes_and_a_pick_on_the_photo_selects_no_row(
+def test_the_photos_button_in_the_maps_menu_goes_through_its_modes_and_a_pick_on_the_photo_tells_its_tile_and_no_row(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    """A pick on a square tells the linked map its row. The photo's button in the
-    map's menu goes from Interaction only to Hover, to Click, which it takes from
-    the squares with their pick, to Hover + Click, and round again. A pick on the
-    photo lights a tile of it there, and tells the linked map of nothing, since a
-    tile is no row of a table."""
+    """A pick on a square tells the linked map its row: the squares have the
+    map's picks, though its photo's tiles can be selected too. The photo's button
+    in the map's menu goes from Interaction only to Hover, to Click, which it
+    takes from the squares with their pick, to Hover + Click, and round again. A
+    pick on the photo lights a tile of it there, and tells the linked map that
+    tile by its ``tile_id``, and none of the squares' rows."""
     backend, base = current_server, app_frontend.base_url
     page.emulate_media(reduced_motion="reduce")
     username, token = _account(backend, "menu_owner")
@@ -683,17 +695,20 @@ def test_the_photos_button_in_the_maps_menu_goes_through_its_modes_and_a_pick_on
         _is_in(page, SQUARES_TITLE, "Interaction only")
         _is_told(page, [], "once the photo has the picks")
 
-        def lit(now: dict) -> list:
-            return _layer(now, PHOTO_TITLE).get("highlighted") or []
+        def lit(now: dict) -> list[str]:
+            return _tiles_lit(now, PHOTO_TITLE)
 
+        # The middle of that square is on the edge between two tiles: either may be the one a pick takes.
+        under = [CHICAGO.tile_id, Tile(CHICAGO.z, CHICAGO.x, CHICAGO.y - 1).tile_id]
         _pick(page, SQUARES[row], view)
-        _drawing(page, MAP, lit, "a tile of the photo lit by a pick on it")
-        page.wait_for_timeout(2000)
-        assert _rows_told(page) == [], f"a pick on the photo tells the linked map {_rows_told(page)}"
+        tiles = lit(_drawing(page, MAP, lit, "a tile of the photo lit by a pick on it"))
+        assert len(tiles) == 1 and tiles[0] in under, f"a pick on the photo lights {tiles}, not one tile of {under}"
+        _is_told(page, [{"tile_id": tiles[0]}], "once a tile of the photo is picked")
 
         _press(page, PHOTO_TITLE, now="Click")
         _press(page, PHOTO_TITLE, now="Hover + Click")
         _drawing(page, MAP, lambda now: not lit(now), "no tile of the photo lit once it has no picks")
+        _is_told(page, [], "once the photo has no picks")
 
         # The squares take the picks back, and a pick tells their rows again.
         _press(page, SQUARES_TITLE, now="Interaction only")

@@ -439,16 +439,16 @@ function tiledMap(title: string, info: Record<string, unknown>, stats: Record<st
 }
 
 describe("the map tiles under a map's layers (`basemap`)", () => {
-  test("their title, whether they show, their opacity, and whether each tile the view needs came or was refused", () => {
-    const loading = { selectedTiles: 6, readyTiles: 2, fallbackTiles: 1, missingTiles: 3, idle: false };
+  test("their title, whether they show, their opacity, the zoom of those the view needs, and whether each of those came or was refused", () => {
+    const loading = { zoom: 17, selectedTiles: 6, readyTiles: 2, fallbackTiles: 1, missingTiles: 3, idle: false };
     expect(mapDrawingOf(tiledMap("Photo", { opacity: 0.6 }, loading).grammar)!.tiles).toEqual({
-      title: "Photo", shown: true, opacity: 0.6, selected: 6, ready: 2, missing: 3, settled: false,
+      title: "Photo", shown: true, opacity: 0.6, zoom: 17, selected: 6, ready: 2, missing: 3, settled: false,
     });
     const settled = { ...loading, readyTiles: 5, fallbackTiles: 0, missingTiles: 1, idle: true };
     expect(mapDrawingOf(tiledMap("Photo", { isSkip: true }, settled).grammar)!.tiles).toMatchObject({ shown: false, missing: 1, settled: true });
     // A map asks for no tile before it draws its first frame.
-    const unseen = { selectedTiles: 0, readyTiles: 0, missingTiles: 0, idle: true };
-    expect(mapDrawingOf(tiledMap("Photo", {}, unseen).grammar)!.tiles).toMatchObject({ selected: 0, settled: false });
+    const unseen = { zoom: null, selectedTiles: 0, readyTiles: 0, missingTiles: 0, idle: true };
+    expect(mapDrawingOf(tiledMap("Photo", {}, unseen).grammar)!.tiles).toMatchObject({ zoom: null, selected: 0, settled: false });
     expect(mapDrawingOf(legendMap(["Income"], "Income").grammar)!.tiles).toBeNull();
   });
 

@@ -10,12 +10,14 @@ So what it does is held here:
 - what it answers: the recorded tile as the service sent it, and nothing for one
   that was not recorded, for another host or while the service is down, with
   what no recorded tile answers named as the block ends;
+- that a page with no photo may ask the stack's host alone;
 - what a map should show, and that a canvas that shows something else is told.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import re
 import zipfile
 from io import BytesIO
@@ -26,7 +28,14 @@ import pytest
 from PIL import Image
 
 from utk_curio.backend.tests._support.tile_sources import TAKEN, autark_asks
-from utk_curio.backend.tests.test_frontend.utils import MapView, photo_service, photos, unlike_the_photo
+from utk_curio.backend.tests.test_frontend.utils import (
+    MapView,
+    no_host_but_the_stacks,
+    photo_service,
+    photos,
+    unlike_the_photo,
+)
+from utk_curio.backend.tests.test_frontend.utils.node_drawings import zoom_distance
 from utk_curio.backend.tests.test_frontend.utils.photos import CORPUS, PhotoService, _outside_the_stack
 from utk_curio.common.tile_grid import Tile, TileError, tile_at, tile_of_file, tile_of_id
 
@@ -236,6 +245,39 @@ def test_a_map_still_on_the_page_after_the_block_reaches_no_service():
     assert (photo.tiles, photo.hosts, photo.problems) == ([RECORDED], {"gis.cookcountyil.gov"}, [])
 
 
+#: A tile of a web map no test may ask for.
+ELSEWHERE = "https://tile.example.test/19/134528/194864.png"
+
+
+def test_a_page_with_no_photo_may_ask_the_stacks_host_alone_and_each_other_request_is_named():
+    page = Page()
+    with pytest.raises(AssertionError, match="hosts outside the test stack") as failed:
+        with no_host_but_the_stacks(page):
+            assert [page.ask(url).status for url in (ELSEWHERE, "https://fonts.example.test/one.woff2", ELSEWHERE)] == [
+                "failed"] * 3
+    assert str(failed.value).splitlines()[1:] == [ELSEWHERE, "https://fonts.example.test/one.woff2"], (
+        "each address is named once, in the order it was asked for")
+
+
+def test_a_page_with_no_photo_that_asks_no_other_host_passes_and_is_held_to_it_after_the_block():
+    page = Page()
+    with no_host_but_the_stacks(page):
+        pass
+    assert page.ask(ELSEWHERE).status == "failed", "a map still on the page reaches the network"
+
+
+def test_a_page_with_no_photo_that_fails_a_check_too_keeps_the_checks_words():
+    page = Page()
+    with pytest.raises(AssertionError, match=re.escape(ELSEWHERE)) as failed:
+        with no_host_but_the_stacks(page):
+            page.ask(ELSEWHERE)
+            raise AssertionError("the map draws nothing")
+    assert str(failed.value.__context__) == "the map draws nothing"
+    with pytest.raises(AssertionError, match="^the map draws nothing$"):
+        with no_host_but_the_stacks(Page()):
+            raise AssertionError("the map draws nothing")
+
+
 @pytest.mark.parametrize("url, outside", [
     ("https://gis.cookcountyil.gov/imagery", True), ("http://localhost.example.test/", True),
     ("https://127.0.0.1.example.test/", True), ("http://example.test/?of=http://localhost:8080/", True),
@@ -343,6 +385,29 @@ def test_the_view_of_a_camera_has_its_center_in_the_middle_and_its_zooms_tiles_a
     assert np.all(np.diff(columns) > 0) and np.all(np.diff(rows) > 0)
     closer, _rows = MapView.zoomed(_corner(), 20, WIDE, HIGH).tiles(19)
     assert closer[-1] - closer[0] == pytest.approx((columns[-1] - columns[0]) / 2)
+
+
+def test_the_view_a_map_has_now_is_read_from_where_its_camera_stands():
+    """The page tells a camera's place from the map's origin, which can be
+    anywhere: here the camera of a document, moved east and brought closer."""
+    opened = MapView.zoomed(_corner(), 19, WIDE, HIGH)
+    high = zoom_distance(19, {"crs": "EPSG:3395", "height": HIGH, "fovy": math.radians(45)})
+    origin = [opened.x - 40, opened.y + 25]
+
+    def standing(east: float, up: float) -> MapView:
+        return MapView.standing({"eye": [40 + east, -25, up], "lookAt": [40 + east, -25, 0], "origin": origin}, WIDE, HIGH)
+
+    now = standing(0, high)
+    assert (now.x, now.y, now.metres) == pytest.approx((opened.x, opened.y, opened.metres))
+    assert (now.width, now.height) == (WIDE, HIGH)
+    west, north = CORNER.metres[0], CORNER.metres[3]
+    x, y = standing(30, high / 2).pixel(west, north)
+    assert (x, y) == (pytest.approx(WIDE / 2 - 30 / (opened.metres / 2), abs=0.01), pytest.approx(HIGH / 2, abs=0.01))
+
+
+def test_the_view_of_a_map_that_does_not_look_straight_down_is_refused():
+    with pytest.raises(AssertionError, match="the map does not look straight down"):
+        MapView.standing({"eye": [0, -100, 200], "lookAt": [0, 0, 0], "origin": [0, 0]}, WIDE, HIGH)
 
 
 def test_a_canvas_that_shows_the_photo_is_alike(county, block, whole_county):
