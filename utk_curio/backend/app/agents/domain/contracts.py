@@ -206,7 +206,9 @@ def autk_view_problem(document: object) -> str | None:
     is known by its ``dataRef``, so no two plots are known by one name. Each
     link names a plot (its ``id``, else its ``dataRef``), a map by its ``id``
     and a layer of that map: its ``layer``, a layer's ``title``, else its
-    ``dataRef``, or without it a layer that draws the plot's table. Links
+    ``dataRef``, or without it a layer that draws the plot's table. A link
+    whose target names a plot and no map links two plots, which the grammar
+    draws and a node does not run yet (``autk_plot_link_problem``). Links
     join views: a document that draws none is told it runs nothing, not of
     its links. ``autkViewProblem`` is the node's twin, held to this function by the
     cases in ``autkGrammar.cases.json``."""
@@ -241,6 +243,8 @@ def autk_view_problem(document: object) -> str | None:
         if plot is None:
             return _fill(AUTK_VIEW_RULES["linkSource"], source=source)
         target_map = next((m for m in maps if _field_of(m, "id") == target), None)
+        if target_map is None and any(_plot_name(p) == target for p in plots):
+            continue
         if target_map is None:
             return _fill(AUTK_VIEW_RULES["linkTarget"], target=target)
         layer, table = _field_of(link, "layer"), _field_of(plot, "dataRef")
@@ -447,14 +451,64 @@ def autk_osm_elements_problem(document: object) -> str | None:
     return None
 
 
+def autk_plot_link_problem(document: object) -> str | None:
+    """What a document is told when one of its links joins two plots, else
+    None: the first link whose target names a plot (its ``id``, else its
+    ``dataRef``) and no map (by its ``id``), with where it is written, as a key
+    a node does not run yet is told (the file's ``plotToPlotLink``).
+    autk-grammar 5.7.4 draws such a link, and a node links a plot to a map
+    only. ``autkPlotLinkProblem`` is the node's twin."""
+    if not isinstance(document, dict):
+        return None
+    maps, plots = _list_of(document.get("map")), _list_of(document.get("plot"))
+    for path, link in _objects_at(document, "links[]"):
+        target = _field_of(link, "target")
+        if target is None or any(_field_of(m, "id") == target for m in maps):
+            continue
+        if any(_plot_name(p) == target for p in plots):
+            what = _fill(_AUTK_GRAMMAR["plotToPlotLink"], source=_shown(_field_of(link, "source")), target=target)
+            return _not_run_yet(what, path)
+    return None
+
+
+def autk_flow_data_problem(document: object) -> str | None:
+    """What a document is told when a map's ``flowData`` reads its trips from
+    a table a compute pass writes under a name of its own, else None: the
+    first such map, with where it is written, as a key a node does not run yet
+    is told (the file's ``flowDataOfPass``). Both are of one workspace, the
+    map's and the pass's. A pass that changes a table in place leaves the
+    columns the table was loaded with, which a ``flowData`` reads.
+    ``autkFlowDataProblem`` is the node's twin."""
+    if not isinstance(document, dict):
+        return None
+
+    def over(held: object) -> str | None:
+        table = _field_of(held, "dataRef")
+        viewpoints = held.get("viewpoints") if isinstance(held, dict) else None
+        return table if table is not None else _field_of(viewpoints, "dataRef")
+
+    for path, view in _objects_at(document, "map[]"):
+        table = _field_of(view.get("flowData") if isinstance(view, dict) else None, "dataRef")
+        if not table:
+            continue
+        for i, held in enumerate(_list_of(document.get("compute"))):
+            if (_field_of(held, "outputTableName") == table and over(held) != table
+                    and _workspace_of(held) == _workspace_of(view)):
+                return _not_run_yet(_fill(_AUTK_GRAMMAR["flowDataOfPass"], table=table, **{"pass": str(i)}), path)
+    return None
+
+
 def autk_key_problem(document: object) -> str | None:
     """What a document that writes a key a node does not run is told, else
     None: a key autk-grammar 5 renamed first, named with its new name
     (``AUTK_RENAMED_KEYS``), then a key a node does not run yet
     (``AUTK_NOT_RUN_YET``), the first the document writes, with where it is
-    written, then an OpenStreetMap table of its own read both as elements and
-    row by row (``autk_osm_elements_problem``), and last a compute pass over a
-    raster the document's own data writes (``autk_raster_pass_problem``).
+    written, then a link from one plot to another (``autk_plot_link_problem``),
+    then a map's trips read from a table a compute pass writes
+    (``autk_flow_data_problem``), then an OpenStreetMap table of its own read
+    both as elements and row by row (``autk_osm_elements_problem``), and last a
+    compute pass over a raster the document's own data writes
+    (``autk_raster_pass_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -471,7 +525,8 @@ def autk_key_problem(document: object) -> str | None:
         path = _written(document, rule)
         if path is not None:
             return _not_run_yet(rule["what"], path)
-    return autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document))
+    return (autk_plot_link_problem(document) or autk_flow_data_problem(document)
+            or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document)))
 
 
 #: autk-grammar's own words for what its run refuses in a document
@@ -694,14 +749,28 @@ AUTK_REQUIRED_KEYS: tuple[dict, ...] = (
 )
 
 
+#: What a node runs otherwise than the schema's words say, or not all of: the
+#: section of ``AUTK_GRAMMAR_PAGE`` that says what a node runs of it, by the
+#: definition that holds the key, and the key ("" for the definition itself).
+AUTK_NODE_WORDS: dict[tuple[str, str], str] = {
+    ("CameraSpec", "fitBounds"): "camera-fit-bounds",
+    ("UrbanSpec", "links"): "links", ("LinkSpec", ""): "links",
+    ("LinkSpec", "action"): "links-action", ("LinkSpec", "target"): "links-target",
+    ("MapSpec", "regions"): "regions", ("NamedRegionSpec", "name"): "region-name",
+    ("MapSpec", "flowData"): "flow-data", ("MapUiSpec", ""): "map-ui",
+}
+
+
 def autk_schema_curio_runs(schema: dict) -> dict:
     """A copy of *schema* without what a node does not run yet
     (``AUTK_NOT_RUN_YET``): each such key taken out of the objects that hold
-    it where it is written, and each kind a value names (a heatmap source)
-    out of its union. And with the keys the grammar's run requires where its
-    schema does not (``AUTK_REQUIRED_KEYS``) required. The agents' text and
-    reply schema are made from it, so an agent does not write what a node
-    refuses."""
+    it where it is written, and out of the names such an object takes, and
+    each kind a value names (a heatmap source) out of its union. And with the
+    keys the grammar's run requires where its schema does not
+    (``AUTK_REQUIRED_KEYS``) required, and a node's own words where the
+    schema's say otherwise (``AUTK_NODE_WORDS``). The agents' text and reply
+    schema are made from it, and the document check tells an agent what is
+    wrong from it, so an agent does not write what a node refuses."""
     schema = json.loads(json.dumps(schema))
     for rule in AUTK_NOT_RUN_YET:
         for place in _places(schema, rule["in"]):
@@ -712,6 +781,9 @@ def autk_schema_curio_runs(schema: dict) -> dict:
                 holder.get("properties", {}).pop(rule["key"], None)
                 if rule["key"] in holder.get("required", []):
                     holder["required"] = [name for name in holder["required"] if name != rule["key"]]
+                names = holder.get("propertyNames", {})
+                if rule["key"] in names.get("enum", []):
+                    names["enum"] = [name for name in names["enum"] if name != rule["key"]]
     for rule in AUTK_REQUIRED_KEYS:
         holder = _definition(schema, rule["definition"])
         for step in rule["path"]:
@@ -719,6 +791,10 @@ def autk_schema_curio_runs(schema: dict) -> dict:
         if isinstance(holder, dict) and rule["key"] in holder.get("properties", {}):
             if rule["key"] not in holder.get("required", []):
                 holder["required"] = [*holder.get("required", []), rule["key"]]
+    for (name, key), section in AUTK_NODE_WORDS.items():
+        node = _property(_definition(schema, name), key) if key else _definition(schema, name)
+        if node:
+            node["description"] = _autk_words(section)
     return schema
 
 
@@ -854,11 +930,13 @@ def _plot_required(schema: dict) -> list[str]:
 
 
 def map_layers(schema: dict) -> tuple[str, list[str]]:
-    """The map key that lists its layers, and what each layer requires."""
+    """The map key that lists its layers, and what each layer requires: the
+    list of ``MapLayerSpec``. A map lists other things too, such as its named
+    regions, and the schema can name that list first."""
     spec = _definition(schema, "MapSpec")
     for key, prop in spec.get("properties", {}).items():
         ref = prop.get("items", {}).get("$ref", "")
-        if ref:
+        if ref and unquote(ref.rsplit("/", 1)[-1]) == "MapLayerSpec":
             return key, _definition(schema, ref).get("required", [])
     return "", []
 
@@ -982,8 +1060,10 @@ def render_autk_region(schema: dict, label: str) -> str:
     lines.append("- " + _autk_words(
         "plot", description=props.get("plot", {}).get("description", ""), plot_fields=_every(_plot_required(schema)),
     ))
+    # What each mark draws, in the schema's words less its note on the adapter no node uses.
     for values, definition in _variants(schema, "PlotSpec", "mark"):
-        lines.append(f"  - {_either(values)}: {definition.get('description', '')}")
+        said = definition.get("description", "").split(" The deck.gl adapter ", 1)[0]
+        lines.append(f"  - {_either(values)}: {said}")
     lines.append("  - " + _autk_words("plot-keys"))
     elements = _said(schema, _definition(schema, "MapLayerSpec"), "osmElements")
     if elements:
@@ -1075,7 +1155,9 @@ def _view_lines(schema: dict) -> list[str]:
 #: The keys of a map, and of each of its layers, whose schema's words the
 #: ``autark`` skill gives below the map's line, one line each.
 AUTK_MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain")
-AUTK_LAYER_KEYS = ("layerType", "widthBy", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight")
+AUTK_LAYER_KEYS = (
+    "layerType", "widthBy", "widthScale", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight", "rgbBands",
+)
 
 
 def _map_key_lines(schema: dict) -> list[str]:

@@ -420,3 +420,76 @@ describe("the color scale of the layer a map keeps for its legend, shown or not"
     expect(mapDrawingOf(grammar).scale).toBeNull();
   });
 });
+
+describe("what a map draws of the keys autk-grammar 5.7.4 adds, as the e2e tests read it", () => {
+  // Read off the module, so a checkout without the reader fails each case on its own.
+  const { mapDrawingOf } = require("../../../adapters/node/autkMapState") as any;
+
+  /** A map of autk-map 5 with *layers*, and what else of it *more* sets. */
+  const mapOf = (layers: any[], more: Record<string, unknown> = {}) => ({ layerManager: { layers }, ...more });
+
+  test("a raster's cells, as a true color image or as values, and the size and number of a layer's points", () => {
+    const photo = {
+      layerInfo: { id: "photo" }, rasterMode: "rgb", isCategoricalRaster: false, rasterResX: 2, rasterResY: 1,
+      rasterData: new Float32Array([200, 40, 40, 255, 40.4, 160, 70, 255]), rasterValues: new Float32Array(0),
+    };
+    const classes = {
+      layerInfo: { id: "classes" }, rasterMode: "scalar", isCategoricalRaster: true, rasterResX: 1, rasterResY: 2,
+      rasterData: new Float32Array([31, 120, 180, 255, 51, 160, 44, 255]), rasterValues: new Float32Array([0, 1]),
+    };
+    const stops = {
+      layerInfo: { id: "stops", typeLayer: "points" }, layerRenderInfo: { pointSize: 12 },
+      pointInstances: new Float32Array([0, 0, 10, 5, 20, 10]),
+    };
+    const drawn = mapDrawingOf({ maps: [mapOf([photo, classes, stops])] });
+    const layer = (id: string) => drawn.layers.find((candidate: any) => candidate.id === id);
+    expect(layer("photo").raster).toEqual({
+      mode: "rgb", categorical: false, width: 2, height: 1, rgba: [200, 40, 40, 255, 40, 160, 70, 255], values: null,
+    });
+    expect(layer("classes").raster).toEqual({
+      mode: "scalar", categorical: true, width: 1, height: 2, rgba: [31, 120, 180, 255, 51, 160, 44, 255], values: [0, 1],
+    });
+    expect(layer("stops").raster).toBeNull();
+    expect(layer("stops").pointSize).toBe(12);
+    expect(layer("stops").points).toBe(3);
+    expect(layer("photo").pointSize).toBeNull();
+    expect(layer("photo").points).toBeNull();
+
+    // A raster of more cells than are read gives its size alone.
+    const big = { ...photo, rasterResX: 65, rasterResY: 64, rasterData: new Float32Array(65 * 64 * 4) };
+    expect(mapDrawingOf({ maps: [mapOf([big])] }).layers[0].raster).toEqual({
+      mode: "rgb", categorical: false, width: 65, height: 64, rgba: null, values: null,
+    });
+  });
+
+  test("the named selections, the trips and buildings the grammar read, and the terrain tiles", () => {
+    const region = { kind: "region", ring: [[0, 0], [1, 0], [1, 1], [0, 0]] };
+    const map = mapOf([], {
+      namedSelections: [
+        { name: "West", color: "#126a82", places: [region] },
+        { name: "Nowhere", color: "#6d28d9", places: [] },
+      ],
+      getTerrainTileStats: () => ({ readyTiles: 4, failedTiles: 0, complete: true, levels: 2 }),
+    });
+    const grammar = {
+      maps: [map],
+      getFlowRows: (index: number) => (index === 0 ? [0, 2] : undefined),
+      getBuildingAnalysis: (index: number) => (index === 0 ? { type: "visibility", picked: 0, scores: [0, 0.5] } : undefined),
+    };
+    const drawn = mapDrawingOf(grammar);
+    expect(drawn.namedSelections).toEqual([
+      { name: "West", color: "#126a82", regions: 1 },
+      { name: "Nowhere", color: "#6d28d9", regions: 0 },
+    ]);
+    expect(drawn.flowRows).toEqual([0, 2]);
+    expect(drawn.buildingAnalysis).toEqual({ type: "visibility", picked: 0, scores: [0, 0.5] });
+    expect(drawn.terrainTiles).toEqual({ readyTiles: 4, failedTiles: 0, complete: true });
+
+    // A map with none of them reads none.
+    const bare = mapDrawingOf({ maps: [mapOf([])] });
+    expect(bare.namedSelections).toEqual([]);
+    expect(bare.flowRows).toBeNull();
+    expect(bare.buildingAnalysis).toBeNull();
+    expect(bare.terrainTiles).toBeNull();
+  });
+});

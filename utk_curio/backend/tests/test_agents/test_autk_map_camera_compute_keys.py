@@ -1,15 +1,17 @@
-"""autk-grammar 5.3.0's map keys and 5.4.0's camera and compute keys reach
-Curio's agents as an Autark node runs them.
+"""autk-grammar 5.3.0's map keys, 5.4.0's camera and compute keys and 5.7.4's
+true color reach Curio's agents as an Autark node runs them.
 
 An Autark node draws a map raised on a raster's band (``terrain``), in a
 style of its own (``style``'s colors), its picked features and values it cannot
 color in colors of its own (``highlightColor``, ``invalidValueColor``), with or
 without autk-map's menu and legend (``showUi``); layers drawn as another type
-(``layerType``), with each line's own width (``widthBy``), in the legend
-(``legend``), with features hidden (``skippedComps``) or picked from the start
-(``pickedComps``), and buildings without a height raised at random
-(``buildingsZeroHeight``); a camera that looks at a point (``center``) and
-plays a tour (``motion``); and ``windows`` and ``clusters`` passes. So the
+(``layerType``), with each line's own width (``widthBy``) or its road's width
+scaled (``widthScale``), in the legend (``legend``), with features hidden
+(``skippedComps``) or picked from the start (``pickedComps``), buildings
+without a height raised at random (``buildingsZeroHeight``), and a raster's
+three bands in true color or decoded as classes (``rgbBands``); a camera that
+looks at a point (``center``) and plays a tour (``motion``); and ``windows``
+and ``clusters`` passes. So the
 ``autark`` skill names each in the schema's words, the reply schema a provider
 holds a reply to keeps each, in both flavors, and the agents' document check
 takes each, and refuses what the grammar's schema refuses. Everything is
@@ -58,6 +60,20 @@ DOCUMENTS = {
             "layerRefs": [{"dataRef": "input_0"}],
         },
     },
+    "a GeoTIFF in true color, one of class colors, and roads drawn wider": {
+        "data": [
+            {"type": "geotiff", "outputTableName": "photo",
+             "geotiffFileUrl": "utk_curio/backend/tests/test_frontend/data/autark_true_color_utm16n.tif"},
+            {"type": "geotiff", "outputTableName": "classes", "resampleMethod": "nearest",
+             "geotiffFileUrl": "utk_curio/backend/tests/test_frontend/data/autark_class_colors_utm16n.tif"},
+        ],
+        "map": {"layerRefs": [
+            {"dataRef": "photo", "rgbBands": ["band_1", "band_2", "band_3"]},
+            {"dataRef": "classes", "rgbBands": ["band_1", "band_2", "band_3"], "legend": True,
+             "colorMapDomain": ["water", "park", "road"], "colorMapCategoryColors": ["#1f78b4", "#33a02c", "#e31a1c"]},
+            {"dataRef": "input_0", "layerType": "roads", "widthScale": 2},
+        ]},
+    },
     "windows and clusters passes": {
         "compute": [
             {"type": "windows", "dataRef": "input_0", "floors": 3, "outputTableName": "windows"},
@@ -72,7 +88,9 @@ DOCUMENTS = {
 #: The keys of a map the autark skill gives in the schema's words, each on a line of its own.
 MAP_KEYS = ("style", "highlightColor", "invalidValueColor", "showUi", "terrain")
 #: The keys of a map's layer the autark skill gives in the schema's words, each on a line of its own.
-LAYER_KEYS = ("layerType", "widthBy", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight")
+LAYER_KEYS = (
+    "layerType", "widthBy", "widthScale", "legend", "skippedComps", "pickedComps", "buildingsZeroHeight", "rgbBands",
+)
 #: The keys of a map's camera autk-grammar 5.4.0 adds.
 CAMERA_KEYS = ("center", "motion")
 #: The compute passes autk-grammar 5.4.0 adds, by their ``type``.

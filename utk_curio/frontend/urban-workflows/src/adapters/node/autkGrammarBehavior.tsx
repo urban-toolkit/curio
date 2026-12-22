@@ -29,8 +29,8 @@ import { AutkSpecKind, autkOnlyDrawsItsInput, classifyAutkSpec, classifyAutkSpec
 import { autkKeyProblem, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
-    loadableSource, ownTableNames, passesAtHand, readAutkInput, selectFieldsOf, selectFieldsProblem, tableKeyOf, tablePositions, tablesToLoad,
-    withReadableHeights, writtenTables,
+    loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, selectFieldsOf, selectFieldsProblem, tableKeyOf, tablePositions,
+    tablesToLoad, tripsForMaps, withReadableHeights, writtenTables,
     type LoadOrder,
     type PreparedAutkInput,
 } from '../../utils/autkInput';
@@ -1671,6 +1671,19 @@ export const useAutkGrammarBehavior = (
                 for (const key of madeAfterPasses) {
                     if (!tableRows.has(key)) tableRows.set(key, { rows: undefined, own: true });
                 }
+                // Each map's trips (`flowData`) go to autk-db as a table of
+                // their own, from the rows of the table the document names:
+                // one the node holds as GeoJSON, else one of the input with no
+                // geometry (utils/autkInput tripsForMaps). The rows of a table
+                // a source after compute makes are not known yet.
+                const trips = tripsForMaps(spec, (key) => {
+                    if (madeAfterPasses.has(key)) return undefined;
+                    const held = dataSectionSources.filter((s) => s?.type === 'geojson' && tableKeyOf(s) === key).pop();
+                    if (!held) return preparedInput?.trips?.get(key);
+                    const features: any[] = Array.isArray(held.geojsonObject?.features) ? held.geojsonObject.features : [];
+                    return features.map((feature) => feature?.properties ?? {});
+                }, [...tableRows.keys(), ...documentTableRefs(spec), ...madeTables(spec)]);
+                spec = trips.spec;
                 // autk-db's loadGeojson throws on an empty FeatureCollection. Two
                 // consequences for sparse data (e.g. a PBF area with no parks, or a
                 // join that empties a layer):
@@ -1718,6 +1731,7 @@ export const useAutkGrammarBehavior = (
                     ...spec,
                     data: [
                         ...handed.map((source) => snapSourceToGrid(heightsAtUse(source, uses))),
+                        ...trips.sources,
                         ...resolveDataSourceUrls({ data: afterPasses }, false).data,
                     ],
                 };

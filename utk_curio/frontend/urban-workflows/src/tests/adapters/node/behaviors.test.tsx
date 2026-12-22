@@ -1403,7 +1403,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         /**
          * A grammar that exports each table as *exportOf* says; its map's layer
          * of *picking* is the one that picks. Each layer its map drew is listed
-         * with what the run handed autk-map for it, as autk-grammar 5.7.3's
+         * with what the run handed autk-map for it, as autk-grammar 5.7.4's
          * `mapLayers` lists it: the export's features with a geometry.
          */
         const exporting = (
@@ -2015,6 +2015,87 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         const errCall = setOutput.mock.calls.find((c: any[]) => c[0]?.code === 'error');
         expect(errCall![0].content).toContain('str is not a valid input type for the Autark node.');
         expect(api().fetchData.mock.calls.filter((c: any[]) => c[0] === 'art-s')).toHaveLength(0);
+      });
+
+      // A map's flowData reads the columns of its trips by name, so their rows
+      // reach autk-db as a JSON table of their own (utils/autkInput
+      // tripsForMaps): a DataFrame of trips needs no geometry.
+      describe("the trips a map's flowData reads", () => {
+        const ENDS = { origin: ['ox', 'oy'], destination: ['dx', 'dy'] };
+        const TRIPS = [{ ox: 0.1, oy: 0.2, dx: 1.1, dy: 1.2 }, { ox: 0.3, oy: 0.4, dx: 1.3, dy: 1.4 }];
+        const ZONES = { type: 'FeatureCollection', features: [{ type: 'Feature', geometry: point(0, 0), properties: { zone: 'n' } }] };
+        const errorsIn = (setOutput: jest.Mock) =>
+          setOutput.mock.calls.filter((c: any[]) => c[0]?.code === 'error').map((c: any[]) => c[0].content);
+
+        test("a node's DataFrame of them goes as that table alone, beside the layer", async () => {
+          const setOutput = jest.fn();
+          const frame = { dataType: 'dataframe', data: { ox: [0.1, 0.3], oy: [0.2, 0.4], dx: [1.1, 1.3], dy: [1.2, 1.4], fare: [9, 8] } };
+          const result = await callBehavior(
+            useAutkGrammarBehavior,
+            {
+              outputCallback: jest.fn(),
+              input: { dataType: 'outputs', data: [{ dataType: 'geodataframe', data: ZONES }, frame] } as any,
+            },
+            { setOutput },
+          );
+          await act(async () => {
+            await result.current.applyGrammar!(JSON.stringify({
+              map: { flowData: { dataRef: 'input_1', ...ENDS, limit: 10 }, layerRefs: [{ dataRef: 'input_0' }] },
+            }));
+          });
+          expect(errorsIn(setOutput)).toEqual([]);
+          const { data, map } = lastRunSpec();
+          expect(data.map((s: any) => s.outputTableName)).toEqual(['input_0', 'input_1_trips']);
+          expect(data[1]).toEqual({ type: 'json', jsonObject: TRIPS, outputTableName: 'input_1_trips' });
+          expect(map.flowData).toEqual({ dataRef: 'input_1_trips', ...ENDS, limit: 10 });
+        });
+
+        // A table the document loads keeps its place, which a layer, a plot or
+        // a pass reads. The sandbox hands a CSV's rows on as features with no
+        // geometry (autkDataCompile's plainTableRecord).
+        const loadingTrips = async (flowData: object) => {
+          api().fetchData.mockImplementation(async (path: string) => (path === 'art-trips'
+            ? { dataType: 'list', data: [
+              { dataType: 'dict', data: { name: 'zones', type: 'points', geojson: ZONES } },
+              { dataType: 'dict', data: { name: 'trips', geojson: {
+                type: 'FeatureCollection',
+                features: TRIPS.map((properties) => ({ type: 'Feature', geometry: null, properties })),
+              } } },
+            ] }
+            : { data: {}, dataType: 'dataframe' }));
+          const interpretCode = jest.fn(
+            (_unresolved, _code, _input, _inputTypes, cb) =>
+              cb({ stdout: [], stderr: '', output: { path: 'art-trips', dataType: 'list' } }),
+          );
+          const setOutput = jest.fn();
+          const result = await callBehavior(
+            useAutkGrammarBehavior, { outputCallback: jest.fn(), jsInterpreter: { interpretCode } as any }, { setOutput },
+          );
+          await act(async () => {
+            await result.current.applyGrammar!(JSON.stringify({
+              data: [
+                { type: 'geojson', outputTableName: 'zones', geojsonObject: ZONES },
+                { type: 'csv', outputTableName: 'trips', csvObject: [Object.keys(TRIPS[0]), ...TRIPS.map(Object.values)] },
+              ],
+              map: { flowData, layerRefs: [{ dataRef: 'zones' }] },
+            }));
+          });
+          return errorsIn(setOutput);
+        };
+
+        test('a table of them the document loads goes again as one', async () => {
+          expect(await loadingTrips({ dataRef: 'trips', ...ENDS })).toEqual([]);
+          const { data, map } = lastRunSpec();
+          expect(data.map((s: any) => [s.type, s.outputTableName]))
+            .toEqual([['geojson', 'zones'], ['geojson', 'trips'], ['json', 'trips_trips']]);
+          expect(data[2].jsonObject).toEqual(TRIPS);
+          expect(map.flowData).toEqual({ dataRef: 'trips_trips', ...ENDS });
+        });
+
+        test('a column no row of them has fails the node, named', async () => {
+          expect(await loadingTrips({ dataRef: 'trips', ...ENDS, origin: ['olon', 'oy'] }))
+            .toEqual([expect.stringContaining('flowData names olon, which no row of trips has.')]);
+        });
       });
 
       test('a raster is loaded into the grammar\'s own database with loadGeoTiff, at its own size, nearest, and drawn', async () => {
@@ -3477,6 +3558,89 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           map: [{ id: 'a', layerRefs: [{ dataRef: 'a' }] }, { id: 'a', layerRefs: [{ dataRef: 'a' }] }],
         },
         'Two maps or plots have the id "a"; an id names one view.',
+      ],
+      [
+        'a map whose params show controls beside it',
+        {
+          map: {
+            params: [{ name: 'Roads', target: 'opacity', layer: 'input_0', value: 0.5 }],
+            layerRefs: [{ dataRef: 'input_0' }],
+          },
+        },
+        'This spec uses "params" (their controls show beside the map, in a part of the page an Autark node does not have) '
+          + 'at map, which Curio does not run yet.',
+      ],
+      [
+        'a map whose flowData sums its trips up in a tripSummary',
+        {
+          map: {
+            regions: [{ name: 'West', color: '#1f77b4', ring: [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]] }],
+            flowData: {
+              dataRef: 'input_0', origin: ['olon', 'olat'], destination: ['dlon', 'dlat'],
+              tripSummary: { hour: 'hour', durationSeconds: 'seconds', fareUsd: 'fare' },
+            },
+            layerRefs: [{ dataRef: 'input_0' }],
+          },
+        },
+        'This spec uses "tripSummary" (its charts show beside the map, in a part of the page an Autark node does not have) '
+          + 'at map.flowData, which Curio does not run yet.',
+      ],
+      [
+        'a map whose flows draw arrows between its regions',
+        {
+          map: {
+            regions: [
+              { name: 'West', color: '#1f77b4', ring: [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]] },
+              { name: 'East', color: '#d62728', ring: [[-87.63, 41.87], [-87.62, 41.87], [-87.62, 41.88], [-87.63, 41.87]] },
+            ],
+            flows: [{ name: 'West to east', color: '#6d28d9', from: 'West', to: 'East', a: [-87.635, 41.873], b: [-87.625, 41.873] }],
+            layerRefs: [{ dataRef: 'input_0' }],
+          },
+        },
+        'This spec uses "flows" (their arrows lie over the map, not on it) at map, which Curio does not run yet.',
+      ],
+      [
+        'a map whose showUi turns its selection editor on',
+        { map: { showUi: { selection: true }, layerRefs: [{ dataRef: 'input_0' }] } },
+        'This spec uses "selection" (what a person draws with it lies over the map, not on it) at map.showUi, '
+          + 'which Curio does not run yet.',
+      ],
+      [
+        'a map whose flowData reads the table a compute pass writes',
+        {
+          compute: [{
+            dataRef: 'input_0', attributes: { km: 'km' }, wgslFunction: 'return km;', outputColumnName: 'far',
+            writeBack: true, outputTableName: 'speeds',
+          }],
+          map: {
+            flowData: { dataRef: 'speeds', origin: ['olon', 'olat'], destination: ['dlon', 'dlat'] },
+            layerRefs: [{ dataRef: 'input_0' }],
+          },
+        },
+        'This spec uses "flowData" over the table "speeds" that compute pass 0 writes at map, '
+          + 'which Curio does not run yet.',
+      ],
+      [
+        'a link whose action filters the map',
+        {
+          map: { id: 'city', layerRefs: [{ dataRef: 'input_0' }] },
+          plot: { id: 'heights', dataRef: 'input_0', mark: 'bar', axis: ['height'] },
+          links: [{ source: 'heights', target: 'city', action: 'filter' }],
+        },
+        'This spec uses a link\'s "action": "filter" (an Autark node\'s link lights on the map what the plot selects, '
+          + 'and hides nothing) at links[0], which Curio does not run yet.',
+      ],
+      [
+        'a link from one plot to another',
+        {
+          plot: [
+            { id: 'heights', dataRef: 'input_0', mark: 'bar', axis: ['height'] },
+            { id: 'floors', dataRef: 'input_0', mark: 'scatter', axis: ['height', 'floors'] },
+          ],
+          links: [{ source: 'heights', target: 'floors' }],
+        },
+        'This spec uses a link from the plot "heights" to the plot "floors" (an Autark node links a plot to a map only) '
+          + 'at links[0], which Curio does not run yet.',
       ],
     ])('%s fails the node before anything runs, naming the key', async (_what, spec, said) => {
       // The sandbox answers, as it does for any data-only node, so a node that
