@@ -414,7 +414,9 @@ def _refusal(refused, meta: dict, name: str, editor: Optional[str], above: list)
         return Refused(agent_text.message("network.misplaced", node=name))
     if code == "too-dense":
         return Refused(agent_text.message("network.too-dense", node=name))
-    if code == "too-large":
+    # A stored output past what the sandbox reads is too large too, with no
+    # line counted.
+    if code == "too-large" and "lines" in meta:
         return Refused(agent_text.message(
             "network.too-large", node=name, lines=f"{meta['lines']:,}", corners=f"{meta['corners']:,}",
             most_lines=f"{meta['mostLines']:,}", most_corners=f"{meta['mostCorners']:,}"))

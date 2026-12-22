@@ -499,6 +499,7 @@ def test_a_network_past_what_a_check_takes_says_its_size_and_the_bounds(app, cli
 @pytest.mark.parametrize("status, code, message_id, named", [
     (422, "too-dense", "network.too-dense", {"node": "Walks map"}),
     (503, "runner-unavailable", "network.read-failed", {"node": "Walks map", "status": 503}),
+    (400, "too-large", "network.read-failed", {"node": "Walks map", "status": 400}),
     (404, "not-found", "network.no-input", {"node": "Mend the walks", "above": "Sidewalks"}),
 ])
 def test_a_read_the_sandbox_does_not_make_says_why(app, client, flow, status, code, message_id, named):
