@@ -135,6 +135,21 @@ describe("the map as a Map Editor node feeding it asks", () => {
     expect(shown()).toEqual({ buildings: { shown: true, picks: false }, parks: { shown: true, picks: true } });
   });
 
+  test("a basemap that picked before a layer was shown alone picks again once the others show, and is never hidden", () => {
+    // The map's menu had given picking to the basemap's tiles.
+    const { map, grammar, shown } = pickingMap(["Aerial photo", "buildings", "parks"], "Aerial photo");
+    Object.assign(map.layerManager.layers[0].layerInfo, { typeLayer: "tiles" });
+    const before = snapshotBeforeSolo(grammar);
+    showForEdits(map, null, { solo: "buildings", picking: null }, before);
+    expect(shown()).toEqual({
+      "Aerial photo": { shown: true, picks: false }, buildings: { shown: true, picks: true }, parks: { shown: false, picks: false },
+    });
+    showForEdits(map, { solo: "buildings", picking: null }, { solo: null, picking: null }, before);
+    expect(shown()).toEqual({
+      "Aerial photo": { shown: true, picks: true }, buildings: { shown: true, picks: false }, parks: { shown: true, picks: false },
+    });
+  });
+
   test("guard: a snapshot that marks autk-map 4's isPick gives picking back to no layer", () => {
     // autk-map 5 names the layer that picks by isClick and ignores a key it does not know.
     const { map } = pickingMap(["buildings", "parks"], "buildings");

@@ -2231,8 +2231,7 @@ export const useAutkGrammarBehavior = (
                     // say, roads ends up marking surface features), the
                     // workspace of that layer's table, and the key columns the
                     // view names its rows by, if any (selectFields). A picked
-                    // map layer is the one that picks on that map when the pick
-                    // is made, else the map's first with isPick:true; a plot's
+                    // map layer is the one the pick names (`pickOn`); a plot's
                     // source is its dataRef.
                     const keysOf = (layerRef: string | undefined, view: DrawnView) => view.kind === 'map'
                         ? selectFieldsOf((Array.isArray(view.entry?.layerRefs) ? view.entry.layerRefs : [])
@@ -2296,12 +2295,12 @@ export const useAutkGrammarBehavior = (
                         });
                     };
 
-                    // A pick is on the layer that picks now on the map it was
-                    // made on, which can be another than the map's first
-                    // `isPick` layer: autk-grammar 5 names the map by `mapId`,
-                    // and the layer picked by its title, else its table
-                    // (autkMapState `pickOn`). A brush is the plot's its
-                    // `plotId` names; one that names none is the first plot's.
+                    // A pick is on the layer it names, by its title, else its
+                    // table, on the map its `mapId` names, whichever layer
+                    // picks by then. One on a layer the document does not
+                    // list, a basemap's tiles, selects nothing (autkMapState
+                    // `pickOn`). A brush is the plot's its `plotId` names; one
+                    // that names none is the first plot's.
                     const off1 = grammar.interactions.on('map:picking', ({ mapId, layerId, selection }) => {
                         const picked = pickOn(grammar, spec, mapId, layerId, panes);
                         if (picked) emitInteraction(selection, picked.table, { kind: 'map', index: picked.index, entry: picked.entry });

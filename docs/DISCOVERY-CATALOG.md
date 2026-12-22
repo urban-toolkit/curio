@@ -66,7 +66,7 @@ discovery/
 | Cook County Aerial Imagery 2025 | Request (an ArcGIS image service) | Public. One color aerial photo of a box in Cook County, Illinois, at the pixel size you choose, from the county's 2025 flight at 0.15 m. It names no license; its details quote the county's terms |
 | Rio de Janeiro Aerial Imagery 2024 | Request (an ArcGIS image service) | Public. The city's aerial photo of 2024 at 0.15 m, as map tiles (CC BY 4.0) |
 | New York State Aerial Imagery | Request (an ArcGIS map service) | Public. The most recent aerial photo of each place in the state, at about 0.3 m, as map tiles. It names no license; its details quote the state's terms |
-| Netherlands Aerial Imagery | Request (a WMS) | Public. The country's aerial photo of the most recent year, at 0.08 m, as map tiles (CC BY 4.0) |
+| Netherlands Aerial Imagery 2026 | Request (a WMS) | Public. The country's aerial photo of 2026 at 0.08 m, as map tiles (CC BY 4.0) |
 | France Aerial Imagery | Request (a WMS) | Public. The most recent aerial photo of each place in mainland France and Corsica, at 0.2 m, as map tiles (Licence Ouverte) |
 | United States Aerial Imagery (USGS) | Request (ready tiles) | Public. Aerial photos of the contiguous United States, as map tiles whose finest have pixels of about 2 m (public domain) |
 | Hugging Face models | Hugging Face | Public; a token opens the gated models your account can read. Image segmentation models a node can run |

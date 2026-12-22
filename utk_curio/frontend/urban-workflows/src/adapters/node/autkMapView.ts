@@ -14,7 +14,9 @@
  * is that of the geometry each layer drew, which autk-map keeps relative to
  * the map's origin and `fitBounds` takes in the world's coordinates.
  * A map that draws an input as map tiles is framed on that image too, whose
- * extent its run gives it (`drawsImageryIn`).
+ * extent its run gives it (`drawsImageryIn`), but where a tile service holds
+ * the image and the map's layers drew something: such an image can cover a
+ * whole country, so the map opens on its layers alone.
  * Buildings lift the camera by the tallest one (`fitBounds`' `height`), so
  * their roofs fit as flat ground would. The map's R key frames it the same
  * way, and `fitBounds` asks the map for a frame, since it draws on demand
@@ -303,28 +305,36 @@ export function drawnExtent(layers: any[]): MapExtent | null {
     return Number.isFinite(minX) ? { minX, minY, maxX, maxY, top } : null;
 }
 
-/** Set on a map that draws an input as map tiles: the extent of that image, in the world's coordinates. */
+/** Set on a map that draws an input as map tiles: the extent of that image, in the world's coordinates, and whether a tile service holds it. */
 const IMAGERY = Symbol.for('curio.autk.imagery');
+type Imagery = { extent: number[]; fromService: boolean };
 
 /**
  * Keep on *map* that the image it draws as map tiles lies in *extent*, west,
- * south, east and north in the map's CRS: autk-map asks for the tiles of its
- * view and knows no extent of theirs.
+ * south, east and north in the map's CRS, and whether a tile service holds it
+ * (*fromService*): autk-map asks for the tiles of its view and knows no extent
+ * of theirs.
  */
-export function drawsImageryIn(map: any, extent: readonly number[]): void {
-    if (extent.length === 4 && extent.every(Number.isFinite)) map[IMAGERY] = [...extent];
+export function drawsImageryIn(map: any, extent: readonly number[], fromService = false): void {
+    if (extent.length !== 4 || !extent.every(Number.isFinite)) return;
+    const imagery: Imagery = { extent: [...extent], fromService };
+    map[IMAGERY] = imagery;
 }
 
-/** The extent of all *map* draws, its layers and the image under them, in the world's coordinates, or null when it draws nothing. */
+/**
+ * The extent *map* is framed on, in the world's coordinates, or null when it
+ * draws nothing: all it draws, its layers and the image under them, or its
+ * layers alone when they drew something over an image a tile service holds.
+ */
 function shownExtent(map: any): MapExtent | null {
     const origin = originOf(map);
     if (!origin) return null;
     const [x, y] = origin;
     const layers = drawnExtent(map.layerManager?.layers ?? []);
-    const imagery = map[IMAGERY] as number[] | undefined;
+    const imagery = map[IMAGERY] as Imagery | undefined;
     const extents = [
         ...(layers ? [[layers.minX + x, layers.minY + y, layers.maxX + x, layers.maxY + y]] : []),
-        ...(imagery ? [imagery] : []),
+        ...(imagery && !(layers && imagery.fromService) ? [imagery.extent] : []),
     ];
     if (extents.length === 0) return null;
     return {
@@ -401,8 +411,9 @@ export function sizeMapsToCanvas(grammar: unknown, resizedWhileLoading = false):
 }
 
 /**
- * Frame *map* on its layers with autk-map's `fitBounds`, then turn it by its
- * camera; false when it drew nothing to frame or is not shown.
+ * Frame *map* on what it draws (`shownExtent`) with autk-map's `fitBounds`,
+ * then turn it by its camera; false when it drew nothing to frame or is not
+ * shown.
  */
 function frameMap(map: any): boolean {
     const camera = map?.camera;

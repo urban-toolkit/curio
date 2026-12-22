@@ -60,6 +60,16 @@ function frameNamed(frames: readonly GrammarFrame[], name: string): GrammarFrame
     ?? frames.find((frame) => namesOf(frame, frames).includes(name));
 }
 
+/**
+ * The input a map names to draw *frame* as map tiles, among *frames*, the
+ * node's input as it was read. Null when no input's name says this one, as of
+ * a named layer that is not all its input brings.
+ */
+export function mapTilesInputOf(frame: GrammarFrame, frames: readonly GrammarFrame[]): string | null {
+  const name = frame.name ? inputTableName(frame.circle) : autkTableName(frame);
+  return frameNamed(frames, name) === frame ? name : null;
+}
+
 /** The input names that name one of *frames*, in order, or the frames' own names when none does. None of no frames. */
 function inputsAmong(frames: readonly GrammarFrame[]): string[] {
   const places = Math.max(-1, ...frames.flatMap(({ index, circle }) => [index, circle])) + 1;

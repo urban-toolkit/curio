@@ -786,7 +786,7 @@ TILE_PLAN = {
             "19/150732/195600",
         ],
     },
-    "source.netherlands.aerial-imagery@1": {
+    "source.netherlands.aerial-imagery-2026@1": {
         "slug": "netherlands",
         "resource": "photo",
         "tiles": [

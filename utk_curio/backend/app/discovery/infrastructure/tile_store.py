@@ -4,7 +4,8 @@ One file a tile, ``<state>/source-tiles/<digest>/<2f>/<file id>.<jpg|png>``:
 *digest* stands for the service and the request the tile was asked for with
 (``request_form.request_digest``), so two sources that ask for the same picture
 share its file, and the last two digits of the file id spread a photo's tiles
-over 256 folders.
+over 256 folders. ``common/tile_files.py`` names all of these, since the
+sandbox finds a run's tiles by them too.
 
 A tile is here whole or not at all: it is written beside its place, flushed to
 disk and renamed into it, and one that is here is never written again. The
@@ -33,15 +34,9 @@ from typing import Callable, Iterable, Iterator
 
 from utk_curio.backend.app.common.owner_only_file import ensure_private_dir
 from utk_curio.backend.app.common.user_storage import curio_root
+from utk_curio.common.tile_files import EXTS, FOLDER, file_name, is_digest, shard
 from utk_curio.common.tile_grid import Tile
 from utk_curio.sandbox.isolation import exec_folders
-
-#: The folder of the state folder the tiles are in.
-FOLDER = "source-tiles"
-
-#: The endings a tile's file may have, by what its picture is
-#: (``providers/request.check_tile``).
-EXTS = ("jpg", "png")
 
 #: What the tiles nobody holds may take (``curio.py --source-tiles-max-gb``).
 ENV_CAP = "CURIO_SOURCE_TILES_MAX_GB"
@@ -59,7 +54,6 @@ IN_HAND_S = 10 * 60
 #: gone.
 LEFT_BEHIND_S = 60 * 60
 
-_DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 _FILE_RE = re.compile(r"([0-9a-f]{16})\.(?:%s)" % "|".join(EXTS))
 
 #: How the name of an unfinished file ends.
@@ -88,11 +82,6 @@ def root() -> Path:
     return curio_root() / FOLDER
 
 
-def file_name(tile: Tile, ext: str) -> str:
-    """The name of a tile's file, in its folder here and in a collection's."""
-    return f"{tile.file_id}.{ext}"
-
-
 def held(digest: str, tiles: Iterable[Tile], *, now: float | None = None) -> dict[Tile, Held]:
     """Those of *tiles* that are here, each marked as used now
     (:data:`IN_HAND_S`). A file with nothing in it is no tile."""
@@ -100,7 +89,7 @@ def held(digest: str, tiles: Iterable[Tile], *, now: float | None = None) -> dic
     photo = _photo(digest)
     found = {}
     for tile in tiles:
-        place = photo / _shard(tile)
+        place = photo / shard(tile)
         for ext in EXTS:
             path = place / file_name(tile, ext)
             try:
@@ -227,20 +216,14 @@ def sweep(
 
 def _photo(digest: str) -> Path:
     """The path of the folder that holds a request's tiles."""
-    if not _DIGEST_RE.fullmatch(digest):
+    if not is_digest(digest):
         raise ValueError(f"not a request's digest: {digest!r}")
     return root() / digest
 
 
-def _shard(tile: Tile) -> str:
-    """The name of the folder in it a tile belongs in: the last two digits of
-    its file id, which spread neighbors as no other two do."""
-    return tile.file_id[-2:]
-
-
 def _place(digest: str, tile: Tile) -> Path:
     """The path of the folder a tile belongs in."""
-    return _photo(digest) / _shard(tile)
+    return _photo(digest) / shard(tile)
 
 
 def _mark_used(path: Path, status: os.stat_result, now: float) -> None:

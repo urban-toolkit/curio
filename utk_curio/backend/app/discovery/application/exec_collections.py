@@ -13,6 +13,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
     MAX_DATASET_IDS,
     collection_ids_in_code,
 )
+from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
 from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound, SourceNotFound
 
 
@@ -199,14 +200,23 @@ def resolve_collections(
     mount's folder, and ``tail`` what each file's path there starts with
     before its relpath (``domain/bucket_mount.py``). While its mount is down
     it has ``unavailable``, why, which ``curio_load_collection`` raises; its
-    copies cached before are not read."""
+    copies cached before are not read.
+
+    A photo kept as map tiles has its ``kind`` alone: its row names no file, so
+    no mount is looked for and no folder is made for it."""
     from utk_curio.backend.app.discovery.application import bucket_mount_sources, cache_collection
     from utk_curio.backend.app.discovery.infrastructure import storage
 
     out = {}
     for collection in found_collections(ids, user_key, user=user, dataflow_id=dataflow_id, strict=strict):
+        if found is not None:
+            found[collection.id] = collection
         manifest = collection.manifest
         entry = {"kind": (collection.item.get("collection") or {}).get("kind")}
+        if is_photo_of_tiles(collection.item.get("collection")):
+            # Its one row names no file: its tiles come with a run's request.
+            out[collection.id] = entry
+            continue
         mount = None if manifest.provider.type == "folder" else bucket_mount_sources.ensure(manifest)
         if manifest.provider.type == "folder":
             entry["root"] = str(storage.storage_root(manifest))
@@ -223,8 +233,6 @@ def resolve_collections(
                 cache_collection.objects_dir(store_key, collection.id, create=store_key == user_key)
             )
         out[collection.id] = entry
-        if found is not None:
-            found[collection.id] = collection
     return out
 
 

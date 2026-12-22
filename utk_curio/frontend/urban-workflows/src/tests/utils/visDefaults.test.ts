@@ -72,14 +72,37 @@ const grouped = (counts: Counts) =>
     string[]
   >;
 
-const layersOf = (count: number, counts: Counts): StarterLayer[] =>
-  Array.from({ length: count }, (_, i) => ({ name: `table_${i}`, columns: grouped(counts) }));
+/** What the one row of a layer holds, by its column. */
+type Values = Readonly<Record<string, unknown>>;
 
-/** The `"key": "value"` pairs a description quotes, as JSON writes them. */
+/** *count* layers of those columns, each of one row that holds *row*, or only the one at *only*. */
+const layersOf = (count: number, counts: Counts, row?: Values, only?: number): StarterLayer[] =>
+  Array.from({ length: count }, (_, i) => ({
+    name: `table_${i}`,
+    input: `input_${i}`,
+    columns: grouped(counts),
+    ...(row && (only ?? i) === i ? { row } : {}),
+  }));
+
+const holdsRow = (needs: Values | undefined, row: Values | undefined) =>
+  needs === undefined ||
+  (row !== undefined && Object.entries(needs).every(([column, value]) => row[column] === value));
+
+/** The rows a layer is tried with: none, as a table of several has, and each rule's own, alone, among other columns, and with another value in each. */
+const EVERY_ROW: (Values | undefined)[] = [
+  undefined,
+  ...AUTK_STARTER_LADDER.flatMap(({ row }) =>
+    row === undefined
+      ? []
+      : [row, { count: 3, ...row }, Object.fromEntries(Object.keys(row).map((column) => [column, "other"]))]
+  ),
+];
+
+/** The `"key": "value"` pairs a description quotes, an empty text or an empty list among the values, as JSON writes them. */
 const quotedPairs = (description: string) =>
   Array.from(
-    description.matchAll(/"([^"]+)": "([^"]+)"/g),
-    ([, key, value]) => `"${key}":"${value}"`
+    description.matchAll(/"([^"]+)": ("[^"]*"|\[\])/g),
+    ([, key, value]) => `"${key}":${value}`
   );
 
 describe("the Vega-Lite ladder", () => {
@@ -135,21 +158,29 @@ describe("the Autark ladder", () => {
     expect(AUTK_STARTER_RULES.map((rule) => rule.id)).toEqual(ids);
   });
 
-  test("the first rule of the file whose layers and columns are present writes the document", () => {
+  test("the first rule of the file whose layers, row and columns are present writes the document", () => {
     for (const count of [0, 1, 2, 3]) {
-      for (const counts of EVERY_COUNTS) {
-        const layers = layersOf(count, counts);
-        const expected = AUTK_STARTER_LADDER.find(
-          (rule) => holds(rule.layers, count) && layers.every(() => meets(rule.columns, counts))
-        );
-        const doc = chooseAutkStarter(layers);
-        if (!expected) {
-          expect(doc).toBeNull();
-          continue;
+      for (const row of EVERY_ROW) {
+        // Every layer holds the row, and then the last of them alone: one is all a rule asks for.
+        for (const only of [undefined, count - 1]) {
+          for (const counts of EVERY_COUNTS) {
+            const layers = layersOf(count, counts, row, only);
+            const expected = AUTK_STARTER_LADDER.find(
+              (rule) =>
+                holds(rule.layers, count) &&
+                meets(rule.columns, counts) &&
+                layers.some((layer) => holdsRow(rule.row, layer.row))
+            );
+            const doc = chooseAutkStarter(layers);
+            if (!expected) {
+              expect(doc).toBeNull();
+              continue;
+            }
+            const rule = AUTK_STARTER_RULES.find((r) => r.id === expected.id);
+            expect(doc).toEqual(rule?.build(layers));
+            expect(Object.keys(doc ?? {})).toEqual([expected.produces]);
+          }
         }
-        const rule = AUTK_STARTER_RULES.find((r) => r.id === expected.id);
-        expect(doc).toEqual(rule?.build(layers));
-        expect(Object.keys(doc ?? {})).toEqual([expected.produces]);
       }
     }
   });
@@ -158,7 +189,7 @@ describe("the Autark ladder", () => {
     for (const rule of AUTK_STARTER_LADDER) {
       const counts = fewest(rule.columns);
       const found = AUTK_STARTER_LADDER.find(
-        (r) => holds(r.layers, rule.layers.least) && meets(r.columns, counts)
+        (r) => holds(r.layers, rule.layers.least) && meets(r.columns, counts) && holdsRow(r.row, rule.row)
       );
       expect(found?.id).toBe(rule.id);
     }
@@ -166,7 +197,7 @@ describe("the Autark ladder", () => {
 
   test("each document writes what its description quotes", () => {
     for (const rule of AUTK_STARTER_LADDER) {
-      const layers = layersOf(rule.layers.least, fewest(rule.columns));
+      const layers = layersOf(rule.layers.least, fewest(rule.columns), rule.row);
       const text = JSON.stringify(chooseAutkStarter(layers));
       for (const pair of quotedPairs(rule.description)) expect(text).toContain(pair);
     }

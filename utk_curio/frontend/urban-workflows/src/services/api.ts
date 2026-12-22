@@ -345,8 +345,15 @@ export async function fetchRaster(
 export type MapTilesAnswer =
     | {
         state: "ready";
-        /** The address of a tile, with `{z}`, `{x}` and `{y}` for its place: a signed link, which opens with no sign-in. */
+        /**
+         * The address of a tile, with `{z}`, `{x}` and `{y}` for its place: a
+         * signed link to this Curio, which opens with no sign-in. With
+         * `fromService`, the service's own address, with whichever of autk-map's
+         * blanks it takes: `{reverseY}` and `{bbox-epsg-3857}` too.
+         */
         urlTemplate: string;
+        /** Set when a tile service holds the image: a map asks that service for its tiles, and the address never lapses. */
+        fromService?: true;
         /** West, south, east and north, in degrees. */
         bounds: [number, number, number, number];
         minZoom: number;
@@ -354,8 +361,8 @@ export type MapTilesAnswer =
         tileSize: number;
         /** The image's credit, a text and never HTML, or null when it names none. */
         attribution: string | null;
-        /** How long the link lasts from when it was asked for, in seconds. */
-        expiresIn: number;
+        /** How long the link lasts from when it was asked for, in seconds; none for a service's address. */
+        expiresIn?: number;
     }
     /** Curio is preparing the image: the same is asked again in a moment. */
     | { state: "preparing" }
@@ -378,10 +385,11 @@ export function mapTilesRoute(fileName: string): string {
 /**
  * Ask for a link to the map tiles of the output *fileName*, a raster or a
  * table of a raster collection's files, for an Autark map to draw; `part`
- * picks one out of a tuple, a list or a dict, as `fetchRaster`'s does. It
- * never rejects: a request that got no answer is a refusal of status 0. The
- * link opens the image to whoever holds it, so nothing here writes it to the
- * console.
+ * picks one out of a tuple, a list or a dict, as `fetchRaster`'s does. A table
+ * that names an image a tile service holds is answered with that service's
+ * address, given as it came. It never rejects: a request that got no answer is
+ * a refusal of status 0. The link opens the image to whoever holds it, so
+ * nothing here writes it to the console.
  */
 export async function mintMapTiles(
     fileName: string,
@@ -406,15 +414,16 @@ export async function mintMapTiles(
     }
     if (status === 202) return { state: "preparing" };
     if (status === 200 && typeof body?.urlTemplate === "string" && Array.isArray(body.bounds)) {
+        const fromService = body.fromService === true;
         return {
             state: "ready",
-            urlTemplate: `${backendUrl()}${body.urlTemplate}`,
+            urlTemplate: fromService ? body.urlTemplate : `${backendUrl()}${body.urlTemplate}`,
             bounds: body.bounds,
             minZoom: body.minZoom,
             maxZoom: body.maxZoom,
             tileSize: body.tileSize,
             attribution: typeof body.attribution === "string" ? body.attribution : null,
-            expiresIn: body.expiresIn,
+            ...(fromService ? { fromService } : { expiresIn: body.expiresIn }),
         };
     }
     return {

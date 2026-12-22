@@ -197,27 +197,35 @@ class TestTheThreads:
             service.may_answer.set()
             assert loading.result(30) == Came(dict.fromkeys(row(6), HELD))
 
-    def two_runs(self, home, monkeypatch) -> list[str]:
+    def two_runs(self, home, monkeypatch) -> tuple[list[str], list[int]]:
         """Two runs of one tile each, of a service that takes one request at
-        once, whose calls wait for as long as it takes."""
+        once, whose calls wait for as long as it takes. And how many tiles were
+        asked for, each time the worker looked."""
         monkeypatch.setattr(tile_home, "ASK_S", 60)
-        return [home.begin(photo(at_once=1), asker, [tile]).run for asker, tile in zip((ONE, TWO), row(2))]
+        looked, hand_out = [], home._hand_out
+
+        def looks():
+            looked.append(len(home._rules._host(photo()).wants))
+            return hand_out()
+
+        monkeypatch.setattr(home, "_hand_out", looks)
+        return [home.begin(photo(at_once=1), asker, [tile]).run for asker, tile in zip((ONE, TWO), row(2))], looked
 
     def test_a_place_that_a_request_leaves_goes_to_the_next_at_once(self, home, service, monkeypatch):
         first, second = row(2)
-        runs = self.two_runs(home, monkeypatch)
+        runs, looked = self.two_runs(home, monkeypatch)
         service.may_answer.clear()
         with ThreadPoolExecutor() as callers:
             asks = [callers.submit(home.ask, runs[0], [first])]
             until(lambda: service.asked)
             asks.append(callers.submit(home.ask, runs[1], [second]))
-            until(lambda: askers_of(home, second))
+            until(lambda: 2 in looked)
             service.may_answer.set()
             assert [each.result(30) for each in asks] == [Came({first: HELD}), Came({second: HELD})]
 
     def test_so_does_the_place_of_a_tile_that_is_here_after_all(self, home, service, monkeypatch):
         first, second = row(2)
-        runs = self.two_runs(home, monkeypatch)
+        runs, looked = self.two_runs(home, monkeypatch)
         tile_store.keep(DIGEST, first, PICTURE.data, PICTURE.ext)
         looks, may_look, held = threading.Event(), threading.Event(), tile_store.held
 
@@ -231,7 +239,7 @@ class TestTheThreads:
             asks = [callers.submit(home.ask, runs[0], [first])]
             assert looks.wait(30)
             asks.append(callers.submit(home.ask, runs[1], [second]))
-            until(lambda: askers_of(home, second))
+            until(lambda: 2 in looked)
             may_look.set()
             assert [each.result(30) for each in asks] == [Came({first: HELD}), Came({second: HELD})]
         assert service.asked == [second]
@@ -239,9 +247,10 @@ class TestTheThreads:
     @pytest.mark.parametrize("mistake, ends", [
         (RuntimeError("a mistake of ours"), 0), (Blocked("no network here"), 3),
     ])
-    def test_a_place_is_freed_whatever_its_request_ends_with(self, home, service, monkeypatch, mistake, ends):
-        """And a mistake ends no thread, which goes on to the next tile."""
-        ended = []
+    def test_a_place_is_freed_whatever_its_request_ends_with(self, service, monkeypatch, mistake, ends):
+        """And a mistake ends no thread, which goes on to the next tile. One
+        that did end is replaced."""
+        home, ended = tile_home.Home(), []
         monkeypatch.setattr(threading, "excepthook", lambda thread: ended.append(thread.exc_value))
         monkeypatch.setattr(tile_rules, "AGAIN_AFTER_S", ())
         service.answers.update(dict.fromkeys(row(3), mistake))

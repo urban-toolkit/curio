@@ -10,11 +10,16 @@
  * holds it, for eight hours, so it goes into the copy of the document the
  * grammar runs and nowhere else (adapters/node/autkMapTiles).
  *
+ * The answer for an image that a tile service holds is that service's own
+ * address (`fromService`), which the map asks for its tiles. It is public and
+ * never lapses, so nothing renews it.
+ *
  * One link is held for each output and part, by the route it was asked on
  * (`mapTilesRoute`), in memory and for one sign-in. A run always asks, since
  * the server may have let an image's tiles go and makes them again when asked,
- * but goes on with the address it holds while that one opens the same image:
- * the browser then draws the tiles it kept.
+ * and a service's address may be another by then, but goes on with the address
+ * it holds while that one opens the same image: the browser then draws the
+ * tiles it kept.
  */
 import { autkMapTiles } from '../../contracts/autkGrammar';
 import { mapTilesRoute, mintMapTiles, type MapTilesAnswer } from '../../services/api';
@@ -25,9 +30,9 @@ import { describeError } from './autkRunSettlement';
 
 /** A link to an output's map tiles: where a tile is, and what a map needs to place, limit and credit them. */
 export type TilesLink = Omit<Extract<MapTilesAnswer, { state: 'ready' }>, 'expiresIn'> & {
-    /** When the page asks for another, by its own clock. */
+    /** When the page asks for another, by its own clock: `Infinity`, never, for a service's address. */
     renewAt: number;
-    /** When this one opens nothing more, by the same clock. */
+    /** When this one opens nothing more, by the same clock: never for a service's address. */
     lapsesAt: number;
 };
 
@@ -85,9 +90,13 @@ export function mayPass({ status }: TilesRefused): boolean {
     return status === 0 || status === 429 || status >= 500;
 }
 
-/** What *link* opens and for whom, as its token says it: all but its last two parts, when it was signed and the signature. */
-function opens({ urlTemplate }: TilesLink): string {
-    return urlTemplate.replace(/\.[\w-]+\.[\w-]+$/, '');
+/**
+ * What *link* opens and for whom, as its token says it: all but its last two
+ * parts, when it was signed and the signature. A service's address holds no
+ * token, so all of it says which image it opens.
+ */
+function opens({ urlTemplate, fromService }: TilesLink): string {
+    return fromService ? urlTemplate : urlTemplate.replace(/\.[\w-]+\.[\w-]+$/, '');
 }
 
 /**
@@ -118,7 +127,8 @@ export async function tilesLink(
             heldLinks().delete(key);
             return answer;
         }
-        const { expiresIn, ...given } = answer;
+        // An answer that names no end has none.
+        const { expiresIn = Infinity, ...given } = answer;
         const life = expiresIn * 1000;
         const link: TilesLink = {
             ...given,

@@ -75,6 +75,15 @@ const layerIdOfRef = (ref: any): string =>
 /** The layers the map *entry* of a document draws. */
 const refsOf = (entry: any): any[] => (Array.isArray(entry?.layerRefs) ? entry.layerRefs : []);
 
+/** The table that the layer of id *layerId* draws, among the layers *refs* of a map; null when none of them has that id. */
+function tableOfLayer(refs: readonly any[], layerId: string): string | null {
+    for (const ref of refs) {
+        const named = bareRef(ref?.dataRef);
+        if (named && layerIdOfRef(ref) === layerId) return named;
+    }
+    return null;
+}
+
 /**
  * The map of *grammar* a pick was made on, and the layers of *spec* it draws:
  * the map *mapId* names among *panes*, those of *spec* (its index, or its
@@ -111,20 +120,22 @@ export function pickingTableOf(
 ): string | null {
     const { map, refs } = pickedMap(grammar, spec, table, mapId, panes);
     const picking = idOf(map?.activeClickLayer);
-    if (!picking) return null;
-    for (const ref of refs) {
-        const named = bareRef(ref?.dataRef);
-        if (named && layerIdOfRef(ref) === picking) return named;
-    }
-    return null;
+    return picking ? tableOfLayer(refs, picking) : null;
 }
 
 /**
- * The map a pick was made on, by the `mapId` autk-grammar names it with, else
- * the map that draws the picked layer *layerId*, else the first; with its
- * entry of *spec* and the table picked: the one its layer that picks now
- * draws, else its entry's own picking layer's. Null for a `mapId` that names
- * no map among *panes*, those of *spec*.
+ * The map a pick was made on, with its entry of *spec* and the table picked.
+ * autk-grammar's `map:picking` names the map (*mapId*) and the layer the pick
+ * is on (*layerId*). The table is that layer's, even when another one picks by
+ * then: the map's menu can move picking from one layer to another, and what
+ * was picked on the first is then reported empty. Null for a layer that *spec*
+ * does not list on that map, whose numbers are no rows: a basemap's map tiles,
+ * or a layer autk-grammar adds itself (the circles of a `flowData`). Null too
+ * for a *mapId* that names no map among *panes*, those of *spec*.
+ *
+ * A pick that names no map is on the map that draws *layerId*, else the first.
+ * When either name is missing, the table is that of the layer that picks now,
+ * else of the entry's own picking layer.
  */
 export function pickOn(
     grammar: any,
@@ -133,9 +144,14 @@ export function pickOn(
     layerId?: string,
     panes?: ViewPanes | null,
 ): { index: number; entry: any; table: string | undefined } | null {
-    const { index } = pickedMap(grammar, spec, layerId, mapId, panes);
+    const { index, refs } = pickedMap(grammar, spec, layerId, mapId, panes);
     if (index < 0) return null;
     const entry = mapEntries(spec)[index];
+    // An empty id names a layer too: a basemap whose title is ''.
+    if (mapId !== undefined && layerId !== undefined) {
+        const table = tableOfLayer(refs, layerId);
+        return table === null ? null : { index, entry, table };
+    }
     return { index, entry, table: pickingTableOf(grammar, spec, layerId, mapId, panes) ?? pickLayerOf(entry) };
 }
 
@@ -374,17 +390,18 @@ export function soloMapLayer(
     for (const layer of layersOf(map)) {
         const id = idOf(layer);
         if (!id || isMapEditToolLayer(id)) continue;
+        const own = state?.[id];
+        if (own?.isClick === true) picking = id;
         // A basemap's tiles (autk-grammar 5.7.0's `basemap`) are no table:
-        // they stay under the layer shown alone, as the person left them.
+        // they stay under the layer shown alone, as the person left them. Only
+        // picking goes back to them, when they had it.
         if (layer?.layerInfo?.typeLayer === 'tiles') continue;
         if (table !== null) {
             set(id, { isSkip: id !== table, isColorMap: id === table && colorMapped });
             continue;
         }
         // Back to what the person had, or shown.
-        const own = state?.[id];
         set(id, { isSkip: own?.isSkip === true, ...(own && 'isColorMap' in own ? { isColorMap: own.isColorMap === true } : {}) });
-        if (own?.isClick === true) picking = id;
     }
     // One picking layer at a time: setting it takes picking off the others.
     if (table !== null) set(table, { isClick: true });

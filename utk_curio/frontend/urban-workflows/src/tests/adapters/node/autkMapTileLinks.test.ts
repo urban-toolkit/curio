@@ -2,8 +2,9 @@
  * The links a page holds to the map tiles of the outputs its Autark maps draw
  * as images (adapters/node/autkMapTileLinks): asked for again while the server
  * prepares an image, which can take minutes, held for the sign-in, the route,
- * the output and the part each was asked for, and what a run of a document has
- * of the inputs its maps draw so, or why it has none.
+ * the output and the part each was asked for, the address of a tile service
+ * that holds an image, which never lapses, and what a run of a document has of
+ * the inputs its maps draw so, or why it has none.
  */
 const mockMint = jest.fn();
 let mockRoute = "";
@@ -189,6 +190,47 @@ describe("a link held", () => {
         expect(await tilesLink(PHOTO)).toEqual(gone);
         expect(await tilesLink(PHOTO, { held: true })).toMatchObject({ state: "ready" });
         expect(mockMint).toHaveBeenCalledTimes(3);
+    });
+});
+
+describe("the address of the tile service that holds an image", () => {
+    const EDGES = "https://photos.example.test/export?bbox={bbox-epsg-3857}&size=256,256";
+    /** The server's answer for one: the service's own address, which names no end. */
+    const service = (urlTemplate = EDGES) => {
+        const { expiresIn: _none, ...answer } = ready({ urlTemplate, fromService: true });
+        return answer;
+    };
+
+    test("never lapses, so a map drawn again takes it as it is, however late", async () => {
+        mockMint.mockResolvedValue(service());
+        const first = await linkTo();
+        expect(first).toMatchObject({ urlTemplate: EDGES, fromService: true, renewAt: Infinity, lapsesAt: Infinity });
+        jest.setSystemTime(Date.now() + 1_000 * HOURS_8);
+        expect(await linkTo(PHOTO, { held: true })).toBe(first);
+        expect(mockMint).toHaveBeenCalledTimes(1);
+        // A run asks, and goes on with it when no answer comes.
+        mockMint.mockResolvedValue(refused(0));
+        expect(await linkTo()).toBe(first);
+        expect(mockMint).toHaveBeenCalledTimes(2);
+    });
+
+    test("is compared whole: one that differs only in its end is another image's", async () => {
+        const [older, newer] = [2023, 2025].map((year) => `https://photos.example.test/{z}/{x}/{y}.${year}.png`);
+        mockMint.mockResolvedValue(service(older));
+        await linkTo();
+        mockMint.mockResolvedValue(service(newer));
+        expect((await linkTo(PHOTO, { held: true })).urlTemplate).toBe(older);
+        expect((await linkTo()).urlTemplate).toBe(newer);
+        expect((await linkTo(PHOTO, { held: true })).urlTemplate).toBe(newer);
+    });
+
+    test("is given up when the server refuses the image", async () => {
+        mockMint.mockResolvedValueOnce(service());
+        await linkTo();
+        const gone = refused(404, "output-not-found", "its output is not on the server");
+        mockMint.mockResolvedValue(gone);
+        expect(await tilesLink(PHOTO)).toEqual(gone);
+        expect(await tilesLink(PHOTO, { held: true })).toEqual(gone);
     });
 });
 
