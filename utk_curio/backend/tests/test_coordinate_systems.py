@@ -108,7 +108,7 @@ def test_a_code_no_layer_of_the_map_can_be_in_is_not_found(ask, code):
     "text",
     [
         "3435", "EPSG:", "EPSG:3435 ", "EPSG:3435\n", "epsg:3435", "EPSG:4326+5703", "ESRI:102003'", "OGC:CRS84",
-        "urn:ogc:def:crs:EPSG::3435", "+proj=utm +zone=16 +datum=NAD83", 'GEOGCS["WGS 84"]', "NAD83 / UTM zone 16N",
+        "urn:ogc:def:crs:EPSG::3435", "+proj=utm +zone=16 +datum=NAD83", 'GEOGCS["WGS 84"]', "NAD83 UTM zone 16N",
     ],
 )
 def test_text_that_is_no_code_is_refused_and_builds_nothing(ask, monkeypatch, text):
@@ -123,6 +123,20 @@ def test_text_that_is_no_code_is_refused_and_builds_nothing(ask, monkeypatch, te
 
     assert (status, built) == (400, [])
     assert answer == {"error": "Name a coordinate system by its authority's code, as EPSG:3435 or ESRI:102003."}
+
+
+def test_text_with_a_slash_is_another_address_and_builds_nothing(ask, monkeypatch):
+    """A slash ends the code in the address, escaped or not, and no route
+    answers the address it makes: a system's own name, as PROJ writes it,
+    holds one."""
+    from utk_curio.sandbox.reads import geo_open
+
+    built = []
+    monkeypatch.setattr(geo_open, "authority_crs_on_the_map", built.append)
+
+    status, _ = ask("NAD83 / UTM zone 16N")
+
+    assert (status, built) == (404, [])
 
 
 def test_only_a_signed_in_person_is_answered(client):  # noqa: F811
