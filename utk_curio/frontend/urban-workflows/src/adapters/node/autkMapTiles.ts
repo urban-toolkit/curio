@@ -59,10 +59,10 @@ function viewOf([west, south, east, north]: TilesLink['bounds']): { center: [num
  * A map whose layers draw nothing takes its place in the world from the
  * camera's `center` and `zoom` alone, so each that the document leaves out is
  * the image's. Only that run reads them: Curio then frames the map itself, on
- * its layers and the image, and turns it by the document's own camera
- * (autkMapView). A `fitBounds`, which that framing stands in for, takes no
- * center beside it. A map on terrain keeps the view of its ground, unless it
- * has nothing else to take one from, and a `route` is a view of its own.
+ * what it draws, and turns it by the document's own camera (autkMapView). A
+ * `fitBounds`, which that framing stands in for, takes no center beside it. A
+ * map on terrain keeps the view of its ground, unless it has nothing else to
+ * take one from, and a `route` is a view of its own.
  */
 function cameraWith({ camera, terrain, layerRefs }: any, bounds: TilesLink['bounds']): any {
     const onItsGround = terrain && (terrain.tileSource === undefined || layerRefs?.length > 0);
@@ -183,7 +183,8 @@ export async function runWithTiles(grammar: { run(spec: any): Promise<unknown> }
     mapEntries(spec).forEach((entry, index) => {
         const map = grammarMaps(grammar)[index];
         const link = tiles.links.get(autkMapTilesInput(entry) ?? '');
-        if (core && map && link) drawsImageryIn(map, core.reprojectBounds(link.bounds, 'EPSG:4326', map.workspaceCrs));
+        if (!core || !map || !link) return;
+        drawsImageryIn(map, core.reprojectBounds(link.bounds, 'EPSG:4326', map.workspaceCrs), link.fromService);
     });
 }
 

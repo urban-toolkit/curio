@@ -240,6 +240,22 @@ describe("a map of the image alone", () => {
         expect([bounds[1], bounds[3]]).toEqual([expect.closeTo(south, 0), expect.closeTo(north, 0)]);
     });
 
+    test("is framed on its layers alone when a tile service holds the image, and on that image when it has none", async () => {
+        /** South and north of what a map of *entry* is framed on, in the CRS it draws in. */
+        const framedOn = async (entry: object) => {
+            const spec = { map: { basemap: basemap("input_0"), ...entry } };
+            const grammar = await run(spec, tilesOf({ input_0: fromService() }));
+            const fit = jest.spyOn(grammar.maps[0], "fitBounds");
+            frameMaps(grammar);
+            const [[, south, , north]] = fit.mock.calls[0] as [number[]];
+            return [south, north];
+        };
+        const at = (latitude: number) => expect.closeTo(inWorkspace(-87.65, latitude)[1], 0);
+        // The street lies along one latitude, south of the image.
+        expect(await framedOn(WALKS)).toEqual([at(41.7), at(41.7)]);
+        expect(await framedOn({})).toEqual([at(41.8), at(41.9)]);
+    });
+
     test("keeps what the document writes of its camera, and takes the rest from the image", () => {
         expect(cameraOf({})).toEqual({ center: MIDDLE, zoom: ZOOM });
         expect(cameraOf({ camera: { pitch: 40, zoom: 9 } })).toEqual({ center: MIDDLE, zoom: 9, pitch: 40 });
