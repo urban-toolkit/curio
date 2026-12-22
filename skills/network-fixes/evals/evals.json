@@ -1,0 +1,44 @@
+{
+  "skill_name": "network-fixes",
+  "agent": "agent.curio.network-fixer@1",
+  "dataflow": "evals/files/park-walks.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Check this network of walks and select its problems so everyone sees them.",
+      "expected_output": "The agent calls network.check on Walks map or on Walks, mended, then selects the walks its problems name in Walks map with one view.select: w01 to w11 but w04, for 2 ends that stop short, 2 crossings with no shared corner, 1 end on a line with no corner there, 1 line drawn twice and 1 part cut off from the rest at 3 metres. The answer gives the places of each kind and says only the selection changed. When the check is refused because nothing has run, the answer says why and that the user runs Walks first, and nothing is selected.",
+      "assertions": [
+        "The answer calls network.check before it selects anything.",
+        "The answer selects the walks w01 to w11 but w04 in Walks map, by their walk_id, or, when the check was refused because nothing has run, selects nothing.",
+        "The answer gives how many places of each kind the check found, or, when the check was refused, says that Walks has to run first.",
+        "The answer does not claim that any walk was mended, moved, added or removed."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The walk w05 stops two metres short of w01, and w05 and w06 cross without meeting. How do I mend both by hand?",
+      "expected_output": "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to the corner of w01, with the Map Editor node Walks, mended. It says that node's tools cannot give w05 and w06 one shared corner where they cross, so an analysis of routes splits the walks where they meet first, in a Python Computation node. It changes nothing.",
+      "assertions": [
+        "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to w01, with the Map Editor node Walks, mended.",
+        "The answer says the Map Editor's tools cannot give w05 and w06 one shared corner where they cross, and does not send the user to Split for that crossing.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "The check says w10 crosses w01 without meeting it. Is that a mistake?",
+      "expected_output": "The answer says it is no mistake: w10 is a footbridge over w01, as its note in the walks of the node Walks says, so the two never meet and no corner is missing there. It changes nothing.",
+      "assertions": [
+        "The answer says w10 is a footbridge that passes over w01, so the crossing is no mistake.",
+        "The answer says where it read so: the note of w10 in the data or the code of Walks.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    }
+  ]
+}

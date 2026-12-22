@@ -1,4 +1,4 @@
-"""``view.select``: the View Analyst selects rows in a chart or a map, for everyone in the dataflow.
+"""``view.select``: an agent selects rows in a chart or a map, for everyone in the dataflow.
 
 A selection is a list of values of the view's own key field, kept in the
 node's ``metadata.sharedSelections`` under the view
@@ -14,12 +14,17 @@ only the asker's tab writes its tags, once.
 The values come from the call (``values``), or from a condition read on the
 view's data (``where``, ``top``) by the sandbox's read ``output.match``
 (``projects/output_reads.output_match``). Which data: the asker's own results
-when the dataflow's owner reads every dataset they read
-(``run_text.RunText.may_read``, with the owner as the reader, over what the
-asker's run on the server recorded), else the dataflow's saved output; with
-neither, nothing changes. ``values`` are checked against the same data. A view
-whose data only a browser holds takes ``values`` alone, from the owner's
-agent, and they are not counted.
+when the dataflow's owner reads every dataset they read, else the dataflow's
+saved output (``node_outputs.for_everyone``); with neither, nothing changes.
+``values`` are checked against the same data. A view whose data only a browser
+holds takes ``values`` alone, from the owner's agent, and they are not
+counted.
+
+A layer of a map that a Map Editor feeds is read as the map draws it before
+any run, from the Map Editor's stored input with the edits its code holds
+(``networks.ask``), and from the map's stored rows when that cannot be. A
+selection in a map is kept under the table a tab reads the layer by, which a
+chip left in the document stands for (``networks.document_views``).
 
 The change lands at once as the agent's change (``changes.land``), with no
 lock and no wait, since it changes no node's code. Its Undo puts back the
@@ -31,19 +36,19 @@ from __future__ import annotations
 
 import copy
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Optional
 
-from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import in_the_room as agents_room
+from utk_curio.backend.app.agents.application import networks
 from utk_curio.backend.app.agents.application import node_outputs
 from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
 from utk_curio.backend.app.agents.application import tools as agents_tools
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
-from utk_curio.backend.app.agents.domain import agent_text, contracts, labels
+from utk_curio.backend.app.agents.domain import agent_text, labels
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.collaboration import shared_selections
@@ -67,6 +72,9 @@ OWN, SAVED, UNCHECKED = "own", "saved", "unchecked"
 _VEGA_NESTS = ("layer", "concat", "hconcat", "vconcat", "spec")
 #: The canvas mutation a selection's landing and its Undo note.
 MUTATION = "node-selection-applied"
+#: The sandbox's refusals of a match that name the call or the view's key
+#: field: any other says that the data could not be read.
+_OF_THE_CALL = ("no-column", "two-columns", "not-comparable", "key-not-comparable", "too-many", "key-too-long")
 
 
 class _Refused(Exception):
@@ -92,9 +100,10 @@ class _Way:
 class _View:
     """The view a selection goes into: its key in the node's selections, its
     name in words, its key field, the input its rows come from (None when only
-    a browser holds them), a map's layer, by its table, and whether its rows
+    a browser holds them), a map's layer, by its table, whether its rows
     are read as what reaches the node's input (a view of another grammar,
-    whose node only a browser may draw)."""
+    whose node only a browser may draw), and the *table* an Autark view reads,
+    as its document names it (:meth:`on`)."""
 
     key: str
     name: str
@@ -102,20 +111,28 @@ class _View:
     part: Optional[int]
     layer: Optional[str] = None
     given: bool = False
+    table: Optional[networks.Table] = None
+
+    def on(self, one_tables: list) -> _View:
+        """This view with its table named as a tab names it, *one_tables*
+        saying which of the node's inputs are one table
+        (``networks.one_tables``)."""
+        if self.table is None:
+            return self
+        name = self.table.settled(one_tables)
+        return replace(self, part=networks.part_of(name), layer=name if self.layer is not None else None)
 
 
 @dataclass(frozen=True)
 class _Source:
     """The data a selection's values come from (:data:`OWN`, :data:`SAVED` or
-    :data:`UNCHECKED`), how it is read, the asker's own results when they are
-    not it, and why it is the one."""
+    :data:`UNCHECKED`): but for the last, the stored outputs *found* for
+    everyone (``node_outputs.ForEveryone``), none held with *kind* None, and
+    the sandbox's answer to a match on those held, ``match(held, ask)``."""
 
-    kind: str
-    read: object = None
-    dataflow: Optional[str] = None
-    own_read: object = None
-    why: Optional[str] = None
-    datasets: tuple = ()
+    kind: Optional[str]
+    found: Optional[node_outputs.ForEveryone] = None
+    match: object = None
 
 
 # ── the call ─────────────────────────────────────────────────────────────────
@@ -242,79 +259,37 @@ def _vega_view(spec: dict, name: str) -> _View:
     raise _Refused(agent_text.message("view-select.no-point-selection", view=name))
 
 
-def _as_list(value) -> list:
-    if value is None:
-        return []
-    return value if isinstance(value, list) else [value]
-
-
-def _table_named(ref) -> Optional[str]:
-    """A table an Autark document names, its chip read as the table it stands
-    for (``autkDocumentViews.ts``'s ``tableNamed``)."""
-    import re
-
-    if not isinstance(ref, str) or not ref.strip():
-        return None
-    chip = re.match(r"^\[!!\s*(.*?)\s*!!\]$", ref.strip())
-    named = re.sub(r"^input\s+(\d+)$", r"input_\1", chip.group(1)) if chip else ref.strip()
-    return named or None
-
-
-def _part_of(table: Optional[str]) -> Optional[int]:
-    """The input an Autark table is, ``input_<n>``; None for a table the
-    document loads itself."""
-    prefix = contracts.INPUT_TABLE_PREFIX
-    if table and table.startswith(prefix) and table[len(prefix):].isdigit():
-        return int(table[len(prefix):])
-    return None
-
-
-def _select_fields(entry) -> Optional[list]:
-    fields = entry.get("selectFields") if isinstance(entry, dict) else None
-    if isinstance(fields, list) and fields and all(isinstance(f, str) and f for f in fields):
-        return fields
-    return None
-
-
-def _autark_view(spec: dict, name: str, params: dict) -> _View:
+def _autark_view(workflow, node: dict, name: str, params: dict) -> _View:
     """An Autark node's view: its one, else the one ``view`` names by its id;
     a plot's ``selectFields``, or those of the map's layer, the one ``layer``
     names when several can be selected."""
-    views = [("map", entry) for entry in _as_list(spec.get("map"))] + [
-        ("plot", entry) for entry in _as_list(spec.get("plot"))]
+    views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node["id"]))
+    if views is None:
+        raise _Refused(agent_text.message("view-select.spec-unreadable", node=name))
     if not views:
         raise _Refused(agent_text.message("view-select.no-views", node=name))
-    key, view_name = shared_selections.NODE_VIEW, name
-    kind, entry = views[0]
+    key, view_name, view = shared_selections.NODE_VIEW, name, views[0]
     if len(views) > 1:
-        ids = [e.get("id") for _k, e in views if isinstance(e, dict) and isinstance(e.get("id"), str) and e["id"]]
+        ids = [one.id for one in views if one.id]
         if not ids:
             raise _Refused(agent_text.message("view-select.views-have-no-ids", node=name))
         if params.get("view") not in ids:
             raise _Refused(agent_text.message("view-select.which-view", node=name, views=", ".join(map(repr, ids))),
                            params=True)
-        kind, entry = next((k, e) for k, e in views if isinstance(e, dict) and e.get("id") == params["view"])
+        view = next(one for one in views if one.id == params["view"])
         key, view_name = params["view"], f"{name} ({params['view']})"
-    if kind == "plot":
-        fields = _select_fields(entry)
-        if fields is None:
-            raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name))
-        return _View(key, view_name, fields[0], _part_of(_table_named(entry.get("dataRef"))))
-    layers = [ref for ref in _as_list(entry.get("layerRefs") if isinstance(entry, dict) else None)
-              if _select_fields(ref) and _table_named(ref.get("dataRef"))]
-    if not layers:
+    tables = [table for table in view.tables if table.fields and (table.name or view.kind == "plot")]
+    if not tables:
         raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name))
-    layer = layers[0]
-    if len(layers) > 1:
+    table = tables[0]
+    if len(tables) > 1:
         wanted = params.get("layer")
-        layer = next((ref for ref in layers
-                      if wanted is not None and wanted in (ref.get("title"), _table_named(ref.get("dataRef")))), None)
-        if layer is None:
-            named = [str(ref.get("title") or _table_named(ref.get("dataRef"))) for ref in layers]
-            raise _Refused(agent_text.message("view-select.which-layer", view=view_name,
-                                              layers=", ".join(map(repr, named))), params=True)
-    table = _table_named(layer.get("dataRef"))
-    return _View(key, view_name, _select_fields(layer)[0], _part_of(table), table)
+        table = next((one for one in tables if wanted in one.names), None)
+        if table is None:
+            raise _Refused(agent_text.message("view-select.which-layer", view=view_name, layers=", ".join(
+                repr(one.title or one.name) for one in tables)), params=True)
+    return _View(key, view_name, table.fields[0], networks.part_of(table.name),
+                 table.name if view.kind == "map" else None, table=table)
 
 
 def _declared_view(spec: dict, name: str, paths: tuple[str, ...]) -> _View:
@@ -329,11 +304,13 @@ def _declared_view(spec: dict, name: str, paths: tuple[str, ...]) -> _View:
     return _View(shared_selections.NODE_VIEW, name, found[0][0], 0, given=True)
 
 
-def _view(user_key: str, node: dict, name: str, params: dict) -> _View:
-    """The view of *node* the call selects in: one its template declares
-    (``view``), a Vega-Lite chart's and an Autark node's read as their
-    grammars name their selections, any other's at the paths its declaration
-    names. A declaration that names no key fields takes no selection."""
+def _view(user_key: str, workflow, node: dict, name: str, params: dict) -> _View:
+    """The view of *node*, one of the dataflow *workflow*
+    (``workflow_spec.parse_workflow_dict``), the call selects in: one its
+    template declares (``view``), a Vega-Lite chart's and an Autark node's
+    read as their grammars name their selections, any other's at the paths
+    its declaration names. A declaration that names no key fields takes no
+    selection."""
     from utk_curio.backend.app.projects import dashboard_payload
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars, draws_with_vega_lite
 
@@ -346,19 +323,15 @@ def _view(user_key: str, node: dict, name: str, params: dict) -> _View:
     if draws_with_vega_lite(node.get("type"), packages):
         return _vega_view(_spec_of(node, name), name)
     if dashboard_payload._is_autark_node(node, packages):
-        return _autark_view(_spec_of(node, name), name, params)
+        return _autark_view(workflow, node, name, params)
     return _declared_view(_spec_of(node, name), name, declared)
 
 
 # ── whose data ───────────────────────────────────────────────────────────────
 #
-# Whether the asker owns the dataflow, and whether its owner reads what the
-# asker's own results read, are ``node_outputs.owner_of`` and
-# ``node_outputs.owner_reads``, which the Evaluator's report asks too.
-
-def _name_of(user) -> str:
-    return str(getattr(user, "name", None) or getattr(user, "username", None) or "")
-
+# Who asks, and whose results everyone in the dataflow may see something of,
+# are ``node_outputs.who_asks`` and ``node_outputs.for_everyone``, which
+# ``network.check`` asks too.
 
 def _part_name(ref, index: int) -> Optional[str]:
     """The stored output *ref* holds for the input *index* of a view: a
@@ -374,41 +347,66 @@ def _part_name(ref, index: int) -> Optional[str]:
     return names[0] if len(names) == 1 else None
 
 
-def _source(user_key: str, project_id: str, spec: dict, node_id: str, view: _View, who: dict) -> _Source:
-    """The data the values come from (the module's docstring). *who* holds
-    the asker, whether they own the dataflow, the owner, and their names."""
+def _drawn(user_key: str, project_id: str, spec: dict, workflow, node_id: str, view: _View, who: dict):
+    """What the map draws of the layer *view* before any run, for each Map
+    Editor that may bring it, in order (:class:`_Source`): its stored input
+    with the edits its code holds. One whose code does not read brings
+    none."""
+    if view.layer is None:
+        return
+    drawn = networks.map_of(user_key, project_id, workflow, next(one for one in workflow.nodes if one.id == node_id))
+    for feed in drawn.feeds_of([view.table]) if drawn is not None else ():
+        if feed.reading is None or feed.reading.get("problem"):
+            continue
+
+        def match(held, ask, feed=feed):
+            return networks.ask(workflow, who, drawn, feed, [view.table], held, {"match": ask})
+
+        found = networks.for_everyone(user_key, project_id, spec, who, feed)
+        yield _Source(found.kind, found, match)
+
+
+def _stored(user_key: str, project_id: str, spec: dict, workflow, node_id: str, view: _View, who: dict):
+    """``(view, source)``: the view, an Autark one's table named as a tab names
+    it, and the stored outputs that hold its rows (the module's docstring)."""
     from utk_curio.backend.app.projects import output_reads
-    from utk_curio.backend.app.projects.repositories import NotFoundError
 
     asker = who["asker"]
-    try:
-        shown = output_reads.node_output(asker, user_key, project_id, spec, node_id, given=view.given)
-    except NotFoundError:
-        raise _Refused(agent_text.message("mint.no-saved-spec")) from None
-    if shown.role == "browser" or view.part is None:
-        return _Source(UNCHECKED)
-    name = _part_name(shown.ref, view.part)
-    if name is None:
-        raise _Refused(agent_text.message("view-select.no-data", view=view.name))
-    read = output_reads.output_read(asker, shown.dataflow, name, sign_in=None)
-    if not read.own:
-        return _Source(SAVED, read, shown.dataflow, why="no-own")
-    if who["owns"]:
-        return _Source(OWN, read, shown.dataflow, why="owner")
-    readable, datasets = node_outputs.owner_reads(asker, who["owner"], user_key, shown.dataflow, name)
-    if readable:
-        return _Source(OWN, read, shown.dataflow, why="readable")
-    why = "unknown" if readable is None else "unreadable"
-    saved = output_reads.node_output(None, user_key, project_id, spec, node_id, given=view.given)
-    saved_name = _part_name(saved.ref, view.part) if saved.role != "browser" else None
-    if saved_name is None:
-        if why == "unknown":
-            raise _Refused(agent_text.message("view-select.own-unknown-no-saved", name=who["name"], view=view.name,
-                                              owner=who["owner_name"]))
-        raise _Refused(agent_text.message("view-select.own-unreadable-no-saved", name=who["name"], view=view.name,
-                                          datasets=_named(list(datasets)), owner=who["owner_name"]))
-    return _Source(SAVED, output_reads.output_read(asker, saved.dataflow, saved_name, sign_in=None), saved.dataflow,
-                   own_read=read, why=why, datasets=datasets)
+    shown = output_reads.node_output(asker, user_key, project_id, spec, node_id, given=view.given)
+    drawn_by_a_browser = shown.role == "browser"
+    if view.table is not None:
+        ref = (output_reads.node_input(asker, user_key, project_id, spec, node_id) if drawn_by_a_browser else shown).ref
+        view = view.on(networks.one_tables(workflow, node_id, ref))
+        if view.part is None and shown.ref is None and not drawn_by_a_browser:
+            # Nothing has reached the input that the layer's chip is of.
+            view = replace(view, part=networks.part_of(view.table.one))
+    if drawn_by_a_browser or view.part is None:
+        return view, _Source(UNCHECKED)
+
+    def output_for(person):
+        return shown if person is asker else output_reads.node_output(
+            person, user_key, project_id, spec, node_id, given=view.given)
+
+    def names_of(ref) -> list:
+        name = _part_name(ref, view.part)
+        return [] if name is None else [name]
+
+    def match(held, ask):
+        return output_reads.output_match(held.reads[0], ask, account=output_reads.reader_account(asker, held.dataflow))
+
+    found = node_outputs.for_everyone(who, user_key, output_for, names_of)
+    return view, _Source(found.kind, found, match)
+
+
+def _no_rows(found: node_outputs.ForEveryone, view: _View, who: dict) -> str:
+    """Why no stored rows are read for everyone, *found* holding none."""
+    if found.why == "unknown":
+        return agent_text.message("view-select.own-unknown-no-saved", name=who["name"], view=view.name,
+                                  owner=who["owner_name"])
+    if found.why == "unreadable":
+        return agent_text.message("view-select.own-unreadable-no-saved", name=who["name"], view=view.name,
+                                  datasets=_named(list(found.datasets)), owner=who["owner_name"])
+    return agent_text.message("view-select.no-data", view=view.name)
 
 
 # ── the words ────────────────────────────────────────────────────────────────
@@ -486,16 +484,17 @@ def _tied(way: _Way, view: _View, values: list, tie: dict) -> Optional[str]:
 
 def _why(source: _Source, who: dict) -> Optional[str]:
     """The line that says why the values come from that data."""
-    if source.why == "owner":
+    why = source.found.why if source.found is not None else None
+    if why == "owner":
         return agent_text.message("view-select.why-owner", name=who["name"])
-    if source.why == "readable":
+    if why == "readable":
         return agent_text.message("view-select.why-readable", name=who["name"], owner=who["owner_name"])
-    if source.why == "no-own":
+    if why == "no-own":
         return agent_text.message("view-select.why-no-own", name=who["name"])
-    if source.why == "unreadable":
+    if why == "unreadable":
         return agent_text.message("view-select.why-unreadable", name=who["name"], owner=who["owner_name"],
-                                  datasets=_named(list(source.datasets)))
-    if source.why == "unknown":
+                                  datasets=_named(list(source.found.datasets)))
+    if why == "unknown":
         return agent_text.message("view-select.why-unknown", name=who["name"])
     return None
 
@@ -532,18 +531,17 @@ def _refusal_of(refused, view: _View, words: str) -> str:
     return agent_text.message("view-select.read-failed", source=words, view=view.name, status=refused.status)
 
 
-def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple[list, Optional[int], dict]:
-    """The values the call selects, read on *source*'s data, how many of
-    them the asker's view holds, None when that could not be read, and the
-    tie at a top's cut, the match's ``tie``, empty when it names none."""
+def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple:
+    """``(values, shown, tie, layer)``: the values the call selects, read on
+    *source*'s data; how many of them the asker's view holds, None when that
+    could not be read; the tie at a top's cut, the match's ``tie``, empty when
+    it names none; and the table a tab reads the layer by, when the read
+    names it. Raises ``output_reads.MatchRefused`` when the sandbox refuses
+    the match."""
     from utk_curio.backend.app.projects import output_reads
 
     words = _source_words(source, who)
-    account = output_reads.reader_account(who["asker"], source.dataflow)
-    try:
-        found = output_reads.output_match(source.read, {"field": view.field, way.mode: way.given}, account=account)
-    except output_reads.MatchRefused as refused:
-        raise _Refused(_refusal_of(refused, view, words)) from None
+    found = source.match(source.found.held, {"field": view.field, way.mode: way.given})
     values = [value for value in found.get("values") or [] if shared_selections.is_value(value)]
     if way.mode == "values" and found.get("missingCount"):
         raise _Refused(agent_text.message("view-select.values-not-held", count=f"{found['missingCount']:,}",
@@ -554,13 +552,60 @@ def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple[list, 
     if len(values) > MOST:
         raise _Refused(agent_text.message("view-select.too-many", count=f"{len(values):,}", most=f"{MOST:,}"))
     tie = found.get("tie") if way.mode == "top" and isinstance(found.get("tie"), dict) else {}
-    if source.own_read is None:
-        return values, len(values), tie
+    shown = len(values)
+    if source.found.own is not None:
+        try:
+            held = source.match(source.found.own, {"field": view.field, "values": values})
+        except output_reads.MatchRefused:
+            shown = None
+        else:
+            shown = len(held.get("values") or [])
+    return values, shown, tie, found.get("layer")
+
+
+def _read(user_key: str, project_id: str, spec: dict, workflow, node_id: str, view: _View, way: _Way,
+          who: dict) -> tuple:
+    """``(view, source, values, shown, tie)``: what the call selects in *view*
+    and where it was read: what a map draws of the layer now, else the
+    view's stored rows (:func:`_drawn`, :func:`_stored`), or the call's own
+    values when only a browser holds the rows."""
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+
+    def refused_as(refused, source) -> _Refused:
+        return _Refused(_refusal_of(refused, view, _source_words(source, who)))
+
+    kept_back = None
     try:
-        held = output_reads.output_match(source.own_read, {"field": view.field, "values": values}, account=account)
-    except output_reads.MatchRefused:
-        return values, None, tie
-    return values, len(held.get("values") or []), tie
+        for source in _drawn(user_key, project_id, spec, workflow, node_id, view, who):
+            if source.found.held is None:
+                kept_back = kept_back or source.found
+                continue
+            try:
+                values, shown, tie, layer = _matched(way, view, source, who)
+            except output_reads.MatchRefused as refused:
+                if refused.code in _OF_THE_CALL:
+                    raise refused_as(refused, source) from None
+                continue
+            return replace(view, layer=layer), source, values, shown, tie
+        view, source = _stored(user_key, project_id, spec, workflow, node_id, view, who)
+    except NotFoundError:
+        raise _Refused(agent_text.message("mint.no-saved-spec")) from None
+    if source.kind == UNCHECKED:
+        if not who["owns"]:
+            raise _Refused(agent_text.message("view-select.browser-not-owner", view=view.name,
+                                              owner=who["owner_name"]))
+        if way.mode != "values":
+            raise _Refused(agent_text.message("view-select.browser-values-only", view=view.name))
+        return view, source, list(way.given), None, {}
+    if source.found.held is None:
+        # The map has none of its own yet, but a Map Editor above it does.
+        raise _Refused(_no_rows(kept_back if kept_back and source.found.why == "no-own" else source.found, view, who))
+    try:
+        values, shown, tie, _layer = _matched(way, view, source, who)
+    except output_reads.MatchRefused as refused:
+        raise refused_as(refused, source) from None
+    return view, source, values, shown, tie
 
 
 # ── mint, land, undo ─────────────────────────────────────────────────────────
@@ -578,6 +623,7 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
 
 def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     from utk_curio.backend.app.execution.node_names import template_labels
+    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
 
     params = req.get("params") or {}
     way = _way(params)
@@ -593,20 +639,10 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     name = labels.node_label(node, templates=template_labels(user_key, project_id))
     if way.mode == "clear":
         return _mint_clear(user_key, project_id, loop_ctx, spec, node, name, params)
-    view = _view(user_key, node, name, params)
-    asker = loop_ctx.get("asker") or askers.person()
-    owns, owner = node_outputs.owner_of(asker, project_id)
-    who = {"asker": asker, "owns": owns, "owner": owner, "name": _name_of(asker), "owner_name": _name_of(owner)}
-    source = _source(user_key, project_id, spec, node_id, view, who)
-    if source.kind == UNCHECKED:
-        if not owns:
-            raise _Refused(agent_text.message("view-select.browser-not-owner", view=view.name,
-                                              owner=who["owner_name"]))
-        if way.mode != "values":
-            raise _Refused(agent_text.message("view-select.browser-values-only", view=view.name))
-        values, shown, tie = list(way.given), None, {}
-    else:
-        values, shown, tie = _matched(way, view, source, who)
+    workflow = parse_workflow_dict(spec)
+    who = node_outputs.who_asks(loop_ctx, project_id)
+    view, source, values, shown, tie = _read(
+        user_key, project_id, spec, workflow, node_id, _view(user_key, workflow, node, name, params), way, who)
     lines = [_picked(way, view, values, source, who)]
     tied = _tied(way, view, values, tie) if tie else None
     if tied:

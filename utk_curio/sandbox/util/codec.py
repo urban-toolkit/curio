@@ -112,11 +112,11 @@ def is_geospatial_frame(value):
 
 def frame_of_features(features):
     """The GeoDataFrame of *features*, a FeatureCollection's. With no features
-    it has its geometry column too, which ``from_features`` makes from the
-    rows it reads: a layer with no rows, such as a new one in Map Editor with
-    nothing drawn in it yet, is a geo table (:func:`is_geospatial_frame`), so
-    it keeps its layer's name and coordinate system, and can be written as
-    GeoJSON."""
+    it has its geometry column too, which ``from_features`` of geopandas
+    before 1.2 makes from the rows it reads: a layer with no rows, such as a
+    new one in Map Editor with nothing drawn in it yet, is a geo table
+    (:func:`is_geospatial_frame`), so it keeps its layer's name and coordinate
+    system, and can be written as GeoJSON."""
     return gpd.GeoDataFrame.from_features(features, columns=None if features else ["geometry"])
 
 
@@ -1388,6 +1388,28 @@ def index_as_columns(frame, names=None):
     if all(isinstance(label, str) and label == name for label, name in zip(frame.columns, columns)):
         return frame
     return frame.set_axis(pd.Index(columns, dtype=object), axis=1)
+
+
+def named_levels_as_columns(frame):
+    """``(table, names)``: *frame* with a column after its own for each level of
+    its row labels that has a name, such as ``street`` after
+    ``dissolve(by="street")``, as the page shows a geo table, and the names of
+    those levels. The labels stay as they are, and a category's are the values
+    they are in the column. A ``RangeIndex`` has none, as a stored geo table
+    keeps its numbers in no column, and a level named as one of the columns is
+    not shown by that name."""
+    index = frame.index
+    names = [] if isinstance(index, pd.RangeIndex) else [
+        name for name in index.names if name is not None and name not in frame.columns and index.names.count(name) == 1
+    ]
+    if not names:
+        return frame, names
+    shown = frame.copy(deep=False)
+    shown.__dict__["metadata"] = frame.__dict__.get("metadata")
+    for name in names:
+        level = index.get_level_values(name)
+        shown[name] = pd.Index(level.tolist()) if isinstance(level.dtype, pd.CategoricalDtype) else level
+    return shown, names
 
 
 def _as_label(value):

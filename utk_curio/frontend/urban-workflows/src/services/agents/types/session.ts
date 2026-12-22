@@ -255,11 +255,35 @@ export interface AgentReportPart {
   askedBy: { account?: string; name?: string };
 }
 
+/** A check of a network of lines (`network.check`): its call and its counts.
+ * It names none of the lines, since everyone in the dataflow reads the chat. */
+export interface AgentNetworkCheckPart {
+  type: "networkCheck";
+  tool: string;
+  /** The map, or the Map Editor that feeds it, that the call named. */
+  nodeId: string;
+  layer: string;
+  key: string;
+  /** How far from a line an end that stops short of it is at most, in metres. */
+  tolerance: number;
+  /** The lines checked, and those the problems name. */
+  lines: number;
+  linesInProblems: number;
+  counts: Record<"end" | "crossing" | "touch" | "duplicate" | "part", number>;
+  /** The ends near no line. */
+  openEnds: number;
+  /** How near two lines run that are one drawn twice, in metres. */
+  beside: number;
+  /** How many lines each of the first parts cut off from the rest has. */
+  parts: number[];
+}
+
 export type AgentContentPart =
   | AgentSuggestedPromptsPart
   | AgentCallNotRunPart
   | AgentPicturePart
   | AgentReportPart
+  | AgentNetworkCheckPart
   | AgentCandidatesElsewherePart
   | AgentCardPart
   | AgentProposalPart

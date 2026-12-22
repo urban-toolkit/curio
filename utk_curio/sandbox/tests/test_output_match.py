@@ -337,6 +337,30 @@ def test_an_index_level_is_a_column(here):
     assert (status, body["values"]) == (200, [1142, 1207])
 
 
+def test_a_geo_tables_row_labels_are_a_column_when_they_have_a_name(here):
+    """The page shows the streets of ``dissolve(by="street")`` as the column
+    ``street``, which a map selects by, and shows labels with no name as
+    none."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    streets = gpd.GeoDataFrame(
+        {"street": ["Ash", "Ash", "Elm"], "length_m": [120, 80, 60]},
+        geometry=[LineString([(0, k), (1, k)]) for k in range(3)], crs="EPSG:4326",
+    ).dissolve(by="street", aggfunc="sum")
+    art_id = _stored(streets)
+
+    status, body = _match(art_id, {"field": "street", "top": {"column": "length_m", "n": 1}})
+    assert (status, body["values"]) == (200, ["Ash"]), body
+    status, body = _match(art_id, {"field": "street", "values": ["Elm", "Oak"]})
+    assert (status, body["values"], body["missing"]) == (200, ["Elm"], ["Oak"]), body
+    status, body = _match(art_id, {"where": {"column": "street", "op": "=", "value": "Elm"}, "rows": 5})
+    assert status == 200 and body["rows"][0]["cells"]["street"] == "Elm", body
+
+    status, body = _match(_stored(streets.rename_axis(None)), {"field": "index", "values": ["Ash"]})
+    assert (status, body["error"]) == (400, "no-column"), body
+
+
 def test_at_most_ten_thousand_keys_and_more_is_refused_with_the_count(here):
     """A match names at most 10,000 key values: 10,000 are answered, and one
     more is refused 413 with the count."""
