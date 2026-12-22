@@ -364,15 +364,28 @@ def short_crs_name(name):
 
 def crs_name(crs):
     """What names *crs*, a frame's own coordinate system, wherever a table in
-    it is stored: its EPSG code (``EPSG:26916``), whatever text it was given
-    as, else its code of another authority (``ESRI:102003``), else, for a
-    projected system no authority names, what it calls itself. None for no
-    system, and for one in degrees with no code: the page reads a table in
-    either by its numbers."""
+    it is stored: the EPSG code PROJ finds for it (``EPSG:26916``), else its
+    code of another authority (``ESRI:102003``), else, for a projected system
+    no code is found for, what it calls itself. None for no system, and for
+    one in degrees with no code: the page reads a table in either by its
+    numbers.
+
+    A projected system in 3D, and any system beside a vertical one, is named by
+    its horizontal part, which says where its shapes lie. A shift to another
+    datum that is all zeros (``+towgs84=0,0,0,0,0,0,0``) moves nothing and is
+    left out; PROJ finds no code for a system with any other."""
     from utk_curio.sandbox.util.input_layers import system_code
 
     if crs is None:
         return None
+    if crs.is_compound:
+        crs = crs.sub_crs_list[0]
+    # A shift by a grid has no numbers.
+    shift = crs.coordinate_operation.towgs84 if crs.is_bound else None
+    if shift and not any(shift):
+        crs = crs.source_crs
+    if crs.is_projected and len(crs.axis_info) == 3:
+        crs = crs.to_2d()
     epsg = crs.to_epsg()
     found = ("EPSG", epsg) if epsg else crs.to_authority()
     code = "%s:%s" % found if found else None

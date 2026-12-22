@@ -33,6 +33,18 @@ ESRI_WKT = (
     'UNIT["Foot_US",0.3048006096012192]]'
 )
 
+#: The heights a .prj holds beside a system when its shapes have them.
+ESRI_HEIGHTS = (
+    'VERTCS["NAVD_1988",VDATUM["North_American_Vertical_Datum_1988"],PARAMETER["Vertical_Shift",0.0],'
+    'PARAMETER["Direction",1.0],UNIT["Meter",1.0]]'
+)
+
+#: A city's own grid, State Plane moved to another meridian, which no
+#: authority has a code for.
+CITY_GRID = ESRI_WKT.replace("NAD_1983_StatePlane_Illinois_East_FIPS_1201_Feet", "City grid").replace(
+    "-88.33333333333333", "-87.65",
+)
+
 #: Each system as node code gives it to ``to_crs``, with the name it is stored under.
 SYSTEMS = {
     "degrees": ("EPSG:4326", "EPSG:4326"),
@@ -45,7 +57,14 @@ SYSTEMS = {
     "a-weather-models-sphere": (
         "+proj=lcc +lat_1=38.5 +lat_2=38.5 +lat_0=38.5 +lon_0=-97.5 +a=6371229 +b=6371229 +units=m", "unknown",
     ),
-    "with-heights": ("EPSG:26916+5703", "NAD83 / UTM zone 16N + NAVD88 height"),
+    "a-citys-own-grid": (CITY_GRID, "City grid"),
+    "utm-in-3d": ("+proj=utm +zone=16 +datum=NAD83 +units=m +vunits=m", "EPSG:26916"),
+    "utm-with-heights-beside": ("EPSG:26916+5703", "EPSG:26916"),
+    "world-mercator-with-heights-beside": ("EPSG:3395+5773", "EPSG:3395"),
+    "esris-wkt-with-heights-beside": (f"{ESRI_WKT},{ESRI_HEIGHTS}", "EPSG:3435"),
+    "a-datum-shift-of-zeros": ("+proj=utm +zone=16 +ellps=WGS84 +towgs84=0,0,0,0,0,0,0 +units=m", "EPSG:32616"),
+    "another-datum-shift": ("+proj=utm +zone=16 +ellps=clrk66 +towgs84=-8,160,176 +units=m", "unknown"),
+    "a-datum-shift-by-a-grid": ("+proj=utm +zone=16 +ellps=clrk66 +nadgrids=@null +units=m", "unknown"),
     "a-sphere-in-degrees": ("+proj=longlat +a=6371229 +b=6371229", None),
     "none": (None, None),
 }
