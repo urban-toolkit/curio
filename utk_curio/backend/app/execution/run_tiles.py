@@ -23,7 +23,7 @@ import logging
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -82,12 +82,20 @@ class Photos:
     started_by: Asker | None
     look_up: Callable[[str], InCatalog | None]
 
-    def carried(self) -> Photos:
+    def carried(self, turn: AbstractContextManager | None = None) -> Photos:
         """The same photos for a thread of its own, which has neither the app's
-        context nor the hosted guest the request serves."""
+        context nor the hosted guest the request serves: both are taken now. A
+        look-up reads the database, and *turn*, when given, is held around each,
+        for threads that read it one at a time."""
         from utk_curio.backend.app.projects import visitor_copies
 
-        return replace(self, look_up=job_registry.in_app_context(visitor_copies.carrying(self.look_up)))
+        held = turn if turn is not None else nullcontext()
+
+        def look_up(dataset_id: str) -> InCatalog | None:
+            with held:
+                return self.look_up(dataset_id)
+
+        return replace(self, look_up=job_registry.in_app_context(visitor_copies.carrying(look_up)))
 
 
 @dataclass(frozen=True)
@@ -248,7 +256,8 @@ def _in_the_catalog(user, dataflow_id: str | None, started_by: Asker | None, dat
     try:
         item = service.dataset(dataset_id)
     except ResourceNotFound:
-        raise _refused(tile_words.NOT_THERE) from None
+        # The code may name another, as it may for any dataset it reads.
+        raise Refused(tile_words.NOT_THERE, in_code=True) from None
     block = item.get("collection") or {}
     if not is_photo_of_tiles(block) or not block.get("sourceId"):
         return None

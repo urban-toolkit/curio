@@ -241,6 +241,25 @@ def test_a_run_on_a_thread_of_its_own_finds_the_photo(alice, photo, tiles, diges
     assert came == [Brought(asked_for(code, photo, digest, tiles))]
 
 
+def test_a_look_up_holds_the_turn_it_is_given_and_a_download_does_not(alice, photo, tiles, service, calls):
+    """The nodes of a plan that is solved read the database one at a time, and
+    none of them waits there for another's tiles."""
+    turn, seen = threading.Lock(), []
+    hers = run_tiles.photos_for(alice, None, run_starter.of(alice))
+
+    def look_up(dataset_id: str) -> InCatalog | None:
+        seen.append(("look-up", turn.locked()))
+        return hers.look_up(dataset_id)
+
+    calls.after = lambda call, _answer: seen.append((call, turn.locked()))
+    photos = Photos(hers.started_by, look_up).carried(turn)
+
+    brought = run_tiles.bring(tile_runs.as_played(code_of(photo, tiles)), first_row=no_input, photos=photos)
+
+    assert brought.tiles and len(service.asked) == len(tiles)
+    assert dict(seen) == {"look-up": True, "begin": False, "ask": False, "end": False}
+
+
 # ── what passes through ────────────────────────────────────────────────────
 
 
@@ -385,7 +404,7 @@ def test_a_photo_that_was_deleted_or_is_anothers_is_not_in_the_data_catalog(alic
     brought = bring(alice, code_of(photo, tiles))
 
     assert said(brought) == tile_words.NOT_THERE
-    assert calls.made == [] and not brought.refused.in_code
+    assert calls.made == [] and brought.refused.in_code, "the code may name another dataset"
 
 
 def test_a_photo_its_source_let_go_is_said_to_be_gone(alice, source, photo, tiles, calls, tmp_path, monkeypatch):

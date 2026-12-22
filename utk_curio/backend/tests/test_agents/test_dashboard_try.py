@@ -23,8 +23,15 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.run_stops import every_stop_told
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
+from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
+    calls,
+    service,
+    source,
+    sources,
+)
 
 CODE = "curio.builtin/python-computation"
 CHART = "curio.builtin/vis-vega"
@@ -520,6 +527,32 @@ def test_a_trys_step_is_started_by_the_person_who_asked_the_agent(app, alices, e
     assert made == [Asker(f"account:{alices.bob.id}", False), Asker("address:203.0.113.7", True)]
 
 
+@pytest.mark.parametrize("asker", ["alice", "bob"])
+def test_a_trys_map_tiles_count_as_its_askers_and_stay_only_in_a_photo_of_the_askers_own(
+    app, client, alices, sandbox, source, calls, asker,
+):
+    """alice's dashboard reads map tiles of her photo. A try asks for them for
+    whoever asked the agent. alice's own keeps them in her photo, and bob's
+    adds nothing to her account, nor to his."""
+    from utk_curio.backend.app.common.asker import Asker
+    from utk_curio.backend.app.discovery.application import cache_collection
+    from utk_curio.backend.app.projects import access
+
+    photo, tiles = tile_runs.add_photo(alices.alice, source)["id"], tile_runs.tiles_of(source)
+    code = tile_runs.code_of(photo, tiles)
+    aerial = _dataflow(client, alices.token, "Aerial dashboard", _nodes(f"period = [!! period !!]\n{code}"))
+    access.add_editor(alices.alice, aerial, "bob")
+    user, token = {"alice": (alices.alice, alices.token), "bob": (alices.bob, BOB_TOKEN)}[asker]
+
+    _tried(app, alices.key, aerial, user, token)
+
+    sent = tile_runs.asked_for(code, photo, tile_runs.digest_of(source), tiles)
+    assert [body["tiles"] for _node, body in sandbox.runs] == [sent]
+    assert calls.askers == [Asker(f"account:{user.id}", False)]
+    assert tile_runs.linked(alices.alice, photo) == (tile_runs.names_of(tiles) if asker == "alice" else [])
+    assert cache_collection.used_bytes(tile_runs.key_of(alices.bob)) == 0
+
+
 def test_one_persons_eleventh_try_in_a_minute_is_refused_while_another_guests_is_not(
     app, example, sandbox, monkeypatch,
 ):
@@ -666,14 +699,15 @@ def test_a_try_that_ends_ends_its_step_in_the_sandbox_and_nothing_records_the_st
     assert _kept_rows() == 0
 
 
-@pytest.mark.parametrize("on_its_way", ["waits for a place", "downloads a file it reads"])
+@pytest.mark.parametrize("on_its_way", ["waits for a place", "downloads a file it reads", "downloads its map tiles"])
 def test_a_try_that_ends_before_its_step_goes_sends_no_step(ended_try, sandbox, monkeypatch, on_its_way):
-    """Grid waits for a place among the dashboards' steps, or its data is
-    still on its way, when the try ends. Grid's code never reaches the
-    sandbox, which is told nothing, and a file that could not be downloaded
-    by then is no failure of Grid's."""
+    """Grid waits for a place among the dashboards' steps, or its data or its
+    map tiles are still on their way, when the try ends. Grid's code never
+    reaches the sandbox, which is told nothing, and a file or a tile that
+    could not be downloaded by then is no failure of Grid's."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
-    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.execution import node_exec, tile_asks, tile_words
+    from utk_curio.backend.app.execution.run_tiles import Brought
     from utk_curio.backend.app.runs import viewer
 
     reached = threading.Event()
@@ -697,10 +731,16 @@ def test_a_try_that_ends_before_its_step_goes_sends_no_step(ended_try, sandbox, 
             left_out_files.unavailable("datasets/stop.probe@1/data/probe.csv", "probe.csv could not be downloaded")
         return {}
 
+    def bring_tiles(*_asked, **_more):
+        until_the_try_ends()
+        return Brought(refused=tile_asks.Refused(tile_words.NOT_NOW, in_code=False))
+
     if on_its_way == "waits for a place":
         monkeypatch.setattr(viewer, "_SLOTS", _Places())
-    else:
+    elif on_its_way == "downloads a file it reads":
         monkeypatch.setattr(node_exec, "resolve_dataset_paths", resolve)
+    else:
+        monkeypatch.setattr(node_exec, "bring_tiles", bring_tiles)
 
     assert ended_try.answer(reached.is_set) == ("error", agent_text.message("dashboard-try.out-of-time"))
     assert ended_try.counted() == ONE_RUN

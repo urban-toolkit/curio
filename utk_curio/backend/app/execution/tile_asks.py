@@ -24,7 +24,8 @@ from utk_curio.common.tile_grid import Tile, TileError, Tiles, tile_of_id, tiles
 class Refused(Exception):
     """A run that does not get its map tiles, with what its node then says
     (``tile_words.py``). *in_code* tells whether other code may get them: it may
-    where a call asks for too much, not where a service does not answer."""
+    where a call asks for too much or names no dataset there is, not where a
+    service does not answer."""
 
     def __init__(self, words: str, *, in_code: bool) -> None:
         super().__init__(words)

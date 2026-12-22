@@ -187,16 +187,25 @@ class Sandbox:
             if path == "/output-match":
                 return self._first_row(asked["params"]["fileName"], asked["params"]["sessionId"])
             body = json.loads(asked["data"])
-            if path == "/exec":
-                self.runs.append(body)
-                made = f"made-{len(self.runs)}"
-                self._made[made] = body["session_id"]
-                return answered({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+            if path in ("/exec", "/execJs"):
+                return answered(self._ran(body))
             assert path.startswith("/artifact-sessions/"), f"the run asked the sandbox for {path}"
             return answered({"forgotten": 0, "sessions": {
                 session: {"bytes": 10, "ids": [made for made, by in self._made.items() if by == session]}
                 for session in body["sessionIds"]
             }})
+
+    def _ran(self, body: dict) -> dict:
+        """What a node's run answers, its request kept."""
+        self.runs.append(body)
+        made = f"made-{len(self.runs)}"
+        self._made[made] = body["session_id"]
+        return {"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}}
+
+    def ran_by_the_runner(self, path: str, payload: dict) -> dict:
+        """The same, for the runner of an agent's Run node and of a Solve, which
+        posts a node's run by itself (``runner._http_exec``)."""
+        return self("POST", path, data=json.dumps(payload)).json()
 
     def _first_row(self, name: str, session: str | None) -> requests.Response:
         from utk_curio.sandbox.util.parsers import session_may_read
@@ -208,12 +217,13 @@ class Sandbox:
 
     def takes_the_place(self, monkeypatch) -> Sandbox:
         """This, in place of the sandbox for whatever a run asks it."""
-        from utk_curio.backend.app.execution import node_exec
+        from utk_curio.backend.app.execution import node_exec, runner
         from utk_curio.backend.app.projects import output_reads
         from utk_curio.backend.app.runs import kept
 
         for module in (node_exec, output_reads, kept):
             monkeypatch.setattr(module, "sandbox_request", self)
+        monkeypatch.setattr(runner, "_http_exec", self.ran_by_the_runner)
         return self
 
 

@@ -30,9 +30,16 @@ from utk_curio.backend.app.discovery.infrastructure import storage, tile_store, 
 from utk_curio.backend.app.execution import node_exec, play_progress, tile_words
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
-from utk_curio.backend.tests._support.tile_runs import PHOTOS, asked_for, code_of, linked, names_of
+from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, linked, names_of
 from utk_curio.backend.tests._support.tile_service import PICTURE
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
+from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
+    alice,
+    calls,
+    service,
+    source,
+    sources,
+)
 from utk_curio.backend.tests.test_runs.test_dashboard_viewer_runs import (  # noqa: F401 - fixtures
     CHART,
     CODE,
@@ -58,28 +65,6 @@ FOUR = 4 * len(PICTURE.data)
 
 
 @pytest.fixture()
-def sources(app, tmp_path, monkeypatch) -> dict[str, str]:
-    """The folder's name of each of the two sources, by its photo's."""
-    return dict(zip(PHOTOS, tile_runs.a_catalog(monkeypatch, tmp_path / "discovery", *PHOTOS.values())))
-
-
-@pytest.fixture(params=list(PHOTOS))
-def source(request, sources) -> str:
-    return sources[request.param]
-
-
-@pytest.fixture()
-def service(app, monkeypatch):
-    with tile_runs.a_service(monkeypatch) as stand_in:
-        yield stand_in
-
-
-@pytest.fixture()
-def calls(service, monkeypatch) -> tile_runs.Calls:
-    return tile_runs.Calls(monkeypatch)
-
-
-@pytest.fixture()
 def sandbox(app, monkeypatch) -> tile_runs.Sandbox:
     from utk_curio.backend import config
     from utk_curio.backend.app.runs import jobs, viewer
@@ -88,11 +73,6 @@ def sandbox(app, monkeypatch) -> tile_runs.Sandbox:
     jobs.REGISTRY.reset()
     viewer.reset()
     return tile_runs.Sandbox().takes_the_place(monkeypatch)
-
-
-@pytest.fixture()
-def alice(user_and_token):
-    return user_and_token[0]
 
 
 @pytest.fixture()
