@@ -29,8 +29,9 @@ export interface FlowContextProps {
     interactionsCallback: (interactions: any, nodeId: string) => void;
     /** Empty the selection tags that read the view *viewId*, drawn again
      * without the selection they hold (#884): their nodes go stale. Those
-     * that read it by one of *kept* stay: the draw put their selection back
-     * and told it as *told*, or, with no *told*, drew nothing. */
+     * that read it by one of *kept* stay: the view shows their selection,
+     * told as *told*, or, with no *told*, shows nothing until its next draw
+     * puts it back. */
     clearSelectionTagsOf?: (viewId: string, kept?: readonly TagRead[], told?: unknown) => void;
     /** In the tab that asked an agent for a selection in the view *view* of
      * the node *nodeId*, or pressed its Undo (*undone*): the tags on the node

@@ -353,7 +353,8 @@ export function useSelectionTags({
      * and its report (*told*), which may be read before this or after: those
      * tags are never empty. The view shows what it told, so a tag added now
      * starts from that, and an empty report after it clears it. A run that
-     * drew nothing, so that the next one puts them back, names the tags alone.
+     * drew nothing names the tags the next one puts back: with the report the
+     * view told last while it still shows that, else alone.
      */
     const clearViewTags = useCallback((viewId: string, kept: readonly TagRead[] = [], told?: unknown) => {
         const report = told && typeof told === "object" ? told : null;
