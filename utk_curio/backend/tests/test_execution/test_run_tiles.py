@@ -38,20 +38,21 @@ VISITOR = Asker("address:203.0.113.7", True)
 
 
 @pytest.fixture()
-def sources(app, tmp_path, monkeypatch) -> dict[str, str]:
-    """The folder's name of each of the two sources, by its photo's."""
+def service(app, monkeypatch):
+    with tile_runs.a_service(monkeypatch) as stand_in:
+        yield stand_in
+
+
+@pytest.fixture()
+def sources(app, service, tmp_path, monkeypatch) -> dict[str, str]:
+    """The folder's name of each of the two sources, by its photo's. It brings
+    the stand-in for their services, so no test has a photo without it."""
     return dict(zip(PHOTOS, tile_runs.a_catalog(monkeypatch, tmp_path / "discovery", *PHOTOS.values())))
 
 
 @pytest.fixture(params=list(PHOTOS))
 def source(request, sources) -> str:
     return sources[request.param]
-
-
-@pytest.fixture()
-def service(app, monkeypatch):
-    with tile_runs.a_service(monkeypatch) as stand_in:
-        yield stand_in
 
 
 @pytest.fixture()
@@ -139,8 +140,7 @@ def test_two_accounts_have_one_file_and_a_delete_by_one_leaves_the_other_its_til
 ):
     bobs = tile_runs.add_photo(bob, source)["id"]
     code = code_of(bobs, tiles)
-    bring(alice, code_of(photo, tiles))
-    bring(bob, code)
+    assert bring(alice, code_of(photo, tiles)).tiles and bring(bob, code).tiles
     assert len(service.asked) == len(tiles), "a tile was downloaded for each account"
 
     DatasetCatalogService(alice).delete_dataset(photo)
@@ -361,7 +361,7 @@ WRONG = {
         lambda photo: tile_words.no_such_zoom(photo, photo.tile.max_zoom + 1),
     ),
     "a tile elsewhere": (
-        lambda photo, ids: f"tiles=['{photo.tile.zoom}/0/0']", lambda photo: tile_words.none_on_photo_of(photo, 1),
+        lambda photo, ids: f"tiles=['{photo.tile.zoom}/0/0']", lambda photo: tile_words.none_on_the_photo(photo, 1),
     ),
 }
 
@@ -441,7 +441,7 @@ def test_a_tile_that_does_not_come_ends_the_run_and_the_others_stay(alice, sourc
 
     service.asked.clear()
     service.answers.clear()
-    assert bring(alice, code_of(photo, tiles)).refused is None
+    assert bring(alice, code_of(photo, tiles)).tiles
     assert service.asked == [tiles[2]], "it asked for more than the one that was missing"
 
 
@@ -476,7 +476,7 @@ def test_a_day_with_too_few_tiles_left_refuses_the_run(alice, service, calls, tm
         "of 3 a day. Select fewer tiles. Nothing was downloaded."
     )
     assert calls.made == ["begin"] and service.asked == []
-    assert bring(alice, code_of(photo, tiles[:3])).refused is None
+    assert bring(alice, code_of(photo, tiles[:3])).tiles
 
 
 @pytest.mark.parametrize("call, made", [("begin", ["begin"]), ("ask", ["begin", "ask", "end"])])
@@ -570,7 +570,7 @@ def test_a_run_that_is_stopped_asks_for_nothing_more_and_keeps_what_came(alice, 
 
 
 def test_a_tile_that_was_taken_out_since_it_came_is_asked_for_once_more(alice, photo, tiles, digest, service, calls):
-    bring(alice, code_of(photo, tiles))
+    assert bring(alice, code_of(photo, tiles)).tiles
     service.asked.clear()
     calls.made.clear()
 
@@ -629,7 +629,7 @@ def test_a_run_of_two_photos_gets_the_tiles_of_each(alice, sources, both, calls)
 def test_a_photo_that_is_refused_stops_the_others_before_a_tile_is_asked_for(alice, sources, both, service, calls):
     dataset, tiles = both["harbor"]
     service.answers[tiles[0]] = Answer(REFUSED, status=429, words="429 Too Many Requests", wait_s=600)
-    bring(alice, code_of(dataset, tiles[:1]))
+    assert bring(alice, code_of(dataset, tiles[:1])).refused and service.asked == [tiles[0]]
     service.asked.clear()
     calls.made.clear()
 
@@ -667,11 +667,11 @@ def test_two_datasets_of_one_photo_download_it_as_one_and_each_keeps_its_own_cal
 
 def test_it_tells_how_many_tiles_are_here_as_they_come(alice, source, photo, tiles):
     """Of all the run reads of the photo, those that were here before it too."""
-    bring(alice, code_of(photo, tiles[:1]))
+    assert bring(alice, code_of(photo, tiles[:1])).tiles, "the first tile did not come"
     told = []
 
     with left_out_files.reporting(told.append), left_out_files.downloading():
-        bring(alice, code_of(photo, tiles))
+        assert bring(alice, code_of(photo, tiles)).tiles
 
     *messages, over = told
     name = photo_of(source).name
@@ -682,11 +682,11 @@ def test_it_tells_how_many_tiles_are_here_as_they_come(alice, source, photo, til
 
 
 def test_a_run_whose_tiles_are_all_here_tells_of_no_download(alice, photo, tiles):
-    bring(alice, code_of(photo, tiles))
+    assert bring(alice, code_of(photo, tiles)).tiles, "the tiles did not come"
     told = []
 
     with left_out_files.reporting(told.append), left_out_files.downloading():
-        bring(alice, code_of(photo, tiles))
+        assert bring(alice, code_of(photo, tiles)).tiles
 
     assert told == []
 

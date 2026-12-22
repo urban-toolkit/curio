@@ -213,11 +213,12 @@ def test_each_node_tells_how_many_of_its_tiles_are_here_and_then_that_they_came(
 ):
     told = []
 
-    _through(
+    report = _through(
         alice, _chain(code_of(photo, tiles[:4]), code_of(photo, tiles[4:])),
         downloads=lambda node, fields: told.append((node, fields)),
     )
 
+    assert report["ok"], report
     name = photo_of(source).name
     for node in ("node-1", "node-2"):
         first, *_more, last, over = [fields for each, fields in told if each == node]

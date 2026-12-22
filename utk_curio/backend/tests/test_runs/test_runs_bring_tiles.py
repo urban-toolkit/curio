@@ -419,7 +419,7 @@ def test_an_output_kept_for_a_dashboard_asks_for_no_tile_again(client, alices, p
     for _visitor in range(2):
         _shown(client, dashboard, _open(client, dashboard))
 
-    assert len(sandbox.runs) == 1 and calls.made.count("begin") == 1
+    assert [body["tiles"] for body in sandbox.runs] == [photo.sent] and calls.made.count("begin") == 1
 
 
 def test_a_visitor_whose_tiles_are_coming_holds_no_place_of_the_other_visitors(
