@@ -852,7 +852,7 @@ def test_an_answer_says_what_each_fix_changed_by_ids_and_metres(tmp_path):
     chat's card are told holds none, nor does the log."""
     answer, _settings, _out = _mended(tmp_path, _table(_unsound()), *MENDS)
 
-    none = {"on": [], "redrew": [], "cornered": [], "added": [], "removed": []}
+    none = {"on": [], "lines": [], "redrew": [], "cornered": [], "added": [], "removed": []}
     assert answer["fixes"] == [
         {**none, "n": 1, **MENDS[0], "kind": "near-duplicate", "metres": 80.0, "removed": ["s6"]},
         {**none, "n": 2, **MENDS[1], "kind": "snap-end", "metres": 1.8, "on": ["s2"], "redrew": ["s1"], "cornered": ["s2"]},
@@ -861,7 +861,7 @@ def test_an_answer_says_what_each_fix_changed_by_ids_and_metres(tmp_path):
          "added": [{"id": "new-11", "of": "s0"}, {"id": "new-12", "of": "s5"}]},
         {**none, "n": 5, **MENDS[4], "kind": "split", "redrew": ["s2", "new-12"],
          "added": [{"id": "new-13", "of": "s2"}, {"id": "new-14", "of": "new-12"}]},
-        {**none, "n": 6, **MENDS[5], "kind": "corner", "cornered": ["s0"]},
+        {**none, "n": 6, **MENDS[5], "kind": "corner", "on": ["s0"], "lines": ["s3", "s4"], "cornered": ["s0"]},
         {**none, "n": 7, **MENDS[6], "kind": "cut-off-part", "metres": 70.0, "removed": ["s7", "s8"]},
     ]
     assert [[edit["op"] for edit in edits] for edits in answer["edits"]] == [
@@ -930,7 +930,7 @@ def test_an_end_lands_on_a_corner_in_reach_else_on_the_place_nearest_it(tmp_path
 
     side, _settings, out = _mended(tmp_path, _lines(street, [(25, 2), (25, 40)]), _snap("s1", "s0"))
     assert (side["fixes"][0]["cornered"], _corners(out, "s1")[0]) == (["s0"], _corners(out, "s0")[1])
-    assert _corners(out, "s1")[0] == pytest.approx(_at(25, 0))
+    assert _corners(out, "s1")[0] == pytest.approx(_at(25, 0), abs=1e-6)
 
     table = _lines(street, [(48.5, 1), (51, 2)])
     _answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))

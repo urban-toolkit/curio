@@ -270,11 +270,13 @@ class Mending:
 
     def _begin(self) -> None:
         """What one fix does: the lines it changes (*drafts*) and removes
-        (*gone*), those it ends a line on or cuts one at (*on*), all by their
-        places, and how far it moves an end (*moved*, in metres)."""
+        (*gone*), those it ends a line on or cuts one at (*on*), those whose
+        ends stay where one gets a corner (*ending*), all by their places, and
+        how far it moves an end (*moved*, in metres)."""
         self._drafts: dict = {}
         self._gone: list = []
         self._on: list = []
+        self._ending: list = []
         self._moved = 0.0
 
     def take(self, number, asked) -> None:
@@ -393,6 +395,7 @@ class Mending:
         if not self.network.share_a_corner_at(on, end.line, end.xy):
             self._draft(on).hold(end.own, end.xy)
             self._on.append(on)
+            self._ending.append(end.line)
 
     def _land(self, end, on) -> None:
         """Move *end*, with the ends that lie on it, onto the line *on*: onto
@@ -438,7 +441,7 @@ class Mending:
     def _corners(self, other) -> str:
         for at in other:
             for end in _bare_ends_on(self.network, at, self.tolerance):
-                self._draft(at).hold(end.own, end.xy)
+                self._corner_at(end, at)
         if not self._drafts:
             raise _Done if _bare_ends_on(self.first, self.lines[other[0]].of, self.tolerance) else Misfit("no-end-on-it")
         return "corner"
@@ -536,8 +539,12 @@ class Mending:
 
     def _settle(self, told, kind) -> None:
         """Make what the fix *told*, of the kind *kind*, worked out the
-        network's, and keep what it changed. It does not fit when a line it
-        changes shares its id."""
+        network's, and keep what it changed, by the lines' ids: those it ended
+        a line on (``on``), those that end where one got a corner (``lines``),
+        those with another shape (``redrew``) or only a corner more
+        (``cornered``), those it ``added``, each with the line it was a part
+        of, and those it ``removed``. It does not fit when a line it changes
+        shares its id."""
         from shapely.geometry import shape
 
         parts = {at: draft.parts() for at, draft in self._drafts.items() if at not in self._gone}
@@ -563,6 +570,7 @@ class Mending:
         self.fixes.append({
             **told, "kind": kind, "edits": edits, **({"metres": max(0.1, round(metres, 1))} if metres else {}),
             "on": [self.lines[at].id for at in dict.fromkeys(self._on)],
+            "lines": [self.lines[at].id for at in dict.fromkeys(self._ending)],
             "redrew": [self.lines[at].id for at in redrew],
             "cornered": [self.lines[at].id for at in parts if at not in redrew],
             "added": added, "removed": [self.lines[at].id for at in self._gone],
