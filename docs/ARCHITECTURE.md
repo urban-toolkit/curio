@@ -840,8 +840,9 @@ whose code is its only state: one call of `curio_edit_features`
 - On a layer of lines, `networkTools.ts` holds the rules of Split, Snap ends to
   corners, At a point and In a box: where a line splits and the two edits that
   split it, the corner an end snaps to, and the lines a corner or a box picks.
-  Jest runs them on `networkTools.cases.json`, and pytest runs its splits
-  through the step. The map draws, as tool layers too, the line to split, the
+  Its twin `network_tools.py` writes an agent's splits and snapped ends, with
+  the id an added line takes (`nextId`). Both run `networkTools.cases.json`,
+  and pytest runs its splits through the step too. The map draws, as tool layers too, the line to split, the
   corner under the pointer, the box, and the lines a pick would take.
 - The tools place a layer in any system with a code, EPSG's or another
   authority's (`ESRI:102003`), where the map draws it (`layerCoordinates.ts`):

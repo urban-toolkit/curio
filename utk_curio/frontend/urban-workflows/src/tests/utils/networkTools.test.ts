@@ -2,14 +2,16 @@
  * The Map Editor node's tools for a network of lines
  * (`utils/editFeatures/networkTools`), on the cases `networkTools.cases.json`
  * holds: Split's two edits, the ends Snap ends to corners puts on corners,
- * the lines At a point and In a box pick, and the removal of them. The
- * geometry is Luiza Melo's Tile Edit's (#1016). On a large network a tool
- * places on the screen only the points near what it measures, whatever system
- * its layer is in.
+ * the lines At a point and In a box pick, the removal of them, and the id an
+ * added line takes (`nextId`). The sandbox's twin runs the same cases
+ * (`sandbox/tests/test_network_tools.py`). The geometry is Luiza Melo's Tile
+ * Edit's (#1016). On a large network a tool places on the screen only the
+ * points near what it measures, whatever system its layer is in.
  */
 import shared from "../../utils/editFeatures/networkTools.cases.json";
 import type { EditValue, FeatureEdit } from "../../utils/editFeatures/editFeatures";
 import { placingOf } from "../../utils/editFeatures/layerCoordinates";
+import { nextId } from "../../utils/editFeatures/layerModel";
 import { toMercator } from "../../utils/editFeatures/mapEditBus";
 import { drawnSize } from "../../utils/editFeatures/mapEditGeometry";
 import {
@@ -38,8 +40,9 @@ type SplitCase = {
 type SnapCase = { name: string; lines: NetworkLine[]; points: XY[]; reach: number; coordinates: XY[]; edit?: FeatureEdit };
 type CornerCase = { name: string; lines: NetworkLine[]; at: XY; reach: number; corner: XY | null; ids: SelectionId[]; edit: FeatureEdit | null };
 type BoxCase = { name: string; lines: NetworkLine[]; box: [XY, XY]; ids: SelectionId[]; edit: FeatureEdit | null };
+type NextIdCase = { name: string; ids: (SelectionId | null)[]; edits: FeatureEdit[]; layer: string; own: string | null; id: SelectionId };
 
-const cases = shared as unknown as { split: SplitCase[]; snap: SnapCase[]; corner: CornerCase[]; box: BoxCase[] };
+const cases = shared as unknown as { split: SplitCase[]; snap: SnapCase[]; corner: CornerCase[]; box: BoxCase[]; nextId: NextIdCase[] };
 const named = <C extends { name: string }>(list: C[]) => list.map((c) => [c.name, c] as const);
 
 /** *value* with every number to 1e-9, so a split point computed along a segment compares with the one the case writes. */
@@ -125,6 +128,13 @@ describe("In a box", () => {
     const flipped: ToolView = { toScreen: ([x, y]) => [x, -y], toData: (x, y) => [x, -y] };
     const lines = cases.box[2].lines;
     expect(linesInBox(lines, [40, 40], [60, 60], flipped)).toEqual([1]);
+  });
+});
+
+describe("The id an added line takes", () => {
+  test.each(named(cases.nextId))("%s", (_name, c) => {
+    const features = c.ids.map((id) => ({ type: "Feature", geometry: null, properties: { segment_id: id } }));
+    expect(nextId({ features }, c.edits, "segment_id", c.layer, c.own)).toBe(c.id);
   });
 });
 
