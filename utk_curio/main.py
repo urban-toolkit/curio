@@ -372,6 +372,16 @@ def main():
         ),
     )
     parser.add_argument(
+        "--map-tiles-max-gb", type=float, default=None, metavar="GB",
+        help=(
+            "How much disk the map tiles of large rasters and of collections' "
+            "raster files may take together, in gigabytes (sets "
+            "CURIO_MAP_TILES_MAX_GB, default 10). Past it, those of the "
+            "rasters shown longest ago go first, and are made again when a "
+            "map asks for them."
+        ),
+    )
+    parser.add_argument(
         "--packages-root", default=None, metavar="PATH",
         help=(
             "Directory the shared Node Catalog is read from and published to "
@@ -611,6 +621,7 @@ def main():
         discovery_max_download_mb=args.discovery_max_download_mb,
         media_cache_max_gb=args.media_cache_max_gb,
         media_cache_max_file_gb=args.media_cache_max_file_gb,
+        map_tiles_max_gb=args.map_tiles_max_gb,
         db_pool_size=args.db_pool_size,
         db_pool_overflow=args.db_pool_overflow,
         db_pool_timeout=args.db_pool_timeout,

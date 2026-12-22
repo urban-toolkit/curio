@@ -85,10 +85,9 @@ def most_bytes() -> int:
     """What the sources' folders may hold together, in bytes, read at each
     call."""
     try:
-        gigabytes = float(os.environ.get(ENV_CAP) or DEFAULT_CAP_GB)
-    except ValueError:
-        gigabytes = DEFAULT_CAP_GB
-    return int(max(0.0, gigabytes) * 1024 ** 3)
+        return int(max(0.0, float(os.environ.get(ENV_CAP) or DEFAULT_CAP_GB)) * 1024 ** 3)
+    except (ValueError, OverflowError):
+        return DEFAULT_CAP_GB * 1024 ** 3
 
 
 class MapTileStore:
