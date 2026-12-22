@@ -233,18 +233,19 @@ class TestThePromptFacts:
         assert chip == reference_text(STACKED_DATASET) == "[!! inputs !!]"
         assert f'"data": {{"name": "{chip}"}}' in prompt_text("scenarios/SKILL.md")
 
-    def test_the_orchestration_rule_links_two_views_directly_and_names_the_three_pool_cases(self):
+    def test_the_orchestration_rule_links_two_views_directly_and_names_the_two_pool_cases(self):
         """An interaction edge carries selections, never data. Two views link
         directly, and so do every two of three or more views that share one
         selection, since a selection goes one hop (owner, 12-22, issue #1329
-        case 4). A Data Pool goes between views only when selections are
-        merged, when a Vega-Lite chart colors its own selection through
-        ``interacted`` (owner, 10-21), or when three or more charts filter
-        their rows by it. A Simple View lights the rows a view linked to it
-        selects, so it links directly too and needs no pool to show a
-        selection (issue #1329 case 1). The node names are the manifest's
-        labels. The interaction-edges skill, which other agents read, says
-        the same of three or more views."""
+        case 4), charts that filter their rows by it among them
+        (``test_filtering_charts_linked_in_pairs_e2e.py``). A Data Pool goes
+        between views only when selections are merged, or when a Vega-Lite
+        chart colors its own selection through ``interacted`` (owner, 10-21).
+        A Simple View lights the rows a view linked to it selects, so it links
+        directly too and needs no pool to show a selection (issue #1329 case
+        1). The node names are the manifest's labels. The interaction-edges
+        skill, which other agents read, says the same of three or more
+        views."""
         def label(template_id: str) -> str:
             return contracts.render_template("{{template.label:curio.builtin/" + template_id + "}}")
 
@@ -255,19 +256,20 @@ class TestThePromptFacts:
             f"{label('vis-vega')}, {label('autk-grammar')} or {label('vis-simple')} node."
         ) in rule
         assert "When three or more views share one selection, link every two of them." in rule
-        assert f"Put a {label('data-pool')} between views only when" in rule
-        for case in (
-            "selections are merged (AND or OR)",
-            f"a {label('vis-vega')} chart colors its own selection",
-            'or when three or more charts filter their rows by "interacted": then link each view to the pool',
-        ):
-            assert case in rule, case
-        assert "or when three or more views share one selection" not in rule
+        assert (
+            f"Put a {label('data-pool')} between views only when selections are merged (AND or OR), "
+            f"or when a {label('vis-vega')} chart colors its own selection through \"interacted\": "
+            "then link each view to the pool"
+        ) in rule
+        assert "or when three or more" not in rule
         assert f"a {label('vis-simple')} must show the selection" not in rule
         skill = prompt_text("interaction-edges/SKILL.md")
         assert "when three or more share one selection, link every two of them." in skill
-        assert f'or when three or more {label("vis-vega")} charts filter their rows by "interacted".' in skill
-        assert "or when three or more visualizations share one selection" not in skill
+        assert (
+            f"A {label('data-pool')} goes between visualizations only when selections are merged (AND or OR), "
+            f"or when a {label('vis-vega')} chart colors its own selection through \"interacted\"."
+        ) in skill
+        assert "or when three or more" not in skill
         assert "never valid into a transformation or analysis node" in rule
         assert "ONE legitimate feedback link" not in rule
         assert "feed back into the pool" not in rule

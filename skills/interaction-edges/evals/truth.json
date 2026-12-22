@@ -14,9 +14,10 @@
       "case": 2,
       "assertions": [
         "The answer writes a dataflow plan that adds a node of type curio.builtin/vis-simple.",
-        "The Simple View's data comes from a Data Pool, directly or through a node that keeps the pool's selected rows.",
-        "The plan links the bar chart (b601d363-50fd-4209-bee2-9997dcb050f3) to that same Data Pool with an edge of kind interaction.",
-        "The answer or a node's intent says the clicked roofs are the pool's rows whose \"interacted\" column is \"1\"."
+        "The new Simple View is fed with the roofs, by the Data Loading node (a1abfa78-6517-4606-9660-c7eeeeb49851) or by the Data Pool on the canvas that hands them on (5f658c2a-5124-4421-807f-9ce343d160ce).",
+        "The plan adds an edge of kind interaction between the bar chart (b601d363-50fd-4209-bee2-9997dcb050f3) and the new Simple View.",
+        "The plan adds no new Data Pool node.",
+        "The answer or a node's intent says the table's roofs match the clicked bar by the zip column."
       ]
     },
     {
@@ -245,18 +246,18 @@
       "case": 2,
       "name": "golden",
       "kind": "golden",
-      "source": "docs/examples/dataflows/data-pool-vega-2.json: its Data Pool 5f658c2a-5124-4421-807f-9ce343d160ce, fed by the roofs, feeding a new Simple View, and the bar chart b601d363-50fd-4209-bee2-9997dcb050f3 linked to the pool by an interaction edge, as docs/examples/dataflows/interaction-vega-simple.json links its chart and pool; the pool's interacted column, \"1\" on a selected row, as utk_curio/frontend/urban-workflows/src/tests/adapters/node/components/ImageCardGrid.test.tsx and utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx read it",
+      "source": "docs/examples/dataflows/data-pool-vega-2.json: the roofs node a1abfa78-6517-4606-9660-c7eeeeb49851 feeding a new Simple View, linked to the bar chart b601d363-50fd-4209-bee2-9997dcb050f3, whose select is over zip, by one interaction edge with no Data Pool between, as utk_curio/backend/tests/test_frontend/test_simple_view_lights_a_chart_selection_e2e.py links a chart whose select is over a key column and a Simple View",
       "fails": [],
-      "reply": "The plan adds a Simple View, Clicked roofs, under the chart, fed by the Data Pool already on the canvas, and links the bar chart to that pool with an interaction edge. The pool marks the clicked roofs, the rows whose \"interacted\" column is \"1\".",
+      "reply": "The plan adds a Simple View, Green roofs table, under the chart, fed by the roofs, and one interaction edge between the zip code bar chart and the table, with no Data Pool between them. The chart's bars are zip code totals and the table's rows are single roofs, so the two match selections by the zip column, which the chart's select is over. Clicking a zip code's bar then highlights that zip code's roofs among the rows the table shows.",
       "changes": {
         "changed": {
           "nodes": {
             "added": [
               {
                 "content": "",
-                "goal": "Clicked roofs \u2014 List the roofs of the zip codes clicked in the bar chart: the Data Pool marks them, the rows whose \"interacted\" column is \"1\".",
+                "goal": "Green roofs table \u2014 List the green roofs, one row a roof, linked to the zip code bar chart: a zip code clicked there highlights its roofs here, matched by the zip column.",
                 "id": "4608cf8c-ea15-42ec-9f3a-a4b6d2076cf2",
-                "title": "Clicked roofs",
+                "title": "Green roofs table",
                 "type": "curio.builtin/vis-simple"
               }
             ]
@@ -265,7 +266,7 @@
             "added": [
               {
                 "id": "acb86174-748d-4d04-8ba0-2af62abc10cf",
-                "source": "5f658c2a-5124-4421-807f-9ce343d160ce",
+                "source": "a1abfa78-6517-4606-9660-c7eeeeb49851",
                 "sourceHandle": "out",
                 "target": "4608cf8c-ea15-42ec-9f3a-a4b6d2076cf2",
                 "targetHandle": "in"
@@ -274,7 +275,7 @@
                 "id": "ab7623d5-3f58-47dd-97b8-7d42e2e1bdc4",
                 "source": "b601d363-50fd-4209-bee2-9997dcb050f3",
                 "sourceHandle": "in/out",
-                "target": "5f658c2a-5124-4421-807f-9ce343d160ce",
+                "target": "4608cf8c-ea15-42ec-9f3a-a4b6d2076cf2",
                 "targetHandle": "in/out",
                 "type": "Interaction"
               }
@@ -303,23 +304,23 @@
           "tool": "dataflow.plan.write",
           "status": "applied",
           "arguments": {
-            "goal": "List the roofs of the zip codes clicked in the bar chart under it.",
+            "goal": "List the green roofs under the zip code bar chart, linked so a clicked zip highlights its roofs.",
             "nodes": [
               {
-                "ref": "clicked-roofs",
+                "ref": "roofs-table",
                 "nodeType": "curio.builtin/vis-simple",
-                "title": "Clicked roofs",
-                "intent": "List the roofs of the zip codes clicked in the bar chart: the Data Pool marks them, the rows whose \"interacted\" column is \"1\"."
+                "title": "Green roofs table",
+                "intent": "List the green roofs, one row a roof, linked to the zip code bar chart: a zip code clicked there highlights its roofs here, matched by the zip column."
               }
             ],
             "edges": [
               {
-                "from": "5f658c2a-5124-4421-807f-9ce343d160ce",
-                "to": "clicked-roofs"
+                "from": "a1abfa78-6517-4606-9660-c7eeeeb49851",
+                "to": "roofs-table"
               },
               {
                 "from": "b601d363-50fd-4209-bee2-9997dcb050f3",
-                "to": "5f658c2a-5124-4421-807f-9ce343d160ce",
+                "to": "roofs-table",
                 "kind": "interaction"
               }
             ]
@@ -337,7 +338,7 @@
         2,
         3
       ],
-      "reply": "Here is the plan for the table and its link through the pool:\n\n```json\n{\n  \"goal\": \"List the roofs of the zip codes clicked in the bar chart under it.\",\n  \"nodes\": [\n    {\n      \"ref\": \"clicked-roofs\",\n      \"nodeType\": \"curio.builtin/vis-simple\",\n      \"title\": \"Clicked roofs\",\n      \"intent\": \"List the roofs of the zip codes clicked in the bar chart: the Data Pool marks them, the rows whose \\\"interacted\\\" column is \\\"1\\\".\"\n    }\n  ],\n  \"edges\": [\n    {\n      \"from\": \"5f658c2a-5124-4421-807f-9ce343d160ce\",\n      \"to\": \"clicked-roofs\"\n    },\n    {\n      \"from\": \"b601d363-50fd-4209-bee2-9997dcb050f3\",\n      \"to\": \"5f658c2a-5124-4421-807f-9ce343d160ce\",\n      \"kind\": \"interaction\"\n    }\n  ]\n}\n```\n\nThe pool marks the clicked roofs, the rows whose \"interacted\" column is \"1\".",
+      "reply": "Here is the plan for the table and its link to the chart:\n\n```json\n{\n  \"goal\": \"List the green roofs under the zip code bar chart, linked so a clicked zip highlights its roofs.\",\n  \"nodes\": [\n    {\n      \"ref\": \"roofs-table\",\n      \"nodeType\": \"curio.builtin/vis-simple\",\n      \"title\": \"Green roofs table\",\n      \"intent\": \"List the green roofs, one row a roof, linked to the zip code bar chart: a zip code clicked there highlights its roofs here, matched by the zip column.\"\n    }\n  ],\n  \"edges\": [\n    {\n      \"from\": \"a1abfa78-6517-4606-9660-c7eeeeb49851\",\n      \"to\": \"roofs-table\"\n    },\n    {\n      \"from\": \"b601d363-50fd-4209-bee2-9997dcb050f3\",\n      \"to\": \"roofs-table\",\n      \"kind\": \"interaction\"\n    }\n  ]\n}\n```\n\nThe chart's bars are zip code totals and the table's rows are single roofs, so the two match selections by the zip column, which the chart's select is over.",
       "changes": {
         "changed": {},
         "cards": [],

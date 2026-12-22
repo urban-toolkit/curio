@@ -24,6 +24,7 @@ import {
 } from "../../utils/references/selectionTags";
 import {
     forgetViewSelection,
+    isOutdatedReport,
     latestViewSelection,
     recordViewSelection,
     selectionStateOf,
@@ -215,6 +216,8 @@ export function useSelectionTags({
             const previous = seen.current.get(viewId);
             if (previous === details) continue;
             seen.current.set(viewId, details);
+            // Told by the view a new one took the place of meanwhile.
+            if (isOutdatedReport(details)) continue;
             // A view drawn again shows none of what it selected before: a
             // report after the draw clears none of it.
             const held = drawnAgain.current.delete(viewId) ? undefined : previous;

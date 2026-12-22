@@ -166,7 +166,7 @@ import {
   resetAgentSelections,
   showAgentSelection,
 } from "../../utils/references/agentSelections";
-import type { SelectionTag } from "../../utils/references/selectionTags";
+import { DRAWN_AGAIN, type SelectionTag } from "../../utils/references/selectionTags";
 
 const vegaMock = () => jest.requireMock("vega") as any;
 const views = (): any[] => vegaMock().__views;
@@ -350,14 +350,21 @@ describe("an agent's selection in a chart", () => {
     expect(agentSelectionStatus("chart", NODE_VIEW)).toBeUndefined();
   });
 
-  test("goes back in each view the chart draws again", async () => {
-    const { hook } = await drawn(PICK_BY_ID, shared([1003]));
+  test("goes back in each view the chart draws again, told then as the draw's", async () => {
+    const { hook, interactionsCallback } = await drawn(PICK_BY_ID, shared([1003]));
+    // The first draw puts in a selection this tab had not shown: a new one.
+    expect(picksSent(interactionsCallback).at(-1)).toEqual(expect.objectContaining({ [AGENT_CHANGE]: "change-1" }));
+    expect(picksSent(interactionsCallback).at(-1)).not.toHaveProperty(DRAWN_AGAIN);
     await act(async () => {
       await hook.result.current.handleCompileGrammar(PICK_BY_ID);
     });
     await settle();
     expect(views()).toHaveLength(2);
     expect(lastView().restored).toEqual([{ data: { pick_store: clickedStore([1003]) } }]);
+    // A linked view keeps a newer click of another view (interactionRoutes `staysNewest`).
+    expect(picksSent(interactionsCallback).at(-1)).toEqual(
+      expect.objectContaining({ data: [{ osm_id: 1003 }], priority: 1, [AGENT_CHANGE]: "change-1", [DRAWN_AGAIN]: true }),
+    );
   });
 
   test("a chart with no point select over the entry's field shows none, and says the field is gone", async () => {

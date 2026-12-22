@@ -1,4 +1,4 @@
-import { echoedCircle, isSelectionEcho, markSelectionEcho, selectionEchoSource } from '../../utils/selectionEcho';
+import { echoedCircles, isSelectionEcho, markSelectionEcho, onCircle, selectionEchoSource } from '../../utils/selectionEcho';
 import { normalizeFlowInput } from '../../utils/flowOutputRef';
 
 describe('selectionEcho', () => {
@@ -38,30 +38,63 @@ describe('selectionEcho', () => {
   });
 });
 
-describe('echoedCircle (#662)', () => {
+describe('echoedCircles (#662)', () => {
   const frame = () => ({ dataType: 'dataframe', data: { a: [1] } });
   const bundle = (...data: unknown[]) => ({ dataType: 'outputs', data });
 
   test('one input that is an echo is circle 0, whatever came before', () => {
-    expect(echoedCircle(markSelectionEcho(frame()), undefined)).toBe(0);
-    expect(echoedCircle(frame(), frame())).toBeNull();
+    expect(echoedCircles(markSelectionEcho(frame()), undefined)).toEqual([0]);
+    expect(echoedCircles(frame(), frame())).toEqual([]);
   });
 
-  test('several inputs: the one circle that changed, when it is an echo', () => {
+  test('the echo of a Data Pool that hands on several tables is each of them, one circle a table', () => {
+    expect(echoedCircles(markSelectionEcho(bundle(frame(), frame())), undefined)).toEqual([0, 1]);
+  });
+
+  test('several inputs: each circle that changed, when every one is an echo', () => {
     const first = frame();
     const second = frame();
     const before = bundle(first, second);
-    expect(echoedCircle(bundle(first, markSelectionEcho(frame())), before)).toBe(1);
-    expect(echoedCircle(bundle(markSelectionEcho(frame()), second), before)).toBe(0);
+    expect(echoedCircles(bundle(first, markSelectionEcho(frame())), before)).toEqual([1]);
+    expect(echoedCircles(bundle(markSelectionEcho(frame()), second), before)).toEqual([0]);
+    // A selection that reached two pools, back on both inputs in one delivery.
+    expect(echoedCircles(bundle(markSelectionEcho(frame()), markSelectionEcho(frame())), before)).toEqual([0, 1]);
   });
 
-  test('new data on a circle, two circles changed, or a different count is not an echo', () => {
+  test('new data on a circle, beside an echo too, a different count, or nothing before is not an echo', () => {
     const first = frame();
     const second = frame();
     const before = bundle(first, second);
-    expect(echoedCircle(bundle(first, frame()), before)).toBeNull();
-    expect(echoedCircle(bundle(markSelectionEcho(frame()), frame()), before)).toBeNull();
-    expect(echoedCircle(bundle(first, second, markSelectionEcho(frame())), before)).toBeNull();
-    expect(echoedCircle(bundle(first, markSelectionEcho(frame())), undefined)).toBeNull();
+    expect(echoedCircles(bundle(first, frame()), before)).toEqual([]);
+    expect(echoedCircles(bundle(markSelectionEcho(frame()), frame()), before)).toEqual([]);
+    expect(echoedCircles(bundle(first, second, markSelectionEcho(frame())), before)).toEqual([]);
+    expect(echoedCircles(bundle(first, markSelectionEcho(frame())), undefined)).toEqual([]);
+    expect(echoedCircles(before, before)).toEqual([]);
+  });
+
+  test('an echo left alone as another input is taken off is not one, and the next selection on it is', () => {
+    const left = markSelectionEcho(frame());
+    expect(echoedCircles(left, bundle(left, frame()))).toEqual([]);
+    expect(echoedCircles(markSelectionEcho(frame()), left)).toEqual([0]);
+    // Nor is one that brings another number of tables than the node had.
+    expect(echoedCircles(markSelectionEcho(bundle(frame(), frame())), frame())).toEqual([]);
+  });
+
+  test('a circle holds the one input whole, or its table of a bundle', () => {
+    const first = frame();
+    const second = frame();
+    expect(onCircle(first, 0)).toBe(first);
+    expect(onCircle(bundle(first, second), 1)).toBe(second);
+  });
+
+  test('names the node whose selection it is on whichever input it comes back, when it is one node\'s', () => {
+    const first = frame();
+    const second = frame();
+    const before = bundle(first, second);
+    const of = (nodeId: string) => markSelectionEcho(frame(), nodeId);
+    expect(selectionEchoSource(bundle(first, of('plot-1')), before)).toBe('plot-1');
+    expect(selectionEchoSource(bundle(of('plot-1'), of('plot-1')), before)).toBe('plot-1');
+    expect(selectionEchoSource(bundle(of('plot-1'), of('map-1')), before)).toBeUndefined();
+    expect(selectionEchoSource(bundle(of('plot-1'), frame()), before)).toBeUndefined();
   });
 });

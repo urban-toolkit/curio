@@ -33,6 +33,7 @@ jest.mock("../../../adapters/node/components/DataPoolContent", () => ({
 }));
 
 import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
+import { markSelectionEcho } from "../../../utils/selectionEcho";
 
 afterEach(() => {
   mockEdges = [];
@@ -112,6 +113,41 @@ test("a selection and another pool's propagation are echoes; new data is not", a
   });
   await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(4));
   expect(outputCallback.mock.calls[3][2]).toBeUndefined();
+});
+
+test("a selection coming back on one of a pool's two inputs goes on as an echo; new data on the other does not", async () => {
+  const outputCallback = jest.fn();
+  const base = {
+    nodeId: "pool-2",
+    nodeType: "curio.builtin/data-pool@1",
+    outputCallback,
+    propagationCallback: jest.fn(),
+    interactionsCallback: jest.fn(),
+  };
+  const state = nodeState();
+  const inputs = (...data: unknown[]) => ({ dataType: "outputs", data });
+  const other = frame();
+  const { rerender } = renderHook(
+    ({ d }: { d: NodeBehaviorData }) => useDataPoolBehavior(d, state),
+    { initialProps: { d: { ...base, input: inputs(frame(), other) } as unknown as NodeBehaviorData } },
+  );
+  await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(1));
+
+  // The pool above it lit row b.
+  const lit = markSelectionEcho({ ...frame(), data: { ...frame().data, interacted: ["0", "1", "0"] } });
+  await act(async () => {
+    rerender({ d: { ...base, input: inputs(lit, other) } as unknown as NodeBehaviorData });
+  });
+  await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(2));
+  const [, echoed, options] = outputCallback.mock.calls[1];
+  expect(options).toEqual({ selectionEcho: true });
+  expect(Object.values(echoed.data[0].data.interacted)).toEqual(["0", "1", "0"]);
+
+  await act(async () => {
+    rerender({ d: { ...base, input: inputs(lit, frame()) } as unknown as NodeBehaviorData });
+  });
+  await waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(3));
+  expect(outputCallback.mock.calls[2][2]).toBeUndefined();
 });
 
 test("a selection's echo names the chart it came from, so that chart can leave its own alone", async () => {
@@ -261,14 +297,15 @@ function mountPool(input: any, extra: Record<string, unknown> = {}) {
       hook.rerender({ d: d as NodeBehaviorData });
     });
   };
-  const select = async (nodeId: string, details: Record<string, unknown>) => {
+  const deliver = async (interactions: Record<string, unknown>[]) => {
     const before = outputCallback.mock.calls.length;
-    await update({ interactions: [{ nodeId, details, priority: 1 }] });
+    await update({ interactions });
     await waitFor(() => expect(outputCallback.mock.calls.length).toBe(before + 1));
     return outputCallback.mock.calls[before];
   };
+  const select = (nodeId: string, details: Record<string, unknown>) => deliver([{ nodeId, details, priority: 1 }]);
   const ready = () => waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(1));
-  return { hook, outputCallback, propagationCallback, update, select, ready };
+  return { hook, outputCallback, propagationCallback, update, deliver, select, ready };
 }
 
 describe("the pool writes its flags into copies (#582)", () => {
@@ -453,5 +490,189 @@ describe("the conflict modes are chosen in the pool and applied (#581)", () => {
     const [, merged, options] = pool.outputCallback.mock.calls[before];
     expect(dfFlags(merged)).toEqual(["1", "0", "1"]);
     expect(options).toEqual({ selectionEcho: true, selectionSource: "scatter" });
+  });
+});
+
+/**
+ * An interaction edge may leave the dot of one view of an Autark node
+ * (`in/out@<id>`), and what it delivers names that view (`fromView`): each view
+ * linked so is a chart of its own to the pool (#1329).
+ */
+describe("a map and a plot of one Autark node, each linked by its own dot", () => {
+  const viewEdge = (view: string) => ({ ...linkEdge("views"), id: `${view}-pool`, sourceHandle: `in/out@${view}` });
+  const from = (view: string, rows: number[], more: object = {}) => ({
+    nodeId: "views", fromView: view, details: { [`autk_selection@${view}`]: point(rows) }, priority: 1, ...more,
+  });
+  /** A pool of the two, once the map is picked on rows 0 and 1, then the plot brushed over 1 and 2: the pick goes out again, first. */
+  async function pickedThenBrushed(mode: ResolutionType) {
+    mockEdges = [viewEdge("city"), viewEdge("heights")];
+    const pool = mountPool(frame(), { dataPool: { betweenCharts: mode } });
+    await pool.ready();
+    await pool.deliver([from("city", [0, 1])]);
+    const echo = await pool.deliver([from("city", [0, 1], { byItself: true }), from("heights", [1, 2])]);
+    return { pool, echo };
+  }
+
+  // OVERWRITE is the control: the newest of the two alone.
+  test.each([
+    [ResolutionType.OVERWRITE, ["0", "1", "1"]],
+    [ResolutionType.MERGE_OR, ["1", "1", "1"]],
+    [ResolutionType.MERGE_AND, ["0", "1", "0"]],
+  ])("%s resolves their selections as two charts'", async (mode, flags) => {
+    const { echo: [, echoed, options] } = await pickedThenBrushed(mode);
+    expect(dfFlags(echoed)).toEqual(flags);
+    expect(options).toEqual({ selectionEcho: true, selectionSource: "views" });
+  });
+
+  test.each([
+    ["the plot's", "city", ["1", "1", "0"]],
+    ["the map's", "heights", ["0", "1", "1"]],
+  ])("%s edge removed takes that view's selection alone", async (_, left, flags) => {
+    const { pool } = await pickedThenBrushed(ResolutionType.MERGE_OR);
+    const before = pool.outputCallback.mock.calls.length;
+
+    mockEdges = [viewEdge(left)];
+    await pool.update({});
+
+    await waitFor(() => expect(pool.outputCallback.mock.calls.length).toBe(before + 1));
+    expect(dfFlags(pool.outputCallback.mock.calls[before][1])).toEqual(flags);
+  });
+
+  // The same pick over two edges reaches the pool once, as the first edge's.
+  test.each<[string, any[], any[], string | undefined]>([
+    ["the node's own dot, beside its map's", [linkEdge("views"), viewEdge("city")], [viewEdge("city")], undefined],
+    ["its map's dot, beside the node's own", [viewEdge("city"), linkEdge("views")], [linkEdge("views")], "city"],
+    ["the node's own dot, moved to its map's", [linkEdge("views")], [viewEdge("city")], undefined],
+  ])("a pick on the map stays when its edge is removed and another carries it: %s", async (_, over, left, fromView) => {
+    mockEdges = [...over, linkEdge("bar")];
+    const pool = mountPool(frame(), { dataPool: { betweenCharts: ResolutionType.MERGE_OR } });
+    await pool.ready();
+    await pool.deliver([from("city", [0], { fromView })]);
+
+    mockEdges = [...left, linkEdge("bar")];
+    await pool.update({});
+
+    const [, echoed] = await pool.select("bar", { highlight: point([2]) });
+    expect(dfFlags(echoed)).toEqual(["1", "0", "1"]);
+  });
+});
+
+/**
+ * A chart tells its selects with nobody selecting too (`byItself`,
+ * providers/flow/useInteractions): drawn again, the pick it put back or lost
+ * (`drawnAgain`), and an Autark node of several views, one view's older pick as
+ * another is brushed. The pool takes it in, and the newest one a person made
+ * stays the newest (#1329).
+ */
+describe("a selection a chart told by itself", () => {
+  const byItself = (nodeId: string, details: Record<string, unknown>) => ({ nodeId, details, priority: 1, byItself: true });
+  const drawnAgain = (select: object) => ({ ...select, drawnAgain: true });
+  /** An Autark view's pick on *rows* of *layerRef*, or its select once it is empty. */
+  const autkPick = (rows: number[], layerRef = "input_0") => ({
+    type: rows.length > 0 ? VisInteractionType.POINT : VisInteractionType.UNDETERMINED,
+    data: rows, priority: 1, source: "AUTK_GRAMMAR", layerRef,
+  });
+
+  test.each([
+    [ResolutionType.OVERWRITE, ["0", "1", "1"]],
+    [ResolutionType.MERGE_OR, ["1", "1", "1"]],
+    [ResolutionType.MERGE_AND, ["0", "1", "0"]],
+  ])("under %s, a pick told again is resolved as the older one, and the echo names the newest's chart", async (mode, flags) => {
+    mockEdges = [linkEdge("bar"), linkEdge("scatter")];
+    const pool = mountPool(frame(), { dataPool: { betweenCharts: mode } });
+    await pool.ready();
+    await pool.select("bar", { highlight: point([0, 1]) });
+    await pool.select("scatter", { brush: point([1, 2]) });
+
+    const [, echoed, options] = await pool.deliver([byItself("bar", { highlight: drawnAgain(point([0, 1])) })]);
+
+    expect(dfFlags(echoed)).toEqual(flags);
+    expect(options).toEqual({ selectionEcho: true, selectionSource: "scatter" });
+  });
+
+  test("a chart the pool holds nothing from yet goes before the newest", async () => {
+    mockEdges = [linkEdge("bar"), linkEdge("scatter")];
+    const pool = mountPool(frame());
+    await pool.ready();
+    await pool.select("scatter", { brush: point([1, 2]) });
+
+    const [, echoed] = await pool.deliver([byItself("bar", { highlight: drawnAgain(point([0])) })]);
+
+    expect(dfFlags(echoed)).toEqual(["0", "1", "1"]);
+  });
+
+  test.each([
+    ["nothing", "before", ["bar", "scatter"]],
+    ["nothing", "after", ["scatter", "bar"]],
+    ["a newer pick of the empty one", "before", ["bar", "scatter"]],
+    ["a newer pick of the empty one", "after", ["scatter", "bar"]],
+  ])("holding %s, of two charts drawn in one moment, the pick put back is flagged, told %s the empty one", async (holding, _, order) => {
+    mockEdges = [linkEdge("bar"), linkEdge("scatter")];
+    const pool = mountPool(frame());
+    await pool.ready();
+    if (holding !== "nothing") {
+      await pool.select("bar", { highlight: point([0]) });
+      await pool.select("scatter", { brush: point([1, 2]) });
+    }
+    const told: Record<string, Record<string, unknown>> = {
+      bar: { highlight: drawnAgain(point([0])) },
+      scatter: { brush: { type: VisInteractionType.UNDETERMINED, data: [] } },
+    };
+
+    const [, echoed] = await pool.deliver(order.map((id) => byItself(id, told[id])));
+
+    expect(dfFlags(echoed)).toEqual(["1", "0", "0"]);
+  });
+
+  test("guard: a map drawn again takes its lost pick off its own layer, and a plot's newer one on another layer stays", async () => {
+    mockEdges = [linkEdge("map"), linkEdge("plot")];
+    const layer = (layerName: string) => ({ ...places(), layerName });
+    const pool = mountPool({ dataType: "outputs", data: [layer("roads"), layer("parks")] });
+    await pool.ready();
+    await pool.select("map", { autk_selection: autkPick([0], "roads") });
+    await pool.select("plot", { autk_selection: autkPick([2], "parks") });
+
+    const [, echoed] = await pool.deliver([byItself("map", { autk_selection: drawnAgain(autkPick([], "roads")) })]);
+
+    expect(echoed.data.map(geoFlags)).toEqual([["0", "0", "0"], ["0", "0", "1"]]);
+  });
+
+  // A chart names no layer, so what it tells lands on the first of several tables.
+  test("a chart drawn with nothing selected leaves the pick a map made on the first of a pool's two tables", async () => {
+    mockEdges = [linkEdge("map"), linkEdge("bar")];
+    const layer = (layerName: string) => ({ ...places(), layerName });
+    const pool = mountPool({ dataType: "outputs", data: [layer("roads"), layer("parks")] });
+    await pool.ready();
+    await pool.select("map", { autk_selection: autkPick([0], "roads") });
+
+    const [, echoed] = await pool.deliver([byItself("bar", { brush: { type: VisInteractionType.UNDETERMINED, data: [] } })]);
+
+    expect(geoFlags(echoed.data[0])).toEqual(["1", "0", "0"]);
+  });
+
+  // The map drew the rows as the pool had flagged them, its own pick among
+  // them: named as its own, it would leave the echo alone and stay lit.
+  test("a pick a map lost as it was drawn again is echoed as no chart's, so the map takes the flags off", async () => {
+    mockEdges = [linkEdge("map")];
+    const pool = mountPool(places());
+    await pool.ready();
+    await pool.select("map", { autk_selection: autkPick([1]) });
+
+    const [, echoed, options] = await pool.deliver([byItself("map", { autk_selection: drawnAgain(autkPick([])) })]);
+
+    expect(geoFlags(echoed)).toEqual(["0", "0", "0"]);
+    expect(options).toEqual({ selectionEcho: true });
+  });
+
+  // The plot of the same node is being brushed: an echo it read would take the brush off it.
+  test("guard: the older pick of a node's map, told again as its plot is brushed, still names the node", async () => {
+    mockEdges = [linkEdge("views")];
+    const pool = mountPool(places());
+    await pool.ready();
+
+    const [, echoed, options] = await pool.deliver([byItself("views", { "autk_selection@city": autkPick([1]) })]);
+
+    expect(geoFlags(echoed)).toEqual(["0", "1", "0"]);
+    expect(options).toEqual({ selectionEcho: true, selectionSource: "views" });
   });
 });
