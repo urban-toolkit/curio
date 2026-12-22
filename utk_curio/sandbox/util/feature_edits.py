@@ -699,7 +699,7 @@ def _time_columns(frame):
     }
 
 
-def _time_cell(value, dtype, label):
+def _time_cell(value, dtype, label, say):
     """*value*, as an edit gives it, as a column of the type *dtype* holds it
     (``_time_type``), in a one-cell column at *label*: a date, a time or a
     period read from its text, in the column's time zone and unit, and a
@@ -720,7 +720,7 @@ def _time_cell(value, dtype, label):
             unit = np.datetime_data(getattr(dtype, "numpy_dtype", dtype))[0]
             cell = np.timedelta64(int(value), unit)
             if value % 1:
-                print(f"{_NAME}: {value} is written as {int(value)} in a column of durations, which counts whole {_DURATION_UNITS[unit]}.")
+                say(f"{_NAME}: {value} is written as {int(value)} in a column of durations, which counts whole {_DURATION_UNITS[unit]}.")
         elif not is_text or not _names_a_year(value):
             return None
         elif isinstance(dtype, pd.PeriodDtype):
@@ -744,14 +744,14 @@ def _time_cell(value, dtype, label):
         return None
 
 
-def _with_value(column, rows, value):
+def _with_value(column, rows, value, say):
     """*column* with *value* in each row the mask *rows* names. In a column of
     dates or times the value goes as the column holds it (``_time_cell``), and
     the column keeps its type. A text that does not read as one is written as
     it is: pandas would read ``10:30`` or ``today`` by the day of the run."""
     dtype = _time_type(column) if rows.any() else None
     if dtype is not None:
-        cell = _time_cell(value, dtype, 0)
+        cell = _time_cell(value, dtype, 0, say)
         if cell is not None:
             value = cell.iloc[0]
         elif isinstance(value, str) and dtype.kind != "m":
@@ -759,7 +759,7 @@ def _with_value(column, rows, value):
     return column.where(~rows, value)
 
 
-def _added_row(row, label, frame, geometry, times):
+def _added_row(row, label, frame, geometry, times, say):
     """*row*, a value for each column, as a table of one row at *label* to join
     to the rows of *frame*, whose geometry column is *geometry*. A value for
     one of its columns of dates or times (*times*, ``_time_columns``) goes as
@@ -775,7 +775,7 @@ def _added_row(row, label, frame, geometry, times):
 
         made = pd.DataFrame([row], index=[label])
     for column, dtype in times.items():
-        cell = _time_cell(row.get(column), dtype, label)
+        cell = _time_cell(row.get(column), dtype, label, say)
         if cell is not None:
             made[column] = cell
     return made
@@ -811,7 +811,7 @@ def _edit_frame(layer: _Layer, edits, key, say, crs=None):
 
     def grow(label):
         nonlocal base
-        base = pd.concat([base, _added_row({column: None for column in base.columns}, label, frame, geometry, times)])
+        base = pd.concat([base, _added_row({column: None for column in base.columns}, label, frame, geometry, times, say)])
         for name in ("kept", "changed", "removed", "restored", "added"):
             series = locals_series[name]
             locals_series[name] = pd.concat([series, pd.Series([name in ("kept", "added")], index=[label])])
@@ -840,7 +840,7 @@ def _edit_frame(layer: _Layer, edits, key, say, crs=None):
             row[key] = edit["id"]
             if geometry:
                 row[geometry] = _shape(edit["geometry"], frame, _drawn_in(edit, crs))
-            out = pd.concat([out, _added_row(row, place, frame, geometry, times)])
+            out = pd.concat([out, _added_row(row, place, frame, geometry, times, say)])
             grow(place)
             ids = pd.concat([ids, pd.Series([feature_id], index=[place])])
             known.add(feature_id)
@@ -856,7 +856,7 @@ def _edit_frame(layer: _Layer, edits, key, say, crs=None):
                 empty = held.isna() & kept
                 if _time_type(held) is None:
                     held = held.astype(object)
-                out[column] = _with_value(held, empty, edit.get("value"))
+                out[column] = _with_value(held, empty, edit.get("value"), say)
                 counts_extra[ADD_COLUMN] += int(empty.sum())
             continue
         if "_where" in edit:
@@ -902,7 +902,7 @@ def _edit_frame(layer: _Layer, edits, key, say, crs=None):
             target = mask & kept
             if column not in out.columns:
                 out[column] = pd.Series([None] * len(out), index=out.index, dtype=object)
-            out[column] = _with_value(out[column], target, edit.get("value"))
+            out[column] = _with_value(out[column], target, edit.get("value"), say)
             changed |= target
         elif op in (SCALE, OFFSET, EXPR):
             target = (mask & kept).to_numpy()
@@ -984,7 +984,7 @@ def _with_added_labels(index, rows, layer_label, say):
             value, cell = values.get(name), None
             if value is not None:
                 if times is not None:
-                    cell = _time_cell(value, times, 0)
+                    cell = _time_cell(value, times, 0, say)
                 elif kind in _LABELS_IT_JOINS.get(type(value), ()):
                     cell = pd.Series([value])
                 if cell is None:
@@ -1002,7 +1002,7 @@ def _with_added_labels(index, rows, layer_label, say):
                         label = f"{feature_id}-{count}"
                     cell = pd.Series([label])
                 if repeated:
-                    print(
+                    say(
                         f"{_NAME}: {layer_label} labels its rows by {name}, and a row has {value} already; "
                         f"the add of {feature_id} takes {label}."
                     )
