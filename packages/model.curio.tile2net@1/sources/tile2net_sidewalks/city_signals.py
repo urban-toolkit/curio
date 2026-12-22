@@ -32,15 +32,24 @@ DESCRIPTORS = {
 }
 
 
-def verify(image, classes, confidence, recipe):
+def verify(image, classes, confidence, recipe, tiles=None):
     """Reject unrelated orthophotos, incompatible grids and shifted overlays.
 
-    *image* is the orthophoto Extract Sidewalks read, *classes* and
-    *confidence* the rasters it wrote, and *recipe* its provenance's recipe.
+    *image* is the orthophoto Extract Sidewalks read, *tiles* the map tiles it
+    is made of or None, *classes* and *confidence* the rasters it wrote, and
+    *recipe* its provenance's recipe.
     """
     # Share the extraction's exact source fingerprint.
     from .segmentation import _rgb_bands, _source_provenance
 
+    def is_another():
+        return _source_provenance(image, _rgb_bands(image), tiles)["sha256"] != recipe["imagery"]["sha256"]
+
+    if tiles is not None and is_another():
+        raise ValueError(
+            "These are not the tiles this extraction read. Name the same tiles in this node's "
+            "curio_load_tiles as in Extract Sidewalks."
+        )
     grid = recipe["grid"]
     x, y, right, bottom = grid["tile_bounds"]
     step = math.pi * 6378137 / 2**26
@@ -60,8 +69,7 @@ def verify(image, classes, confidence, recipe):
         )
         or recipe["inference"]["classes"]
         != ["sidewalk", "road", "crosswalk", "background"]
-        or _source_provenance(image, _rgb_bands(image))["sha256"]
-        != recipe["imagery"]["sha256"]
+        or tiles is None and is_another()
     ):
         raise ValueError(
             "Check the aerial, class and confidence rasters against this extraction."
