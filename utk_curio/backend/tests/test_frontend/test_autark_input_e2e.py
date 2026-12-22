@@ -10,6 +10,8 @@ a geometry column is drawn. A node with several inputs draws a layer from each
 (#662), and a layer chip on an input of one frame with no layer name draws that
 frame, whatever the chip names. A table the document does not draw, loaded
 first, would clip the one it draws, so only the tables it names are loaded (#886).
+A table is drawn at its place whatever coordinate system its node's code put it
+in, and one in a system no authority has a code for is refused in words.
 
 The first test needs no WebGPU. The others run the Autark node, which does: they
 fail without an adapter.
@@ -37,7 +39,10 @@ import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from .utils import (
+    CLOSEUP_MAX_DIFF_RATIO,
+    CLOSEUP_PIXEL_THRESHOLD,
     _AUTK_MAP_PIXELS_JS,
+    _compare_images,
     assert_autark_map_drawn,
     changed_pixels,
     node_locator,
@@ -54,6 +59,8 @@ from .utils import (
     wait_for_node_settled,
     webgpu_adapter,
 )
+from .utils.images import _image_to_png_bytes
+from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -139,6 +146,24 @@ GRID_LOADER = (
     "        cells.append(box(x, y, x + 0.005, y + 0.005))\n"
     "        pop.append(i * 10 + j)\n"
     'return gpd.GeoDataFrame({"pop": pop}, geometry=cells, crs="EPSG:4326")\n'
+)
+
+# The grid above in each coordinate system a map below reads it in: degrees, UTM
+# zone 16 as a PROJ text, which holds no code, ArcGIS's US Albers by ESRI's code,
+# and a weather model's own, on a sphere, which no authority has a code for.
+GRID_SYSTEMS = {
+    "degrees": "EPSG:4326",
+    "utm": "+proj=utm +zone=16 +datum=WGS84 +units=m",
+    "albers": "ESRI:102003",
+    "sphere": "+proj=lcc +lat_1=38.5 +lat_2=38.5 +lat_0=38.5 +lon_0=-97.5 +a=6371229 +b=6371229 +units=m",
+}
+# The ground under the grid, in degrees. autk-db cuts every later table of a map
+# to the first it loads, so of a grid placed anywhere else nothing is left.
+GROUND_LOADER = (
+    "import geopandas as gpd\n"
+    "from shapely.geometry import box\n"
+    "\n"
+    'return gpd.GeoDataFrame({"pop": [0]}, geometry=[box(-87.705, 41.855, -87.636, 41.924)], crs="EPSG:4326")\n'
 )
 
 # The grid above in two cities, Sao Paulo's as "a", first, and Chicago's as "b"
@@ -706,12 +731,12 @@ def test_a_dataframe_with_a_geometry_column_is_drawn(
     assert status == "done", f"the map did not draw: {detail}"
 
 
-def _map_image(page, node_id: str):
+def _map_image(page, node_id: str, read: str = _AUTK_MAP_PIXELS_JS):
     import base64
 
     from PIL import Image
 
-    url = page.evaluate(_AUTK_MAP_PIXELS_JS, node_id)
+    url = page.evaluate(read, node_id)
     if not url:
         return None
     return Image.open(BytesIO(base64.b64decode(url.split(",", 1)[1]))).convert("RGB")
@@ -826,6 +851,97 @@ def test_a_map_draws_a_layer_from_each_of_its_inputs(
     assert share > 0.01, (
         f"the map of two inputs drew what the map of the first input draws: {share:.2%} of its pixels differ"
     )
+
+
+#: More colours than the ground alone gives a map, and fewer than the grid's 100 cells.
+GRID_COLOURS = 50
+
+
+def _grid_picture(page, node_id: str, *, timeout: float = 30000):
+    """The map canvas, read in the frame that renders it, once the grid shows on
+    it (more than ``GRID_COLOURS`` colours) or *timeout* is over."""
+    deadline = time.monotonic() + timeout / 1000
+    while True:
+        image = _map_image(page, node_id, _AUTK_MAP_PIXELS_IN_FRAME_JS)
+        assert image is not None, f"Autark node {node_id} has no map canvas"
+        if len(set(image.getdata())) > GRID_COLOURS or time.monotonic() >= deadline:
+            break
+        page.wait_for_timeout(500)
+    allure.attach(_image_to_png_bytes(image), name=f"{node_id}: canvas pixels", attachment_type=allure.attachment_type.PNG)
+    return image
+
+
+def test_a_table_in_any_coordinate_system_is_drawn_at_its_place_or_refused_in_words(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """A node's code can hand a map a table in any coordinate system geopandas
+    reads (``GRID_SYSTEMS``). One map, of the grid over ground in degrees, is
+    drawn from the grid in degrees, in the system a PROJ text names and in
+    ESRI's, and the pictures are the same. A map of the grid in a system with no
+    code, which autk-db cannot place, says so and what to do. Every problem is
+    named at the end."""
+    ground = "loader-systems-ground"
+    maps = {name: f"autk-systems-{name}" for name in GRID_SYSTEMS}
+    grid = {
+        "dataRef": "input_1",
+        "getFnv": "pop",
+        "getFnvType": "quantitative",
+        "colorMapInterpolator": "interpolateViridis",
+    }
+    over_ground = json.dumps({"map": {"layerRefs": [{"dataRef": "input_0"}, grid]}}, indent=2)
+    alone = json.dumps({"map": {"layerRefs": [grid]}}, indent=2)
+    node = lambda node_id, node_type, x, y, content: {  # noqa: E731
+        "id": node_id, "type": node_type, "x": x, "y": y, "content": content,
+        "in": "DEFAULT", "out": "DEFAULT", "goal": "", "metadata": {"keywords": []},
+    }
+    edge = lambda source, target, handle: {  # noqa: E731
+        "id": f"reactflow__edge-{source}out-{target}{handle}",
+        "source": source, "target": target, "targetHandle": handle,
+    }
+    nodes, edges = [node(ground, "curio.builtin/data-loading", 0, 0, GROUND_LOADER)], []
+    for row, (name, system) in enumerate(GRID_SYSTEMS.items(), start=1):
+        loader = f"loader-systems-{name}"
+        nodes += [
+            node(loader, "curio.builtin/data-loading", 0, 520 * row, f'{GRID_LOADER.rstrip()}.to_crs("{system}")\n'),
+            node(maps[name], "curio.builtin/autk-grammar", 645, 520 * row, alone if name == "sphere" else over_ground),
+        ]
+        edges += [edge(ground, maps[name], "in"), edge(loader, maps[name], "in_1")]
+    _open(page, app_frontend, current_server, username="autark_input_systems", spec={"dataflow": {
+        "name": "Autark systems", "task": "", "timestamp": 1789193389280, "provenance_id": "Autark systems",
+        "nodes": nodes, "edges": edges,
+    }})
+    adapter = webgpu_adapter(page)
+    assert adapter, f"drawing an Autark map needs a WebGPU adapter, which CI's GPU job has: {adapter}"
+
+    run_all_and_wait(page, timeout_ms=180000)
+    ended = {
+        name: wait_for_node_settled(page, map_id, node_type="autk-grammar", timeout_ms=120000)
+        for name, map_id in maps.items()
+    }
+    said = {
+        name: (read_node_error_text(node_locator(page, maps[name])) or "") if status == "error" else ""
+        for name, status in ended.items()
+    }
+    assert ended["degrees"] == "done", f"the map of the grid in degrees did not draw: {said['degrees']}"
+    first = _grid_picture(page, maps["degrees"])
+    colours = len(set(first.getdata()))
+    assert colours > GRID_COLOURS, f"the map of the grid in degrees holds {colours} colours, too few for its 100 cells"
+
+    problems = []
+    for name in ("utm", "albers"):
+        if ended[name] == "error":
+            problems.append(f"the map of the grid in {GRID_SYSTEMS[name]} did not draw: {said[name]}")
+            continue
+        apart = _compare_images(_grid_picture(page, maps[name]), first, CLOSEUP_PIXEL_THRESHOLD).ratio
+        if apart > CLOSEUP_MAX_DIFF_RATIO:
+            problems.append(f"{apart:.1%} of the map of the grid in {GRID_SYSTEMS[name]} differs from that in degrees")
+    refusal = (
+        "input_1 is in a CRS with no name or code, so Autark cannot place it. "
+        "Reproject it with to_crs(4326) in the node that makes it."
+    )
+    if refusal not in said["sphere"]:
+        problems.append(f"the map of the grid with no code ended {ended['sphere']!r} and said {said['sphere']!r}")
+    assert not problems, "; ".join(problems)
 
 
 def test_a_layer_chip_draws_the_one_frame_its_input_carries(
