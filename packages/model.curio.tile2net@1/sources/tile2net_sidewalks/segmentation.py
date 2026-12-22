@@ -328,8 +328,9 @@ def _source_provenance(src, bands, tiles=None):
 def recipe_digest(recipe):
     """A run's id: the digest of its *recipe*, which holds that of its photo's
     pixels. Of map tiles, it holds no name of their photo either."""
-    if "tiles" in recipe["imagery"]:
-        recipe = {**recipe, "imagery": {key: value for key, value in recipe["imagery"].items() if key != "source"}}
+    imagery = recipe.get("imagery", {})
+    if "tiles" in imagery:
+        recipe = {**recipe, "imagery": {key: value for key, value in imagery.items() if key != "source"}}
     return sha256(json.dumps(recipe, sort_keys=True, allow_nan=False).encode()).hexdigest()
 
 

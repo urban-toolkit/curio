@@ -7,7 +7,7 @@ from hashlib import sha256
 from importlib.metadata import version
 
 from .city_discovery import screen_tiles
-from .segmentation import GRID_CRS, segment
+from .segmentation import GRID_CRS, recipe_digest, segment
 from .topology import MIN_EDGE_LENGTH_M, TOPOLOGY_COMMIT, build_geometry
 
 __all__ = ["run_tile2net", "run_city_tile2net", "screen_tiles"]
@@ -134,8 +134,6 @@ def _assemble(result):
     import pandas as pd
     import rasterio
     import shapely
-
-    from .segmentation import recipe_digest
 
     with rasterio.open(result.classes_path) as classes:
         geometry = _with_ids(build_geometry(
