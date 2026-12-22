@@ -257,6 +257,26 @@ def test_the_autark_skill_shows_a_map_that_draws_an_input_as_map_tiles():
     assert checked(map_of({"source": preset}, camera={"center": CHICAGO, "zoom": 12})) == VALID
 
 
+def test_the_autark_skill_says_how_people_select_a_basemaps_tiles():
+    """guard: the keys it names let people select the tiles of the map it
+    draws, and what it says of terrain and of a layer that picks is what the
+    document check and the map do."""
+    line = basemap_line()
+    assert '"isPick": true beside "source" lets people select its tiles by a double-click' in line
+    assert '"pickZoom" is the zoom of the tiles they select' in line
+    picks = {**tiles_of(CHIP), "isPick": True, "pickZoom": 17}
+    assert checked(map_of(picks), ["input_0"]) == VALID
+    assert contracts.autk_tile_picks({"map": map_of(picks)}) == [{"index": 0, "zoom": 17}]
+
+    assert 'a map with "terrain" takes neither' in line
+    refused = checked(map_of(picks, terrain={"tileSource": "awsTerrarium"}), ["input_0"])
+    assert refused["status"] == dv.STATUS_INVALID and "Tiles cannot be selected on a map with terrain." in refused["detail"]
+
+    assert 'a layer with "isPick" takes the picks instead' in line
+    over = {**map_of(picks), "layerRefs": [{"dataRef": "input_1", "isPick": True}]}
+    assert checked(over, ["input_0", "input_1"]) == VALID and contracts.autk_tile_picks({"map": over}) == []
+
+
 def test_the_autark_skill_says_which_rasters_stay_layers():
     """guard: the largest image a layer draws is the one a map loads
     (``RASTER_MAX_CELLS``, which test_dashboard_payload.py holds to the
@@ -267,7 +287,7 @@ def test_the_autark_skill_says_which_rasters_stay_layers():
     line = basemap_line()
     [(width, height)] = re.findall(r"an image of up to (\d+) x (\d+) cells \(\"rgbBands\"\)", line)
     assert int(width) * int(height) == RASTER_MAX_CELLS
-    assert "a raster to color by value" in line and "no hover, pick or color map" in line
+    assert "a raster to color by value" in line and "show no values and take no hover or color map" in line
     # The skill's words on a raster input name the way a larger one is drawn.
     assert 'A large image input goes in the map\'s "basemap".' in prompt_text("autark/SKILL.md")
 
