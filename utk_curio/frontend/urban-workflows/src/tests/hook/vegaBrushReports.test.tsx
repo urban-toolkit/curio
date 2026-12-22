@@ -50,6 +50,7 @@ jest.mock("../../providers/ToastProvider", () => ({ useToastContext: () => ({ sh
 jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData: jest.fn() }));
 
 import { useVega } from "../../hook/useVega";
+import { NODE_VIEW } from "../../utils/references/agentSelections";
 import { markSelectionEcho } from "../../utils/selectionEcho";
 import { objectRows, selectIndices } from "../../utils/selectionMatch";
 
@@ -133,8 +134,8 @@ const settle = () => act(async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
 
-/** What the flow hands the chart: its input, and the selections of the views linked to it. */
-type Given = { input: unknown; interactions?: unknown };
+/** What the flow hands the chart: its input, the selections of the views linked to it, and an agent's in it. */
+type Given = { input: unknown; interactions?: unknown; sharedSelections?: unknown };
 
 /** The chart *spec* drawn over the six rows, which is handed *meanwhile* before that draw has ended. */
 async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => void }) {
@@ -239,6 +240,8 @@ async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => vo
       .map((value: unknown) => (typeof value === "number" ? Math.round(value * 1000) / 1000 : value)),
   };
 }
+
+type Chart = Awaited<ReturnType<typeof drawn>>;
 
 /** The data of the one brush *news* tells. */
 const dataOf = (news: any[]) => Object.values(news[0].brush.data)[0] as unknown[];
@@ -502,7 +505,6 @@ test("guard: behind a Data Pool, a chart that draws every row marks the rows of 
 });
 
 describe("linked straight to another view, a chart", () => {
-  type Chart = Awaited<ReturnType<typeof drawn>>;
   const brush = (chart: Chart) => chart.drag(80, 240);
   const click = (chart: Chart) => chart.pick("c");
 
@@ -541,7 +543,8 @@ describe("linked straight to another view, a chart", () => {
 
 describe("a chart with a click and another select", () => {
   const POINTER = { on: "pointerover", clear: "pointerout" };
-  const HIGHLIGHTS = { ...NUMBERS, params: [PICK, { name: "hover", select: { type: "point", fields: ["k"], ...POINTER } }] };
+  const HOVER = { name: "hover", select: { type: "point", fields: ["k"], ...POINTER } };
+  const HIGHLIGHTS = { ...NUMBERS, params: [PICK, HOVER] };
   /** What a select holds, as the chart tells it: at priority 1 the one that holds its selection. */
   const told = (type: VisInteractionType, data: unknown, priority: number, more: object = {}) =>
     ({ type, data, priority, source: NodeType.VIS_VEGA, ...more });
@@ -616,6 +619,50 @@ describe("a chart with a click and another select", () => {
     expect(chart.news()).toEqual([
       { brush: told(VisInteractionType.INTERVAL, {}, 0), pick: points(["e"], 1, { drawnAgain: true }) },
     ]);
+  });
+
+  /** The select *chart* told last as holding its selection, by name. */
+  const newest = (chart: Chart) =>
+    Object.fromEntries(Object.entries<any>(chart.news().pop()).filter(([, select]) => select.priority === 1));
+
+  test("guard: a brush told again over new rows is no newer than another view's selection for it", async () => {
+    const chart = await drawn({ ...NUMBERS, params: [BRUSH, HOVER] });
+    await chart.drag(80, 240);
+    await chart.receive(linked("other", ["b"]));
+    await chart.feed(ROWS.map((row) => ({ ...row, v: row.v * 2 })));
+    expect(newest(chart)).toEqual(brushed({ v: expect.any(Array) }, true));
+
+    await chart.hover("e");
+    await chart.hover(null);
+    expect(newest(chart)).toEqual({ hover: points([], 1) });
+  });
+
+  /** The dataflow with an agent's selection of the row of category c in the chart, and without it. */
+  const AGENTS = { sharedSelections: { [NODE_VIEW]: { field: "k", values: ["c"], changeId: "change-1" } } };
+  const NO_AGENTS = { sharedSelections: undefined };
+
+  test("guard: an agent's selection is told as that, put in or taken off, and no brush made before it comes back", async () => {
+    const chart = await drawn({ ...NUMBERS, params: [BRUSH, PICK, HOVER] });
+    await chart.drag(80, 240);
+    await chart.receive(AGENTS);
+    expect(newest(chart)).toEqual({ pick: points(["c"], 1, { agentChange: "change-1" }) });
+
+    await chart.hover("e");
+    await chart.hover(null);
+    expect(newest(chart)).toEqual({ hover: points([], 1) });
+
+    await chart.receive(NO_AGENTS);
+    expect(newest(chart)).toEqual({ pick: points([], 1, { agentChange: null }) });
+  });
+
+  test("still holds a brush made since an agent's selection once that is taken off, told as the agent's change", async () => {
+    const chart = await drawn({ ...NUMBERS, params: [BRUSH, PICK] });
+    await chart.receive(AGENTS);
+    await chart.drag(80, 240);
+    const { brush } = newest(chart);
+
+    await chart.receive(NO_AGENTS);
+    expect(newest(chart)).toEqual({ brush: { ...brush, agentChange: null } });
   });
 });
 

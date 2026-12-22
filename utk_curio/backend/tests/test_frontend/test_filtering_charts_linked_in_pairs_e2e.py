@@ -69,24 +69,36 @@ ONLY_THE_SELECTED = [
 ]
 
 
-def _spec(axis: str, behind_a_pool: bool = False) -> dict:
-    name = f"Charts that filter over a {axis} axis" + (" behind a Data Pool" if behind_a_pool else "")
-    chart = json.dumps({"transform": ONLY_THE_SELECTED, **BRUSHED_CHARTS[axis]}, indent=2)
+def linked_charts(name: str, charts: dict[str, dict], behind_a_pool: bool) -> dict:
+    """The *charts*, three at most, of the six units, each by its node's id.
+
+    An interaction edge links every two of them, or one links each to the Data
+    Pool that feeds them all.
+    """
     places = [(650, 0), (650, 500), (1300, 0)]
-    links = [(node_id, POOL_ID) for node_id in CHARTS] if behind_a_pool else combinations(CHARTS, 2)
+    links = [(node_id, POOL_ID) for node_id in charts] if behind_a_pool else combinations(charts, 2)
     return {"dataflow": {
         "name": name, "task": "", "timestamp": 1789193389280, "provenance_id": name,
         "nodes": [
             _node(UNITS_ID, "curio.builtin/data-loading", 0, 0, UNITS_CODE),
             *([_node(POOL_ID, "curio.builtin/data-pool", 0, 500, "")] if behind_a_pool else []),
-            *(_node(node_id, VEGA, x, y, chart) for node_id, (x, y) in zip(CHARTS, places)),
+            *(
+                _node(node_id, VEGA, x, y, json.dumps(chart, indent=2))
+                for (node_id, chart), (x, y) in zip(charts.items(), places)
+            ),
         ],
         "edges": [
             *([_edge(UNITS_ID, POOL_ID)] if behind_a_pool else []),
-            *(_edge(POOL_ID if behind_a_pool else UNITS_ID, node_id) for node_id in CHARTS),
+            *(_edge(POOL_ID if behind_a_pool else UNITS_ID, node_id) for node_id in charts),
             *(_interaction(one, other) for one, other in links),
         ],
     }}
+
+
+def _spec(axis: str, behind_a_pool: bool = False) -> dict:
+    name = f"Charts that filter over a {axis} axis" + (" behind a Data Pool" if behind_a_pool else "")
+    chart = {"transform": ONLY_THE_SELECTED, **BRUSHED_CHARTS[axis]}
+    return linked_charts(name, dict.fromkeys(CHARTS, chart), behind_a_pool)
 
 
 def _drawn(page) -> dict[str, list[str]]:
