@@ -51,14 +51,15 @@ NOT_THERE = 404, {"error": "not-found", "message": "it is not there any more; ru
 
 class Held:
     """The reads of a kind that a test holds as they begin: *began* counts
-    them, and *go* lets them go."""
+    them, and *go* lets them go. Each holds its place for longer than a test
+    waits, so what must run beside it cannot run after it instead."""
 
     def __init__(self):
         self.began, self.go = threading.Semaphore(0), threading.Event()
 
     def __call__(self):
         self.began.release()
-        assert self.go.wait(LONG), "the test never let this read go"
+        assert self.go.wait(2 * LONG), "the test never let this read go"
 
 
 class Reads:

@@ -26,13 +26,17 @@ import pytest
 #: How long a test waits for what must happen, in seconds.
 LONG = 30
 
+#: How long what waits for nothing may take, on a machine that is busy.
+SOON = 10
+
 #: How long it looks for what must not happen.
 A_MOMENT = 0.2
 
 
 class Held:
     """A read, or a build's work, that runs until it is let go (``go``), then
-    returns *value* or raises *error*."""
+    returns *value* or raises *error*. It holds its place for longer than a
+    test waits, so what must run beside it cannot run after it instead."""
 
     def __init__(self, value="tiles", error=None):
         self.started, self.go = threading.Event(), threading.Event()
@@ -41,7 +45,7 @@ class Held:
     def __call__(self):
         self.calls += 1
         self.started.set()
-        self.go.wait(LONG)
+        assert self.go.wait(2 * LONG), "the test never let this read go"
         if self.error is not None:
             raise self.error
         return self.value
@@ -334,7 +338,7 @@ def test_a_request_whose_read_cannot_start_in_time_is_refused(held, wait_seconds
     late = Asked(places, "late", held("late"), address="another").ended()
 
     assert isinstance(late.error, NoPlace), late.value
-    assert 0.25 < late.seconds < LONG / 2
+    assert 0.25 < late.seconds < SOON
     long.go.set()
     assert first.ended().value == "tiles"
     assert _is_idle(places)
@@ -424,7 +428,7 @@ def test_one_more_waiting_request_of_an_address_is_refused_at_once(held, wait_se
     another = Asked(places, "another's", quick, address="another")
 
     assert isinstance(refused.error, map_tile_places.NoPlace), refused.value
-    assert refused.seconds < LONG / 2, "it waited before it was refused"
+    assert refused.seconds < SOON, "it waited before it was refused"
     assert _until(lambda: _waiting(places, "another") == 1)
     for read in reads:
         read.go.set()
@@ -449,7 +453,7 @@ def test_one_more_waiting_request_of_any_address_is_refused_at_once(held, wait_s
     refused = Asked(places, "one more", quick, address="new").ended()
 
     assert isinstance(refused.error, map_tile_places.NoPlace), refused.value
-    assert refused.seconds < LONG / 2, "it waited before it was refused"
+    assert refused.seconds < SOON, "it waited before it was refused"
     for read in reads:
         read.go.set()
     assert [each.ended().error for each in (*running, *waiting)] == [None] * 42
