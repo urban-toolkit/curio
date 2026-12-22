@@ -18,12 +18,15 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 from types import SimpleNamespace
 
 import pytest
 
 from utk_curio.backend.app.common.asker import Asker
+from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+from utk_curio.backend.app.datasets.service import DatasetCatalogService
 from utk_curio.backend.app.discovery.application import cache_collection, source_tiles
 from utk_curio.backend.app.discovery.application.tile_rules import REFUSED, Answer
 from utk_curio.backend.app.discovery.infrastructure import storage, tile_store, transport
@@ -507,6 +510,23 @@ def test_an_editors_own_photo_keeps_its_tiles_on_the_owners_dataflow(
 
     assert sandbox.runs[0]["tiles"] == photo.sent
     assert calls.askers == [_account(bob)] and _used(alice, bob) == [0, FOUR]
+
+
+def test_an_editor_whose_photo_the_owner_added_reads_hers_and_adds_its_tiles_to_nobodys(
+    client, alice, bob, invited, sandbox,
+):
+    """An owner who adds an editor's photo to her dataflow has a copy of it
+    under the id of the editor's own. His run on her dataflow reads hers, and
+    any other run of his reads his."""
+    hers, his = (dataset_dir(tile_runs.key_of(user), f"{invited.id}@1") for user in (alice, bob))
+    shutil.copytree(hers, his)
+    assert DatasetCatalogService(bob).may_delete(invited.id)
+
+    _play(client, BOB_TOKEN, invited.code, dataflowId=invited.dataflow)
+    assert sandbox.runs[0]["tiles"] == invited.sent and _used(alice, bob) == [0, 0]
+
+    _play(client, BOB_TOKEN, invited.code)
+    assert sandbox.runs[1]["tiles"] == invited.sent and _used(alice, bob) == [0, FOUR]
 
 
 @pytest.fixture()

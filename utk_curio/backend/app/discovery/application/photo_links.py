@@ -3,9 +3,9 @@ files, to the server's one file of each tile
 (``infrastructure/tile_store.py``).
 
 A run links the tiles it uses into the photo it uses them for when whoever
-started it may delete that photo (``DatasetCatalogService.may_delete``), so
-they stay until the photo is deleted, and count in the account's cached files
-at their full size though the disk holds each file once. Any other run links
+started it may delete that photo (``DiscoveryService.keeps_tiles``), so they
+stay until the photo is deleted, and count in the account's cached files at
+their full size though the disk holds each file once. Any other run links
 nothing, and reads the server's own files all the same. A run's links come only
 from the server's own files.
 
