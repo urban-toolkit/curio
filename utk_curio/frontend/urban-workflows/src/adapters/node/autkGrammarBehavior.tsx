@@ -1289,10 +1289,14 @@ export const useAutkGrammarBehavior = (
         letLastDrawingGo(keepView);
         if (drawing) drawing.letLastGo = true;
         // What fails the run before it draws, as the checks below do: no
-        // grammar is kept, and the node and a toast say why.
+        // grammar is kept, and the node and a toast say why. So does the
+        // node's body, as it says why a layer's raster is not drawn: a
+        // dashboard's tile says nothing else once the toast is gone.
         const refuse = (message: string) => {
             grammarRef.current = null;
             specRef.current = null;
+            inputProblemRef.current = { reason: 'input-type-rejected', detail: message };
+            showInputProblem('render');
             emit({ code: 'error', content: message });
             showToast(message, 'error');
         };

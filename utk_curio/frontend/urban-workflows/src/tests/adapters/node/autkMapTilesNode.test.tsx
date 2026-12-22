@@ -116,8 +116,12 @@ function heldAnswer(): { give: (answer: unknown) => Promise<void>; signal: () =>
 const until = (ended: Promise<void>) => act(async () => { await ended; });
 const wait = (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
 
-/** A canvas where a Map Editor node hands the map its walks, and what writes the node's edits and draws the map again. */
-function mapEditorFeeding(): (node: ReturnType<typeof mount>, ...edits: FeatureEdit[]) => Promise<void> {
+/**
+ * A canvas where a Map Editor node hands the map its walks, and what writes an
+ * edit of the node's, for which the map draws again: until a map is made, or
+ * *shown* holds.
+ */
+function mapEditorFeeding(): (node: ReturnType<typeof mount>, edit: FeatureEdit, shown?: () => void) => Promise<void> {
     const canvas = (edits: FeatureEdit[] = []) => [
         { id: "photo", type: "curio.builtin/data-loading", data: {} },
         {
@@ -131,11 +135,11 @@ function mapEditorFeeding(): (node: ReturnType<typeof mount>, ...edits: FeatureE
         { source: "photo", target: "map", sourceHandle: "out", targetHandle: "in" },
         { source: "edits", target: "map", sourceHandle: "out", targetHandle: "in_1" },
     ];
-    return async (node, ...edits) => {
+    return async (node, edit, shown) => {
         const drawn = mapsMade.length;
-        flowNodes.current = canvas(edits);
+        flowNodes.current = canvas([edit]);
         node.rerender();
-        await waitFor(() => expect(mapsMade.length).toBeGreaterThan(drawn));
+        await waitFor(shown ?? (() => expect(mapsMade.length).toBeGreaterThan(drawn)));
         // The rest of the drawing: it is no run, so nothing says when it ends.
         await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
     };
@@ -343,6 +347,33 @@ describe("an image that cannot be drawn", () => {
         expect(showToast.mock.calls).toEqual([[said, "error"]]);
         expect(mapsMade).toEqual([]);
         expect(handedOn).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        ["for a reason of its own", { state: "refused", status: 422, code: "too-large", message: "it is over 100 GB" },
+            "input_0 cannot be drawn: it is over 100 GB."],
+        ["whose files the reader may not see", NOT_READABLE, PRIVATE],
+    ])("%s is said in a dashboard's tile, and stays there until the map draws", async (_why, refused, said) => {
+        flowDashboard.on = true;
+        flowEdges.current = [{ source: "photo", target: "map", sourceHandle: "out", targetHandle: "in" }];
+        mint.mockResolvedValueOnce(refused);
+        const node = mount(PHOTO, ALONE);
+        await node.play();
+        expect(notice()).toContain(said);
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(notice()).toBeNull();
+    });
+
+    test("once its link is due for another is said in the node, as a Map Editor node's edit is drawn", async () => {
+        const draw = mapEditorFeeding();
+        const node = mount(several(PHOTO, FROM_WALKS), UNDER_WALKS);
+        await node.play();
+        jest.spyOn(Date, "now").mockReturnValue(Date.now() + HOURS_8);
+        mint.mockResolvedValue({ state: "refused", status: 404, code: "not-found", message: "its output is gone" });
+        const said = "input_0 cannot be drawn: its output is gone.";
+        await draw(node, { op: "remove", ids: [1] }, () => expect(notice()).toContain(said));
+        expect(showToast.mock.calls).toEqual([[said, "error"]]);
     });
 
     test("since only the browser holds it is refused before the server is asked", async () => {
