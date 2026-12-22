@@ -460,27 +460,6 @@ describe("the conflict modes are chosen in the pool and applied (#581)", () => {
     expect(dfFlags(alone)).toEqual(["1", "1", "0"]);
   });
 
-  // The bar's chart shows the scatterplot's pick by then, so it takes its own back.
-  test.each([
-    ["the older selection a pool goes back to, the newest one's chart gone, is echoed as no chart's", "bar", ["1", "1", "0"], {}],
-    ["guard: the newest selection, an older one's chart gone, still names its own", "scatter", ["0", "0", "1"], { selectionSource: "scatter" }],
-  ])("%s", async (_, left, flags, named) => {
-    mockEdges = [linkEdge("bar"), linkEdge("scatter")];
-    const pool = mountPool(frame());
-    await pool.ready();
-    await pool.select("bar", { highlight: point([0, 1]) });
-    await pool.select("scatter", { brush: point([2]) });
-    const before = pool.outputCallback.mock.calls.length;
-
-    mockEdges = [linkEdge(left)];
-    await pool.update({});
-
-    await waitFor(() => expect(pool.outputCallback.mock.calls.length).toBe(before + 1));
-    const [, echoed, options] = pool.outputCallback.mock.calls[before];
-    expect(dfFlags(echoed)).toEqual(flags);
-    expect(options).toEqual({ selectionEcho: true, ...named });
-  });
-
   test("a view linked through its own dot drops out of the merge when that edge is removed", async () => {
     // An Autark node's view links to the pool from its dot, `in/out@<id>`.
     const viewEdge = { id: "plots-pool", source: "plots", target: "pool-1", sourceHandle: "in/out@heights", targetHandle: "in/out" };

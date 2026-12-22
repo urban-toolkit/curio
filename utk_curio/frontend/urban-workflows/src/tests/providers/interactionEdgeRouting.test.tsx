@@ -643,6 +643,40 @@ describe('a selection follows its edges as they change', () => {
 
     await waitFor(() => expect(flags('C')).toEqual(['0', '0', '0']));
   });
+
+  // The view of the older pick shows the newer one's rows by then, and an
+  // Autark plot leaves alone what comes back named as its own.
+  test.each([
+    ["the older pick, the newest one's view gone, as no view's", 'B', 'A', ['1', '0', '0'], undefined],
+    ["guard: the newest pick, the older one's view gone, as its own view's", 'A', 'B', ['0', '0', '1'], 'B'],
+  ])('a Data Pool sends back %s', async (_, gone, stays, picked, named) => {
+    await renderFlow();
+    await addNodes(makeNode('rows', LOADER), makeNode('pool', POOL), makeNode('A', AUTARK), makeNode('B', AUTARK));
+    await draw('rows', 'pool', 'data');
+    for (const view of ['A', 'B']) {
+      await draw('pool', view, 'data');
+      await draw(view, 'pool', 'interaction');
+    }
+    await rowsReachThePool('rows', 'pool', 'A');
+    await select('A', { autk_selection: autkPick([0], 1) });
+    await waitFor(() => expect(flags('B')).toEqual(['1', '0', '0']));
+    await select('B', { autk_selection: autkPick([2], 1) });
+    await waitFor(() => expect(flags('A')).toEqual(['0', '0', '1']));
+
+    const before = dataOf(stays).input;
+    const link = api.edges.find((e) => e.source === gone)!.id;
+    await act(async () => {
+      canvas.deleteElements({ edges: [{ id: link }] });
+    });
+    // The pool sends what it still holds, and once more when the flow takes back what the view that left delivered.
+    await waitFor(() => expect(dataOf(stays).input).not.toBe(before));
+    await waitFor(() => expect(picksFrom('pool', gone)).toEqual([]));
+    await flush();
+
+    expect(flags(stays)).toEqual(picked);
+    expect(isSelectionEcho(dataOf(stays).input)).toBe(true);
+    expect(selectionEchoSource(dataOf(stays).input)).toBe(named);
+  });
 });
 
 describe('Simple Views', () => {

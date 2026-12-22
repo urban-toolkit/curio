@@ -21,8 +21,8 @@ Linked through a Data Pool, which marks what one brush picks for all three:
 * a double click takes its brush off and brings every unit back, to be brushed
   again.
 
-The chart filtered its units by its brush as that was made, so the first unit a
-drag reached was soon alone in it, and no brush could reach another.
+The chart filtered its units by its brush as that was made, so a single unit was
+soon left in it, and no brush could hold more.
 
 Run::
 
