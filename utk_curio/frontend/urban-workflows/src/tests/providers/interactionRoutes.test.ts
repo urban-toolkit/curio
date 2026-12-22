@@ -18,6 +18,9 @@ const routes = () =>
     routeKey: (route: Route) => string;
     deliveriesOver: (sender: string, details: unknown, over: readonly Route[]) => any[];
     sameDelivery: (a: unknown, b: unknown) => boolean;
+    staysNewest: (held: unknown, given: unknown) => boolean;
+    received: (held: any[], given: any[]) => any[];
+    byNewestHeld: (held: readonly any[]) => (a: any, b: any) => number;
   };
 
 /** An interaction edge as a saved dataflow holds it, a node's own handle at an end with no view. */
@@ -121,6 +124,15 @@ describe("what a route delivers", () => {
     ]);
   });
 
+  test.each([
+    ["the view brushed last", ["heights", "city"], ["city", "heights"]],
+    ["the view brushed last, its route the last already", ["city", "heights"], ["city", "heights"]],
+    ["the whole node, beside a view's older select", [null, "city"], ["city", null]],
+  ])("of several deliveries, the one that holds the select made last goes last: %s", (_, over, order) => {
+    const given = routes().deliveriesOver("views", VIEWS, over.map((view) => route(view, null)));
+    expect(given.map(({ fromView }) => fromView ?? null)).toEqual(order);
+  });
+
   test("a delivery is the same as another from the same node, of the same selects, to the same view", () => {
     const one = { nodeId: "views", details: VIEWS, priority: 1 };
     expect(routes().sameDelivery(one, { ...one, details: JSON.parse(JSON.stringify(VIEWS)) })).toBe(true);
@@ -128,5 +140,55 @@ describe("what a route delivers", () => {
     expect(routes().sameDelivery(one, { ...one, toView: "city" })).toBe(false);
     expect(routes().sameDelivery(one, { ...one, nodeId: "other" })).toBe(false);
     expect(routes().sameDelivery(one, { ...one, details: PICK })).toBe(false);
+  });
+});
+
+describe("what a view tells by itself, and the selection a node holds", () => {
+  const CLEARED = { pick: { ...PICK.pick, data: [] } };
+  const clicked = { nodeId: "chart", details: PICK, priority: 1 };
+  const cleared = { nodeId: "chart", details: CLEARED, priority: 1 };
+  /** The same as a chart's draw tells it: `byItself`. */
+  const drawn = (delivery: object, nodeId = "map") => ({ ...delivery, nodeId, byItself: true });
+
+  test("another view's selection stays the newest, a person's clear too", () => {
+    const { staysNewest } = routes();
+    expect(staysNewest(clicked, drawn(clicked))).toBe(true);
+    expect(staysNewest(clicked, drawn(cleared))).toBe(true);
+    expect(staysNewest(cleared, drawn(clicked))).toBe(true);
+    // Told by itself as well, and it selects something.
+    expect(staysNewest(drawn(clicked, "chart"), drawn(clicked))).toBe(true);
+  });
+
+  test("what a person does takes its place, and so does the view's own next report", () => {
+    const { staysNewest } = routes();
+    expect(staysNewest(clicked, { ...cleared, nodeId: "map" })).toBe(false);
+    expect(staysNewest(clicked, drawn(cleared, "chart"))).toBe(false);
+  });
+
+  test("nothing held, or another view's draw that selects nothing, gives way", () => {
+    const { staysNewest } = routes();
+    expect(staysNewest(undefined, drawn(clicked))).toBe(false);
+    expect(staysNewest(drawn(cleared, "chart"), drawn(clicked))).toBe(false);
+  });
+
+  test("a view holds one view's deliveries: the ones that reach it, or still those it held", () => {
+    const { received } = routes();
+    const held = [clicked];
+    expect(received(held, [drawn(cleared)])).toBe(held);
+    const given = [drawn(cleared, "chart")];
+    expect(received(held, given)).toBe(given);
+    // Of a node's two views over two edges, one brushed and one told again: a person's, so both.
+    const both = [drawn(cleared), { ...clicked, nodeId: "map" }];
+    expect(received(held, both)).toBe(both);
+    expect(received([], [drawn(cleared)])).toEqual([drawn(cleared)]);
+  });
+
+  test("of deliveries in one moment, what the views of the selections held told by themselves goes first, the newest's before", () => {
+    const by = (nodeId: string) => ({ ...clicked, nodeId });
+    const order = routes().byNewestHeld([by("older"), by("newest")]);
+    const given = [by("clicked"), drawn(clicked, "unheld"), drawn(clicked, "older"), drawn(cleared, "newest")];
+    expect(given.sort(order).map(({ nodeId }) => nodeId)).toEqual(["newest", "older", "clicked", "unheld"]);
+    // A person's keeps its place, the newest's own too.
+    expect([drawn(clicked, "older"), by("newest")].sort(order).map(({ nodeId }) => nodeId)).toEqual(["older", "newest"]);
   });
 });

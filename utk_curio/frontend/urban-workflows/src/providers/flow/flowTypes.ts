@@ -16,6 +16,12 @@ export interface OutputOptions extends SelectionEchoOptions {
      * for the drawing it asked for (autkGrammarBehavior).
      */
     endsNoRun?: boolean;
+    /**
+     * The node ran nothing for the output: it is its input, going on as it
+     * came with a selection back on it. It ends no run either, and a node
+     * that was stale stays so.
+     */
+    ranNothing?: boolean;
 }
 
 export interface IOutput extends OutputOptions {
@@ -37,6 +43,13 @@ export interface IInteraction {
      * for, when the edge reaches that view's dot; none, the whole node.
      */
     toView?: string;
+    /**
+     * On a selection a node received: the sending view told it by itself, as
+     * one drawn again does (`isToldByItself`, utils/references/selectionTags).
+     * It gives way to the newest selection another view sent (`staysNewest`,
+     * ./interactionRoutes).
+     */
+    byItself?: boolean;
 }
 
 // propagating interactions between pools at different resolutions

@@ -196,6 +196,19 @@ describe("a new selection marks the node stale", () => {
     expect(changesSelection(brush({ height: [1, 2] }), empty)).toBe(true);
     expect(changesSelection(declared, brush({ height: [1, 2] }))).toBe(true);
   });
+
+  test("a view tells its selects by itself as it declares them or draws, never when a person selects or clears", () => {
+    const { isToldByItself } = require("../../utils/references/selectionTags");
+    const drawn = { ...brush({ height: [1, 2] }).brush, drawnAgain: true };
+    expect(isToldByItself({})).toBe(true);
+    expect(isToldByItself({ brush: { type: VisInteractionType.UNDETERMINED, data: [] } })).toBe(true);
+    expect(isToldByItself({ brush: drawn })).toBe(true);
+    expect(isToldByItself(brush({ height: [1, 2] }))).toBe(false);
+    expect(isToldByItself(brush({}))).toBe(false);
+    // Its newest select says it: a click beside the brush the draw put back.
+    const click = { type: VisInteractionType.POINT, data: [2], priority: 1 };
+    expect(isToldByItself({ brush: { ...drawn, priority: 0 }, click })).toBe(false);
+  });
 });
 
 describe("saved tags", () => {

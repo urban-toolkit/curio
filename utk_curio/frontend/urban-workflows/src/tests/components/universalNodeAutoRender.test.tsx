@@ -271,6 +271,22 @@ describe.each([
     expect(mockSendCode).toHaveBeenCalledTimes(2);
   });
 
+  test("nor does one coming back on one of several inputs, until another of them brings new data", async () => {
+    // A bundle of several inputs is made anew at every delivery.
+    const inputs = (...data: unknown[]) => ({ dataType: "outputs", data });
+    const echo = () => markSelectionEcho({ dataType: "dataframe", data: { a: [1] } });
+    const utils = await open(node({ input: inputs(INPUT_A, INPUT_B) }));
+
+    // One chart brushed: every move of the pointer comes back.
+    await next(utils, node({ input: inputs(echo(), INPUT_B) }));
+    const last = echo();
+    await next(utils, node({ input: inputs(last, INPUT_B) }));
+    expect(mockSendCode).toHaveBeenCalledTimes(1);
+
+    await next(utils, node({ input: inputs(last, INPUT_A) }));
+    expect(mockSendCode).toHaveBeenCalledTimes(2);
+  });
+
   test("a selection across a direct interaction edge highlights; it does not redraw", async () => {
     const utils = await open(node({ input: INPUT_A }));
 
