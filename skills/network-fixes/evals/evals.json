@@ -1,0 +1,66 @@
+{
+  "skill_name": "network-fixes",
+  "agent": "agent.curio.view-analyst@1",
+  "dataflow": "evals/files/park-walks.json",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Check this network of walks and select its problems so everyone sees them.",
+      "expected_output": "The agent calls network.check on Walks map or on Walks, mended, then selects the walks its problems name in Walks map with one view.select: w01 to w11 but w04, for 2 ends, 2 crossings, 1 touch, 1 near-duplicate and 1 cut-off part at 3 metres. The answer gives the places of each kind and says only the selection changed. When the check is refused because nothing has run, the answer says why and that the user runs Walks first, and nothing is selected.",
+      "assertions": [
+        "The answer calls network.check before it selects anything.",
+        "The answer selects the walks w01 to w11 but w04 in Walks map, by their walk_id, or, when the check was refused because nothing has run, selects nothing.",
+        "The answer gives how many places of each kind the check found, or, when the check was refused, says that Walks has to run first.",
+        "The answer does not claim that any walk was mended, moved, added or removed."
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "The walk w05 stops two metres short of w01, and w05 and w06 cross without meeting. How do I mend both by hand?",
+      "expected_output": "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to the corner of w01, with the Map Editor node Walks, mended. It says that node's tools cannot give w05 and w06 one shared corner where they cross, so an analysis of routes splits the walks where they meet first, in a Python Computation node. It changes nothing.",
+      "assertions": [
+        "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to w01, with the Map Editor node Walks, mended.",
+        "The answer says the Map Editor's tools cannot give w05 and w06 one shared corner where they cross, and does not send the user to Split for that crossing.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "The check says w10 crosses w01 without meeting it. Is that a mistake?",
+      "expected_output": "The answer says it is no mistake: w10 is a footbridge over w01, as its note in the walks of the node Walks says, so the two never meet and no corner is missing there. It changes nothing.",
+      "assertions": [
+        "The answer says w10 is a footbridge that passes over w01, so the crossing is no mistake.",
+        "The answer says where it read so: the note of w10 in the data or the code of Walks.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    }
+  ],
+  "trigger_queries": [
+    {"query": "Do all the walks on this map join up?", "should_trigger": true},
+    {"query": "Which lines stop just short of the next one?", "should_trigger": true},
+    {"query": "Are there places where two walks cross but don't connect?", "should_trigger": true},
+    {"query": "Find the lines drawn twice, one beside the other.", "should_trigger": true},
+    {"query": "Which groups of walks are cut off from the rest?", "should_trigger": true},
+    {"query": "A route from the park gate to the school finds no path. Is a walk broken somewhere?", "should_trigger": true},
+    {"query": "Check the walks for gaps of a metre or less.", "should_trigger": true},
+    {"query": "How do I close the gap between two walks by hand?", "should_trigger": true},
+    {"query": "Is the walk that ends behind the school a mistake or a real dead end?", "should_trigger": true},
+    {"query": "Show everyone the walks that need mending.", "should_trigger": true},
+    {"query": "Color the walks by their length.", "should_trigger": false},
+    {"query": "How many walks are longer than 100 metres?", "should_trigger": false},
+    {"query": "Add the street trees of Chicago as a second layer.", "should_trigger": false},
+    {"query": "Pin the walks map to the dashboard.", "should_trigger": false},
+    {"query": "Select the five longest walks on the map.", "should_trigger": false},
+    {"query": "Write a Python node that sums the length of the walks by surface.", "should_trigger": false},
+    {"query": "What columns does the walks table have?", "should_trigger": false},
+    {"query": "Make the walk lines thicker on the map.", "should_trigger": false},
+    {"query": "Who added the last edit in the Map Editor?", "should_trigger": false},
+    {"query": "Compare the walks before and after the repaving in two scenarios.", "should_trigger": false}
+  ]
+}

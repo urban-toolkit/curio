@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import textwrap
 from types import SimpleNamespace
 
 import pytest
@@ -139,6 +141,13 @@ def _nodes() -> list:
 EDGES = [("walks", "edits"), ("edits", "map"), ("walks", "plain"), ("walks", "chart")]
 
 
+def _dataflow(client, token, nodes, edges) -> str:
+    created = client.post("/api/projects", headers={"Authorization": f"Bearer {token}"}, json={
+        "name": "Walks", "outputs": [], "spec": {"dataflow": {"nodes": nodes, "edges": edges, "packages": []}}})
+    assert created.status_code == 201, created.get_data(as_text=True)
+    return created.get_json()["id"]
+
+
 @pytest.fixture()
 def flow(client, db, user_and_token, tmp_curio, sandbox):
     """alice's dataflow, with bob invited to edit it."""
@@ -146,14 +155,8 @@ def flow(client, db, user_and_token, tmp_curio, sandbox):
 
     alice, token = user_and_token
     bob = _account(db, "bob", "Bob", BOB_TOKEN)
-    created = client.post("/api/projects", headers={"Authorization": f"Bearer {token}"}, json={
-        "name": "Walks", "outputs": [],
-        "spec": {"dataflow": {"nodes": _nodes(), "packages": [], "edges": [
-            {"id": f"{source}-{target}", "source": source, "target": target, "targetHandle": "in"}
-            for source, target in EDGES]}},
-    })
-    assert created.status_code == 201, created.get_data(as_text=True)
-    pid = created.get_json()["id"]
+    pid = _dataflow(client, token, _nodes(), [
+        {"id": f"{source}-{target}", "source": source, "target": target, "targetHandle": "in"} for source, target in EDGES])
     access.add_editor(alice, pid, "bob")
     return SimpleNamespace(pid=pid, key=str(alice.id), alice=alice, bob=bob, sandbox=sandbox,
                            tokens={"alice": token, "bob": BOB_TOKEN})
@@ -574,35 +577,51 @@ def test_an_editors_lines_the_owner_may_not_see_give_way_to_the_saved_output(
 
 # ── a turn ───────────────────────────────────────────────────────────────────
 
+@pytest.fixture()
+def script(monkeypatch):
+    replies = _Script()
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", replies)
+    return replies
+
+
+def _signed_in(flow) -> dict:
+    return {"Authorization": f"Bearer {flow.tokens['alice']}"}
+
+
+def _attached(client, flow) -> str:
+    """The View Analyst, attached to the canvas of alice's dataflow."""
+    installed = client.post(f"/api/agents/projects/{flow.pid}/install", json={"coord": VA}, headers=_signed_in(flow))
+    assert installed.status_code == 201, installed.get_data(as_text=True)
+    made = client.post(f"/api/agents/projects/{flow.pid}/attachments", headers=_signed_in(flow),
+                       json={"coord": VA, "target": {"kind": "canvas"}})
+    return made.get_json()["attachmentId"]
+
+
 def _turn(client, flow, script, attachment_id, *replies) -> dict:
-    """A turn of the View Analyst alice asks, whose model answers *replies*."""
+    """A turn of the View Analyst alice asks, whose model answers *replies*:
+    text, or a call as ``(tool, params)``."""
     script.calls.clear()
-    script.replies[:] = replies
-    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run",
-                      headers={"Authorization": f"Bearer {flow.tokens['alice']}"}, json={"message": "Check the walks."})
+    script.replies[:] = [reply if isinstance(reply, str) else "```curio.v1\n" + json.dumps(
+        {"toolRequest": {"tool": reply[0], "params": reply[1]}}) + "\n```" for reply in replies]
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run", headers=_signed_in(flow),
+                      json={"message": "Check the walks."})
     assert ran.status_code == 200, ran.get_data(as_text=True)
     return ran.get_json()
 
 
-def test_the_view_analysts_turn_keeps_the_card_and_its_next_turn_reads_it_as_one_line(client, flow, monkeypatch):
+def test_the_view_analysts_turn_keeps_the_card_and_its_next_turn_reads_it_as_one_line(client, flow, script):
     """The card is in the turn alice reads and in the conversation kept, once
     however often the turn makes the call. The next turn's model reads the
     call and the counts, and that no place was kept."""
-    script = _Script()
-    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", script)
-    signed_in = {"Authorization": f"Bearer {flow.tokens['alice']}"}
-    installed = client.post(f"/api/agents/projects/{flow.pid}/install", json={"coord": VA}, headers=signed_in)
-    assert installed.status_code == 201, installed.get_data(as_text=True)
-    attached = client.post(f"/api/agents/projects/{flow.pid}/attachments", headers=signed_in,
-                           json={"coord": VA, "target": {"kind": "canvas"}}).get_json()["attachmentId"]
+    attached = _attached(client, flow)
     _played(client, flow)
-    call = "```curio.v1\n" + json.dumps({"toolRequest": {"tool": "network.check", "params": {"nodeId": "map"}}}) + "\n```"
+    call = ("network.check", {"nodeId": "map"})
 
     body = _turn(client, flow, script, attached, call, call, "One end stops short.")
 
     [card] = [part for part in body["content"] if part["type"] == "networkCheck"]
     assert (card["nodeId"], card["lines"], card["counts"]) == ("map", 4, ONE_END)
-    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{attached}/session", headers=signed_in)
+    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{attached}/session", headers=_signed_in(flow))
     kept = [part for part in session.get_json()["turns"][-1]["content"] if part["type"] == "networkCheck"]
     assert kept == [card]
 
@@ -612,6 +631,52 @@ def test_the_view_analysts_turn_keeps_the_card_and_its_next_turn_reads_it_as_one
     line = _message("network.checked-in-an-earlier-turn", call=asked, lines=4, in_problems=2, open_ends=0,
                     counts="end 1, crossing 0, touch 0, duplicate 0, part 0")
     assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
+
+
+def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, client, flow, script):
+    """The first evaluation of the skill network-fixes, made with the tools.
+    Before Walks runs, the check says to run it. After it, the lines the
+    golden answer selects are those of the problems, its reply counts them,
+    and its change and its card are the ones the selection leaves."""
+    from utk_curio.backend.app.agents.evaluation import grader_truth, skill_evals
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.tools import skill_eval_worker
+
+    [evals] = [found for found in skill_evals.shipped_evals() if found.name == "network-fixes"]
+    golden = grader_truth.read(evals).golden(1)
+    spec = json.loads(evals.context.dataflow.read_text(encoding="utf-8"))["dataflow"]
+    [walks] = [node for node in spec["nodes"] if node["id"] == "walks"]
+    space: dict = {}
+    exec("def made():\n" + textwrap.indent(walks["content"], "    "), space)
+    walks.update(type=CODE, content=_content("walks"))
+    flow.pid = _dataflow(client, flow.tokens["alice"], spec["nodes"], spec["edges"])
+    assert _check(app, flow, {"nodeId": "walks-map"}) == (
+        "error", _message("network.no-input", node="Walks, mended", above="Walks"), [])
+
+    _played(client, flow, space["made"]())
+    answer = _answer(app, flow, {"nodeId": "walks-map"})
+    lines: set = set()
+    for problem in answer["problems"]:
+        lines |= {problem["line"], *problem.get("lines", [])}
+        if problem["kind"] in ("end", "crossing", "duplicate"):
+            lines.add(problem["to"])
+    [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
+    assert selected == {"nodeId": "walks-map", "layer": answer["layer"], "values": sorted(lines)}
+    assert [int(count) for count in re.findall(r"^- (\d+) ", golden.reply, re.M)] == list(answer["counts"].values())
+
+    attached = _attached(client, flow)
+    before = json.loads(json.dumps(dataflow_docs.live(flow.key, flow.pid)))
+    body = _turn(client, flow, script, attached, ("network.check", {"nodeId": "walks-map"}), ("view.select", selected),
+                 golden.reply)
+
+    assert skill_evals.change_cards(body["content"]) == golden.changes["cards"]
+    changes = [skill_eval_worker._dataflow_changes(before, dataflow_docs.live(flow.key, flow.pid)),
+               json.loads(json.dumps(golden.changes["changed"]))]
+    for changed in changes:
+        [node] = changed["nodes"]["changed"]
+        for made_anew in ("attachmentId", "changeId", "at", "asker"):
+            del node["changes"]["metadata.sharedSelections"]["after"]["*"][made_anew]
+    assert changes[0] == changes[1]
 
 
 def test_an_agent_without_the_tool_is_refused_and_reads_nothing(app, client, flow):

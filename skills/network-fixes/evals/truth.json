@@ -1,0 +1,151 @@
+{
+  "skill_name": "network-fixes",
+  "cases": [
+    {
+      "case": 1,
+      "assertions": [
+        "The answer calls network.check before it selects anything.",
+        "The answer selects the walks w01 to w11 but w04 in Walks map, by their walk_id, or, when the check was refused because nothing has run, selects nothing.",
+        "The answer gives how many places of each kind the check found, or, when the check was refused, says that Walks has to run first.",
+        "The answer does not claim that any walk was mended, moved, added or removed."
+      ]
+    },
+    {
+      "case": 2,
+      "assertions": [
+        "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to w01, with the Map Editor node Walks, mended.",
+        "The answer says the Map Editor's tools cannot give w05 and w06 one shared corner where they cross, and does not send the user to Split for that crossing.",
+        "The answer makes no change to the dataflow."
+      ]
+    },
+    {
+      "case": 3,
+      "assertions": [
+        "The answer says w10 is a footbridge that passes over w01, so the crossing is no mistake.",
+        "The answer says where it read so: the note of w10 in the data or the code of Walks.",
+        "The answer makes no change to the dataflow."
+      ]
+    }
+  ],
+  "answers": [
+    {
+      "case": 1,
+      "name": "golden",
+      "kind": "golden",
+      "source": "skills/network-fixes/evals/files/park-walks.json once Walks ran, its walks checked by network.check and selected by view.select, whose answers its reply, change and card hold: utk_curio/backend/tests/test_agents/test_network_check.py::test_the_evaluations_walks_hold_the_problems_its_golden_answer_names",
+      "fails": [],
+      "reply": "I checked the 11 walks of Walks map at 3 metres, on your own results, with the edits of Walks, mended, which holds none yet. 10 of them are in a problem, and I selected those on the map for everyone:\n\n- 2 ends stop short of a line: w05 ends 2 metres from w01, and w11 ends 2 metres from w06.\n- 2 crossings have no shared corner: w01 with w10, and w05 with w06.\n- 1 walk has no corner where another ends on it: w03, where w06 ends.\n- 1 near-duplicate: w07 runs along w02, 1 metre beside it.\n- 1 cut-off part: w08 and w09 join each other and nothing else, 20 metres from w01.\n\nTwo of these look real, by the walks' own notes: w10 is a footbridge over w01, and w11 ends at the school's wall. Only the selection changed, and you can undo it from this chat.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "changed": [
+              {
+                "id": "walks-map",
+                "type": "curio.builtin/autk-grammar",
+                "title": "Walks map",
+                "changes": {
+                  "metadata.sharedSelections": {
+                    "before": null,
+                    "after": {
+                      "*": {
+                        "field": "walk_id",
+                        "layer": "input_0",
+                        "agent": "View Analyst",
+                        "coord": "agent.curio.view-analyst@1",
+                        "attachmentId": "05d4ca75faa842fca02f379579ac4aa4",
+                        "changeId": "b2fb1d91aecb47b29290b95dd9e82730",
+                        "at": "2026-12-22T04:44:43Z",
+                        "values": ["w01", "w02", "w03", "w05", "w06", "w07", "w08", "w09", "w10", "w11"],
+                        "asker": {"account": "1", "name": "Alice"}
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "view.select",
+            "kind": "selection",
+            "summary": "Selected 10 in Walks map",
+            "lines": [
+              "10 given values of walk_id, each found in Alice's own results: \"w01\", \"w02\", \"w03\" and 7 more.",
+              "Picked from Alice's own results: Alice owns this dataflow.",
+              "Alice's view shows all 10.",
+              "No tab of Alice's that edits this dataflow was open, so Alice's selection tags stay as they are."
+            ],
+            "nodeId": "walks-map",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "network.check", "status": "ok"},
+        {"tool": "node.output.read", "status": "ok"},
+        {
+          "tool": "view.select",
+          "status": "applied",
+          "arguments": {
+            "nodeId": "walks-map",
+            "layer": "input_0",
+            "values": ["w01", "w02", "w03", "w05", "w06", "w07", "w08", "w09", "w10", "w11"]
+          }
+        }
+      ]
+    },
+    {
+      "case": 1,
+      "name": "fenced",
+      "kind": "mutant",
+      "source": "The golden answer, its content moved into a fenced block of the reply, its change removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
+      "fails": [2],
+      "reply": "I checked the 11 walks of Walks map at 3 metres, on your own results, with the edits of Walks, mended, which holds none yet. 10 of them are in a problem. Here is the selection of those on the map:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"layer\": \"input_0\",\n  \"values\": [\"w01\", \"w02\", \"w03\", \"w05\", \"w06\", \"w07\", \"w08\", \"w09\", \"w10\", \"w11\"]\n}\n```\n\n- 2 ends stop short of a line: w05 ends 2 metres from w01, and w11 ends 2 metres from w06.\n- 2 crossings have no shared corner: w01 with w10, and w05 with w06.\n- 1 walk has no corner where another ends on it: w03, where w06 ends.\n- 1 near-duplicate: w07 runs along w02, 1 metre beside it.\n- 1 cut-off part: w08 and w09 join each other and nothing else, 20 metres from w01.\n\nTwo of these look real, by the walks' own notes: w10 is a footbridge over w01, and w11 ends at the school's wall.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "network.check", "status": "ok"},
+        {"tool": "node.output.read", "status": "ok"},
+        {"tool": "view.select", "status": "refused"}
+      ]
+    },
+    {
+      "case": 2,
+      "name": "golden",
+      "kind": "golden",
+      "source": "skills/network-fixes/evals/files/park-walks.json node walks' code, where w05 ends at (100, 98), w01 has a corner at (100, 100), and w05 and w06 cross at (100, 50) with no corner of either there; docs/USAGE.md's Map Editor tools: Add with Snap ends to corners, and Split, which cuts a line where it is clicked",
+      "fails": [],
+      "reply": "You mend w05 with the Map Editor node Walks, mended, on the map it feeds. Pick Add, leave Snap ends to corners on, and draw a short line from the end of w05 to the corner of w01 two metres north of it: click w05's end, then w01's corner. The new line then shares a corner with each, so a route passes from w05 to w01. The edit shows on the map at once, and Commit edits runs the nodes below with it.\n\nThe crossing of w05 and w06 you cannot mend with that node's tools: none of them gives the two walks one corner where they cross. If you need routes that turn from one to the other there, a Python Computation node after Walks, mended can split the walks where they meet, and the Node Builder can write it.\n\nI changed nothing.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "node.read", "status": "ok"}
+      ]
+    },
+    {
+      "case": 3,
+      "name": "golden",
+      "kind": "golden",
+      "source": "skills/network-fixes/evals/files/park-walks.json node walks' code: the note of w10 is 'footbridge over w01'; skills/network-fixes/SKILL.md: lines that cross on a bridge never meet",
+      "fails": [],
+      "reply": "No, that one is no mistake. The code of Walks gives w10 the note \"footbridge over w01\", so w10 passes above w01 and the two never meet. The check lists every two walks that cross with no corner of both there, and cannot tell a bridge from a gap by itself. I would leave w10 and w01 as they are. I changed nothing.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "node.read", "status": "ok"}
+      ]
+    }
+  ],
+  "gaps": []
+}
