@@ -6,7 +6,9 @@
  *
  * `fetchData`, `fetchPreviewData` and `fetchRaster` (`services/api.ts`) ask
  * here after the page's embedded outputs, so every reader of an artifact finds
- * them, and so does `fetchOutputFile` (`services/outputFiles.ts`).
+ * them, and so does `fetchOutputFile` (`services/outputFiles.ts`). A link to an
+ * output's map tiles is asked of the same dashboard, with the same token
+ * (`mintMapTiles`).
  */
 import { backendUrl } from "../../utils/backendUrl";
 import { RUN_TOKEN_HEADER } from "./dashboardRunsApi";
@@ -41,6 +43,13 @@ export function dashboardRunProject(fileName: string): string | undefined {
   return files.get(fileName)?.projectId;
 }
 
+/** The headers a request about *fileName* sends its dashboard: the token of
+ *  the viewer's run that made it, none for any other artifact. */
+export function dashboardRunHeaders(fileName: string): Record<string, string> {
+  const token = files.get(fileName)?.token;
+  return token ? { [RUN_TOKEN_HEADER]: token } : {};
+}
+
 /**
  * Where *fileName* is read, when a dashboard viewer's run made it: the route's
  * address with *query* (its `fileName` included) and the headers to send.
@@ -54,8 +63,5 @@ export function dashboardRunRead(
   const remembered = files.get(fileName);
   if (!remembered) return undefined;
   const path = `/api/projects/${encodeURIComponent(remembered.projectId)}/dashboard/outputs/${read}`;
-  return {
-    url: `${backendUrl()}${path}?${query.toString()}`,
-    headers: remembered.token ? { [RUN_TOKEN_HEADER]: remembered.token } : {},
-  };
+  return { url: `${backendUrl()}${path}?${query.toString()}`, headers: dashboardRunHeaders(fileName) };
 }

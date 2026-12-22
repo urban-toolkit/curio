@@ -79,6 +79,13 @@ export function pageDataflow(): string | null {
   return CANVAS_ROUTE.test(page) ? openDataflowId() : null;
 }
 
+/** The dataflow whose dashboard the page is, or null on any other page, a canvas a dashboard's page opened among them. */
+export function pageDashboard(): string | null {
+  if (typeof window === "undefined") return null;
+  const page = pageRoute();
+  return DASHBOARD_ROUTE.test(page) ? sharedDataflowOf(page) : null;
+}
+
 /** Each dataflow a canvas or a dashboard loaded whose load, or whose page's
  *  data, answered with a hosted guest's own copy of it, and that copy's id. */
 const copies = new Map<string, string>();
