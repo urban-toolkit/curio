@@ -1,0 +1,633 @@
+"""``network.check`` ("Check a network of lines"): the View Analyst checks the
+lines a map draws for the places where they do not join.
+
+alice owns a dataflow and invited bob to edit it: a Python node of four
+sidewalks, one of which ends 1.8 m short of another, a Map Editor of hers
+below it and a map of that, its layer written as a chip, beside a map of the
+sidewalks alone, an Autark map that loads its own parks and a chart. The check
+reads the Map Editor's input as the asker's canvas holds it when alice reads
+every dataset it read, else the saved output, with the edits the Map Editor's
+code holds now, before any run. The map and its Map Editor name the same lines.
+
+The answer names lines, their column and their places, and the card everyone
+in the dataflow sees holds the counts alone: no other value of the data is in
+either, nor a saved key of the asker's. The turns after read the card as one
+line. A call the model can fix is refused saying what to give, and anything
+else that leaves no lines to check says why; neither leaves a card.
+
+The sandbox is a fake, as in ``test_view_select.py``, but for its answer to a
+check, which the sandbox's own read makes (``_map_networks.answered``) on a
+table each output name stands for. What the check finds in a network is
+``sandbox/tests/test_networks.py``'s.
+"""
+from __future__ import annotations
+
+import json
+import math
+from types import SimpleNamespace
+
+import pytest
+
+from utk_curio.backend.tests.test_agents import _map_networks
+from utk_curio.backend.tests.test_agents._map_networks import editor_code
+from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _account, _Script
+from utk_curio.backend.tests.test_agents.test_node_output_read import _content, _play, _record_as_saved, _Reply
+
+VA = "agent.curio.view-analyst@1"
+CODE = "curio.builtin/python-computation"
+CHART = "curio.builtin/vis-vega"
+AUTARK = "curio.builtin/autk-grammar"
+EDITOR = "curio.builtin/edit-features"
+BOB_TOKEN = "bob-token-for-network-checks"
+#: A stand-in for a saved key of alice's: its name, its host and its value. None is a real key.
+ALICE_KEY = ("walks-key", "walks.example", "not-a-real-key-alice-0042")
+#: A map of the sidewalks, its layer a chip of what reaches it.
+CHIP = "[!! input_0:input_0 !!]"
+WALKS = {"map": {"layerRefs": [{"dataRef": CHIP, "title": "Sidewalks", "selectFields": ["segment_id"]}]}}
+#: A map that loads its parks itself, so only the browser holds its rows.
+PARKS = {"data": [{"name": "parks"}], "map": {"layerRefs": [{"dataRef": "parks"}]}}
+#: Four sidewalks, each by its corners in metres: ``s1`` ends 1.8 m short of ``s2``.
+STREETS = [[(0, 0), (100, 0), (200, 0)], [(100, 0), (100, 98.2)], [(0, 100), (200, 100)], [(200, 0), (200, 100)]]
+#: What no answer and no card may hold: a value of a column that names no line.
+NOTE = "seen by alice alone"
+#: One problem, of the end of ``s1``.
+ONE_END = {"end": 1, "crossing": 0, "touch": 0, "duplicate": 0, "part": 0}
+
+
+class _Refusal(_Reply):
+    ok = False
+
+    def __init__(self, status, payload):
+        super().__init__(payload)
+        self.status_code = status
+
+
+def _walks(lines=STREETS, **columns) -> "object":
+    """*lines* as sidewalks of the Loop, the n-th's ``segment_id`` ``s<n>``,
+    each with a note, in longitude and latitude."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    turn = math.radians(20)
+    shapes = [LineString([(447_000 + x * math.cos(turn) - y * math.sin(turn),
+                           4_636_000 + x * math.sin(turn) + y * math.cos(turn)) for x, y in line]) for line in lines]
+    return gpd.GeoDataFrame({"segment_id": [f"s{n}" for n in range(len(shapes))], "note": [NOTE] * len(shapes), **columns},
+                            geometry=shapes, crs="EPSG:32616").to_crs("EPSG:4326")
+
+
+def _shape(line) -> dict:
+    """The GeoJSON geometry of *line*, as the Map Editor writes one."""
+    from shapely.geometry import mapping
+
+    return json.loads(json.dumps(mapping(_walks([line]).geometry.iloc[0])))
+
+
+@pytest.fixture()
+def sandbox(monkeypatch, tmp_path):
+    """A play answers an artifact of its own, named after its node and its
+    turn. A check answers what the sandbox's own read finds on the tables
+    ``frames`` holds for its input's names, or what ``answers`` holds for the
+    first; each is noted in ``asked``."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.app.runs import kept
+
+    monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
+    state = {"made": {}, "plays": 0, "frames": {}, "answers": {}, "asked": []}
+
+    def run(method, path, **kwargs):
+        body = json.loads(kwargs["data"])
+        node = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
+        state["plays"] += 1
+        made = f"art-{node}-{state['plays']}"
+        state["made"][body["session_id"]] = made
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "geodataframe"}})
+
+    def sessions(method, path, **kwargs):
+        named = json.loads(kwargs["data"])["sessionIds"]
+        if path.endswith("/describe"):
+            return _Reply({"sessions": {s: {"bytes": 10, "ids": [state["made"].get(s, "")]} for s in named}})
+        return _Reply({"forgotten": len(named)})
+
+    def read(method, path, *, label, timeout, **kwargs):
+        assert path == "/network", path
+        body = kwargs["json"]
+        named = body["file_path"]
+        names = [named] if isinstance(named, str) else [ref["path"] for ref in named]
+        state["asked"].append({"names": names, "network": body["network"], "account": kwargs.get("account")})
+        status, answer = state["answers"].get(names[0]) or _map_networks.answered(state["frames"], body, str(tmp_path))
+        return _Reply(answer) if status == 200 else _Refusal(status, answer)
+
+    monkeypatch.setattr(node_exec, "sandbox_request", run)
+    monkeypatch.setattr(kept, "sandbox_request", sessions)
+    monkeypatch.setattr(output_reads, "sandbox_request", read)
+    return state
+
+
+def _nodes() -> list:
+    return [
+        {"id": "walks", "type": CODE, "content": _content("walks"), "title": "Sidewalks"},
+        {"id": "edits", "type": EDITOR, "content": editor_code(key="segment_id"), "title": "Mend the walks"},
+        {"id": "map", "type": AUTARK, "content": json.dumps(WALKS), "title": "Walks map"},
+        {"id": "plain", "type": AUTARK, "content": json.dumps(WALKS), "title": "Plain map"},
+        {"id": "parks", "type": AUTARK, "content": json.dumps(PARKS), "title": "Parks map"},
+        {"id": "chart", "type": CHART, "content": json.dumps({"mark": "bar"}), "title": "Walks chart"},
+    ]
+
+
+EDGES = [("walks", "edits"), ("edits", "map"), ("walks", "plain"), ("walks", "chart")]
+
+
+@pytest.fixture()
+def flow(client, db, user_and_token, tmp_curio, sandbox):
+    """alice's dataflow, with bob invited to edit it."""
+    from utk_curio.backend.app.projects import access
+
+    alice, token = user_and_token
+    bob = _account(db, "bob", "Bob", BOB_TOKEN)
+    created = client.post("/api/projects", headers={"Authorization": f"Bearer {token}"}, json={
+        "name": "Walks", "outputs": [],
+        "spec": {"dataflow": {"nodes": _nodes(), "packages": [], "edges": [
+            {"id": f"{source}-{target}", "source": source, "target": target, "targetHandle": "in"}
+            for source, target in EDGES]}},
+    })
+    assert created.status_code == 201, created.get_data(as_text=True)
+    pid = created.get_json()["id"]
+    access.add_editor(alice, pid, "bob")
+    return SimpleNamespace(pid=pid, key=str(alice.id), alice=alice, bob=bob, sandbox=sandbox,
+                           tokens={"alice": token, "bob": BOB_TOKEN})
+
+
+def _join(flow, *nodes, edges=(), content=None) -> None:
+    """*nodes* and *edges*, each ``(source, target)`` or ``(source, target,
+    circle)``, join alice's dataflow, and *content* gives nodes another."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["nodes"] += nodes
+    for source, target, circle in ((*edge, "in")[:3] for edge in edges):
+        spec["dataflow"]["edges"].append({"id": f"{source}-{target}-{circle}", "source": source, "target": target,
+                                          "targetHandle": circle})
+    for node in spec["dataflow"]["nodes"]:
+        node["content"] = (content or {}).get(node["id"], node["content"])
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+
+def _check(app, flow, params, who="alice", target=None) -> tuple:
+    """``(status, text, cards)`` of network.check with *params* on alice's
+    dataflow, asked by *who* in a request signed in as them, as a turn's job
+    asks it. pytest-flask holds a request through each test, whose ``g`` the
+    requests made in it share: the call takes off the user it put there."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import networks
+
+    cards: list = []
+    loop_ctx = {"asker": getattr(flow, who), "target": target, "attachment_id": "view-analyst-1"}
+    with app.test_request_context(headers={"Authorization": f"Bearer {flow.tokens[who]}"}):
+        g.user = getattr(flow, who)
+        try:
+            status, text = networks.run(flow.key, flow.pid, loop_ctx, params, cards)
+        finally:
+            g.pop("user", None)
+    return status, str(text), cards
+
+
+def _answer(app, flow, params, who="alice", **asked) -> dict:
+    status, text, _cards = _check(app, flow, params, who, **asked)
+    assert status == "ok", text
+    return json.loads(text)
+
+
+def _message(message_id, **named) -> str:
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    return agent_text.message(message_id, **named)
+
+
+def _played(client, flow, table=None, who="alice", node="walks") -> str:
+    """*who*'s play of *node*, their own result: *table*, or the sidewalks."""
+    name = _play(client, flow.tokens[who], flow.pid, node)
+    flow.sandbox["frames"][name] = _walks() if table is None else table
+    return name
+
+
+# ── the answer ───────────────────────────────────────────────────────────────
+
+def test_the_owners_map_is_checked_on_her_own_result_with_its_map_editors_edits(app, client, flow):
+    from utk_curio.backend.app.projects import output_reads
+
+    mine = _played(client, flow)
+
+    status, text, cards = _check(app, flow, {"nodeId": "map"})
+
+    assert status == "ok", text
+    answer = json.loads(text)
+    [problem] = answer.pop("problems")
+    assert answer == {
+        "nodeId": "map", "editor": {"nodeId": "edits", "name": "Mend the walks"}, "source": "own",
+        "layer": "input_0", "key": "segment_id", "selects": "segment_id", "edits": 0, "editsUnmatched": 0,
+        "tolerance": 3, "lines": 4, "linesInProblems": 2, "sharedIds": 0, "counts": ONE_END, "openEnds": 0, "next": None}
+    assert {key: problem[key] for key in ("n", "kind", "line", "to", "metres")} == {
+        "n": 1, "kind": "end", "line": "s1", "to": "s2", "metres": 1.8}
+    assert problem["at"] == pytest.approx([-87.637986, 41.875288], abs=1e-6)
+    assert cards == [{
+        "type": "networkCheck", "tool": "network.check", "nodeId": "map", "layer": "input_0", "key": "segment_id",
+        "tolerance": 3, "lines": 4, "linesInProblems": 2, "counts": ONE_END, "openEnds": 0, "parts": []}]
+    [asked] = flow.sandbox["asked"]
+    assert (asked["names"], asked["account"]) == ([mine], output_reads.reader_account(flow.alice, flow.pid))
+    assert asked["network"]["editor"] == {"settings": {"key": "segment_id"}, "circles": 1}
+
+
+def test_a_map_and_the_map_editor_that_feeds_it_name_the_same_lines(app, client, flow):
+    """The Map Editor's id gives the map that shows its edits, where the agent
+    selects, and so does the node the agent is attached to. A map that no Map
+    Editor feeds is read from its own input."""
+    _played(client, flow)
+    by_map = _answer(app, flow, {"nodeId": "map"})
+
+    status, text, [card] = _check(app, flow, {"nodeId": "edits"})
+    assert (status, json.loads(text), card["nodeId"]) == ("ok", by_map, "edits")
+    assert _answer(app, flow, {}, target={"kind": "node", "targetId": "map"}) == by_map
+
+    assert _answer(app, flow, {"nodeId": "plain"}) == {**by_map, "nodeId": "plain", "editor": None}
+
+
+def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, client, flow):
+    _join(flow, {"id": "alone", "type": EDITOR, "title": "Spare edits", "content": editor_code(key="segment_id")},
+          edges=[("walks", "alone")])
+    _played(client, flow)
+
+    answer = _answer(app, flow, {"nodeId": "alone"})
+
+    assert (answer["nodeId"], answer["selects"], answer["counts"]) == (None, None, ONE_END)
+    assert answer["editor"] == {"nodeId": "alone", "name": "Spare edits"}
+    assert answer["note"] == _message("network.no-map", editor="Spare edits")
+
+
+def test_an_edit_counts_before_any_run(app, client, flow):
+    """alice drew s1 on to s2 in the Map Editor and ran nothing since: s1 no
+    longer stops short, and now ends on s2 where s2 has no corner. An edit of
+    a line that is no longer there is counted, as a run skips it."""
+    mine = _played(client, flow)
+    assert _answer(app, flow, {"nodeId": "map"})["counts"] == ONE_END
+
+    joined = {"op": "geometry", "ids": ["s1"], "geometry": _shape([(100, 0), (100, 100)]), "crs": "EPSG:4326"}
+    gone = {"op": "remove", "ids": ["s9"]}
+    _join(flow, content={"edits": editor_code(joined, gone, key="segment_id")})
+    answer = _answer(app, flow, {"nodeId": "map"})
+
+    assert answer["counts"] == {**ONE_END, "end": 0, "touch": 1}
+    assert (answer["edits"], answer["editsUnmatched"]) == (2, 1)
+    assert [asked["names"] for asked in flow.sandbox["asked"]] == [[mine], [mine]]
+
+
+def test_the_answer_and_the_card_hold_no_value_of_the_data_but_the_lines_ids(app, client, flow):
+    """Everyone in the dataflow reads the card, and the agent's words after
+    the answer: what the sidewalks' other columns hold is in neither."""
+    _played(client, flow, _walks([*STREETS, [(500, 500), (560, 500)]]))
+
+    status, text, cards = _check(app, flow, {"nodeId": "map"})
+
+    assert status == "ok", text
+    assert [problem["kind"] for problem in json.loads(text)["problems"]] == ["end", "part"]
+    [card] = cards
+    assert card["parts"] == [1]
+    assert NOTE not in text and "note" not in text
+    assert NOTE not in json.dumps(cards) and not any(f"s{n}" in json.dumps(cards) for n in range(5))
+
+
+def test_a_saved_key_in_an_id_or_in_a_columns_name_comes_back_redacted(app, client, flow):
+    from utk_curio.backend.app.users.connection_keys import default_store, storage_key_for
+
+    name, host, value = ALICE_KEY
+    default_store().put(storage_key_for(flow.alice), name, host, value, "query:key")
+    mine = _played(client, flow, _walks(segment_id=["s0", f"https://{host}/s1?key={value}", "s2", "s3"]))
+
+    status, text, cards = _check(app, flow, {"nodeId": "map"})
+    assert status == "ok" and value not in text and value not in json.dumps(cards)
+    assert f"«redacted:{name}»" in json.loads(text)["problems"][0]["line"]
+
+    flow.sandbox["frames"][mine] = _walks(**{value: [1, 2, 3, 4]})
+    status, text, cards = _check(app, flow, {"nodeId": "map", "key": "nope"})
+    assert (status, cards) == ("refused", []) and value not in text
+    assert text == _message("network.no-key-column", key="nope", columns=_message(
+        "network.columns-that-do", columns=f"segment_id, «redacted:{name}»"))
+
+
+def test_from_goes_on_from_an_earlier_answer_and_adds_no_card(app, client, flow):
+    _played(client, flow, _walks([*STREETS, [(500, 500), (560, 500)]]))
+    _status, _text, first = _check(app, flow, {"nodeId": "map"})
+
+    status, text, cards = _check(app, flow, {"nodeId": "map", "from": 2.0})
+
+    assert (status, len(first), cards) == ("ok", 1, [])
+    assert [(problem["n"], problem["kind"]) for problem in json.loads(text)["problems"]] == [(2, "part")]
+
+
+def test_the_bounds_and_the_kinds_the_tool_names_are_the_sandboxs():
+    from utk_curio.backend.app.agents.application import networks, tools
+    from utk_curio.backend.app.agents.domain import networks as said
+    from utk_curio.sandbox.reads import networks as read
+    from utk_curio.sandbox.util import network_check
+
+    assert (networks.LEAST_TOLERANCE, networks.MOST_TOLERANCE) == (read.LEAST_TOLERANCE, read.MOST_TOLERANCE)
+    assert said.KINDS == network_check.KINDS
+    text = tools.tool_text("network.check").description
+    assert f"at most {read.MOST_PROBLEMS}" in text and f'"tolerance": {read.TOLERANCE:g}' in text
+    assert all(f"{kind}, " in text for kind in said.KINDS)
+
+
+# ── which layer, which Map Editor ────────────────────────────────────────────
+
+@pytest.mark.parametrize("layer", ["Sidewalks", "input_0", CHIP], ids=["its-title", "its-table", "its-chip"])
+def test_a_layer_is_named_by_its_title_its_table_or_its_chip(app, client, flow, layer):
+    _played(client, flow)
+
+    assert _answer(app, flow, {"nodeId": "map", "layer": layer})["layer"] == "input_0"
+
+
+def _two_networks(client, flow, *, edited) -> None:
+    """A map of two views, one of each of two nodes' sidewalks, those of the
+    circles in *edited* below a Map Editor each. The second has three lines."""
+    views = [{"id": place, "layerRefs": [{"dataRef": f"input_{n}", "title": title, "selectFields": ["segment_id"]}]}
+             for n, (place, title) in enumerate((("left", "First walks"), ("right", "Second walks")))]
+    nodes = [{"id": "more", "type": CODE, "title": "More sidewalks", "content": _content("more")},
+             {"id": "both", "type": AUTARK, "title": "Both networks", "content": json.dumps({"map": views})}]
+    edges = []
+    for n, source in enumerate(("walks", "more")):
+        if n in edited:
+            nodes.append({"id": f"edits{n}", "type": EDITOR, "title": f"Edits {n}", "content": editor_code(key="segment_id")})
+            edges.append((source, f"edits{n}"))
+            source = f"edits{n}"
+        edges.append((source, "both", "in" if n == 0 else f"in_{n}"))
+    _join(flow, *nodes, edges=edges)
+    _played(client, flow)
+    _played(client, flow, _walks(STREETS[:3]), node="more")
+
+
+def test_a_map_of_two_map_editors_asks_for_the_layer_or_the_map_editor(app, client, flow):
+    _two_networks(client, flow, edited=(0, 1))
+
+    status, text, cards = _check(app, flow, {"nodeId": "both"})
+    assert (status, text, cards) == ("refused", _message(
+        "network.which-editor", node="Both networks", editors="Edits 0 (edits0), Edits 1 (edits1)"), [])
+
+    for params in ({"nodeId": "both", "layer": "Second walks"}, {"nodeId": "edits1"}):
+        answer = _answer(app, flow, params)
+        assert (answer["nodeId"], answer["view"], answer["layer"], answer["lines"]) == ("both", "right", "input_1", 3)
+        assert answer["editor"] == {"nodeId": "edits1", "name": "Edits 1"}
+
+
+def test_a_map_of_two_networks_no_map_editor_feeds_asks_for_the_layer(app, client, flow):
+    _two_networks(client, flow, edited=())
+
+    status, text, cards = _check(app, flow, {"nodeId": "both"})
+    assert (status, text, cards) == ("refused", _message(
+        "network.which-layer", node="Both networks", layers="'First walks', 'Second walks'"), [])
+
+    answer = _answer(app, flow, {"nodeId": "both", "layer": "First walks"})
+    assert (answer["view"], answer["layer"], answer["lines"], answer["editor"]) == ("left", "input_0", 4, None)
+
+
+# ── refusals ─────────────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("params, message_id, named", [
+    ({}, "tools.no-node-id", {}),
+    ({"nodeId": "gone"}, "tools.node-not-in-spec", {"node_id": "'gone'"}),
+    ({"nodeId": "chart"}, "network.not-a-map", {"node": "Walks chart"}),
+    ({"nodeId": "map", "nodes": ["map"]}, "network.unknown-params",
+     {"keys": "nodeId, layer, key, tolerance, kind, from", "unknown": "nodes"}),
+    ({"nodeId": "map", "layer": 0}, "network.name-not-text", {"name": "layer"}),
+    ({"nodeId": "map", "key": " "}, "network.name-not-text", {"name": "key"}),
+    ({"nodeId": "map", "tolerance": 25}, "network.bad-tolerance", {"least": 0.5, "most": 10}),
+    ({"nodeId": "map", "tolerance": "3"}, "network.bad-tolerance", {"least": 0.5, "most": 10}),
+    ({"nodeId": "map", "kind": "gap"}, "network.bad-kind", {"kinds": "end, crossing, touch, duplicate, part"}),
+    ({"nodeId": "map", "from": 0}, "network.bad-from", {}),
+    ({"nodeId": "map", "layer": "Streets"}, "network.no-layer",
+     {"node": "Walks map", "layer": "Streets", "layers": "'Sidewalks'"}),
+], ids=["no-node", "a-node-that-is-not-there", "a-chart", "a-field-it-does-not-take", "a-layer-by-its-place",
+        "an-empty-key", "too-far", "metres-as-text", "a-kind-it-does-not-find", "from-0", "a-layer-it-does-not-draw"])
+def test_a_call_the_model_can_fix_is_refused_saying_what_to_give(app, client, flow, params, message_id, named):
+    _played(client, flow)
+
+    assert _check(app, flow, params) == ("refused", _message(message_id, **named), [])
+
+
+@pytest.mark.parametrize("columns, params, message_id, named", [
+    ({}, {"key": "note"}, "network.key-shared", {"key": "note", "count": "4", "lines": "4"}),
+    ({}, {"key": "nope"}, "network.no-key-column", {"key": "nope"}),
+    ({"osm": ["a", None, "c", "d"]}, {"key": "osm"}, "network.key-empty", {"key": "osm", "count": "1"}),
+    ({"osm": ["a", "b" * 300, "c", "d"]}, {"key": "osm"}, "network.key-too-long",
+     {"key": "osm", "count": "1", "most": 256}),
+], ids=["shared", "not-a-column", "empty", "too-long"])
+def test_a_column_that_does_not_name_each_line_is_refused_with_those_that_do(
+    app, client, flow, columns, params, message_id, named,
+):
+    _played(client, flow, _walks(**columns))
+
+    assert _check(app, flow, {"nodeId": "map", **params}) == ("refused", _message(
+        message_id, columns=_message("network.columns-that-do", columns="segment_id"), **named), [])
+
+
+def test_with_no_column_named_anywhere_the_call_asks_for_one(app, client, flow):
+    """Neither the map's layer nor a Map Editor names a column. Twelve that
+    would do are named, then how many more; with none, the node that makes the
+    lines must give them ids."""
+    layer = {"dataRef": "input_0", "title": "Walks"}
+    _join(flow, content={"plain": json.dumps({"map": {"layerRefs": [layer]}})})
+    mine = _played(client, flow, _walks(**{f"c{n:02}": [f"{n}-{row}" for row in range(4)] for n in range(15)}))
+
+    named = _message("view-select.and-more", more="4", values=", ".join(["segment_id", *(f"c{n:02}" for n in range(11))]))
+    assert _check(app, flow, {"nodeId": "plain"}) == ("refused", _message(
+        "network.no-key", columns=_message("network.columns-that-do", columns=named)), [])
+    assert _answer(app, flow, {"nodeId": "plain", "key": "c03"})["key"] == "c03"
+
+    flow.sandbox["frames"][mine] = _walks().drop(columns="segment_id")
+    assert _check(app, flow, {"nodeId": "plain"}) == (
+        "refused", _message("network.no-key", columns=_message("network.no-column-does")), [])
+
+
+def _areas() -> "object":
+    """The sidewalks as the areas they cover."""
+    walks = _walks()
+    return walks.set_geometry([shape.buffer(1e-5) for shape in walks.geometry], crs="EPSG:4326")
+
+
+@pytest.mark.parametrize("make, message_id", [
+    (lambda: _walks().set_crs(None, allow_override=True), "network.no-coordinate-system"),
+    (lambda: _walks().to_crs("EPSG:32616").set_crs("EPSG:4326", allow_override=True), "network.misplaced"),
+    (_areas, "network.no-lines"),
+], ids=["no-coordinate-system", "a-wrong-coordinate-system", "areas"])
+def test_lines_that_cannot_be_measured_and_no_lines_at_all_say_so(app, client, flow, make, message_id):
+    _played(client, flow, make())
+
+    assert _check(app, flow, {"nodeId": "map"}) == ("error", _message(message_id, node="Walks map"), [])
+
+
+def test_a_network_past_what_a_check_takes_says_its_size_and_the_bounds(app, client, flow, monkeypatch):
+    from utk_curio.sandbox.reads import networks as read
+
+    monkeypatch.setattr(read, "MOST_LINES", 3)
+    _played(client, flow)
+
+    assert _check(app, flow, {"nodeId": "map"}) == ("error", _message(
+        "network.too-large", node="Walks map", lines="4", corners="9", most_lines="3",
+        most_corners=f"{read.MOST_CORNERS:,}"), [])
+
+
+@pytest.mark.parametrize("status, code, message_id, named", [
+    (422, "too-dense", "network.too-dense", {"node": "Walks map"}),
+    (503, "runner-unavailable", "network.read-failed", {"node": "Walks map", "status": 503}),
+    (404, "not-found", "network.no-input", {"node": "Mend the walks", "above": "Sidewalks"}),
+])
+def test_a_read_the_sandbox_does_not_make_says_why(app, client, flow, status, code, message_id, named):
+    mine = _played(client, flow)
+    flow.sandbox["answers"][mine] = (status, {"error": code, "message": "not said to the model"})
+
+    assert _check(app, flow, {"nodeId": "map"}) == ("error", _message(message_id, **named), [])
+
+
+def test_edits_that_cannot_be_read_are_not_passed_over(app, client, flow):
+    """The lines the map shows are not known then, so none is checked in their
+    place, and the words name the Map Editor and what is wrong with it."""
+    from utk_curio.backend.app.agents.domain import map_edits
+
+    _played(client, flow)
+    unread = "return curio_edit_features(input_0, drawn_here())\n"
+    _join(flow, content={"edits": unread})
+    assert _check(app, flow, {"nodeId": "map"}) == ("error", _message(
+        "network.unreadable-editor", editor="Mend the walks", problem=map_edits.read(unread)["problem"]), [])
+    assert flow.sandbox["asked"] == []
+
+    fails = {"op": "set", "ids": ["s1"], "column": "geometry", "value": 1}
+    _join(flow, content={"edits": editor_code(fails, key="segment_id")})
+    status, text, cards = _check(app, flow, {"nodeId": "map"})
+    assert (status, cards) == ("error", [])
+    assert text.startswith(_message("network.edits-failed", editor="Mend the walks", why="Map Editor: ")), text
+
+
+def test_with_nothing_on_the_server_to_read_it_says_what_to_run(app, client, flow):
+    """No run of alice's made the lines yet; a map nothing feeds; and a map
+    below one that loads its own data, which only a browser holds."""
+    _join(flow, {"id": "below", "type": AUTARK, "title": "Below the parks", "content": json.dumps(WALKS)},
+          edges=[("parks", "below")])
+
+    assert _check(app, flow, {"nodeId": "map"}) == (
+        "error", _message("network.no-input", node="Mend the walks", above="Sidewalks"), [])
+    assert _check(app, flow, {"nodeId": "plain"}) == (
+        "error", _message("network.no-input", node="Plain map", above="Sidewalks"), [])
+    assert _check(app, flow, {"nodeId": "parks"}) == ("error", _message("network.nothing-feeds", node="Parks map"), [])
+    assert _check(app, flow, {"nodeId": "below"}) == (
+        "error", _message("network.browser-only", node="Below the parks"), [])
+    assert flow.sandbox["asked"] == []
+
+
+# ── whose results ────────────────────────────────────────────────────────────
+
+def _bobs(client, db, flow, reads=None) -> str:
+    """bob's play of the sidewalks, three of them; with *reads*, his run on
+    the server that made it, which records what it read."""
+    from utk_curio.backend.app.runs.models import DataflowRun, DataflowRunStep
+
+    name = _played(client, flow, _walks(STREETS[:3]), who="bob")
+    if reads is not None:
+        run = DataflowRun(project_id=flow.pid, user_id=flow.bob.id, trigger="manual", status="succeeded")
+        db.session.add(run)
+        db.session.flush()
+        db.session.add(DataflowRunStep(run_id=run.id, node_id="walks", output_path=name, status="succeeded",
+                                       reads=json.dumps({"datasets": reads, "collections": []})))
+        db.session.commit()
+    return name
+
+
+def test_an_editors_own_lines_are_checked_when_the_owner_reads_what_they_read(app, client, db, flow):
+    his = _bobs(client, db, flow, reads=[])
+
+    answer = _answer(app, flow, {"nodeId": "map"}, who="bob")
+
+    assert (answer["source"], answer["lines"]) == ("own", 3)
+    assert [asked["names"] for asked in flow.sandbox["asked"]] == [[his]]
+
+
+@pytest.mark.parametrize("reads, message_id, named", [
+    (None, "network.own-unknown-no-saved", {}),
+    (["survey_walks"], "network.own-unreadable-no-saved", {"datasets": "survey_walks"}),
+], ids=["what-they-read-is-not-known", "the-owner-does-not-read-it"])
+def test_an_editors_lines_the_owner_may_not_see_give_way_to_the_saved_output(
+    app, client, db, flow, reads, message_id, named,
+):
+    """Everyone in the dataflow reads the card and the agent's words, so bob's
+    own lines are not checked. With no saved output he is told why."""
+    _bobs(client, db, flow, reads)
+    assert _check(app, flow, {"nodeId": "map"}, who="bob") == (
+        "error", _message(message_id, name="Bob", owner="Alice", **named), [])
+    assert flow.sandbox["asked"] == []
+
+    _record_as_saved(flow.key, flow.pid, {"walks": "art-saved"})
+    flow.sandbox["frames"]["art-saved"] = _walks()
+    answer = _answer(app, flow, {"nodeId": "map"}, who="bob")
+    assert (answer["source"], answer["lines"]) == ("saved", 4)
+    assert [asked["names"] for asked in flow.sandbox["asked"]] == [["art-saved"]]
+
+
+# ── a turn ───────────────────────────────────────────────────────────────────
+
+def _turn(client, flow, script, attachment_id, *replies) -> dict:
+    """A turn of the View Analyst alice asks, whose model answers *replies*."""
+    script.calls.clear()
+    script.replies[:] = replies
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run",
+                      headers={"Authorization": f"Bearer {flow.tokens['alice']}"}, json={"message": "Check the walks."})
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+    return ran.get_json()
+
+
+def test_the_view_analysts_turn_keeps_the_card_and_its_next_turn_reads_it_as_one_line(client, flow, monkeypatch):
+    """The card is in the turn alice reads and in the conversation kept, once
+    however often the turn makes the call. The next turn's model reads the
+    call and the counts, and that no place was kept."""
+    script = _Script()
+    monkeypatch.setattr("utk_curio.backend.app.agents.infrastructure.providers.run_chat_turn", script)
+    signed_in = {"Authorization": f"Bearer {flow.tokens['alice']}"}
+    installed = client.post(f"/api/agents/projects/{flow.pid}/install", json={"coord": VA}, headers=signed_in)
+    assert installed.status_code == 201, installed.get_data(as_text=True)
+    attached = client.post(f"/api/agents/projects/{flow.pid}/attachments", headers=signed_in,
+                           json={"coord": VA, "target": {"kind": "canvas"}}).get_json()["attachmentId"]
+    _played(client, flow)
+    call = "```curio.v1\n" + json.dumps({"toolRequest": {"tool": "network.check", "params": {"nodeId": "map"}}}) + "\n```"
+
+    body = _turn(client, flow, script, attached, call, call, "One end stops short.")
+
+    [card] = [part for part in body["content"] if part["type"] == "networkCheck"]
+    assert (card["nodeId"], card["lines"], card["counts"]) == ("map", 4, ONE_END)
+    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{attached}/session", headers=signed_in)
+    kept = [part for part in session.get_json()["turns"][-1]["content"] if part["type"] == "networkCheck"]
+    assert kept == [card]
+
+    _turn(client, flow, script, attached, "Select them and I will look.")
+    _config, messages = script.calls[-1]
+    asked = json.dumps({"nodeId": "map", "layer": "input_0", "key": "segment_id", "tolerance": 3})
+    line = _message("network.checked-in-an-earlier-turn", call=asked, lines=4, in_problems=2, open_ends=0,
+                    counts="end 1, crossing 0, touch 0, duplicate 0, part 0")
+    assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
+
+
+def test_an_agent_without_the_tool_is_refused_and_reads_nothing(app, client, flow):
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import tool_rounds
+
+    _played(client, flow)
+    loop_ctx = {"granted": set(), "asker": flow.alice, "attachment_id": "other-1", "target": {"kind": "canvas"}}
+    request = {"tool": "network.check", "params": {"nodeId": "map"}}
+    minted: list = []
+    with app.test_request_context(headers={"Authorization": f"Bearer {flow.tokens['alice']}"}):
+        g.user = flow.alice
+        try:
+            status, _text = tool_rounds._execute_tool_request(flow.key, flow.pid, loop_ctx, request, [], minted)
+        finally:
+            g.pop("user", None)
+
+    assert (status, minted, flow.sandbox["asked"]) == ("refused", [], [])
