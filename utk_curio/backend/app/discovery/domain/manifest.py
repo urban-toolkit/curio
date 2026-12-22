@@ -149,6 +149,9 @@ AUTH_SCHEMES = ("header", "query")
 MAX_KEY_LABEL_CHARS = 80
 MAX_KEY_NOTE_CHARS = 500
 
+#: How long a source's ``credit`` may be.
+MAX_CREDIT_CHARS = 300
+
 #: Where the operator's default for a key is read: this prefix and the key's
 #: ``secretId`` (:func:`default_variable`). A manifest never names a variable.
 DEFAULT_VARIABLE_PREFIX = "CURIO_DEFAULT_"
@@ -430,6 +433,8 @@ class DiscoverySourceManifest:
     publisher: str = ""
     homepage: str | None = None
     license: str = ""
+    #: How the publisher asks to be credited, in its own words, on one line.
+    credit: str | None = None
     tags: tuple[str, ...] = ()
     icon: str | None = None
     requests_per_minute: int = DEFAULT_REQUESTS_PER_MINUTE
@@ -464,6 +469,18 @@ class DiscoverySourceManifest:
         """The parameters a resource takes: the source's, and its own over them."""
         spec = self.resource(resource_id) if resource_id else None
         return P.merge(self.parameters, spec.parameters if spec else ())
+
+    def offered_to_agents(self, resource_id: str | None = None) -> bool:
+        """Whether an agent may find the declared resource *resource_id* and
+        propose to add it, or, with no id, any resource of the source: one of
+        a service whose add requires no answer of a person. One that needs an
+        area or tags is added on its source's page, where a person gives them,
+        and so is a storage source's, which is narrowed there."""
+        return self.is_service and any(
+            not any(parameter.required for parameter in self.declared_parameters(spec.id))
+            for spec in self.resources
+            if resource_id is None or spec.id == resource_id
+        )
 
 
 def _require_str(raw: object, field_name: str) -> str:
@@ -644,15 +661,15 @@ def _parse_auth(raw: object) -> AuthSpec:
         help_url=help_url,
         value_prefix=value_prefix,
         param_name=param_name,
-        label=_key_text(raw.get("label"), "auth.label", MAX_KEY_LABEL_CHARS),
-        placeholder=_key_text(raw.get("placeholder"), "auth.placeholder", MAX_KEY_LABEL_CHARS),
-        note=_key_text(raw.get("note"), "auth.note", MAX_KEY_NOTE_CHARS),
+        label=_one_line(raw.get("label"), "auth.label", MAX_KEY_LABEL_CHARS),
+        placeholder=_one_line(raw.get("placeholder"), "auth.placeholder", MAX_KEY_LABEL_CHARS),
+        note=_one_line(raw.get("note"), "auth.note", MAX_KEY_NOTE_CHARS),
         operator_default=operator_default,
     )
 
 
-def _key_text(raw: object, field_name: str, limit: int) -> str | None:
-    """One line API Settings shows for a key, at most *limit* characters, or None."""
+def _one_line(raw: object, field_name: str, limit: int) -> str | None:
+    """One line of text a page shows, at most *limit* characters, or None."""
     if raw is None:
         return None
     text = _require_str(raw, field_name)
@@ -1274,6 +1291,7 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DiscoverySourceManife
         publisher=str(raw.get("publisher") or ""),
         homepage=homepage,
         license=str(raw.get("license") or ""),
+        credit=_one_line(raw.get("credit"), "credit", MAX_CREDIT_CHARS),
         tags=tuple(str(tag) for tag in tags_raw),
         icon=_parse_icon(raw.get("icon")),
         requests_per_minute=rpm,
@@ -1294,6 +1312,7 @@ def build_manifest_dict(manifest: DiscoverySourceManifest) -> dict[str, Any]:
         "publisher": manifest.publisher or "",
         "homepage": manifest.homepage or None,
         "license": manifest.license or "",
+        "credit": manifest.credit or None,
         "tags": list(manifest.tags),
         "icon": manifest.icon or None,
         "provider": {

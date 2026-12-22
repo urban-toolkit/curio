@@ -7,6 +7,7 @@
   "publisher": "Instituto Pereira Passos, City of Rio de Janeiro",
   "homepage": "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer",
   "license": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/, as the photo's own service says at https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/info/iteminfo. Credit: Instituto Pereira Passos, PCRJ.",
+  "credit": "Instituto Pereira Passos, PCRJ (CC BY 4.0)",
   "tags": ["rio de janeiro", "brazil", "aerial", "orthoimagery", "imagery", "2024"],
   "provider": {
     "type": "request",

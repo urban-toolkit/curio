@@ -91,7 +91,9 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
 
     The download is ``DiscoveryService.start_acquire``, the one the Discovery Catalog page
     uses, so the dataset carries its ``discoverySource`` and a resource the account
-    already holds is not fetched again. It is named as the page's Download
+    already holds is not fetched again. It adds an endpoint too, which downloads
+    nothing, and no word of one's summary speaks of a download
+    (``content.is_endpoint``). It is named as the page's Download
     names it, after the portal's own title (:func:`_portal_title`, from the
     describe *roster* asked when the row was confirmed), not after its file.
     It is not handed to a builder: the
@@ -115,7 +117,7 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
             continue
         service = service or _discovery_service()
         summary = {"name": row.get("name"), "sourceId": row["sourceId"],
-                   "resourceId": row["resourceId"]}
+                   "resourceId": row["resourceId"], **content.endpoint_fields(row)}
         try:
             started = service.start_acquire(
                 row["sourceId"], row["resourceId"], fmt=_acquire_format(row), title=_portal_title(row, roster),
@@ -142,7 +144,7 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
             rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id, origin=origin)
             summaries.append({**summary, "status": "acquired", "datasetId": dataset_id})
         elif status in ("failed", "refused", "cancelled"):
-            _download_failed(row, str(outcome.get("error") or f"the download was {status}"))
+            _download_failed(row, _why_it_ended(outcome, summary))
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
         else:
             rows[index] = agents_dataset_resolution.acquiring_pick(
@@ -161,9 +163,11 @@ RESTARTED = "Curio restarted before it finished"
 _ENDS_WITH_NO_FILE = ("failed", "refused", "cancelled")
 
 
-def _why_it_ended(row: dict) -> str:
-    """Why the download job of *row*, which landed no file, ended."""
-    return str(row.get("error") or f"the download was {row.get('status')}")
+def _why_it_ended(job: dict, resource: dict) -> str:
+    """Why *job*, the download of *resource*, ended with no file: of an
+    endpoint, why its add did, which downloads nothing."""
+    what = "adding it" if content.is_endpoint(resource) else "the download"
+    return str(job.get("error") or f"{what} was {job.get('status')}")
 
 
 def _follow_the_downloads(user_key: str, project_id: str, acquisitions: list[dict]) -> None:
@@ -184,9 +188,9 @@ def _follow_the_downloads(user_key: str, project_id: str, acquisitions: list[dic
     for summary in running:
         job_id = str(summary["jobId"])
 
-        def _ended(row: dict, job_id: str = job_id) -> None:
+        def _ended(row: dict, job_id: str = job_id, summary: dict = summary) -> None:
             if row.get("status") in _ENDS_WITH_NO_FILE:
-                _settle_downloads_that_failed(user_key, project_id, {job_id: _why_it_ended(row)})
+                _settle_downloads_that_failed(user_key, project_id, {job_id: _why_it_ended(row, summary)})
 
         try:
             service.when_job_ends(job_id, _ended)
@@ -231,7 +235,7 @@ def _downloads_that_failed(project_id: str, spec: dict | None, held: dict) -> di
             except Exception:  # noqa: BLE001 - swept, or another account's: its end was told
                 continue
             if isinstance(row, dict) and row.get("status") in _ENDS_WITH_NO_FILE:
-                failed[job_id] = _why_it_ended(row)
+                failed[job_id] = _why_it_ended(row, coordinate)
             continue
         if owners is None:
             owners = _held_by_the_owner(project_id)
@@ -308,19 +312,22 @@ def _add_to_the_dataflow(user, project_id: str, rows: list[dict]) -> list[tuple[
 def _acquisition_outcome(acquisitions: list[dict], *,
                          once_it_lands: str = "Solve the node once it lands") -> dict | None:
     """What the confirmation says when no builder was started: a download still
-    running, or one that failed. A running download's reason ends with what
-    builds the loader once it lands (*once_it_lands*): nothing settles its
+    running, or one that failed, and an endpoint's add in words of its own
+    (``dataset_resolution.ways_in``). A running download's reason ends with
+    what builds the loader once it lands (*once_it_lands*): nothing settles its
     landing by itself, so the user's Solve of the node, or, for a loader a
     plan waits on, the plan's Resume or the node's row's Solve
     (``dataset_selection._once_it_lands``)."""
     running = [a for a in acquisitions if a.get("status") == "acquiring"]
     failed = [a for a in acquisitions if a.get("status") == "failed"]
     if running:
-        names = ", ".join(str(a.get("name") or a.get("resourceId")) for a in running)
+        coming = " and ".join(
+            f"{names} is {way} your Data Catalog" for names, way in agents_dataset_resolution.ways_in(running)
+        )
         return {
             "status": "acquiring",
             "jobIds": [a["jobId"] for a in running],
-            "reason": f"{names} is downloading into your Data Catalog; {once_it_lands}",
+            "reason": f"{coming}; {once_it_lands}",
         }
     if failed:
         first = failed[0]
@@ -328,6 +335,7 @@ def _acquisition_outcome(acquisitions: list[dict], *,
             "status": "acquire-failed",
             "reason": agents_dataset_resolution.download_failed_said(
                 first.get("name") or first.get("resourceId"), first.get("error"),
+                endpoint=content.is_endpoint(first),
             ),
         }
     return None
@@ -414,7 +422,8 @@ def _landed_downloads(spec: dict | None, held: dict) -> list[dict]:
             coordinate = pick.get("discoverySource") or {}
             dataset_id = held.get((coordinate.get("sourceId"), coordinate.get("resourceId")))
             if dataset_id and str(dataset_id) not in in_the_dataflow | {row["datasetId"] for row in rows}:
-                rows.append({"lane": "catalog", "datasetId": str(dataset_id), "name": pick.get("name")})
+                rows.append({"lane": "catalog", "datasetId": str(dataset_id), "name": pick.get("name"),
+                             **content.endpoint_fields(pick)})
     return rows
 
 
@@ -449,7 +458,8 @@ def _say_it_could_not_join(spec: dict, refused: list[tuple[dict, Exception]], *,
         if str(row["datasetId"]) in agents_dataset_resolution.held_datasets(spec):
             continue
         name = row.get("name") or row["datasetId"]
-        said = f"The downloaded dataset {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
+        what = "endpoint" if content.is_endpoint(row) else "downloaded dataset"
+        said = f"The {what} {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
         finders: list[str] = []
         chats: list[tuple[str, str]] = []
         for record in attachments.list_attachments(spec):
@@ -527,10 +537,31 @@ def _discovery_service_for(user, *, store_reads=None):
     )
 
 
+def _why_not_offered(manifest, resource_id: str) -> str | None:
+    """Why no agent proposes to add *resource_id* of the source *manifest*
+    describes, in the words the model reads, or None when one may: a source
+    with no download, a storage or a model source, or a service's resource
+    whose add requires an answer of a person (``offered_to_agents``), which is
+    given on the source's own page. An id the service does not declare is the
+    describe's to refuse, unless the service has nothing to offer."""
+    if not manifest.capabilities.download:
+        return agent_text.message("acquire.source-offers-no-downloads", name=manifest.name)
+    if manifest.is_storage:
+        return agent_text.message("acquire.storage-source-not-offered", name=manifest.name)
+    if manifest.is_model:
+        return agent_text.message("acquire.model-source-not-datasets", name=manifest.name)
+    declared = resource_id if manifest.is_service and manifest.resource(resource_id) is not None else None
+    if manifest.is_service and not manifest.offered_to_agents(declared):
+        return agent_text.message("acquire.service-source-not-offered", name=manifest.name)
+    return None
+
+
 def _mint_discovery_acquire(
     user_key: str, project_id: str, loop_ctx: dict, req: dict
 ) -> tuple[str, str, dict | None]:
-    """Propose downloading ONE portal resource into the Data Catalog.
+    """Propose downloading ONE portal resource into the Data Catalog, or
+    adding ONE endpoint to it, which downloads nothing and so proposes no
+    format.
 
     **Grounded in a real describe() call**, the way ``_mint_dataset_install`` is
     grounded in ``_resolve_catalog_dataset``: the card shows the portal's own
@@ -569,26 +600,12 @@ def _mint_discovery_acquire(
             ),
             None,
         )
-    if not manifest.capabilities.download:
-        return "refused", agent_text.message("acquire.source-offers-no-downloads", name=manifest.name), None
-    if manifest.is_storage:
-        return (
-            "refused",
-            agent_text.message("acquire.storage-source-not-offered", name=manifest.name),
-            None,
-        )
+    refusal = _why_not_offered(manifest, resource_id)
+    if refusal is not None:
+        return "refused", refusal, None
     if manifest.is_service:
-        return (
-            "refused",
-            agent_text.message("acquire.service-source-not-offered", name=manifest.name),
-            None,
-        )
-    if manifest.is_model:
-        return (
-            "refused",
-            agent_text.message("acquire.model-source-not-datasets", name=manifest.name),
-            None,
-        )
+        # What it lands as is the manifest's to say, not the model's.
+        fmt = None
 
     held = service._acquire.already_held(manifest, resource_id, fmt)
     if held is not None:
@@ -633,18 +650,25 @@ def _mint_discovery_acquire(
         return "refused", agent_text.message("mint.no-saved-spec"), None
 
     name = str(detail.get("name") or resource_id)
-    chosen = fmt or (offered[0] if offered else None)
+    # What an endpoint's request answers with, and where it lies; empty for
+    # what is downloaded.
+    endpoint = content.endpoint_fields(detail)
+    chosen = None if endpoint else fmt or (offered[0] if offered else None)
     proposal_id = uuid.uuid4().hex
-    summary = f"Download dataset · {name}"
+    summary = f"Add endpoint · {name}" if endpoint else f"Download dataset · {name}"
     preview_bits = [name, manifest.name]
-    if chosen:
+    if endpoint:
+        preview_bits.append("Adding it downloads nothing")
+    elif chosen:
         preview_bits.append(chosen.upper())
     part = content.make_proposal_part(
         proposal_id=proposal_id,
         tool="discovery.acquire",
         summary=summary,
         preview=" · ".join(preview_bits),
-        pins={"sourceId": manifest.dir_name, "resourceId": resource_id, "format": chosen},
+        pins={"sourceId": manifest.dir_name, "resourceId": resource_id,
+              # What tells the card an endpoint from a download.
+              **({"returns": endpoint["returns"]} if endpoint else {"format": chosen})},
     )
     agents_store._store_proposal(
         user_key,
@@ -658,6 +682,7 @@ def _mint_discovery_acquire(
             "sourceName": manifest.name,
             "resourceId": resource_id,
             "format": chosen,
+            **endpoint,
             "datasetName": name,
             "summary": summary,
             "status": "pending",
@@ -666,7 +691,11 @@ def _mint_discovery_acquire(
     )
     return (
         "proposed",
-        agent_text.message("acquire.proposed", proposal_id=proposal_id, name=repr(name), source=manifest.name),
+        agent_text.message(
+            "acquire.proposed-endpoint", proposal_id=proposal_id, name=repr(name), source=manifest.name,
+        ) if endpoint else agent_text.message(
+            "acquire.proposed", proposal_id=proposal_id, name=repr(name), source=manifest.name,
+        ),
         part,
     )
 
@@ -680,7 +709,8 @@ def _apply_discovery_acquire(
     proposal: dict,
     session_id: object,
 ) -> dict:
-    """The ONLY path that downloads. Never the model loop.
+    """The ONLY path that downloads, or adds an endpoint, which downloads
+    nothing. Never the model loop.
 
     Re-resolves the source first: one removed between mint and apply is the
     drift analogue ``_apply_dataset_install`` handles the same way, 409 +
@@ -722,7 +752,9 @@ def _apply_discovery_acquire(
     if outcome is not None and outcome.get("status") == "failed":
         raise agents_store._mark_stale(
             user_key, project_id, proposal_id, spec, proposal, session_id,
-            outcome.get("error") or "that download did not finish",
+            outcome.get("error") or (
+                "that endpoint could not be added" if content.is_endpoint(proposal) else "that download did not finish"
+            ),
         )
     dataset = (outcome or {}).get("dataset") or {}
     return {
@@ -756,11 +788,12 @@ def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
     """Whether Curio can download this row into the Data Catalog: the one answer.
 
     The model may name a source; it may not claim the source can be acted on,
-    so a model-supplied ``acquirable`` never survives. The answer reads the
-    roster, the source and the probe, never the run's grants: a person
-    confirming the row uses the download route, which needs only their
-    sign-in, and an agent's own ``discovery.acquire`` proposal is checked
-    against its grant where it is minted.
+    so a model-supplied ``acquirable`` never survives, nor do the fields that
+    say a row is an endpoint (``content.ENDPOINT_FIELDS``), which are its
+    source's. The answer reads the roster, the source and the probe, never
+    the run's grants: a person confirming the row uses the download route,
+    which needs only their sign-in, and an agent's own ``discovery.acquire``
+    proposal is checked against its grant where it is minted.
 
     - A connector source (anything but ``direct``) is acquirable when the
       roster has it, it downloads, and it describes the resource: the
@@ -772,6 +805,9 @@ def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
       coordinate, unconfirmed, and is not acquirable (:func:`_unconfirmed`),
       as it does when the source gave no answer (:func:`_source_describes`:
       a rate limit, a portal not reached or answering 408, 429 or a 5xx).
+      A service declares its resources, so confirming one asks no one and
+      costs no call, and one whose add requires an answer of a person is not
+      acquirable here (``offered_to_agents``).
     - A ``direct`` source downloads the URL itself, so the probe decides: an
       https URL the probe read as data, whose content type maps to a format the
       source accepts or which is a zip or a gzip the download unpacks, and
@@ -799,7 +835,8 @@ def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
     ``$limit`` answers its first 1,000 rows). A downloadable row offers that
     and nothing else, so it carries no portal steps.
     """
-    row.pop("acquirable", None)
+    for key in ("acquirable", *content.ENDPOINT_FIELDS):
+        row.pop(key, None)
     url = str(row.get("url") or "")
     if (row.get("sourceId") and row.get("resourceId")) or not url.startswith("https://"):
         _keep_if_acquirable(row, roster, budget)
@@ -814,13 +851,19 @@ def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
 
 
 def _keep_if_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> bool | None:
-    """Mark *row* acquirable, or take its coordinate off when its source
-    refused it; a coordinate its source did not answer for (not asked, or no
-    answer) stays. Returns :func:`_acquirable`'s verdict."""
+    """Mark *row* acquirable, and as an endpoint's when it is one, or take its
+    coordinate off when its source refused it; a coordinate its source did not
+    answer for (not asked, or no answer) stays. Returns :func:`_acquirable`'s
+    verdict."""
     verdict = _acquirable(row, roster, budget)
     if verdict:
         row["acquirable"] = True
         row.pop("downloadSteps", None)
+        endpoint = content.endpoint_fields(roster.declared(row.get("sourceId"), row.get("resourceId")))
+        if endpoint:
+            # Nothing of it downloads, so no format the model wrote holds.
+            row.pop("format", None)
+            row.update(endpoint)
     elif verdict is not None:
         row.pop("sourceId", None)
         row.pop("resourceId", None)
@@ -907,17 +950,24 @@ def _probed_again(row: dict, url: str, budget=None) -> None:
 
 
 def _acquirable(row: dict, roster: "_LazyRoster", budget=None) -> bool | None:
-    """Whether Curio can download *row*: True or False, or None for a
-    connector row whose source did not answer for it: not asked, the budget
-    being spent, or giving no answer (:func:`_source_describes`). A Direct
-    URL row whose link's probe could not be made now is probed once more
-    first (:func:`_probed_again`)."""
+    """Whether Curio can download *row*, or add the endpoint it names: True or
+    False, or None for a connector row whose source did not answer for it:
+    not asked, the budget being spent, or giving no answer
+    (:func:`_source_describes`). A Direct URL row whose link's probe could
+    not be made now is probed once more first (:func:`_probed_again`)."""
     source = roster.get(row.get("sourceId")) if row.get("resourceId") else None
+    kind = (source or {}).get("kind")
     # A storage source (a folder, a bucket, a dataset repository) is added from
-    # the Discovery Catalog page, and a service downloads for an area set there:
-    # neither is offered to agents.
-    if (source or {}).get("kind") in ("storage", "service", "model"):
+    # the Discovery Catalog page, and so is a service's resource whose add
+    # requires an answer of a person, such as an area (``offered_to_agents``).
+    # A model source holds no dataset.
+    if kind in ("storage", "model"):
         return False
+    if kind == "service":
+        if not (roster.declared(row["sourceId"], row["resourceId"]) or {}).get("offeredToAgents"):
+            return False
+        # It declares what it holds: its describe asks no one.
+        budget = None
     capabilities = (source or {}).get("capabilities") or {}
     if not capabilities.get("download"):
         return False

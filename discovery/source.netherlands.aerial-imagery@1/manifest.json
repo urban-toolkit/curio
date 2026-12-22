@@ -7,6 +7,7 @@
   "publisher": "Beeldmateriaal Nederland, through PDOK",
   "homepage": "https://www.pdok.nl/introductie/-/article/pdok-luchtfoto-rgb-open-",
   "license": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/, as the photo's record in the Dutch national georegister says at https://www.nationaalgeoregister.nl/geonetwork/srv/dut/catalog.search#/metadata/bc9b2d88-9d6b-46c9-ad0e-23f0b7da657c. Credit: Beeldmateriaal.nl.",
+  "credit": "Beeldmateriaal.nl (CC BY 4.0)",
   "tags": ["netherlands", "aerial", "orthoimagery", "imagery", "pdok", "wms"],
   "provider": {
     "type": "request",

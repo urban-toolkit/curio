@@ -715,8 +715,9 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
     when this chat asked for the candidates, or, when the Finder found no
     usable source, why and what to do (the evidence's detail,
     ``dataset_resolution.found_nothing_said``). Writes the wait
-    (``sourceWait``) and, when the outcome carries one, the remedy into
-    *done*."""
+    (``sourceWait``), with ``endpoint`` when what it waits for is an
+    endpoint's add, which downloads nothing, and, when the outcome carries
+    one, the remedy into *done*."""
     evidence = outcome.get("evidence") or {}
     remedy_payload = evidence.get("remedy")
     if isinstance(remedy_payload, dict):
@@ -738,8 +739,10 @@ def _awaiting_source_text(user_key, project_id, attachment_id, node_id, label, o
     if reviewer is None and asked is not None:
         reviewer = str(asked.get("owner") or "")
     if wait == agents_dataset_resolution.WAITS_FOR_DOWNLOAD:
+        if agents_dataset_resolution.adds_alone(record):
+            done["endpoint"] = True
         text = (
-            f"Awaiting the source of {label!r}: {picked} is downloading into the Data Catalog. "
+            f"Awaiting the source of {label!r}: {agents_dataset_resolution.on_its_way_said(record)}. "
             "Solve this node again once it lands. Nothing was generated or written."
         )
     elif wait == agents_dataset_resolution.WAITS_FOR_INSTALL and reviewer is not None:

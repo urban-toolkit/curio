@@ -912,7 +912,8 @@ def _waits_on_the_user(user_key: str, project_id: str, spec: dict | None, node: 
     """The resolver's answer for *node*, whose candidates (or a reviewed
     install) already await the user (*state*): say so without spending a
     model call on a second identical card. What the source waits on is the
-    record's (``source_wait``). Candidates another chat asked for come to
+    record's (``source_wait``), with ``endpoint`` when that is an endpoint's
+    add alone (``adds_alone``). Candidates another chat asked for come to
     the chat of *asker_id* too, the same card, so it waits for the pick as
     well (``dataset_resolution.ask_again``), and a chat that reaches a node
     waiting for another search gets its next card too (``join_the_search``)."""
@@ -926,7 +927,8 @@ def _waits_on_the_user(user_key: str, project_id: str, spec: dict | None, node: 
         agents_dataset_resolution.ask_again(user_key, project_id, node, asker_id)
     elif wait == agents_dataset_resolution.WAITS_FOR_SEARCH and asker_id:
         agents_dataset_resolution.join_the_search(user_key, project_id, node, asker_id)
-    return {"state": "awaiting", "detail": state["detail"], "attachmentId": state["attachmentId"], "wait": wait}
+    return {"state": "awaiting", "detail": state["detail"], "attachmentId": state["attachmentId"], "wait": wait,
+            **({"endpoint": True} if agents_dataset_resolution.adds_alone(record) else {})}
 
 
 def _holds_in_order(said: list[str], words: list[str]) -> bool:
@@ -2028,7 +2030,7 @@ def _source_grounding_inputs(ctx: "source_grounding.GroundingContext") -> dict:
             "datasetId": ref.dataset_id,
             "title": ref.title,
             "format": ref.format,
-            "use": f'dataset_path = curio_data_path("{ref.dataset_id}")',
+            "use": ref.use_line,
         }
         for ref in _handed_datasets(ctx)
     ]

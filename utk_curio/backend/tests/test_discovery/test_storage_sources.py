@@ -16,6 +16,7 @@ from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 from utk_curio.backend.app.discovery.providers.folder import FolderStorage
 from utk_curio.backend.tests.test_discovery.conftest import (
     SHIPPED_ROOT,
+    STORAGE_RESOURCES,
     a_storage_manifest,
     write_files,
     write_source,
@@ -133,6 +134,42 @@ class TestTheListing:
             "readings", "by-sensor@sensor=sensor_B",
             "each/aq/sensor_B/2024-01-01.csv", "each/aq/sensor_B/2024-01-02.csv",
         }
+
+    def test_a_row_is_found_by_its_sources_name_description_and_tags(
+        self, client, auth, app, discovery_dir, storage_folder, storage_source
+    ):
+        """On the source's own page and in a search of every source."""
+        write_source(discovery_dir, storage_source, a_storage_manifest(
+            storage_folder, STORAGE_RESOURCES, name="Riverton Sensing", description="Air of the harbor.",
+            tags=["low-cost"],
+        ))
+        everything = [r["resourceId"] for r in listing(client, auth)["resources"]]
+        assert len(everything) == 8
+        for words, found in {
+            "riverton": everything, "harbor": everything, "low-cost%20riverton": everything,
+            "harbor%20stations": ["stations"], "stations": ["stations"], "harbor%20lakes": [],
+        }.items():
+            assert [r["resourceId"] for r in listing(client, auth, q=words)["resources"]] == found, words
+            body = client.get(f"/api/discovery/search?q={words}", headers=auth).get_json()
+            assert [r["resourceId"] for r in body["resources"]] == found, words
+
+    def test_a_search_for_one_format_looks_among_the_rows_that_download_as_it(
+        self, client, auth, app, discovery_dir, storage_folder, storage_source
+    ):
+        """The JSON row is found by its source's word, though a row says it
+        itself: that row is a CSV one, which this search leaves out."""
+        write_files(storage_folder, {"notes.json": "[]"})
+        write_source(discovery_dir, storage_source, a_storage_manifest(storage_folder, [
+            {"id": "stations", "name": "Sensors", "kind": "table", "format": "csv", "path": "stations.csv"},
+            {"id": "notes", "name": "Notes", "kind": "table", "format": "json", "path": "notes.json"},
+        ], description="The sensors of the harbor."))
+        listing(client, auth)
+        found = {
+            fmt: [r["resourceId"] for r in client.get(
+                f"/api/discovery/search?q=sensors&format={fmt}", headers=auth).get_json()["resources"]]
+            for fmt in ("", "csv", "json")
+        }
+        assert found == {"": ["stations"], "csv": ["stations"], "json": ["notes"]}
 
     def test_storage_joins_the_federated_search(self, client, auth, app, storage_source):
         listing(client, auth)  # warm the scan

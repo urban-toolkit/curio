@@ -13,6 +13,9 @@ ending in ``es`` after r, s, z, x, ch or sh also finds the word without the
 ``es``, so ``flores`` finds "flor" and ``buses`` finds "bus". Irregular
 plurals, such as ``-ões`` for ``-ão`` or ``-ais`` for ``-al``, are not
 recognised.
+
+What a source's manifest declares is found by the source's own words too: its
+name, its description and its tags (:func:`matching`).
 """
 
 from __future__ import annotations
@@ -65,6 +68,37 @@ def matches(query: str | None, *texts: str | None) -> bool:
     if not words:
         return True
     return matches_folded(fold(" ".join(t for t in texts if t)), words)
+
+
+def matching(
+    query: str | None,
+    rows: Iterable[Row],
+    *,
+    own: Callable[[Row], Iterable[str | None]],
+    shared: Iterable[str | None],
+) -> list[Row]:
+    """Those of one source's *rows* a search finds, in their order.
+
+    Each word must be in the row's *own* texts or in the *shared* ones, the
+    source's. Of the rows that match, those with the most of the words in
+    their own texts are the ones found. So the source's words find a row where
+    no row says them itself, and add none where one does: ``roads`` finds the
+    roads of a source that says it has roads, buildings and parks, and the
+    name of its city finds all three.
+    """
+    rows = list(rows)
+    words = query_words(query)
+    if not words:
+        return rows
+    said_of_all = fold(" ".join(t for t in shared if t))
+    left = [word for word in words if not has_word(said_of_all, word)]
+    found = []
+    for row in rows:
+        text = fold(" ".join(t for t in own(row) if t))
+        if matches_folded(text, left):
+            found.append((sum(has_word(text, word) for word in words), row))
+    most = max((count for count, _row in found), default=0)
+    return [row for count, row in found if count == most]
 
 
 def rank(

@@ -562,6 +562,29 @@ def test_an_editors_dataset_selection_waits_for_the_owner_to_download(client, pe
     assert fake.calls == [(CHICAGO, "cauq-8yn6", None)]
 
 
+def test_an_editors_selection_of_an_endpoint_waits_for_the_owner_to_add_it(client, people, user_and_token, tmp_curio,
+                                                                            monkeypatch):
+    """Adding an endpoint downloads nothing, and the refusal says so, unless
+    a row Curio downloads is picked with it."""
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.tests.test_agents.test_fetch_delegation import (
+        PHOTO_KEY, WARDS_KEY, TestAnEndpointIsAddedNotDownloaded,
+    )
+
+    alice, _token = user_and_token
+    h, fake = TestAnEndpointIsAddedNotDownloaded._offered(client, user_and_token, monkeypatch)
+    h.solve()
+    access.add_editor(alice, h.pid, "bob")
+    path = f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection"
+    waits = "the Data Catalog waits for Alice, who owns this dataflow: ask them to confirm it."
+    for keys, said in (((PHOTO_KEY,), f"Adding an endpoint to {waits}"),
+                       ((PHOTO_KEY, WARDS_KEY), f"Downloading a source into {waits}")):
+        picks = {"picks": [{"lane": "external", "key": key} for key in keys]}
+        refused = client.post(path, json=picks, headers=_auth(BOB_TOKEN))
+        assert (refused.status_code, refused.get_json()["error"]) == (403, said)
+    assert fake.calls == []
+
+
 # ---------------------------------------------------------------------------
 # Who an editor's agent change is by
 # ---------------------------------------------------------------------------

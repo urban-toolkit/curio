@@ -32,6 +32,7 @@ from utk_curio.backend.app.agents.application.solve import simulation as agents_
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import content as agents_content
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -150,8 +151,9 @@ def record_dataset_selection(
             raise AgentServiceError(f"these candidates are no longer in the {name}'s chat", 409)
     rows = _resolved_picks(user_key, project_id, part, picks, editor=owner_reviews is not None)
     roster = _probe_the_external_picks_again(rows)
-    if owner_reviews is not None and any(r["lane"] == "external" and r.get("acquirable") for r in rows):
-        raise AgentServiceError(agents_editors.download_refusal(owner_reviews), 403)
+    acquired = [r for r in rows if r["lane"] == "external" and r.get("acquirable")]
+    if owner_reviews is not None and acquired:
+        raise AgentServiceError(agents_editors.download_refusal(owner_reviews, acquired), 403)
     # A row Curio can download is downloaded now, by the Discovery Catalog, and
     # recorded as the catalog pick it becomes, titled as its portal titles it.
     acquisitions = agents_acquire._acquire_confirmed_picks(rows, roster=roster)
@@ -623,7 +625,7 @@ def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: di
         return f"The loader's build could not start: {reason.rstrip('.')}."
     then = _once_it_lands(user_key, waiting_plan)
     if any(r.get("acquiring") for r in rows):
-        return f"It is downloading into the Data Catalog: {then}."
+        return f"{agents_dataset_resolution.on_its_way_said({'picks': rows}, it='It')}: {then}."
     if state["status"] == agents_dataset_resolution.STATE_AWAITING_INSTALL:
         if not waiting_plan:
             return "It must be installed from the Data Catalog before Solve can load it."
@@ -671,7 +673,7 @@ def _say_the_source_is_recorded(user_key: str, project_id: str, spec: dict, atta
             f"{r['lane']} · {r.get('name') or r.get('datasetId') or r.get('url')}"
             + (f" · {_verdict_words(r.get('verification'))}"
                if r["lane"] == "external" else
-               " · downloading" if r.get("acquiring") else
+               (" · being added" if agents_content.is_endpoint(r) else " · downloading") if r.get("acquiring") else
                (" · installed" if r.get("installed") else " · not installed yet"))
             for r in rows[:8]
         ]
