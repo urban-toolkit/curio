@@ -3,11 +3,12 @@ name: network-fixes
 description: >-
   Use this skill when a user asks whether the lines of a map join up, such as sidewalks, streets,
   trails or bike lanes: where they stop short, cross without meeting, run double or are cut off
-  from the rest, why no route passes between two of them, or how to mend them and keep the result.
-  It says what a sound network is, the five kinds of problem one can have and what mends each, how
-  to check one with network.check and select what it finds with view.select, which places are no
-  mistake, such as a path that ends at a wall or a bridge over a street, and what a person can mend
-  with the Map Editor's own tools.
+  from the rest, or why no route passes between two of them, and when a user asks to mend them or
+  to keep the result. It says what a sound network is, the five kinds of problem one can have and
+  what mends each, how to check one with network.check and select what it finds with view.select,
+  which places are no mistake, such as a path that ends at a wall or a bridge over a street, how to
+  mend the others and save the network with network.fix, and what a person can mend with the Map
+  Editor's own tools.
 license: MIT
 compatibility: Written for Curio's agents, their tools and node code.
 metadata:
@@ -44,7 +45,7 @@ network.check reads the lines as their map draws them, with the edits its {{temp
 - Then select the lines with view.select, on the map, in the view and the layer the answer names. They are the ids in line, to and lines, but not a part's to, which is only the line nearest to it. A problem's lines stop at about 4,000 characters, and its count says how many there are: when that is more than it lists, say how many of them you selected. When selects is the answer's key, give them as values; when it is another column, use where on key with in. Name all of them in one call, since a selection replaces your last one there. When selects is null, the layer takes no selection: name the lines, and say that the {{agent.name:agent.curio.node-builder}} can add "selectFields" with the key to the layer.
 - Then say how many problems of each kind there are, in how many of the lines, at which tolerance, and that only the selection changed. Say which results were read: source "own" is the user's own, "saved" the dataflow's saved output. Say when editsUnmatched is above 0, since a run skips that many edits, and when sharedIds is, since a selection or an edit by an id reaches every line that has it.
 
-A later message no longer holds the answer, and the lines may have changed: check again before you name or select any.
+A later message no longer holds the answer, and the lines may have changed: check again before you name, select or fix any.
 
 ### When a problem is no mistake
 
@@ -56,6 +57,24 @@ A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel a
 
 Name each place that is no mistake, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again.
 
+### Mending with network.fix
+
+Each kind has its fix, with line and to as the check gives them:
+
+1. An end that stops short: `snap`. The end moves onto the other line, to its nearest corner within the tolerance, else to the nearest place on it, which becomes a corner.
+2. A crossing with no shared corner: `split`. One split cuts the two lines at every place they cross. The parts past the first are new lines, each with the whole line's values, its length among them, so a sum of lengths counts the line once for each part.
+3. An end on a line with no corner there: `snap` with to alone, set to the check's line. That line gets a corner at each end on it, and nothing moves.
+4. A line drawn twice: `remove`.
+5. A part cut off from the rest: `join`, when the piece between the two lines is missing, or `remove` with line and shorterThan, a little over the part's length, when the part is a mistake. Where nothing tells which, leave it and ask the user.
+
+Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other.
+
+When one does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is. A line of several pieces cannot be cut: leave its crossing, and say so.
+
+Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length. Name the others that should go, and say how the user removes them by hand.
+
+Then check again, since the lines and their ids have changed, and select the lines of the places that are left, or clear your selection when none is.
+
 ### Mending by hand
 
 A person mends lines with the {{template.label:curio.builtin/edit-features}}'s own tools, on the map it feeds:
@@ -66,15 +85,15 @@ A person mends lines with the {{template.label:curio.builtin/edit-features}}'s o
 
 Each edit shows on the map at once and in the node's list, where the user can undo it or switch it off, and Commit edits runs the nodes below with it. A check reads the edits at once too, so check again after them.
 
-These tools cannot give two lines one corner where they cross, or where one ends on the other: a Split falls where the user clicks, so two of them make two points. Never send the user there for a crossing with no shared corner or an end on a line with no corner there. Say instead that an analysis of routes splits the lines where they meet first, in a {{template.label:curio.builtin/python-computation}} node, which the {{agent.name:agent.curio.node-builder}} can write.
+These tools cannot give two lines one corner where they cross, or where one ends on the other: a Split falls where the user clicks, so two of them make two points. Never send the user there for a crossing with no shared corner or an end on a line with no corner there: offer network.fix, which gives both lines the one corner.
 
 When editor is null, no {{template.label:curio.builtin/edit-features}} feeds the map: the user connects one between the node that gives the lines and the map, and links it to the map with an interaction edge.
 
 ### Keeping the result
 
-- In another dataflow: Save output dataset, the database button in the {{template.label:curio.builtin/edit-features}}'s header. While it is on, each run of the node by the dataflow's owner saves its output in the owner's Data Catalog, and Add to project, in the Computed tab there, adds it to another dataflow. An invited editor's runs save nothing: the copy comes with the owner's next run.
+- In another dataflow: Save output dataset, the database button in the {{template.label:curio.builtin/edit-features}}'s header, which network.fix turns on with save when the user asks. That saves nothing yet: from then on, each run of the node by the dataflow's owner saves its output in the owner's Data Catalog, and Add to project, in the Computed tab there, adds it to another dataflow. An invited editor's runs save nothing: the copy comes with the owner's next run.
 - As a file: a {{template.label:curio.builtin/data-export}} node connected to the {{template.label:curio.builtin/edit-features}} writes the lines as GeoJSON, and its Download button saves the file.
 
-### Without network.check
+### Without these tools
 
-An agent that does not hold network.check says that the {{agent.name:agent.curio.network-fixer}} checks networks. One that writes a node's content writes edits of lines as the map-edits skill says.
+An agent that does not hold them says that the {{agent.name:agent.curio.network-fixer}} checks, mends and saves networks. One that writes a node's content writes edits of lines as the map-edits skill says.
