@@ -95,9 +95,11 @@ def test_a_table_is_stored_with_its_systems_name_and_both_routes_send_it(workspa
 
 @pytest.mark.parametrize("system, name", list(SYSTEMS.values()), ids=list(SYSTEMS))
 def test_a_javascript_node_gets_the_same_name(system, name):
+    """But for degrees, EPSG:4326, which a FeatureCollection with no ``crs`` is in."""
     from utk_curio.sandbox.util.js_inputs import to_js_value
 
-    assert to_js_value(_stops(system)).get("crs") == _geojson_crs(name)
+    named = None if name == "EPSG:4326" else _geojson_crs(name)
+    assert to_js_value(_stops(system)).get("crs", "none written") == (named or "none written")
 
 
 @pytest.mark.parametrize("system, name", list(SYSTEMS.values()), ids=list(SYSTEMS))

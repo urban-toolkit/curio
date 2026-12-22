@@ -72,10 +72,11 @@ def to_js_value(obj, names=None, folder=None):
         return obj
     if isinstance(obj, gpd.GeoDataFrame):
         fc = json.loads(temporal_columns_for_json(periods_and_intervals_as_text(obj)).to_json())
-        # As the JSON route names it: to_json writes no system that only
-        # another authority than EPSG names, nor one with no code.
-        crs = geojson_crs(obj.crs)
-        if crs is not None:
+        # to_json names no system of another authority than EPSG and OGC, nor
+        # one with no code: each is named as the JSON route names it. Degrees
+        # (EPSG:4326) stay unnamed, as GeoJSON means a table with no name.
+        crs = None if 'crs' in fc else geojson_crs(obj.crs)
+        if crs is not None and crs['properties']['name'] != 'urn:ogc:def:crs:EPSG::4326':
             fc['crs'] = crs
         # A frame's layer name rides as the FeatureCollection's own `name`, so
         # a layer chip finds it (curio_layer in util/js_wrapper.mjs), and so do
