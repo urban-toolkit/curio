@@ -19,9 +19,9 @@ overlay, of one id, in a folder of the play's own inside the guest's own folder
 (``media/visitors/<visitor>/kept/<name>/``), which its row names: both are as
 their plays drew them, and the guest reads each.
 
-A dashboard viewer and a hosted guest also read a map tile of a photo, which
-stays the server's alone: only a play of the account that added the photo keeps
-it there.
+A dashboard viewer's step and a hosted guest's play also read a map tile, each
+of a photo in the Data Catalog it reads, and add it to no account. A play of the
+dashboard's owner adds it to the owner's.
 
 Everything goes over HTTP to the stack's backend, as a browser's requests do:
 nothing here imports from the project, and the job installs only pytest.
@@ -338,8 +338,8 @@ def _loads_a_tile_of_its_own_photo(headers: dict) -> str:
 
 
 def test_a_viewers_step_and_a_hosted_guests_play_add_their_map_tile_to_no_account():
-    """The last run, a play of the account that added the photo, does add it:
-    from then on it counts among that account's cached files."""
+    """The last run, the owner's own play, does add it: from then on the tile
+    counts among the owner's cached files."""
     token = _sign_up()
     owner = {"Authorization": f"Bearer {token}"}
     guest, example = _a_hosted_guest()
