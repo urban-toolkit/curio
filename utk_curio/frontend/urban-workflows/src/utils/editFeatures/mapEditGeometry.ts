@@ -1,14 +1,15 @@
 /**
- * How a Map Editor node's overlay sees the Autark map it edits on (#662,
- * `components/editFeatures/MapEditOverlay`): a data coordinate on the screen
+ * How a Map Editor node's tools see the Autark map it edits on (#662,
+ * `components/editFeatures/MapEditPointer`): a data coordinate on the screen
  * and back, through the map's camera and its origin; the view from straight
  * above that every action is worked in, and the tilt put back after it; the
  * buildings drawn flat meanwhile; and which feature a click reaches, as the
  * map draws its points and lines, and which handle a press takes.
  */
 import type { Geometry } from "./editFeatures";
+import type { LayerCoordinates } from "./layerCoordinates";
 import { kindOf, type EditedFeature } from "./layerModel";
-import { editMapLayer, editMapOrigin, fromMercator, toMercator } from "./mapEditBus";
+import { editMapLayer, editMapOrigin } from "./mapEditBus";
 import { toRings, type Handle } from "./geometryRings";
 
 export type XY = [number, number];
@@ -23,7 +24,8 @@ export interface Projection {
 }
 
 /**
- * How the map shows a data coordinate now, and back: through its camera and its origin.
+ * How the map shows a data coordinate now, and back: by the layer's way to the
+ * map's system (*coordinates*), the map's origin and its camera.
  *
  * Each draw of a map is a new map on a canvas of its own, and the map an edit
  * draws again keeps its view. While the next one draws, the map it replaces
@@ -34,7 +36,7 @@ export interface Projection {
  * showed it, where the next one shows it again, so a click on the map then
  * still finds the feature under it.
  */
-export function projectionOf(map: any, geographic: boolean): Projection | null {
+export function projectionOf(map: any, coordinates: LayerCoordinates): Projection | null {
   const camera = map?.camera;
   const canvas: HTMLCanvasElement | undefined = map?.canvas;
   if (!camera || !canvas || typeof camera.getViewProjectionMatrix !== "function") return null;
@@ -46,7 +48,7 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
   if (!origin) return null;
   let m: ArrayLike<number>;
   let eye: number[];
-  // Read while the overlay renders, where a throw would take the node down.
+  // Read while `MapEditPointer` renders, where a throw would take the node down.
   try {
     m = camera.getViewProjectionMatrix() as ArrayLike<number>;
     eye = camera.getEye() as number[];
@@ -61,13 +63,12 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
     const cw = m[3] * x + m[7] * y + m[15];
     return [((cx / cw + 1) / 2) * width, ((1 - cy / cw) / 2) * height];
   };
-  const inMapUnits = (xy: XY): XY => (geographic ? toMercator(xy) : xy);
   return {
     width,
     height,
-    toScreen: (xy) => onScreen(inMapUnits(xy)),
+    toScreen: (xy) => onScreen(coordinates.toMap(xy)),
     pixels: (xy, length) => {
-      const [mx, my] = inMapUnits(xy);
+      const [mx, my] = coordinates.toMap(xy);
       const [ax, ay] = onScreen([mx, my]);
       const [bx, by] = onScreen([mx + length, my]);
       return Math.hypot(bx - ax, by - ay);
@@ -75,8 +76,7 @@ export function projectionOf(map: any, geographic: boolean): Projection | null {
     toData: (sx, sy) => {
       const dir = camera.getWorldRayDirection(sx / width, 1 - sy / height) as number[];
       const t = dir[2] !== 0 ? -eye[2] / dir[2] : 0;
-      const world: XY = [eye[0] + t * dir[0] + origin[0], eye[1] + t * dir[1] + origin[1]];
-      return geographic ? fromMercator(world) : world;
+      return coordinates.fromMap([eye[0] + t * dir[0] + origin[0], eye[1] + t * dir[1] + origin[1]]);
     },
   };
 }
@@ -99,8 +99,8 @@ export function cameraView(map: any): CameraView | null {
 }
 
 /**
- * Show *view* on *map*; false when its camera cannot take it. The overlay
- * moves the camera from its effects and its animation frames, where a throw
+ * Show *view* on *map*; false when its camera cannot take it. The camera is
+ * moved from `MapEditPointer`'s effects and animation frames, where a throw
  * would stop the tools or the node: autk-map 5 throws where autk-map 4 logged,
  * so a map that cannot move keeps the view it has.
  */
@@ -200,7 +200,7 @@ export function setBuildingsFlat(map: any, flat: boolean): void {
   }
 }
 
-/** A key for what the camera shows, so the overlay draws again only when it moved. */
+/** A key for what the camera shows, so the tools are placed again only when it moved. */
 export function cameraKey(map: any): string {
   try {
     const m = map.camera.getViewProjectionMatrix() as ArrayLike<number>;

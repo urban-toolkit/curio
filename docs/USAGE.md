@@ -1130,10 +1130,10 @@ corner or adding a part changes that part alone, named by its own `osm_id`, and
 moving the building moves every part. A building whose parts have no `osm_id` of
 their own keeps its shape there. A change on the map that would make a shape's
 outline cross itself, or its parts overlap, is refused: the shape goes back as
-it was, and the tip on the map says why. An edit in the node's code that would
-do the same is skipped: the map keeps the shape as it was, and the run's output
-says why. Agents read these edits, and the edits an agent makes show as entries
-named after it.
+it was, and the node says why. An edit in the node's code that would do the same
+is skipped: the map keeps the shape as it was, and the run's output says why.
+Agents read these edits, and the edits an agent makes show as entries named
+after it.
 
 In **Edit**, the form of a building of several parts is for all of them: a
 property its parts differ in is empty, with their values beside it, and a value
@@ -1150,16 +1150,16 @@ A layer of lines, such as a sidewalk network, has tools for fixing its lines:
 - **Split**, a **Shape** of **Edit**: pick a line, choose **Split**, then click
   the line on the map where it should split. The line keeps its part up to the
   click, and the rest becomes a new line with the same values and the layer's
-  next id. A value that is a list or an object is not copied: the tip on the map
-  names its column. A line in several pieces, or a click within 10 px of one of
-  its ends, is not split, and the tip says why. Zoom in to split nearer an end.
+  next id. A value that is a list or an object is not copied: the node names its
+  column. A line in several pieces, or a click within 10 px of one of its ends,
+  is not split, and the node says why. Zoom in to split nearer an end.
 - **Snap ends to corners**, in **Add**, on from the start: an end clicked within
   10 px of a corner of the layer's lines ends on that corner. Switch it off to
   end a line beside a corner without joining it.
 - **At a point** and **In a box**, in **Remove**'s **Pick by**: a click on a
   corner picks every line that meets there (shift-click adds the lines of
   another corner), and a drag with Shift held picks every line with a corner in
-  the box. **Done**, on the map, goes back to picking by a click.
+  the box. **Click** goes back to picking by a click and keeps the lines picked.
 
 The heading of the node's list counts what its edits removed, changed,
 restored, redrew and added in the first layer you edited, the one its code
@@ -1504,11 +1504,15 @@ The first matching rule wins:
 
 An interaction edge carries selections between two views, never data. Draw one between the top handles of two charts, maps or plots, and a selection in either highlights the matching rows in the other. The receiving view marks each of its rows in a column named `interacted`, `"1"` when selected and `"0"` otherwise, and styles the marked rows through its spec, for example `"color": {"condition": {"test": "datum.interacted === '1'", "value": "red"}, "value": "blue"}`. A selection only restyles the rows; the view is not redrawn, and its own selection stays where it is. A chart styles its own selection by the selection's name, for example `{"param": "brush", "empty": false, "value": "red"}`.
 
-Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), when a Vega-Lite chart marks its own selection in `interacted`, or when three or more views share one selection. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
+To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A view shows the selection made last in any of the views linked to it, also after another of them runs again.
+
+Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), or when a Vega-Lite chart marks its own selection in `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
 
 A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border. It hands on the rows it received, whatever is selected.
 
 Removing an interaction edge, or a node at either end, removes the highlight it gave.
+
+A Vega-Lite brush stays on the data it covers when its chart is resized or a linked selection filters its rows, and goes when its axis shows none of its categories any more.
 
 A point selection over fields (`"select": {"type": "point", "fields": ["unit_id"]}`) sends the values of the points picked, such as `{"unit_id": 103}`, and the receiving chart marks every row that holds them, in whatever order it holds its rows. A point selection without fields matches rows by position, so both charts must read the same rows in the same order. An interval selection matches by column name, so the receiving chart needs the columns the interval names.
 
@@ -1524,7 +1528,7 @@ The chosen modes are saved with the dataflow.
 
 An Autark map takes part the same way: a selection highlights its features, and a pick on the map, or a selection in an Autark plot, is a selection the others receive. A selection from a chart or a Simple View highlights the features of the map's first input table, on the layer marked `"isPick": true`, the one layer a map highlights.
 
-An Autark node of several views (see [Several views](#several-views)) has a dot of its own for each view with an `id`, beside the node's own dot along its top edge, in the order of its panes. Hovering one names the view and outlines its pane. An interaction edge on a view's dot sends that view's selection alone, and a selection it brings reaches that view alone, as if it were made there: the node's `links` carry it on to the views they join. An edge on the node's own dot sends every view's selections and reaches every view. A node of one view has its own dot alone, and a view without an `id` has no dot.
+An Autark node of several views (see [Several views](#several-views)) has a dot of its own for each view with an `id`, beside the node's own dot along its top edge, in the order of its panes. Hovering one names the view and outlines its pane. An interaction edge on a view's dot sends that view's selection alone, and a selection it brings reaches that view alone, as if it were made there: the node's `links` carry it on to the views they join. An edge on the node's own dot sends every view's selections and reaches every view. To a Data Pool, each view linked by its own dot is a visualization of its own. A node of one view has its own dot alone, and a view without an `id` has no dot.
 
 A Map Editor node and the map it edits on are linked the same way, by an interaction edge that carries selections both ways: a feature picked on the map is picked in the node, and what the node picks lights up on the map. On a node of several views, the Map Editor node edits the map whose dot the edge joins, else the node's first map.
 

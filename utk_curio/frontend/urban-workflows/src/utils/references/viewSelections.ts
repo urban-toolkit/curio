@@ -82,6 +82,20 @@ export function forgetViewSelection(nodeId: string): void {
   latest.delete(nodeId);
 }
 
+/** The reports of views built anew since, without the selections they tell. */
+const outdated = new WeakSet<object>();
+
+/** The view that told *details* last is built anew without them: no tag reads
+ * them, however late the flow passes them on (`useSelectionTags`). */
+export function outdateReport(details: object): void {
+  outdated.add(details);
+}
+
+/** Whether the view that told *details* was built anew since, without them. */
+export function isOutdatedReport(details: unknown): boolean {
+  return typeof details === "object" && details !== null && outdated.has(details);
+}
+
 /**
  * The selects of *details* a tag reads: those of the view *view* (its `id`)
  * of an Autark node of several views, else all of them.

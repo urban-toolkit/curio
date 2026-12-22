@@ -20,8 +20,8 @@ import type { SelectDetail } from "./selectionMatch";
 /** The key a node of one view sends its select under. */
 export const AUTK_SELECTION = "autk_selection";
 
-/** An Autark select: a select, with the table it was made on and the node type that sent it. */
-export type AutkSelect = SelectDetail & { source?: string; layerRef?: string };
+/** An Autark select: a select, with the table it was made on, the node type that sent it, and whether a draw told it (`DRAWN_AGAIN`, references/selectionTags). */
+export type AutkSelect = SelectDetail & { source?: string; layerRef?: string; drawnAgain?: boolean };
 
 /** What a view's key starts with when it names the view by its `id`. */
 const BY_ID = `${AUTK_SELECTION}${interactionEdges.viewMark}`;

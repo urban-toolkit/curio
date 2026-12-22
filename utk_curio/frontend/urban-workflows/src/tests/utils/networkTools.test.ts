@@ -4,10 +4,13 @@
  * holds: Split's two edits, the ends Snap ends to corners puts on corners,
  * the lines At a point and In a box pick, and the removal of them. The
  * geometry is Luiza Melo's Tile Edit's (#1016). On a large network a tool
- * places on the screen only the points near what it measures.
+ * places on the screen only the points near what it measures, whatever system
+ * its layer is in.
  */
 import shared from "../../utils/editFeatures/networkTools.cases.json";
 import type { EditValue, FeatureEdit } from "../../utils/editFeatures/editFeatures";
+import { placingOf } from "../../utils/editFeatures/layerCoordinates";
+import { toMercator } from "../../utils/editFeatures/mapEditBus";
 import { drawnSize } from "../../utils/editFeatures/mapEditGeometry";
 import {
   cornerNear,
@@ -50,7 +53,7 @@ function rounded(value: unknown): unknown {
 /** The removal Remove writes for the lines picked, as the form writes it (`RemoveForm`). */
 const removal = (ids: SelectionId[]): FeatureEdit | null => (ids.length > 0 ? { op: "remove", ids } : null);
 
-/** A line drawn through *points*, each snapped as it was placed to the corner of *corners* within *reach*, as the map's overlay places them. */
+/** A line drawn through *points*, each snapped as it was placed to the corner of *corners* within *reach*, as a click on the map places it. */
 const drawn = (points: XY[], corners: XY[], reach: number, view?: ToolView): XY[] =>
   snapEnds(points.map((at) => ({ at, corner: cornerNear(corners, at, reach, view) })));
 
@@ -123,6 +126,30 @@ describe("In a box", () => {
     const lines = cases.box[2].lines;
     expect(linesInBox(lines, [40, 40], [60, 60], flipped)).toEqual([1]);
   });
+});
+
+/**
+ * A layer in UTM zone 16N (EPSG:32616), whose grid turns against the map's
+ * away from its meridian, 87 W: a side of a box, straight on the map, is a
+ * curve in the layer's own axes, which reaches past the box's corners the
+ * more the wider the box is.
+ */
+test("a box as wide as a state on a layer in UTM holds a line in the middle of its side", () => {
+  const { toMap, fromMap } = placingOf({ crs: { properties: { name: "EPSG:32616" } } }).coordinates!;
+  // 1,200 by 800 px around the zone's meridian at Chicago's latitude, 300 of the map's metres to a pixel.
+  const units = 300;
+  const [middle, level] = toMercator([-87, 41.88]);
+  const view: ToolView = {
+    toScreen: (xy) => {
+      const [x, y] = toMap(xy);
+      return [600 + (x - middle) / units, 400 - (y - level) / units];
+    },
+    toData: (x, y) => fromMap([middle + units * (x - 600), level - units * (y - 400)]),
+  };
+  const line = (id: number, ...points: XY[]): NetworkLine => ({ id, geometry: { type: "LineString", coordinates: points.map(([x, y]) => view.toData(x, y)) } });
+  // One 3 px inside the south side, one 3 px outside it, and one inside a corner.
+  const lines = [line(1, [600, 797], [600, 900]), line(2, [600, 803], [600, 900]), line(3, [20, 20], [30, 30])];
+  expect(linesInBox(lines, view.toData(0, 0), view.toData(1200, 800), view)).toEqual([1, 3]);
 });
 
 /**

@@ -64,7 +64,7 @@ import {
   type NewLayerDef,
   type PropertyDef,
 } from "../../utils/editFeatures/editFeatures";
-import { crsName } from "../../utils/editFeatures/layerModel";
+import { crsName, drawnAmong } from "../../utils/editFeatures/layerModel";
 import LayerWorkbench, { type EditSurface, type WorkbenchLayer } from "./LayerWorkbench";
 import { CheckboxInput, FieldTheme } from "./fields";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
@@ -368,7 +368,7 @@ export function EditFeaturesBody({
     // A shape is drawn in its layer's own coordinates (a new layer's, the
     // first layer's), so each drawn edit names that CRS: layers in different
     // CRSs, such as degrees beside metres, each read their own shapes.
-    const drawnIn = crsName(target.newLayer ? workbenchLayers.find((l) => !l.newLayer)?.fc : target.fc);
+    const drawnIn = crsName(drawnAmong(target, workbenchLayers));
     const tagged: FeatureEdit[] = [];
     for (const raw of more) {
       let edit = raw.geometry && drawnIn ? { ...raw, crs: drawnIn } : raw;

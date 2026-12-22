@@ -12,6 +12,7 @@
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
 import { selectsOfView } from '../../utils/autkSelects';
+import { holdsSelection } from '../../utils/references/selectionTags';
 import type { IInteraction } from './flowTypes';
 
 /** One way an interaction edge carries selections: out of a node, or one of its views, into a node, or one of its views. */
@@ -66,7 +67,8 @@ export function sameDelivery(a: unknown, b: unknown): boolean {
  * named with the view each came from and the view each goes to. Out of a
  * node's own handle the details go as they were sent, as before; out of a view
  * that sent no select, nothing. Two routes that give the same selects to the
- * same view give them once.
+ * same view give them once. What holds the select made last goes last: each is
+ * at priority 1, and a receiver reads the last.
  */
 export function deliveriesOver(sender: string, details: unknown, routes: readonly InteractionRoute[]): IInteraction[] {
   const out: IInteraction[] = [];
@@ -84,5 +86,34 @@ export function deliveriesOver(sender: string, details: unknown, routes: readonl
     if (out.some((made) => sameDelivery(made, delivery))) continue;
     out.push(delivery);
   }
-  return out;
+  const holdsNewest = ({ details: carried }: IInteraction) =>
+    Object.keys(carried).some((select) => (details as Record<string, any>)[select]?.priority === 1);
+  return out.sort((a, b) => Number(holdsNewest(a)) - Number(holdsNewest(b)));
+}
+
+/**
+ * Whether *held*, the newest selection a node received, stays its newest when
+ * *given* reaches it: *given* is what another view told by itself, and *held*
+ * selects something, or is a person's, one that clears a selection included.
+ */
+export function staysNewest(held: IInteraction | undefined, given: IInteraction): boolean {
+  return held !== undefined && given.byItself === true && held.nodeId !== given.nodeId
+    && (!held.byItself || holdsSelection(held.details));
+}
+
+/** What a view that holds *held* holds once *given*, one view's deliveries, reach it: them, or still *held* (`staysNewest`). */
+export function received(held: IInteraction[], given: IInteraction[]): IInteraction[] {
+  return given.every((delivery) => held.some((entry) => staysNewest(entry, delivery))) ? held : given;
+}
+
+/**
+ * Orders the deliveries that reach a node in one moment, whichever view was
+ * drawn first: what the views of the selections *held*, newest last, told by
+ * themselves goes before the rest, the newest's first. A view that lost the
+ * selection the node shows then says so before another gives one it put back.
+ */
+export function byNewestHeld(held: readonly IInteraction[]): (a?: IInteraction, b?: IInteraction) => number {
+  const senders = held.map(({ nodeId }) => nodeId);
+  const place = (given?: IInteraction) => (given?.byItself ? senders.lastIndexOf(given.nodeId) : -1);
+  return (a, b) => place(b) - place(a);
 }

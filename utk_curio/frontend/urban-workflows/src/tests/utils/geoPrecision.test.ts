@@ -36,6 +36,20 @@ describe('snapCollectionToGrid', () => {
         expect((snapCollectionToGrid(fc, 'EPSG:4326').features[0].geometry as any).coordinates).toEqual([-87.6312346, 41.8812346]);
     });
 
+    it('reads from the coordinates whether a system it does not know by its code is in degrees', () => {
+        const snapped = (coordinates: number[], coordinateFormat: string) => {
+            const fc: FeatureCollection = {
+                type: 'FeatureCollection',
+                features: [{ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates } }],
+            };
+            return (snapCollectionToGrid(fc, coordinateFormat).features[0].geometry as any).coordinates;
+        };
+        // NAD83, in degrees: the grid of meters moved this point 140 m.
+        expect(snapped([-87.6312345678, 41.8812345678], 'EPSG:4269')).toEqual([-87.6312346, 41.8812346]);
+        // UTM zone 16N, in meters.
+        expect(snapped([447000.123456, 4636000.987654], 'EPSG:32616')).toEqual([447000.12, 4636000.99]);
+    });
+
     it('reaches into geometry collections and keeps the third coordinate', () => {
         const fc: FeatureCollection = {
             type: 'FeatureCollection',

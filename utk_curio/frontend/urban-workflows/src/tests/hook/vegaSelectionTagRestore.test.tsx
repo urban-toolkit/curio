@@ -337,6 +337,8 @@ describe("with the flow's own selection tags", () => {
     nodes = typeof update === "function" ? update(nodes) : update;
   });
   let chart: ReturnType<typeof useVega> | null = null;
+  // What the chart told and the flow has not passed on yet; null while it passes on each at once.
+  let waiting: Array<() => void> | null = null;
 
   function Flow({ spec }: { spec: string }) {
     const [interactions, setInteractions] = React.useState<any[]>([]);
@@ -353,7 +355,11 @@ describe("with the flow's own selection tags", () => {
         nodeId: "chart",
         input: UNITS,
         outputCallback: jest.fn(),
-        interactionsCallback: (details: any, nodeId: string) => setInteractions([{ nodeId, details, priority: 1 }]),
+        interactionsCallback: (details: any, nodeId: string) => {
+          const pass = () => setInteractions([{ nodeId, details, priority: 1 }]);
+          if (waiting) waiting.push(pass);
+          else pass();
+        },
       }),
       [],
     );
@@ -374,6 +380,7 @@ describe("with the flow's own selection tags", () => {
   const counterTag = () => nodes.find((node) => node.id === "counter").data.selections[0];
 
   beforeEach(() => {
+    waiting = null;
     stale.mockClear();
     dirty.mockClear();
     setNodes.mockClear();
@@ -395,6 +402,27 @@ describe("with the flow's own selection tags", () => {
     expect(counterTag().ids).toEqual([]);
     expect(stale).toHaveBeenCalledWith("counter");
     expect(dirty).toHaveBeenCalled();
+    expect(await selectionStateOf("chart", "osm_id")).toEqual({ ids: [] });
+  });
+
+  test("and stays empty when the flow passes the brush on only once the chart is drawn again", async () => {
+    await drawnInFlow(BRUSH, tagHolding([]));
+    const view = views()[views().length - 1];
+    // Rows 0 and 2, at 30 and 50.
+    waiting = [];
+    await act(async () => {
+      view.signals.brush = { value: [20, 60] };
+      await view.runAsync();
+    });
+    await act(async () => {
+      await chart!.handleCompileGrammar(BRUSH);
+    });
+    expect(waiting).toHaveLength(2);
+
+    for (const pass of waiting) await act(async () => pass());
+
+    expect(counterTag().ids).toEqual([]);
+    expect(stale).not.toHaveBeenCalled();
     expect(await selectionStateOf("chart", "osm_id")).toEqual({ ids: [] });
   });
 });

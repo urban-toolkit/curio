@@ -31,7 +31,7 @@
  *
  * No `vega` / `vega-lite` import here, so it stays testable under jest.
  */
-import { readGrammarInput, type GrammarFrame, type GrammarInput } from "./grammarInput";
+import { framesFromPayload, readGrammarInput, type GrammarFrame, type GrammarInput } from "./grammarInput";
 import { parseDataframe, parseGeoDataframeWithGeometry } from "./parsing";
 import type { NodeEmptyReason } from "./nodeEmptyState";
 import { normalizeGeoSpec, specNeedsGeometry } from "./vegaGeoSpec";
@@ -106,6 +106,15 @@ function prepareFrame(frame: GrammarFrame, spec: any, dataset?: string): Prepare
   });
 
   return result;
+}
+
+/**
+ * The rows *table* brings with it, as `prepareVegaInputs` reads them, without
+ * their geometry; null for a reference, whose rows are a fetch away.
+ */
+export function rowsInHand(table: unknown): any[] | null {
+  const [frame] = framesFromPayload(table).frames;
+  return frame ? prepareFrame(frame, {}).values : null;
 }
 
 /**

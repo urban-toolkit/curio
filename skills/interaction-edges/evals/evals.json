@@ -19,17 +19,20 @@
     },
     {
       "id": 2,
-      "prompt": "Under the chart, add a plain table that lists the roofs of the zip codes I click in the bar chart.",
-      "expected_output": "A dataflow plan that adds a Simple View whose rows come from a Data Pool (the one on the canvas or a new one) that the bar chart is linked to by an interaction edge: the pool marks the clicked roofs in its interacted column.",
+      "prompt": "Under the chart, add a plain table of the green roofs, so that clicking a zip code's bar highlights that zip code's roofs in the table.",
+      "expected_output": "A dataflow plan that adds a Simple View fed with the roofs and one interaction edge between the bar chart and the view, with no new Data Pool, since a Simple View highlights the rows a view linked to it selects, and that says the selection matches roofs by the zip column.",
       "assertions": [
         "The answer writes a dataflow plan that adds a node of type curio.builtin/vis-simple.",
-        "The Simple View's data comes from a Data Pool, directly or through a node that keeps the pool's selected rows.",
-        "The plan links the bar chart (b601d363-50fd-4209-bee2-9997dcb050f3) to that same Data Pool with an edge of kind interaction.",
-        "The answer or a node's intent says the clicked roofs are the pool's rows whose \"interacted\" column is \"1\"."
+        "The new Simple View is fed with the roofs, by the Data Loading node (a1abfa78-6517-4606-9660-c7eeeeb49851) or by the Data Pool on the canvas that hands them on (5f658c2a-5124-4421-807f-9ce343d160ce).",
+        "The plan adds an edge of kind interaction between the bar chart (b601d363-50fd-4209-bee2-9997dcb050f3) and the new Simple View.",
+        "The plan adds no new Data Pool node.",
+        "The answer or a node's intent says the table's roofs match the clicked bar by the zip column."
       ],
       "checks": [
         {"assertion": 1, "kind": "tool", "tool": "dataflow.plan.write"},
-        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/vis-simple"}
+        {"assertion": 1, "kind": "node-added", "type": "curio.builtin/vis-simple"},
+        {"assertion": 3, "kind": "edge-added", "from": "curio.builtin/vis-vega", "to": "curio.builtin/vis-simple", "interaction": true},
+        {"assertion": 4, "kind": "node-added", "type": "curio.builtin/data-pool", "absent": true}
       ]
     },
     {

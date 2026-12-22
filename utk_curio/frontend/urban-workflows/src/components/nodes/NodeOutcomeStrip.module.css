@@ -4,8 +4,9 @@
    It sits over the bottom of the node's content, which reaches the node's
    bottom edge (the run button and the editor tabs are in the header). In the
    flow it would land past the body, where the node's hidden overflow cuts it.
-   The offsets are from the `.resizable` node box, the nearest positioned
-   ancestor; the body inside it is 15px narrower on each side. */
+   Only a notebook cell and an Autark node make room for it there (below). The
+   offsets are from the `.resizable` node box, the nearest positioned ancestor;
+   the body inside it is 15px narrower on each side. */
 
 .strip {
   position: absolute;
@@ -37,13 +38,25 @@
 /* In a notebook cell, which is as tall as its content, the strip is part of
    that content: under the output, never over it. Opened, it grows the cell up
    to a cap and scrolls inside past it. */
-.inCell {
+.inCell,
+.underBody {
   position: static;
   margin: 6px 0 4px;
 }
 
 .inCell.expanded {
   max-height: 240px;
+}
+
+/* In an Autark node the strip is under the body too, and the body gets shorter
+   by it (UniversalNode): Autark alone draws on its map, and nothing covers it.
+   Opened, it leaves the map half the node. */
+.underBody {
+  flex: none;
+}
+
+.underBody.expanded {
+  max-height: min(240px, 50%);
 }
 
 .error {

@@ -1,0 +1,400 @@
+/**
+ * What a Vega-Lite chart tells the flow of its brush while nobody brushes
+ * (#1329, hook/useVega). Resized, or drawn again with its selections kept, it
+ * says nothing, and the brush stays on its data. What the chart tells by itself
+ * is marked as the draw's (`drawnAgain`): the selection its spec starts with,
+ * the brush it holds over new rows, and one an axis took off because it shows
+ * none of its categories. So a view linked to it keeps the selection another
+ * view's person made since (providers/flow/interactionRoutes `staysNewest`).
+ * Nothing it says before its first run has ended is a person's.
+ *
+ * useVega runs here on the vega and vega-lite the app bundles, so the brush is
+ * theirs, and a drag sets the signal the pointer sets. utils/vegaBrushes.test.ts
+ * tries every kind of axis.
+ */
+import { act, renderHook } from "@testing-library/react";
+import { NodeType, VisInteractionType } from "../../constants";
+
+// The packages' entries are ES modules, which Jest does not load: their UMD
+// builds are the same code as CommonJS. vega-lite's reads structuredClone,
+// which jsdom's window does not have, to copy parts of a spec, plain JSON.
+jest.mock("vega", () => require(require("path").resolve(__dirname, "../../../node_modules/vega/build/vega.js")), {
+  virtual: true,
+});
+jest.mock("vega-lite", () => {
+  (globalThis as any).structuredClone ??= (value: unknown) => JSON.parse(JSON.stringify(value));
+  return require(require("path").resolve(__dirname, "../../../node_modules/vega-lite/build/vega-lite.min.js"));
+}, { virtual: true });
+
+// The flow the chart reads the tags on it from, and empties them through; the nodes are set per test.
+const mockClearTags = jest.fn();
+let mockNodes: any[] = [];
+jest.mock("../../providers/FlowProvider", () => ({
+  useFlowContext: () => ({
+    workflowNameRef: { current: "wf" }, dashboardOn: false, nodes: mockNodes, clearSelectionTagsOf: mockClearTags,
+  }),
+}));
+jest.mock("../../providers/ProvenanceProvider", () => ({
+  useProvenanceContext: () => ({ nodeExecProv: jest.fn() }),
+}));
+jest.mock("../../providers/ToastProvider", () => ({ useToastContext: () => ({ showToast: jest.fn() }) }));
+jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData: jest.fn() }));
+
+import { useVega } from "../../hook/useVega";
+import { markSelectionEcho } from "../../utils/selectionEcho";
+import { objectRows, selectIndices } from "../../utils/selectionMatch";
+
+const vega = require("vega");
+
+/** Every view the hook drew, in order. */
+const views: any[] = [];
+/** The size of the chart's mount, and what hears it change. */
+const mount = { clientWidth: 400, clientHeight: 300 };
+const resized: Array<() => void> = [];
+
+const plain = { initialize: vega.View.prototype.initialize, getContext: HTMLCanvasElement.prototype.getContext };
+beforeAll(() => {
+  vega.View.prototype.initialize = function initialize(...args: unknown[]) {
+    views.push(this);
+    return plain.initialize.apply(this, args);
+  };
+  // jsdom draws no canvas: a 2D context that draws nothing, and gives every letter 6 pixels.
+  (HTMLCanvasElement.prototype as any).getContext = () => new Proxy({} as Record<string, unknown>, {
+    get: (kept, key: string) =>
+      key in kept ? kept[key] : key === "measureText" ? (text: unknown) => ({ width: String(text).length * 6 }) : () => undefined,
+    set: (kept, key: string, value) => {
+      kept[key] = value;
+      return true;
+    },
+  });
+  // Nor does it lay anything out.
+  for (const side of ["clientWidth", "clientHeight"] as const) {
+    Object.defineProperty(HTMLElement.prototype, side, {
+      configurable: true,
+      get(this: HTMLElement) {
+        return this.id === "vegachart" ? mount[side] : 0;
+      },
+    });
+  }
+  (globalThis as any).ResizeObserver = class {
+    constructor(heard: () => void) { resized.push(heard); }
+    observe() {}
+    disconnect() {}
+  };
+});
+
+afterAll(() => {
+  vega.View.prototype.initialize = plain.initialize;
+  HTMLCanvasElement.prototype.getContext = plain.getContext;
+});
+
+beforeEach(() => {
+  document.body.innerHTML = '<div><div id="vegachart"></div></div>';
+  views.length = 0;
+  resized.length = 0;
+  mount.clientWidth = 400;
+  mockNodes = [];
+  mockClearTags.mockClear();
+});
+
+type Row = { v: number; w: number; k: string };
+/** Six rows, each with a number and a category of its own. */
+const ROWS: Row[] = [0, 1, 2, 3, 4, 5].map((v) => ({ v, w: (v * 5) % 6, k: "abcdef"[v] }));
+/** *rows* as a node hands a dataframe on. */
+const frame = (rows: Row[]) => ({
+  dataType: "dataframe",
+  data: { v: rows.map((row) => row.v), w: rows.map((row) => row.w), k: rows.map((row) => row.k) },
+});
+
+const BRUSH = { name: "brush", select: { type: "interval", encodings: ["x"] } };
+const W = { field: "w", type: "quantitative" };
+const NUMBERS = { params: [BRUSH], mark: "point", encoding: { x: { field: "v", type: "quantitative" }, y: W } };
+const BARS = { params: [BRUSH], mark: "bar", encoding: { x: { field: "k", type: "nominal" }, y: W } };
+
+/** A brush over *data* as the chart tells it, by a person or, marked, as its draw. */
+const brushed = (data: Record<string, unknown>, drawnAgain = false) => ({
+  brush: {
+    type: VisInteractionType.INTERVAL, data, priority: 1, source: NodeType.VIS_VEGA, ...(drawnAgain ? { drawnAgain: true } : {}),
+  },
+});
+
+/** Until vega and the hook's own timers have nothing left to do. */
+const settle = () => act(async () => {
+  await new Promise((resolve) => setTimeout(resolve, 20));
+});
+
+/** What the flow hands the chart: its input, and the selections of the views linked to it. */
+type Given = { input: unknown; interactions?: unknown };
+
+/** The chart *spec* drawn over the six rows, which is handed *meanwhile* before that draw has ended. */
+async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => void }) {
+  const interactionsCallback = jest.fn();
+  const data = { nodeId: "chart", interactionsCallback, outputCallback: jest.fn() };
+  const hook = renderHook(
+    (given: Given) => useVega({ data: { ...data, ...given }, code: JSON.stringify(spec) }),
+    { initialProps: { input: frame(ROWS) } as Given },
+  );
+  const draw = async (next: object, how?: Parameters<typeof hook.result.current.handleCompileGrammar>[1]) => {
+    await act(async () => {
+      await hook.result.current.handleCompileGrammar(JSON.stringify(next), how);
+    });
+    await settle();
+  };
+  if (meanwhile) {
+    let drawing: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      drawing = hook.result.current.handleCompileGrammar(JSON.stringify(spec));
+    });
+    await settle();
+    hook.rerender(meanwhile.given);
+    await settle();
+    meanwhile.endDraw();
+    await act(async () => {
+      await drawing;
+    });
+    await settle();
+  } else {
+    await draw(spec);
+  }
+  const view = () => views[views.length - 1];
+  return {
+    draw,
+    /** What the chart told the flow since it was last asked. */
+    news: (): any[] => interactionsCallback.mock.calls.splice(0).map(([details]) => details),
+    /** A drag over the pixels *from* to *to* of the x axis. */
+    drag: async (from: number, to: number) => {
+      await act(async () => {
+        await view().signal("brush_x", [from, to]).runAsync();
+      });
+      await settle();
+    },
+    /** A pan of the view of a repeated chart that draws *column*, to *domain*, or, to null, a double click, which puts it back. */
+    zoom: async (column: string, domain: [number, number] | null) => {
+      await act(async () => {
+        await view().signal(`grid_${column}`, domain).runAsync();
+      });
+      await settle();
+    },
+    resize: async (width: number) => {
+      mount.clientWidth = width;
+      await act(async () => {
+        resized.forEach((heard) => heard());
+      });
+      await settle();
+    },
+    feed: async (rows: Row[]) => {
+      hook.rerender({ input: frame(rows) });
+      await settle();
+    },
+    /** What is under the brush on the chart as it stands, numbers rounded. */
+    under: () => view().scale("x").invertRange(view().signal("brush_x"))
+      .map((value: unknown) => (typeof value === "number" ? Math.round(value * 1000) / 1000 : value)),
+  };
+}
+
+/** The data of the one brush *news* tells. */
+const dataOf = (news: any[]) => Object.values(news[0].brush.data)[0] as unknown[];
+const rounded = (data: unknown[]) => data.map((value) => (typeof value === "number" ? Math.round(value * 1000) / 1000 : value));
+
+describe.each([
+  ["on a number axis", NUMBERS, "v"],
+  ["over bars by category", BARS, "k"],
+])("a brush %s", (_, spec, field) => {
+  test("stays on its data when the chart is resized, and the chart tells nothing", async () => {
+    const chart = await drawn(spec);
+    chart.news();
+    await chart.drag(80, 200);
+    const news = chart.news();
+    expect(news).toEqual([brushed({ [field]: expect.any(Array) })]);
+    expect(chart.under()).toEqual(rounded(dataOf(news)));
+
+    await chart.resize(700);
+
+    expect(chart.news()).toEqual([]);
+    expect(chart.under()).toEqual(rounded(dataOf(news)));
+  });
+
+  test("goes back over its data in a view drawn again that keeps the chart's selections, with no word", async () => {
+    const chart = await drawn(spec);
+    await chart.drag(80, 200);
+    const data = dataOf(chart.news().slice(-1));
+    // The mount grew since the view before was drawn: its pixels are no longer the brush's.
+    mount.clientWidth = 700;
+
+    await chart.draw(spec, { recordsProvenance: false, forwardsInput: false, keepsSelection: true });
+
+    expect(views).toHaveLength(2);
+    expect(chart.news()).toEqual([]);
+    expect(chart.under()).toEqual(rounded(data));
+    // And stays there.
+    await chart.resize(500);
+    expect(chart.news()).toEqual([]);
+    expect(chart.under()).toEqual(rounded(data));
+  });
+
+  test("is told again over new rows, as the draw's", async () => {
+    const chart = await drawn(spec);
+    await chart.drag(80, 200);
+    const data = dataOf(chart.news().slice(-1));
+
+    await chart.feed(ROWS.map((row) => ({ ...row, v: row.v * 2 })));
+
+    expect(chart.news()).toEqual([brushed({ [field]: data }, true)]);
+    expect(chart.under()).toEqual(rounded(data));
+  });
+});
+
+test("a brush its axis takes off, showing none of its categories, is told gone as the draw's", async () => {
+  const chart = await drawn(BARS);
+  await chart.drag(80, 200);
+  chart.news();
+
+  await chart.feed(ROWS.map((row) => ({ ...row, k: row.k.toUpperCase() })));
+
+  expect(chart.news()).toEqual([brushed({}, true)]);
+});
+
+test("so is one put back in a view whose axis shows none of them, and a drag brushes again", async () => {
+  const chart = await drawn(BARS);
+  await chart.drag(80, 200);
+  chart.news();
+
+  // As a chart over scenario names is drawn again once the box under its brush is renamed.
+  const renamed = { ...BARS, transform: [{ calculate: "upper(datum.k)", as: "k" }] };
+  await chart.draw(renamed, { recordsProvenance: false, forwardsInput: false, keepsSelection: true });
+
+  expect(chart.news()).toEqual([brushed({}, true)]);
+  expect(views[1].signal("brush")).toEqual({});
+  await chart.drag(80, 200);
+  expect(chart.news()).toEqual([brushed({ k: chart.under() })]);
+});
+
+const STARTS_BRUSHED = { ...NUMBERS, params: [{ ...BRUSH, value: { x: [1, 3] } }] };
+/** What *news* tells as a selection made, by a person or by the draw. */
+const made = (news: any[]) => news.filter((details) => Object.values<any>(details).some((select) => select.priority === 1));
+
+test("the brush a spec starts with is told once the chart drew it, as the draw's", async () => {
+  const chart = await drawn(STARTS_BRUSHED);
+
+  expect(made(chart.news())).toEqual([brushed({ v: [1, 3] }, true)]);
+  // A drag after it is a person's.
+  await chart.drag(80, 200);
+  expect(chart.news()).toEqual([brushed({ v: expect.any(Array) })]);
+});
+
+test("so is the pick a spec starts with", async () => {
+  const chart = await drawn({
+    ...NUMBERS, params: [{ name: "pick", select: { type: "point", fields: ["k"] }, value: [{ k: "b" }] }],
+  });
+
+  expect(made(chart.news())).toEqual([{
+    pick: { type: VisInteractionType.POINT, data: [{ k: "b" }], priority: 1, source: NodeType.VIS_VEGA, drawnAgain: true },
+  }]);
+});
+
+// A layer the chart loads from a file of its own ends the first run later, once the chart listens to its selects.
+test.each([
+  ["no selection made when it starts with none", NUMBERS, []],
+  ["the brush it starts with as the draw's", STARTS_BRUSHED, [brushed({ v: [1, 3] }, true)]],
+])("a chart that loads a file tells %s", async (_, points, told) => {
+  const load = jest.spyOn(vega.View.prototype, "request").mockImplementation(async () => ({ data: [{ v: 2 }], status: 0 }));
+  try {
+    const line = { data: { url: "marks.json" }, mark: "rule", encoding: { x: { field: "v", type: "quantitative" } } };
+    const chart = await drawn({ layer: [points, line] });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(made(chart.news())).toEqual(told);
+    // And hears its person from then on.
+    await chart.drag(80, 200);
+    expect(chart.news()).toEqual([brushed({ v: expect.any(Array) })]);
+  } finally {
+    load.mockRestore();
+  }
+});
+
+/** The six rows as a Data Pool sends them back, those at *lit* flagged. */
+const pooled = (lit: number[]) => {
+  const { dataType, data } = frame(ROWS);
+  return markSelectionEcho({ dataType, data: { ...data, interacted: ROWS.map((_, row) => (lit.includes(row) ? "1" : "0")) } });
+};
+
+// The rows of a view still at its first run are to go in with it: flags set before that took their place.
+test.each<[string, Given]>([
+  ["back through a Data Pool", { input: pooled([1, 4]) }],
+  ["along a direct link", {
+    input: frame(ROWS),
+    interactions: [{ details: { pick: { type: VisInteractionType.POINT, data: [1, 4], priority: 1 } }, priority: 1 }],
+  }],
+])("a selection that comes %s while a chart loads a file lights its rows once they are drawn", async (_, given) => {
+  let endDraw: () => void = () => undefined;
+  const load = jest.spyOn(vega.View.prototype, "request").mockImplementation(() => new Promise((resolve) => {
+    endDraw = () => resolve({ data: [{ v: 2 }], status: 0 });
+  }));
+  try {
+    const line = { data: { url: "marks.json" }, mark: "rule", encoding: { x: { field: "v", type: "quantitative" } } };
+    await drawn({ layer: [NUMBERS, line] }, { given, endDraw: () => endDraw() });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(views).toHaveLength(1);
+    expect(views[0].data("input_0").map((row: any) => row.interacted)).toEqual(["0", "1", "0", "0", "1", "0"]);
+  } finally {
+    load.mockRestore();
+  }
+});
+
+test("a drag that goes on in a view the chart has replaced is not told", async () => {
+  const chart = await drawn(NUMBERS);
+  await chart.drag(80, 200);
+  // As new rows on one of several inputs draw it again, with the pointer still down.
+  await chart.draw(NUMBERS);
+  chart.news();
+
+  await act(async () => {
+    await views[0].signal("brush_x", [80, 240]).runAsync();
+  });
+  await settle();
+
+  expect(views).toHaveLength(2);
+  expect(chart.news()).toEqual([]);
+});
+
+test.each([
+  ["a brush the spec starts with keeps the tags on the chart", STARTS_BRUSHED, 0],
+  ["guard: a brush made by hand, gone from the new view, empties them", NUMBERS, 1],
+])("drawn again, %s", async (_, spec, emptied) => {
+  mockNodes = [{ id: "counter", data: { selections: [{ name: "picked", node: "chart", column: "k", ids: ["b", "c", "d"] }] } }];
+
+  await drawn(spec);
+
+  expect(mockClearTags).toHaveBeenCalledTimes(emptied);
+});
+
+test("a zoom of a chart of several views is told by the columns somebody moved, and as none before that", async () => {
+  const chart = await drawn({
+    repeat: { column: ["v", "w"] },
+    spec: {
+      width: 100, height: 100, params: [{ name: "grid", select: "interval", bind: "scales" }],
+      mark: "point", encoding: { x: { field: { repeat: "column" }, type: "quantitative" }, y: W },
+    },
+  });
+  // The select names every column it can zoom from the start, with no value.
+  expect(Object.keys(views[0].signal("grid"))).toEqual(["v", "w"]);
+  expect(made(chart.news())).toEqual([]);
+
+  await chart.zoom("v", [1, 3]);
+  const [{ grid }] = chart.news();
+  expect(Object.entries(grid.data)).toEqual([["v", [1, 3]]]);
+  // So whoever reads it finds the rows in view.
+  expect(selectIndices(grid, objectRows(ROWS))).toEqual([1, 2, 3]);
+
+  await chart.zoom("v", null);
+  expect(selectIndices(chart.news()[0].grid, objectRows(ROWS))).toEqual([]);
+});
+
+test("a chart drawn again from a spec that selects nothing any more tells the flow that it holds nothing", async () => {
+  const chart = await drawn(NUMBERS);
+  await chart.drag(80, 200);
+  chart.news();
+
+  await chart.draw({ ...NUMBERS, params: [] });
+
+  expect(chart.news()).toEqual([{}]);
+});

@@ -282,6 +282,18 @@ export function crsName(fc: { features?: any[]; crs?: any } | undefined): string
 }
 
 /**
+ * The features whose coordinates a shape drawn on *layer* is in: the layer's
+ * own, or for one the node makes, the first of *layers* that is the input's.
+ * The tools place the shape by them, and its edit names their CRS.
+ */
+export function drawnAmong<Features>(
+  layer: { fc: Features; newLayer?: NewLayerDef },
+  layers: readonly { fc: Features; newLayer?: NewLayerDef }[],
+): Features | undefined {
+  return (layer.newLayer ? layers.find((one) => !one.newLayer) : layer)?.fc;
+}
+
+/**
  * *defs* with the columns the log's "Add a property" edits give the layer
  * *layerName*: a property added is one its features are asked for, and one
  * they are edited by, like the columns the layer came with.

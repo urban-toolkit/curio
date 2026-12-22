@@ -1,7 +1,9 @@
 /**
  * The pieces every form of the Map Editor node's workbench shares (#662): what
  * a feature and a property's type are called, the icon of a kind of
- * geometry, the way back with Show only this layer beside it, and a choice of
+ * geometry, the way back with Show only this layer beside it, what the work on
+ * the linked maps has come to (the points of the shape being drawn, with
+ * Finish, and why the last gesture was refused, `mapEditBus`), and a choice of
  * one (picking by a click, by a rule, and on a layer of lines at a corner or
  * in a box; how a shape is changed), as the canvas bar's view switch is one
  * (`CanvasViewSwitch`).
@@ -11,6 +13,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faDrawPolygon, faLocationDot, faRoute, type IconDefinition } from "@fortawesome/free-solid-svg-icons";
 import type { PropertyType } from "../../utils/editFeatures/editFeatures";
 import type { GeometryKind } from "../../utils/editFeatures/layerModel";
+import { useMapRefusal, useShapeDrawn } from "../../utils/editFeatures/mapEditBus";
 import { CheckboxInput } from "./fields";
 import styles from "./EditFeatures.module.css";
 
@@ -114,6 +117,51 @@ export function BackRow({ label, onBack, solo }: { label: string; onBack: () => 
       </button>
       {solo}
     </div>
+  );
+}
+
+/** Why the map's tools cannot work on the layer: *words* says it (`layerCoordinates`). */
+export function ToolsProblem({ words }: { words: string }) {
+  return (
+    <span data-testid="interaction-tools-problem" className={styles.problem}>
+      {words}
+    </span>
+  );
+}
+
+/**
+ * The line or the area being drawn on a map of the Map Editor node *nodeId*,
+ * from its first point on: how many points it has, and Finish, which ends it.
+ */
+export function DrawnRow({ nodeId, kind, nouns }: { nodeId: string; kind: GeometryKind; nouns: Nouns }) {
+  const drawn = useShapeDrawn(nodeId);
+  if (!drawn) return null;
+  return (
+    <div className={styles.drawnRow}>
+      <span data-testid="interaction-drawn">
+        New {nouns.one} · {plural(drawn.points, "point", "points")}
+      </span>
+      <button
+        type="button"
+        data-testid="interaction-finish"
+        className={`nodrag nopan ${styles.button}`}
+        disabled={drawn.points < (kind === "areas" ? 3 : 2)}
+        onClick={drawn.finish}
+      >
+        Finish
+      </button>
+    </div>
+  );
+}
+
+/** Why the last gesture on a map of the Map Editor node *nodeId* was refused, in place of the hint *children*. */
+export function MapRefusal({ nodeId, children = null }: { nodeId: string; children?: React.ReactNode }) {
+  const refusal = useMapRefusal(nodeId);
+  if (refusal === null) return <>{children}</>;
+  return (
+    <span data-testid="interaction-refusal" className={styles.refusal}>
+      {refusal}
+    </span>
   );
 }
 
