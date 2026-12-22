@@ -29,7 +29,9 @@ that write, a ``column`` and a ``value``:
   column; it names no features. In a table, a value for a column of dates,
   times, periods or durations is read as that column holds it, from what the
   node shows of one: its text, a duration's count of the column's unit, and
-  ``"NaT"`` for a missing one;
+  ``"NaT"`` for a missing one. Its row is labelled as the table's rows are
+  (``_with_added_labels``): a value named after a level of the labels, which
+  the node shows as a column, is the row's label there;
 - ``geometry`` gives the features it names a new ``geometry``, a shape redrawn
   on the map, in its own ``crs`` as an add's is;
 - ``add_column`` adds ``column`` to every feature with ``value`` as its value,
@@ -639,23 +641,33 @@ def _frame_problem(value, frame):
 _NAMES_A_YEAR = re.compile(r"^\d{4}|(?<![\d.:+])[12]\d{3}")
 
 
-def _time_columns(frame):
-    """The columns of *frame* that hold dates, times, periods or durations, by
-    their label: each one's dtype, ``object`` for a column of dates, as a
-    stored one reads back."""
+def _time_type(column):
+    """The dtype of *column* when it holds dates, times, periods or durations:
+    ``object`` for a column of dates, as a stored one reads back. None for any
+    other column."""
     import pandas as pd
 
+    dtype = column.dtype
+    if dtype.kind in "mM" or isinstance(dtype, pd.PeriodDtype):
+        return dtype
+    if dtype == object and pd.api.types.infer_dtype(column, skipna=True) == "date":
+        return dtype
+    return None
+
+
+def _time_columns(frame):
+    """The columns of *frame* that hold dates, times, periods or durations, by
+    their label: each one's dtype (``_time_type``)."""
     return {
         label: dtype
-        for position, (label, dtype) in enumerate(zip(frame.columns, frame.dtypes))
-        if dtype.kind in "mM" or isinstance(dtype, pd.PeriodDtype)
-        or (dtype == object and pd.api.types.infer_dtype(frame.iloc[:, position], skipna=True) == "date")
+        for position, label in enumerate(frame.columns)
+        if (dtype := _time_type(frame.iloc[:, position])) is not None
     }
 
 
 def _time_cell(value, dtype, label):
     """*value*, an added row's, as a column of the type *dtype* holds it
-    (``_time_columns``), in a one-cell column at *label*: a date, a time or a
+    (``_time_type``), in a one-cell column at *label*: a date, a time or a
     period read from its text, in the column's time zone and unit, and a
     duration from its count of the column's unit. None for a value that is
     none of these."""
@@ -725,18 +737,21 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
 
     geometry = active_geometry_name(frame) if is_geospatial_frame(frame) else None
     # The input's rows, then an empty row per added one: restoring an added row
-    # puts back what the input has there, which is nothing.
-    base = frame.copy()
-    out = frame.copy()
-    ids = frame[key].map(_id_key)
+    # puts back what the input has there, which is nothing. Each row is known
+    # by its place, as two may have one label and an added one may have none;
+    # the labels go back on the rows at the end.
+    base = frame.reset_index(drop=True)
+    out = base.copy()
+    ids = base[key].map(_id_key)
     known = {i for i in ids if i is not None}
-    kept = pd.Series(True, index=frame.index)
-    changed = pd.Series(False, index=frame.index)
-    removed = pd.Series(False, index=frame.index)
-    restored = pd.Series(False, index=frame.index)
-    added = pd.Series(False, index=frame.index)
+    kept = pd.Series(True, index=base.index)
+    changed = pd.Series(False, index=base.index)
+    removed = pd.Series(False, index=base.index)
+    restored = pd.Series(False, index=base.index)
+    added = pd.Series(False, index=base.index)
     counts_extra = {ADD: 0, GEOMETRY: 0, ADD_COLUMN: 0}
     times = _time_columns(frame) if any(edit["op"] == ADD for edit in edits) else {}
+    unlabelled = []
 
     def grow(label):
         nonlocal base
@@ -758,15 +773,20 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             if problem:
                 _report_refused(layer.label, key, op, [edit["id"]], problem)
                 continue
-            label = _new_label(out.index)
+            values = dict(edit.get("values") or {})
+            # The page shows a named level of the row labels as a column, and
+            # sends its value with the others: it is the row's label there.
+            labels = {name: values.pop(name) for name in frame.index.names if name in values and name not in out.columns}
+            unlabelled.append((edit["id"], labels))
+            place = len(out)
             row = {column: None for column in out.columns}
-            row.update({k: v for k, v in (edit.get("values") or {}).items()})
+            row.update(values)
             row[key] = edit["id"]
             if geometry:
                 row[geometry] = _shape(edit["geometry"], frame, _drawn_in(edit, crs))
-            out = pd.concat([out, _added_row(row, label, frame, geometry, times)])
-            grow(label)
-            ids = pd.concat([ids, pd.Series([feature_id], index=[label])])
+            out = pd.concat([out, _added_row(row, place, frame, geometry, times)])
+            grow(place)
+            ids = pd.concat([ids, pd.Series([feature_id], index=[place])])
             known.add(feature_id)
             counts_extra[ADD] += 1
             continue
@@ -854,20 +874,84 @@ def _edit_frame(layer: _Layer, edits, key, crs=None):
             kept &= ~(mask & added)
         locals_series.update(kept=kept, changed=changed, removed=removed, restored=restored, added=added)
     kept, changed, removed, restored = (locals_series[n] for n in ("kept", "changed", "removed", "restored"))
-    result = out[kept]
+    out.index = _with_added_labels(frame.index, unlabelled, layer.label)
+    result = out[kept.to_numpy()]
     meta = getattr(frame, "metadata", None)
     if isinstance(meta, dict):
         result.__dict__["metadata"] = dict(meta)
     return result, {REMOVE: int(removed.sum()), SET: int(changed.sum()), RESTORE: int(restored.sum()), **counts_extra}
 
 
-def _new_label(index):
-    """An index label no row of *index* has, for an added row."""
-    numbers = [label for label in index if isinstance(label, (int,)) and not isinstance(label, bool)]
-    label = (max(numbers) + 1) if numbers else len(index)
-    while label in index:
-        label += 1
-    return label
+_NUMBER_LABELS = ("integer", "floating", "mixed-integer-float")
+#: The labels a value joins, by its type, as ``infer_dtype`` names their kind.
+#: Labels of two kinds in one level stop the save of a geo table.
+_LABELS_IT_JOINS = {str: ("string",), bool: ("boolean",), int: _NUMBER_LABELS, float: _NUMBER_LABELS}
+
+
+def _with_added_labels(index, rows, layer_label):
+    """*index*, the row labels of a table, with a label after them for each of
+    the *rows* added to it: ``(id, values)``, *values* what its edit gives by
+    the name of a level, which is its label there, read as the level holds it.
+    A row given none takes the next number in a table labelled by whole
+    numbers, and its id as text in one labelled by texts, with a number after
+    it when a row has that label. Any other label would say what no one said,
+    so the row has none: among dates, or in each of several levels. A value
+    that is no label of the level's kind is left out, and a line says so."""
+    import pandas as pd
+
+    if not rows:
+        return index
+    levels = []
+    for position, name in enumerate(index.names):
+        level = index.get_level_values(position)
+        if isinstance(level.dtype, pd.CategoricalDtype):
+            level = pd.Index(level.tolist())
+        times = _time_type(pd.Series(level))
+        kind = pd.api.types.infer_dtype(level, skipna=True)
+        if kind == "empty":
+            # No row has a label: the kind is that of the labels given.
+            kind = pd.api.types.infer_dtype([values.get(name) for _, values in rows], skipna=True)
+        held = level.dropna()
+        numbered = kind in ("integer", "empty") or (kind == "floating" and bool((held % 1 == 0).all()))
+        # What a label made for a row is not: a text the table has, or a number up to its largest.
+        taken = None
+        if index.nlevels == 1 and numbered:
+            taken = {held.max() if len(held) else len(level) - 1}
+        elif index.nlevels == 1 and kind == "string":
+            taken = set(held)
+        cells = []
+        for feature_id, values in rows:
+            value, cell = values.get(name), None
+            if value is not None:
+                if times is not None:
+                    cell = _time_cell(value, times, 0)
+                elif kind in _LABELS_IT_JOINS.get(type(value), ()):
+                    cell = pd.Series([value])
+                if cell is None:
+                    print(
+                        f"{_NAME}: {layer_label} labels its rows by {name}, and {value} does not read as one; "
+                        f"the add of {feature_id} leaves it out."
+                    )
+            if taken is not None:
+                if cell is None:
+                    label, count = math.floor(max(taken)) + 1 if numbered else str(feature_id), 1
+                    while label in taken:
+                        count += 1
+                        label = f"{feature_id}-{count}"
+                    cell = pd.Series([label])
+                taken.update(cell)
+            cells.append(cell)
+        labelled = [pd.Index(cell) for cell in cells if cell is not None]
+        grown = level.append(labelled)
+        if len(labelled) < len(cells):
+            # The place -1 is no label's: pandas fills it as the level's type holds a missing one.
+            places = iter(range(len(level), len(grown)))
+            at = [*range(len(level)), *(-1 if cell is None else next(places) for cell in cells)]
+            grown = pd.Index(pd.Series(grown).reindex(at))
+        levels.append(grown)
+    if isinstance(index, pd.MultiIndex):
+        return pd.MultiIndex.from_arrays(levels, names=index.names)
+    return levels[0].rename(index.name)
 
 
 def _summary(layer: _Layer, key, counts) -> str:
