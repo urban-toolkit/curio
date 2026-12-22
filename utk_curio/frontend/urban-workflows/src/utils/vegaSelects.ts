@@ -12,6 +12,7 @@
  */
 import { viewsOf } from "./vegaDatasets";
 import type { PointValue } from "./selectionMatch";
+import type { HeldBrushes } from "./vegaBrushes";
 
 /** What a select picks, as its spec declares it. */
 export type SelectType = "point" | "interval";
@@ -95,18 +96,20 @@ export interface ViewState {
  * chart, to hold the selections made in it, from vega's view state (the
  * scopes of its views included): each select's store of what it picked
  * (`<name>_store`), which the new view reads the select's own signal off, a
- * zoom's included, and a brush's extent on the chart (`<name>_x`, `<name>_y`),
- * which it draws the brush from. Nothing else: the new view's size and vega's
+ * zoom's included, and what it draws a brush from: the brush's data
+ * (*brushes*, utils/vegaBrushes), or, for one over a map, its extent on the
+ * chart (`<name>_x`, `<name>_y`). Nothing else: the new view's size and vega's
  * id counter are its own, and what a select holds between the events of a
  * gesture would run its pan and zoom with no gesture behind them, which vega
  * fails on. Null when there is no view, or the spec has no select.
  */
-export function carriedSelections(view: any, spec: unknown): ViewState | null {
+export function carriedSelections(view: any, spec: unknown, brushes: HeldBrushes): ViewState | null {
   if (!view) return null;
   const names = [...viewSelects(spec, Object.keys(view.getState().signals ?? {})).keys()];
   if (names.length === 0) return null;
   return view.getState({
-    signals: (signal: string) => names.some((name) => signal === `${name}_x` || signal === `${name}_y`),
+    signals: (signal: string) => brushes.drawnFrom.has(signal)
+      || (!brushes.pixels.has(signal) && names.some((name) => signal === `${name}_x` || signal === `${name}_y`)),
     data: (data: string) => names.some((name) => data === `${name}_store`),
     recurse: true,
   });

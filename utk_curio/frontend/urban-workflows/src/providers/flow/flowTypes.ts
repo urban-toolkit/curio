@@ -37,6 +37,13 @@ export interface IInteraction {
      * for, when the edge reaches that view's dot; none, the whole node.
      */
     toView?: string;
+    /**
+     * On a selection a node received: the sending view told it by itself, as
+     * one drawn again does (`isToldByItself`, utils/references/selectionTags).
+     * It gives way to the newest selection another view sent (`staysNewest`,
+     * ./interactionRoutes).
+     */
+    byItself?: boolean;
 }
 
 // propagating interactions between pools at different resolutions

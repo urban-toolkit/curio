@@ -4,6 +4,7 @@ import { NodeBehaviorHook } from '../../registry/types';
 import useTableData from '../../hook/useTableData';
 import { ICodeData, ICodeDataContent } from '../../types';
 import { IPropagation, useFlowContext } from '../../providers/FlowProvider';
+import { staysNewest } from '../../providers/flow/interactionRoutes';
 import DataPoolContent from './components/DataPoolContent';
 import { hasIncomingEdge, incomingSourceIds, NODE_EMPTY_COPY, resolveNodeEmptyReason } from '../../utils/nodeEmptyState';
 import { useGrammarInputState } from '../../hook/useGrammarInputState';
@@ -18,6 +19,7 @@ import { poolTabKind } from '../../utils/poolTabs';
 import { sandboxArtifactId } from '../../utils/flowOutputRef';
 import { isInteractionEdge } from '../../contracts/interactionEdges';
 import { byAutkLayer } from '../../utils/autkSelects';
+import { isDrawnAgainReport } from '../../utils/references/selectionTags';
 
 /** The charts joined to a pool by an interaction edge. */
 function interactionPeers(edges: readonly any[], poolId: string): Set<string> {
@@ -28,6 +30,22 @@ function interactionPeers(edges: readonly any[], poolId: string): Set<string> {
     else if (edge.target === poolId) peers.add(edge.source);
   }
   return peers;
+}
+
+/**
+ * Takes *given* in among *held*, each chart's latest selection by its node id,
+ * newest last: last, or, while the newest stays it (`staysNewest`), where its
+ * chart's was, else first.
+ */
+function takeIn(held: Map<string | undefined, any>, given: any): void {
+  const stays = staysNewest(Array.from(held.values()).pop(), given);
+  const after = stays && !held.has(given.nodeId) ? Array.from(held) : [];
+  if (!stays) held.delete(given.nodeId);
+  held.set(given.nodeId, given);
+  for (const [chart, selection] of after) {
+    held.delete(chart);
+    held.set(chart, selection);
+  }
 }
 
 export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
@@ -213,28 +231,33 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   useEffect(() => {
     if (output.content != "" && data.interactions != undefined) {
 
-      // Take in what was just delivered, newest last. The chart that just
-      // selected is the newest entry, priority 1; every other chart's latest
-      // selection is priority 0. A merge resolves them all. OVERWRITE resolves
-      // the newest alone, as it resolved the delivery alone before, so a layer
-      // no chart just selected keeps its flags.
+      // Take in what was just delivered, newest last (`takeIn`). The chart that
+      // just selected is the newest entry, priority 1; every other chart's
+      // latest selection is priority 0. A merge resolves them all. OVERWRITE
+      // resolves the newest alone, as it resolved the delivery alone before, so
+      // a layer no chart just selected keeps its flags. What a chart told by
+      // itself is resolved with those newer than it, each layer by the newest
+      // on it: a map drawn again takes its lost pick off its own layer.
       const held = selectionsRef.current;
+      const told = new Set<string | undefined>();
       if (data.interactions !== deliveredRef.current) {
         deliveredRef.current = data.interactions;
         const delivered = (data.interactions as any[])
           .filter(Boolean)
           .sort((a, b) => (a.priority === 1 ? 1 : 0) - (b.priority === 1 ? 1 : 0));
         for (const interaction of delivered) {
-          held.delete(interaction.nodeId);
-          held.set(interaction.nodeId, interaction);
+          takeIn(held, interaction);
+          told.add(interaction.nodeId);
         }
       }
       const kept = Array.from(held.values());
       // No linked chart holds a selection any more: every layer's flags go.
       const nothingHeld = kept.length === 0;
       const latest = kept.length > 0 ? { ...kept[kept.length - 1], priority: 1 } : undefined;
+      // The first of those just told; none, -1, the newest alone.
+      const from = kept.findIndex((interaction) => told.has(interaction.nodeId));
       const interactions: any[] = betweenChartsMode === ResolutionType.OVERWRITE
-        ? (latest ? [latest] : [])
+        ? kept.slice(from).map((interaction) => ({ ...interaction, priority: 1 }))
         : kept.map((interaction, index) => (index === kept.length - 1 ? latest : { ...interaction, priority: 0 }));
 
       // Skip purely initialising/empty signals (e.g. Vega's UNDETERMINED emit on
@@ -406,8 +429,9 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
         // the chart that just selected, under every mode: that chart already
         // shows its own selection, and a plot's brush IS its selection, so it
         // leaves the echo alone (#541) while the other charts show the rows
-        // the modes resolved.
-        const selectionSource = latest?.nodeId;
+        // the modes resolved. One a draw told is named as no chart's: a map
+        // drawn again, its pick lost, still shows the old flags.
+        const selectionSource = isDrawnAgainReport(latest?.details) ? undefined : latest?.nodeId;
         data.outputCallback(data.nodeId, clonedOutput,
           selectionSource ? { selectionEcho: true, selectionSource } : { selectionEcho: true });
       }

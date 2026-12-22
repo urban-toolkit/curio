@@ -12,6 +12,7 @@
  */
 import { interactionHandleView, isInteractionEdge, type EdgeLike } from '../../contracts/interactionEdges';
 import { selectsOfView } from '../../utils/autkSelects';
+import { holdsSelection } from '../../utils/references/selectionTags';
 import type { IInteraction } from './flowTypes';
 
 /** One way an interaction edge carries selections: out of a node, or one of its views, into a node, or one of its views. */
@@ -85,4 +86,19 @@ export function deliveriesOver(sender: string, details: unknown, routes: readonl
     out.push(delivery);
   }
   return out;
+}
+
+/**
+ * Whether *held*, the newest selection a node received, stays its newest when
+ * *given* reaches it: *given* is what another view told by itself, and *held*
+ * selects something, or is a person's, one that clears a selection included.
+ */
+export function staysNewest(held: IInteraction | undefined, given: IInteraction): boolean {
+  return held !== undefined && given.byItself === true && held.nodeId !== given.nodeId
+    && (!held.byItself || holdsSelection(held.details));
+}
+
+/** What a view that holds *held* holds once *given*, one view's deliveries, reach it: them, or still *held* (`staysNewest`). */
+export function received(held: IInteraction[], given: IInteraction[]): IInteraction[] {
+  return given.every((delivery) => held.some((entry) => staysNewest(entry, delivery))) ? held : given;
 }

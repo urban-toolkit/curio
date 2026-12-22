@@ -105,14 +105,16 @@ test('a view whose id is "1" and the view without an id at place 1 send under tw
   expect(lastSent(node)).toEqual({ 'autk_selection@1': select([2], 0), 'autk_selection#1': select([0, 1], 1) });
 });
 
-test('a draw empties each view select that held a selection, under its own key', async () => {
+test('a draw empties each view select that held a selection, under its own key, marked as the draw\'s', async () => {
   const node = await drawn();
   act(() => mockRuns[0].pickOn('city', 'input_0', [2]));
   act(() => mockRuns[0].brushOn('input_0', [0]));
 
   await node.run(TWO_VIEWS);
 
-  expect(lastSent(node)).toEqual({ 'autk_selection@city': select([], 1), 'autk_selection#1': select([], 1) });
+  // No person cleared them, so a linked view keeps a newer click of another view (interactionRoutes `staysNewest`).
+  const emptied = { ...select([], 1), drawnAgain: true };
+  expect(lastSent(node)).toEqual({ 'autk_selection@city': emptied, 'autk_selection#1': emptied });
   // A select made after the draw is sent alone: the draw held none.
   act(() => mockRuns[1].brushOn('input_0', [2]));
   expect(lastSent(node)).toEqual({ 'autk_selection#1': select([2], 1) });

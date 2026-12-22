@@ -807,7 +807,8 @@ describe('routing per view', () => {
   });
   /** What a node of a map `city` and a plot `heights` sends: a pick on the map, then a brush on the plot. */
   const BOTH = { 'autk_selection@city': autkPick([2], 0), 'autk_selection@heights': autkPick([0, 1], 1) };
-  const CITY = { nodeId: 'M', details: { 'autk_selection@city': autkPick([2], 1) }, priority: 1, fromView: 'city' };
+  /** The map's, told again as the plot is brushed: `byItself`. */
+  const CITY = { nodeId: 'M', details: { 'autk_selection@city': autkPick([2], 1) }, priority: 1, fromView: 'city', byItself: true };
   const HEIGHTS = { nodeId: 'M', details: { 'autk_selection@heights': autkPick([0, 1], 1) }, priority: 1, fromView: 'heights' };
 
   test("an edge from a view's dot sends that view's select alone, at priority 1 though another view's is newer", async () => {
@@ -867,6 +868,36 @@ describe('routing per view', () => {
     expect(heldBy('B')).toEqual([HEIGHTS]);
   });
 
+  // A receiver lights the last select it holds: the one made now, not the map's older pick.
+  test('two views linked to one chart deliver the one selected in now last, whichever edge was drawn first', async () => {
+    await renderFlow();
+    await addNodes(makeNode('M', AUTARK), makeNode('B', VEGA));
+    await load([link('heights', 'M', 'heights', 'B', null), link('city', 'M', 'city', 'B', null)]);
+
+    await select('M', BOTH);
+
+    expect(heldBy('B')).toEqual([CITY, HEIGHTS]);
+  });
+
+  test("a brush in one view leaves a chart's newer click on what is linked to the node's other view", async () => {
+    await renderFlow();
+    await addNodes(makeNode('M', AUTARK), makeNode('A', VEGA), makeNode('B', VEGA));
+    await load([link('city', 'M', 'city', 'B', null), saved('link', 'A', 'B', 'interaction')]);
+    await select('M', { 'autk_selection@city': autkPick([2], 1) });
+    expect(picksFrom('B', 'M')).toEqual([2]);
+    await select('A', pick([0]));
+    expect(heldBy('B')).toEqual([{ nodeId: 'A', details: pick([0]), priority: 1 }]);
+
+    // The plot, which B is not linked to, is brushed: the node sends the map's older pick again.
+    await select('M', BOTH);
+
+    expect(heldBy('B')).toEqual([{ nodeId: 'A', details: pick([0]), priority: 1 }]);
+    // A new pick on the map is a person's, and takes its place.
+    await select('M', { 'autk_selection@heights': autkPick([0, 1], 0), 'autk_selection@city': autkPick([1], 1) });
+    expect(picksFrom('B', 'M')).toEqual([1]);
+    expect(picksFrom('B', 'A')).toEqual([]);
+  });
+
   test("an edge drawn into a view's dot after a selection hands that view the selection already made", async () => {
     await renderFlow();
     await addNodes(makeNode('A', VEGA), makeNode('M', AUTARK));
@@ -898,5 +929,104 @@ describe('routing per view', () => {
       { nodeId: 'A', details: pick([1]), priority: 1, toView: 'city' },
       { nodeId: 'A', details: pick([1]), priority: 1, toView: 'heights' },
     ]);
+  });
+});
+
+/**
+ * A view tells its selects with nobody selecting too: drawn again, a chart
+ * tells that they hold nothing, or the selection it put back (`drawnAgain`,
+ * hook/useVega). Told so, a selection never takes the place of the newest one
+ * a person made in another view (providers/flow/interactionRoutes
+ * `staysNewest`), in a view linked to both or in a Data Pool (#1329).
+ */
+describe('a selection no person made leaves the newest one another view made', () => {
+  /** What a chart tells as it is drawn: its select holds nothing yet. */
+  const EMPTY = { pick: { type: VisInteractionType.UNDETERMINED, data: [], source: NodeType.VIS_VEGA } };
+  /** A pick on *rows* as a chart's draw tells it, back from its tags. */
+  const putBack = (rows: number[]) => ({ pick: { ...pick(rows).pick, drawnAgain: true } });
+
+  /** The charts A and B, each linked to C. */
+  async function linkedToC() {
+    await renderFlow();
+    await addNodes(makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA));
+    await draw('A', 'C', 'interaction');
+    await draw('B', 'C', 'interaction');
+  }
+
+  test.each([
+    ['that its select holds nothing', EMPTY],
+    ['the pick it put back', putBack([0])],
+    ['that it has no select left', {}],
+  ])("A drawn again after B's pick tells %s: C keeps B's pick", async (_, told) => {
+    await linkedToC();
+    await select('A', pick([0]));
+    await select('B', pick([2]));
+
+    await select('A', told);
+
+    expect(heldBy('C')).toEqual([{ nodeId: 'B', details: pick([2]), priority: 1 }]);
+    // The flow holds what A tells now, for a tag on it and an edge drawn from it later.
+    expect(latestViewSelection('A')).toEqual(told);
+  });
+
+  test("a pick a person takes off in B stays off when A's is put back", async () => {
+    await linkedToC();
+    await select('A', pick([0]));
+    await select('B', pick([2]));
+    await select('B', pick([]));
+
+    await select('A', putBack([0]));
+
+    expect(heldBy('C')).toEqual([{ nodeId: 'B', details: pick([]), priority: 1 }]);
+  });
+
+  test("guard: drawn again, a chart takes its own pick off C, and its next one goes there", async () => {
+    await linkedToC();
+    await select('A', pick([0]));
+    expect(picksFrom('C', 'A')).toEqual([0]);
+
+    await select('A', EMPTY);
+    expect(picksFrom('C', 'A')).toEqual([]);
+
+    await select('B', pick([2]));
+    await select('A', pick([1]));
+    expect(heldBy('C')).toEqual([{ nodeId: 'A', details: pick([1]), priority: 1 }]);
+  });
+
+  // The charts a run draws tell theirs in one update of the flow. On main only
+  // the one told last went out.
+  test.each([
+    ['first', ['A', 'B']],
+    ['last', ['B', 'A']],
+  ])('A, drawn with B in one moment, puts its pick back and tells it %s: C gets it', async (_, order) => {
+    await linkedToC();
+    const told: Record<string, Record<string, unknown>> = { A: putBack([0]), B: EMPTY };
+
+    await act(async () => {
+      for (const id of order) dataOf(id).interactionsCallback(told[id], id);
+    });
+    await flush();
+
+    expect(heldBy('C')).toEqual([{ nodeId: 'A', details: putBack([0]), priority: 1, byItself: true }]);
+  });
+
+  test("a Data Pool keeps the flags of B's pick when A, linked to it too, is drawn again", async () => {
+    await renderFlow();
+    await addNodes(
+      makeNode('rows', LOADER), makeNode('pool', POOL), makeNode('A', VEGA), makeNode('B', VEGA), makeNode('C', VEGA),
+    );
+    await draw('rows', 'pool', 'data');
+    await draw('pool', 'C', 'data');
+    await draw('A', 'pool', 'interaction');
+    await draw('B', 'pool', 'interaction');
+    await rowsReachThePool('rows', 'pool', 'C');
+    await select('A', pick([0]));
+    await waitFor(() => expect(flags('C')).toEqual(['1', '0', '0']));
+    await select('B', pick([2]));
+    await waitFor(() => expect(flags('C')).toEqual(['0', '0', '1']));
+
+    await select('A', putBack([0]));
+
+    expect(flags('C')).toEqual(['0', '0', '1']);
   });
 });

@@ -18,6 +18,8 @@ const routes = () =>
     routeKey: (route: Route) => string;
     deliveriesOver: (sender: string, details: unknown, over: readonly Route[]) => any[];
     sameDelivery: (a: unknown, b: unknown) => boolean;
+    staysNewest: (held: unknown, given: unknown) => boolean;
+    received: (held: any[], given: any[]) => any[];
   };
 
 /** An interaction edge as a saved dataflow holds it, a node's own handle at an end with no view. */
@@ -128,5 +130,46 @@ describe("what a route delivers", () => {
     expect(routes().sameDelivery(one, { ...one, toView: "city" })).toBe(false);
     expect(routes().sameDelivery(one, { ...one, nodeId: "other" })).toBe(false);
     expect(routes().sameDelivery(one, { ...one, details: PICK })).toBe(false);
+  });
+});
+
+describe("what a view tells by itself, and the selection a node holds", () => {
+  const CLEARED = { pick: { ...PICK.pick, data: [] } };
+  const clicked = { nodeId: "chart", details: PICK, priority: 1 };
+  const cleared = { nodeId: "chart", details: CLEARED, priority: 1 };
+  /** The same as a chart's draw tells it: `byItself`. */
+  const drawn = (delivery: object, nodeId = "map") => ({ ...delivery, nodeId, byItself: true });
+
+  test("another view's selection stays the newest, a person's clear too", () => {
+    const { staysNewest } = routes();
+    expect(staysNewest(clicked, drawn(clicked))).toBe(true);
+    expect(staysNewest(clicked, drawn(cleared))).toBe(true);
+    expect(staysNewest(cleared, drawn(clicked))).toBe(true);
+    // Told by itself as well, and it selects something.
+    expect(staysNewest(drawn(clicked, "chart"), drawn(clicked))).toBe(true);
+  });
+
+  test("what a person does takes its place, and so does the view's own next report", () => {
+    const { staysNewest } = routes();
+    expect(staysNewest(clicked, { ...cleared, nodeId: "map" })).toBe(false);
+    expect(staysNewest(clicked, drawn(cleared, "chart"))).toBe(false);
+  });
+
+  test("nothing held, or another view's draw that selects nothing, gives way", () => {
+    const { staysNewest } = routes();
+    expect(staysNewest(undefined, drawn(clicked))).toBe(false);
+    expect(staysNewest(drawn(cleared, "chart"), drawn(clicked))).toBe(false);
+  });
+
+  test("a view holds one view's deliveries: the ones that reach it, or still those it held", () => {
+    const { received } = routes();
+    const held = [clicked];
+    expect(received(held, [drawn(cleared)])).toBe(held);
+    const given = [drawn(cleared, "chart")];
+    expect(received(held, given)).toBe(given);
+    // Of a node's two views over two edges, one brushed and one told again: a person's, so both.
+    const both = [drawn(cleared), { ...clicked, nodeId: "map" }];
+    expect(received(held, both)).toBe(both);
+    expect(received([], [drawn(cleared)])).toEqual([drawn(cleared)]);
   });
 });

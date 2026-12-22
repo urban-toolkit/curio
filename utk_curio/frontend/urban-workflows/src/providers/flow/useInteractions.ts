@@ -4,16 +4,11 @@ import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
-import { isActiveSelect } from "../../utils/selectionMatch";
+import { holdsSelection, isToldByItself } from "../../utils/references/selectionTags";
 import type { IInteraction, IPropagation } from "./flowTypes";
 import {
-    deliveriesOver, interactionRoutes, routesOfEdge, sameDelivery, type InteractionRoute,
+    deliveriesOver, interactionRoutes, received, routesOfEdge, sameDelivery, type InteractionRoute,
 } from "./interactionRoutes";
-
-/** Whether *interaction* holds a selection that picks something. */
-function holdsSelection(interaction: IInteraction | undefined): boolean {
-    return Object.values(interaction?.details ?? {}).some((detail: any) => isActiveSelect(detail));
-}
 
 /** The routes among *routes* out of *sender* into *receiver*. */
 function routesBetween(routes: Iterable<InteractionRoute>, sender: string, receiver: string): InteractionRoute[] {
@@ -54,11 +49,17 @@ export function useInteractions({
         });
     }, [setInteractions]);
 
+    // Each view's report, as it was last sent on.
+    const sentRef = useRef(new Map<string, unknown>());
+
     // responsible for flow of already connected nodes
     const applyNewInteractions = useCallback(() => {
-        let newInteractions = interactions.filter((interaction) => {
-            return interaction.priority == 1;
-        }); //priority == 1 means that this is a new or updated interaction
+        // The report told last (priority 1), and before it any other not sent
+        // on yet: the charts a run draws in one moment tell theirs together.
+        let newInteractions = interactions
+            .filter(({ nodeId, details, priority }) => priority == 1 || sentRef.current.get(nodeId) !== details)
+            .sort((a, b) => a.priority - b.priority);
+        sentRef.current = new Map(interactions.map(({ nodeId, details }) => [nodeId, details]));
 
         let toSend: Record<string, IInteraction[]> = {};
         let interactedIds: string[] = newInteractions.map(
@@ -70,7 +71,7 @@ export function useInteractions({
 
         // Each selection goes out with the node it came from, so a pool's echo
         // can say whose it is (utils/selectionEcho).
-        const detailsOf = new Map<string, unknown>();
+        const detailsOf = new Map<string, any>();
         for (const interaction of newInteractions) {
             detailsOf.set(interaction.nodeId, interaction.details);
         }
@@ -87,10 +88,15 @@ export function useInteractions({
         // the whole node. A node gets each once, however many interaction
         // edges join the two.
         // A route that carries nothing leaves its receiver as it was.
+        // One view's selects go out at priority 1 though another's are newer:
+        // the report says whether a person just made them.
         const send = (route: InteractionRoute) => {
-            for (const delivery of deliveriesOver(route.from, detailsOf.get(route.from), [route])) {
+            const report = detailsOf.get(route.from);
+            for (const delivery of deliveriesOver(route.from, report, [route])) {
                 const list = toSend[route.to] ?? (toSend[route.to] = []);
-                if (!list.some((held) => sameDelivery(held, delivery))) list.push(delivery);
+                if (list.some((held) => sameDelivery(held, delivery))) continue;
+                const told = Object.fromEntries(Object.keys(delivery.details).map((select) => [select, report[select]]));
+                list.push(isToldByItself(told) ? { ...delivery, byItself: true } : delivery);
             }
         };
 
@@ -126,12 +132,21 @@ export function useInteractions({
             }
         }
 
+        // Each receiver's by the view they came from, the one told last at the
+        // end, and its newest selection last. A pool takes them all; a view
+        // holds one view's, the newest (`received`).
         setNodes((nds: any) =>
             nds.map((node: any) => {
-                if (toSend[node.id] != undefined) {
-                    return { ...node, data: { ...node.data, interactions: toSend[node.id] } };
-                }
-                return node;
+                const given = toSend[node.id];
+                if (given === undefined) return node;
+                const byView = interactedIds.map((id) => given
+                    .filter((delivery) => delivery.nodeId === id)
+                    .sort((a, b) => Number(!!b.byItself) - Number(!!a.byItself)));
+                const held = node.data.interactions;
+                const next = poolsIds.includes(node.id)
+                    ? byView.flat()
+                    : byView.reduce(received, Array.isArray(held) ? held : []);
+                return next === held ? node : { ...node, data: { ...node.data, interactions: next } };
             })
         );
     }, [interactions]);
@@ -232,7 +247,7 @@ export function useInteractions({
         };
         const deliver = new Map<string, IInteraction[]>();
         for (const { from, to } of added) {
-            if (isPool(from) || !holdsSelection(latest.get(from))) continue;
+            if (isPool(from) || !holdsSelection(latest.get(from)?.details)) continue;
             const given = carried(from, to);
             if (given.length > 0) deliver.set(to, given);
         }

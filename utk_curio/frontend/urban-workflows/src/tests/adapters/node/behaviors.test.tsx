@@ -1382,7 +1382,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         test('the map says its pick is gone', async () => {
           const told = await drawnTwice([1]);
           expect(told).toEqual([
-            [{ autk_selection: expect.objectContaining({ type: 'UNDETERMINED', data: [] }) }, 'map-1'],
+            [{ autk_selection: expect.objectContaining({ type: 'UNDETERMINED', data: [], drawnAgain: true }) }, 'map-1'],
           ]);
         });
 

@@ -261,14 +261,15 @@ function mountPool(input: any, extra: Record<string, unknown> = {}) {
       hook.rerender({ d: d as NodeBehaviorData });
     });
   };
-  const select = async (nodeId: string, details: Record<string, unknown>) => {
+  const deliver = async (interactions: Record<string, unknown>[]) => {
     const before = outputCallback.mock.calls.length;
-    await update({ interactions: [{ nodeId, details, priority: 1 }] });
+    await update({ interactions });
     await waitFor(() => expect(outputCallback.mock.calls.length).toBe(before + 1));
     return outputCallback.mock.calls[before];
   };
+  const select = (nodeId: string, details: Record<string, unknown>) => deliver([{ nodeId, details, priority: 1 }]);
   const ready = () => waitFor(() => expect(outputCallback).toHaveBeenCalledTimes(1));
-  return { hook, outputCallback, propagationCallback, update, select, ready };
+  return { hook, outputCallback, propagationCallback, update, deliver, select, ready };
 }
 
 describe("the pool writes its flags into copies (#582)", () => {
@@ -453,5 +454,106 @@ describe("the conflict modes are chosen in the pool and applied (#581)", () => {
     const [, merged, options] = pool.outputCallback.mock.calls[before];
     expect(dfFlags(merged)).toEqual(["1", "0", "1"]);
     expect(options).toEqual({ selectionEcho: true, selectionSource: "scatter" });
+  });
+});
+
+/**
+ * A chart tells its selects with nobody selecting too (`byItself`,
+ * providers/flow/useInteractions): drawn again, the pick it put back or lost
+ * (`drawnAgain`), and an Autark node of several views, one view's older pick as
+ * another is brushed. The pool takes it in, and the newest one a person made
+ * stays the newest (#1329).
+ */
+describe("a selection a chart told by itself", () => {
+  const byItself = (nodeId: string, details: Record<string, unknown>) => ({ nodeId, details, priority: 1, byItself: true });
+  const drawnAgain = (select: object) => ({ ...select, drawnAgain: true });
+  /** An Autark view's pick on *rows* of *layerRef*, or its select once it is empty. */
+  const autkPick = (rows: number[], layerRef = "input_0") => ({
+    type: rows.length > 0 ? VisInteractionType.POINT : VisInteractionType.UNDETERMINED,
+    data: rows, priority: 1, source: "AUTK_GRAMMAR", layerRef,
+  });
+
+  test.each([
+    [ResolutionType.OVERWRITE, ["0", "1", "1"]],
+    [ResolutionType.MERGE_OR, ["1", "1", "1"]],
+    [ResolutionType.MERGE_AND, ["0", "1", "0"]],
+  ])("under %s, a pick told again is resolved as the older one, and the echo names the newest's chart", async (mode, flags) => {
+    mockEdges = [linkEdge("bar"), linkEdge("scatter")];
+    const pool = mountPool(frame(), { dataPool: { betweenCharts: mode } });
+    await pool.ready();
+    await pool.select("bar", { highlight: point([0, 1]) });
+    await pool.select("scatter", { brush: point([1, 2]) });
+
+    const [, echoed, options] = await pool.deliver([byItself("bar", { highlight: drawnAgain(point([0, 1])) })]);
+
+    expect(dfFlags(echoed)).toEqual(flags);
+    expect(options).toEqual({ selectionEcho: true, selectionSource: "scatter" });
+  });
+
+  test("a chart the pool holds nothing from yet goes before the newest", async () => {
+    mockEdges = [linkEdge("bar"), linkEdge("scatter")];
+    const pool = mountPool(frame());
+    await pool.ready();
+    await pool.select("scatter", { brush: point([1, 2]) });
+
+    const [, echoed] = await pool.deliver([byItself("bar", { highlight: drawnAgain(point([0])) })]);
+
+    expect(dfFlags(echoed)).toEqual(["0", "1", "1"]);
+  });
+
+  test.each([
+    ["before", ["bar", "scatter"]],
+    ["after", ["scatter", "bar"]],
+  ])("of two charts drawn in one moment, the pick put back is flagged, told %s the empty one", async (_, order) => {
+    mockEdges = [linkEdge("bar"), linkEdge("scatter")];
+    const pool = mountPool(frame());
+    await pool.ready();
+    const told: Record<string, Record<string, unknown>> = {
+      bar: { highlight: drawnAgain(point([0])) },
+      scatter: { brush: { type: VisInteractionType.UNDETERMINED, data: [] } },
+    };
+
+    const [, echoed] = await pool.deliver(order.map((id) => byItself(id, told[id])));
+
+    expect(dfFlags(echoed)).toEqual(["1", "0", "0"]);
+  });
+
+  test("guard: a map drawn again takes its lost pick off its own layer, and a plot's newer one on another layer stays", async () => {
+    mockEdges = [linkEdge("map"), linkEdge("plot")];
+    const layer = (layerName: string) => ({ ...places(), layerName });
+    const pool = mountPool({ dataType: "outputs", data: [layer("roads"), layer("parks")] });
+    await pool.ready();
+    await pool.select("map", { autk_selection: autkPick([0], "roads") });
+    await pool.select("plot", { autk_selection: autkPick([2], "parks") });
+
+    const [, echoed] = await pool.deliver([byItself("map", { autk_selection: drawnAgain(autkPick([], "roads")) })]);
+
+    expect(echoed.data.map(geoFlags)).toEqual([["0", "0", "0"], ["0", "0", "1"]]);
+  });
+
+  // The map drew the rows as the pool had flagged them, its own pick among
+  // them: named as its own, it would leave the echo alone and stay lit.
+  test("a pick a map lost as it was drawn again is echoed as no chart's, so the map takes the flags off", async () => {
+    mockEdges = [linkEdge("map")];
+    const pool = mountPool(places());
+    await pool.ready();
+    await pool.select("map", { autk_selection: autkPick([1]) });
+
+    const [, echoed, options] = await pool.deliver([byItself("map", { autk_selection: drawnAgain(autkPick([])) })]);
+
+    expect(geoFlags(echoed)).toEqual(["0", "0", "0"]);
+    expect(options).toEqual({ selectionEcho: true });
+  });
+
+  // The plot of the same node is being brushed: an echo it read would take the brush off it.
+  test("guard: the older pick of a node's map, told again as its plot is brushed, still names the node", async () => {
+    mockEdges = [linkEdge("views")];
+    const pool = mountPool(places());
+    await pool.ready();
+
+    const [, echoed, options] = await pool.deliver([byItself("views", { "autk_selection@city": autkPick([1]) })]);
+
+    expect(geoFlags(echoed)).toEqual(["0", "1", "0"]);
+    expect(options).toEqual({ selectionEcho: true, selectionSource: "views" });
   });
 });
