@@ -4,7 +4,7 @@ import { apiFetch } from "../utils/authApi";
 export interface CoordinateSystem {
   /** The system in PROJJSON, which proj4 reads. */
   definition: { type: string; name: string };
-  /** Places all over the area it is for: the x and y of each in it, then where PROJ puts it on the map, in World Mercator metres (EPSG:3395). */
+  /** Places all over the area it is for: the x and y of each in it, then where PROJ puts it in World Mercator metres (EPSG:3395). */
   places: [x: number, y: number, mapX: number, mapY: number][];
 }
 

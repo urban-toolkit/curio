@@ -107,6 +107,10 @@ const maps = new Map<string, any>();
 // What each map registered held when it was registered: where it draws its
 // layers from, and its layers (`editMapOrigin`, `editMapLayer`).
 const drawn = new WeakMap<object, { origin: [number, number] | null; layers: any[] }>();
+/** The system each map draws in whose document sets one, by its code in capitals, as `EPSG:3857`. */
+const systems = new Map<string, string>();
+/** The system a map draws in whose document sets none: autk-db's own, World Mercator. */
+export const DEFAULT_MAP_SYSTEM = "EPSG:3395";
 const layerIds = new Map<string, (table: string) => string>();
 const featurePositions = new Map<string, (table: string, key: string, id: SelectionId) => Promise<number[]>>();
 const listeners = new Map<string, Set<() => void>>();
@@ -145,16 +149,20 @@ export function mapSession(mapId: string): MapEditSession | undefined {
  * The autk map *mapId* drew last, for the overlay on it: with the id it gives
  * the layer that draws a table (*layerIdOf*), and where in that layer it
  * draws the rows of a feature, by its id column (*positionsOf*, once the map
- * has read back the rows it drew).
+ * has read back the rows it drew), and the system it draws in when its
+ * document sets one (*system*, a workspace's `coordinateFormat`).
  */
 export function registerEditMap(
   mapId: string,
   map: any,
   layerIdOf?: (table: string) => string,
   positionsOf?: (table: string, key: string, id: SelectionId) => Promise<number[]>,
+  system?: string,
 ): void {
   if (map) maps.set(mapId, map);
   else maps.delete(mapId);
+  if (map && system) systems.set(mapId, system.trim().toUpperCase());
+  else systems.delete(mapId);
   if (map && typeof map === "object") {
     const origin = originNow(map);
     // A map registered again once a draw replaced it keeps what it held.
@@ -256,13 +264,17 @@ export function useMapEdit(mapId: string): { session: MapEditSession | undefined
   return { session, map };
 }
 
-/** Subscribe to *mapId*'s session outside React. */
+/** The code of the system *mapId*'s map draws in: the one its document sets, else autk-db's own. */
+export const mapSystem = (mapId: string): string => systems.get(mapId) ?? DEFAULT_MAP_SYSTEM;
+
+/** Subscribe to *mapId*'s session, and to the map it draws, outside React. */
 export function onMapSession(mapId: string, listener: () => void): () => void {
   return subscribe(mapId, listener);
 }
 
 // World Mercator (EPSG:3395), the projection autk-db draws every layer in: what
-// a longitude-latitude coordinate is on the map, and back.
+// a longitude-latitude coordinate is on the map, and back, unless the map's
+// document sets another system (`mapSystem`).
 const A = 6378137;
 const E = 0.0818191908426215;
 

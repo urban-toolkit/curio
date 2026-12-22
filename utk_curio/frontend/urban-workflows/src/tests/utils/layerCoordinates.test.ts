@@ -4,22 +4,26 @@
  * `placingOf`), and the projection they work through
  * (utils/editFeatures/mapEditGeometry, `projectionOf`): a line written in any
  * system is where the map draws it, and a place on the screen is stored where
- * it was clicked. The map draws every layer in World Mercator (EPSG:3395).
+ * it was clicked. The map draws every layer in World Mercator (EPSG:3395),
+ * unless its document sets another system, which its node registers with it
+ * (`registerEditMap`): a layer in that one goes by its own numbers, whatever
+ * the page knows of it, and any other goes on to it from World Mercator.
  *
  * The line's coordinates in each system are pyproj's, PROJ's own numbers, as
  * a layer of that system holds them.
  *
- * A system proj4 does not know is asked of the server, once for the page
- * (`useLayerPlacing`), and the tools wait for its answer, which they work by
- * only where it puts its own places on the map as PROJ does. What the server
- * answers for EPSG:3435 is `layerCoordinates.cases.json`'s, which pytest
- * compares with the route's (tests/test_coordinate_systems.py).
+ * A system proj4 does not know, the layer's or the map's, is asked of the
+ * server, once for the page (`useLayerPlacings`), and the tools wait for its
+ * answer, which they work by only where it puts its own places on the map as
+ * PROJ does. What the server answers for EPSG:3435 is
+ * `layerCoordinates.cases.json`'s, which pytest compares with the route's
+ * (tests/test_coordinate_systems.py).
  */
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import type { CoordinateSystem } from "../../api/coordinateSystemsApi";
 import cases from "../../utils/editFeatures/layerCoordinates.cases.json";
-import { DEGREES, placingOf, useLayerPlacing, type LayerPlacing } from "../../utils/editFeatures/layerCoordinates";
-import { fromMercator, toMercator } from "../../utils/editFeatures/mapEditBus";
+import { DEGREES, placingOf, useLayerPlacings, type LayerPlacing } from "../../utils/editFeatures/layerCoordinates";
+import { fromMercator, registerEditMap, toMercator } from "../../utils/editFeatures/mapEditBus";
 import { projectionOf } from "../../utils/editFeatures/mapEditGeometry";
 
 type XY = [number, number];
@@ -91,6 +95,12 @@ const server = jest.fn(async (url: string) => {
 const askedFor = () => server.mock.calls.map(([url]) => decodeURIComponent(url.split("/").pop()!));
 const originalFetch = global.fetch;
 
+/** The maps the tools work on: one in most tests. */
+const MAPS = ["map", "second map"];
+const ONE_MAP = MAPS.slice(0, 1);
+/** *mapId* drawn, its document setting *system* as it writes it, or none. */
+const drawIn = (system?: string, mapId = "map") => act(() => registerEditMap(mapId, {}, undefined, undefined, system));
+
 beforeEach(() => {
   known = { "EPSG:3435": STATE_PLANE };
   up = true;
@@ -101,9 +111,13 @@ beforeEach(() => {
 afterEach(() => {
   global.fetch = originalFetch;
   document.body.innerHTML = "";
+  act(() => MAPS.forEach((mapId) => registerEditMap(mapId, null)));
 });
 
 const WAITING: LayerPlacing = { coordinates: null, problem: null };
+
+/** What the tools place *layer* by on the one map, *name* the layer opened, or null for none. */
+const useLayerPlacing = (layer: ReturnType<typeof lineIn>, name: string | null): LayerPlacing => useLayerPlacings(layer, name, ONE_MAP)[0];
 
 /** What the tools place *layer* by once it is opened, and the server, when it is asked, has answered. */
 async function opened(layer: ReturnType<typeof lineIn>): Promise<LayerPlacing> {
@@ -177,6 +191,58 @@ describe("a system that goes through proj4", () => {
     expect(coordinates!.toMap([NaN, y])).toEqual([NaN, NaN]);
     // On the equator a quarter of the world from the zone's meridian, 87 W.
     expect(coordinates!.fromMap(toMercator([3, 0]))).toEqual([NaN, NaN]);
+  });
+});
+
+describe("a map whose document sets another system", () => {
+  test.each([
+    ["EPSG:3857", " epsg:3857 "],
+    ["EPSG:4326", "EPSG:4326"],
+    // One the page does not know, and the server neither.
+    ["EPSG:9001", "EPSG:9001"],
+  ])("a layer in %s on a map set to '%s' goes by its own numbers, and nothing is asked", async (code, written) => {
+    drawIn(written);
+    const corners = LINE[code] ?? LINE["EPSG:3435"];
+    const { result } = renderHook(() => useLayerPlacing(lineIn(code, corners), "streets"));
+    const { coordinates, problem } = result.current;
+    expect(problem).toBeNull();
+    for (const corner of corners) {
+      expect(coordinates!.toMap(corner)).toEqual(corner);
+      expect(coordinates!.fromMap(corner)).toEqual(corner);
+    }
+    await act(async () => undefined);
+    expect(askedFor()).toEqual([]);
+  });
+
+  test.each(Object.keys(LINE))("a layer in %s is where a map set to EPSG:3857 draws it, to 5 mm, and back, each corner taken there once", async (code) => {
+    drawIn("EPSG:3857");
+    const { coordinates, problem } = await opened(layerIn(code));
+    expect(problem).toBeNull();
+    const digits = code === "EPSG:4326" ? 7 : 2;
+    LINE[code].forEach((corner, i) => {
+      const drawn = LINE["EPSG:3857"][i];
+      expect(coordinates!.toMap(corner)).toEqual(drawn.map((v) => expect.closeTo(v, 2)));
+      expect(coordinates!.fromMap(drawn)).toEqual(corner.map((v) => expect.closeTo(v, digits)));
+      expect(coordinates!.toMap(corner)).toBe(coordinates!.toMap(corner));
+    });
+    // Another layer in that system goes by the same way.
+    expect((await opened(layerIn(code))).coordinates).toBe(coordinates);
+  });
+
+  test("on two maps a layer goes by each one's system, in one list that stays the same until a map draws in another", () => {
+    drawIn();
+    drawIn("EPSG:3857", "second map");
+    const layer = layerIn("EPSG:4326");
+    const [corner] = LINE["EPSG:4326"];
+    const { result, rerender } = renderHook(() => useLayerPlacings(layer, "streets", MAPS));
+    const first = result.current;
+    expect(first.map((placing) => placing.coordinates!.toMap(corner))).toEqual(
+      ["EPSG:3395", "EPSG:3857"].map((code) => LINE[code][0].map((v) => expect.closeTo(v, 2))),
+    );
+    rerender();
+    expect(result.current).toBe(first);
+    drawIn("EPSG:3857");
+    expect(result.current).toEqual([first[1], first[1]]);
   });
 });
 
@@ -261,5 +327,36 @@ describe("a system proj4 does not know", () => {
   test("a layer whose numbers are degrees goes by the formula where the page cannot place its system", async () => {
     expect((await opened(lineIn("EPSG:4267", LINE["EPSG:4326"]))).coordinates).toBe(DEGREES);
     expect(askedFor()).toEqual(["EPSG:4267"]);
+  });
+
+  test("where it is the map's, a layer in another waits for the server's answer, and goes by it", async () => {
+    known["EPSG:3436"] = STATE_PLANE;
+    drawIn("EPSG:3436");
+    const layer = layerIn("EPSG:4326");
+    const { result } = renderHook(() => useLayerPlacing(layer, "streets"));
+    expect(result.current).toEqual(WAITING);
+    await waitFor(() => expect(result.current.coordinates).not.toBeNull());
+    expect(LINE["EPSG:4326"].map((corner) => result.current.coordinates!.toMap(corner))).toEqual(FEET.map((corner) => corner.map((v) => expect.closeTo(v, 2))));
+    expect(askedFor()).toEqual(["EPSG:3436"]);
+  });
+
+  test.each<[string, string, () => void, string]>([
+    [
+      "the server does not know it", "EPSG:9998", () => {},
+      "Curio cannot place the map's coordinate system, EPSG:9998. Set coordinateFormat to EPSG:3395 in the map's document.",
+    ],
+    [
+      "proj4 and PROJ put it more than 10 cm apart", "EPSG:2273", () => { known["EPSG:2273"] = lastPlaceOff(0.11); },
+      "in the map's coordinate system, NAD83 / Illinois East (ftUS) (EPSG:2273), they could draw beside its features. Set coordinateFormat to EPSG:3395 in the map's document.",
+    ],
+    [
+      "no answer comes", "EPSG:2274", () => { up = false; },
+      "the server gave no answer about the map's coordinate system, EPSG:2274. Open the layer again to ask once more.",
+    ],
+  ])("where it is the map's and %s, a layer in another gets no tools, and the words name the map's system and what to do", async (_name, code, make, why) => {
+    make();
+    drawIn(code);
+    expect(await opened(layerIn("EPSG:4326"))).toEqual({ coordinates: null, problem: `The map's tools cannot work on this layer: ${why}` });
+    expect(askedFor()).toEqual([code]);
   });
 });

@@ -25,7 +25,7 @@ export interface Projection {
 
 /**
  * How the map shows a data coordinate now, and back: by the layer's way to the
- * map's metres (*coordinates*), the map's origin and its camera.
+ * map's system (*coordinates*), the map's origin and its camera.
  *
  * Each draw of a map is a new map on a canvas of its own, and the map an edit
  * draws again keeps its view. While the next one draws, the map it replaces

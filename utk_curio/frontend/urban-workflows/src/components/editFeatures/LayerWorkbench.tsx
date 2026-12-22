@@ -56,7 +56,7 @@ import {
   type ReshapeGesture,
 } from "../../utils/editFeatures/areaCheck";
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
-import { useLayerPlacing } from "../../utils/editFeatures/layerCoordinates";
+import { useLayerPlacings } from "../../utils/editFeatures/layerCoordinates";
 import { publishMapSession, type MapEditMode, type ReshapedPart } from "../../utils/editFeatures/mapEditBus";
 import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
@@ -232,10 +232,13 @@ export default function LayerWorkbench({
     setConditions([{ column: defs[0]?.name ?? "", test: "is", value: "" }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active?.name]);
-  // How the layer's coordinates become the map's and back, which the map's
-  // tools work by, or why they cannot work on it; neither while the server is
-  // asked for its coordinate system, and the tools wait.
-  const { coordinates, problem: toolsProblem } = useLayerPlacing(active ? drawnAmong(active, layers) : undefined, active && writable ? active.name : null);
+  // How the layer's coordinates become each map's and back, which that map's
+  // tools work by, or why they cannot work on it there; neither while the
+  // server is asked for its coordinate system, or the map's, and the tools wait.
+  // A form whose work is on the map says why they cannot on one of the maps;
+  // with none they work on, nothing can be drawn into the layer.
+  const placings = useLayerPlacings(active ? drawnAmong(active, layers) : undefined, active && writable ? active.name : null, surfaces.map((surface) => surface.mapId));
+  const toolsProblem = placings.find((placing) => placing.problem)?.problem ?? null;
   /** The column the layer worked on names its features by. */
   const layerKey = active ? active.key ?? (active.newLayer ? NEW_LAYER_KEY : undefined) : undefined;
   const pickedOne = picked.length === 1 ? features.find((f) => f.id !== null && String(f.id) === String(picked[0])) : undefined;
@@ -454,7 +457,8 @@ export default function LayerWorkbench({
   // shape being drawn. A layer they cannot place on the map gets none.
   const surfacesKey = JSON.stringify(surfaces);
   useEffect(() => {
-    for (const surface of surfaces) {
+    for (const [i, surface] of surfaces.entries()) {
+      const { coordinates } = placings[i];
       const drawing = mode && coordinates ? { mode, coordinates } : null;
       if (!active || !kind || (!drawing && !solo)) {
         publishMapSession(surface.mapId, nodeId, null);
@@ -483,7 +487,7 @@ export default function LayerWorkbench({
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surfacesKey, active, kind, mode, features, drawn, coordinates, nouns.one, solo, byRule, layerKey, snapping]);
+  }, [surfacesKey, active, kind, mode, features, drawn, placings, nouns.one, solo, byRule, layerKey, snapping]);
   // Back on the list of layers, the map shows them all again.
   useEffect(() => {
     if (activeName === null) setSolo(false);
@@ -584,7 +588,7 @@ export default function LayerWorkbench({
             nouns={nouns}
             count={features.length}
             canEdit={canEdit}
-            toolsProblem={toolsProblem}
+            toolsProblem={placings.every((placing) => placing.problem) ? toolsProblem : null}
             writable={writable}
             solo={soloSwitch}
             onAllLayers={() => setActiveName(null)}

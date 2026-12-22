@@ -46,7 +46,9 @@
  * layer's own coordinates, and every corner they do not move as it holds it.
  * In a system the page does not know, such as a State Plane one, they wait for
  * the server to say how it is placed; where it cannot say, the workbench says
- * why no tool works there, and a rule still edits the layer.
+ * why no tool works there, and a rule still edits the layer. On a map whose
+ * document sets another system than EPSG:3395 they work where that map draws
+ * the layer: one in the map's own system by its own numbers, with nothing asked.
  */
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -79,7 +81,7 @@ import { useInteractions } from "../../../providers/flow/useInteractions";
 import ProvenanceProvider, { useProvenanceContext } from "../../../providers/ProvenanceProvider";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
-import { toMercator } from "../../../utils/editFeatures/mapEditBus";
+import { mapSession, toMercator } from "../../../utils/editFeatures/mapEditBus";
 import systems from "../../../utils/editFeatures/layerCoordinates.cases.json";
 import {
   drawnExports, drawnMaps, grammarRuns, heldDraws, inputsByPath, nodeInput, resetAutkNodeMocks,
@@ -2898,6 +2900,108 @@ test("a layer in a system the server cannot place either gets no tools on the ma
     fireEvent.change(screen.getByTestId("interaction-rule-value-0"), { target: { value: "sidewalk" } });
     fireEvent.click(screen.getByTestId("interaction-remove-picked"));
     expect(canvas.settings()?.edits).toEqual([{ op: "remove", where: 'f_type == "sidewalk"' }]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+/** The map's document with its workspace set to *system*, which the map then draws every layer in. */
+const documentIn = (system: string) =>
+  JSON.stringify({ workspaces: [{ coordinateFormat: system, precisionGrid: 0.01 }], ...JSON.parse(MAP_SPEC) });
+
+/**
+ * Networks of three sidewalks on a map whose document sets another system than
+ * EPSG:3395, *map*, which draws the corner they meet at, *meeting*, at *at* in
+ * its own numbers. The layer is in the system *code*: *ends* are the lines'
+ * other ends, 3000 of the map's units west, east and north of that corner, and
+ * *clicked* the place 600 east and 600 north of it. The degrees are pyproj's.
+ */
+const ON_ITS_OWN: Record<string, { map: string; at: [number, number]; code: number; meeting: [number, number]; ends: [number, number][]; clicked: [number, number] }> = {
+  "a layer in the map's own system": {
+    map: "EPSG:3857", at: [-9754000, 5143500], code: 3857,
+    meeting: [-9754000, 5143500], ends: [[-9757000, 5143500], [-9751000, 5143500], [-9754000, 5146500]], clicked: [-9753400, 5144100],
+  },
+  "a layer in degrees": {
+    map: "EPSG:3857", at: [-9754000, 5143500], code: 4326,
+    meeting: [-87.62167281301812, 41.88320404003357],
+    ends: [[-87.6486222715417, 41.88320404003357], [-87.59472335449453, 41.88320404003357], [-87.62167281301812, 41.90326495794641]],
+    clicked: [-87.6162829213134, 41.8872167276681],
+  },
+  // Long Island in feet.
+  "a layer in the map's own system, one the page does not know": {
+    map: "EPSG:2263", at: [987000, 212000], code: 2263,
+    meeting: [987000, 212000], ends: [[984000, 212000], [990000, 212000], [987000, 215000]], clicked: [987600, 212600],
+  },
+};
+
+test.each(Object.keys(ON_ITS_OWN))("on a map whose document sets its system, the tools find a corner of %s where the map draws it and write a line where it is clicked, with nothing asked of the server", async (name) => {
+  const { map, at, code, meeting, ends: [west, east, north], clicked } = ON_ITS_OWN[name];
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = inSystem(code, [sidewalk(1, [west, meeting]), sidewalk(2, [meeting, east]), sidewalk(3, [meeting, north])]);
+    // The corner in the middle of the map, 10 of its units to a pixel.
+    drawnMaps.make = () => {
+      const drawn = projectingMap();
+      drawn.zoomTo({ span: SIZE * 10, left: at[0] - SIZE * 5, bottom: at[1] - SIZE * 5 });
+      return drawn;
+    };
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await act(async () => {
+      await canvas.playMapWith(documentIn(map));
+    });
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    await waitFor(() => expect(mapSession(MAP)?.active?.mode).toBe("corner"));
+
+    // 3 px east of the corner, which the map then draws where its layer has it: a click picks the three lines.
+    pointerOnMap("pointermove", [203, 200], false);
+    await waitFor(() => expect(pointsOn(lastMap())).toEqual([at.map((v) => expect.closeTo(v, 3))]));
+    clickAt([203, 200]);
+    await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 3 lines"));
+
+    // A line from the corner, which its end snaps to, to a place 60 px east and 60 px north of it.
+    fireEvent.click(screen.getByTestId("interaction-back"));
+    fireEvent.click(screen.getByTestId("interaction-action-add"));
+    await waitFor(() => expect(mapSession(MAP)?.active?.mode).toBe("draw"));
+    clickAt([203, 200]);
+    clickAt([260, 140]);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({
+        op: "add", id: 4, crs: `EPSG:${code}`,
+        geometry: { type: "LineString", coordinates: [meeting, clicked.map((v) => expect.closeTo(v, 6))] },
+      }),
+    ]);
+    expect(server.asked).toEqual([]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+test("on a map in a system the server cannot place, a layer in another gets no tools, and the workbench names the map's system and says what to do", async () => {
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await act(async () => {
+      await canvas.playMapWith(documentIn("EPSG:9998"));
+    });
+    fireEvent.click(await screen.findByTestId("interaction-layer-input_0"));
+    expect(await screen.findByTestId("interaction-tools-problem")).toHaveTextContent(
+      "The map's tools cannot work on this layer: Curio cannot place the map's coordinate system, EPSG:9998. Set coordinateFormat to EPSG:3395 in the map's document.",
+    );
+    expect(screen.getByTestId("interaction-action-add")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("interaction-action-remove"));
+    expect(mapSession(MAP)?.active ?? null).toBeNull();
+    // The layer's own system is known: only the map's is asked for.
+    expect(server.asked).toEqual(["EPSG:9998"]);
   } finally {
     server.leave();
     putBack();
