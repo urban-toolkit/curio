@@ -70,7 +70,7 @@
       "inputPorts": [
         {
           "cardinality": "1",
-          "types": ["RASTER"]
+          "types": ["RASTER", "GEODATAFRAME", "DATAFRAME"]
         }
       ],
       "label": "Extract Sidewalks",
@@ -106,7 +106,7 @@
       "inputPorts": [
         {
           "cardinality": "1",
-          "types": ["RASTER"]
+          "types": ["RASTER", "GEODATAFRAME", "DATAFRAME"]
         },
         {
           "cardinality": "1",
