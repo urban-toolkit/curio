@@ -55,7 +55,7 @@ The skills Curio ships are the folders of its [`skills/`](../skills/), one skill
 | `interaction-edges` | link views with interaction edges and Data Pools | Data Pools, and dataflows with interaction edges |
 | `scenarios` | work with scenario sets, each scenario's scenario-specific nodes, shared context and shared outcomes, and the chips and colors that compare them | dataflows with scenario boxes, and a chat message that says scenario, scenarios, what if or what-if |
 | `dashboards` | keep a dataflow's pinned tiles working on its dashboard | dataflows with pinned tiles |
-| `views` | the way of working every view shares: read what a node made, see a view, read the selections a message carries, and select rows in a view for everyone | by name: the View Analyst's chat |
+| `views` | the way of working every view shares: read what a node made, see a view, read the selections a message carries, and select rows, or a map's tiles, in a view for everyone | by name: the View Analyst's chat |
 | `images` | see a photo, a video's frame, a recording or a raster a node made, say only what the picture shows, and compare two | Simple View nodes, and a chat message that says photo, image, frame or video |
 | `provenance` | read a node's history and the agents' entries in it | nothing: a chat loads it when a task needs it |
 | `reuse-first` | choose a node type: a listed template, then a package to add, then a written package | by name: the Node Builder's and the Researcher's chats, the Node Builder building a node for another agent, Write a package and Recommend packages |

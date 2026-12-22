@@ -104,7 +104,9 @@ drop on that widget replaces.
 `metadata.selections` lists the node's selection tags, written only when it has
 any. Each entry is `{name, node, column, ids}`: `node` is the id of a Vega-Lite
 or Autark node, and `ids` the values of `column` in the rows that view's latest
-selection picks, each once, in row order. The node's `content` places a tag as
+selection picks, each once, in row order. On an Autark map whose tiles people
+select, `column` is `tile_id`, and `ids` are those of the tiles selected, each
+`zoom/column/row`. The node's `content` places a tag as
 `[!! selection name !!]`; a run replaces it with `ids`, written as a list. A tag
 holds at most 10,000 ids; for a larger selection it holds `count` in place of
 `ids`, and a run that reads it fails with a message saying so, as it does for a
@@ -120,10 +122,12 @@ an Autark node of several views. Each entry is `{field, values}`, the values of
 `field` in the rows the agent picked, each once, each a text of at most 256
 characters or a finite number, at most 10,000 of them, with the agent's `agent`
 name, `coord`, `attachmentId`, `changeId`, `asker` `{account, name}` and `at`,
-and `layer` for a layer of an Autark view. Every tab of the dataflow shows it in
-that view. Only an agent adds or changes one, a version put back brings back
-those it held, and a person's Clear takes it off for everyone. A dataflow a
-person makes, imports, saves as a copy or duplicates starts with none.
+and `layer` for a layer of an Autark view. On an Autark map whose tiles people
+select, `field` is `tile_id`, `values` are the ids of tiles of any zoom, and
+there is no `layer`. Every tab of the dataflow shows it in that view. Only an
+agent adds or changes one, a version put back brings back those it held, and a
+person's Clear takes it off for everyone. A dataflow a person makes, imports,
+saves as a copy or duplicates starts with none.
 
 `metadata.copiedFrom` is written only on a copy: one made by Duplicate selection
 or Duplicate scenario, a plan's duplicate, or a scenario dragged in from the
