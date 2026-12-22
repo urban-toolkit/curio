@@ -172,6 +172,17 @@ _AUTK_MAP_PLACEMENT_JS = """(id) => {
     };
 }"""
 
+# What is drawn in SVG over an Autark map: each svg beside its canvas that holds
+# an element, by its class and what it holds. autk-map lays its own there, empty
+# over a map of regions; the icons of its buttons are deeper in the page.
+_AUTK_MAP_SVG_OVER_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    if (!canvas) return [];
+    return [...canvas.parentElement.children]
+        .filter((el) => el.tagName.toLowerCase() === 'svg' && el.childElementCount > 0)
+        .map((svg) => ({ svg: svg.getAttribute('class') || 'of no class', holds: svg.innerHTML.slice(0, 300) }));
+}"""
+
 
 def assert_autark_map_drawn(
     page, node_id: str, *, view: int = 0, timeout: float = 30000, attach_as: str = ""
@@ -184,7 +195,8 @@ def assert_autark_map_drawn(
     gets the canvas pixels, the canvas as an element, viewport and full-page
     screenshot, and how the canvas is placed, so a map that drew but does not
     show can be told apart from one that did not draw. *view* is the map's
-    place among the node's maps.
+    place among the node's maps. Nothing may be drawn in SVG over the map: an
+    svg beside its canvas that holds an element fails, named with what it holds.
     """
     import base64
 
@@ -228,6 +240,11 @@ def assert_autark_map_drawn(
     assert colours > 8 and opaque > 0.5, (
         f"{who}: the map canvas is {opaque:.0%} opaque with {colours} opaque "
         f"colours, so no map was drawn"
+    )
+    over = page.evaluate(_AUTK_MAP_SVG_OVER_JS, element)
+    assert not over, (
+        f"{who}: drawn in SVG over its map, not by the map itself: "
+        + "; ".join(f"the svg {drawn['svg']} holds {drawn['holds']}" for drawn in over)
     )
 
 
