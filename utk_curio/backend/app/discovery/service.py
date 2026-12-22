@@ -16,7 +16,7 @@ from flask import current_app
 from utk_curio.backend.app.discovery.application.acquire import DiscoveryAcquire, _Cancelled
 from utk_curio.backend.app.discovery.application import bucket_mount_check
 from utk_curio.backend.app.discovery.application import bucket_mount_sources
-from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse
+from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse, interleave
 from utk_curio.backend.app.discovery.application import scan as scanning
 from utk_curio.backend.app.discovery.application.model_acquire import ModelAcquire
 from utk_curio.backend.app.discovery.application.service_acquire import ServiceAcquire
@@ -384,6 +384,11 @@ class DiscoveryService:
         """The rows a search finds over every source, or in *source* alone (its
         id with its major), and how each source answered.
 
+        The rows of a storage or a service source that only their source's
+        words find (``text_match.matching``) come after the others and take no
+        place of theirs: *limit* counts the others, and there are at most as
+        many again.
+
         Without *include_storage* it finds what an agent is offered: the
         portals' rows, and those of a service's rows an agent may propose to
         add (``offered_to_agents``). The others are added from their source's
@@ -405,7 +410,9 @@ class DiscoveryService:
             ]
         portals = [m for m in manifests if not m.is_storage and not m.is_service]
         query = _query(q, fmt, limit, None)
-        storage_pages = []
+        # Of the rows storage and service sources declare: those that say the
+        # search's words themselves, and those only their source's words find.
+        own_pages, source_pages = [], []
         storage_legs = []
         # Each storage row's files, by source and row, for what an add of it would refuse.
         storage_groups: dict[tuple[str, str], scanning.Group] = {}
@@ -415,7 +422,8 @@ class DiscoveryService:
             if not include_storage:
                 declared = [r for r in declared if manifest.offered_to_agents(r.resource_id)]
             found = _matching(manifest, declared, query.text, query.fmt)
-            storage_pages.append(SearchPage(resources=tuple(found)))
+            pages = own_pages if _in_their_own_words(found, query.text) else source_pages
+            pages.append(SearchPage(resources=tuple(found)))
             storage_legs.append({"sourceId": manifest.id, "status": "ok", "count": len(found)})
         for manifest in (m for m in manifests if m.is_storage):
             # A storage source searches what it declares, from the listing's
@@ -433,7 +441,8 @@ class DiscoveryService:
             view = state.view()
             if view is not None:
                 found = _matching(manifest, view.resources, query.text, query.fmt)
-                storage_pages.append(SearchPage(resources=tuple(found)))
+                pages = own_pages if _in_their_own_words(found, query.text) else source_pages
+                pages.append(SearchPage(resources=tuple(found)))
                 storage_legs.append({"sourceId": manifest.id, "status": "ok", "count": len(found)})
                 storage_groups.update(
                     ((manifest.id, r.resource_id), view.groups[r.resource_id])
@@ -451,7 +460,8 @@ class DiscoveryService:
                 else:
                     leg = {"sourceId": manifest.id, "status": "scanning"}
                 storage_legs.append(leg)
-        rows, legs = self._browse.search_all(portals, query, extra_pages=storage_pages)
+        rows, legs = self._browse.search_all(portals, query, extra_pages=own_pages)
+        rows = [*rows, *interleave(source_pages, query.limit)]
         legs = sorted(legs + storage_legs, key=lambda leg: leg["sourceId"])
         held = self._held_formats()
         by_id = {m.id: m for m in manifests}
@@ -1238,6 +1248,18 @@ def _bucket_host(manifest: DiscoverySourceManifest) -> str | None:
         return None
 
 
+def _own_texts(resource) -> tuple:
+    """What a row says itself: its name, its description and its files."""
+    return (resource.name, resource.description, *(str(v) for row in resource.fields for v in row.get("values", [])))
+
+
+def _in_their_own_words(found, text: str) -> bool:
+    """Whether the rows of one source that a search finds (:func:`_matching`)
+    say every word of *text* themselves. When one does, only such rows are
+    found."""
+    return all(text_match.matches(text, *_own_texts(r)) for r in found)
+
+
 def _matching(manifest: DiscoverySourceManifest, resources, text: str, fmt: str | None = None) -> list:
     """Those of *resources*, rows of what *manifest* declares, that a search
     finds: by a row's name, description and files, and by its source's name,
@@ -1246,7 +1268,7 @@ def _matching(manifest: DiscoverySourceManifest, resources, text: str, fmt: str 
     return text_match.matching(
         text,
         [r for r in resources if not fmt or fmt in r.formats],
-        own=lambda r: (r.name, r.description, *(str(v) for row in r.fields for v in row.get("values", []))),
+        own=_own_texts,
         shared=(manifest.name, manifest.description, *manifest.tags),
     )
 

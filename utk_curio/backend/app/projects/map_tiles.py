@@ -106,7 +106,7 @@ class NotTheirs(Refused):
     def __init__(self):
         super().__init__(
             403, "collection-not-readable",
-            "it is in files that only this dataflow's owner and the editors they invited can read",
+            "it comes from a dataset that you cannot read in this dataflow",
         )
 
 

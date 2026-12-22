@@ -1904,7 +1904,9 @@ def _discovery_search_rows(params: dict, *, user=None, store_reads=None) -> tupl
         )
     roster_ids = _roster_ids(service)
     rows = []
-    for row in (payload.get("resources") or [])[:_DISCOVERY_MAX_ROWS]:
+    # The rows only their source's words find come after as many as were asked
+    # for, and are at most as many again (``DiscoveryService.search_all``).
+    for row in (payload.get("resources") or [])[:2 * _DISCOVERY_MAX_ROWS]:
         rows.append(
             {
                 "sourceId": roster_ids.get(row.get("sourceId")) or row.get("sourceId"),

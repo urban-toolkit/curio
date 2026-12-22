@@ -2161,15 +2161,14 @@ dashboard. One that reads its cells from other files shows in the dataflow only
 to those who may open these files. A collection's images show to the dataflow's
 owner and the editors they invited, and, with the map pinned, to everyone who
 opens the dashboard or the dataflow. Anyone else sees the map's other layers,
-and a message that says who can see the images.
+and a message that says that pinning the map shows them the images.
 
 **Limits.**
 
 - A map draws one image this way.
 - It is an image only: it has no color map or legend, and shows no value under
-  the pointer, though you can
-  [select its tiles](#select-tiles-on-a-map). Draw a raster you color by value
-  as a layer (see [Its input](#its-input)).
+  the pointer, though you can [select its tiles](#select-tiles-on-a-map). Draw a
+  raster you color by value as a layer (see [Its input](#its-input)).
 - The bands drawn hold at most 6 GB uncompressed, such as 44,000 by 44,000
   cells of three 8-bit bands. Crop a larger raster, or keep fewer rows of a
   collection, in a node before the map.
@@ -2188,7 +2187,9 @@ class and need a legend.
 
 A `basemap` also draws an endpoint of the Discovery Catalog, such as the aerial
 photo of a city ([Request sources](DISCOVERY-CATALOG.md#request-sources)). Add
-the endpoint to your Data Catalog, load it in a Data Loading node, and connect
+the endpoint to your Data Catalog. In the dataflow, open **Data Catalog** in the
+top bar and click **Add to project** on it, then drag it from the left panel's
+**Data Catalog** onto the canvas for a Data Loading node that loads it. Connect
 an Autark node, which starts with this document:
 
 ```json
@@ -2206,10 +2207,13 @@ The map streams the tiles in view straight from the endpoint's service, in the
 browser of whoever opens it. It opens on its layers and the tiles selected on it
 (see [Select tiles on a map](#select-tiles-on-a-map)), or on the whole photo when
 it has neither. When the `attribution` is `""`, it shows the credit the photo's
-publisher asks for. Everyone who may open the dataflow or its dashboard sees
-the photo. Where the service gives no tile, the map shows a gap, and it asks
-again for the tiles in view after a timeout or a server error. A map draws one
-endpoint this way.
+publisher asks for. Where the service gives no tile, the map shows a gap, and it
+asks again for the tiles in view after a timeout or a server error. A map draws
+one endpoint this way.
+
+Once the owner of the dataflow has added the endpoint to it with **Add to
+project**, everyone who may open the dataflow sees the photo. With the map
+pinned, everyone who opens the dashboard does.
 
 ### Select tiles on a map
 

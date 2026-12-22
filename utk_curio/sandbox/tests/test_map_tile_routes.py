@@ -498,7 +498,7 @@ def test_a_collection_whose_files_cannot_be_read_is_refused(here, monkeypatch):
     for given, refused in (
         ({"collections": {}, "indexes": {}}, _refused(422, "not-available", (
             "its collection 'scenes' is not available in this environment; "
-            "add it from the Discovery Catalog, then run the node that loads it again"))),
+            "add it again if the Discovery Catalog still has it, then run the node that loads it"))),
         ({"collections": {"scenes": {**entry, "unavailable": "the mount is down"}}}, _refused(503, "unavailable", (
             "its collection 'scenes' is read in place from its bucket, which cannot be read now: the mount is down"))),
         ({"indexes": {"scenes": str(elsewhere)}}, _refused(422, "not-available", (

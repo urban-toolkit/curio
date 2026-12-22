@@ -648,6 +648,26 @@ class TestAnEndpointIsOffered:
             assert unavailable, "a portal answered"
         assert asked, "no portal was asked"
 
+    def test_a_search_finds_it_though_the_portals_fill_every_place(self, app, shipped_root, monkeypatch):
+        """By a word only its source says, and the portals' rows stay as many
+        as they are without it."""
+        from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse
+        from utk_curio.backend.app.discovery.domain.resource import DiscoveryResource, SearchPage
+
+        def full_page(self, manifest, query):
+            rows = tuple(
+                DiscoveryResource(source_id=manifest.id, resource_id=f"r{i}", name=f"Imagery {i}")
+                for i in range(query.limit)
+            )
+            return {"status": "ok", "count": len(rows)}, SearchPage(resources=rows)
+
+        monkeypatch.setattr(DiscoveryBrowse, "_leg", full_page)
+        rows, _unavailable = tools._discovery_search_rows({"q": "imagery"})
+        found = [(row["sourceId"], row["resourceId"]) for row in rows]
+        portals = {row["sourceId"] for row in _roster() if "resources" not in row}
+        assert {source_id for source_id, _resource_id in found[:20]} <= portals
+        assert set(found[20:]) == set(ENDPOINTS)
+
     def test_a_finder_that_calls_no_tool_is_told_of_it_whatever_its_one_search_finds(self, app, shipped_root, asked):
         """A Solve's Dataset Finder is handed one search for its node's whole
         goal, and no endpoint says every word of a goal."""

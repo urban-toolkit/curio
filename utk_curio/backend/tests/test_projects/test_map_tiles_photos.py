@@ -51,7 +51,7 @@ DRAWN = {
 }
 
 NOT_READABLE = (403, "collection-not-readable",
-                "it is in files that only this dataflow's owner and the editors they invited can read")
+                "it comes from a dataset that you cannot read in this dataflow")
 NO_CARD = (404, "not-found", "no card of this dashboard reads it")
 
 
@@ -489,11 +489,17 @@ def test_a_photo_that_left_the_catalog_is_not_available(client, alice, carol, fl
         assert (sandbox.openings[-1].collections, sandbox.openings[-1].indexes) == ({}, {}), (route, signed_in)
 
 
+@pytest.mark.parametrize("others", ["a collection of the owner's", "one that is there no more"])
 @pytest.mark.parametrize("first", ["the photo", "the other images"])
-def test_a_photo_beside_other_images_is_refused(client, alice, flow, photo, sandbox, tmp_path, monkeypatch, first):
+def test_a_photo_beside_other_images_is_refused(
+    client, alice, flow, photo, sandbox, tmp_path, monkeypatch, first, others,
+):
+    """Even of a collection nobody has: the photo is never drawn as if the
+    table's other rows were not there."""
     user, token = alice
-    imagery = tiles.raster_collection(user, tmp_path, monkeypatch)
-    named = (photo["id"], imagery["id"]) if first == "the photo" else (imagery["id"], photo["id"])
+    owners = others == "a collection of the owner's"
+    other = tiles.raster_collection(user, tmp_path, monkeypatch)["id"] if owners else "imported.survey"
+    named = (photo["id"], other) if first == "the photo" else (other, photo["id"])
     saved = tiles.save(sandbox, user, flow, tiles.Output("both", collections=named))
     tiles.pin(client, token, flow, True)
 

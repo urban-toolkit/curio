@@ -251,8 +251,8 @@ OVER_THE_PHOTOS = [
 PHOTOS_CREDIT = "Example storage, Curio"
 #: Why the map of someone who may not have a collection's files leaves them out.
 LEFT_OUT = (
-    "The imagery of input_0 is in files that only this dataflow's owner and the editors they invited can read. "
-    "A dashboard card that draws it shows it to everyone who opens the dashboard.")
+    "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
+    "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.")
 
 
 def _shows_the_photos(pixels: np.ndarray, *, photos: bool = True) -> None:
