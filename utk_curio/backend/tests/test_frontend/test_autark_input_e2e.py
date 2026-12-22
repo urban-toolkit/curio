@@ -39,7 +39,6 @@ import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from .utils import (
-    CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
     _AUTK_MAP_PIXELS_JS,
     _compare_images,
@@ -856,6 +855,11 @@ def test_a_map_draws_a_layer_from_each_of_its_inputs(
 #: More colours than the ground alone gives a map, and fewer than the grid's 100 cells.
 GRID_COLOURS = 50
 
+#: The most of a map of the grid that may differ from the first one, a share of
+#: its pixels: a tenth of a close-up's budget (``CLOSEUP_MAX_DIFF_RATIO``), which
+#: is for a frame another run drew, maybe on another GPU. One run draws these.
+GRID_MAX_DIFF_RATIO = 0.005
+
 
 def _grid_picture(page, node_id: str, *, timeout: float = 30000):
     """The map canvas, read in the frame that renders it, once the grid shows on
@@ -872,14 +876,15 @@ def _grid_picture(page, node_id: str, *, timeout: float = 30000):
 
 
 def test_a_table_in_any_coordinate_system_is_drawn_at_its_place_or_refused_in_words(
-    app_frontend: "FrontendPage", current_server: str, page,
+    app_frontend: "FrontendPage", current_server: str, page, record_property,
 ):
     """A node's code can hand a map a table in any coordinate system geopandas
     reads (``GRID_SYSTEMS``). One map, of the grid over ground in degrees, is
     drawn from the grid in degrees, in the system a PROJ text names and in
-    ESRI's, and the pictures are the same. A map of the grid in a system with no
-    code, which autk-db cannot place, says so and what to do. Every problem is
-    named at the end."""
+    ESRI's, and the pictures are the same within ``GRID_MAX_DIFF_RATIO``; the
+    share of each that differs is recorded on the test (``record_property``). A
+    map of the grid in a system with no code, which autk-db cannot place, says
+    so and what to do. Every problem is named at the end."""
     ground = "loader-systems-ground"
     maps = {name: f"autk-systems-{name}" for name in GRID_SYSTEMS}
     grid = {
@@ -933,8 +938,9 @@ def test_a_table_in_any_coordinate_system_is_drawn_at_its_place_or_refused_in_wo
             problems.append(f"the map of the grid in {GRID_SYSTEMS[name]} did not draw: {said[name]}")
             continue
         apart = _compare_images(_grid_picture(page, maps[name]), first, CLOSEUP_PIXEL_THRESHOLD).ratio
-        if apart > CLOSEUP_MAX_DIFF_RATIO:
-            problems.append(f"{apart:.1%} of the map of the grid in {GRID_SYSTEMS[name]} differs from that in degrees")
+        record_property(f"share_of_the_{name}_map_unlike_the_one_in_degrees", round(apart, 5))
+        if apart > GRID_MAX_DIFF_RATIO:
+            problems.append(f"{apart:.2%} of the map of the grid in {GRID_SYSTEMS[name]} differs from that in degrees")
     refusal = (
         "input_1 is in a CRS with no name or code, so Autark cannot place it. "
         "Reproject it with to_crs(4326) in the node that makes it."
