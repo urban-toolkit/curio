@@ -443,6 +443,71 @@ def test_a_deleted_dataflows_tiles_are_refused_within_30_seconds(client, alice, 
     assert remembered == 200, "a check that is remembered was made again"
 
 
+@pytest.mark.parametrize("gone", ["their-invitation", "their-account"])
+def test_a_removed_editors_link_to_a_raster_of_the_owners_files_is_refused_within_30_seconds(
+    client, db, alice, flow, sandbox, monkeypatch, gone,
+):
+    """A raster that reads other files than its own may read the owner's, which
+    an editor reads only as an editor: their link to it names their account.
+    The owner's link goes on, though its check is remembered as the editor's is
+    made, and so does the editor's to a GeoTIFF, which is drawn from its own
+    file alone. Neither names anyone."""
+    from utk_curio.backend.app.users.models import UserSession
+
+    user, token = alice
+    bob, bobs = tiles.account(db, "bob")
+    clock, bobs_id = tiles.Clock(monkeypatch), bob.id
+    tiles.invite(client, token, flow, "bob")
+    layer = tiles.save(sandbox, user, flow, tiles.Output("layer", one_file=False))
+    photo = tiles.save(sandbox, user, flow, tiles.Output("photo"), node_id="aside")
+    of_the_owner, of_the_editor, of_a_geotiff = (
+        tiles.link(client, _canvas(flow), name, token=signed_in)["urlTemplate"]
+        for name, signed_in in ((layer, token), (layer, bobs), (photo, bobs)))
+    for template, name in ((of_the_owner, "layer"), (of_the_editor, "layer"), (of_a_geotiff, "photo")):
+        assert client.get(tiles.tile_url(template)).data == tiles.picture(name)
+
+    if gone == "their-invitation":
+        removed = client.delete(f"/api/projects/{flow}/editors/{bobs_id}", headers=tiles.auth(token))
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+    else:
+        UserSession.query.filter_by(user_id=bobs_id).delete()
+        db.session.delete(bob)
+        db.session.commit()
+    clock.now += 30
+
+    assert client.get(tiles.tile_url(of_the_owner)).data == tiles.picture("layer")
+    assert _refused_link(client.get(tiles.tile_url(of_the_editor)))
+    assert client.get(tiles.tile_url(of_a_geotiff)).data == tiles.picture("photo")
+    said = tiles.said_by(of_the_editor)
+    assert set(said) == {"k", "b", "z", "d", "u"} and said["u"] == bobs_id, said
+    for template in (of_the_owner, of_a_geotiff):
+        assert set(tiles.said_by(template)) == {"k", "b", "z", "d"}
+
+
+def test_a_lookup_that_fails_refuses_no_editor(client, db, alice, flow, sandbox, monkeypatch):
+    """A map asks no more for a tile it was refused. So while the database is
+    busy an editor's tile fails, and the next one draws."""
+    from sqlalchemy.exc import OperationalError
+
+    from utk_curio.backend.app.projects import repositories
+
+    def busy(*_args):
+        raise OperationalError("SELECT 1", {}, Exception("database is locked"))
+
+    user, token = alice
+    _bob, bobs = tiles.account(db, "bob")
+    tiles.invite(client, token, flow, "bob")
+    layer = tiles.save(sandbox, user, flow, tiles.Output("layer", one_file=False))
+    url = tiles.tile_url(tiles.link(client, _canvas(flow), layer, token=bobs)["urlTemplate"])
+
+    with monkeypatch.context() as while_busy:
+        while_busy.setattr(repositories, "editor_row", busy)
+        failed = client.get(url)
+
+    assert (failed.status_code, failed.headers.getlist("Cache-Control")) == (500, ["no-store"])
+    assert client.get(url).status_code == 200
+
+
 def test_one_check_answers_a_maps_tiles_for_30_seconds(client, alice, flow, sandbox, monkeypatch):
     _user, token = alice
     clock = tiles.Clock(monkeypatch)

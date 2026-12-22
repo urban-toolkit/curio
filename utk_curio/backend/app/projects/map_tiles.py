@@ -368,10 +368,14 @@ def _an_accounts(
     a raster collection read as *reader* reads them. With *whole*, one
     collection the reader does not read refuses them all, before a file of any
     is opened (:class:`NotTheirs`); else the sandbox says which is missing, as
-    a node that loads it does."""
+    a node that loads it does. A raster that reads other files than its own
+    may read those of the dataflow's owner for an editor (*opening*'s
+    ``owners``): its link names the editor's account, and draws while they
+    edit the dataflow."""
     said = _opened(opening, account=account)
     if said["state"] != "collections":
-        return _link(said, page, visitor=opening.visitor)
+        as_an_editor = bool(opening.owners) and not said.get("oneFile")
+        return _link(said, page, visitor=opening.visitor, reader=reader if as_an_editor else None)
     files = reader.files(said["collections"])
     if whole and files.missing:
         raise NotTheirs()
@@ -414,7 +418,8 @@ def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor
 def _opened(opening: Opening, *, account: Optional[str], files: Optional[Files] = None) -> dict:
     """What the sandbox answers for *opening*, read for *account*
     (``POST /map-tiles/open``): ``{"state": "ready"}`` with the source's key,
-    its bounds and its zooms; ``{"state": "preparing"}``; or, with no *files*,
+    its bounds, its zooms and whether it is a raster of one file alone
+    (``oneFile``); ``{"state": "preparing"}``; or, with no *files*,
     ``{"state": "collections"}`` with the ids a table of raster files names,
     none of whose files it opened. Raises :class:`Refused` with the sandbox's
     status, code and words when it refuses."""
@@ -459,8 +464,9 @@ def _link(
 ) -> Optional[dict]:
     """The link on *page* to the source the sandbox opened, as *said* gives it
     (:func:`_opened`), or None while it is prepared. Its tiles need that a card
-    reads *node*, when it is a dashboard's, and that *reader* reads the
-    collections of *files* it draws, when there are any."""
+    reads *node*, when it is a dashboard's, that *reader* reads the collections
+    of *files* it draws, when there are any, and that a *reader* given with no
+    *files* edits the dataflow."""
     if said["state"] == "preparing":
         return None
     grant = Grant(
@@ -469,7 +475,7 @@ def _link(
         account_id=reader.account_id if reader is not None else None,
         guest=reader.guest if reader is not None else None,
         collections=tuple((dataset_id, files.stores[dataset_id]) for dataset_id in said["collections"])
-        if reader is not None else (),
+        if files is not None else (),
     )
     return {
         "urlTemplate": _template(page.dataflow, _signer().dumps(grant.claims())),
@@ -505,11 +511,12 @@ class Grant:
     The path it opens, *dataflow*'s, or, with None, the one that names no
     dataflow, and *example* (:class:`Page`). And the ids each tile's check
     needs (:func:`_still_reads`): *node*, for a dashboard, which a card of it
-    reads; and for the files of raster collections, *account_id* and *guest*,
+    reads; for the files of raster collections, *account_id* and *guest*,
     whose they are read as (:class:`Reader`), and *collections*, ``(id,
-    store)`` pairs, each with the key of the store that held it. Whoever holds
-    a link can read what its token says, so it never says a sign-in, a read
-    session or an output's name."""
+    store)`` pairs, each with the key of the store that held it; and for a
+    raster that may read the owner's files for an editor, that editor's
+    *account_id* alone. Whoever holds a link can read what its token says, so
+    it never says a sign-in, a read session or an output's name."""
 
     key: str
     bounds: tuple
@@ -583,10 +590,11 @@ def _granted(token: Optional[str], dataflow: Optional[str]) -> tuple:
 def _still_reads(grant: Grant) -> bool:
     """Whether whoever *grant*'s link was made for may read what it draws now:
     the dataflow it names, or the hosted guest's copy, is still there; for a
-    dashboard, a card still reads the node; and for the files of raster
+    dashboard, a card still reads the node; for the files of raster
     collections, the account they are read as still reads each collection,
-    from the store it was opened from. A lookup that fails raises, and
-    refuses nobody."""
+    from the store it was opened from; and for a raster that may read the
+    owner's files for an editor, that account still edits the dataflow. A
+    lookup that fails raises, and refuses nobody."""
     there = grant.dataflow
     if grant.example is not None and not visitor_copies.is_copy(there):
         there = grant.example
@@ -598,7 +606,7 @@ def _still_reads(grant: Grant) -> bool:
         opened_from = dict(grant.collections)
         reader = Reader(grant.account_id, None if grant.guest is not None else grant.dataflow, grant.guest)
         return reader.stores(list(opened_from)) == opened_from
-    return True
+    return grant.account_id is None or _edits(grant.account_id, grant.dataflow)
 
 
 def _is_there(dataflow_id: str) -> bool:
@@ -607,6 +615,16 @@ def _is_there(dataflow_id: str) -> bool:
     from utk_curio.backend.app.projects.models import Project
 
     return db.session.get(Project, dataflow_id) is not None or visitor_copies.is_copy(dataflow_id)
+
+
+def _edits(account_id: int, dataflow_id: str) -> bool:
+    """Whether the account *account_id* edits the dataflow *dataflow_id* now
+    (``access.agents_role``). One that is gone edits nothing."""
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.users.repositories import user_by_id
+
+    return access.agents_role(user_by_id(account_id), db.session.get(Project, dataflow_id)) in access.EDIT_ROLES
 
 
 def _a_card_reads(node_id: str, dataflow_id: str) -> bool:
