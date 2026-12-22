@@ -1,9 +1,10 @@
 /**
  * A check of a network of lines (network.check) shows on a card in the reply,
- * in board 2's words: how many problems in how many lines, and a row for each
- * kind with its count. It names no line, since everyone in the dataflow reads
- * the chat. The distances its rows say are the check's own. A check that
- * failed has no card, and the line under the reply says why.
+ * in board 2's look: how many problems in how many lines, and a row for each
+ * of the five kinds, by the names the network-fixes skill gives them, with its
+ * count. It names no line, since everyone in the dataflow reads the chat. The
+ * distances its rows say are the check's own. A check that failed has no card,
+ * and the line under the reply says why.
  */
 import fs from "fs";
 import path from "path";
@@ -28,7 +29,7 @@ import { AgentTurn } from "../../components/agents/attach/chat/AgentTurn";
 import { AgentNetworkCheckCard, checkRows, checkTitle } from "../../components/agents/content/AgentNetworkCheckCard";
 import type { AgentAttachment, AgentNetworkCheckPart, AgentSessionTurn } from "../../services/agents";
 
-/** Board 2's check, four of its crossings lines that others end on. */
+/** A check that found problems of every kind. */
 const check = (overrides: Partial<AgentNetworkCheckPart> = {}): AgentNetworkCheckPart => ({
   type: "networkCheck",
   tool: "network.check",
@@ -47,16 +48,17 @@ const check = (overrides: Partial<AgentNetworkCheckPart> = {}): AgentNetworkChec
 const none = { end: 0, crossing: 0, touch: 0, duplicate: 0, part: 0 };
 
 describe("the card of a network's check", () => {
-  test("board 2's words: the problems and the lines they are in, and a row for each kind with its count", () => {
+  test("the problems and the lines they are in, and a row for each of the five kinds with its count", () => {
     const { container } = render(<AgentNetworkCheckCard part={check()} />);
 
     expect(screen.getByText("Network check: 19 problems in 39 lines")).toBeInTheDocument();
     const rows = within(screen.getByRole("list")).getAllByRole("listitem");
     expect(rows.map((row) => Array.from(row.querySelectorAll(".name, .text, .count"), (one) => one.textContent))).toEqual([
-      ["Ends short of a line", "An end within 3 m of a line, not on it.", "9"],
-      ["Crossings without a shared vertex", "Lines cross or meet with no corner there.", "5"],
-      ["Near-duplicate lines", "Two lines within 1.5 m, side by side.", "3"],
-      ["Cut-off parts", "Joined to nothing else: 3 lines, 2 lines.", "2"],
+      ["Ends that stop short", "An end within 3 m of a line, not on it.", "9"],
+      ["Crossings with no shared corner", "Two lines cross and share no corner there.", "1"],
+      ["Ends on a line with no corner there", "They look joined, and no route passes.", "4"],
+      ["Lines drawn twice", "Two lines within 1.5 m, side by side.", "3"],
+      ["Parts cut off from the rest", "Joined to nothing else: 3 lines, 2 lines.", "2"],
     ]);
     expect(container.textContent).not.toMatch(/segment_id|input_0|map-1/);
   });
@@ -64,26 +66,26 @@ describe("the card of a network's check", () => {
   test("one problem, a large network, and none", () => {
     const one = check({ counts: { ...none, part: 1 }, linesInProblems: 1, parts: [1] });
     expect(checkTitle(one)).toBe("Network check: 1 problem in 1 line");
-    expect(checkRows(one)[3].text).toBe("Joined to nothing else: 1 line.");
+    expect(checkRows(one)[4].text).toBe("Joined to nothing else: 1 line.");
 
     const large = check({ counts: { ...none, touch: 1204 }, linesInProblems: 2310 });
     expect(checkTitle(large)).toBe("Network check: 1,204 problems in 2,310 lines");
 
     const sound = check({ counts: none, linesInProblems: 0, parts: [] });
     expect(checkTitle(sound)).toBe("Network check: no problems in 412 lines");
-    expect(checkRows(sound).map((row) => row.count)).toEqual([0, 0, 0, 0]);
-    expect(checkRows(sound)[3].text).toBe("Lines joined to nothing else.");
+    expect(checkRows(sound).map((row) => row.count)).toEqual([0, 0, 0, 0, 0]);
+    expect(checkRows(sound)[4].text).toBe("Lines joined to nothing else.");
   });
 
   test("the distances are the check's own", () => {
     const rows = checkRows(check({ tolerance: 0.5, beside: 0.25 }));
     expect(rows[0].text).toBe("An end within 0.5 m of a line, not on it.");
-    expect(rows[2].text).toBe("Two lines within 0.25 m, side by side.");
+    expect(rows[3].text).toBe("Two lines within 0.25 m, side by side.");
   });
 
-  test("of many cut-off parts, the lines of the first few and how many more there are", () => {
+  test("of many parts cut off from the rest, the lines of the first few and how many more there are", () => {
     const part = check({ counts: { ...none, part: 20 }, parts: [14, 9, 9, 3, 2, 1, 1, 1] });
-    expect(checkRows(part)[3].text).toBe(
+    expect(checkRows(part)[4].text).toBe(
       "Joined to nothing else: 14 lines, 9 lines, 9 lines, 3 lines, 2 lines, 1 line, 1 line, 1 line and 12 more.",
     );
   });
@@ -113,11 +115,11 @@ describe("the card of a network's check", () => {
 describe("a reply whose turn checked a network", () => {
   const attachment: AgentAttachment = {
     attachmentId: "a1",
-    coord: "agent.curio.view-analyst@1",
+    coord: "agent.curio.network-fixer@1",
     target: { kind: "node", targetId: "map-1" },
     sessionId: "s1",
     revision: 1,
-    name: "View Analyst",
+    name: "Network Fixer",
     category: "view",
     hooks: [],
     intent: null,

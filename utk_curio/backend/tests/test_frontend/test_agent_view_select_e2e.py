@@ -193,10 +193,12 @@ def select_tail(params: dict) -> str:
 
 
 class Dataflow:
-    """Ana's dataflow, and a browser for each person who opens it."""
+    """Ana's dataflow, the agent she asks on its canvas, and a browser for each
+    person who opens it."""
 
-    def __init__(self, base: str, backend: str, browser, prefix: str):
+    def __init__(self, base: str, backend: str, browser, prefix: str, agent: str = AGENT, agent_name: str = AGENT_NAME):
         self.base, self.backend, self.browser = base, backend, browser
+        self.agent, self.agent_name = agent, agent_name
         self.contexts = []
         self.tokens: dict[str, str] = {}
         self.project_id = None
@@ -217,12 +219,13 @@ class Dataflow:
         return page
 
     def attach_agent(self) -> None:
-        """The View Analyst on the canvas, answering on Ana's scripted model."""
+        """The agent on the canvas, answering on Ana's scripted model."""
         token = self.tokens[self.owner]
         use_scripted_llm(self.backend, token)
         base = f"{self.backend}/api/agents/projects/{self.project_id}"
-        api_json(f"{base}/install", token, method="POST", payload={"coord": AGENT})
-        api_json(f"{base}/attachments", token, method="POST", payload={"coord": AGENT, "target": {"kind": "canvas"}})
+        api_json(f"{base}/install", token, method="POST", payload={"coord": self.agent})
+        api_json(f"{base}/attachments", token, method="POST",
+                 payload={"coord": self.agent, "target": {"kind": "canvas"}})
 
     def invite(self, username: str) -> None:
         api_json(f"{self.backend}/api/projects/{self.project_id}/editors", self.tokens[self.owner],
@@ -241,9 +244,9 @@ class Dataflow:
             raise AssertionError(f"the dataflow's room never named this tab its {role}, with its doc bound") from exc
 
     def ask(self, page, message: str, *replies: str):
-        """Ask the View Analyst *message* in *page*'s chat, its model answering *replies*; return the chat."""
+        """Ask the agent *message* in *page*'s chat, its model answering *replies*; return the chat."""
         script_agent_replies(self.backend, *replies, dataflow=self.project_id)
-        panel = open_chat(page)
+        panel = open_chat(page, self.agent_name)
         panel.get_by_role("textbox", name=re.compile(r"^Message ")).fill(message)
         panel.get_by_role("button", name="Send", exact=True).click()
         return panel
@@ -262,12 +265,12 @@ def dataflow(app_frontend: "FrontendPage", current_server: str, browser):
         opened.close()
 
 
-def open_chat(page):
-    """The View Analyst's chat, opened from its avatar in the canvas's dock."""
-    panel = page.get_by_role("dialog", name=re.compile(rf"^Chat with {AGENT_NAME}"))
+def open_chat(page, agent_name: str = AGENT_NAME):
+    """The chat of the agent *agent_name*, opened from its avatar in the canvas's dock."""
+    panel = page.get_by_role("dialog", name=re.compile(rf"^Chat with {agent_name}"))
     if panel.count() and panel.first.is_visible():
         return panel.first
-    opener = page.get_by_role("button", name=re.compile(rf"^Open chat with {AGENT_NAME}")).first
+    opener = page.get_by_role("button", name=re.compile(rf"^Open chat with {agent_name}")).first
     expect(opener).to_be_visible(timeout=20000)
     opener.click()
     expect(panel).to_be_visible(timeout=20000)

@@ -848,32 +848,37 @@ of the person who asked leaves the count out while the view holds them all.
 
 ### Checking a network of lines
 
-Ask the View Analyst whether the lines of an Autark map join up, such as "Check
+Ask the Network Fixer whether the lines of an Autark map join up, such as "Check
 the sidewalk network", and it finds the places where they do not. Its reply shows
 a card, such as "Network check: 19 problems in 39 lines", with how many there are
-of each kind:
+of each of five kinds:
 
-- **Ends short of a line**: a line ends within 3 m of another and does not reach
+- **Ends that stop short**: a line ends within 3 m of another and does not reach
   it.
-- **Crossings without a shared vertex**: two lines cross, or one ends on
-  another, and they have no corner in common there.
-- **Near-duplicate lines**: a line runs beside another all the way, within
-  1.5 m of it.
-- **Cut-off parts**: lines joined to each other and to nothing else.
+- **Crossings with no shared corner**: two lines cross and have no corner in
+  common there, so no route turns from one to the other.
+- **Ends on a line with no corner there**: a line ends on another that has no
+  corner at that point. They look joined, and no route passes. It counts once
+  for the line ended on, however many end on it.
+- **Lines drawn twice**: a line runs beside another all the way, within 1.5 m of
+  it.
+- **Parts cut off from the rest**: lines joined to each other and to nothing
+  else.
 
 It then selects those lines on the map for everyone in the dataflow, as
 [an agent's selection](#an-agents-selection), and says which places are no
-mistake, such as a path that ends at a wall. It changes no line: mend an end, a
-near-duplicate or a cut-off part with the tools of the
-[Map Editor](#the-map-editor-node), then ask it to check again. None of those
-tools mends a crossing without a shared vertex: for an analysis of routes, split
-the lines there first, in a Python Computation node.
+mistake, such as a path that ends at a wall, and how to mend the others. It
+changes no line: mend an end that stops short, a line drawn twice or a part cut
+off from the rest with the tools of the [Map Editor](#the-map-editor-node), then
+ask it to check again. None of those tools gives two lines one corner where they
+cross, or where one ends on the other: for an analysis of routes, split the lines
+there first, in a Python Computation node.
 
 - It checks the lines as the map draws them, with the edits its Map Editor
   holds, committed or not.
 - Ask for another distance than 3 m, from 0.5 to 10 m, when the lines are coarse
-  or run close together: "Check it again with 5 metres". Below 3 m, a
-  near-duplicate runs within half the distance you ask for.
+  or run close together: "Check it again with 5 metres". Below 3 m, a line drawn
+  twice runs within half the distance you ask for.
 - The lines need a column that gives each its own id, such as `segment_id`, and
   a coordinate system with an EPSG code. To be selected, their layer names that
   column in `selectFields`.

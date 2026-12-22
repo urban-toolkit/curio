@@ -412,8 +412,9 @@ def check(layers: MapLayers, ask) -> dict:
     results it names: *ask*'s ``layer``, ``key``, ``tolerance``, ``kind`` and
     ``from``, each optional. Every number counts the whole network, whatever
     ``kind`` and ``from`` ask. ``card`` holds what the chat's card says beside
-    them: how near a near-duplicate runs (``beside``, in metres) and how many
-    lines each of the first :data:`PARTS_TOLD` cut-off parts has (``parts``)."""
+    them: how near two lines run that are one drawn twice (``beside``, in
+    metres) and how many lines each of the first :data:`PARTS_TOLD` parts cut
+    off from the rest has (``parts``)."""
     import numpy as np
     import shapely
 

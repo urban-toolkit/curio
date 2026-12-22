@@ -1,4 +1,4 @@
-"""Playwright E2E: the View Analyst checks the network of sidewalks an Autark
+"""Playwright E2E: the Network Fixer checks the network of sidewalks an Autark
 map draws, and every tab's map lights the lines that do not join.
 
 A loader hands sixteen sidewalks, each named by its ``segment_id``, to a Map
@@ -11,12 +11,12 @@ there, a path ends on a sidewalk with no corner there, a line runs along
 another, and two lines are joined to nothing else. Bob, an editor she invited,
 has the dataflow open too, and each of them ran it.
 
-Ana asks the View Analyst. On Curio's scripted model it calls
+Ana asks the Network Fixer. On Curio's scripted model it calls
 ``network.check`` on the map, then ``view.select`` with the ten lines of those
 five places. The answer the model reads names exactly those lines, Ana's own
 among them, which the loader does not hand on. Her chat shows the check's
-card, and the maps of both tabs light the ten lines and no other, over the
-badge that says whose selection it is.
+card, a row for each of the five kinds, and the maps of both tabs light the ten
+lines and no other, over the badge that says whose selection it is.
 
 It fails without a WebGPU adapter, so it runs on test-gpu (runner_split.py).
 """
@@ -29,13 +29,14 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from .test_agent_view_select_e2e import AGENT_NAME, EDITOR_NAME, OWNER_NAME, Dataflow, badge_of
+from .test_agent_view_select_e2e import EDITOR_NAME, OWNER_NAME, Dataflow, badge_of
 from .test_map_edits_e2e import EDIT_TYPE, MAP_TYPE, NOTE, RUN_MS, _assert_framed, _wait_for_lit
 from .test_map_network_tools_e2e import _at
 from .utils import captured_agent_prompts, require_webgpu, run_all_and_wait, save_node_closeup
 
 pytestmark = pytest.mark.accounts
 
+AGENT, AGENT_NAME = "agent.curio.network-fixer@1", "Network Fixer"
 FRAMES = "agent-network-check"
 WALKS, EDIT, MAP = "check-walks", "check-edit", "check-map"
 #: The map's one layer, as its tab reads the chip it is written as, and the
@@ -63,9 +64,10 @@ LINES = {segment: [_at(*corner) for corner in corners] for segment, corners in C
 DRAWN, DRAWN_LINE = "new-1", [_at(8, 0), _at(11.95, 3)]
 #: The lines of the five places, which the agent selects.
 WRONG = ["new-1", "w04", "w07", "w10", "w11", "w12", "w13", "w14", "w15", "w16"]
-#: The card's rows and what each counts: w07, which w13 ends on, is among the crossings.
+#: The card's rows, one for each kind of problem, and what each counts.
 ROWS = {
-    "Ends short of a line": 1, "Crossings without a shared vertex": 2, "Near-duplicate lines": 1, "Cut-off parts": 1,
+    "Ends that stop short": 1, "Crossings with no shared corner": 1, "Ends on a line with no corner there": 1,
+    "Lines drawn twice": 1, "Parts cut off from the rest": 1,
 }
 
 WALKS_CODE = (
@@ -104,7 +106,7 @@ def _spec() -> dict:
                 "sourceHandle": "out", "targetHandle": "in"}
 
     return {"dataflow": {
-        "name": "The View Analyst checks a network", "task": "", "description": "", "packages": [], "datasets": [],
+        "name": "The Network Fixer checks a network", "task": "", "description": "", "packages": [], "datasets": [],
         "nodes": [
             node(WALKS, "curio.builtin/data-loading", 0, WALKS_CODE, "Sidewalks"),
             node(EDIT, EDIT_TYPE, 700, EDIT_CODE, "Map Editor"),
@@ -134,21 +136,21 @@ def _answer_read(dataflow) -> dict:
 
 
 def _lines_to_select(problems: list[dict]) -> list[str]:
-    """The lines *problems* name, but not the line a cut-off part is nearest to."""
+    """The lines *problems* name, but not the line a part cut off from the rest is nearest to."""
     named = {line for problem in problems for line in (problem["line"], *problem.get("lines", []))}
     return sorted(named | {problem["to"] for problem in problems if "to" in problem and problem["kind"] != "part"})
 
 
 @pytest.fixture()
 def dataflow(app_frontend, current_server: str, browser):
-    opened = Dataflow(app_frontend.base_url, current_server, browser, "network_check")
+    opened = Dataflow(app_frontend.base_url, current_server, browser, "network_check", AGENT, AGENT_NAME)
     try:
         yield opened
     finally:
         opened.close()
 
 
-def test_the_view_analyst_checks_a_network_and_every_tabs_map_lights_its_lines(dataflow):
+def test_the_network_fixer_checks_a_network_and_every_tabs_map_lights_its_lines(dataflow):
     ana = dataflow.person(dataflow.owner, OWNER_NAME, spec=_spec())
     dataflow.attach_agent()
     bob = dataflow.person(dataflow.editor, EDITOR_NAME)
@@ -167,7 +169,7 @@ def test_the_view_analyst_checks_a_network_and_every_tabs_map_lights_its_lines(d
         "The sidewalks do not join in five places, and I selected their ten lines on the map.",
     )
 
-    # The card in Ana's chat counts the places, and the change below it selects their lines.
+    # The card in Ana's chat counts the places of each kind, and the change below it selects their lines.
     check = panel.locator("[data-curio-network-check]")
     expect(check).to_contain_text(f"Network check: 5 problems in {len(WRONG)} lines", timeout=90000)
     for row, count in ROWS.items():

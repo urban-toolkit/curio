@@ -274,7 +274,7 @@ export interface AgentNetworkCheckPart {
   openEnds: number;
   /** How near two lines run that are one drawn twice, in metres. */
   beside: number;
-  /** How many lines each of the first cut-off parts has. */
+  /** How many lines each of the first parts cut off from the rest has. */
   parts: number[];
 }
 

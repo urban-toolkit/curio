@@ -18,8 +18,8 @@ export function checkTitle({ counts, lines, linesInProblems }: AgentNetworkCheck
   return `Network check: ${counted(problems, "problem")} in ${counted(linesInProblems, "line")}`;
 }
 
-/** What the row of the cut-off parts says: the lines of each, the first few
- * when there are more. */
+/** What the row of the parts cut off from the rest says: the lines of each, the
+ * first few when there are more. */
 function cutOffWords(count: number, parts: number[]): string {
   if (count === 0) return "Lines joined to nothing else.";
   const more = count - parts.length;
@@ -27,26 +27,31 @@ function cutOffWords(count: number, parts: number[]): string {
   return `Joined to nothing else: ${each}${more > 0 ? ` and ${number(more)} more` : ""}.`;
 }
 
-/** The card's rows. A line that others end on with no corner there counts
- * beside the crossings: either way the lines meet and share none. */
+/** The card's rows: a row for each of the five kinds of problem, by the names
+ * and in the order the `network-fixes` skill gives them. */
 export function checkRows({ counts, tolerance, beside, parts }: AgentNetworkCheckPart) {
   return [
     {
-      name: "Ends short of a line",
+      name: "Ends that stop short",
       text: `An end within ${number(tolerance)} m of a line, not on it.`,
       count: counts.end,
     },
     {
-      name: "Crossings without a shared vertex",
-      text: "Lines cross or meet with no corner there.",
-      count: counts.crossing + counts.touch,
+      name: "Crossings with no shared corner",
+      text: "Two lines cross and share no corner there.",
+      count: counts.crossing,
     },
     {
-      name: "Near-duplicate lines",
+      name: "Ends on a line with no corner there",
+      text: "They look joined, and no route passes.",
+      count: counts.touch,
+    },
+    {
+      name: "Lines drawn twice",
       text: `Two lines within ${number(beside)} m, side by side.`,
       count: counts.duplicate,
     },
-    { name: "Cut-off parts", text: cutOffWords(counts.part, parts), count: counts.part },
+    { name: "Parts cut off from the rest", text: cutOffWords(counts.part, parts), count: counts.part },
   ];
 }
 
