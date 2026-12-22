@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import re
+import zipfile
 from pathlib import Path
 from urllib.parse import quote, quote_plus, unquote
 
@@ -30,6 +31,9 @@ def corpus(tmp_path):
     (tmp_path / "p").mkdir()
     (tmp_path / "p" / "ok.json").write_text('{"hello": "world"}', encoding="utf-8")
     (tmp_path / "p" / "data.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+    with zipfile.ZipFile(tmp_path / "p" / "tiles.zip", "w") as tiles:
+        tiles.writestr("0a.jpg", b"\xff\xd8 the first tile")
+        tiles.writestr("0b.png", b"\x89PNG the second")
     (tmp_path / "index.json").write_text(
         json.dumps(
             {
@@ -51,6 +55,21 @@ def corpus(tmp_path):
                 "https://portal.example/boom": {"status": 500, "file": "p/ok.json"},
                 "https://portal.example/slow": {"error": "timeout"},
                 "https://portal.example/toobig": {"error": "too-large"},
+                "https://portal.example/tile?x=0": {
+                    "file": "p/tiles.zip",
+                    "member": "0a.jpg",
+                    "status": 200,
+                    "headers": {"Content-Type": "image/jpeg", "Content-Length": "17"},
+                },
+                "https://portal.example/tile?x=1": {
+                    "file": "p/tiles.zip",
+                    "member": "0b.png",
+                    "status": 200,
+                    "headers": {"Content-Type": "image/png"},
+                },
+                "https://portal.example/tile?x=2": {"file": "p/tiles.zip", "member": "0c.jpg", "status": 200},
+                "https://portal.example/tile?x=3": {"file": "p/lost.zip", "member": "0a.jpg", "status": 200},
+                "https://portal.example/tile?x=4": {"file": "p/data.csv", "member": "0a.jpg", "status": 200},
             }
         ),
         encoding="utf-8",
@@ -139,6 +158,37 @@ class TestFixtureDownload:
         t = T.FixtureDiscoveryTransport(corpus)
         with pytest.raises(DownloadTooLarge):
             t.download("https://portal.example/toobig", lambda b: None, max_bytes=1024)
+
+    def test_an_answer_kept_in_a_zip_with_others_comes_back_by_its_exact_address(self, corpus):
+        t = T.FixtureDiscoveryTransport(corpus)
+        first, second = [], []
+        result = t.download("https://portal.example/tile?x=0", first.append, max_bytes=1024)
+        t.download("https://portal.example/tile?x=1", second.append, max_bytes=1024)
+        assert (first, second) == ([b"\xff\xd8 the first tile"], [b"\x89PNG the second"])
+        assert (result.content_type, result.bytes_written) == ("image/jpeg", 17)
+        with pytest.raises(T.FixtureMissing):
+            t.download("https://portal.example/tile?x=0&y=0", first.append, max_bytes=1024)
+
+    def test_an_answer_in_a_zip_is_held_to_the_bound_too(self, corpus):
+        t = T.FixtureDiscoveryTransport(corpus)
+        with pytest.raises(DownloadTooLarge):
+            t.download("https://portal.example/tile?x=1", lambda b: None, max_bytes=14)
+
+    @pytest.mark.parametrize("url, lost", [
+        ("https://portal.example/tile?x=2", "0c.jpg could not be read from"),
+        ("https://portal.example/tile?x=3", "lost.zip"),
+        ("https://portal.example/tile?x=4", "not a zip file"),
+    ], ids=["no such member", "no such zip", "no zip at all"])
+    def test_a_zip_that_does_not_hold_the_answer_is_a_loud_miss(self, corpus, url, lost):
+        """Named with the URL, and with how to record it, as a URL the corpus
+        never recorded is."""
+        t = T.FixtureDiscoveryTransport(corpus)
+        got = []
+        with pytest.raises(T.FixtureMissing) as missed:
+            t.download(url, got.append, max_bytes=1024)
+        assert got == []
+        for word in (url, lost, "record_discovery_fixtures"):
+            assert word in str(missed.value)
 
     def test_the_server_ceiling_still_applies(self, corpus, monkeypatch):
         """A caller may ask for more than the server allows; it does not get it."""

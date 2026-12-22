@@ -26,11 +26,12 @@ from __future__ import annotations
 
 import json
 import os
+import zipfile
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.backend.app.common import sink_keys
+from utk_curio.backend.app.common import safe_archive, sink_keys
 from utk_curio.backend.app.common.egress_policy import url_origin
 from utk_curio.common import redaction
 from utk_curio.backend.app.discovery.domain.errors import (
@@ -300,6 +301,11 @@ class FixtureDiscoveryTransport:
     An ``error`` entry raises what the real transport would, which is how the
     federated partial-failure path and the oversized-download path get tested
     deterministically instead of being mocked at a higher level.
+
+    Many small files, such as the map tiles of a photo, are kept in one zip:
+    an entry whose ``file`` is a zip and that names a ``member`` of it is
+    downloaded as that member, and a zip or a member that is not there is as
+    loud a miss.
     """
 
     def __init__(self, root: Path | str) -> None:
@@ -329,6 +335,21 @@ class FixtureDiscoveryTransport:
                                           timed_out=error == "timeout")
         return entry
 
+    def _bytes(self, url: str, entry: dict) -> bytes:
+        """What *entry*, *url*'s, says the portal answered: its file, or the
+        member it names of its file, a zip."""
+        path, member = self.root / entry["file"], entry.get("member")
+        if member is None:
+            return path.read_bytes()
+        try:
+            with safe_archive.open_zip(path) as answers:
+                return answers.read(member)
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            raise FixtureMissing(
+                f"no recorded response for {url!r}: {member} could not be read from {path} ({exc}). Record one with "
+                f"scripts/record_discovery_fixtures.py."
+            ) from exc
+
     def json_get(self, url, *, credential=None, headers=None):
         return self.get_page(url, credential=credential, headers=headers)[0]
 
@@ -357,7 +378,7 @@ class FixtureDiscoveryTransport:
         # The headers are seen before the body, as the real transport sees them.
         if before_body is not None:
             before_body(dict(recorded), entry.get("finalUrl", url))
-        blob = (self.root / entry["file"]).read_bytes()
+        blob = self._bytes(url, entry)
         bound = min(int(max_bytes), int(ceiling or MAX_DISCOVERY_DOWNLOAD_BYTES))
         declared = recorded.get("Content-Length")
         # The real transport refuses on Content-Length BEFORE reading a body,
