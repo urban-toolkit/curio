@@ -184,7 +184,8 @@ def test_a_deleted_dataflows_dashboard_stops_drawing_within_30_seconds(client, a
     url = tiles.tile_url(tiles.link(client, _dashboard(flow), saved)["urlTemplate"])
     assert client.get(url).status_code == 200
 
-    assert client.delete(f"/api/projects/{flow}", headers=tiles.auth(token)).status_code == 204
+    deleted = client.delete(f"/api/projects/{flow}", headers=tiles.auth(token))
+    assert deleted.status_code == 204
     clock.now += 30
 
     assert _refused_link(client.get(url))

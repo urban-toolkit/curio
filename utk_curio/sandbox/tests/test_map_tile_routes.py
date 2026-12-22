@@ -144,7 +144,7 @@ class Sandbox:
             body = response.get_json() if response.mimetype == "application/json" else response.get_data()
             return response.status_code, body, response.headers
 
-    def open(self, name, *, session="mine", account=None, **body):
+    def opening(self, name, *, session="mine", account=None, **body):
         """The status and the body of the opening of the output *name*."""
         headers = {"X-Curio-Session": session, **({"X-Curio-Account": account} if account else {})}
         status, answer, sent = self.ask(
@@ -155,10 +155,10 @@ class Sandbox:
 
     def ready(self, name, **asked):
         """The answer of the opening of the output *name*, once it is ready."""
-        status, answer = self.open(name, **asked)
+        status, answer = self.opening(name, **asked)
         if status == 202:
             assert self.places.wait_for_builds(LONG), "its levels were never made"
-            status, answer = self.open(name, **asked)
+            status, answer = self.opening(name, **asked)
         assert (status, answer.get("state")) == (200, "ready"), answer
         return answer
 
@@ -298,7 +298,7 @@ def test_a_raster_is_ready_as_it_is_opened(sandbox):
     from utk_curio.common import map_tiles
 
     path = _write(sandbox.folder / "roofs.tif", _flat(200, 100, 50), tags={"TIFFTAG_COPYRIGHT": "A city, 2024"})
-    status, answer = sandbox.open(sandbox.stored(path))
+    status, answer = sandbox.opening(sandbox.stored(path))
 
     assert status == 200, answer
     key, degrees = answer.pop("key"), answer.pop("degrees")
@@ -336,12 +336,12 @@ def test_a_large_raster_is_being_prepared_until_its_levels_are_made(sandbox):
     output = sandbox.stored(path)
     build = sandbox.reads.hold("map_tiles.overviews")
 
-    status, preparing = sandbox.open(output)
+    status, preparing = sandbox.opening(output)
 
     key = preparing["key"]
     assert (status, preparing) == (202, {"state": "preparing", "key": key})
     assert build.began.acquire(timeout=LONG), "nothing made its levels"
-    assert sandbox.open(output) == (202, preparing)
+    assert sandbox.opening(output) == (202, preparing)
     assert sandbox.tile(key, ZOOM, *CORNER) == _refused(503, "preparing", "it is being prepared for the map")
     build.go.set()
     assert sandbox.ready(output)["key"] == key
@@ -358,8 +358,8 @@ def test_a_part_of_an_output_is_opened_by_its_place(sandbox):
     red, green = (sandbox.color(sandbox.ready(output, part=part)["key"]) for part in (0, 1))
 
     assert _near(red, RED) and _near(green, GREEN)
-    assert sandbox.open(output, part=2) == _refused(404, "not-found", "it has no part 2")
-    assert sandbox.open(output) == _refused(
+    assert sandbox.opening(output, part=2) == _refused(404, "not-found", "it has no part 2")
+    assert sandbox.opening(output) == _refused(
         422, "not-a-raster", "it is neither a raster nor the rows of a raster collection")
 
 
@@ -405,7 +405,7 @@ def test_a_table_of_raster_files_is_opened_in_two_calls(sandbox, monkeypatch):
     table, _files, where = _a_collection(sandbox, monkeypatch)
     output = sandbox.stored(table)
 
-    assert sandbox.open(output) == (200, {"state": "collections", "collections": ["scenes"]})
+    assert sandbox.opening(output) == (200, {"state": "collections", "collections": ["scenes"]})
     assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
 
     answer = sandbox.ready(output, **where)
@@ -450,9 +450,9 @@ def test_a_collection_whose_files_cannot_be_read_is_refused(here, monkeypatch):
         ({"indexes": {"scenes": str(elsewhere)}}, _refused(422, "not-available", (
             "the index of its collection 'scenes' is not in a folder this sandbox reads from"))),
     ):
-        assert here.open(output, **{**where, **given}) == refused
+        assert here.opening(output, **{**where, **given}) == refused
     files[2].unlink()
-    assert here.open(output, **where) == _refused(422, "files-missing", (
+    assert here.opening(output, **where) == _refused(422, "files-missing", (
         "1 of its 3 files is not on this machine yet: blue.tif; cache the collection's files first"))
     assert here.sources() == []
 
@@ -474,7 +474,7 @@ def test_an_output_that_is_not_there_for_its_reader_reaches_nothing(sandbox):
         (output, "another"), ("1700000000000_abcdef01", "mine"), (str(path), "mine"), (f"../{path.name}", "mine"),
         (forgotten, session), (no_more, "mine"),
     ):
-        assert sandbox.open(name, session=reader) == NOT_THERE, name
+        assert sandbox.opening(name, session=reader) == NOT_THERE, name
     assert sandbox.sources() == []
 
 
@@ -522,7 +522,7 @@ def test_a_layer_over_an_accounts_private_file_is_drawn_for_that_account_alone(t
     with _sandbox_in(two_accounts.base, monkeypatch, two_accounts.config) as sandbox:
         output = sandbox.stored(_layer(two_accounts.base / "layer.vrt", cells))
 
-        answers = {account: sandbox.open(output, account=account) for account in order}
+        answers = {account: sandbox.opening(output, account=account) for account in order}
 
         assert answers["42"] == _refused(422, "unreadable", (
             "it reads cells.tif, which cannot be opened for this account"))
@@ -577,7 +577,7 @@ def test_what_is_kept_of_a_raster_goes_once_its_file_is_another(here, change):
     assert here.tile(key, ZOOM, *CORNER) == _refused(
         404, "not-found", "it is not open here any more; ask for its map tiles again")
     if change == "gone":
-        assert here.open(output) == NOT_THERE
+        assert here.opening(output) == NOT_THERE
     else:
         again = here.ready(output)["key"]
         assert again != key and _near(here.color(again), GREEN)
@@ -601,7 +601,7 @@ def test_a_raster_whose_file_changes_as_it_is_opened_is_refused_for_now(sandbox)
     # Its cells are read by then, and the file is the one it was, written over.
     sandbox.reads.after["map_tiles.open"] = lambda: path.write_bytes(other)
 
-    assert sandbox.open(output) == _refused(503, "unavailable", "its file changed as it was opened; try again")
+    assert sandbox.opening(output) == _refused(503, "unavailable", "its file changed as it was opened; try again")
     assert sandbox.sources() == []
 
     sandbox.reads.after.clear()
@@ -643,7 +643,7 @@ def test_what_is_kept_of_a_saved_output_outlasts_the_stores_week(here, monkeypat
     key = here.ready(output, savedPath=str(saved))["key"]
 
     assert here.sweep() == {"forgotten": 1, "mapTiles": 0}
-    assert here.open(output) == NOT_THERE
+    assert here.opening(output) == NOT_THERE
     assert here.ready(output, savedPath=str(saved))["key"] == key
     assert _near(here.color(key), GREEN)
 

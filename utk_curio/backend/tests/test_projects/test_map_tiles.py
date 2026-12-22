@@ -433,7 +433,8 @@ def test_a_deleted_dataflows_tiles_are_refused_within_30_seconds(client, alice, 
     url = tiles.tile_url(tiles.link(client, _canvas(flow), "flood", token=token)["urlTemplate"])
     assert client.get(url).status_code == 200
 
-    assert client.delete(f"/api/projects/{flow}", headers=tiles.auth(token)).status_code == 204
+    deleted = client.delete(f"/api/projects/{flow}", headers=tiles.auth(token))
+    assert deleted.status_code == 204
     clock.now += 29.9
     remembered = client.get(url).status_code
     clock.now += 0.1
