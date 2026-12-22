@@ -1059,6 +1059,10 @@ class TestAnAddedRowIsLabelledAsTheTablesRowsAre:
                      pd.Index([datetime.date(2024, 5, 1), datetime.date(2024, 5, 2), datetime.date(2024, 5, 3), None], name="day"),
                      id="dates, one line's sent"),
         pytest.param(pd.Index([4, 7], name="fid"), {}, {}, pd.Index([4, 7, 8, 9], name="fid"), id="numbers with a name"),
+        pytest.param(pd.Index([4, 7], name="fid"), {"fid": 12}, {}, pd.Index([4, 7, 12, 13], name="fid"),
+                     id="numbers with a name, one line's sent"),
+        pytest.param(pd.Index([4, 7], name="fid"), {"fid": 12}, {"fid": 12}, pd.Index([4, 7, 12, 13], name="fid"),
+                     id="numbers with a name, both lines sent one"),
         pytest.param(pd.Index([0.5, 1.5], name="km"), {"km": 2.5}, {}, pd.Index([0.5, 1.5, 2.5, None], name="km", dtype=float),
                      id="lengths, one line's sent"),
         pytest.param(pd.Index([True, False], name="open"), {"open": True}, {},
@@ -1077,6 +1081,26 @@ class TestAnAddedRowIsLabelledAsTheTablesRowsAre:
         assert sorted(stored.columns) == ["geometry", "kind", "segment_id"]
         assert stored["segment_id"].tolist() == [1, 2, 3, 4]
         assert stored["kind"].tolist() == ["path", "path", "path", "steps"]
+
+    def test_the_rest_of_a_split_line_takes_the_next_number_and_a_line_says_so(self, workspace, capsys):
+        """Split sends the rest of a line with the line's own values, its
+        number among them, which the first part keeps: a number names one row,
+        as a street does not. A number no row has is the new row's."""
+        from utk_curio.sandbox.util import parsers
+
+        table = self._edited(
+            pd.Index([4, 7], name="fid"),
+            {"op": "geometry", "ids": [1], "geometry": {"type": "LineString", "coordinates": [[0, 0], [0.5, 0]]}},
+            {"op": "add", "id": 3, "geometry": {"type": "LineString", "coordinates": [[0.5, 0], [1, 0]]},
+             "values": {"kind": "path", "fid": 4}},
+            self._line(4, {"fid": 12}),
+        )
+        said = [line for line in capsys.readouterr().out.splitlines() if "labels its rows" in line]
+        assert said == ["Map Editor: the input labels its rows by fid, and a row has 4 already; the add of 3 takes 8."]
+        stored = parsers.load_from_duckdb(parsers.save_to_duckdb(table))
+        pd.testing.assert_index_equal(stored.index, pd.Index([4, 7, 8, 12], name="fid"))
+        assert stored["segment_id"].tolist() == [1, 2, 3, 4]
+        assert sorted(stored.columns) == ["geometry", "kind", "segment_id"]
 
     def test_lines_with_one_label_or_none_are_told_apart_by_their_id(self, workspace):
         from utk_curio.sandbox.util import parsers

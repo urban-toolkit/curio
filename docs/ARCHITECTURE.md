@@ -876,10 +876,11 @@ whose code is its only state: one call of `curio_edit_features`
   table's rows have (`_with_added_labels`), since a geo table whose labels mix
   kinds stops the node at its save: the feature's value for a level that has a
   name, which the page shows as a column, or, without one, the next whole number,
-  or the feature's id as text among texts. Among dates, or in several levels, a row
-  given no label has none. An Autark compute node's
-  layers reach it as GeoDataFrames that keep `layerName` and `layerType` in
-  their `metadata`, in process and in the isolated child alike
+  or the feature's id as text among texts. A whole number another row has, as the
+  rest of a split line brings, gives way to the next, which the run prints.
+  Among dates, or in several levels, a row given no label has none. An Autark
+  compute node's layers reach it as GeoDataFrames that keep `layerName` and
+  `layerType` in their `metadata`, in process and in the isolated child alike
   ([`util/stored_inputs.py`](../utk_curio/sandbox/util/stored_inputs.py)): one
   layer is one such frame, which it edits and hands on as a table.
 - `utk_curio/sandbox/util/feature_edits_code.py` is the node's reader ported to

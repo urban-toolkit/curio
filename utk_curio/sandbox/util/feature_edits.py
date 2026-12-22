@@ -28,7 +28,8 @@ that write, a ``column`` and a ``value``:
   the node's ``crs``), its ``values`` and its ``id``, written into the ``key``
   column; it names no features. In a table, its row is labelled as the others
   are (``_with_added_labels``): a value named after a level of the labels,
-  which the node shows as a column, is the row's label there;
+  which the node shows as a column, is the row's label there, unless it is a
+  whole number another row has;
 - ``geometry`` gives the features it names a new ``geometry``, a shape redrawn
   on the map, in its own ``crs`` as an add's is;
 - ``add_column`` adds ``column`` to every feature with ``value`` as its value,
@@ -937,7 +938,8 @@ def _with_added_labels(index, rows, layer_label):
     numbers, and its id as text in one labelled by texts, with a number after
     it when a row has that label. Any other label would say what no one said,
     so the row has none: among dates, or in each of several levels. A value
-    that is no label of the level's kind is left out, and a line says so."""
+    that is no label of the level's kind is left out, and a whole number
+    another row has gives way to the next; a line says either."""
     import pandas as pd
 
     if not rows:
@@ -957,7 +959,7 @@ def _with_added_labels(index, rows, layer_label):
         # What a label made for a row is not: a text the table has, or a number up to its largest.
         taken = None
         if index.nlevels == 1 and numbered:
-            taken = {held.max() if len(held) else len(level) - 1}
+            taken = {held.max()} if len(held) else set()
         elif index.nlevels == 1 and kind == "string":
             taken = set(held)
         cells = []
@@ -974,12 +976,19 @@ def _with_added_labels(index, rows, layer_label):
                         f"the add of {feature_id} leaves it out."
                     )
             if taken is not None:
-                if cell is None:
-                    label, count = math.floor(max(taken)) + 1 if numbered else str(feature_id), 1
+                # The rest of a line Split cuts brings the line's number, which the first part keeps.
+                repeated = numbered and cell is not None and (value in level or value in taken)
+                if cell is None or repeated:
+                    label, count = math.floor(max(taken, default=len(level) - 1)) + 1 if numbered else str(feature_id), 1
                     while label in taken:
                         count += 1
                         label = f"{feature_id}-{count}"
                     cell = pd.Series([label])
+                if repeated:
+                    print(
+                        f"{_NAME}: {layer_label} labels its rows by {name}, and a row has {value} already; "
+                        f"the add of {feature_id} takes {label}."
+                    )
                 taken.update(cell)
             cells.append(cell)
         labelled = [pd.Index(cell) for cell in cells if cell is not None]
