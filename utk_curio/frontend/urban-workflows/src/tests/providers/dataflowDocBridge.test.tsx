@@ -554,6 +554,31 @@ describe("the dataflow's own fields, connections and scenarios", () => {
         }
     });
 
+    test("an output its node ran nothing for goes on, and leaves the run waiting and a stale node stale", async () => {
+        await open(serverDoc(spec().dataflow));
+        act(() => api.playAllNodes());
+        await flush();
+        expect(api.isRunActive).toBe(true);
+        act(() => api.markNodeStale("n"));
+        const triggersOfM = () => canvasNode("m").data.triggerExec ?? 0;
+        const triggered = triggersOfM();
+
+        // As a chart hands on its input once a selection came back on it.
+        const goesOn = { path: "rows-with-a-selection", dataType: "outputs" };
+        act(() => canvasNode("n").data.outputCallback("n", goesOn, { ranNothing: true }));
+        await flush();
+        expect(canvasNode("m").data.input).toEqual(goesOn);
+        expect(triggersOfM()).toBe(triggered);
+        expect(api.nodeExecStatus.n).toBe("stale");
+
+        act(() => canvasNode("n").data.outputCallback("n", { path: "rows-of-n", dataType: "outputs" }));
+        await flush();
+        expect(triggersOfM()).toBe(triggered + 1);
+        expect(api.nodeExecStatus.n).toBe("executed");
+        act(() => api.cancelRun());
+        await flush();
+    });
+
     test("a node another tab adds and removes before this canvas draws it stays out of the doc", async () => {
         await open(serverDoc(spec().dataflow));
         // The node's change and its removal, with no render between them.

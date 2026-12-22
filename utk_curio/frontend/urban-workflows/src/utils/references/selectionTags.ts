@@ -70,16 +70,24 @@ export type SelectionState = { ids: SelectionId[] } | { count: number };
 const isCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value >= 0;
 
-/** What marks the selection a chart drawn again tells the flow it put back
- * from its tags (#884, `hook/useVega`): no new selection of a person's. */
+/** What marks a selection a view tells the flow as it draws, with nobody
+ * selecting: the one a chart drawn again put back from its tags (#884,
+ * `hook/useVega`), a brush its spec starts with, one it holds over new rows,
+ * or one the draw took off. No new selection of a person's. */
 export const DRAWN_AGAIN = "drawnAgain";
 
-/** Whether the newest select of *details* (the one at priority 1) is what a
- * chart drawn again put back from its tags. */
+/** Whether the newest select of *details* (the one at priority 1) is one its
+ * view told as it drew. */
 export function isDrawnAgainReport(details: unknown): boolean {
   if (!details || typeof details !== "object") return false;
   const newest = Object.values(details as Record<string, any>).find((select) => select?.priority === 1);
   return newest?.[DRAWN_AGAIN] === true;
+}
+
+/** Whether a view told *details* by itself: it only declares its selects, or
+ * tells one as it draws. */
+export function isToldByItself(details: unknown): boolean {
+  return !isNewSelection(details) || isDrawnAgainReport(details);
 }
 
 /**
@@ -255,11 +263,10 @@ export function holdsSelection(details: unknown): boolean {
 
 /**
  * Whether *details*, reported after *previous*, change what the view's tags
- * hold: a new selection, or one that clears a selection *previous* held. A
- * chart reports its empty selects at priority 1 as it first draws (its signal
- * listeners hear the first pulse), and that clears nothing by itself: a view
- * drawn again puts back the selection its tags hold, or empties them (#884,
- * `hook/useVega` and `useSelectionTags`'s `clearViewTags`).
+ * hold: a new selection, or one that clears a selection *previous* held. An
+ * empty one after an empty one clears nothing by itself: a view drawn again puts
+ * back the selection its tags hold, or empties them (#884, `hook/useVega` and
+ * `useSelectionTags`'s `clearViewTags`).
  */
 export function changesSelection(previous: unknown, details: unknown): boolean {
   return isNewSelection(details) && (holdsSelection(details) || holdsSelection(previous));

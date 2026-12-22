@@ -10,7 +10,9 @@
  * 4. each table a source after compute makes.
  *
  * A raster goes on as it came. A node whose document only draws its input (a
- * map or a plot, no data source, no pass) hands on its input as it came.
+ * map or a plot, no data source, no pass) hands on its input as it came, and
+ * hands it on again, with nothing run, once a Data Pool sends a selection back
+ * on one of several.
  *
  * So a map that loads tables or runs passes hands on what it loads and
  * computes, as a compute step does: example 38's node hands on its roads with
@@ -107,12 +109,14 @@ jest.mock(
 import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
 import { rasterEnvelope } from '../../../adapters/node/autkDataCompile';
 import { askPage, forgetPageSteps } from '../../../services/runs/dashboardRunSteps';
+import { markSelectionEcho } from '../../../utils/selectionEcho';
 import {
   drawnExports,
   flowDashboard,
   grammarComputes,
   grammarLoads,
   grammarRuns,
+  heldDraws,
   inputsByPath,
   resetAutkNodeMocks,
   showToast,
@@ -203,8 +207,14 @@ const valuesOf = (fc: any, column: string) => fc.features.map((f: any) => f.prop
 
 type MountedNode = {
   run: (spec: object) => Promise<void>;
+  /** Run *spec*, waiting only for the run to start: *ended* settles once it has ended. */
+  start: (spec: object) => Promise<{ ended: Promise<void> }>;
+  /** Hand the node *input* in place of the one it has. */
+  feed: (input: unknown) => Promise<void>;
   /** What the node handed the nodes below it, each time it handed something on. */
   handedOn: () => any[];
+  /** How each went on (`OutputOptions`), undefined for what a run made. */
+  howHandedOn: () => any[];
   lastOutput: () => any;
 };
 
@@ -213,11 +223,12 @@ function mountNode(nodeId: string, { input = '', jsInterpreter }: { input?: unkn
   const outputCallback = jest.fn();
   const setOutput = jest.fn();
   let apply: (spec: string) => Promise<void> = async () => { };
+  let fed = input;
   const Probe: React.FC = () => {
     const behavior = useAutkGrammarBehavior(
       {
         nodeId,
-        input,
+        input: fed,
         defaultCode: '{}',
         outputCallback,
         interactionsCallback: jest.fn(),
@@ -228,12 +239,26 @@ function mountNode(nodeId: string, { input = '', jsInterpreter }: { input?: unkn
     apply = behavior.applyGrammar as (spec: string) => Promise<void>;
     return <>{behavior.contentComponent}</>;
   };
-  render(<Probe />);
+  const mounted = render(<Probe />);
   return {
     run: async (spec) => {
       await act(async () => { await apply(JSON.stringify(spec)); });
     },
+    start: async (spec) => {
+      let ended: Promise<void> = Promise.resolve();
+      await act(async () => { ended = apply(JSON.stringify(spec)); });
+      return { ended };
+    },
+    feed: async (next) => {
+      fed = next;
+      await act(async () => {
+        mounted.rerender(<Probe />);
+        // The highlights are lit once the input is read again.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    },
     handedOn: () => outputCallback.mock.calls.map((call) => call[1]),
+    howHandedOn: () => outputCallback.mock.calls.map((call) => call[2]),
     lastOutput: () => setOutput.mock.calls[setOutput.mock.calls.length - 1]?.[0],
   };
 }
@@ -434,6 +459,83 @@ describe('guards: what does not change', () => {
     expect(node.lastOutput()).toEqual(expect.objectContaining({ code: 'success' }));
     const [handed] = node.handedOn();
     expect(namesAndTypes(handed)).toEqual([['streets', 'roads']]);
+  });
+});
+
+describe('a selection a Data Pool sends back goes on, so the nodes below show it too', () => {
+  const MAP = { map: { layerRefs: [{ dataRef: 'lanes' }] } };
+  const RAILS = { dataType: 'geodataframe', data: streets(), layerName: 'rails', layerType: 'roads' };
+  /** Two inputs, *lanes* the first. */
+  const two = (lanes: unknown) => ({ dataType: 'outputs', data: [lanes, RAILS] });
+  /** The lanes as a Data Pool sends them back, the first of them picked. */
+  const picked = () => markSelectionEcho({
+    ...LANES,
+    data: {
+      ...LANES.data,
+      features: LANES.data.features.map((f: any, i: number) => ({ ...f, properties: { ...f.properties, interacted: i === 0 ? '1' : '0' } })),
+    },
+  });
+
+  test('from a node that only draws its several inputs, with nothing run', async () => {
+    const node = mountNode('draws-two', { input: two(LANES) });
+    await node.run(MAP);
+
+    const back = two(picked());
+    await node.feed(back);
+
+    expect(node.handedOn()).toHaveLength(2);
+    expect(node.handedOn()[1]).toBe(back);
+    expect(node.howHandedOn()).toEqual([undefined, { ranNothing: true }]);
+    expect(grammarRuns).toHaveLength(1);
+  });
+
+  test('once the node has drawn, when it came while it drew', async () => {
+    let endDraw: () => void = () => undefined;
+    heldDraws.until = new Promise((resolve) => { endDraw = resolve; });
+    const first = two(LANES);
+    const node = mountNode('draws-held', { input: first });
+    const { ended } = await node.start(MAP);
+
+    const back = two(picked());
+    await node.feed(back);
+    expect(node.handedOn()).toEqual([]);
+
+    await act(async () => { endDraw(); await ended; });
+    expect(node.handedOn()).toHaveLength(2);
+    expect(node.handedOn()[0]).toBe(first);
+    expect(node.handedOn()[1]).toBe(back);
+    expect(node.howHandedOn()).toEqual([undefined, { ranNothing: true }]);
+  });
+
+  test.each([
+    ['of one input', LANES, () => picked(), MAP],
+    ['that computes a table too', two(LANES), () => two(picked()), {
+      compute: [pass('lanes', 'twice', { outputTableName: 'lane_twice', layerType: 'roads' })],
+      map: { layerRefs: [{ dataRef: 'lane_twice', getFnv: 'twice' }] },
+    }],
+  ])('guard: from a node %s, at its next run alone', async (_, input, back, document) => {
+    const node = mountNode('hands-on-at-runs', { input });
+    await node.run(document);
+
+    await node.feed(back());
+    expect(node.handedOn()).toHaveLength(1);
+
+    await node.run(document);
+    expect(node.howHandedOn()).toEqual([undefined, undefined]);
+  });
+
+  test('guard: on new rows, once the node has drawn them', async () => {
+    const node = mountNode('draws-new-rows', { input: two(LANES) });
+    await node.run(MAP);
+
+    await node.feed(two({ ...LANES }));
+    const back = two(picked());
+    await node.feed(back);
+    expect(node.handedOn()).toHaveLength(1);
+
+    await node.run(MAP);
+    expect(node.handedOn()).toHaveLength(2);
+    expect(node.handedOn()[1]).toBe(back);
   });
 });
 

@@ -35,6 +35,7 @@ import {
   resetAgentSelections,
   showAgentSelection,
 } from '../../../utils/references/agentSelections';
+import { DRAWN_AGAIN } from '../../../utils/references/selectionTags';
 import { flowDashboard, grammarRuns as mockRuns, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
 import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu, type MountedAutkNode } from '../../_support/autkNode';
 import { UNIT_ROW, drawnAt, unitsCollection } from '../../_support/keyedSelections';
@@ -150,12 +151,13 @@ describe("an agent's selection in an Autark node's map", () => {
     await node.run(KEYED_MAP);
     await lit();
 
+    // Both are the draw's: a linked view keeps a newer click of another view.
     const sent = node.interactions.mock.calls.slice(before).map(([details]) => details.autk_selection);
     expect(sent[0]).toEqual({
       type: VisInteractionType.UNDETERMINED, data: [], priority: 1, source: NodeType.AUTK_GRAMMAR,
-      layerRef: 'input_0', [AGENT_CHANGE]: null,
+      layerRef: 'input_0', [DRAWN_AGAIN]: true, [AGENT_CHANGE]: null,
     });
-    expect(sent[sent.length - 1]).toEqual({ ...picked([103]), [AGENT_CHANGE]: 'change-1' });
+    expect(sent[sent.length - 1]).toEqual({ ...picked([103]), [DRAWN_AGAIN]: true, [AGENT_CHANGE]: 'change-1' });
     expect(lastHighlight(mockRuns[1])).toEqual(['input_0', [unitAt(103)]]);
   });
 
@@ -197,5 +199,33 @@ describe("an agent's selection in one view of an Autark node of several", () => 
     expect(agentSelectionStatus(NODE, 'city')).toEqual(expect.objectContaining({ state: 'shown', here: 1 }));
     // An entry for the node's one view names no view of a node of several.
     expect(agentSelectionStatus(NODE, NODE_VIEW)).toBeUndefined();
+  });
+
+  // The flow reads the last report of a moment: the one that puts the agent's
+  // selection back says the brush is gone too.
+  test('put back by a draw, it is told with the brush the draw took off the other view, and a brush after it with no mark', async () => {
+    const node = await drawn(TWO_VIEWS, { sharedSelections: { city: entry([103]) } });
+    act(() => mockRuns[0].brushOn('input_0', [1, 2]));
+    const lastSent = () => node.interactions.mock.calls[node.interactions.mock.calls.length - 1][0];
+    const plot = Object.keys(lastSent()).find((key) => key !== 'autk_selection@city') as string;
+    expect(lastSent()[plot]).toEqual(expect.objectContaining({ type: VisInteractionType.POINT, priority: 1 }));
+
+    await node.run(TWO_VIEWS);
+    await lit();
+
+    expect(lastSent()).toEqual({
+      'autk_selection@city': { ...picked([103]), [DRAWN_AGAIN]: true, [AGENT_CHANGE]: 'change-1' },
+      [plot]: {
+        type: VisInteractionType.UNDETERMINED, data: [], priority: 0, source: NodeType.AUTK_GRAMMAR,
+        layerRef: 'input_0', [DRAWN_AGAIN]: true,
+      },
+    });
+
+    act(() => mockRuns[1].brushOn('input_0', [2]));
+    expect(lastSent()).toEqual({
+      'autk_selection@city': { ...picked([103]), priority: 0, [AGENT_CHANGE]: 'change-1' },
+      [plot]: expect.objectContaining({ type: VisInteractionType.POINT, priority: 1 }),
+    });
+    expect(lastSent()[plot]).not.toHaveProperty(DRAWN_AGAIN);
   });
 });

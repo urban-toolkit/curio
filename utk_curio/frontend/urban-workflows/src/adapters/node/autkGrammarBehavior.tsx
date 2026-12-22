@@ -40,6 +40,7 @@ import {
     AGENT_CHANGE,
     NODE_VIEW,
     agentChangeOfSelect,
+    agentChangeWasShown,
     agentSelectionEntries,
     agentSelectionStatus,
     onShowAgentSelection,
@@ -49,10 +50,11 @@ import {
     type AgentSelectionEntry,
 } from '../../utils/references/agentSelections';
 import { AUTK_SELECTION, autkSelectionKey, byAutkLayer, type AutkSelect } from '../../utils/autkSelects';
+import { DRAWN_AGAIN } from '../../utils/references/selectionTags';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
 import { withChipPlaceholders } from '../../utils/references/codeReferences';
-import { selectionEchoSource } from '../../utils/selectionEcho';
+import { echoedCircles, isSelectionEcho, selectionEchoSource } from '../../utils/selectionEcho';
 import {
     SANDBOX_BACKEND_URL_TOKEN,
     autkTableKey,
@@ -416,6 +418,10 @@ export const useAutkGrammarBehavior = (
     // param. Kept until the node is drawn again, which empties those that
     // held a selection.
     const heldSelectsRef = useRef<Map<string, AutkSelect>>(new Map());
+    // The empty selects a draw tells of the picks it lost, while it puts the
+    // agents' selections back: the flow reads the last report of a moment, so
+    // each of those holds them too.
+    const lostSelectsRef = useRef<Array<[string, AutkSelect]>>([]);
     // Disposer for the map canvas's window-bound pointer listeners (the
     // press guard), cleared and re-populated on
     // each applyGrammar run with a map, and on unmount.
@@ -492,6 +498,19 @@ export const useAutkGrammarBehavior = (
     // stale data object (grammar subscriptions outlive individual renders).
     const dataRef = useRef(data);
     useEffect(() => { dataRef.current = data; });
+    // The input this node last handed on as it came, when its last run only
+    // drew its input (runGrammar); null while other rows wait to be drawn.
+    const handedInputRef = useRef<unknown>(null);
+    // Hands that input on again with the selection that came back on one of
+    // several since, so the nodes below show it too. An input that is one
+    // table goes on at a run alone, as in a Vega chart (hook/useVega.ts).
+    const handOnSelection = () => {
+        const { input } = dataRef.current;
+        const handed = handedInputRef.current;
+        if (handed === null || input === handed || isSelectionEcho(input) || echoedCircles(input, handed).length === 0) return;
+        handedInputRef.current = input;
+        handOn(input, { ranNothing: true });
+    };
     // The node's own selection, sent as its view's: a pick or a brush of
     // autk-map's or autk-plot's, in the view that made it, or a pick a Map
     // Editor node's tools make on the map it edits. A node of one
@@ -499,13 +518,14 @@ export const useAutkGrammarBehavior = (
     // view's select it holds, as a Vega-Lite chart sends its params, each
     // under its view's key, the one made now at priority 1 and the others at
     // 0, oldest first (utils/autkSelects). Each is kept, so a draw that is
-    // not an edit's says each selection is gone (below).
+    // not an edit's says each selection is gone (below). One a draw puts back
+    // (*drawnAgain*) is marked so in that report alone.
     // The sync whose rows light: the last asked, which reads the newest selections.
     const syncTurnRef = useRef(0);
     // What the node last asked a grammar to light on each view, by the view's
     // key (autkViews `lightViews`), for the grammar it asked.
     const litRef = useRef<{ grammar: any; lit: Map<string, string> }>({ grammar: null, lit: new Map() });
-    const sendOwnSelection = useCallback((selection: SentSelection, view?: Pick<DrawnView, 'kind' | 'index'>) => {
+    const sendOwnSelection = useCallback((selection: SentSelection, view?: Pick<DrawnView, 'kind' | 'index'>, drawnAgain = false) => {
         // autk-map lights a pick on the map that made it, and the grammar's
         // links carry a pick or a brush on to the views they join: what the
         // views light is no longer what the node last asked, so the next
@@ -518,9 +538,9 @@ export const useAutkGrammarBehavior = (
         if (detail) held.set(key, detail);
         const details = key === AUTK_SELECTION
             ? selection
-            : Object.fromEntries([...held].map(([k, select]) => [k, { ...select, priority: k === key ? 1 : 0 }]));
+            : Object.fromEntries([...lostSelectsRef.current, ...held].map(([k, select]) => [k, { ...select, priority: k === key ? 1 : 0 }]));
         const d = dataRef.current;
-        d.interactionsCallback?.(details, d.nodeId);
+        d.interactionsCallback?.(drawnAgain ? { ...details, [key]: { ...details[key], [DRAWN_AGAIN]: true } } : details, d.nodeId);
     }, []);
     // The document as written, its chips unresolved: what a run's record
     // holds, since the provenance drawer puts a run's code back in the editor.
@@ -797,10 +817,14 @@ export const useAutkGrammarBehavior = (
             : { type: VisInteractionType.UNDETERMINED, data: [], priority: 1, source: NodeType.AUTK_GRAMMAR, layerRef: held?.layerRef };
         sendOwnSelection({ [EDIT_SELECTION]: { ...select, ...agentMark(null) } }, view);
     };
-    /** Puts *entry*'s selection, the input rows *picked* of *layer*, into *view*, sent as a pick on them sends it, marked. */
+    /**
+     * Puts *entry*'s selection, the input rows *picked* of *layer*, into
+     * *view*, sent as a pick on them sends it, marked, and as a draw's too when
+     * one puts it back (*drawnAgain*).
+     */
     const putAgentIn = (
         key: string, view: DrawnView & { workspace: string | undefined }, entry: AgentSelectionEntry,
-        layer: { layer: string; fields: string[] }, features: readonly any[], picked: number[],
+        layer: { layer: string; fields: string[] }, features: readonly any[], picked: number[], drawnAgain: boolean,
     ) => {
         if (!agentShownRef.current.has(key)) {
             agentBeforeRef.current.set(key, heldSelectsRef.current.get(selectionKeyOf(panesRef.current, view)));
@@ -818,15 +842,16 @@ export const useAutkGrammarBehavior = (
                 layerRef: rowsTableOf(layer.layer, view.workspace),
                 ...agentMark(entry.changeId),
             },
-        }, view);
+        }, view, drawnAgain);
     };
     /**
      * Brings each view of the last draw to the entries the dataflow holds now:
      * an entry's selection put in, replaced or taken off, a view whose layer
      * no longer names the entry's field said to have lost it; then the views
-     * light again.
+     * light again. *drawn*: the draw itself asks, which puts back what the
+     * views it replaced had shown.
      */
-    const settleAgentSelections = () => {
+    const settleAgentSelections = (drawn = false) => {
         if (!grammarRef.current || !specRef.current) return;
         const entries = agentEntriesRef.current;
         let relight = false;
@@ -859,7 +884,7 @@ export const useAutkGrammarBehavior = (
                 continue;
             }
             if (agentShownRef.current.get(key) !== entry.changeId) {
-                putAgentIn(key, view, entry, layer, features, picked);
+                putAgentIn(key, view, entry, layer, features, picked, drawn && agentChangeWasShown(data.nodeId, key, entry.changeId));
                 relight = true;
             }
             tellAgentStatus(key, { changeId: entry.changeId, state: 'shown', here, kind });
@@ -1245,6 +1270,7 @@ export const useAutkGrammarBehavior = (
         // and leaves the node's last drawing as it is, for the drawing after
         // it to let go as it starts.
         if (signal?.aborted) return;
+        if (!preview) handedInputRef.current = null;
         if (arrangement) {
             // The rows of panes the notebook sizes the node's cell by
             // (notebookOutputBox), set as the run starts: the cell can take
@@ -2216,21 +2242,24 @@ export const useAutkGrammarBehavior = (
                 // edit keeps it: the pick stays to edit again, and lights up
                 // on the new map below.
                 // Each view's: every select that held a selection is sent
-                // empty, under the key it was sent under.
+                // empty, under the key it was sent under, marked as the draw's
+                // (DRAWN_AGAIN).
                 // An agent's selection one held is told so marked, as no
                 // person's: the draw puts it back below (settleAgentSelections).
                 const lost = preview ? [] : [...heldSelectsRef.current].filter(([, select]) => holdsSelection(select));
+                const emptied = lost.map(([key, select]): [string, AutkSelect] => [key, {
+                    type: VisInteractionType.UNDETERMINED,
+                    data: [],
+                    priority: 1,
+                    source: NodeType.AUTK_GRAMMAR,
+                    layerRef: select.layerRef,
+                    [DRAWN_AGAIN]: true,
+                    ...(agentChangeOfSelect(select) !== null ? agentMark(null) : {}),
+                }]);
                 if (!preview) heldSelectsRef.current = new Map();
-                if (lost.length > 0) {
+                if (emptied.length > 0) {
                     const d = dataRef.current;
-                    d.interactionsCallback?.(Object.fromEntries(lost.map(([key, select]) => [key, {
-                        type: VisInteractionType.UNDETERMINED,
-                        data: [],
-                        priority: 1,
-                        source: NodeType.AUTK_GRAMMAR,
-                        layerRef: select.layerRef,
-                        ...(agentChangeOfSelect(select) !== null ? agentMark(null) : {}),
-                    }])), d.nodeId);
+                    d.interactionsCallback?.(Object.fromEntries(emptied), d.nodeId);
                 }
                 // The new views show no agent's selection yet, nor the select
                 // one went back to: each entry goes back in them, and a
@@ -2241,12 +2270,19 @@ export const useAutkGrammarBehavior = (
                     agentDismissedRef.current.clear();
                     agentRestoredRef.current.clear();
                 }
-                settleAgentRef.current();
+                const keys = panes.map((pane) => selectionKeyOf(panes, pane));
+                lostSelectsRef.current = emptied.filter(([key]) => keys.includes(key));
+                settleAgentRef.current(true);
+                lostSelectsRef.current = [];
 
                 // A node that only draws its input hands on what it was fed, as
                 // it came: the edits a Map Editor node feeding it made, as its
                 // last run made them.
-                if (onlyDrawsItsInput) handOnRun(data.input ?? null);
+                if (onlyDrawsItsInput) {
+                    handOnRun(data.input ?? null);
+                    if (!preview && !signal?.aborted) handedInputRef.current = data.input ?? null;
+                    handOnSelection();
+                }
                 // A selection still active from before this draw lights up
                 // the new map too, as a Vega chart re-applies its own.
                 syncHighlightsNow();
@@ -2902,8 +2938,13 @@ export const useAutkGrammarBehavior = (
     // shows. A plot's brush IS its selection, so putting it back replaces the
     // brush, and an empty one (a press between two bars) erases the brush the
     // pointer is still drawing. A redraw and a direct selection still apply it.
+    const syncedInputRef = useRef<unknown>(undefined);
     useEffect(() => {
-        if (selectionEchoSource(data.input) === data.nodeId) return;
+        const previous = syncedInputRef.current;
+        syncedInputRef.current = data.input;
+        if (echoedCircles(data.input, previous).length === 0) handedInputRef.current = null;
+        handOnSelection();
+        if (selectionEchoSource(data.input, previous) === data.nodeId) return;
         syncHighlightsNow();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data.input]);

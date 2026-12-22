@@ -1344,9 +1344,10 @@ class TestResearcher:
         # selects, so it links directly as a chart does, and a pool goes
         # between views no longer to show a selection in one (#1329 case 1).
         # 2026-12-22: three or more views that share one selection are linked
-        # two by two, with no pool; a pool stays for three or more charts that
-        # filter their rows by the selection (#1329 case 4, owner).
-        "52176017789eb7fecb4de4bf6809349f23aff702ca0707caf510213149a18ecf"
+        # two by two, with no pool (#1329 case 4, owner), charts that filter
+        # their rows by it too, since no chart tells a selection again that
+        # nobody made again (PR #1819).
+        "6c2e1a3d8af882bfd9e52cce3660525609e157a55bbbc5eece658b26da39d6e8"
     )
 
     def test_manifest_surface(self):

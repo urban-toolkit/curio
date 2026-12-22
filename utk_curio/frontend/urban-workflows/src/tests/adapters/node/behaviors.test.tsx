@@ -1382,7 +1382,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         test('the map says its pick is gone', async () => {
           const told = await drawnTwice([1]);
           expect(told).toEqual([
-            [{ autk_selection: expect.objectContaining({ type: 'UNDETERMINED', data: [] }) }, 'map-1'],
+            [{ autk_selection: expect.objectContaining({ type: 'UNDETERMINED', data: [], drawnAgain: true }) }, 'map-1'],
           ]);
         });
 
@@ -1541,7 +1541,11 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         });
       });
 
-      test("a plot's own selection back through a pool is left alone; another chart's is applied", async () => {
+      const OTHER_INPUT = { ...INPUT, data: { ...INPUT.data, features: [...INPUT.data.features] } };
+      test.each([
+        ['its one input', (pooled: any) => pooled],
+        ['one of its two inputs', (pooled: any) => ({ dataType: 'outputs', data: [pooled, OTHER_INPUT] })],
+      ])("a plot's own selection back through a pool on %s is left alone; another chart's is applied", async (_, inputOf) => {
         const setPlotSelection = jest.fn();
         const clearHighlightOnPlot = jest.fn();
         grammarMock().AutkGrammar.mockImplementationOnce(() => ({
@@ -1549,7 +1553,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         }));
         const PLOT = JSON.stringify({ plot: { dataRef: 'input_0', mark: 'bar', axis: ['i', '@transform'],
           transform: { preset: 'binning-1d' }, events: ['brushX'] } });
-        const base = makeMockData({ nodeId: 'plot-1', outputCallback: jest.fn(), input: INPUT } as any);
+        const base = makeMockData({ nodeId: 'plot-1', outputCallback: jest.fn(), input: inputOf(INPUT) } as any);
         const state = makeMockNodeState();
         const { result, rerender } = renderHook(
           ({ d }: { d: any }) => useAutkGrammarBehavior(d, state),
@@ -1566,12 +1570,15 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         });
         // A press between two bars: the plot's own selection is empty for a
         // moment, and comes back through the pool with every flag off.
-        await act(async () => { rerender({ d: { ...base, input: markSelectionEcho(flagged(null), 'plot-1') } }); });
+        await act(async () => { rerender({ d: { ...base, input: inputOf(markSelectionEcho(flagged(null), 'plot-1')) } }); });
+        // Then the brush it draws over row 0.
+        await act(async () => { rerender({ d: { ...base, input: inputOf(markSelectionEcho(flagged(0), 'plot-1')) } }); });
         // Then a map's selection of row 1.
-        await act(async () => { rerender({ d: { ...base, input: markSelectionEcho(flagged(1), 'map-1') } }); });
+        await act(async () => { rerender({ d: { ...base, input: inputOf(markSelectionEcho(flagged(1), 'map-1')) } }); });
         await waitFor(() => expect(setPlotSelection).toHaveBeenCalledWith('input_0', [1]));
         await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
         expect(clearHighlightOnPlot).not.toHaveBeenCalled();
+        expect(setPlotSelection).toHaveBeenCalledTimes(1);
       });
 
       // The node asks the grammar to light a plot only when its rows change:

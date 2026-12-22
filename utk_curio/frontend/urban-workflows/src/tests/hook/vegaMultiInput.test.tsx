@@ -29,6 +29,8 @@ jest.mock("vega", () => {
     listeners: Record<string, (name: string, value: any) => void> = {};
     static scene: any = { items: [] };
     static signals: string[] = [];
+    // What a run waits for, as one that loads a file does.
+    static loads: Promise<unknown> = Promise.resolve();
     constructor(spec: any) { this.spec = spec; views.push(this); }
     logLevel() { return this; }
     renderer() { return this; }
@@ -39,7 +41,7 @@ jest.mock("vega", () => {
     width() { return this; }
     height() { return this; }
     resize() { return this; }
-    runAsync() { return Promise.resolve(this); }
+    runAsync() { return View.loads.then(() => this); }
     scenegraph() { return { root: View.scene }; }
     getState() { return { signals: Object.fromEntries(View.signals.map((name) => [name, null])) }; }
     addSignalListener(name: string, fn: any) {
@@ -69,6 +71,7 @@ jest.mock("../../providers/ToastProvider", () => ({
 jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData: jest.fn() }));
 
 import { useVega } from "../../hook/useVega";
+import { fetchData } from "../../services/api";
 import { markSelectionEcho } from "../../utils/selectionEcho";
 import { objectRows, selectIndices } from "../../utils/selectionMatch";
 
@@ -93,7 +96,8 @@ const both = (first: any, second: any) => ({ dataType: "outputs", data: [first, 
 async function drawn(input: any, spec: string) {
   document.body.innerHTML = '<div id="vegan1"></div>';
   const interactionsCallback = jest.fn();
-  const base = { nodeId: "n1", interactionsCallback, outputCallback: jest.fn() };
+  const outputCallback = jest.fn();
+  const base = { nodeId: "n1", interactionsCallback, outputCallback };
   const hook = renderHook(
     ({ input: current }: { input: any }) => useVega({ data: { ...base, input: current }, code: spec }),
     { initialProps: { input } },
@@ -102,7 +106,7 @@ async function drawn(input: any, spec: string) {
     await hook.result.current.handleCompileGrammar(spec);
   });
   const views = vegaMock().__views;
-  return { hook, view: views[views.length - 1], interactionsCallback };
+  return { hook, view: views[views.length - 1], interactionsCallback, outputCallback };
 }
 
 beforeAll(() => {
@@ -112,6 +116,8 @@ beforeAll(() => {
 beforeEach(() => {
   vegaMock().View.scene = { items: [] };
   vegaMock().View.signals = ["pick", "pick_modify"];
+  vegaMock().View.loads = Promise.resolve();
+  (fetchData as jest.Mock).mockReset();
 });
 
 /** The interactions the node reported last. */
@@ -188,6 +194,94 @@ test("a selection coming back on one input changes that input's flags in the vie
   expect(change.ops.map((o: any) => o.op)).toEqual(["modify"]);
   const held = [0, 1].map((i) => ({ __row_index__: i, interacted: "0" }));
   expect(held.map(change.ops[0].value)).toEqual(["0", "1"]);
+});
+
+test.each([
+  // The chart linked to two pools, each feeding one of its inputs.
+  ["both inputs, from two Data Pools", (first: any, second: any) => both(markSelectionEcho(first), markSelectionEcho(second)), 1],
+  // A map's pick, say, on the second layer of a pool that holds two. As one
+  // input it goes on to the nodes below at a draw alone.
+  ["the one input of a Data Pool that holds two tables", (first: any, second: any) => markSelectionEcho(both(first, second)), 0],
+])("a selection coming back on %s changes each table's flags, not the view", async (_, echo, handedOn) => {
+  const population = (flags: string[]) => frame({ label: ["a", "b"], value: [1, 2], interacted: flags });
+  const income = (flags: string[]) => frame({ label: ["a", "b"], income: [10, 20], interacted: flags });
+  const { hook, view, outputCallback } = await drawn(both(population(["0", "0"]), income(["0", "0"])), LAYERED);
+  const views = vegaMock().__views;
+  const count = views.length;
+  outputCallback.mockClear();
+
+  await act(async () => {
+    hook.rerender({ input: echo(population(["0", "1"]), income(["1", "0"])) });
+  });
+
+  await waitFor(() => expect(view.changes).toHaveLength(2));
+  expect(views.length).toBe(count);
+  const held = [0, 1].map((i) => ({ __row_index__: i, interacted: "0" }));
+  expect(view.changes.map((change: any) => [change.name, held.map(change.ops[0].value)])).toEqual([
+    ["input_0", ["0", "1"]],
+    ["input_1", ["1", "0"]],
+  ]);
+  expect(outputCallback).toHaveBeenCalledTimes(handedOn);
+});
+
+/** POP as a Data Pool sends it back, its rows flagged *flags*. */
+const picked = (flags: string[]) => markSelectionEcho(frame({ label: ["a", "b"], value: [1, 2], interacted: flags }));
+/** The flags *change* gives the two rows of its dataset. */
+const flagsOf = (change: any) => [0, 1].map((i) => change.ops[0].value({ __row_index__: i, interacted: "0" }));
+
+test("a selection coming back on one input reads no other, and goes on to the nodes below with nothing run", async () => {
+  // The second input is a loader's: a reference, read with a fetch.
+  const loaded = { path: "income", dataType: "dataframe" };
+  (fetchData as jest.Mock).mockResolvedValue(INCOME);
+  const { hook, view, outputCallback } = await drawn(both(picked(["0", "0"]), loaded), LAYERED);
+  expect(fetchData).toHaveBeenCalledTimes(1);
+  outputCallback.mockClear();
+
+  const back = both(picked(["0", "1"]), loaded);
+  await act(async () => { hook.rerender({ input: back }); });
+
+  await waitFor(() => expect(view.changes.map(flagsOf)).toEqual([["0", "1"]]));
+  expect(fetchData).toHaveBeenCalledTimes(1);
+  expect(outputCallback.mock.calls).toEqual([["n1", back, { ranNothing: true }]]);
+});
+
+test("a selection that comes back while the chart draws goes in, and on to the nodes below, once it has drawn", async () => {
+  const { hook, outputCallback } = await drawn(both(picked(["0", "0"]), INCOME), LAYERED);
+  const views = vegaMock().__views;
+  outputCallback.mockClear();
+  let endDraw: (value?: unknown) => void = () => undefined;
+  vegaMock().View.loads = new Promise((resolve) => { endDraw = resolve; });
+  const count = views.length;
+
+  // New rows on the second input, then a selection on the first.
+  const fresh = frame({ label: ["a", "b"], income: [30, 40] });
+  const next = both(picked(["0", "0"]), fresh);
+  await act(async () => { hook.rerender({ input: next }); });
+  await waitFor(() => expect(views.length).toBe(count + 1));
+  const back = both(picked(["1", "0"]), fresh);
+  await act(async () => { hook.rerender({ input: back }); });
+  // Its rows are not in yet: new flags would take their place.
+  expect(views[count].changes).toEqual([]);
+
+  await act(async () => { endDraw(); });
+
+  await waitFor(() => expect(views[count].changes.map(flagsOf)).toEqual([["1", "0"]]));
+  expect(views.length).toBe(count + 1);
+  expect(outputCallback.mock.calls).toEqual([["n1", next], ["n1", back, { ranNothing: true }]]);
+});
+
+test("an input taken off after a selection builds the view again, with none of its rows", async () => {
+  const back = picked(["0", "1"]);
+  const { hook } = await drawn(both(picked(["0", "0"]), INCOME), BARS);
+  await act(async () => { hook.rerender({ input: both(back, INCOME) }); });
+  const views = vegaMock().__views;
+  const count = views.length;
+
+  await act(async () => { hook.rerender({ input: back }); });
+
+  await waitFor(() => expect(views.length).toBe(count + 1));
+  expect(views[count].spec.datasets).toBeUndefined();
+  expect(views[count].spec.data.values.map((row: any) => row.interacted)).toEqual(["0", "1"]);
 });
 
 test("a pick on a mark of the second input is not sent on as a row of the first", async () => {

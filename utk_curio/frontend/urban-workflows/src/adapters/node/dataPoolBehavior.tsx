@@ -4,30 +4,55 @@ import { NodeBehaviorHook } from '../../registry/types';
 import useTableData from '../../hook/useTableData';
 import { ICodeData, ICodeDataContent } from '../../types';
 import { IPropagation, useFlowContext } from '../../providers/FlowProvider';
+import type { IInteraction } from '../../providers/flow/flowTypes';
+import {
+  byNewestHeld, deliveriesOver, interactionRoutes, sameDelivery, staysNewest, type InteractionRoute,
+} from '../../providers/flow/interactionRoutes';
 import DataPoolContent from './components/DataPoolContent';
 import { hasIncomingEdge, incomingSourceIds, NODE_EMPTY_COPY, resolveNodeEmptyReason } from '../../utils/nodeEmptyState';
 import { useGrammarInputState } from '../../hook/useGrammarInputState';
 import { reportNodeRuntime } from '../../services/nodeRuntimeReport';
 import { ResolutionType } from '../../constants';
-import { isSelectionEcho } from '../../utils/selectionEcho';
+import { echoedCircles } from '../../utils/selectionEcho';
 import { columnRows, featureRows, isActiveSelect, matchSelections } from '../../utils/selectionMatch';
 import { dataPoolMode, DataPoolModes } from '../../utils/dataPoolSpec';
 import { registerNodeSettingWriter } from '../../utils/nodeSettingsWriters';
 import { copyForFlags } from '../../utils/poolFlagCopy';
 import { poolTabKind } from '../../utils/poolTabs';
 import { sandboxArtifactId } from '../../utils/flowOutputRef';
-import { isInteractionEdge } from '../../contracts/interactionEdges';
 import { byAutkLayer } from '../../utils/autkSelects';
+import { isDrawnAgainReport } from '../../utils/references/selectionTags';
 
-/** The charts joined to a pool by an interaction edge. */
-function interactionPeers(edges: readonly any[], poolId: string): Set<string> {
-  const peers = new Set<string>();
-  for (const edge of edges) {
-    if (!isInteractionEdge(edge)) continue;
-    if (edge.source === poolId) peers.add(edge.target);
-    else if (edge.target === poolId) peers.add(edge.source);
+/** What a pool knows a chart by: its node, and the view, when the edge leaves the dot of one view of an Autark node. */
+const chartOf = (nodeId: unknown, view?: string | null): string => JSON.stringify([nodeId, view ?? null]);
+
+/** The charts joined to a pool by an interaction edge (`chartOf`), each with its route into the pool. */
+function interactionPeers(edges: readonly any[], poolId: string): Map<string, InteractionRoute> {
+  const into = [...interactionRoutes(edges).values()].filter(({ to }) => to === poolId);
+  return new Map(into.map((route) => [chartOf(route.from, route.fromView), route]));
+}
+
+/** What the *peers* left of the node that told *selection* still give a pool of it, once its own chart's edge went. */
+function stillGiven(selection: any, peers: Map<string, InteractionRoute>): IInteraction | undefined {
+  const routes = [...peers.values()].filter(({ from }) => from === selection.nodeId);
+  return deliveriesOver(selection.nodeId, selection.details, routes).find((given) => sameDelivery(given, selection));
+}
+
+/**
+ * Takes *given* in among *held*, each chart's latest selection (`chartOf`),
+ * newest last: last, or, while the newest stays it (`staysNewest`), where its
+ * chart's was, else first.
+ */
+function takeIn(held: Map<string, any>, given: any): void {
+  const chart = chartOf(given.nodeId, given.fromView);
+  const stays = staysNewest(Array.from(held.values()).pop(), given);
+  const after = stays && !held.has(chart) ? Array.from(held) : [];
+  if (!stays) held.delete(chart);
+  held.set(chart, given);
+  for (const [other, selection] of after) {
+    held.delete(other);
+    held.set(other, selection);
   }
-  return peers;
 }
 
 export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
@@ -113,27 +138,37 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   // pool's propagation started (the toggle flipped, the input did not change)
   // re-emits the same rows, and so does one fed by an upstream pool's echo.
   const lastRunRef = useRef<{ input: unknown; propagation: unknown } | null>(null);
-  // Each linked chart's latest selection, keyed by the chart's node id, oldest
+  // Each linked chart's latest selection, by its chart (`chartOf`), oldest
   // first. FlowProvider hands the pool only the selection that just changed;
   // a merge combines it with the ones the other charts still hold.
-  const selectionsRef = useRef(new Map<string | undefined, any>());
+  const selectionsRef = useRef(new Map<string, any>());
   // The delivery already taken in, so a mode change resolves the same
   // selections again without counting the last one as new.
   const deliveredRef = useRef<unknown>(undefined);
   // A chart whose interaction edge to the pool is removed, or that is
   // deleted, takes its selection with it: no merge goes on combining a chart
   // that is no longer linked, and the pool resolves what it still holds at
-  // once, so the nodes it feeds stop showing that chart's picks.
+  // once, so the nodes it feeds stop showing that chart's picks. A selection
+  // another edge of the same node still carries stays, as that chart's.
   const peers = useMemo(() => interactionPeers(poolEdges, data.nodeId), [poolEdges, data.nodeId]);
-  const peersRef = useRef<Set<string>>(new Set());
+  const peersRef = useRef(new Map<string, InteractionRoute>());
   const [peerLeft, setPeerLeft] = useState(0);
   useEffect(() => {
-    let left = false;
-    for (const id of peersRef.current) {
-      if (!peers.has(id) && selectionsRef.current.delete(id)) left = true;
-    }
+    const linked = new Set([...peersRef.current.values()].map(({ from }) => from));
     peersRef.current = peers;
-    if (left) setPeerLeft((count) => count + 1);
+    const held = selectionsRef.current;
+    const kept = new Map<string, any>();
+    for (const [chart, selection] of held) {
+      if (peers.has(chart) || !linked.has(selection.nodeId)) {
+        kept.set(chart, selection);
+        continue;
+      }
+      const given = stillGiven(selection, peers);
+      const other = given && chartOf(given.nodeId, given.fromView);
+      if (other && !held.has(other)) kept.set(other, { ...selection, fromView: given.fromView });
+    }
+    selectionsRef.current = kept;
+    if (kept.size < held.size) setPeerLeft((count) => count + 1);
   }, [peers]);
 
   useEffect(() => {
@@ -160,7 +195,7 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
     const last = lastRunRef.current;
     // Another pool's selection, propagated here: the same input, the toggle flipped.
     const propagated = last != null && last.input === data.input && last.propagation !== data.newPropagation;
-    const selectionEcho = isSelectionEcho(data.input) || propagated;
+    const selectionEcho = echoedCircles(data.input, last?.input).length > 0 || propagated;
     lastRunRef.current = { input: data.input, propagation: data.newPropagation };
     // A new input shows its preview again.
     if (!propagated) setSelectionShown(false);
@@ -213,28 +248,34 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   useEffect(() => {
     if (output.content != "" && data.interactions != undefined) {
 
-      // Take in what was just delivered, newest last. The chart that just
-      // selected is the newest entry, priority 1; every other chart's latest
-      // selection is priority 0. A merge resolves them all. OVERWRITE resolves
-      // the newest alone, as it resolved the delivery alone before, so a layer
-      // no chart just selected keeps its flags.
+      // Take in what was just delivered, newest last (`takeIn`). The chart that
+      // just selected is the newest entry, priority 1; every other chart's
+      // latest selection is priority 0. A merge resolves them all. OVERWRITE
+      // resolves the newest alone, as it resolved the delivery alone before, so
+      // a layer no chart just selected keeps its flags. What a chart told by
+      // itself is resolved with those newer than it, each layer by the newest
+      // on it: a map drawn again takes its lost pick off its own layer.
       const held = selectionsRef.current;
+      const told = new Set<unknown>();
       if (data.interactions !== deliveredRef.current) {
         deliveredRef.current = data.interactions;
         const delivered = (data.interactions as any[])
           .filter(Boolean)
-          .sort((a, b) => (a.priority === 1 ? 1 : 0) - (b.priority === 1 ? 1 : 0));
+          .sort((a, b) => (a.priority === 1 ? 1 : 0) - (b.priority === 1 ? 1 : 0))
+          .sort(byNewestHeld(Array.from(held.values())));
         for (const interaction of delivered) {
-          held.delete(interaction.nodeId);
-          held.set(interaction.nodeId, interaction);
+          takeIn(held, interaction);
+          told.add(interaction);
         }
       }
       const kept = Array.from(held.values());
       // No linked chart holds a selection any more: every layer's flags go.
       const nothingHeld = kept.length === 0;
       const latest = kept.length > 0 ? { ...kept[kept.length - 1], priority: 1 } : undefined;
+      // The first of those just told; none, -1, the newest alone.
+      const from = kept.findIndex((interaction) => told.has(interaction));
       const interactions: any[] = betweenChartsMode === ResolutionType.OVERWRITE
-        ? (latest ? [latest] : [])
+        ? kept.slice(from).map((interaction) => ({ ...interaction, priority: 1 }))
         : kept.map((interaction, index) => (index === kept.length - 1 ? latest : { ...interaction, priority: 0 }));
 
       // Skip purely initialising/empty signals (e.g. Vega's UNDETERMINED emit on
@@ -246,19 +287,14 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       );
       if (!hasRealInteraction && !anyInteractedRef.current) return;
 
-      // Group incoming interactions by the layer they target so multi-layer
-      // wrappers can route a brush on (say) roads to the roads features only,
-      // not surface. An Autark node of several views sends a select per
-      // view, each in the bucket of its own layer (utils/autkSelects).
-      // Interactions without a `layerRef` (Vega, plain Python
-      // dataframes) go to the `undefined` bucket and fall back to the legacy
-      // first-layer behavior so existing single-layer flows are unaffected.
-      const interactionsByLayer = new Map<string | undefined, any[]>();
-      for (const { layer: layerRef, selection: interaction } of byAutkLayer(interactions)) {
-        const bucket = interactionsByLayer.get(layerRef) ?? [];
-        bucket.push(interaction);
-        interactionsByLayer.set(layerRef, bucket);
-      }
+      // Each incoming interaction with the layer it targets, in the order held,
+      // so multi-layer wrappers can route a brush on (say) roads to the roads
+      // features only, not surface. An Autark node of several views sends a
+      // select per view, each for its own layer (utils/autkSelects).
+      // Interactions without a `layerRef` (Vega, plain Python dataframes) name
+      // no layer and fall back to the legacy first-layer behavior so existing
+      // single-layer flows are unaffected.
+      const routed = byAutkLayer(interactions);
 
       // The flags go on a copy of the output, never on the output itself:
       // what the pool sent before is still held downstream (utils/poolFlagCopy).
@@ -308,11 +344,9 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       if (layers.length === 1) {
         interactionsForLayer = interactions;
       } else {
-        interactionsForLayer = interactionsByLayer.get(layerName) ?? [];
-        if (layerIdx === 0) {
-          const fallback = interactionsByLayer.get(undefined);
-          if (fallback) interactionsForLayer = [...interactionsForLayer, ...fallback];
-        }
+        interactionsForLayer = routed
+          .filter(({ layer }) => layer === layerName || (layerIdx === 0 && layer === undefined))
+          .map(({ selection }) => selection);
       }
       if (interactionsForLayer.length === 0 && !nothingHeld) continue;
 
@@ -406,8 +440,9 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
         // the chart that just selected, under every mode: that chart already
         // shows its own selection, and a plot's brush IS its selection, so it
         // leaves the echo alone (#541) while the other charts show the rows
-        // the modes resolved.
-        const selectionSource = latest?.nodeId;
+        // the modes resolved. One a draw told is named as no chart's: a map
+        // drawn again, its pick lost, still shows the old flags.
+        const selectionSource = isDrawnAgainReport(latest?.details) ? undefined : latest?.nodeId;
         data.outputCallback(data.nodeId, clonedOutput,
           selectionSource ? { selectionEcho: true, selectionSource } : { selectionEcho: true });
       }

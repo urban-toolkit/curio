@@ -88,7 +88,8 @@ export interface INodeData {
   jsInterpreter?: JavaScriptInterpreter;
   /**
    * `options.selectionEcho`: the output is a selection coming back, not new
-   * data (see utils/selectionEcho); `options.endsNoRun`: it ends no run
+   * data (see utils/selectionEcho); `options.endsNoRun`: it ends no run;
+   * `options.ranNothing`: nor did the node run anything for it
    * (providers/flow/flowTypes `OutputOptions`).
    */
   outputCallback?: (nodeId: string, output: string, options?: OutputOptions) => void;
