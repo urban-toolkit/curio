@@ -123,7 +123,7 @@ const pictured = (rows: Record<string, unknown>[]) =>
   frame(rows.map((row) => ({ ...row, image_url: `https://example.test/${row.reading}.png` })));
 /** The places of the cards lit among the first *count*. */
 const cardsLit = (count: number) =>
-  Array.from({ length: count }, (_, index) => index).filter((index) => card(index)?.style.border === RED.border);
+  Array.from({ length: count }, (_, index) => index).filter((index) => getComputedStyle(card(index)!).border === RED.border);
 
 describe('Simple View lights the rows a linked view picks', () => {
   beforeEach(() => jest.clearAllMocks());
