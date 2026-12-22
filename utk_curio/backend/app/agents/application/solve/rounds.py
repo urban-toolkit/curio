@@ -717,7 +717,8 @@ def _verified_content_rounds(
     editor's build asks her for each of his own and each Curio ships once the
     code passes, and the loader waits for her review. While her review
     waits, the loader's rounds do not run. *lookups*, a plan's Solve's lock
-    over the database reads of its pool's threads, is held around them.
+    over the database reads of its pool's threads, is held around them, and
+    around each look-up of a photo whose map tiles the code asks for.
     """
     loop = verified_loop.VerifiedRounds(
         user_key, project_id,
@@ -735,7 +736,7 @@ def _verified_content_rounds(
         carry_forward=carry_forward, result_summary_fn=result_summary_fn,
         acting_user=acting_user, artifact_session=artifact_session,
         download_failures=download_failures, start_source=start_source,
-        stopped=stopped,
+        stopped=stopped, lookups=lookups,
     )
     if not joins_the_dataflow:
         return (yield from loop.run())
