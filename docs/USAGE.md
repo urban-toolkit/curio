@@ -1505,7 +1505,7 @@ An interaction edge carries selections between two views, never data. Draw one b
 
 To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A view shows the selection made last in any of the views linked to it, also after another of them runs again.
 
-Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), or when a Vega-Lite chart marks its own selection in `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
+Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), or when a Vega-Lite chart marks its own selection in `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows. A chart that filters its rows by `interacted` shows the rows selected in the other views, and keeps showing them while you select in it.
 
 A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border. It hands on the rows it received, whatever is selected.
 
