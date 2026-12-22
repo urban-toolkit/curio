@@ -17,6 +17,7 @@ import time
 from dataclasses import dataclass, field
 
 from utk_curio.backend.app.common import sink_keys
+from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.datasets.domain.code_refs import (
     MAX_DATASET_IDS as MAX_EXEC_DATASET_IDS,
     dataset_ids_in_code,
@@ -89,9 +90,13 @@ class NodeRun:
     # is not sent, and the sandbox ends one it has (``run_stop.py``). None for
     # any other run.
     stop: RunStop | None = field(default=None, repr=False, compare=False)
+    # Who started the run, whose turn and whose day it takes at a service every
+    # account shares (``run_starter.py``): set by the place that makes the run,
+    # never read from a request's body. None when nobody is known.
+    started_by: Asker | None = field(default=None, repr=False, compare=False)
 
     @classmethod
-    def from_request_json(cls, body: dict) -> "NodeRun":
+    def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
         save_output_dataset = body.get('saveOutputDataset', CURIO_DEFAULT_SAVE_NODE_OUTPUT)
         if isinstance(save_output_dataset, str):
             save_output_dataset = save_output_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
@@ -105,6 +110,7 @@ class NodeRun:
             save_output_dataset=bool(save_output_dataset),
             input_slots=parse_input_slots(body.get('inputSlots')),
             reuse_kept=body.get('reuseKept') is True,
+            started_by=started_by,
         )
 
 

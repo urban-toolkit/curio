@@ -6,7 +6,7 @@ from flask import request, abort, jsonify, g, Response, current_app
 
 import requests
 
-from utk_curio.backend.app.execution import node_exec, play_progress
+from utk_curio.backend.app.execution import node_exec, play_progress, run_starter
 from utk_curio.backend.app.execution.sandbox_client import (
     SANDBOX_STORE_TIMEOUT,
     SandboxTransportError,
@@ -591,7 +591,7 @@ def relay_output_file(file_name, session_id):
 @require_auth
 def process_python_code():
     body = request.json
-    run = node_exec.NodeRun.from_request_json(body)
+    run = node_exec.NodeRun.from_request_json(body, started_by=run_starter.of(g.user))
     try:
         # How far the node's downloads on first use have come, which the page
         # asks while it waits (``/processPythonCode/progress``), under the id
@@ -794,7 +794,7 @@ def read_node_runtime():
 @bp.route('/processJavaScriptCode', methods=['POST'])
 @require_auth
 def process_javascript_code():
-    run = node_exec.NodeRun.from_request_json(request.json)
+    run = node_exec.NodeRun.from_request_json(request.json, started_by=run_starter.of(g.user))
     try:
         return node_exec.for_the_page(node_exec.execute_js_node(g.user, get_current_token(), run))
     except SandboxTransportError as e:

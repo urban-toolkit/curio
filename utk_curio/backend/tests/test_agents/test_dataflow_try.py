@@ -379,6 +379,29 @@ def test_a_try_runs_the_named_nodes_with_its_values_laid_over_the_dataflows(clie
     assert answer["kept"] == _message("dataflow-try.kept-nothing")
 
 
+def test_each_step_of_a_try_is_started_by_the_person_who_asked_the_agent(client, people, sandbox, shown, monkeypatch):
+    """bob's try of alice's dataflow: what its steps ask of a service every
+    account shares counts as bob's, never as the owner's."""
+    from utk_curio.backend.app.common.asker import Asker
+    from utk_curio.backend.app.execution import node_exec
+
+    made = []
+    execute = node_exec._execute
+
+    def noted(user, session_token, run, *, language):
+        made.append(run.started_by)
+        return execute(user, session_token, run, language=language)
+
+    monkeypatch.setattr(node_exec, "_execute", noted)
+    nodes, edges = _street_trees()
+    pid = _dataflow(client, people, nodes, edges)
+    shown["load"] = "saved-load"
+
+    _answer(_try(people, pid, {"nodeIds": ["after"], "values": {"grid": {"period": "Month"}}}))
+
+    assert made == [Asker(f"account:{people.bob_key}", False)] * 2
+
+
 def test_a_try_runs_the_nodes_it_names_whether_or_not_its_values_reach_them(client, people, sandbox, shown):
     """alice's canvas shows bob an output of each node. bob's try of Grid
     with no values runs Grid, on what the canvas shows of Load, and its

@@ -94,7 +94,9 @@ from typing import Callable, Iterator, Optional
 
 from utk_curio.backend.app.common import shared_budgets
 from utk_curio.backend.app.common.address_limiter import AddressLimiter
+from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.common.job_registry import JobRefused, JobRegistry
+from utk_curio.backend.app.execution import run_starter
 from utk_curio.backend.app.execution.run_stop import RunStop
 from utk_curio.backend.app.execution.sandbox_client import SANDBOX_STORE_TIMEOUT, sandbox_request
 from utk_curio.backend.app.runs import jobs
@@ -363,15 +365,19 @@ class Try:
     id, that output, the session it is stored under, and the account a read
     of it is made for (:func:`page_reader`): a step the run made, which the
     run forgets at its end, or an output a viewer's run kept, which it
-    reuses. :attr:`settled` holds how each of those steps ended.
+    reuses. *started_by* is the person who asked the agent
+    (``run_starter.of``), who its steps are started by, not known when it is
+    not given. :attr:`settled` holds how each of those steps ended.
     :attr:`stop`, once set, stops the run: no step starts, and the sandbox
     ends the steps it runs, with every process their code started
     (``execution/run_stop.py``)."""
 
-    def __init__(self, counted_as: str, guest: bool, read: Callable[[str, dict, str, Optional[str]], None]):
+    def __init__(self, counted_as: str, guest: bool, read: Callable[[str, dict, str, Optional[str]], None],
+                 started_by: Optional[Asker] = None):
         self.counted_as = counted_as
         self.guest = guest
         self.read = read
+        self.started_by = started_by
         self.stop = RunStop()
         #: ``{node id: {"status", "said"}}``: how each step a tile draws ended,
         #: with what it said (the end of its error, or why it was skipped).
@@ -624,6 +630,7 @@ def start_viewer_run(
         private_to=digest(token) if tab else None, tainted=_below(plan, tab),
         trial=trial, reads=frozenset(targets) if trial is not None else frozenset(),
         reader=page_reader(project_id, kept_on) if trial is not None else None,
+        started_by=trial.started_by if trial is not None else run_starter.at(address),
     )
     browser_steps = [node_id for node_id, step in plan.steps.items() if step.role == "browser"]
     with _RUNS_LOCK:
@@ -667,6 +674,7 @@ def _run_events(
     *, kept_on: Optional[str] = None, sign_in: Optional[str] = None,
     private_to: Optional[str] = None, tainted: frozenset = frozenset(),
     trial: Optional[Try] = None, reads: frozenset = frozenset(), reader: Optional[str] = None,
+    started_by: Optional[Asker] = None,
 ) -> Iterator[tuple[str, dict]]:
     """The run's thread: drive the engine with :func:`execute`, keep what
     each step makes, pass each event on as a viewer receives it. An agent's
@@ -687,7 +695,9 @@ def _run_events(
     the dataflow on that guest's dashboard, else the dataflow. Each step runs
     as the dataflow's own (its saved outputs, its owner's store) and is
     served the guest signed in as *sign_in*, on its thread, so it reads that
-    guest's datasets as the guest's plays do (``visitor_copies.serving``).
+    guest's datasets as the guest's plays do (``visitor_copies.serving``). It
+    is started by *started_by*, the visitor at the dashboard, or the person
+    who asked the agent for the try, never by the dashboard's owner.
 
     The run counts once in the monitor's Usage tab, as a run on the server's
     does (``monitor/usage.py``'s ``run``): as it finishes, failed when it ends
@@ -755,7 +765,7 @@ def _run_events(
             node_id=None, input=call.input, dataflow_id=project_id, node_name=step.label,
             save_output_dataset=False, input_slots=call.slots,
             kept_on=kept_on if kept_on != project_id else None, kept_media=kept_media, viewers_step=True,
-            stop=trial.stop if trial is not None else None,
+            stop=trial.stop if trial is not None else None, started_by=started_by,
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
         try:
@@ -815,7 +825,7 @@ def _run_events(
             code="", node_type=step.node_type, node_id=None, input=input_ref, dataflow_id=project_id,
             node_name=step.label, save_output_dataset=False,
             input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
-            kept_on=kept_on if kept_on != project_id else None, viewers_step=True,
+            kept_on=kept_on if kept_on != project_id else None, viewers_step=True, started_by=started_by,
         )
         return node_exec.input_value(owner, new_session_id(), node_run, slot)
 
