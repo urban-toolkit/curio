@@ -244,6 +244,69 @@ describe("SafeAgentContent tables", () => {
     expect((window as unknown as { __cellPwned?: boolean }).__cellPwned).toBeUndefined();
   });
 
+  it("keeps every word of a row with more cells than headings, in its last column", () => {
+    // A bar the agent did not escape starts a new cell, in code and in a link too.
+    render(
+      <SafeAgentContent
+        text={[
+          "| Setting | Type | What it does |",
+          "|---|---|---|",
+          "| `column` | `str | None` | The column to read |",
+          "",
+          "| Source | Year |",
+          "|---|---|",
+          "| [Street Trees | NYC Open Data](https://example.com/trees) | 2015 |",
+        ].join("\n")}
+      />,
+    );
+    const [settings, sources] = screen.getAllByRole("table").map(rowsOf);
+    expect(settings).toEqual([
+      ["Setting", "Type", "What it does"],
+      ["column", "`str", "None` | The column to read"],
+    ]);
+    expect(sources).toEqual([
+      ["Source", "Year"],
+      ["[Street Trees", "NYC Open Data](https://example.com/trees) | 2015"],
+    ]);
+  });
+
+  it("draws a row with an empty cell too many, or a cell too few, as wide as its headings", () => {
+    render(<SafeAgentContent text={"| Building | Floors |\n|---|---|\n| B-104 | 54 | |\n| B-087 |"} />);
+    expect(rowsOf(screen.getByRole("table"))).toEqual([
+      ["Building", "Floors"],
+      ["B-104", "54"],
+      ["B-087", ""],
+    ]);
+  });
+
+  it("draws a table in a list and in a quote, and keeps every word there too", () => {
+    const { container } = render(
+      <SafeAgentContent
+        text={[
+          "1. The tallest:",
+          "",
+          "   | Building | Floors |",
+          "   |---|---|",
+          "   | B-104 | 54 | the tallest |",
+          "",
+          "> | Building | Floors |",
+          "> |---|---|",
+          "> | B-087 | 46 | by the park |",
+        ].join("\n")}
+      />,
+    );
+    const inList = within(container.querySelector("li") as HTMLElement).getByRole("table");
+    expect(rowsOf(inList)).toEqual([
+      ["Building", "Floors"],
+      ["B-104", "54 | the tallest"],
+    ]);
+    const inQuote = within(container.querySelector("blockquote") as HTMLElement).getByRole("table");
+    expect(rowsOf(inQuote)).toEqual([
+      ["Building", "Floors"],
+      ["B-087", "46 | by the park"],
+    ]);
+  });
+
   it("leaves lines with bars and no row of dashes as text", () => {
     const text = "| Building | Floors |\n| B-104 | 54 |";
     const { container } = render(<SafeAgentContent text={text} />);
@@ -281,6 +344,13 @@ describe("SafeAgentContent tables", () => {
     box.focus();
     rerender(<SafeAgentContent text={`${TABLE} The next one is lower.`} />);
     // The same element: a new one would start again at the left, out of focus.
+    expect(screen.getByRole("group", { name: "Table" })).toBe(box);
+    expect(box).toHaveFocus();
+    // And with one more row in the table itself.
+    rerender(
+      <SafeAgentContent text={TABLE.replace("\n\nBoth", "\n| B-231 | 164 | 2026-12-16 |\n\nBoth")} />,
+    );
+    expect(rowsOf(screen.getByRole("table"))).toHaveLength(4);
     expect(screen.getByRole("group", { name: "Table" })).toBe(box);
     expect(box).toHaveFocus();
   });
