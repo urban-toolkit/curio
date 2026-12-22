@@ -20,6 +20,11 @@ value or the input it writes. The code holds:
 - settings, ``NAME = <value>``: a literal, a widget chip, a call of one of
   Curio's catalog functions with the item's id written in it, or a list,
   tuple or dict of those;
+- one line at most for map tiles, ``NAME = curio_load_tiles(input_<k>, ...)``,
+  each argument after the input a literal, a widget chip, a plain cast of one,
+  or a whole number times one of these. Curio downloads the tiles before the
+  node runs, so the line holds no more than what reads it from the code can
+  read (``execution/tile_calls.py``), and the function is never handed whole;
 - one ``return`` of a call of a function it imports, each argument a
   literal, an input or its chip, a setting, a widget chip or a plain cast of
   one (``int``, ``float``, ``str``, ``bool``), one of Curio's functions
@@ -57,6 +62,8 @@ CODE_SUFFIX = ".py"
 SPEC_SUFFIX = ".vl.json"
 #: The casts a widget chip's value may take as an argument.
 CASTS = ("int", "float", "str", "bool")
+#: The function whose tiles Curio downloads before the node runs.
+TILES = "curio_load_tiles"
 #: The catalog items a read of the Data Catalog names (``node_functions``).
 DATA_CATALOG = ("dataset", "collection")
 #: The name a chip stands as while the code is parsed, and how to read it back.
@@ -127,13 +134,14 @@ class Rule:
             function.name for function in python
             if any(argument.catalog in DATA_CATALOG for argument in function.catalog_arguments)
         }
-        self.handed_whole = {function.name for function in python if not function.catalog_arguments}
+        self.handed_whole = {function.name for function in python if not function.catalog_arguments} - {TILES}
 
 
 def code_problems(code: str, rule: Rule) -> list[str]:
     """Each way *code* is more than its settings and one call, or than a
     loader's one read; none when it is just that."""
     from utk_curio.backend.app.execution.code_references import REFERENCE_RE, parse_reference
+    from utk_curio.backend.app.execution.tile_calls import calls_in
 
     chips: list[tuple[str, dict]] = []
 
@@ -189,6 +197,28 @@ def code_problems(code: str, rule: Rule) -> list[str]:
     def setting(node: ast.AST) -> bool:
         return as_literal(node) or catalog_call(node) or collection_of(node, setting)
 
+    def cast_of_widget(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in CASTS
+            and len(node.args) == 1 and not node.keywords and (chip_of(node.args[0]) or {}).get("kind") == "widget"
+        )
+
+    def of_tiles(node: ast.AST) -> bool:
+        """What an argument of ``curio_load_tiles`` after its photo may be."""
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Mult):
+            if not (isinstance(node.left, ast.Constant) and type(node.left.value) is int):
+                return False
+            node = node.right
+        return literal(node) or (chip_of(node) or {}).get("kind") == "widget" or cast_of_widget(node)
+
+    def tiles_of_an_input(node: ast.AST) -> bool:
+        return (
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == TILES
+            and bool(node.args) and isinstance(node.args[0], ast.Name) and INPUT_RE.match(node.args[0].id) is not None
+            and all(of_tiles(arg) for arg in node.args[1:])
+            and all(keyword.arg is not None and of_tiles(keyword.value) for keyword in node.keywords)
+        )
+
     def argument(node: ast.AST, settings: set) -> bool:
         if as_literal(node) or catalog_call(node):
             return True
@@ -199,9 +229,7 @@ def code_problems(code: str, rule: Rule) -> list[str]:
                 or node.id in settings
                 or node.id in rule.handed_whole
             )
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in CASTS:
-            return len(node.args) == 1 and not node.keywords and (chip_of(node.args[0]) or {}).get("kind") == "widget"
-        return collection_of(node, lambda element: argument(element, settings))
+        return cast_of_widget(node) or collection_of(node, lambda element: argument(element, settings))
 
     problems: list[str] = []
     statements = list(tree.body[0].body)
@@ -213,6 +241,7 @@ def code_problems(code: str, rule: Rule) -> list[str]:
     *head, last = statements
     imported: set = set()
     settings: set = set()
+    of_map_tiles: list = []
     for statement in head:
         if isinstance(statement, ast.ImportFrom) and statement.level == 0 and statement.module:
             offered = rule.offered.get(statement.module)
@@ -235,15 +264,27 @@ def code_problems(code: str, rule: Rule) -> list[str]:
         ):
             if setting(statement.value):
                 settings.add(statement.targets[0].id)
+            elif tiles_of_an_input(statement.value):
+                settings.add(statement.targets[0].id)
+                of_map_tiles.append(statement)
             else:
                 problems.append(
                     f"{at(statement)}: no setting: a setting is a literal, a widget, a catalog call with "
-                    "its id written in it, or a list, tuple or dict of those"
+                    "its id written in it, or a list, tuple or dict of those, and the one line beside them is "
+                    f"{TILES} of an input, each other argument a literal, a widget, its cast, or a whole number "
+                    "times one of these"
                 )
         else:
             problems.append(
                 f"{at(statement)}: this {type(statement).__name__} statement is no import, setting or return"
             )
+    problems += [f"{at(second)}: a node's code has one line of map tiles" for second in of_map_tiles[1:]]
+    if of_map_tiles:
+        # Each chip stands for a number, which the reader takes in any place.
+        problems += [
+            f"{at(of_map_tiles[0])}: Curio cannot read {tiles.unread} from the code before the node runs"
+            for tiles in calls_in(REFERENCE_RE.sub("1", code)) if tiles.unread is not None
+        ]
     call = last.value
     if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)):
         returned = written(call) if call is not None else "nothing"
@@ -312,9 +353,20 @@ def _sample_video_frames(*replacements: tuple[str, str], then: str = "") -> tupl
     return "curio.media@1", code + then, original
 
 
+def _extract_sidewalks(*replacements: tuple[str, str]) -> tuple[str, str, str]:
+    """Tile2Net's Extract Sidewalks, which reads map tiles, with
+    *replacements* made, as :func:`_sample_video_frames` gives its own."""
+    code = original = _source("model.curio.tile2net@1", "extract-sidewalks")
+    for old, new in replacements:
+        code = _plant(code, old, new)
+    return "model.curio.tile2net@1", code, original
+
+
 IMPORT = "from media_collections import sample_video_frames"
 CALL = "return sample_video_frames("
 EVERY = "every_seconds=float([!! every_seconds !!])"
+OF_TILES = "photo = curio_load_tiles(input_0, tiles=None, zoom=19, most=16 * [!! max_windows !!])"
+MOST = "most=16 * [!! max_windows !!]"
 #: Code planted with one break of the rule each: how to make it, and the
 #: words the problem it must raise holds. Loaders are written whole.
 PLANTED = {
@@ -357,6 +409,47 @@ PLANTED = {
         lambda: _sample_video_frames((IMPORT, IMPORT + "\nROWS = curio_load_collection(input_0)")),
         "ROWS = curio_load_collection(input_0): no setting",
     ),
+    "the-tiles-of-what-is-no-input": (
+        lambda: _extract_sidewalks(("curio_load_tiles(input_0,", "curio_load_tiles(model,")),
+        "photo = curio_load_tiles(model, tiles=None, zoom=19, most=16 * [!! max_windows !!]): no setting",
+    ),
+    "the-tiles-of-a-photo-the-code-names": (
+        lambda: _extract_sidewalks((
+            "curio_load_tiles(input_0,", 'curio_load_tiles(curio_load_collection("data.example.photo"),')),
+        "photo = curio_load_tiles(curio_load_collection('data.example.photo')",
+    ),
+    "tiles-the-code-works-out": (
+        lambda: _extract_sidewalks(("tiles=None", 'tiles=[f"19/{x}/194864" for x in range(134528, 134532)]')),
+        "photo = curio_load_tiles(input_0, tiles=[f'19/{x}/194864' for x in range(134528, 134532)]",
+    ),
+    "tiles-a-setting-holds": (
+        lambda: _extract_sidewalks((OF_TILES, 'TILES = ["19/134528/194864"]\n' + OF_TILES), ("tiles=None", "tiles=TILES")),
+        "photo = curio_load_tiles(input_0, tiles=TILES, zoom=19, most=16 * [!! max_windows !!]): no setting",
+    ),
+    "tiles-out-of-a-dict": (
+        lambda: _extract_sidewalks((OF_TILES, "photo = curio_load_tiles(input_0, **{'zoom': 19})")),
+        "photo = curio_load_tiles(input_0, **{'zoom': 19}): no setting",
+    ),
+    "another-function-of-curios-in-the-place-of-its-tiles": (
+        lambda: _extract_sidewalks((OF_TILES, "photo = curio_derived_file(input_0, tag=None)")),
+        "photo = curio_derived_file(input_0, tag=None): no setting",
+    ),
+    "a-second-line-of-tiles": (
+        lambda: _extract_sidewalks((OF_TILES, OF_TILES + "\nmore = curio_load_tiles(input_0, tiles=None, zoom=18)")),
+        "more = curio_load_tiles(input_0, tiles=None, zoom=18): a node's code has one line of map tiles",
+    ),
+    "the-tiles-function-handed-whole": (
+        lambda: _extract_sidewalks(("photo, model, curio_output_file,", "photo, model, curio_load_tiles,")),
+        "the argument curio_load_tiles",
+    ),
+    "a-number-of-tiles-that-is-not-whole": (
+        lambda: _extract_sidewalks((MOST, "most=1.5 * [!! max_windows !!]")),
+        "most=1.5 * [!! max_windows !!]): no setting",
+    ),
+    "a-cast-of-a-number-of-tiles-that-is-not-read": (
+        lambda: _extract_sidewalks((MOST, "most=float([!! max_windows !!])")),
+        "Curio cannot read most from the code before the node runs",
+    ),
     "a-loader-that-reads-a-catalog-path-with-a-library": (
         lambda: (
             "curio.weather@1",
@@ -392,6 +485,20 @@ def test_the_rule_refuses_code_planted_with(planted):
         assert code_problems(original, rule) == [], original
     problems = code_problems(code, rule)
     assert any(words in problem for problem in problems), (problems, code)
+
+
+@pytest.mark.parametrize("arguments", [
+    'tiles=["19/134528/194864", "19/134529/194864"], zoom=19',
+    "bounds=(-87.6269, 41.8820, -87.6242, 41.8840), zoom=19, most=16 * [!! max_windows !!]",
+    "tiles=None, zoom=19, most=int([!! max_windows !!])",
+    "None, None, 19, 16 * int([!! max_windows !!])",
+    "tiles=[!! tiles !!], zoom=[!! zoom !!]",
+], ids=["a-list-of-ids", "a-box", "a-cast-of-a-widget", "in-their-order", "widgets"])
+def test_a_nodes_map_tiles_are_named_in_one_line_curio_can_read(arguments):
+    """The one line of map tiles, however a person writes out which tiles it
+    names, is part of a node's code: its settings, that line and one call."""
+    folder, code, _original = _extract_sidewalks((OF_TILES, f"photo = curio_load_tiles(input_0, {arguments})"))
+    assert code_problems(code, Rule(folder)) == [], code
 
 
 @pytest.mark.parametrize("code", [
