@@ -112,7 +112,7 @@ import {
     drawnInput, editFeedsOf, editedMapView, fedByInteraction, feedsVersion, newLayerTables, type EditFeed,
 } from '../../utils/editFeatures/mapEditsPreview';
 import { codeEditRevision, subscribeToCodeEdits } from '../../utils/references/codeEdits';
-import MapEditOverlay from '../../components/editFeatures/MapEditOverlay';
+import MapEditPointer from '../../components/editFeatures/MapEditPointer';
 
 /** What a map no Map Editor node feeds listens to for code edits: nothing. */
 const NO_CODE_EDITS = () => () => {};
@@ -3259,9 +3259,9 @@ export const useAutkGrammarBehavior = (
                     {/* What a Map Editor node feeding the map does on it (#662): over
                         the node's body, or over the pane of the map it edits when
                         the node draws several views. */}
-                    {editFed && !editPane ? <MapEditOverlay mapId={data.nodeId} sendSelection={sendEditSelection} /> : null}
+                    {editFed && !editPane ? <MapEditPointer mapId={data.nodeId} sendSelection={sendEditSelection} /> : null}
                     {editFed && editPane
-                        ? createPortal(<MapEditOverlay mapId={data.nodeId} sendSelection={sendEditSelection} />, editPane)
+                        ? createPortal(<MapEditPointer mapId={data.nodeId} sendSelection={sendEditSelection} />, editPane)
                         : null}
                 </div>
             ),

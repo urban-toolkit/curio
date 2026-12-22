@@ -15,7 +15,7 @@
  * where the layer has them. Where a tool measures, a corner within reach or a
  * box, it measures where *view* shows them, the plane itself when it is left
  * out: the map's overlay passes the map's projection, so the reach is in
- * screen pixels (`MapEditOverlay`). A tool places on the screen only the
+ * screen pixels (`MapEditPointer`). A tool places on the screen only the
  * points near what it measures, and leaves the others out by their own
  * coordinates, so the pointer moves over a large network without a wait. What
  * a tool writes is always in the layer's coordinates: a snapped end is the

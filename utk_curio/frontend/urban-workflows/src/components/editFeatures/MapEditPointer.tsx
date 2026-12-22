@@ -101,7 +101,7 @@ import {
   type XY,
 } from "../../utils/editFeatures/mapEditGeometry";
 import { isTypingTarget } from "../canvasKeyBindings";
-import styles from "./MapEditOverlay.module.css";
+import styles from "./MapEditPointer.module.css";
 
 /**
  * What a press started. A corner or a midpoint is of one row of the picked
@@ -202,7 +202,7 @@ if (typeof window !== "undefined") {
   };
 }
 
-export default function MapEditOverlay({
+export default function MapEditPointer({
   mapId,
   sendSelection,
 }: {

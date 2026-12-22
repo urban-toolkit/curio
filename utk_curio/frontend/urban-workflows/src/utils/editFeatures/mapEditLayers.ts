@@ -5,7 +5,7 @@
  * lines At a point or In a box would pick, with the corner or the box. They
  * are layers of the map itself, loaded through autk-map's own
  * `loadCollection` and drawn in its highlight at a fixed size on the screen,
- * so nothing is drawn over the map (`MapEditOverlay` hears the pointer and
+ * so nothing is drawn over the map (`MapEditPointer` hears the pointer and
  * holds the tip). Each draw of a map is a new map, which gets them again.
  *
  * autk-map draws its buildings after every flat layer, over them, and the

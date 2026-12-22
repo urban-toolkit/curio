@@ -795,7 +795,7 @@ whose code is its only state: one call of `curio_edit_features`
   `applyEdits.ts`, the twin of the run's `_edit_fc`), keeps its view, files no
   run for that draw, and hands on what it was fed: the node's last run.
 - The interaction edge carries selections, as between two views. A pick on the
-  linked map (`MapEditOverlay`) is the map's own selection, sent as autk-map's
+  linked map (`MapEditPointer`) is the map's own selection, sent as autk-map's
   pick is (`sendOwnSelection`), so a draw that is not an edit's preview says it
   is gone. `useInteractions` routes it to the node, matched by the layer's id
   column (`mapEditSelection.ts`, `matchSelections`); what the node picks, or a
@@ -805,7 +805,7 @@ whose code is its only state: one call of `curio_edit_features`
   `autkMapState.ts`). Nothing is outlined over the map for a pick.
   `mapEditBus.ts` lends the map only the drawing tools: the layer worked on, the
   mode and the shape being drawn. Nothing is drawn over the map either:
-  `MapEditOverlay` hears the pointer and holds the tip, and the tools are layers
+  `MapEditPointer` hears the pointer and holds the tip, and the tools are layers
   of the map itself (`mapEditLayers.ts`), loaded through autk-map's
   `loadCollection` and drawn in its highlight: the shape being drawn and its
   corners, a shape waiting to be added, and a feature being reshaped or moved

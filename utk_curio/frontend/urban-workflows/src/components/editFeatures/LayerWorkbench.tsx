@@ -15,7 +15,7 @@
  * being typed or a pick outlives the form it was made in.
  *
  * The node feeds the Autark maps it is linked to (*surfaces*), and the
- * drawing happens on them (`MapEditOverlay`, through `mapEditBus`). A pick
+ * drawing happens on them (`MapEditPointer`, through `mapEditBus`). A pick
  * there is the map's selection, which the interaction edge brings the node
  * (*incoming*), and what the node picks, or a rule matches, goes back the
  * same way (*onSelection*). Every action becomes an entry of the node's edit

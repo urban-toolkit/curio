@@ -11,7 +11,7 @@
  *   its features as the log leaves them, the mode of the action, the shape
  *   being drawn, and what a shape drawn or reshaped on the map becomes;
  * - the Autark node registers each map it draws (`registerEditMap`), whose
- *   camera and origin the overlay on it (`MapEditOverlay`) reads, and where
+ *   camera and origin the overlay on it (`MapEditPointer`) reads, and where
  *   it draws a feature, which its layer skips while the drawing tools, layers
  *   of the map itself (`mapEditLayers`), draw it reshaped or moved.
  *

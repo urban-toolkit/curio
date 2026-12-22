@@ -240,7 +240,7 @@ def _enter_network(page, app_frontend, current_server, username: str, load_code:
 
 # Where the map *id* shows the point *xy* of the layer a Map Editor node works
 # on, moved *by* the map's own pixels, in page coordinates: the map's own
-# pixels (window.__curio_mapEditScreen, MapEditOverlay), which the overlay's
+# pixels (window.__curio_mapEditScreen, MapEditPointer), which the overlay's
 # box scales to the page.
 _SCREEN_AT_JS = """({ id, xy, by }) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
