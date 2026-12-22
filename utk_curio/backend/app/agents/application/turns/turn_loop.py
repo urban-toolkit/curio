@@ -49,8 +49,8 @@ record (``endedBy``, beside the model's replies, ``rounds``):
   (``providers.bounded``), the native-tools trial its preparation or a
   delegate's asks among them, which then keeps no answer, so the next turn
   asks again. So does a try it waits for (``dataflow_tries.TryRun``), the
-  builders' check's run of its node among them: the step that runs ends on
-  its own and nothing it makes is kept, and, for the builders' check, the
+  builders' check's run of its node among them: the sandbox ends the steps
+  that run and nothing they make is kept, and, for the builders' check, the
   delegate is not asked and the record says so (``stoppedNote``,
   :meth:`AttachmentTurn._check_run`). Its record names who stopped it
   (``stoppedBy``).
