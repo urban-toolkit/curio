@@ -47,7 +47,7 @@ describe("a map's terrain", () => {
 });
 
 describe("a map's flowData", () => {
-  test("names a table the document reads: the trips its flows draw, though no layer draws it, in its map's workspace", () => {
+  test("names a table the document reads: the trips it draws, though no layer draws it, in its map's workspace", () => {
     const flowData = { dataRef: "trips", origin: ["x", "y"], destination: ["u", "v"] };
     expect(documentTableRefs({ map: { flowData, layerRefs: [{ dataRef: "zones" }] } }).sort())
       .toEqual(["trips", "zones"]);

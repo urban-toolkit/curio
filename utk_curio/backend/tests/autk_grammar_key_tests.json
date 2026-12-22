@@ -7444,7 +7444,7 @@
         "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkMapCamera.test.ts::a map's camera::repro: a camera that fits the map's bounds keeps the node's framing, with the buildings to their tops, and turns it"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].camera.route": [
@@ -7561,10 +7561,10 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/utils/autkMapAndPassTables.test.ts::a map's flowData::names a table the document reads: the trips its flows draw, though no layer draws it, in its map's workspace"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/utils/autkMapAndPassTables.test.ts::a map's flowData::names a table the document reads: the trips it draws, though no layer draws it, in its map's workspace"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.dataRef": [
@@ -7577,10 +7577,10 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/utils/autkMapAndPassTables.test.ts::a map's flowData::names a table the document reads: the trips its flows draw, though no layer draws it, in its map's workspace"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/utils/autkMapAndPassTables.test.ts::a map's flowData::names a table the document reads: the trips it draws, though no layer draws it, in its map's workspace"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.destination": [
@@ -7593,7 +7593,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.limit": [
@@ -7606,7 +7606,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.origin": [
@@ -7619,7 +7619,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].flowData.tripSummary": [
@@ -7688,93 +7688,114 @@
     ],
     "map[].flows": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose flows draw arrows between its regions]",
+        "refused": true
       }
     ],
     "map[].flows[].a": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose flows draw arrows between its regions]",
+        "refused": true
       }
     ],
     "map[].flows[].b": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose flows draw arrows between its regions]",
+        "refused": true
       }
     ],
     "map[].flows[].color": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose flows draw arrows between its regions]",
+        "refused": true
       }
     ],
     "map[].flows[].from": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose flows draw arrows between its regions]",
+        "refused": true
       }
     ],
     "map[].flows[].name": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose flows draw arrows between its regions]",
+        "refused": true
       }
     ],
     "map[].flows[].to": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[a map's flows are not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose flows draw arrows between its regions]",
+        "refused": true
       }
     ],
     "map[].layerRefs[].pointSizeUnits": [
@@ -7787,7 +7808,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].layerRefs[].rgbBands": [
@@ -7812,7 +7833,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].params": [
@@ -7905,7 +7926,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].regions[].color": [
@@ -7918,7 +7939,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].regions[].name": [
@@ -7931,7 +7952,7 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].regions[].ring": [
@@ -7944,20 +7965,23 @@
         "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points_in_planar_units"
       }
     ],
     "map[].showUi.selection": [
       {
-        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/autkEveryKey.test.tsx::a node hands the grammar every key of its map or its plot as its document writes it::%s[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/contracts/autkGrammarKeys.test.ts::autkKeyProblem::%s[the selection editor of a second map is not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_agents/test_autk_every_key_documents.py::test_the_document_check_takes_every_key_a_node_runs[maps of every map key, layer key and camera key of autk-grammar 5.7.4]",
-        "document": "utk_curio/frontend/urban-workflows/src/tests/fixtures/autk-every-key.json"
+        "test": "utk_curio/backend/tests/test_agents/test_autk_grammar_keys.py::test_the_document_check_refuses_it_with_that_sentence[the selection editor of a second map is not run yet]",
+        "document": "utk_curio/frontend/urban-workflows/src/contracts/autkGrammar.cases.json",
+        "refused": true
       },
       {
-        "test": "utk_curio/backend/tests/test_frontend/test_autark_map_keys_574_e2e.py::test_a_map_holds_the_trips_its_regions_and_flows_hold_and_draws_roads_wider_and_points_in_planar_units"
+        "test": "utk_curio/frontend/urban-workflows/src/tests/adapters/node/behaviors.test.tsx::%s fails the node before anything runs, naming the key[a map whose showUi turns its selection editor on]",
+        "refused": true
       }
     ],
     "map[].terrain.tileSource": [

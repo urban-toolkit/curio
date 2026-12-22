@@ -12,9 +12,9 @@
  *   layout and link key, a map over a `basemap` with a layer's own
  *   `colorMapCategoryColors`, plots of every mark of width `'auto'`, maps
  *   that hide their legend or their layer menu alone (a `showUi` object),
- *   maps of every map, layer and camera key 5.7.4 adds, a plot linked to a
- *   map by a link that highlights it, and plots of every mark with every plot
- *   key 5.7.4 adds, the marks it adds among them: the
+ *   maps of every map, layer and camera key 5.7.4 adds that a node runs, a
+ *   plot linked to a map by a link that highlights it, and plots of every mark
+ *   with every plot key 5.7.4 adds, the marks it adds among them: the
  *   node hands the grammar each key as the document writes it, whatever it
  *   adds (a plot's size, the tables it reads), but for the table a map's trips
  *   are read from, which it makes of the trips in the one the document names.
