@@ -19,6 +19,7 @@ and what the frontend renders.
 
 import collections
 import contextlib
+import math
 import os
 import threading
 
@@ -516,8 +517,8 @@ def read_limits(config, kind=None):
     if kind in READ_BUDGETS:
         memory_mb, seconds = READ_BUDGETS[kind]
         # The CPU allowance stays the backstop behind the time limit that it
-        # is for a node run: that time on every CPU.
-        return {**config.limits, "memory_mb": memory_mb, "cpu_seconds": seconds * usable_cpus()}
+        # is for a node run: that time on every CPU, in whole seconds.
+        return {**config.limits, "memory_mb": memory_mb, "cpu_seconds": math.ceil(seconds * usable_cpus())}
     return {**config.limits, "memory_mb": READ_MEMORY_MB}
 
 

@@ -187,8 +187,8 @@ ALLOWED = {
     ("sandbox/reads/geo_open.py", "box_from_the_web_map"): (
         1, "turns a box of map tiles into a raster's coordinate system",
     ),
-    ("sandbox/reads/geo_open.py", "add_levels"): (
-        1, "opens a VRT of a read's own making to have GDAL write smaller copies beside it, checked whole",
+    ("sandbox/reads/geo_open.py", "copy_with_levels"): (
+        1, "writes an open raster to a GeoTIFF with smaller copies of it with GDAL, checked whole as its write ends",
     ),
 }
 

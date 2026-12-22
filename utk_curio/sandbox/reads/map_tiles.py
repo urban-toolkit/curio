@@ -16,29 +16,31 @@ from the description the server checked.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 import os
+import sys
 
 from utk_curio.common import map_tiles
 from utk_curio.sandbox.reads import ReadRefused, geo_open, written_now
 from utk_curio.sandbox.util import map_tile_source as sources
 from utk_curio.sandbox.util.rasters import RasterRefused
 
-#: The file ``map_tiles.overviews`` writes: a source's levels, GDAL's
-#: overviews of its VRT, as a TIFF of their own.
+#: The file ``map_tiles.overviews`` writes: a source's levels, a GeoTIFF of the
+#: finest, half as many cells on a side as the source, with the others as its
+#: overviews.
 OVERVIEWS_FILE = "overviews.tif"
 
 #: A tile's WebP quality.
 QUALITY = 90
 
-#: How GDAL writes a source's levels (``geo_open.add_levels``), and the
-#: DEFLATE predictor of each type its cells are in.
-OVERVIEW_OPTIONS = {
-    "COMPRESS_OVERVIEW": "DEFLATE", "BIGTIFF_OVERVIEW": "IF_SAFER", "GDAL_TIFF_OVR_BLOCKSIZE": "256",
-    "GDAL_NUM_THREADS": "2",
+#: How GDAL writes a source's levels (``geo_open.copy_with_levels``), and the
+#: finest of them alone, uncompressed, which they are made from.
+LEVEL_OPTIONS = {
+    "COMPRESS": "DEFLATE", "PREDICTOR": "YES", "BLOCKSIZE": "256", "BIGTIFF": "IF_SAFER", "NUM_THREADS": "2",
 }
-_PREDICTORS = {"Byte": "2", "Float32": "3", "Float64": "3"}
+FIRST_LEVEL_OPTIONS = {"TILED": "YES", "BIGTIFF": "IF_SAFER"}
 
 #: The tags a raster may name its credit in, the first that says something.
 _CREDIT_TAGS = ("TIFFTAG_COPYRIGHT", "COPYRIGHT", "ATTRIBUTION", "CREDIT")
@@ -367,7 +369,8 @@ def _range_of(source, level, folder, **files) -> list:
     low, high = math.inf, -math.inf
     with geo_open.raster(path) as dataset:
         for _place, window in dataset.block_windows(1):
-            cells = dataset.read(window=window)
+            with _cells_of(source):
+                cells = dataset.read(window=window)
             cells = cells[np.isfinite(cells)]
             if cells.size:
                 low, high = min(low, float(cells.min())), max(high, float(cells.max()))
@@ -409,17 +412,23 @@ def build_overviews(values, options, folder):
     if source["files"] is not None:
         _unchanged(source["files"])
         _only_rasters(source["files"])
-    path = os.path.join(folder, "source.vrt")
+    path, half, first, made = (
+        os.path.join(folder, name) for name in ("source.vrt", "half.vrt", "first.tif", OVERVIEWS_FILE)
+    )
     with written_now("What this read writes"):
         _write(path, sources.vrt(source, raster=raster))
-        made = geo_open.add_levels(
-            path, sources.steps_down(source["width"], source["height"]),
-            PREDICTOR_OVERVIEW=_PREDICTORS[source["cells"]], **OVERVIEW_OPTIONS,
-        )
-        kept = os.path.join(folder, OVERVIEWS_FILE)
-        os.replace(made, kept)
-    source["own"], source["built"] = [], _levels_in(kept)
-    source["range"] = _range_of(source, len(source["built"]), folder, overviews=kept)
+        _write(half, sources.half_vrt(source, path))
+        # The finest level alone first: it is read twice for the others, and
+        # the source once.
+        with geo_open.raster(half) as dataset, _cells_of(source):
+            geo_open.copy_raster(dataset, first, **FIRST_LEVEL_OPTIONS)
+        with geo_open.raster(first) as dataset:
+            geo_open.copy_with_levels(
+                dataset, made, sources.levels_down(source["width"], source["height"]) - 1, **LEVEL_OPTIONS,
+            )
+        os.unlink(first)
+    source["own"], source["built"] = [], _levels_in(made)
+    source["range"] = _range_of(source, len(source["built"]), folder, overviews=made)
     return {"built": source["built"], "range": source["range"]}, [(OVERVIEWS_FILE, "image/tiff")]
 
 
@@ -493,7 +502,9 @@ def _block_pixels(source, z, x, y, columns, rows, folder, files):
         with geo_open.on_the_web_map(
             dataset, box, columns * side, rows * side, src_nodata=nodata, nodata=nodata, UNIFIED_SRC_NODATA="NO",
         ) as warped:
-            return _as_pixels(warped.read(), source)
+            with _cells_of(source):
+                cells = warped.read()
+            return _as_pixels(cells, source)
 
 
 def _cells_a_pixel(source, seen, pixel) -> float:
@@ -525,6 +536,42 @@ def _window_of(source, seen, coarser) -> tuple:
     left, top = math.floor((west - c) / a) - around, math.floor((north - f) / e) - around
     right, bottom = math.ceil((east - c) / a) + around, math.ceil((south - f) / e) + around
     return left, top, right - left, bottom - top
+
+
+@contextlib.contextmanager
+def _cells_of(source):
+    """While cells of *source* are read: an error of GDAL's over cells it cannot
+    read refuses the read, 422, in words a person can use, which name the file
+    of a collection they are in when that can be told. GDAL's own go to the log.
+    One that ran out of memory is raised as it is."""
+    from utk_curio.sandbox.reads.imports import _ran_out_of_memory
+
+    try:
+        yield
+    except Exception as exc:
+        if type(exc).__module__.split(".")[0] != "rasterio" or _ran_out_of_memory(exc):
+            raise
+        said = f"{exc} {exc.__cause__ or ''}".strip()
+        print(f"[read] cells of map tiles that could not be read: {said}", file=sys.__stderr__, flush=True)
+        name = _damaged_file(source, said) or ("its file" if source["files"] is None else "one of its files")
+        raise RasterRefused(422, "unreadable", (
+            f"some of the cells of {name} cannot be read; the file may be damaged or cut short"
+        )) from exc
+
+
+def _damaged_file(source, said):
+    """The name of the file of *source*, a collection, whose cells GDAL could
+    not read: the one it names in *said*, else the first GeoTIFF that ends
+    before its cells do. None when neither tells, or for a raster."""
+    files = {os.path.basename(file["path"]): file["path"] for file in source["files"] or ()}
+    named = [name for name in files if f"{name}, band" in said]
+    if named:
+        return max(named, key=len)
+    for name, path in files.items():
+        with contextlib.suppress(OSError):
+            if name.lower().endswith((".tif", ".tiff")) and not geo_open.whole_geotiff(path, sparse_ok=True):
+                return name
+    return None
 
 
 def _unchanged(files) -> None:

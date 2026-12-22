@@ -264,15 +264,14 @@ def level_for(source, coarser: float) -> int:
     return chosen
 
 
-def steps_down(width: int, height: int) -> list:
-    """How many times each level made for a source of *width* by *height*
-    cells is coarser than it: each twice the one before, until its longer
-    side is :data:`COARSEST_SIDE` cells or fewer."""
-    steps, longer = [], max(width, height)
+def levels_down(width: int, height: int) -> int:
+    """How many levels are made for a source of *width* by *height* cells: each
+    has half as many cells on a side as the one before, until its longer side is
+    :data:`COARSEST_SIDE` cells or fewer."""
+    count, longer = 0, max(width, height)
     while longer > COARSEST_SIDE:
-        steps.append(2 * (steps[-1] if steps else 1))
-        longer = math.ceil(max(width, height) / steps[-1])
-    return steps
+        count, longer = count + 1, math.ceil(longer / 2)
+    return count
 
 
 def needs_levels(width: int, height: int, own) -> bool:
@@ -305,16 +304,7 @@ def vrt(source, level: int = 0, *, raster=None, overviews=None, window=None) -> 
     own cells, only the files that meet *window*, ``(x, y, width, height)`` in
     cells, are named, all of them without one."""
     kind, number, width, height = levels(source)[level]
-    across, down = source["width"] / width, source["height"] / height
-    a, b, c, d, e, f = source["transform"]
-    parts = [
-        f'<VRTDataset rasterXSize="{width}" rasterYSize="{height}">',
-        f"<SRS>{escape(source['crs'])}</SRS>",
-        "<GeoTransform>" + ", ".join(
-            repr(float(value)) for value in (c, a * across, b * down, f, d * across, e * down)
-        ) + "</GeoTransform>",
-    ]
-    colors = _COLORS[len(source["bands"])]
+    parts = [_grid_of(source, width, height)]
     if kind == "built":
         pieces, drawn = [_whole_file(overviews, width, height)], _of_overviews
         opened = _opened_at(number - 1) if number else ""
@@ -323,13 +313,50 @@ def vrt(source, level: int = 0, *, raster=None, overviews=None, window=None) -> 
         opened = _opened_at(number) if kind == "own" else ""
     else:
         pieces, drawn, opened = _files_in(source["files"], window), _of_files, ""
-    has_alpha = source["cells"] == "Byte"
-    for place, color in enumerate(colors + (("Alpha",) if has_alpha else ()), start=1):
+    for place, color in enumerate(_drawn_colors(source), start=1):
         parts.append(f'<VRTRasterBand dataType="{source["cells"]}" band="{place}"><ColorInterp>{color}</ColorInterp>')
         parts.append(drawn(source, place, color, pieces, opened))
         parts.append("</VRTRasterBand>")
     parts.append("</VRTDataset>")
     return "\n".join(parts)
+
+
+def half_vrt(source, path) -> str:
+    """The GDAL VRT of *source* with half as many cells on each side, each the
+    mean of those with data under it: the first level made for it, read from
+    its own VRT (:func:`vrt`), at *path*."""
+    width, height = (math.ceil(source[side] / 2) for side in ("width", "height"))
+    size = f'xOff="0" yOff="0" xSize="{source["width"]}" ySize="{source["height"]}"'
+    empty = "" if source["cells"] == "Byte" else "<NoDataValue>nan</NoDataValue>"
+    parts = [_grid_of(source, width, height)]
+    for place, color in enumerate(_drawn_colors(source), start=1):
+        # The mean a SimpleSource takes counts the cells the alpha band has
+        # see-through, as black.
+        parts.append(
+            f'<VRTRasterBand dataType="{source["cells"]}" band="{place}"><ColorInterp>{color}</ColorInterp>{empty}'
+            f'<ComplexSource resampling="average"><SourceFilename relativeToVRT="0">{escape(plain_path(path))}'
+            f'</SourceFilename><SourceBand>{place}</SourceBand><SrcRect {size}/>'
+            f'<DstRect xOff="0" yOff="0" xSize="{width}" ySize="{height}"/></ComplexSource></VRTRasterBand>'
+        )
+    parts.append("</VRTDataset>")
+    return "\n".join(parts)
+
+
+def _grid_of(source, width, height) -> str:
+    """The start of a VRT of *width* by *height* cells that covers *source*."""
+    across, down = source["width"] / width, source["height"] / height
+    a, b, c, d, e, f = source["transform"]
+    transform = ", ".join(repr(float(value)) for value in (c, a * across, b * down, f, d * across, e * down))
+    return (
+        f'<VRTDataset rasterXSize="{width}" rasterYSize="{height}"><SRS>{escape(source["crs"])}</SRS>'
+        f"<GeoTransform>{transform}</GeoTransform>"
+    )
+
+
+def _drawn_colors(source) -> tuple:
+    """The color of each band of *source*'s VRT: gray, or red, green and blue,
+    and for cells of 8 bits an alpha band after them."""
+    return _COLORS[len(source["bands"])] + (("Alpha",) if source["cells"] == "Byte" else ())
 
 
 def _of_overviews(source, place, color, pieces, opened) -> str:

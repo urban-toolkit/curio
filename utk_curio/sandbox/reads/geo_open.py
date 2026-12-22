@@ -19,8 +19,9 @@ layer's value names its own, and the transform between two of Curio's own
 (:func:`autark_workspace_to_wgs84`) read no file, and are built in any
 process.
 
-Curio's own code writes a raster through :func:`copy_raster` and
-:func:`new_geotiff` alone (:func:`raster` opens one to read only): each
+Curio's own code writes a raster through :func:`copy_raster`,
+:func:`copy_with_levels` and :func:`new_geotiff` alone (:func:`raster` opens
+one to read only): each
 writes a GeoTIFF into a file of its own making and checks it whole as the
 write ends (:func:`whole_geotiff`), since GDAL writes the last part of a
 GeoTIFF as it closes the file and raises nothing when that write fails. A
@@ -735,39 +736,20 @@ def box_from_the_web_map(crs, box):
     return transform_bounds("EPSG:3857", crs, *box)
 
 
-def add_levels(path, steps, **options) -> str:
-    """Make smaller copies (GDAL's overviews) of the raster at *path*, a VRT
-    of a read's own making, one for each of *steps*, how many times coarser it
-    is, each cell the mean of those with data under it. GDAL writes them
-    beside *path*, its creation options for them as *options* name them, and
-    leaves every file the VRT names as it is. Returns their file, checked
-    whole (:func:`whole_geotiff`): a write that stopped short raises
-    ``codec.TableNotWritten`` for the error :func:`_why_gdal_stopped` finds,
-    else its own error, or ``codec.RasterNotWhole``."""
+def copy_with_levels(dataset, path, levels, **options) -> None:
+    """Write the open raster *dataset* to *path* as a GeoTIFF with *levels*
+    smaller copies of it (GDAL's overviews), each half the one before, each
+    cell the mean of those with data under it, checked whole as the write ends
+    (:func:`_written_whole`). GDAL's creation options are as *options* name
+    them. Other threads run on while GDAL writes, as they do not while it adds
+    overviews to a file (rasterio's ``build_overviews``)."""
     require("raster")
-    import rasterio
-    from rasterio.enums import Resampling
+    import rasterio.shutil
 
-    from utk_curio.sandbox.util import codec
-
-    made = f"{path}.ovr"
-    try:
-        with rasterio.Env(**options), rasterio.open(path, "r+") as dataset:
-            dataset.build_overviews(steps, Resampling.average)
-        if not whole_geotiff(made):
-            raise codec.RasterNotWhole()
-    except Exception as unwritten:
-        if not os.path.exists(made):
-            raise
-        fd = os.open(made, os.O_RDWR | getattr(os, "O_BINARY", 0))
-        try:
-            number = _why_gdal_stopped(fd, codec.NOT_KEPT_NOW)
-        finally:
-            os.close(fd)
-        if number is None:
-            raise
-        raise codec.TableNotWritten(number, os.strerror(number)) from unwritten
-    return made
+    _written_whole(path, lambda: rasterio.shutil.copy(
+        dataset, path, driver="COG", OVERVIEWS="IGNORE_EXISTING", OVERVIEW_COUNT=levels, OVERVIEW_RESAMPLING="AVERAGE",
+        **options,
+    ), made=None, numbers=None)
 
 
 def crs_label(text):

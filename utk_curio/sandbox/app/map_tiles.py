@@ -370,12 +370,10 @@ def _prepare(store, key) -> None:
 def _make_levels(store, key, record) -> None:
     """Make the levels of the source *key* and keep them."""
     kind, started = "map_tiles.overviews", time.monotonic()
+    advice = sources.FILTER if record["raster"] is None else sources.CROP
     source = store.source(key)
     inputs, _places = _inputs(store, key, record)
-    result = _read(
-        kind, inputs, {}, _isolation(), record["account"], record["owners"],
-        advice=sources.FILTER if record["raster"] is None else sources.CROP,
-    )
+    result = _read(kind, inputs, {}, _isolation(), record["account"], record["owners"], advice=advice)
     with contextlib.closing(result):
         answer, made = _answer_of(result), _file_made(result, OVERVIEWS_FILE)
         try:
@@ -391,7 +389,8 @@ def _make_levels(store, key, record) -> None:
             if size > most:
                 raise ReadRefused(422, "no-room", (
                     f"the smaller copies of it that its map tiles are drawn from take {size / 1024 ** 3:.1f} GB, "
-                    f"more than the {most / 1024 ** 3:g} GB this Curio keeps for map tiles (--map-tiles-max-gb)"
+                    f"more than the {most / 1024 ** 3:g} GB this Curio keeps for map tiles (--map-tiles-max-gb); "
+                    f"{advice}"
                 ))
             _still_there(store, key, record)
             store.keep_levels(key, made, {**source, "own": [], "built": built, "range": found})
