@@ -91,8 +91,8 @@ class Desk:
         self.rules.back(want, answer, self.now)
 
     def fail(self, answer=BUSY, *, takes=0):
-        """What a map is told whose request ends with *answer*, so many seconds
-        after it was sent."""
+        """What a page is told whose picture's request ends with *answer*, so
+        many seconds after it was sent."""
         tile = Tile(18, next(self._ids), 9)
         ask = self.show(photo(), person("m"), tile)
         assert self.send() == [tile], ask.answer
@@ -230,7 +230,6 @@ class TestAMinute:
         desk.now = 60
         assert len(desk.send()) == 3
 
-
     def test_a_tile_still_looked_for_in_the_store_has_its_place_in_the_minute(self):
         desk = Desk()
         desk.run(photo(per_minute=1), person("a"), row(3))
@@ -241,7 +240,7 @@ class TestAMinute:
 
 
 class TestTurns:
-    def test_a_map_goes_first_and_after_three_the_fourth_turn_is_a_runs(self):
+    def test_a_picture_goes_first_and_after_three_the_fourth_turn_is_a_runs(self):
         desk = Desk()
         desk.run(photo(at_once=1), person("a"), row(16))
         for x in range(9):
@@ -249,7 +248,7 @@ class TestTurns:
         order = [tile.y for tile in desk.one_after_another(12)]
         assert order == [9, 9, 9, 0] * 3
 
-    def test_maps_with_no_run_that_waits_use_up_no_turn_of_theirs(self):
+    def test_pictures_with_no_run_that_waits_use_up_no_turn_of_theirs(self):
         desk = Desk()
         for x in range(10):
             desk.show(photo(at_once=1), person("b"), Tile(18, x, 9))
@@ -258,7 +257,7 @@ class TestTurns:
         order = [tile.y for tile in desk.one_after_another(4)]
         assert order == [9, 9, 9, 0]
 
-    def test_runs_that_keep_coming_leave_maps_a_place(self):
+    def test_runs_that_keep_coming_leave_pictures_a_place(self):
         desk = Desk()
         for y, name in enumerate("abcd"):
             desk.run(photo(), person(name), row(16, y=y))
@@ -279,7 +278,7 @@ class TestTurns:
         desk.run(photo(at_once=1), person("c"), row(16, y=2))
         assert [tile.y for tile in desk.one_after_another(5)] == [2, 1, 0, 2, 1]
 
-    def test_maps_take_turns_by_person_too(self):
+    def test_pictures_take_turns_by_person_too(self):
         desk = Desk()
         for x in range(3):
             desk.show(photo(at_once=1), person("a"), Tile(18, x, 0))
@@ -329,17 +328,17 @@ class TestOnceEach:
         tile = Tile(18, 0, 0)
         desk = Desk()
         runs = [desk.run(photo(), person(name), [tile]) for name in "ab"]
-        maps = [desk.show(photo(), person("c"), tile)]
+        pictures = [desk.show(photo(), person("c"), tile)]
         assert desk.send() == [tile]
         runs.append(desk.run(photo(), person("d"), [tile]))
-        maps.append(desk.show(photo(), person("d"), tile))
+        pictures.append(desk.show(photo(), person("d"), tile))
         assert desk.send() == []
         desk.back(tile)
         assert [run.came for run in runs] == [[(tile, HELD)]] * 3
-        assert [ask.answer for ask in maps] == [HELD, HELD]
+        assert [ask.answer for ask in pictures] == [HELD, HELD]
         assert len(desk.sent) == 1
 
-    def test_one_that_waits_in_a_runs_list_goes_ahead_when_a_map_asks_for_it(self):
+    def test_one_that_waits_in_a_runs_list_goes_ahead_when_a_page_asks_for_it(self):
         tiles = row(16)
         desk = Desk()
         run = desk.run(photo(at_once=1), person("a"), tiles)
@@ -372,7 +371,7 @@ class TestOnceEach:
         assert desk.send() == []
         desk.rules.end(run, desk.now)
         assert desk.whole_day(photo(per_day=10), person("a")) == 10
-        assert desk.whole_day(photo(per_day=10), person("b"), rules.MAPS) == 10
+        assert desk.whole_day(photo(per_day=10), person("b"), rules.PICTURES) == 10
 
     def test_one_whose_askers_leave_while_the_store_is_looked_at_is_not_sent(self):
         desk = Desk()
@@ -383,8 +382,8 @@ class TestOnceEach:
         assert desk.rules._host(photo()).out == 0 and not desk.rules._host(photo()).wants
 
 
-class TestAMapsWait:
-    def test_at_most_32_requests_of_one_persons_maps_wait_and_256_in_all(self):
+class TestAPicturesWait:
+    def test_at_most_32_pictures_of_one_person_wait_and_256_in_all(self):
         slow = photo(at_once=1)
         desk = Desk()
         desk.show(slow, person("first"), Tile(18, 0, 0))
@@ -405,7 +404,7 @@ class TestAMapsWait:
             desk.run(photo(at_once=1), person("a"), row(16, y=y))
         assert desk.show(photo(at_once=1), person("a"), Tile(18, 0, 99)).answer is None
 
-    def test_a_map_that_leaves_is_told_late_and_its_tile_is_finished(self):
+    def test_a_page_that_leaves_is_told_late_and_its_tile_is_finished(self):
         tile = Tile(18, 0, 0)
         desk = Desk()
         ask = desk.show(photo(), person("a"), tile)
@@ -468,7 +467,7 @@ class TestTheDay:
         desk.rules.end(other, desk.now)
         assert desk.whole_day(few, person("b")) == 99
 
-    def test_a_map_takes_one_for_each_tile_and_gets_it_back_when_it_was_never_sent(self):
+    def test_a_picture_takes_one_and_gives_it_back_when_no_request_was_sent_for_it(self):
         few = photo(at_once=1, per_day=2)
         sent, waits, third = row(3)
         desk = Desk()
@@ -479,19 +478,19 @@ class TestTheDay:
         desk.rules.leave(ask, desk.now)
         assert desk.show(few, person("a"), third).answer is None
 
-    def test_a_map_pays_nothing_for_a_tile_anothers_request_brings(self):
+    def test_a_page_pays_nothing_for_a_tile_anothers_request_brings(self):
         few = photo(per_day=10)
-        by_a_run, by_a_map = row(2)
+        by_a_run, by_a_page = row(2)
         desk = Desk()
         desk.run(few, person("a"), [by_a_run])
         want = desk.rules.next(desk.now)
         desk.show(few, person("b"), by_a_run)  # while the store is looked at
         assert desk.rules.sent(want, desk.now)
         for name in "cb":
-            desk.show(few, person(name), by_a_map)
-        assert desk.send() == [by_a_map]
-        desk.show(few, person("d"), by_a_map)
-        left = [desk.whole_day(few, person(name), rules.MAPS) for name in "bcd"]
+            desk.show(few, person(name), by_a_page)
+        assert desk.send() == [by_a_page]
+        desk.show(few, person("d"), by_a_page)
+        left = [desk.whole_day(few, person(name), rules.PICTURES) for name in "bcd"]
         assert left == [10, 9, 10]
 
     def test_the_day_is_counted_by_service_person_and_use(self):
@@ -596,7 +595,7 @@ class TestTriedAgain:
         assert desk.send() == []
 
 
-class TestAMapsFailure:
+class TestAPicturesFailure:
     def test_a_tile_that_failed_says_so_for_30_s_without_a_request(self):
         tile = Tile(18, 0, 0)
         desk = Desk()
@@ -620,7 +619,7 @@ class TestAMapsFailure:
         desk.now = 5
         assert desk.show(photo(), person("b"), tile).answer == Why(FAILED, words="500 Internal Server Error")
         assert desk.send() == [tile]
-        # Now that it is sent for again, a map waits for it
+        # Now that it is sent for again, a page waits for it
         assert desk.show(photo(), person("b"), tile).answer is None
 
 
@@ -689,14 +688,14 @@ class TestAPause:
         desk.now = 60
         assert desk.send() == row(3)
 
-    def test_a_map_that_waits_when_it_starts_is_answered_at_once(self):
+    def test_a_page_that_waits_when_it_starts_is_answered_at_once(self):
         desk = Desk()
         desk.show(photo(at_once=1), person("a"), Tile(18, 0, 0))
         waits = desk.show(photo(at_once=1), person("b"), Tile(18, 1, 0))
         desk.send()
         desk.back(Tile(18, 0, 0), refused(429, "429 Too Many Requests", wait_s=90))
         assert waits.answer == Why(ASKED, words="429 Too Many Requests", minutes=2)
-        assert desk.whole_day(photo(), person("b"), rules.MAPS) == 20_000
+        assert desk.whole_day(photo(), person("b"), rules.PICTURES) == 20_000
 
     def test_a_429_that_says_60_s_is_waited_out_by_a_run_that_then_finishes(self):
         answers = {Tile(18, 40, 0): [refused(429, wait_s=60)]}
@@ -797,7 +796,7 @@ class TestInAPause:
         desk.back(Tile(18, 0, 9), refused(429, "429 Too Many Requests", wait_s=seconds))
         return desk
 
-    def test_a_map_is_told_at_once_which_it_is_and_the_minutes_left(self):
+    def test_a_page_is_told_at_once_which_it_is_and_the_minutes_left(self):
         desk = self.paused(900)
         for desk.now, minutes in ((0, 15), (59, 15), (61, 14), (899, 1)):
             assert desk.show(photo(), person("a"), Tile(18, 1, 9)).answer == Why(

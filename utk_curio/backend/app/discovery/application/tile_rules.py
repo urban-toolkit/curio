@@ -3,11 +3,12 @@ no thread, no clock and no network of their own.
 
 One :class:`Rules` stands for all of this Curio's asking, in its home process
 (``tile_home.py``). Two kinds of work ask it for tiles. A run (:class:`Run`) is
-a node's load of many tiles, which waits for each. A map (:class:`MapAsk`) wants
-one tile now, for someone who looks at it. Every call is given the time, in
-seconds that only go up, and nothing waits here: the home asks what may be sent
-now (:meth:`Rules.next`), says what came of it (:meth:`Rules.found`,
-:meth:`Rules.back`) and when to look again (:meth:`Rules.look_again`).
+a node's load of many tiles, which waits for each. A picture
+(:class:`PictureAsk`) is one tile a page shows, for someone who waits to see it.
+Every call is given the time, in seconds that only go up, and nothing waits
+here: the home asks what may be sent now (:meth:`Rules.next`), says what came of
+it (:meth:`Rules.found`, :meth:`Rules.back`), and asks when to look again
+(:meth:`Rules.look_again`).
 
 Everything is counted by host, so two sources of one service share its places,
 its minute and its pauses, each held to its own source's numbers
@@ -33,23 +34,24 @@ from utk_curio.common.tile_grid import Tile
 #: The time a source's ``tilesPerMinute`` is counted over: any so many seconds.
 MINUTE_S = 60
 
-#: Of a service's places, those runs leave to maps, though a run always has one.
-PLACES_LEFT_TO_MAPS = 1
+#: Of a service's places, those runs leave to pictures, though a run always has
+#: one.
+PLACES_LEFT_TO_PICTURES = 1
 
 #: The most places visitors' requests hold together.
 VISITOR_PLACES = 2
 
-#: How many maps' tiles in a row go before a run's that waits.
-MAPS_IN_A_ROW = 3
+#: How many pictures in a row go before a run's tile that waits.
+PICTURES_IN_A_ROW = 3
 
 # -- how much may wait --------------------------------------------------------
 
 #: The most tiles of one run that wait at once: asked for, with no answer yet.
 WAITING_OF_A_RUN = 16
 
-#: The most map requests of one person, and of everyone, that wait to be sent.
+#: The most pictures of one person, and of everyone, that wait to be sent for.
 WAITING_OF_A_PERSON = 32
-WAITING_OF_ALL_MAPS = 256
+WAITING_OF_ALL_PICTURES = 256
 
 # -- the day ------------------------------------------------------------------
 
@@ -70,7 +72,7 @@ NONES_KEPT = 50_000
 #: again: once after each, so three times in all.
 AGAIN_AFTER_S = (5, 30)
 
-#: How long a map is told that a tile failed before it is asked for again, and
+#: How long a page is told that a tile failed before it is asked for again, and
 #: how many failures are remembered.
 FAILED_FOR_S = 30
 FAILURES_KEPT = 10_000
@@ -122,17 +124,17 @@ _ROUNDING = 1e-6
 # -- the words of an answer ---------------------------------------------------
 
 #: The two kinds of work that ask.
-RUNS, MAPS = "runs", "maps"
+RUNS, PICTURES = "runs", "pictures"
 
 #: How a request ended: a tile that is now kept; a 404, no picture there; no
 #: answer; any other answer; a tile that could not be written.
 KEPT, NONE, UNANSWERED, REFUSED, NOT_KEPT = "kept", "none", "unanswered", "refused", "not kept"
 
-#: Why a run is over, or a map gets no tile now (:class:`Why`): the person's day
-#: is used up; the service asked for a pause; it is down; the run's requests
+#: Why a run is over, or a page gets no picture now (:class:`Why`): the person's
+#: day is used up; the service asked for a pause; it is down; the run's requests
 #: were out too long; too many of its tiles are missing in a row; a tile could
 #: not be written; nobody asked about the run; its caller ended it; the tile
-#: failed; too many map requests wait; the tile did not come in time.
+#: failed; too many pictures wait; the tile did not come in time.
 DAY, ASKED, DOWN, SILENT, MISSING, DISK, LEFT, ENDED, FAILED, MANY, LATE = (
     "day", "asked", "down", "silent", "missing", "disk", "left", "ended", "failed", "many", "late",
 )
@@ -240,10 +242,10 @@ def _nobody() -> None:
     """Whom to wake while nobody waits."""
 
 
-class MapAsk:
-    """One map's request for one tile. *answer* is what the store holds of the
-    tile, :data:`NONE` or a :class:`Why`; None while it waits, and *wake* is
-    called when it is there."""
+class PictureAsk:
+    """A page's ask for the picture of one tile. *answer* is what the store
+    holds of the tile, :data:`NONE` or a :class:`Why`; None while it waits, and
+    *wake* is called when it is there."""
 
     def __init__(self, photo, asker: Asker, order: int, wake: Callable[[], None]) -> None:
         self.photo = photo
@@ -326,16 +328,16 @@ WAITS, LOOKED_FOR, SENT = "waits", "looked for", "sent"
 
 class Want:
     """One tile that is asked for, by *runs*, each with how often a request for
-    it failed, and by *maps*. *photo* is one of its askers': what its address
-    is made with."""
+    it failed, and for *pictures*. *photo* is one of its askers': what its
+    address is made with."""
 
     def __init__(self, photo, tile: Tile) -> None:
         self.photo = photo
         self.tile = tile
         self.runs: dict[Run, int] = {}
-        self.maps: list[MapAsk] = []
+        self.pictures: list[PictureAsk] = []
         self.state = WAITS
-        #: The kind of work whose turn it is sent on, and the run or the map.
+        #: The kind of work whose turn it is sent on, and the run or the picture.
         self.use = ""
         self.by: Any = None
         self.sent_at = 0.0
@@ -348,7 +350,7 @@ class Want:
 
     @property
     def is_asked_for(self) -> bool:
-        return bool(self.runs or self.maps)
+        return bool(self.runs or self.pictures)
 
 
 @dataclass(frozen=True)
@@ -385,7 +387,7 @@ class _Host:
         #: The failures in a row, and when the first of them was sent.
         self.failures = 0
         self.failing_since = 0.0
-        self.maps_in_a_row = 0
+        self.pictures_in_a_row = 0
         #: The turn each person was last given, by kind of work.
         self.served: OrderedDict[tuple[str, str], int] = OrderedDict()
 
@@ -408,7 +410,7 @@ class _Host:
         *use*, by the numbers of the source it asks."""
         if self.out >= service.at_once:
             return False
-        if use == RUNS and self.out_for_runs >= max(1, service.at_once - PLACES_LEFT_TO_MAPS):
+        if use == RUNS and self.out_for_runs >= max(1, service.at_once - PLACES_LEFT_TO_PICTURES):
             return False
         if asker.visitor and self.out_for_visitors >= VISITOR_PLACES:
             return False
@@ -491,12 +493,12 @@ class Rules:
         """A run's caller is done with it."""
         self._end(run, Why(ENDED), now)
 
-    # -- a map ----------------------------------------------------------------
+    # -- a picture ------------------------------------------------------------
 
-    def show(self, photo, asker: Asker, tile: Tile, now: float, wake: Callable[[], None] = _nobody) -> MapAsk:
-        """A map's request for a tile that is not here. Its answer is there at
-        once when nothing is sent for it."""
-        ask = MapAsk(photo, asker, self._next_count(), wake)
+    def show(self, photo, asker: Asker, tile: Tile, now: float, wake: Callable[[], None] = _nobody) -> PictureAsk:
+        """A page's ask for the picture of a tile that is not here. Its answer
+        is there at once when nothing is sent for it."""
+        ask = PictureAsk(photo, asker, self._next_count(), wake)
         key = (photo.digest, tile)
         host = self._host(photo)
         want = host.wants.get(key)
@@ -511,7 +513,7 @@ class Rules:
         elif self._too_many_wait(asker.person):
             ask.answer = Why(MANY)
         else:
-            day = self._day(photo, asker, MAPS, now)
+            day = self._day(photo, asker, PICTURES, now)
             if day.take(now):
                 ask.day = day
                 self._join(ask, self._want(photo, tile))
@@ -519,10 +521,10 @@ class Rules:
                 ask.answer = self._day_is_used_up(photo, day, 1, day.seconds_until(now, 1), now)
         return ask
 
-    def leave(self, ask: MapAsk, now: float) -> None:
-        """A map that waited long enough: its tile is kept if it comes later."""
+    def leave(self, ask: PictureAsk, now: float) -> None:
+        """A page waited long enough: the tile is kept if it comes later."""
         if ask.answer is None:
-            self._tell_map(ask, Why(LATE), now)
+            self._tell_picture(ask, Why(LATE), now)
             self._drop_if_left(ask.want)
 
     # -- what is sent ---------------------------------------------------------
@@ -553,7 +555,7 @@ class Rules:
         host = self._host(want.photo)
         host.looked_for -= 1
         by = want.by
-        still_asked = by in want.runs if want.use == RUNS else by in want.maps
+        still_asked = by in want.runs if want.use == RUNS else by in want.pictures
         if host.is_paused(now) or not still_asked:
             self._leave_the_place(want)
             want.state = WAITS
@@ -564,7 +566,7 @@ class Rules:
         host.sent.append(now)
         if want.use == RUNS:
             by.paid.add(want.tile)
-        for ask in want.maps:
+        for ask in want.pictures:
             # Only the one whose turn it was pays: the others' tile is brought
             # by this request too.
             if ask is not by:
@@ -596,8 +598,8 @@ class Rules:
             else:
                 self._try_again(host, want, answer, why, now)
             self._judge(host, want, answer, now)
-            for ask in list(want.maps):
-                self._tell_map(ask, host.pause.why(now) if host.is_paused(now) else why, now)
+            for ask in list(want.pictures):
+                self._tell_picture(ask, host.pause.why(now) if host.is_paused(now) else why, now)
         self._drop_if_left(want)
 
     # -- time that passes -----------------------------------------------------
@@ -623,7 +625,7 @@ class Rules:
                 times.append(host.pause.until)
                 continue
             times += [want.not_before for want in waiting if want.not_before > now]
-            services = {asker.photo.service for want in waiting for asker in (*want.runs, *want.maps)}
+            services = {asker.photo.service for want in waiting for asker in (*want.runs, *want.pictures)}
             times += [full for service in services if (full := host.full_until(service, now)) is not None]
         soonest = min(times, default=math.inf)
         return None if soonest == math.inf else soonest
@@ -633,20 +635,20 @@ class Rules:
         return any(run.photo.digest == digest and tile in run.named for run in self._runs.values())
 
     def close(self, now: float) -> None:
-        """End every run and answer every map that waits."""
+        """End every run and answer every page that waits for a picture."""
         for run in list(self._runs.values()):
             self._end(run, Why(ENDED), now)
         for host in self._hosts.values():
             for want in list(host.wants.values()):
-                for ask in list(want.maps):
-                    self._tell_map(ask, Why(LATE), now)
+                for ask in list(want.pictures):
+                    self._tell_picture(ask, Why(LATE), now)
 
     # -- whose turn it is -----------------------------------------------------
 
     def _turn(self, host: _Host, now: float) -> tuple[Want, str, Any, bool] | None:
         """Whose tile goes next at *host*: the want, the kind of work and the
-        run or the map it goes for, and whether a run's tile waits. None when
-        nobody's may."""
+        run or the picture it goes for, and whether a run's tile waits. None
+        when nobody's may."""
         runs = []
         for run in host.runs.values():
             ready = next(
@@ -655,10 +657,10 @@ class Rules:
             if ready is not None:
                 runs.append((run, ready))
         runs.sort(key=lambda each: (self._served(host, RUNS, each[0]), each[0].served, each[0].order))
-        maps = [(ask, want) for want in host.wants.values() if want.state == WAITS for ask in want.maps]
-        maps.sort(key=lambda each: (self._served(host, MAPS, each[0]), each[0].order))
-        kinds = [(MAPS, maps), (RUNS, runs)]
-        if host.maps_in_a_row >= MAPS_IN_A_ROW:
+        pictures = [(ask, want) for want in host.wants.values() if want.state == WAITS for ask in want.pictures]
+        pictures.sort(key=lambda each: (self._served(host, PICTURES, each[0]), each[0].order))
+        kinds = [(PICTURES, pictures), (RUNS, runs)]
+        if host.pictures_in_a_row >= PICTURES_IN_A_ROW:
             kinds.reverse()
         for use, waiting in kinds:
             for by, want in waiting:
@@ -681,9 +683,9 @@ class Rules:
             host.served.popitem(last=False)
         if use == RUNS:
             by.served = turn
-            host.maps_in_a_row = 0
+            host.pictures_in_a_row = 0
         else:
-            host.maps_in_a_row = host.maps_in_a_row + 1 if a_run_waits else 0
+            host.pictures_in_a_row = host.pictures_in_a_row + 1 if a_run_waits else 0
         want.state, want.use, want.by = LOOKED_FOR, use, by
         host.looked_for += 1
         host.out += 1
@@ -704,8 +706,8 @@ class Rules:
         """Hand a tile, or that there is no picture, to all who asked for it."""
         for run in list(want.runs):
             self._tell_run(run, want.tile, answer, now)
-        for ask in list(want.maps):
-            self._tell_map(ask, answer, now)
+        for ask in list(want.pictures):
+            self._tell_picture(ask, answer, now)
         host.wants.pop(want.key, None)
 
     def _try_again(self, host: _Host, want: Want, answer: Answer, why: Why, now: float) -> None:
@@ -756,8 +758,8 @@ class Rules:
         host.failures = 0
         for want in list(host.wants.values()):
             if want.state != SENT:
-                for ask in list(want.maps):
-                    self._tell_map(ask, pause.why(now), now)
+                for ask in list(want.pictures):
+                    self._tell_picture(ask, pause.why(now), now)
                 self._drop_if_left(want)
         if pause.is_too_long(now):
             for run in list(host.runs.values()):
@@ -780,16 +782,16 @@ class Rules:
             run.heard(now)
         run.wake()
 
-    def _tell_map(self, ask: MapAsk, answer: Any, now: float) -> None:
-        """Answer a map. The day gets its tile back when no request was sent
-        for it."""
+    def _tell_picture(self, ask: PictureAsk, answer: Any, now: float) -> None:
+        """Answer a page's ask. The day gets its tile back when no request was
+        sent for it."""
         self._give_back(ask, now)
-        ask.want.maps.remove(ask)
+        ask.want.pictures.remove(ask)
         ask.answer = answer
         ask.wake()
 
     @staticmethod
-    def _give_back(ask: MapAsk, now: float) -> None:
+    def _give_back(ask: PictureAsk, now: float) -> None:
         if ask.day is not None:
             ask.day.give_back(now)
             ask.day = None
@@ -830,18 +832,18 @@ class Rules:
         return self._host(photo).wants.setdefault((photo.digest, tile), Want(photo, tile))
 
     @staticmethod
-    def _join(ask: MapAsk, want: Want) -> None:
+    def _join(ask: PictureAsk, want: Want) -> None:
         ask.want = want
-        want.maps.append(ask)
+        want.pictures.append(ask)
 
     def _too_many_wait(self, person: str) -> bool:
-        """Whether one more map request of *person* would be more than may
-        wait to be sent."""
+        """Whether one more picture for *person* would be more than may wait to
+        be sent for."""
         waiting = [
             ask.asker.person for host in self._hosts.values() for want in host.wants.values()
-            if want.state != SENT for ask in want.maps
+            if want.state != SENT for ask in want.pictures
         ]
-        return len(waiting) >= WAITING_OF_ALL_MAPS or waiting.count(person) >= WAITING_OF_A_PERSON
+        return len(waiting) >= WAITING_OF_ALL_PICTURES or waiting.count(person) >= WAITING_OF_A_PERSON
 
     def _day(self, photo, asker: Asker, use: str, now: float) -> TokenBucket:
         """What is left of a person's day at a service, for that kind of work

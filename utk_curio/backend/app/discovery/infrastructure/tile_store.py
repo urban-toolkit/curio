@@ -48,7 +48,7 @@ ENV_CAP = "CURIO_SOURCE_TILES_MAX_GB"
 DEFAULT_CAP_GB = 2
 
 #: How old the time a tile was last used may be before a use writes it again:
-#: a map that shows a tile over and over writes nothing.
+#: a page that shows a tile over and over writes nothing.
 USED_EVERY_S = 60
 
 #: How long after its last use a tile stays whatever the room: the time from a

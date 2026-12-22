@@ -1,6 +1,6 @@
 """The map tiles of a photo its service gives as tiles, for whoever needs them:
-a node's run, which loads many (:func:`begin`, :func:`ask`, :func:`end`), and a map
-or a page, which shows one (:func:`picture`).
+a node's run, which loads many (:func:`begin`, :func:`ask`, :func:`end`), and a
+page, which shows the picture of one (:func:`picture`).
 
 Any process of the backend makes these calls. Only the home process asks the
 services and writes the store, so that all of this Curio's asking is one queue
@@ -109,9 +109,10 @@ def end(run: str) -> None:
 
 
 def picture(photo: PhotoId, asker: Asker, tile: Tile) -> Shown:
-    """One tile for a map or a page, answered within ``tile_home.PICTURE_S``
-    seconds: it is here, the service has no picture there, or it is not to be
-    had now, and why. A tile that is here takes no call to home."""
+    """The picture of one tile, for a page, answered within
+    ``tile_home.PICTURE_S`` seconds: the tile is here, the service has no
+    picture there, or it is not to be had now, and why. A tile that is here
+    takes no call to home."""
     digest = _photo(photo, [tile]).digest
     held = tile_store.held(digest, [tile]).get(tile)
     if held is not None:

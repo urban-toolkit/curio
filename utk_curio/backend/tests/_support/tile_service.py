@@ -7,20 +7,21 @@ from __future__ import annotations
 import threading
 
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
-from utk_curio.backend.app.discovery.application.tile_home import Picture
+from utk_curio.backend.app.discovery.application.tile_home import Fetched
 from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
 from utk_curio.common.tile_grid import Tile
 
 #: The picture the service sends for every tile, and what the store holds of it.
-PICTURE = Picture(b"a picture", "jpg")
+PICTURE = Fetched(b"a picture", "jpg")
 HELD = Held("jpg", len(PICTURE.data))
 
 
 class StandIn:
-    """Sends :data:`PICTURE` for each tile, or what *answers* has for it, an
-    error to raise among them: at once, or while *may_answer* is cleared, when
-    it is set again. *asked* are the tiles it was asked for, in order."""
+    """Sends :data:`PICTURE` for each tile, or what *answers* has for it: an
+    answer, an error to raise, or a list of them, one for each time it is asked
+    and then the picture. It answers at once, or while *may_answer* is cleared,
+    when it is set again. *asked* are the tiles it was asked for, in order."""
 
     def __init__(self) -> None:
         self.asked: list[Tile] = []
@@ -32,6 +33,8 @@ class StandIn:
         self.asked.append(tile)
         assert self.may_answer.wait(30), "the service was never told to answer"
         answer = self.answers.get(tile, PICTURE)
+        if isinstance(answer, list):
+            answer = answer.pop(0) if answer else PICTURE
         if isinstance(answer, BaseException):
             raise answer
         return answer

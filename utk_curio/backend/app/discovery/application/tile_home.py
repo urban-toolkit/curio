@@ -45,7 +45,7 @@ REQUEST_S = 15
 #: How long a run's call waits for a tile to come.
 ASK_S = 5
 
-#: How long a map's call waits for its tile: a map gives up on one after 15 s.
+#: How long a page's call waits for a picture.
 PICTURE_S = 13
 
 #: How long :meth:`Home.forget` waits for a tile that is being written.
@@ -70,16 +70,16 @@ class Photo:
 
 
 @dataclass(frozen=True)
-class Picture:
+class Fetched:
     """A tile its service sent: the bytes, and the ending its file gets."""
 
     data: bytes
     ext: str
 
 
-def fetch(photo: Photo, tile: Tile) -> Picture | Answer:
+def fetch(photo: Photo, tile: Tile) -> Fetched | Answer:
     """Ask a photo's service for one tile, in one request, followed on the
-    service's own host alone and over within :data:`REQUEST_S`: the picture, or
+    service's own host alone and over within :data:`REQUEST_S`: the tile, or
     what came instead."""
     taken = bytearray()
 
@@ -93,7 +93,7 @@ def fetch(photo: Photo, tile: Tile) -> Picture | Answer:
             photo.address(tile), taken.extend, max_bytes=MAX_BYTES_A_PIXEL * photo.size**2,
             headers={"User-Agent": USER_AGENT}, before_body=refuse, deadline_s=REQUEST_S, own_host=True,
         )
-        return Picture(bytes(taken), check_tile(bytes(taken), size=photo.size, source=photo.name))
+        return Fetched(bytes(taken), check_tile(bytes(taken), size=photo.size, source=photo.name))
     except DiscoveryTransportError as exc:
         return _instead(exc)
     except EgressRefused as exc:  # its host could not be looked up or reached, or may not be
@@ -105,8 +105,8 @@ def fetch(photo: Photo, tile: Tile) -> Picture | Answer:
 
 
 def _instead(failure: DiscoveryTransportError) -> Answer:
-    """What came instead of a picture: the service's status when it answered,
-    else no answer."""
+    """What came instead of a tile: the service's status when it answered, else
+    no answer."""
     status = failure.portal_status
     if status == HTTPStatus.NOT_FOUND:
         return Answer(NONE)
@@ -197,7 +197,8 @@ class Home:
                 self._rules.end(run, time.monotonic())
 
     def picture(self, photo: Photo, asker: Asker, tile: Tile) -> Shown:
-        """One tile for a map or a page, waited for up to :data:`PICTURE_S`."""
+        """The picture of one tile, for a page, waited for up to
+        :data:`PICTURE_S`."""
         with self._lock:
             rules = self._rules
             news = threading.Condition(self._lock)
@@ -216,10 +217,10 @@ class Home:
             return self._rules.names(digest, tile_of_file(file_id))
 
     def forget(self) -> None:
-        """End every run, answer every map that waits, and remember nothing: no
-        day, no pause, no 404. What a request that is still out brings is not
-        kept, and none is being written once this returns. For a test rig's
-        reset, and for tests."""
+        """End every run, answer every page that waits for a picture, and
+        remember nothing: no day, no pause, no 404. What a request that is still
+        out brings is not kept, and none is being written once this returns. For
+        a test rig's reset, and for tests."""
         with self._lock:
             self._rules.close(time.monotonic())
             self._rules = Rules()
@@ -321,4 +322,4 @@ class Home:
                 self._written.notify_all()
 
 
-__all__ = ["ASK_S", "Home", "PICTURE_S", "Photo", "Picture", "REQUEST_S", "fetch"]
+__all__ = ["ASK_S", "Fetched", "Home", "PICTURE_S", "Photo", "REQUEST_S", "fetch"]

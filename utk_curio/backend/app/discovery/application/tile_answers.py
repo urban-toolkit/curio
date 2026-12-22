@@ -76,9 +76,9 @@ class Came:
 
 @dataclass(frozen=True)
 class Shown:
-    """One tile for a map or a page, one of three: it is here (*held*, its
-    picture read with ``tile_store.read(digest, tile)``), the service has no
-    picture there (*none*), or it is not to be had now, and *why*."""
+    """The picture of one tile, for a page, one of three: the tile is here
+    (*held*, its bytes read with ``tile_store.read(digest, tile)``), the service
+    has no picture there (*none*), or it is not to be had now, and *why*."""
 
     digest: str
     held: Held | None = None

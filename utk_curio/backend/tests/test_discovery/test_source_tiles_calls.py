@@ -150,7 +150,7 @@ class TestFromAnywhere:
         assert source_tiles.ask(begun.run) == Came(over=Why("ended"))
         assert source_tiles.ask("another") == Came(over=Why(LEFT))
 
-    def test_a_map_gets_a_tile_no_picture_or_why_not(self, anywhere, example, service):
+    def test_a_page_gets_a_picture_none_or_why_not(self, anywhere, example, service):
         here, gone, failed = row(3)
         service.answers = {gone: Answer(NONE), failed: Answer(REFUSED, words="No such layer")}
         shown = source_tiles.picture(PHOTO, VISITOR, here)
@@ -195,9 +195,12 @@ class TestFromAnywhere:
             assert refused.value.status == 404 and words in str(refused.value)
         assert service.asked == []
 
-    def test_a_source_of_another_form_has_no_photo(self, anywhere, shipped_root, service):
-        with pytest.raises(DiscoveryError, match="that comes as map tiles") as refused:
-            source_tiles.picture(PhotoId("source.cityofchicago.data-portal@1", "photo"), ONE, row(1)[0])
+    @pytest.mark.parametrize("source, resource", [
+        ("source.cityofchicago.data-portal@1", "photo"), ("source.overture.maps@1", "buildings"),
+    ])
+    def test_a_source_of_another_form_has_no_photo(self, anywhere, shipped_root, service, source, resource):
+        with pytest.raises(DiscoveryError, match=f"has no photo '{resource}' that comes as map tiles") as refused:
+            source_tiles.picture(PhotoId(source, resource), ONE, row(1)[0])
         assert refused.value.status == 404
 
     def test_more_tiles_than_one_run_may_ask_for_are_refused(self, anywhere, example, service):
@@ -273,8 +276,7 @@ class TestFromAnotherProcess:
         assert path.stat().st_mtime > time.time() - 60
 
     def test_a_home_that_is_not_there_is_one_clear_error(self, home_elsewhere, example, monkeypatch):
-        ports = os.environ["CURIO_BACKEND_PORTS"].split(",")
-        monkeypatch.setenv("CURIO_BACKEND_PORTS", ",".join(reversed(ports)))  # nothing listens on the second
+        monkeypatch.setenv("CURIO_BACKEND_PORTS", "1,2")  # nothing listens at the lowest ports
         with pytest.raises(OwnerCallFailed, match="^a call to the home process for map tiles got no answer") as failed:
             source_tiles.begin(PHOTO, ONE, row(1))
         assert failed.value.status == 503
