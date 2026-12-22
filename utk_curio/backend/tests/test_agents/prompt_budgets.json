@@ -42,8 +42,8 @@
   "agent.curio.generated-content-evaluator@1 content.quality.evaluate, curio.builtin/python-computation": 42000,
   "agent.curio.generated-content-evaluator@1 content.quality.evaluate, curio.builtin/vis-vega": 38600,
   "agent.curio.generated-content-evaluator@1 content.quality.evaluate, curio.builtin/autk-grammar": 61300,
-  "agent.curio.view-analyst@1 chat": 47700,
+  "agent.curio.view-analyst@1 chat": 51000,
   "agent.curio.view-analyst@1 chat, native tools": 38600,
-  "agent.curio.view-analyst@1 chat, native tool definitions": 15300,
+  "agent.curio.view-analyst@1 chat, native tool definitions": 17400,
   "agent.curio.view-analyst@1 view.analyze": 78400
 }
