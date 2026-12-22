@@ -79,7 +79,7 @@ FORM_CHANGED = (
     "manifest.resources[0].request holds largestImage, {area.west}, {area.south}, {area.east}, {area.north}, "
     "{width}, {height}, returns geotiff: the form of a request changed, and it asks for one map tile now, not for "
     'one image of an area. Write "returns": "tiles", a tile with its size, zoom, minZoom, maxZoom and bounds, and '
-    "{tile.west}, {tile.south}, {tile.east} and {tile.north}, or {tile.z}, {tile.x} and {tile.y}, where the area "
+    "{tile.west},{tile.south},{tile.east},{tile.north}, or {tile.z}, {tile.x} and {tile.y}, where the area "
     "was. docs/DISCOVERY-CATALOG.md shows one"
 )
 #: When the photo is added in these tests.
@@ -142,6 +142,7 @@ class TestTheAddressOfATile:
         # 2**19 rows, counted from the other side: 524288 - 1 - 194864.
         ("rows counted from the south", "19/134528/329423"),
         ("a name with an extension", "19/134528/194864.png"),
+        ("a box in the path", f"export/{BOX}"),
     ])
     def test_a_service_whose_path_says_which_tile_is_asked_with_no_query(self, tmp_path, name, path):
         assert address_of(read(tmp_path, S.TAKEN[name]), TILE) == f"https://maps.example.org/geoserver/{path}"
@@ -219,13 +220,16 @@ class TestTheDigestOfARequest:
 class TestThePictureOfThePhoto:
     @pytest.mark.parametrize("zooms, tile_id", [
         # The middle of the bounds is -87.73, 41.835.
-        ({"zoom": 18, "minZoom": 10}, "16/16797/24368"),
-        # Never coarser than the coarsest there is.
-        ({"zoom": 18, "minZoom": 17}, "17/33594/48736"),
+        ({"zoom": 18, "minZoom": 10}, "13/2099/3046"),
+        # Whatever zoom nodes read the photo at.
+        ({"zoom": 11, "minZoom": 10}, "13/2099/3046"),
+        # Never coarser than the coarsest there is, nor finer than the finest.
+        ({"zoom": 18, "minZoom": 14}, "14/4199/6092"),
         ({"zoom": 18, "minZoom": 18}, "18/67188/97473"),
-        ({"zoom": 1, "minZoom": 0}, "0/0/0"),
+        ({"zoom": 10, "minZoom": 10, "maxZoom": 12}, "12/1049/1523"),
+        ({"zoom": 0, "minZoom": 0, "maxZoom": 0}, "0/0/0"),
     ])
-    def test_it_is_the_tile_under_the_middle_two_zooms_coarser(self, tmp_path, zooms, tile_id):
+    def test_it_is_the_tile_under_the_middle_at_zoom_13_or_the_nearest_there_is(self, tmp_path, zooms, tile_id):
         manifest = read(tmp_path, S.photo_source(S.a_request(tile=S.a_tile(**zooms))))
         assert request_form.picture_tile(manifest.resource("photo").request.tile) == tile_of_id(tile_id)
 
@@ -651,8 +655,8 @@ class TestAnAdd:
         [row] = frame.to_dict("records")
         geometry, trouble = row.pop("geometry"), row.pop("probe_error")
         assert row == {
-            # 17/33535/48749, the tile under the middle of the bounds, two zooms above 19.
-            "file_id": "1100082ff000be6d", "relpath": "photo", "name": "Cook County aerial photo 2025",
+            # 13/2095/3046, the tile under the middle of the bounds at zoom 13.
+            "file_id": "0d000082f0000be6", "relpath": "photo", "name": "Cook County aerial photo 2025",
             "ext": "tiles", "kind": "raster", "zoom": 19, "bytes": 0, "mtime": pd.Timestamp("2025-12-22T10:00:00"),
         }
         assert trouble is None

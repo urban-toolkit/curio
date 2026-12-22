@@ -1337,23 +1337,10 @@
         "tile"
       ],
       "additionalProperties": false,
-      "description": "A 'request' source's resource: a photo its service gives as Web Mercator map tiles, by the request that asks for one of them, sent to the source's baseUrl joined with path. Adding the photo to the Data Catalog asks for nothing. The path and the query's values may hold placeholders, each filled with a number of the tile asked for: {tile.west}, {tile.south}, {tile.east} and {tile.north}, the sides of its box in Web Mercator metres (EPSG:3857); {tile.size}, how many pixels wide and tall it is; {tile.z}, {tile.x} and {tile.y}, its zoom, its column counted from the west and its row counted from the north; and {tile.tmsy}, its row counted from the south. Together they say which tile it is: the four sides, or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}.",
+      "description": "A 'request' source's resource: a photo its service gives as Web Mercator map tiles, by the request that asks for one of them, sent to the source's baseUrl joined with path. Adding the photo to the Data Catalog asks for nothing. The path and the query's values may hold placeholders, each filled with numbers of the tile asked for: {tile.west},{tile.south},{tile.east},{tile.north}, the sides of its box in Web Mercator metres (EPSG:3857), which stand together, in this order and in one place; {tile.size}, how many pixels wide and tall it is; {tile.z}, {tile.x} and {tile.y}, its zoom, its column counted from the west and its row counted from the north; and {tile.tmsy}, its row counted from the south. Together they say which tile it is: the four sides, or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}, never both.",
       "anyOf": [
         {
-          "allOf": [
-            {
-              "$ref": "#/$defs/holdsTileWest"
-            },
-            {
-              "$ref": "#/$defs/holdsTileSouth"
-            },
-            {
-              "$ref": "#/$defs/holdsTileEast"
-            },
-            {
-              "$ref": "#/$defs/holdsTileNorth"
-            }
-          ]
+          "$ref": "#/$defs/holdsTileBox"
         },
         {
           "allOf": [
@@ -1376,10 +1363,20 @@
           ]
         }
       ],
+      "not": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/holdsTileY"
+          },
+          {
+            "$ref": "#/$defs/holdsTileTmsy"
+          }
+        ]
+      },
       "properties": {
         "path": {
           "type": "string",
-          "pattern": "^(?:[A-Za-z0-9_~-]|\\{tile\\.(?:west|south|east|north|size|z|x|y|tmsy)\\})(?:[A-Za-z0-9._~-]|\\{tile\\.(?:west|south|east|north|size|z|x|y|tmsy)\\})*(/(?:[A-Za-z0-9_~-]|\\{tile\\.(?:west|south|east|north|size|z|x|y|tmsy)\\})(?:[A-Za-z0-9._~-]|\\{tile\\.(?:west|south|east|north|size|z|x|y|tmsy)\\})*)*$",
+          "pattern": "^(?:[A-Za-z0-9_~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})(?:[A-Za-z0-9._~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})*(/(?:[A-Za-z0-9_~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})(?:[A-Za-z0-9._~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})*)*$",
           "description": "Under baseUrl, such as exportImage or {tile.z}/{tile.x}/{tile.y}.png: names of letters, digits, placeholders and ._~- joined by /, none starting with a dot. Left out, the request goes to baseUrl itself."
         },
         "query": {
@@ -1392,7 +1389,7 @@
           "additionalProperties": {
             "type": "string",
             "maxLength": 2000,
-            "pattern": "^(?:[^{}]|\\{tile\\.(?:west|south|east|north|size|z|x|y|tmsy)\\})*$"
+            "pattern": "^(?:[^{}]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})*$"
           },
           "description": "The query's names and values, sent in this order, each percent-encoded. A value is text, which may be empty, with placeholders in braces; a brace that is no placeholder is refused. Left out when the path says which tile."
         },
@@ -1469,8 +1466,8 @@
         }
       }
     },
-    "holdsTileWest": {
-      "description": "A request whose path or query holds {tile.west}.",
+    "holdsTileBox": {
+      "description": "A request whose path or query holds {tile.west},{tile.south},{tile.east},{tile.north}.",
       "anyOf": [
         {
           "required": [
@@ -1478,7 +1475,7 @@
           ],
           "properties": {
             "path": {
-              "pattern": "\\{tile\\.west\\}"
+              "pattern": "\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\}"
             }
           }
         },
@@ -1491,100 +1488,7 @@
               "not": {
                 "additionalProperties": {
                   "not": {
-                    "pattern": "\\{tile\\.west\\}"
-                  }
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "holdsTileSouth": {
-      "description": "A request whose path or query holds {tile.south}.",
-      "anyOf": [
-        {
-          "required": [
-            "path"
-          ],
-          "properties": {
-            "path": {
-              "pattern": "\\{tile\\.south\\}"
-            }
-          }
-        },
-        {
-          "required": [
-            "query"
-          ],
-          "properties": {
-            "query": {
-              "not": {
-                "additionalProperties": {
-                  "not": {
-                    "pattern": "\\{tile\\.south\\}"
-                  }
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "holdsTileEast": {
-      "description": "A request whose path or query holds {tile.east}.",
-      "anyOf": [
-        {
-          "required": [
-            "path"
-          ],
-          "properties": {
-            "path": {
-              "pattern": "\\{tile\\.east\\}"
-            }
-          }
-        },
-        {
-          "required": [
-            "query"
-          ],
-          "properties": {
-            "query": {
-              "not": {
-                "additionalProperties": {
-                  "not": {
-                    "pattern": "\\{tile\\.east\\}"
-                  }
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "holdsTileNorth": {
-      "description": "A request whose path or query holds {tile.north}.",
-      "anyOf": [
-        {
-          "required": [
-            "path"
-          ],
-          "properties": {
-            "path": {
-              "pattern": "\\{tile\\.north\\}"
-            }
-          }
-        },
-        {
-          "required": [
-            "query"
-          ],
-          "properties": {
-            "query": {
-              "not": {
-                "additionalProperties": {
-                  "not": {
-                    "pattern": "\\{tile\\.north\\}"
+                    "pattern": "\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\}"
                   }
                 }
               }

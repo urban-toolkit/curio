@@ -89,11 +89,10 @@ TAKEN = {
         path="{tile.z}/{tile.x}", query={"row": "{tile.tmsy}"},
     )),
     "a box in the path": photo_source(a_request(
-        path="{tile.west}/{tile.south}/{tile.east}/{tile.north}", query=None,
+        path="export/{tile.west},{tile.south},{tile.east},{tile.north}", query=None,
     )),
-    "a box in the path and the query": photo_source(a_request(
-        path="{tile.west}/{tile.south}", query={"to": "{tile.east},{tile.north}"},
-    )),
+    "a box with more after it": _asked(BBOX="{tile.west},{tile.south},{tile.east},{tile.north},EPSG:3857"),
+    "a box and the tile's numbers": _asked(TILE="{tile.z}/{tile.x}/{tile.y}"),
     "no path": photo_source(a_request(path=None)),
     "an empty parameter": _asked(STYLES=""),
     "tiles of 512 pixels": _tiled(size=512),
@@ -113,6 +112,11 @@ TAKEN = {
 }
 
 _NO_TILE = "does not say which tile it asks for"
+_BOX = (
+    "must hold a tile's box as {tile.west},{tile.south},{tile.east},{tile.north}, its four sides in this order "
+    "with nothing between them but a comma"
+)
+_TWO_ROWS = "holds both {tile.y} and {tile.tmsy}"
 _STRAY = "holds a brace that is no placeholder"
 _CHANGED = "the form of a request changed, and it asks for one map tile now"
 _PATH = "path must stay under provider.baseUrl"
@@ -147,13 +151,42 @@ REFUSED = {
     **{
         f"a box with no {side}": (
             _asked(BBOX=",".join(f"{{tile.{other}}}" for other in ("west", "south", "east", "north") if other != side)),
-            _NO_TILE,
+            _BOX,
         )
         for side in ("west", "south", "east", "north")
     },
+    # Its box, written any other way.
+    "a box of latitudes first": (_asked(BBOX="{tile.south},{tile.west},{tile.north},{tile.east}"), _BOX),
+    "a box with spaces": (_asked(BBOX="{tile.west}, {tile.south}, {tile.east}, {tile.north}"), _BOX),
+    "a value for each side": (
+        _asked(BBOX=None, MINX="{tile.west}", MINY="{tile.south}", MAXX="{tile.east}", MAXY="{tile.north}"), _BOX,
+    ),
+    "a name of the path for each side": (
+        photo_source(a_request(path="{tile.west}/{tile.south}/{tile.east}/{tile.north}", query=None)), _BOX,
+    ),
+    "a box in the path and the query": (
+        photo_source(a_request(path="{tile.west}/{tile.south}", query={"to": "{tile.east},{tile.north}"})), _BOX,
+    ),
+    "a box and one more side": (_asked(CORNER="{tile.west}"), _BOX),
+    "a box and one more side in its value": (
+        _asked(BBOX="{tile.west},{tile.south},{tile.east},{tile.north},{tile.west}"), _BOX,
+    ),
+    "a box twice": (
+        _asked(EXTENT="{tile.west},{tile.south},{tile.east},{tile.north}"),
+        "holds a tile's box 2 times: it goes in one place, the path or one value of the query",
+    ),
+    "a box twice in one value": (
+        _asked(BBOX=";".join(["{tile.west},{tile.south},{tile.east},{tile.north}"] * 2)),
+        "holds a tile's box 2 times",
+    ),
+    # Its numbers.
     "a column and a row with no zoom": (photo_source(a_request(path="{tile.x}/{tile.y}", query=None)), _NO_TILE),
     "a zoom and a row with no column": (photo_source(a_request(path="{tile.z}/{tile.y}", query=None)), _NO_TILE),
     "a zoom and a column with no row": (photo_source(a_request(path="{tile.z}/{tile.x}", query=None)), _NO_TILE),
+    "a row counted from the north and from the south": (
+        photo_source(a_request(path="{tile.z}/{tile.x}/{tile.y}", query={"row": "{tile.tmsy}"})), _TWO_ROWS,
+    ),
+    "a box and both rows": (_asked(ROWS="{tile.y}/{tile.tmsy}"), _TWO_ROWS),
     "no placeholder": (photo_source(a_request(query=None)), _NO_TILE),
     # Its placeholders.
     "a placeholder there is not": (_asked(LAYERS="{tile.left}"), _STRAY),
@@ -232,8 +265,9 @@ REFUSED = {
 }
 
 #: Those of :data:`REFUSED` the schema takes: JSON Schema compares no two
-#: values of a document, and JSON has no NaN.
+#: values of a document and counts no text in them, and JSON has no NaN.
 THE_SCHEMA_CANNOT_SAY = frozenset({
+    "a box twice", "a box twice in one value",
     "a zoom over the finest", "a zoom under the coarsest", "a coarsest zoom over the finest",
     "bounds with east before west", "bounds with north before south", "bounds of no width",
     "bounds that are not a number",
