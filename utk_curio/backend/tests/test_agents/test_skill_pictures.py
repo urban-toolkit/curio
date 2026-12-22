@@ -622,6 +622,25 @@ def test_a_caption_is_the_words_of_the_first_image_or_link_that_leads_to_it_else
     assert found == [{"path": PITS, "caption": caption, "width": 90, "height": 110}]
 
 
+def test_an_agent_can_see_every_picture_a_shipped_skill_holds_and_its_text_captions_each():
+    """Each file named as a picture in the folder of a skill Curio ships, its
+    own or a package's, is one of the skill's pictures, and an image in the
+    skill's text gives it its caption. ``network-fixes`` holds one."""
+    from utk_curio.backend.app.agents.application import skill_pictures
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    captions = {}
+    for folder in skill_evals.skill_folders():
+        skill = skills.parse(folder)
+        named = [path for path in skill.files if path.lower().endswith((".png", ".jpg", ".jpeg"))]
+        found = {picture["path"]: picture["caption"] for picture in skill_pictures.listed(skill)}
+        assert sorted(found) == sorted(named), f"no agent can see {sorted({*named} - {*found})} of {skill.name}"
+        captions.update({(skill.name, path): caption for path, caption in found.items()})
+    uncaptioned = [found for found, caption in captions.items() if caption == found[1]]
+    assert not uncaptioned, f"no image in its skill's text leads to {uncaptioned}"
+    assert ("network-fixes", "assets/kinds.png") in captions
+
+
 @pytest.mark.parametrize("sent", ["folder", "zip"])
 def test_an_import_and_an_export_keep_a_pictures_bytes(client, db, user_and_token, headers, tmp_path, sent):
     """Sent as a picked folder or as a zip, the skill is kept with its

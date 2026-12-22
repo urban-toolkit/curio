@@ -865,6 +865,9 @@ of each of five kinds:
 - **Parts cut off from the rest**: lines joined to each other and to nothing
   else.
 
+The details of the `network-fixes` skill, in the [Skill Catalog](SKILL-CATALOG.md),
+show a drawing of each, as it is and mended.
+
 It then selects those lines on the map for everyone in the dataflow, as
 [an agent's selection](#an-agents-selection), and says which places are no
 mistake, such as a path that ends at a wall, and how to mend the others. It
