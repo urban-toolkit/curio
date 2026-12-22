@@ -1892,7 +1892,8 @@ def _document_refusal(
     """Why a chart's or a map's document an agent wrote does not validate, as
     Solve's document check says it (``document_validation``), or None; None
     for any other content. Its fields are not held to columns: a proposal's
-    run is never handed its inputs' columns (DEC-063)."""
+    run is never handed its inputs' columns (DEC-063). Nor is an input it
+    draws as map tiles held to the node's: the node may be wired after."""
     if not isinstance(node_type, str) or not node_type or not isinstance(code, str):
         return None
     from utk_curio.backend.app.packages import service as packages_services

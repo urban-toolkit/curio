@@ -99,10 +99,12 @@ def _parse_json(content: str) -> tuple[object | None, str | None]:
 
 def validate_vega_lite(
     content: str, *, columns: list | None = None, geometry_columns: list | None = None,
+    inputs: list | None = None,
 ) -> dict:
     """A Vega-Lite document, against the schema ``altair`` bundles offline —
     and (dev/134) against the columns its input actually has, of which
-    *geometry_columns* are not in the dataset ``inputs``."""
+    *geometry_columns* are not in the dataset ``inputs``. The names of the
+    node's *inputs* change nothing here."""
     payload, error = _parse_json(content)
     if error:
         return {"status": STATUS_INVALID, "detail": _detail(error)}
@@ -359,29 +361,35 @@ _MAX_SCHEMA_ERRORS = 5
 
 def validate_autk_grammar(
     content: str, *, columns: list | None = None, geometry_columns: list | None = None,
+    inputs: list | None = None,
 ) -> dict:
     """An Autark document, against the grammar's own JSON Schema. A map reads
     each table with its geometry, so *geometry_columns* change nothing here.
 
     The schema is the vendored copy of what autk-grammar publishes
-    (``contracts.AUTK_SCHEMA_PATH``). Four rules sit on top, because no schema
+    (``contracts.AUTK_SCHEMA_PATH``). Five rules sit on top, because no schema
     form says them. A document whose views autk-grammar refuses (an id two
     views share, two plots known by one name, a link that names no view or
     layer) is refused first, in the grammar's words, which the node's own
     error says too (``contracts.autk_view_problem``). A document that writes a
     key autk-grammar 5 renamed, or a key a node does not run yet, is refused
-    next, with the node's words too (``contracts.autk_key_problem``). A
-    document the grammar's run refuses (a source after compute that reads what
-    a pass did not keep in autk-db, an ``after`` other than ``'compute'``, a
-    heatmap entry with no aggregate, a map's ``legend`` on two layers or on a
-    layer of a map whose ``showUi`` hides the legend) is refused next, in the
-    words the node's run says (``contracts.autk_grammar_refusal``), before the
-    schema: the grammar runs no schema check, its 5.7.0 schema refuses the
-    ``after`` and the heatmap entry in other words, and its schema only
-    describes the legend's rules. And the document must load, compute or draw
-    something, and a map must list a layer (``_draws_nothing``). A document
-    the schema refuses is told what is wrong by the schema of what a node runs
-    (``contracts.autk_schema_curio_runs``), which offers no key a node refuses.
+    next, with the node's words too (``contracts.autk_key_problem``). A map
+    that draws as map tiles an input its node does not have is refused next,
+    in the node's words, where the names of the node's *inputs* are known
+    (``contracts.autk_map_tiles_problem``). A document the grammar's run
+    refuses (a source after compute that reads what a pass did not keep in
+    autk-db, an ``after`` other than ``'compute'``, a heatmap entry with no
+    aggregate, a map's ``legend`` on two layers or on a layer of a map whose
+    ``showUi`` hides the legend, a map's ``basemap`` that nothing places) is
+    refused next, in the words the node's run says
+    (``contracts.autk_grammar_refusal``), before the schema: the grammar runs
+    no schema check, its 5.7.0 schema refuses the ``after`` and the heatmap
+    entry in other words, and its schema only describes the rules of the
+    legend and of a basemap's place. And the document must load, compute or
+    draw something, and a map must list a layer or have a basemap
+    (``_draws_nothing``). A document the schema refuses is told what is wrong
+    by the schema of what a node runs (``contracts.autk_schema_curio_runs``),
+    which offers no key a node refuses.
     """
     from utk_curio.backend.app.agents.domain import contracts
 
@@ -397,6 +405,9 @@ def validate_autk_grammar(
     key_problem = contracts.autk_key_problem(payload)
     if key_problem:
         return {"status": STATUS_INVALID, "detail": _detail(key_problem)}
+    tiles_problem = contracts.autk_map_tiles_problem(payload, inputs)
+    if tiles_problem:
+        return {"status": STATUS_INVALID, "detail": _detail(tiles_problem)}
     grammar_refusal = contracts.autk_grammar_refusal(payload)
     if grammar_refusal:
         return {"status": STATUS_INVALID, "detail": _detail(grammar_refusal)}
@@ -559,7 +570,9 @@ def _schema_message(error) -> str:
 
 
 def _draws_nothing(payload: dict, schema: dict) -> str | None:
-    """Why a schema-valid document would still run nothing, or None."""
+    """Why a schema-valid document would still run nothing, or None. A map
+    draws its layers and its basemap: a tile service's tiles, or an input as
+    map tiles."""
     from utk_curio.backend.app.agents.domain import contracts
 
     if not any(payload.get(f) not in (None, [], {}) for f in contracts.autk_step_families(schema)):
@@ -567,7 +580,7 @@ def _draws_nothing(payload: dict, schema: dict) -> str | None:
     layers, _ = contracts.map_layers(schema)
     maps = payload.get("map")
     for index, grammar in enumerate(maps if isinstance(maps, list) else [maps] if maps else []):
-        if isinstance(grammar, dict) and not grammar.get(layers):
+        if isinstance(grammar, dict) and not grammar.get(layers) and not grammar.get("basemap"):
             where = f"map[{index}]" if isinstance(maps, list) else "map"
             return agent_text.message("document.autk-map-no-layers", where=where, layers=layers)
     return None
@@ -642,12 +655,15 @@ def validate(
     content_kind: object = None,
     columns: list | None = None,
     geometry_columns: list | None = None,
+    inputs: list | None = None,
 ) -> dict:
     """Validate a non-executable node's content. See the module docstring.
 
     *columns* are the ones the node's inputs have (``upstream_schema.columns_of``),
     and *geometry_columns* those of them only a GeoDataFrame's geometry fills
-    (``upstream_schema.geometry_columns_of``).
+    (``upstream_schema.geometry_columns_of``). *inputs* are the names an Autark
+    document reads those inputs by (``input_contract.input_names``), or None
+    where the caller does not know them.
 
     ``content_kind`` is the roster's for this template; a kind of ``none``
     authors nothing (it renders or forwards its input), so a marker in its
@@ -710,7 +726,7 @@ def validate(
         # The chip's own refusal, not the schema's reading of it as text.
         return {"status": STATUS_INVALID, "detail": _detail(" ".join(refused_chips))}
     try:
-        return validator(text, columns=columns, geometry_columns=geometry_columns)
+        return validator(text, columns=columns, geometry_columns=geometry_columns, inputs=inputs)
     except Exception as exc:  # noqa: BLE001
         log.warning("Document validation failed for %s", grammar or suffix, exc_info=True)
         return {"status": STATUS_UNCHECKED,

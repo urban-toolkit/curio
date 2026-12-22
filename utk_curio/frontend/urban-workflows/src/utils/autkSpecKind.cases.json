@@ -243,7 +243,7 @@
     },
     {
       "name": "a map with no layer that draws the input as map tiles, its basemap naming it, only draws its input",
-      "spec": "{\"map\": {\"basemap\": {\"source\": {\"urlTemplate\": \"[!! input_0 !!]\", \"attribution\": \"\"}}}}",
+      "spec": "{\"map\": {\"basemap\": {\"source\": {\"urlTemplate\": \"[!! input_0 !!]\", \"attribution\": \"\"}}, \"layerRefs\": []}}",
       "kind": "render",
       "role": "forward"
     }
