@@ -844,15 +844,15 @@ whose code is its only state: one call of `curio_edit_features`
   `coordinateFormat`, which goes to `registerEditMap` with the map), a layer in
   that system stays as it is, and every other goes on to it from EPSG:3395. A
   code proj4 does not know, such as a State Plane one, is asked of the server
-  once for the page (`GET /api/coordinate-systems/<code>`), and the tools wait
-  for the answer: the system's definition, and places all over the area it is for
-  as PROJ puts them in EPSG:3395. Where proj4 puts one of them more than 10 cm
-  away, or the server does not know the code, the layer's or the map's, the
-  tools are off and the workbench says why. A shape drawn is written in the
-  layer's own system, which its edit names, and every corner a tool does not
-  move keeps the numbers the layer holds, since two lines meet only at a point
-  both hold. `layerCoordinates.cases.json` is the server's answer for EPSG:3435:
-  Jest places a layer by it, and pytest compares the route's with it.
+  once for the page (`GET /api/coordinate-systems/<code>`), and the tools wait at
+  most 15 seconds for the answer: the system's definition, and places all over the
+  area it is for as PROJ puts them in EPSG:3395. Where proj4 puts one of them more
+  than 10 cm away, or the server does not know the code, the layer's or the map's,
+  or gives no answer, the tools are off and the workbench says why. A shape drawn
+  is written in the layer's own system, which its edit names, and every corner a
+  tool does not move keeps the numbers the layer holds, since two lines meet only
+  at a point both hold. `layerCoordinates.cases.json` is the server's answer for
+  EPSG:3435: Jest places a layer by it, and pytest compares the route's with it.
 - Fed by several nodes, the code hands the step every circle (`by_input=True`),
   and the step names each unnamed layer after its circle, `input_<k>`, as the
   map does.

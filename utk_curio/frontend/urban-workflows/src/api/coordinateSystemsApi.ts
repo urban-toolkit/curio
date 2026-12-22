@@ -8,18 +8,26 @@ export interface CoordinateSystem {
   places: [x: number, y: number, mapX: number, mapY: number][];
 }
 
+/** How long the server has to answer: the Map Editor's tools wait for it. */
+const ANSWER_TIMEOUT_MS = 15_000;
+
 export const coordinateSystemsApi = {
   /**
    * The system *code* names, as `EPSG:3435`, or null when the code names none
-   * a layer of the map can be in. Fails when the server gives no answer.
+   * a layer of the map can be in. Fails when the server gives no answer, or
+   * none within {@link ANSWER_TIMEOUT_MS}.
    */
   async read(code: string): Promise<CoordinateSystem | null> {
+    const stop = new AbortController();
+    const timer = setTimeout(() => stop.abort(), ANSWER_TIMEOUT_MS);
     try {
-      return await apiFetch<CoordinateSystem>(`/api/coordinate-systems/${encodeURIComponent(code)}`);
+      return await apiFetch<CoordinateSystem>(`/api/coordinate-systems/${encodeURIComponent(code)}`, { signal: stop.signal });
     } catch (error) {
       const { status } = error as { status?: number };
       if (status === 400 || status === 404) return null;
       throw error;
+    } finally {
+      clearTimeout(timer);
     }
   },
 };

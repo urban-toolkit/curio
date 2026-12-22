@@ -25,6 +25,7 @@ import cases from "../../utils/editFeatures/layerCoordinates.cases.json";
 import { DEGREES, placingOf, useLayerPlacings, type LayerPlacing } from "../../utils/editFeatures/layerCoordinates";
 import { fromMercator, registerEditMap, toMercator } from "../../utils/editFeatures/mapEditBus";
 import { projectionOf } from "../../utils/editFeatures/mapEditGeometry";
+import { holdNextReply } from "../_support/heldReply";
 
 type XY = [number, number];
 
@@ -322,6 +323,31 @@ describe("a system proj4 does not know", () => {
     rerender({ name: "streets" });
     await waitFor(() => expect(result.current).toEqual({ coordinates: expect.anything(), problem: null }));
     expect(askedFor()).toEqual(["EPSG:2264", "EPSG:2264"]);
+  });
+
+  test("a request the server leaves open for 15 seconds counts as one that got no answer", async () => {
+    known["EPSG:2275"] = STATE_PLANE;
+    holdNextReply(server, STATE_PLANE);
+    jest.useFakeTimers();
+    try {
+      const { result, rerender } = renderHook(({ name }) => useLayerPlacing(lineIn("EPSG:2275", FEET), name), { initialProps: { name: "streets" as string | null } });
+      await act(() => jest.advanceTimersByTimeAsync(14_999));
+      expect(result.current).toEqual(WAITING);
+      await act(() => jest.advanceTimersByTimeAsync(1));
+      expect(result.current).toEqual({
+        coordinates: null,
+        problem: "The map's tools cannot work on this layer: the server gave no answer about its coordinate system, EPSG:2275. Open the layer again to ask once more.",
+      });
+      rerender({ name: null });
+      rerender({ name: "streets" });
+      await act(() => jest.advanceTimersByTimeAsync(0));
+      expect(result.current).toEqual({ coordinates: expect.anything(), problem: null });
+      expect(askedFor()).toEqual(["EPSG:2275", "EPSG:2275"]);
+      // An answer in time ends the wait.
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test("a layer whose numbers are degrees goes by the formula where the page cannot place its system", async () => {
