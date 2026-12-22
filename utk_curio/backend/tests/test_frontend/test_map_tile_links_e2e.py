@@ -148,12 +148,13 @@ def _link(backend: str, route: str, output: dict, **asking) -> dict:
     return answer.said()
 
 
-def _tile(link: dict, across: float = 0.5, down: float = 0.5) -> tuple[str, int, int]:
-    """The tile of the deepest zoom of *link* that holds the point *across*
-    and *down* of the way over what the link covers: its address, as a map
-    fills the link's template in, and that point's column and row in it."""
+def _tile(link: dict, across: float = 0.5, down: float = 0.5, *, zoom: int | None = None) -> tuple[str, int, int]:
+    """The tile of *zoom*, by default the deepest of *link*, that holds the
+    point *across* and *down* of the way over what the link covers: its
+    address, as a map fills the link's template in, and that point's column
+    and row in it."""
     west, south, east, north = link["bounds"]
-    zoom, side = link["maxZoom"], link["tileSize"]
+    zoom, side = link["maxZoom"] if zoom is None else zoom, link["tileSize"]
 
     def from_the_left(longitude: float) -> float:
         return (longitude + 180) / 360 * 2 ** zoom
@@ -169,16 +170,18 @@ def _tile(link: dict, across: float = 0.5, down: float = 0.5) -> tuple[str, int,
     return address, int(x % 1 * side), int(y % 1 * side)
 
 
-def _draws(backend: str, link: dict, color: tuple, *, at: tuple = (0.5, 0.5), near: int = NEAR,
-           names: str | None = None) -> None:
+def _draws(backend: str, link: dict, color: tuple, *, at: tuple = (0.5, 0.5), zoom: int | None = None,
+           near: int = NEAR, names: str | None = None) -> None:
     """The tile of *link* at the point *at* of what it covers, by default its
-    middle, is a WebP that has *color* there, *near* it in each channel. A map
-    asks for it with no sign-in, and names no dataflow in a header; a test
-    that sends it to another process does (*names*)."""
-    address, column, row = _tile(link, *at)
+    middle, and at *zoom*, by default the deepest, is a WebP that has *color*
+    there, *near* it in each channel. A map asks for it with no sign-in, and
+    names no dataflow in a header; a test that sends it to another process
+    does (*names*)."""
+    address, column, row = _tile(link, *at, zoom=zoom)
     answer = _ask(backend + address, names=names)
     kind = answer.headers.get_content_type()
-    assert (answer.status, kind) == (200, "image/webp"), f"a tile answered {answer.status}, {kind}: {answer.text()[:500]}"
+    assert (answer.status, kind) == (200, "image/webp"), (
+        f"a tile answered {answer.status}, {kind}: {answer.text()[:500]}")
     with Image.open(io.BytesIO(answer.body)) as picture:
         assert (picture.format, picture.size) == ("WEBP", (link["tileSize"], link["tileSize"]))
         *drawn, alpha = picture.convert("RGBA").getpixel((column, row))
@@ -254,13 +257,13 @@ return rasterio.open(path)"""
 
 
 def _play(backend: str, token: str, dataflow: str, code: str, *, node: str = MAKES, reads: dict | None = None,
-          names: str | None = None) -> dict:
+          names: str | None = None, timeout: float = PATIENCE_S) -> dict:
     """The output that a play of *code* as *node* of *dataflow* made, given
     *reads*, as the canvas of the one signed in as *token* plays it: the name
     it is stored by and its type. A hosted guest's canvas *names* their own
     copy of the dataflow."""
     reply = api_json(
-        f"{backend}/processPythonCode", token, method="POST", timeout=PATIENCE_S, dataflow=names or dataflow,
+        f"{backend}/processPythonCode", token, method="POST", timeout=timeout, dataflow=names or dataflow,
         payload={
             # Every line indented, as the body of a function: how a canvas sends it.
             "code": "".join(f"    {line}\n" for line in code.split("\n")),
@@ -356,7 +359,8 @@ def test_a_hosted_guest_draws_their_own_copys_raster_and_no_other_guest_gets_a_l
 
     firsts, seconds = copies
     for route, names in (
-        (_canvas(example), seconds), (_canvas(example), firsts), (_canvas(firsts), firsts), (_dashboard(example), seconds),
+        (_canvas(example), seconds), (_canvas(example), firsts), (_canvas(firsts), firsts),
+        (_dashboard(example), seconds),
     ):
         _refused(_asked_for(backend, route, made[0], token=guests[1], names=names), 404, "not-found")
 
