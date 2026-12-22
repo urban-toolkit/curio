@@ -1129,10 +1129,10 @@ corner or adding a part changes that part alone, named by its own `osm_id`, and
 moving the building moves every part. A building whose parts have no `osm_id` of
 their own keeps its shape there. A change on the map that would make a shape's
 outline cross itself, or its parts overlap, is refused: the shape goes back as
-it was, and the tip on the map says why. An edit in the node's code that would
-do the same is skipped: the map keeps the shape as it was, and the run's output
-says why. Agents read these edits, and the edits an agent makes show as entries
-named after it.
+it was, and the node says why. An edit in the node's code that would do the same
+is skipped: the map keeps the shape as it was, and the run's output says why.
+Agents read these edits, and the edits an agent makes show as entries named
+after it.
 
 In **Edit**, the form of a building of several parts is for all of them: a
 property its parts differ in is empty, with their values beside it, and a value
@@ -1149,16 +1149,16 @@ A layer of lines, such as a sidewalk network, has tools for fixing its lines:
 - **Split**, a **Shape** of **Edit**: pick a line, choose **Split**, then click
   the line on the map where it should split. The line keeps its part up to the
   click, and the rest becomes a new line with the same values and the layer's
-  next id. A value that is a list or an object is not copied: the tip on the map
-  names its column. A line in several pieces, or a click within 10 px of one of
-  its ends, is not split, and the tip says why. Zoom in to split nearer an end.
+  next id. A value that is a list or an object is not copied: the node names its
+  column. A line in several pieces, or a click within 10 px of one of its ends,
+  is not split, and the node says why. Zoom in to split nearer an end.
 - **Snap ends to corners**, in **Add**, on from the start: an end clicked within
   10 px of a corner of the layer's lines ends on that corner. Switch it off to
   end a line beside a corner without joining it.
 - **At a point** and **In a box**, in **Remove**'s **Pick by**: a click on a
   corner picks every line that meets there (shift-click adds the lines of
   another corner), and a drag with Shift held picks every line with a corner in
-  the box. **Done**, on the map, goes back to picking by a click.
+  the box. **Click** goes back to picking by a click and keeps the lines picked.
 
 The heading of the node's list counts what its edits removed, changed,
 restored, redrew and added in the first layer you edited, the one its code
