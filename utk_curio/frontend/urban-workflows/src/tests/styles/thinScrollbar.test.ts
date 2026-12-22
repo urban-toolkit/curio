@@ -105,7 +105,8 @@ function files(dir: string, endings: string[]): string[] {
 }
 
 /** The panels that scroll with it: the Data Catalog's, the widget panel, the
- *  open chips of a node's header, then a run's code in the provenance drawer. */
+ *  open chips of a node's header, a run's code in the provenance drawer, then a
+ *  table in an agent's reply. */
 const USERS: Array<[file: string, selector: string]> = [
   ["components/datasets/catalog/DatasetDetailPanel.module.css", ".centerColumn"],
   ["components/datasets/catalog/DatasetDetailPanel.module.css", ".infoColumn"],
@@ -115,6 +116,7 @@ const USERS: Array<[file: string, selector: string]> = [
   ["components/editing/widgets/WidgetTags.module.css", ".panel"],
   ["components/editing/widgets/WidgetTags.module.css", ".stripOpen"],
   ["components/provenance/ProvenanceHistory.module.css", ".code"],
+  ["components/agents/content/AgentTable.module.css", ".box"],
 ];
 
 describe("the thin scrollbar of the Data Catalog's panels, the widget panels and the code editors", () => {

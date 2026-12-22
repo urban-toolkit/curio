@@ -233,27 +233,32 @@ class TestThePromptFacts:
         assert chip == reference_text(STACKED_DATASET) == "[!! inputs !!]"
         assert f'"data": {{"name": "{chip}"}}' in prompt_text("scenarios/SKILL.md")
 
-    def test_the_orchestration_rule_links_two_views_directly_and_names_the_four_pool_cases(self):
+    def test_the_orchestration_rule_links_two_views_directly_and_names_the_three_pool_cases(self):
         """An interaction edge carries selections, never data. Two views link
-        directly, and a Data Pool goes between them only when a Simple View
-        shows the selection, when selections are merged, when a Vega-Lite
-        chart colors its own selection through ``interacted``, or when three
-        or more views share one selection (owner, 10-21). The node names are
-        the manifest's labels."""
+        directly, and a Data Pool goes between them only when selections are
+        merged, when a Vega-Lite chart colors its own selection through
+        ``interacted``, or when three or more views share one selection
+        (owner, 10-21). A Simple View lights the rows a view linked to it
+        selects, so it links directly too and needs no pool to show a
+        selection (issue #1329 case 1). The node names are the manifest's
+        labels."""
         def label(template_id: str) -> str:
             return contracts.render_template("{{template.label:curio.builtin/" + template_id + "}}")
 
         rule = prompt_text("orchestration_instruction.md")
         assert "carries selections, never data" in rule
-        assert "Link two views with one interaction edge between them" in rule
+        assert (
+            "Link two views with one interaction edge between them, at least one of them a "
+            f"{label('vis-vega')}, {label('autk-grammar')} or {label('vis-simple')} node."
+        ) in rule
         assert f"Put a {label('data-pool')} between views only when" in rule
         for case in (
-            f"a {label('vis-simple')} must show the selection",
             "selections are merged (AND or OR)",
             f"a {label('vis-vega')} chart colors its own selection",
             "three or more views share one selection",
         ):
             assert case in rule, case
+        assert f"a {label('vis-simple')} must show the selection" not in rule
         assert "never valid into a transformation or analysis node" in rule
         assert "ONE legitimate feedback link" not in rule
         assert "feed back into the pool" not in rule

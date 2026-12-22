@@ -20,7 +20,7 @@
     {
       "id": 2,
       "prompt": "Under the chart, add a plain table that lists the roofs of the zip codes I click in the bar chart.",
-      "expected_output": "A dataflow plan that adds a Simple View whose rows come from a Data Pool (the one on the canvas or a new one) that the bar chart is linked to by an interaction edge, since a Simple View shows a selection only through a pool, which marks the clicked roofs in its interacted column.",
+      "expected_output": "A dataflow plan that adds a Simple View whose rows come from a Data Pool (the one on the canvas or a new one) that the bar chart is linked to by an interaction edge: the pool marks the clicked roofs in its interacted column.",
       "assertions": [
         "The answer writes a dataflow plan that adds a node of type curio.builtin/vis-simple.",
         "The Simple View's data comes from a Data Pool, directly or through a node that keeps the pool's selected rows.",
