@@ -240,6 +240,12 @@
       "spec": "{\"workspaces\": [{\"name\": \"loop\", \"coordinateFormat\": \"EPSG:3857\"}], \"layout\": {\"type\": \"horizontal\"}, \"map\": {\"id\": \"city\", \"workspace\": \"loop\", \"layerRefs\": [{\"dataRef\": \"input_0\"}]}, \"plot\": {\"id\": \"values\", \"workspace\": \"loop\", \"dataRef\": \"input_0\"}, \"links\": [{\"source\": \"values\", \"target\": \"city\"}]}",
       "kind": "render",
       "role": "forward"
+    },
+    {
+      "name": "a map of the input as map tiles alone, with no list of layers, only draws its input",
+      "spec": "{\"map\": {\"basemap\": {\"title\": \"Photo\", \"source\": {\"urlTemplate\": \"[!! input_0 !!]\", \"attribution\": \"\"}}}}",
+      "kind": "render",
+      "role": "forward"
     }
   ]
 }

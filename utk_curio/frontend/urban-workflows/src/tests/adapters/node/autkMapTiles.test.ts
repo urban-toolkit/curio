@@ -23,9 +23,12 @@ jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeS
 jest.mock("@urban-toolkit/autk-compute", () => ({}), { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps").autkDbOfMaps, { virtual: true });
 
-import { documentWithTiles, keepTilesOpen, runWithTiles, tilesSettled } from "../../../adapters/node/autkMapTiles";
+import {
+    basemapsDrawn, countedWithBasemaps, documentWithTiles, keepTilesOpen, runWithTiles, tilesSettled,
+} from "../../../adapters/node/autkMapTiles";
 import { tilesForRun, type RunTiles, type TilesLink } from "../../../adapters/node/autkMapTileLinks";
 import { frameMaps } from "../../../adapters/node/autkMapView";
+import { partialRenderNote, renderOutcome, type RenderCounts } from "../../../utils/renderOutcome";
 import { grammarBuild } from "../../_support/autkComputeStandIns";
 import { inWorkspace } from "../../_support/autkDbOfMaps";
 import { layersOf, mapCanvas } from "../../_support/autkMapWithoutGpu";
@@ -227,6 +230,61 @@ describe("a map of the image alone", () => {
         const spec = { map: { basemap: basemap("input_0") } };
         const { camera } = documentWithTiles(spec, tilesOf({ input_0: { bounds: [-87.65, 41.85, -87.65, 41.85] } })).map;
         expect(camera).toEqual({ center: [-87.65, 41.85], zoom: 30 });
+    });
+});
+
+describe("what a map's basemap is to what the node says it drew", () => {
+    const NONE = tilesOf({});
+    /** Counts of a document whose maps list no layer, with nothing at hand. */
+    const NO_LAYERS: RenderCounts = {
+        layersRequested: 0, layersResolved: 0, layersDrawn: 0, requestedRefs: [], availableRefs: [], emptyRefs: [],
+    };
+    /** Counts of one whose one layer draws a table with no rows, which its data section loaded. */
+    const EMPTY_WALKS: RenderCounts = {
+        layersRequested: 1, layersResolved: 1, layersDrawn: 0, requestedRefs: ["walks"], availableRefs: ["walks"],
+        emptyRefs: ["walks"], rowsIn: 0, sourceRows: 0,
+    };
+    /** What the node says of *spec*, whose layers count as *counts*. */
+    const saidOf = (spec: object, tiles: RunTiles, counts: RenderCounts) => {
+        const counted = countedWithBasemaps(counts, basemapsDrawn(spec, tiles));
+        return renderOutcome(counted).message || partialRenderNote(counted);
+    };
+    const IMAGE = { basemap: basemap("input_0") };
+
+    test("a map draws with an image at hand, and with a tile service's tiles where it lists no layer", () => {
+        const spec = {
+            map: [
+                { ...IMAGE, ...WALKS }, { basemap: basemap("input_1") }, { basemap: basemap("input_2") },
+                { basemap: STREETS }, { basemap: STREETS, layerRefs: [] }, { basemap: STREETS, ...WALKS }, WALKS,
+            ],
+        };
+        const tiles = { ...PHOTO, unread: new Map([["input_1", "its files are private"]]) };
+        expect(basemapsDrawn(spec, tiles)).toEqual({
+            draws: [true, false, false, true, true, false, false], images: ["input_0", "input_2"], atHand: ["input_0"], services: 2,
+        });
+    });
+
+    test("one that draws is a layer drawn, which needs no rows", () => {
+        expect(saidOf({ map: IMAGE }, PHOTO, NO_LAYERS)).toBe("");
+        expect(saidOf({ map: { basemap: STREETS } }, NONE, NO_LAYERS)).toBe("");
+        expect(saidOf({ map: { ...IMAGE, ...WALKS } }, PHOTO, EMPTY_WALKS)).toBe("drew 1 of 2 layers: walks has no rows.");
+        expect(saidOf({ map: [{ basemap: STREETS }, WALKS] }, NONE, EMPTY_WALKS)).toBe("drew 1 of 2 layers: walks has no rows.");
+        expect(saidOf({ map: { ...IMAGE, layerRefs: [{ dataRef: "gone" }] } }, PHOTO, {
+            ...NO_LAYERS, layersRequested: 1, requestedRefs: ["gone"], availableRefs: ["walks"],
+        })).toBe("drew 1 of 2 layers: the rest name data the dataflow does not produce (asked for: input_0, gone; available: input_0, walks).");
+    });
+
+    test("an image that did not come is one asked for: nothing arrived, or the document names what it does not have", () => {
+        expect(saidOf({ map: IMAGE }, NONE, NO_LAYERS)).toMatch(/^rendered nothing: 0 rows arrived at this node/);
+        expect(saidOf({ map: IMAGE }, NONE, { ...NO_LAYERS, availableRefs: ["walks"] }))
+            .toContain("names data the dataflow does not produce (asked for: input_0; available: walks)");
+    });
+
+    test("nothing changes for maps with no basemap that draws, or whose image is not for this reader", () => {
+        const unread = { ...NONE, unread: new Map([["input_0", "its files are private"]]) };
+        for (const [spec, tiles] of [[{ map: WALKS }, NONE], [{ map: { basemap: STREETS, ...WALKS } }, NONE], [{ map: { ...IMAGE, ...WALKS } }, unread]] as const) {
+            expect(countedWithBasemaps(EMPTY_WALKS, basemapsDrawn(spec, tiles))).toBe(EMPTY_WALKS);
+        }
     });
 });
 

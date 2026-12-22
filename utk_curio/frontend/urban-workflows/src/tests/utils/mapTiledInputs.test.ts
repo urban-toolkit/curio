@@ -10,6 +10,7 @@ import { autkSourcesFrom, readAutkInput } from "../../utils/autkInput";
 import {
   mapTiledFrames,
   mapTiledOutputs,
+  readerForDraws,
   readWithoutMapTiled,
   withoutMapTiled,
 } from "../../utils/mapTiledInputs";
@@ -239,5 +240,39 @@ describe("what a draw loads", () => {
     const { frames } = await readAutkInput({ path: "keyed", dataType: "dict" });
     expect([...mapTiledFrames(frames, { map: map("input_0", "walks") })]).toEqual([frames[0]]);
     expect(mapTiledFrames(frames, { map: map("input_0", "photo", "walks") }).size).toBe(0);
+  });
+
+  it("keeps what it read while the input and what is left out of it stay the same", async () => {
+    stored = { files: files(), walks: geo("walk") };
+    const readAll = jest.fn(readAutkInput);
+    const read = readerForDraws(readAll);
+    const first = await read(two, { map: map("input_0", "input_1") });
+    // The document drawn again, changed in what is no table of its input.
+    expect(await read(two, { map: { ...map("input_0", "input_1"), camera: { pitch: 40 } } })).toBe(first);
+    expect(mockFetchData.mock.calls).toEqual([["walks"]]);
+    const other = await read(two, { map: map("input_1", "input_0") });
+    expect(other.frames.map(({ circle }) => circle)).toEqual([0]);
+    expect(mockFetchData.mock.calls).toEqual([["walks"], ["files"]]);
+    // The node's next input.
+    await read({ ...two }, { map: map("input_1", "input_0") });
+    expect(mockFetchData).toHaveBeenCalledTimes(3);
+    expect(readAll).not.toHaveBeenCalled();
+  });
+
+  it("leaves a read of the whole input to the node, which keeps it", async () => {
+    const whole = { frames: [] };
+    const readAll = jest.fn(async () => whole);
+    expect(await readerForDraws(readAll)(two, { map: map("input_0", "input_0", "input_1") })).toBe(whole);
+    expect(readAll).toHaveBeenCalledWith(two);
+    expect(mockFetchData).not.toHaveBeenCalled();
+  });
+
+  it("tries again after a read that failed", async () => {
+    stored = { walks: geo("walk") };
+    const read = readerForDraws(readAutkInput);
+    const spec = { map: map("input_0", "input_1") };
+    mockFetchData.mockRejectedValueOnce(new Error("the server is busy"));
+    await expect(read(two, spec)).rejects.toThrow("the server is busy");
+    expect((await read(two, spec)).frames).toHaveLength(1);
   });
 });

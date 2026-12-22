@@ -251,6 +251,16 @@ describe("what a run of a document has of its map tiles", () => {
         expect(mockMint).not.toHaveBeenCalled();
     });
 
+    test("an input that cannot be read is why the document is not drawn, and nothing is asked", async () => {
+        const read = jest.fn().mockRejectedValue(new Error("the server did not answer."));
+        const pair = { path: "pair", dataType: "outputs" };
+        expect(said(await byNow(tilesForRun(pair, { map: map("[!! input_1 !!]") }, { read })))).toEqual({
+            links: [], unread: {}, problem: "input_1 cannot be drawn: the server did not answer.",
+        });
+        expect(read).toHaveBeenCalledWith(pair);
+        expect(mockMint).not.toHaveBeenCalled();
+    });
+
     test("an image whose files its reader may not see is left out, and the others are drawn", async () => {
         mockMint.mockImplementation(async (fileName: string) => (
             fileName === "files" ? refused(403, "collection-not-readable", "its files are private") : ready()));
