@@ -402,6 +402,16 @@ describe("a map drawn again", () => {
         expect(kept.mock.calls).toEqual([[[READ], lastTold(node)]]);
     });
 
+    test("selects every tile a coarser one stands for, though they are more than a tag takes, and tells how many", async () => {
+        tagged(tag(["5/8/11"]));
+        const node = mount(ON_TILES);
+        await node.play();
+        expect(lit()).toHaveLength(4 ** 7);
+        expect(lit()).toEqual(expect.arrayContaining([NW, SE]));
+        expect(told(node)).toEqual([{ autk_selection: ofTiles([], { type: VisInteractionType.POINT, count: 4 ** 7, drawnAgain: true }) }]);
+        expect(kept.mock.calls).toEqual([[[READ], lastTold(node)]]);
+    });
+
     test("tells nothing with no tag and nothing selected", async () => {
         const node = mount(ON_TILES);
         await node.play();

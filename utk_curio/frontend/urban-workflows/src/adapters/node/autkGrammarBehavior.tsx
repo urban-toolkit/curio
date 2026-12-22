@@ -51,7 +51,7 @@ import {
     type AgentSelectionEntry,
 } from '../../utils/references/agentSelections';
 import { AUTK_SELECTION, autkSelectionKey, byAutkLayer, type AutkSelect } from '../../utils/autkSelects';
-import { DRAWN_AGAIN, tagsOnView } from '../../utils/references/selectionTags';
+import { DRAWN_AGAIN, SELECTION_ID_CAP, tagsOnView } from '../../utils/references/selectionTags';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
 import { withChipPlaceholders } from '../../utils/references/codeReferences';
@@ -2466,6 +2466,11 @@ export const useAutkGrammarBehavior = (
                 if (after) {
                     heldSelectsRef.current = after.held;
                     if (after.emptied.length > 0 || after.held.size > 0) tell(after.told);
+                    // More tiles than a select names light here: from then on
+                    // it says how many they are, and not which.
+                    for (const { map, numbers } of putBack.back) {
+                        if (numbers.length > SELECTION_ID_CAP) grammarMaps(grammar)[map.index]?.setSelection?.(map.title, numbers);
+                    }
                     // The new views show no agent's selection yet, nor the select
                     // one went back to: each entry goes back in them. A person's
                     // pick of rows that took its place is gone with the draw,

@@ -67,6 +67,22 @@ describe("the maps whose tiles can be selected", () => {
     ]);
   });
 
+  test("people select no tiles on a map whose picks a plot takes, by the layer it names as its mapRef or by a link", () => {
+    const map = (id: string, table: string) =>
+      ({ id, basemap: { source: "osmLight", isPick: true, pickZoom: 19 }, layerRefs: [{ dataRef: table }] });
+    const spec = {
+      map: [map("joined", "input_1"), map("linked", "input_2"), map("free", "input_2")],
+      plot: [
+        { id: "areas", dataRef: "input_1", mapRef: "input_1", mark: "bar", axis: ["area"] },
+        { id: "lengths", dataRef: "input_2", mark: "bar", axis: ["length"] },
+      ],
+      links: [{ source: "lengths", target: "linked" }],
+    };
+    const grammar = { maps: spec.map.map(() => drawn(layer("Basemap", 19, false))) };
+    expect(tileMapsOf(grammar, spec, panesOf(spec)).map(({ id, selects }) => [id, selects]))
+      .toEqual([["joined", false], ["linked", false], ["free", true]]);
+  });
+
   test("a map with terrain has none: autk-map selects no tile there", () => {
     const spec = { map: { basemap: { source: "osmLight", isPick: true }, terrain: { exaggeration: 1 } } };
     expect(tileMapsOf({ maps: [drawn(layer("Basemap", 19, false, { supportsPicking: false }))] }, spec, panesOf(spec))).toEqual([]);
