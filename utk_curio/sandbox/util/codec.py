@@ -110,6 +110,16 @@ def is_geospatial_frame(value):
     return isinstance(value, gpd.GeoDataFrame) and active_geometry_name(value) is not None
 
 
+def frame_of_features(features):
+    """The GeoDataFrame of *features*, a FeatureCollection's. With no features
+    it has its geometry column too, which ``from_features`` makes from the
+    rows it reads: a layer with no rows, such as a new one in Map Editor with
+    nothing drawn in it yet, is a geo table (:func:`is_geospatial_frame`), so
+    it keeps its layer's name and coordinate system, and can be written as
+    GeoJSON."""
+    return gpd.GeoDataFrame.from_features(features, columns=None if features else ["geometry"])
+
+
 def _make_serializable(val):
     """Recursively convert numpy/pandas types to native Python types."""
     if isinstance(val, np.ndarray):

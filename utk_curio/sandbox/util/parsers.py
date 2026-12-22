@@ -1,4 +1,3 @@
-import geopandas as gpd
 import pandas as pd
 import contextlib
 import json
@@ -57,6 +56,7 @@ from utk_curio.sandbox.util.codec import (
     active_geometry_name,
     cannot_hand_on,
     frame_crs_name,
+    frame_of_features,
     geojson_crs,
     is_geospatial_frame,
     detect_kind,
@@ -113,7 +113,7 @@ def parse_geodataframe(data_value):
     # df = pd.DataFrame.from_dict(data_value)
     # df['geometry'] = df['geometry'].apply(wkt.loads)
     # gdf = gpd.GeoDataFrame(df, geometry='geometry')
-    gdf = gpd.GeoDataFrame.from_features(data_value["features"])
+    gdf = frame_of_features(data_value["features"])
     # Its layer's name, Autark layer type and workspace, which parseOutput
     # hands on, and the label of the bundle part it was read from.
     sent = data_value.get('metadata')

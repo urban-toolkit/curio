@@ -158,6 +158,38 @@ def test_rows_kept_from_a_page_whose_coordinate_system_pyproj_does_not_know_are_
     assert read == {"/artifacts/store": None, "/artifact-sessions/store": None}
 
 
+def test_a_geo_table_with_no_rows_kept_from_a_page_keeps_its_coordinate_system(workspace):
+    """What a page keeps for a run's session, and for a kept run's, when none
+    of a layer's rows are left: a geo table still, in the coordinate system its
+    FeatureCollection names."""
+    from utk_curio.common.kept_sessions import new_session_id
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    read = {}
+    for route, session_id in (("/artifacts/store", "a-page-session"), ("/artifact-sessions/store", new_session_id())):
+        for name in (URN_3395, UNKNOWN):
+            response = app.test_client().post(route, json={
+                "sessionId": session_id,
+                "value": {"dataType": "geodataframe", "data": {**_collection(name), "features": []}},
+            })
+            try:
+                stored = response.status_code, response.get_data(as_text=True)
+            finally:
+                response.close()
+            assert stored[0] == 200, stored
+            output = json.loads(stored[1])["output"]
+            table = load_from_duckdb(output["path"], session_id=session_id)
+            read[route, name] = output["dataType"], len(table), _epsg(table.crs)
+
+    assert read == {
+        ("/artifacts/store", URN_3395): ("geodataframe", 0, 3395),
+        ("/artifacts/store", UNKNOWN): ("geodataframe", 0, None),
+        ("/artifact-sessions/store", URN_3395): ("geodataframe", 0, 3395),
+        ("/artifact-sessions/store", UNKNOWN): ("geodataframe", 0, None),
+    }
+
+
 def test_an_inline_layer_takes_its_coordinate_system_from_an_authority_code():
     from utk_curio.sandbox.util.stored_inputs import read_element
 
