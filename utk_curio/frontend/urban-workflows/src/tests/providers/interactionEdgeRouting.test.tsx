@@ -26,7 +26,7 @@ import path from 'path';
 import React, { useCallback } from 'react';
 import { render, act, waitFor } from '@testing-library/react';
 import { Position, ReactFlow, ReactFlowProvider, useReactFlow } from 'reactflow';
-import type { Connection, Node, NodeChange, ReactFlowInstance } from 'reactflow';
+import type { Connection, Node, NodeChange, NodeTypes, ReactFlowInstance } from 'reactflow';
 import { faCircle } from '@fortawesome/free-solid-svg-icons';
 
 // jsdom polyfills ReactFlow needs.
@@ -165,11 +165,16 @@ const poolBehaviors: Record<string, NodeBehaviorResult> = {};
 
 /** A Data Pool's real behavior, run on its node's data as UniversalNode runs
  * it (components/UniversalNode.tsx:130). It reads no node state. */
-const PoolBehavior: React.FC<{ nodeId: string }> = ({ nodeId }) => {
-  const { nodes } = useFlowContext();
-  const pool = nodes.find((n) => n.id === nodeId) as Node;
-  poolBehaviors[nodeId] = useDataPoolBehavior(pool.data as NodeBehaviorData, {} as UseNodeStateReturn);
+const PoolBehavior: React.FC<{ data: NodeBehaviorData }> = ({ data }) => {
+  poolBehaviors[data.nodeId] = useDataPoolBehavior(data, {} as UseNodeStateReturn);
   return null;
+};
+
+/** The nodes as React Flow renders them on the canvas, out of its own store: a
+ * change of the edges reaches a node before the change of its data the flow
+ * makes for it. A Data Pool alone runs its behavior. */
+const nodeTypes: NodeTypes = {
+  [CURIO_UNIVERSAL_NODE_TYPE]: ({ data }) => (data.nodeType === POOL ? <PoolBehavior data={data} /> : null),
 };
 
 /** The canvas, wired as MainCanvas wires it (MainCanvas.tsx:584-606,
@@ -189,13 +194,11 @@ const Bridge: React.FC = () => {
       <ReactFlow
         nodes={ctx.nodes}
         edges={ctx.edges}
+        nodeTypes={nodeTypes}
         onNodesChange={handleNodesChange}
         onEdgesChange={ctx.onEdgesChange}
         onEdgesDelete={ctx.onEdgesDelete}
       />
-      {ctx.nodes
-        .filter((n) => n.data?.nodeType === POOL)
-        .map((n) => <PoolBehavior key={n.id} nodeId={n.id} />)}
     </div>
   );
 };
