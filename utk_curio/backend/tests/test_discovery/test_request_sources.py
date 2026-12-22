@@ -22,7 +22,7 @@ import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import pytest
 
@@ -31,7 +31,7 @@ from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
 from utk_curio.backend.app.discovery.application import jobs as job_store
 from utk_curio.backend.app.discovery.application import service_acquire, source_checks
 from utk_curio.backend.app.discovery.domain import manifest as M
-from utk_curio.backend.app.discovery.domain import request_form
+from utk_curio.backend.app.discovery.domain import request_form, text_match
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import ManifestError, load_source_manifest
 from utk_curio.backend.app.discovery.infrastructure import media_dirs, ratelimit, storage
@@ -838,6 +838,23 @@ def words_shown(monkeypatch) -> list[str]:
 
     monkeypatch.setattr(job_store.DownloadJob, "__setattr__", keep)
     return said
+
+
+class TestASearch:
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_every_photo_is_found_by_words_only_its_source_says(self, client, auth, live, source):
+        """On its source's own page and in a search of every source."""
+        manifest = shipped(source)
+        [photo] = manifest.resources
+        its_own = text_match.fold(f"{photo.name} {photo.description}")
+        said = text_match.query_words(" ".join((manifest.name, manifest.description, *manifest.tags)))
+        words = [word for word in said if not text_match.has_word(its_own, word)]
+        assert words
+        query = quote(" ".join(words))
+        here = client.get(f"/api/discovery/sources/{source}/search?q={query}", headers=auth).get_json()
+        assert [row["resourceId"] for row in here["resources"]] == ["photo"]
+        everywhere = client.get(f"/api/discovery/search?q={query}", headers=auth).get_json()
+        assert (manifest.id, "photo") in {(row["sourceId"], row["resourceId"]) for row in everywhere["resources"]}
 
 
 class TestAnAdd:

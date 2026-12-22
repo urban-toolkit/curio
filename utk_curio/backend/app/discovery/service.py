@@ -400,9 +400,7 @@ class DiscoveryService:
         storage_groups: dict[tuple[str, str], scanning.Group] = {}
         for manifest in (m for m in manifests if m.is_service):
             # A service searches what it declares, with no network.
-            found = [r for r in self._service_for(manifest).rows() if _storage_matches(r, query.text)]
-            if query.fmt:
-                found = [r for r in found if query.fmt in r.formats]
+            found = _matching(manifest, self._service_for(manifest).rows(), query.text, query.fmt)
             storage_pages.append(SearchPage(resources=tuple(found)))
             storage_legs.append({"sourceId": manifest.id, "status": "ok", "count": len(found)})
         for manifest in (m for m in manifests if m.is_storage):
@@ -420,9 +418,7 @@ class DiscoveryService:
             state = self._listing(manifest, wait=0)
             view = state.view()
             if view is not None:
-                found = [r for r in view.resources if _storage_matches(r, query.text)]
-                if query.fmt:
-                    found = [r for r in found if query.fmt in r.formats]
+                found = _matching(manifest, view.resources, query.text, query.fmt)
                 storage_pages.append(SearchPage(resources=tuple(found)))
                 storage_legs.append({"sourceId": manifest.id, "status": "ok", "count": len(found)})
                 storage_groups.update(
@@ -509,8 +505,7 @@ class DiscoveryService:
         held = self._held_formats()
         rows = [
             self._resource_row(manifest, r, held, group=view.groups.get(r.resource_id))
-            for r in (view.resources if view is not None else [])
-            if _storage_matches(r, q)
+            for r in _matching(manifest, view.resources if view is not None else [], q)
         ]
         # "ok" like a portal leg; "scanning" and "failed" say why rows are missing.
         status = "ok" if state.status == "ready" else state.status
@@ -580,8 +575,7 @@ class DiscoveryService:
         held = self._held_formats()
         rows = [
             self._resource_row(manifest, r, held)
-            for r in self._service_for(manifest).rows()
-            if _storage_matches(r, q)
+            for r in _matching(manifest, self._service_for(manifest).rows(), q)
         ]
         return search_payload(rows, sources=[{"sourceId": manifest.id, "status": "ok", "count": len(rows)}])
 
@@ -1205,13 +1199,16 @@ def _bucket_host(manifest: DiscoverySourceManifest) -> str | None:
         return None
 
 
-def _storage_matches(resource, text: str) -> bool:
-    """A declared resource matches a search by its name, description or files."""
-    return text_match.matches(
+def _matching(manifest: DiscoverySourceManifest, resources, text: str, fmt: str | None = None) -> list:
+    """Those of *resources*, rows of what *manifest* declares, that a search
+    finds: by a row's name, description and files, and by its source's name,
+    description and tags (``text_match.matching``). Of those that download as
+    *fmt*, when it is given."""
+    return text_match.matching(
         text,
-        resource.name,
-        resource.description,
-        *(str(v) for row in resource.fields for v in row.get("values", [])),
+        [r for r in resources if not fmt or fmt in r.formats],
+        own=lambda r: (r.name, r.description, *(str(v) for row in r.fields for v in row.get("values", []))),
+        shared=(manifest.name, manifest.description, *manifest.tags),
     )
 
 

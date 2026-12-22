@@ -94,7 +94,7 @@ There are two pages and a drawer on the canvas, plus an agent that works on the 
 - **The canvas drawer**: on the canvas, the **Discovery Catalog** button in the top bar opens the sources beside the dataflow. **Search every portal…** searches every source at once; **Browse datasets** on a card opens that source in the drawer, as its page shows it, and **All portals** goes back to the cards. What you download or add lands in the Data or Model Catalog, as it does from the pages, and a model's **View model** opens the Model Catalog drawer.
 - **The Dataset Finder**, the agent a plan puts on each data-loading node, can search the portals for you and propose a download. See [part 6](#6-the-dataset-finder).
 
-On both pages the search is kept in the page address, so a search can be linked and survives a reload. On a storage source's page the search filters its resources by name, description and field values.
+On both pages the search is kept in the page address, so a search can be linked and survives a reload. On the page of a storage source or a service the search filters its resources by name, description and field values, and by the source's own name, description and tags, which count where no resource says the words itself: `openstreetmap` lists all of OpenStreetMap's rows, and `parks` only its *Parks* and *All layers*. A search of every source finds those resources the same way.
 
 GeoSampa, storage sources and services match a search the same way: each word you type on its own, in any order, with or without accents. A word of four letters or more that ends in *s* also finds the word without the *s*. `ponto onibus`, `pontos de ônibus` and `onibus ponto` all find GeoSampa's *Pontos de ônibus*, and `distritos` finds its *Distrito*. GeoSampa lists first the layers whose name or title holds the most of your words. Other portals search in their own way.
 
@@ -104,7 +104,7 @@ A storage source is read when it is first opened, and again when its listing is 
 
 | Action | Where | What it changes | What you see |
 |---|---|---|---|
-| **Search every portal** | The `/catalog/discovery` search box | Nothing | Results from every portal that can be searched, and the storage sources' matching resources, tagged by source. |
+| **Search every portal** | The `/catalog/discovery` search box | Nothing | Results from every portal that can be searched, and the matching resources of storage sources and services, tagged by source. |
 | **Browse datasets** | Card, drawer, or right-click menu | Nothing | The source's page, searching that portal only. |
 | **Show more** | Below a portal's results, on its page | Nothing | The portal's next page of results, added below the ones shown. |
 | **View details** | Card, drawer, or right-click menu | Nothing | The source's endpoint, licence, formats, download limit, and token needs; a storage source's resource count. |
@@ -127,7 +127,7 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 
 ### Workflows
 
-**I want a dataset but do not know which portal has it.** Open `/catalog/discovery` and type in the search box. Every searchable portal and every storage source is asked at once and the results are interleaved. If a portal is slow or down, a line names it and the other results still show. A storage source still being read for the first time is named in a line of its own, and its rows join the results when it is done.
+**I want a dataset but do not know which portal has it.** Open `/catalog/discovery` and type in the search box. Every searchable portal, storage source and service is asked at once and the results are interleaved. If a portal is slow or down, a line names it and the other results still show. A storage source still being read for the first time is named in a line of its own, and its rows join the results when it is done.
 
 **I want to download a dataset and use it.** Find it, pick a format if the row offers a choice, and click **Download**. When it finishes, the row offers **View dataset**. To use it in a dataflow, add it from the Data Catalog ([part 3](#3-using-a-discovered-dataset-in-a-dataflow)).
 
