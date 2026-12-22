@@ -71,7 +71,7 @@ const STYLE: Record<string, { type: "polygons" | "polylines" | "points"; info: (
   [CORNERS]: { type: "points", info: (units) => ({ opacity: 1, pointSize: CORNER_PX * units }) },
 };
 
-/** A coordinate of the layer worked on, in the map's units, World Mercator metres: its x and y alone. */
+/** A coordinate of the layer worked on, in the map's units: its x and y alone. */
 function onMap(xy: XY, coordinates: LayerCoordinates): XY {
   const [x, y] = coordinates.toMap(xy);
   return [x, y];
