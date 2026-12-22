@@ -25,6 +25,7 @@ from tempfile import TemporaryDirectory
 import geopandas as gpd
 import pandas as pd
 import pytest
+from packaging.version import Version
 from shapely.geometry import LineString, Point, box, mapping, shape
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -1012,11 +1013,32 @@ class TestEveryEditReadsATimeAlike:
         # As a clock there shows it: from 2100 on, a summer time pandas places alone joins a column an hour off.
         assert after.dt.tz_localize(None).iloc[place] == pd.Timestamp(day)
 
-    def test_a_day_pandas_would_move_is_written_as_it_is(self, op):
-        """pandas places a time before 1678 hours off in New York's time: it
-        would store the evening of the day before."""
-        before, after, place = self._written(op, _dates("America/New_York", TIMES[0], None, TIMES[1]), "1601-01-01")
+    def test_a_day_pandas_would_move_is_written_as_it_is(self, op, monkeypatch):
+        """pandas 3.0 places a time before 1678 hours off in New York's time: it
+        would store the evening of the day before. The test places one so
+        whatever the pandas it runs on."""
+        column = _dates("America/New_York", TIMES[0], None, TIMES[1])
+        times = type(pd.Series(column).dt)
+        localize = times.tz_localize
+
+        def four_hours_off(self, zone, *args, **kwargs):
+            placed = localize(self, zone, *args, **kwargs)
+            return placed if zone is None else placed - pd.Timedelta(hours=4)
+
+        monkeypatch.setattr(times, "tz_localize", four_hours_off)
+        before, after, place = self._written(op, column, "1601-01-01")
         assert after.iloc[place] == "1601-01-01"
+        assert after.iloc[0] == before.iloc[0]
+
+    def test_a_day_long_past_in_a_zone_is_never_moved(self, op):
+        """New York's clocks were 4:56:02 behind UTC in 1601. pandas 3.1 places
+        the day so, and the column keeps its type. 3.0 would move it."""
+        before, after, place = self._written(op, _dates("America/New_York", TIMES[0], None, TIMES[1]), "1601-01-01")
+        if Version(pd.__version__) < Version("3.1"):
+            assert after.iloc[place] == "1601-01-01"
+        else:
+            assert after.dtype == before.dtype
+            assert after.iloc[place] == pd.Timestamp("1601-01-01T04:56:02Z")
         assert after.iloc[0] == before.iloc[0]
 
     @pytest.mark.parametrize("unit, value, held, said", [
