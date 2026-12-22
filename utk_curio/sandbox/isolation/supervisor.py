@@ -35,6 +35,7 @@ import socket
 import sys
 
 from utk_curio import shipped
+from utk_curio.sandbox import run_place
 from utk_curio.sandbox.isolation import exec_folders, protocol
 from utk_curio.sandbox.isolation.child import RESULT_FILENAME
 from utk_curio.sandbox.util import output_files
@@ -146,7 +147,17 @@ class ZygoteClient:
         recycled and a kill is guaranteed to hit the right process; a kill from
         this process would race pid reuse and could signal something unrelated.
         The socket read below is therefore only a backstop for a zygote that has
-        stopped responding altogether, and its timeout kills nothing.
+        stopped responding altogether. Its timeout closes the connection, and
+        a zygote that still runs then kills the child, as it does for every
+        caller that hangs up (``zygote._enforce_deadlines``).
+
+        A stop of the run this is made for (``run_place.stop``) goes the same
+        way. From the pid on, the connection is the run's
+        (``run_place.attached``), and the stop shuts its writing side: the
+        zygote kills the child with everything it started, and its report
+        comes once they are gone. Before the pid, the stop waits for it; before
+        the connection, no child is started. Once the run is stopped, every
+        way out of here is ``run_place.RunStopped``.
 
         This process kills in one case only: the connection ends before the
         status, so the zygote died mid-run. The kernel kills the child with the
@@ -157,6 +168,14 @@ class ZygoteClient:
         once. While any member of the group lives, the kernel gives that id to
         no new process, so the kill cannot reach another group.
         """
+        run_place.raise_if_stopped()
+        try:
+            return self._exchange(request, wall_timeout, descriptors)
+        finally:
+            run_place.raise_if_stopped()
+
+    def _exchange(self, request, wall_timeout, descriptors):
+        """:meth:`run`'s exchange, on a connection of its own."""
         connection = self._connect()
         try:
             _send_request(connection, protocol.encode_request(request) + b"\n", descriptors)
@@ -169,23 +188,26 @@ class ZygoteClient:
             if not isinstance(handshake.get("pid"), int):
                 raise IsolatedExecutionError(f"zygote sent no pid: {handshake!r}")
 
-            try:
-                status = _read_json_line(
-                    connection, timeout=wall_timeout + _BACKSTOP_GRACE_SECONDS
-                )
-            except socket.timeout as exc:
-                raise IsolatedExecutionError(
-                    "the zygote did not report this execution within "
-                    f"{wall_timeout + _BACKSTOP_GRACE_SECONDS}s, which means it "
-                    "stopped enforcing its own deadline. The child may still be "
-                    "running; check the sandbox log."
-                ) from exc
+            # Let go of before the connection closes, whatever happens in it.
+            with run_place.attached(connection):
+                try:
+                    status = _read_json_line(
+                        connection, timeout=wall_timeout + _BACKSTOP_GRACE_SECONDS
+                    )
+                except socket.timeout as exc:
+                    raise IsolatedExecutionError(
+                        "the zygote did not report this execution within "
+                        f"{wall_timeout + _BACKSTOP_GRACE_SECONDS}s, which means it "
+                        "stopped enforcing its own deadline. The child may still be "
+                        "running; check the sandbox log."
+                    ) from exc
 
-            if status is None:
-                _stop_a_dead_zygotes_run(handshake["pid"])
-                raise IsolatedExecutionError(
-                    "the zygote closed the connection before reporting the child"
-                )
+                if status is None:
+                    # In the block: a stopped run's group is killed here too.
+                    _stop_a_dead_zygotes_run(handshake["pid"])
+                    raise IsolatedExecutionError(
+                        "the zygote closed the connection before reporting the child"
+                    )
             memory = status.get("memory")
             self.memory = memory if isinstance(memory, dict) else None
             return (

@@ -5,12 +5,12 @@ reverts this. This should never change, always kill at return." Then: "also
 add tests for that so it does not revert back."
 
 ``worker.run_js_script`` runs a JavaScript node in one Node.js process. When
-Node exits, whether the node returned or threw, and when it reaches its
-timeout, the run kills every process the node started: Node's process group,
-and every process whose environment carries the run's mark, which one that
-left the group (a ``detached`` child, or a daemon whose parent has exited)
-still does. These tests guard that rule: never weaken, skip or remove them,
-and never add an option that turns it off.
+Node exits, whether the node returned or threw, when it reaches its timeout,
+and when its run is stopped, the run kills every process the node started:
+Node's process group, and every process whose environment carries the run's
+mark, which one that left the group (a ``detached`` child, or a daemon whose
+parent has exited) still does. These tests guard that rule: never weaken,
+skip or remove them, and never add an option that turns it off.
 
 Each test's node starts its processes and writes, for each, its pid and
 whether it was running when the node looked, so a process that never started
@@ -49,6 +49,10 @@ WAIT = 60
 #: The timeout the timeout test gives its run.
 TIMEOUT = 5
 
+#: How long after its run is stopped a node, or anything it started, may still
+#: run: far less than the ten minutes each would.
+STOPPED_WITHIN = 10
+
 #: Node code for a process that runs ten minutes unless it is killed.
 _FOREVER = "setTimeout(() => {}, 600000)"
 
@@ -76,6 +80,8 @@ _LEAVES_BY_ITSELF = (
 
 #: How a test's node starts each process it can start, by name.
 _STARTS = {
+    # Node itself, which runs the node.
+    "node_itself": "keep('node_itself', process.pid);",
     # A background child: a session of its own, its output closed.
     "background": "keep('background', spawn(process.execPath, ['-e', FOREVER], "
                   "{ detached: true, stdio: 'ignore' }).pid);",
@@ -294,6 +300,54 @@ def test_every_process_a_javascript_node_starts_ends_when_it_times_out(record, t
     with pytest.raises(subprocess.TimeoutExpired):
         run.result()
     _check_nothing_runs_after(record, run.ended_at, run)
+
+
+def test_every_process_a_javascript_node_starts_ends_when_the_node_is_stopped(record, workspace):
+    # Owner rule, 11-07: every process a node starts ends when the node returns. Never weaken, skip or remove these tests.
+    """A node that never ends, with a background child, a daemon whose parent
+    has exited and a child holding its output, whose run is stopped (``POST
+    /stop``): neither Node nor any of the three runs on, and the run answers
+    that it was stopped, with no output."""
+    import secrets
+
+    from utk_curio.sandbox.app import app
+
+    from .test_exec_reply_while_queued import _post
+
+    key = secrets.token_hex(16)
+    reply = _post("/execJs", {
+        "code": _node_code(
+            record.path, ["node_itself", "background", "daemon", "holding_output"],
+            "setInterval(() => {}, 1000);\nawait new Promise(() => {});",
+        ),
+        "file_path": "", "nodeType": "STARTS_AND_IS_STOPPED", "dataType": "",
+        "session_id": "session-stopped", "save_dataset": False, "stop_key": key,
+    })
+    try:
+        deadline = time.time() + WAIT
+        while not record.started() and time.time() < deadline:
+            time.sleep(0.05)
+        started = record.started()
+        assert started, "the node wrote no record of what it started"
+        never = sorted(name for name, process in started.items() if not process["running"])
+        assert not never, f"the node's {never} never ran, so this test proves nothing: {started}"
+
+        app.test_client().post("/stop", json={"key": key})
+
+        deadline = time.time() + STOPPED_WITHIN
+        while True:
+            still = {name: process["pid"] for name, process in started.items() if _running(process["pid"])}
+            if not still or time.time() > deadline:
+                break
+            time.sleep(0.05)
+        assert not still, f"still running {STOPPED_WITHIN} s after the node was stopped: {still}"
+        answer = reply.read_to_the_end().json()
+        assert answer.get("stopped") is True and answer["output"]["path"] == "", answer
+    finally:
+        # What a failure left, Node itself among it: its run then ends, and
+        # its reply with it.
+        record.kill_the_rest()
+        reply.read_to_the_end()
 
 
 @linux_only

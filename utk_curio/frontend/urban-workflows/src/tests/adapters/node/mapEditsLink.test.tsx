@@ -2407,6 +2407,12 @@ test("on a network of lines, an end of a line drawn in Add snaps, or does not, a
     // pointer there snaps to it, and an end clicked 40 px east of it does not.
     const second = lastMap();
     second.zoomTo(CLOSE);
+    // The tools look at the camera once a frame. A person's zoom in and back
+    // out has frames between; with none here, the zoom out below would show
+    // them the camera they saw last, and their corners would keep this size.
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(() => r(null)));
+    });
     pointerOnMap("pointermove", [157, 244], false);
     await waitFor(() => expect(pointsOn(second).map(km)).toEqual(inKm([WEST_END])));
     clickAt([197, 244]);

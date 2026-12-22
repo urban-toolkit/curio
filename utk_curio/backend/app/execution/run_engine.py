@@ -23,7 +23,8 @@ outputs the canvas could not reuse, in the levels
 - an Autark node whose document only loads data gets its document with its
   references resolved and no input, as its run in the browser reads none; the
   caller's *execute* compiles it as the browser does, and a failed attempt is
-  tried once more, as ``runDataInBackend`` tries it;
+  tried once more, as ``runDataInBackend`` tries it, but not one that was
+  stopped (``run_place.STOPPED``);
 - a sandbox that cannot be asked fails that node, as the browser shows it.
 
 Executing a node is the caller's *execute* (``node_exec`` in a real run), and
@@ -54,6 +55,7 @@ from utk_curio.backend.app.execution.run_plan import (
 )
 from utk_curio.backend.app.execution.workflow_spec import WorkflowSpec, parse_workflow_dict
 from utk_curio.common import redaction
+from utk_curio.sandbox import run_place
 
 #: How much of a node's stdout and stderr an event carries: the end.
 TAIL_CHARS = 4000
@@ -307,7 +309,7 @@ def _execute_step(plan: Plan, step: Step, input_ref, execute, report=None, read=
     with left_out_files.reporting(report):
         for _attempt in range(attempts):
             outcome = _attempt_step(step, sent, input_ref, execute, started, keys=keys)
-            if outcome.status == "ok":
+            if outcome.status == "ok" or outcome.reply.get(run_place.STOPPED):
                 break
     return outcome
 
@@ -412,9 +414,11 @@ def run_events(
     node fails, saying its input has no value yet. *keys(step, code)* gives
     the keys *execute* hands the step's run, which the end of what it printed
     is kept without (:func:`_tail`); without it, a step's run is handed none.
-    Once *cancelled* is set, nothing new starts, a step set as it is told
-    it starts among it, and a node that finishes afterwards is cancelled and
-    its output dropped.
+    Once *cancelled* is set, nothing new starts, not even a step already
+    announced (``step_started``), and a node that finishes afterwards is
+    cancelled and its output dropped. A node that runs then goes on to its
+    end, unless *cancelled* is the stop its run was sent with
+    (``run_stop.RunStop``), which ends it.
     """
     cancelled = cancelled or threading.Event()
     outputs: dict = {node_id: dict(ref) for node_id, ref in plan.reuse.items()}

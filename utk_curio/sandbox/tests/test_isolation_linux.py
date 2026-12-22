@@ -2139,6 +2139,60 @@ def test_every_process_a_node_starts_ends_when_the_node_times_out(isolated, work
     assert not running, f"the node timed out and left these running: {running}"
 
 
+# Owner rule, 11-07: every process a node starts ends when the node returns.
+# Never weaken, skip or remove these tests.
+def test_every_process_a_node_starts_ends_when_the_node_is_stopped(isolated, workspace, monkeypatch):
+    """A node whose run is stopped (``POST /stop``) ends with everything it
+    started: the zygote kills the run's process group, as at its deadline.
+    The run then answers that it was stopped, with no output."""
+    import copy
+    import json
+    import secrets
+    import signal
+
+    from utk_curio.sandbox.app import api, app
+    from utk_curio.sandbox.isolation import lifecycle, runner
+
+    from .test_exec_reply_while_queued import _exec_body, _post
+
+    # A deadline as long as the processes sleep, so only the stop can end them
+    # within the test.
+    config = copy.copy(isolated)
+    config.wall_timeout = 120
+    monkeypatch.setattr(api, "_isolation_state", (runner.execute_isolated, config))
+    record_file = workspace / "started.json"
+    key = secrets.token_hex(16)
+    reply = _post("/exec", {
+        **_exec_body("", "curio.builtin/python-computation"),
+        "code": _starts_every_kind_of_process(record_file, then="    time.sleep(120)\n    return 1\n"),
+        "stop_key": key,
+    })
+    ran = {}
+    try:
+        give_up = time.monotonic() + 60
+        while not record_file.exists() and time.monotonic() < give_up:
+            time.sleep(0.05)
+        assert record_file.exists(), "the node did not start its processes"
+        record = json.loads(record_file.read_text())
+        _every_kind_ran(record)
+        [node] = _children_of(lifecycle._process.pid)
+        ran = {"the node itself": node, **record["started"]}
+
+        app.test_client().post("/stop", json={"key": key})
+
+        running = _still_running(ran, within=10)
+        assert not running, f"the node was stopped and these still run: {running}"
+        answer = reply.read_to_the_end().json()
+        assert answer.get("stopped") is True and answer["output"]["path"] == "", answer
+    finally:
+        # What a failure left, the node itself among it: its run then ends,
+        # and its reply with it.
+        for pid in [*_children_of(lifecycle._process.pid), *ran.values()]:
+            if _alive(pid):
+                os.kill(pid, signal.SIGKILL)
+        reply.read_to_the_end()
+
+
 # ---------------------------------------------------------------------------
 # Zygote lifecycle
 # ---------------------------------------------------------------------------

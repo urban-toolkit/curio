@@ -309,7 +309,10 @@ export function rasterTables(spec: any): Set<string> {
  * *spec* with autk-grammar's `transferFunction` on every layer that draws a
  * raster: `OPAQUE_CELLS`, under what the layer writes of it itself. The
  * grammar colors a raster's cells with it as it colors them in the layer's
- * scheme. A document that draws no raster is handed on as it is.
+ * scheme. A layer that draws three bands as a true color image (`rgbBands`)
+ * is handed on as it is: its cells take their colors from the bands, and the
+ * grammar refuses a transfer function on it. A document that draws no raster
+ * is handed on as it is.
  */
 export function withOpaqueRasters(spec: any): any {
     const rasters = rasterTables(spec);
@@ -320,6 +323,7 @@ export function withOpaqueRasters(spec: any): any {
         // A layer draws a table of its map's workspace.
         const layerRefs = mapSpec.layerRefs.map((ref: any) => {
             if (typeof ref?.dataRef !== 'string' || !rasters.has(autkTableKey(autkWorkspaceOf(mapSpec), ref.dataRef))) return ref;
+            if (ref.rgbBands !== undefined) return ref;
             changed = true;
             const own = ref.transferFunction && typeof ref.transferFunction === 'object' ? ref.transferFunction : {};
             return { ...ref, transferFunction: { ...OPAQUE_CELLS, ...own } };
