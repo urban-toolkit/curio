@@ -1,13 +1,16 @@
 /**
  * Add in the Map Editor node's workbench (#662): a feature drawn on the map,
  * part by part, then the layer's own properties filled in, the values it
- * holds offered as choices.
+ * holds offered as choices. A line's ends snap to the corners near them
+ * unless Snap ends to corners is off (`networkTools`).
  */
 import React from "react";
 import type { Geometry, PropertyDef } from "../../utils/editFeatures/editFeatures";
 import { KIND_NOUN, formProblems, type GeometryKind } from "../../utils/editFeatures/layerModel";
 import { partsOf } from "../../utils/editFeatures/geometryParts";
+import { CORNER_REACH_PX } from "../../utils/editFeatures/networkTools";
 import type { WorkbenchLayer } from "./LayerWorkbench";
+import { CheckboxInput } from "./fields";
 import { PropertyField, fieldHint } from "./PropertyField";
 import { onTheMap, type Nouns } from "./workbenchParts";
 import styles from "./EditFeatures.module.css";
@@ -26,6 +29,8 @@ export default function AddForm({
   onAddPart,
   onCancelPart,
   onDiscard,
+  snap = false,
+  onSnap,
 }: {
   back: React.ReactNode;
   active: WorkbenchLayer;
@@ -43,6 +48,9 @@ export default function AddForm({
   onAddPart: () => void;
   onCancelPart: () => void;
   onDiscard: () => void;
+  /** Whether a line's ends snap to the corners near them: Snap ends to corners, offered for a layer of lines. */
+  snap?: boolean;
+  onSnap?: (snap: boolean) => void;
 }) {
   const problems = formProblems(defs, texts);
   const draftParts = partsOf(drawn).length;
@@ -97,6 +105,16 @@ export default function AddForm({
           ? `Click ${onTheMap} to place a ${nouns.one}.`
           : `Click ${onTheMap} to add points along the ${KIND_NOUN[kind]}, then double-click or press Enter to finish.`}
       </span>
+      {kind === "lines" && onSnap ? (
+        <CheckboxInput
+          checked={snap}
+          onChange={onSnap}
+          text="Snap ends to corners"
+          title={`An end within ${CORNER_REACH_PX} px of a corner joins it`}
+          testId="interaction-snap"
+          role="switch"
+        />
+      ) : null}
       <span className={styles.hint}>Its properties are asked for next. Drag to move the map, or press Esc to give up.</span>
     </div>
   );

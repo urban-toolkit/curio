@@ -3,13 +3,18 @@
  * Autark map: the layers it finds on its input, by geometry; a new layer and its properties; a
  * property added to a layer; an edit on a layer other than the node's,
  * which names that layer and its id column; the Edit form's words on how to
- * pick a feature, with the article its noun takes; and a feature picked on a
+ * pick a feature, with the article its noun takes; a feature picked on a
  * layer other than the one the node starts on, which stays picked across the
- * node's first edit (#1111).
+ * node's first edit (#1111); and the tools for a network of lines: Snap ends
+ * to corners in Add, on by default, At a point and In a box in Remove's Pick
+ * by, which the map's Done takes back to Click, and Split, a shape mode of a
+ * line picked in Edit, with the edits it writes: the rest of the line keeps
+ * its values, under an id that follows an agent's adds too.
  */
 import React from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { NodeBehaviorData, UseNodeStateReturn } from "../../../registry/types";
+import { getByTooltip } from "../../_support/tooltips";
 
 const mockFlowContext = React.createContext<Record<string, any>>({});
 jest.mock("../../../providers/FlowProvider", () => ({
@@ -26,7 +31,8 @@ jest.mock("../../../adapters/node/autkGrammarBehavior", () => ({
 
 import { useEditFeaturesBehavior } from "../../../adapters/node/editFeaturesBehavior";
 import { NodeType } from "../../../constants";
-import { editFeaturesCode, readEditFeaturesCode } from "../../../utils/editFeatures/editFeatures";
+import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
+import { mapSession } from "../../../utils/editFeatures/mapEditBus";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
 
 const NODE = "edit-1";
@@ -75,12 +81,12 @@ const LINKED = {
   ],
 };
 
-/** The node on a canvas that keeps what it writes, its code holding no edits yet. */
-function mountLive(canvas: { nodes?: any[]; edges?: any[] } = LINKED) {
+/** The node on a canvas that keeps what it writes, its code holding *before*, or no edits yet. */
+function mountLive(canvas: { nodes?: any[]; edges?: any[] } = LINKED, before?: EditFeaturesSettings) {
   const updateDataNode = jest.fn();
   // What the node selects, as the interaction edges take it to the map.
   const sent = jest.fn();
-  const first = { nodeId: NODE, input: INPUT, defaultCode: editFeaturesCode(undefined), code: editFeaturesCode(undefined), interactionsCallback: sent };
+  const first = { nodeId: NODE, input: INPUT, defaultCode: editFeaturesCode(undefined), code: editFeaturesCode(before), interactionsCallback: sent };
   const held: { setLive?: React.Dispatch<React.SetStateAction<any>> } = {};
   function Canvas({ children }: { children: React.ReactNode }) {
     const [live, setLive] = React.useState<any>(first);
@@ -267,3 +273,202 @@ test("a building picked on the second layer stays picked across the node's first
   expect(sent).toHaveBeenLastCalledWith(editSelection([119], "building_id", "table_osm_buildings", NodeType.EDIT_FEATURES), NODE);
 });
 
+test("Add on a layer of lines offers Snap ends to corners, on by default, which the map's drawing takes; a layer of areas offers none", async () => {
+  mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  fireEvent.click(screen.getByTestId("interaction-action-add"));
+  const snap = screen.getByTestId("interaction-snap");
+  expect(snap).toHaveAttribute("role", "switch");
+  expect(snap).toBeChecked();
+  expect(getByTooltip(document.body, "An end within 10 px of a corner joins it")).toHaveTextContent("Snap ends to corners");
+  await waitFor(() => expect(mapSession("map")?.active).toMatchObject({ table: "table_osm_roads", mode: "draw", snap: true }));
+  // Switched off, a line drawn ends where it was clicked.
+  fireEvent.click(snap);
+  expect(screen.getByTestId("interaction-snap")).not.toBeChecked();
+  await waitFor(() => expect(mapSession("map")?.active?.snap).toBeUndefined());
+  expect(mapSession("map")?.active?.mode).toBe("draw");
+  // The buildings are areas: their Add has nothing to snap.
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  fireEvent.click(screen.getByText("← All layers"));
+  fireEvent.click(screen.getByTestId("interaction-layer-table_osm_buildings"));
+  fireEvent.click(screen.getByTestId("interaction-action-add"));
+  await waitFor(() => expect(mapSession("map")?.active).toMatchObject({ table: "table_osm_buildings", mode: "draw" }));
+  expect(screen.queryByTestId("interaction-snap")).toBeNull();
+  expect(mapSession("map")?.active?.snap).toBeUndefined();
+});
+
+test("Remove on a layer of lines picks by a click, a rule, At a point or In a box, each saying on hover what it picks; Edit, and Remove on a layer of areas, pick by a click or a rule", async () => {
+  const { settings, pickOnMap } = mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  fireEvent.click(screen.getByTestId("interaction-action-remove"));
+  const form = screen.getByTestId("interaction-active-layer");
+  expect(screen.getByTestId("interaction-remove-at-a-point")).toHaveAttribute("data-tooltip", "Pick every line that meets at a corner");
+  expect(screen.getByTestId("interaction-remove-in-a-box")).toHaveAttribute("data-tooltip", "Pick the lines in a box you drag with Shift held");
+
+  // In a box: the map picks the lines in a box dragged with Shift held.
+  fireEvent.click(screen.getByTestId("interaction-remove-in-a-box"));
+  expect(screen.getByTestId("interaction-remove-in-a-box")).toHaveAttribute("aria-checked", "true");
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("box"));
+  expect(form).toHaveTextContent("Hold Shift and drag a box on the map. Every line with a corner in it is picked.");
+  pickOnMap(editSelection([8], "osm_id", "table_osm_roads"));
+  expect(form).toHaveTextContent("1 line in the box.");
+  expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 line");
+
+  // At a point: the map picks every line that meets at a corner clicked,
+  // a pick of its own.
+  fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("corner"));
+  expect(form).toHaveTextContent("Click a corner on the map to pick every line that meets there. Shift-click adds another.");
+  expect(screen.getByTestId("interaction-remove-picked")).toBeDisabled();
+  pickOnMap(editSelection([7, 8], "osm_id", "table_osm_roads"));
+  expect(form).toHaveTextContent("2 lines picked.");
+  // Remove 2 lines: one removal of both, as a click's pick is removed.
+  fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+  expect(settings()?.edits).toEqual([{ op: "remove", ids: [7, 8] }]);
+
+  // Click: the map picks by a click again.
+  fireEvent.click(within(screen.getByRole("radiogroup", { name: "Pick by" })).getByRole("radio", { name: "Click" }));
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("select"));
+
+  // Edit picks by a click or a rule alone.
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  expect(screen.queryByTestId("interaction-remove-at-a-point")).toBeNull();
+  expect(screen.queryByTestId("interaction-remove-in-a-box")).toBeNull();
+  // So does Remove on the buildings, which are areas.
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  fireEvent.click(screen.getByText("← All layers"));
+  fireEvent.click(screen.getByTestId("interaction-layer-table_osm_buildings"));
+  fireEvent.click(screen.getByTestId("interaction-action-remove"));
+  expect(screen.getByTestId("interaction-remove-by-rule")).toBeInTheDocument();
+  expect(screen.queryByTestId("interaction-remove-at-a-point")).toBeNull();
+  expect(screen.queryByTestId("interaction-remove-in-a-box")).toBeNull();
+});
+
+test("Split, a shape mode of a line picked in Edit, writes the line redrawn up to the point and the rest as a new line with its values, both labelled Split and its id, which the log's head counts", async () => {
+  const { updateDataNode, settings, pickOnMap } = mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  pickOnMap(editSelection([7], "osm_id", "table_osm_roads"));
+  const form = screen.getByTestId("interaction-active-layer");
+  expect(form).toHaveTextContent("Line · 7");
+  const split = screen.getByTestId("interaction-split");
+  expect(split).toHaveAttribute("data-tooltip", "Split the line where you click");
+  fireEvent.click(split);
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("split"));
+  expect(form).toHaveTextContent("Click the line on the map where it should split. Both parts keep its values; the part after the click gets the next osm_id.");
+
+  // The map's click lands on line 7: at its end it does not split, and the
+  // map's tip says why; nothing is written.
+  const session = mapSession("map")!;
+  const line = session.active!.features.find((feature) => feature.id === 7)!;
+  let refused: string | null | undefined;
+  act(() => {
+    refused = session.onSplit?.(line, { piece: 0, segment: 0, t: 0 });
+  });
+  expect(refused).toBe("That is an end of the line, so it was not split.");
+  expect(updateDataNode).not.toHaveBeenCalled();
+
+  // A quarter of the way along, it splits there: line 7 up to the point, and
+  // the rest as line 9, the layer's next osm_id, with line 7's highway.
+  act(() => {
+    refused = session.onSplit?.(line, { piece: 0, segment: 0, t: 0.25 });
+  });
+  expect(refused).toBeNull();
+  expect(settings()?.edits).toMatchObject([
+    { op: "geometry", ids: [7], geometry: { type: "LineString", coordinates: [[0, 2], [1, 2]] }, label: "Split 7" },
+    { op: "add", id: 9, geometry: { type: "LineString", coordinates: [[1, 2], [4, 2]] }, values: { highway: "primary" }, label: "Split 7" },
+  ]);
+  await waitFor(() => expect(screen.getByTestId("interaction-counts")).toHaveTextContent("0 removed, 0 changed, 1 redrawn, 1 added"));
+
+  // The buildings are areas: their shapes do not split.
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  fireEvent.click(screen.getByText("← All layers"));
+  fireEvent.click(screen.getByTestId("interaction-layer-table_osm_buildings"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  pickOnMap(editSelection([119], "building_id", "table_osm_buildings"));
+  expect(screen.getByTestId("interaction-active-layer")).toHaveTextContent("Area · 119");
+  expect(screen.getByTestId("interaction-move")).toBeInTheDocument();
+  expect(screen.queryByTestId("interaction-split")).toBeNull();
+});
+
+/** Line *id* of the roads picked in Edit, with Split on, split at *t* along its one segment, as the map's click splits it. */
+async function splitRoad(pickOnMap: (details: Record<string, any>) => void, id: number, t: number) {
+  pickOnMap(editSelection([id], "osm_id", "table_osm_roads"));
+  fireEvent.click(await screen.findByTestId("interaction-split"));
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("split"));
+  const session = mapSession("map")!;
+  const line = session.active!.features.find((feature) => feature.id === id)!;
+  act(() => {
+    expect(session.onSplit?.(line, { piece: 0, segment: 0, t })).toBeNull();
+  });
+}
+
+test("the rest of a line split, and a line drawn in Add, take an id after an agent's add, which names the layer", async () => {
+  // Road 9, an agent's: its add names the roads, the node's own layer.
+  const agents = {
+    op: "add" as const,
+    layer: "table_osm_roads",
+    id: 9,
+    geometry: { type: "LineString", coordinates: [[0, 4], [4, 4]] },
+    values: { highway: "service" },
+  };
+  const { settings, pickOnMap } = mountLive(LINKED, { layer: "table_osm_roads", key: "osm_id", edits: [agents] });
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  await splitRoad(pickOnMap, 7, 0.25);
+  // The rest is road 10. Under 9 too, the map and the run would skip it, and
+  // three quarters of road 7 would be gone.
+  expect(settings()?.edits).toMatchObject([agents, { op: "geometry", ids: [7] }, { op: "add", id: 10, label: "Split 7" }]);
+  await waitFor(() => expect(mapSession("map")?.active?.features.map((feature) => feature.id)).toEqual([7, 8, 9, 10]));
+
+  // The line drawn next is road 11.
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  fireEvent.click(screen.getByTestId("interaction-action-add"));
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("draw"));
+  act(() => {
+    mapSession("map")!.onDrawn({ type: "LineString", coordinates: [[0, 5], [4, 5]] });
+  });
+  fireEvent.click(within(await screen.findByTestId("interaction-field-highway")).getByLabelText("primary"));
+  fireEvent.click(screen.getByTestId("interaction-form-submit"));
+  expect(settings()?.edits?.[3]).toMatchObject({ op: "add", id: 11, values: { highway: "primary" } });
+});
+
+test("the rest of a line split keeps every value the line holds, those no line before the 200th holds among them, but a list or an object, which an edit cannot hold", async () => {
+  // 250 ways, each with its own tags alone, as OpenStreetMap has them.
+  const own: Record<string, unknown> = { kerb: "lowered", tactile_paving: true, width: 1.8, tags: ["a", "b"], source: { year: 2024 }, surface: null };
+  const features = Array.from({ length: 250 }, (_, i) => ({
+    type: "Feature",
+    geometry: { type: "LineString", coordinates: [[0, i / 10], [4, i / 10]] },
+    properties: { osm_id: i + 1, highway: "footway", ...(i + 1 === 230 ? own : {}) },
+  }));
+  mockSources = [{ ...ROADS, geojsonObject: { type: "FeatureCollection", features } }];
+  const { settings, pickOnMap } = mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  await splitRoad(pickOnMap, 230, 0.5);
+  const [redraw, rest] = settings()?.edits ?? [];
+  expect(redraw).toMatchObject({ op: "geometry", ids: [230], label: "Split 230" });
+  expect(rest).toMatchObject({ op: "add", id: 251, label: "Split 230" });
+  expect(rest.values).toEqual({ highway: "footway", kerb: "lowered", tactile_paving: true, width: 1.8 });
+});
+
+test.each([
+  ["At a point", "interaction-remove-at-a-point", "corner"],
+  ["In a box", "interaction-remove-in-a-box", "box"],
+])("the map's Done takes Remove's %s back to Click, with the lines it picked still picked", async (_name, control, mode) => {
+  const { settings, pickOnMap } = mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_roads"));
+  fireEvent.click(screen.getByTestId("interaction-action-remove"));
+  fireEvent.click(screen.getByTestId(control));
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe(mode));
+  pickOnMap(editSelection([7, 8], "osm_id", "table_osm_roads"));
+  act(() => {
+    mapSession("map")!.onShapeDone?.();
+  });
+  await waitFor(() => expect(mapSession("map")?.active?.mode).toBe("select"));
+  expect(screen.getByTestId(control)).toHaveAttribute("aria-checked", "false");
+  expect(within(screen.getByRole("radiogroup", { name: "Pick by" })).getByRole("radio", { name: "Click" })).toHaveAttribute("aria-checked", "true");
+  fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+  expect(settings()?.edits).toEqual([{ op: "remove", ids: [7, 8] }]);
+});

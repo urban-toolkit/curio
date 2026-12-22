@@ -511,6 +511,8 @@ export function EditFeaturesBody({
           <span className={styles.hint} data-testid="interaction-counts">
             {`${edited.counts.remove} removed, ${edited.counts.set} changed`}
             {edited.counts.restore > 0 ? `, ${edited.counts.restore} restored` : ""}
+            {(edited.counts.geometry ?? 0) > 0 ? `, ${edited.counts.geometry} redrawn` : ""}
+            {(edited.counts.add ?? 0) > 0 ? `, ${edited.counts.add} added` : ""}
           </span>
         ) : null}
         {editable ? (
