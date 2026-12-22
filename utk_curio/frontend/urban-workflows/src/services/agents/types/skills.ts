@@ -120,11 +120,24 @@ export interface SkillListResponse {
   reason: string | null;
 }
 
-/** One skill's text as an agent reads it. */
+/** A picture a skill's folder holds, a PNG or a JPEG, which `skillPicturePath` leads to. */
+export interface SkillPicture {
+  /** Its path in the skill's folder. */
+  path: string;
+  /** The words of the first image or link in the skill's text that leads to it, else its path. */
+  caption: string;
+  /** Its own size, in pixels. */
+  width: number;
+  height: number;
+}
+
+/** One skill's text as an agent reads it, with its other files. */
 export interface SkillText {
   name: string;
   text: string;
   files: string[];
+  /** Its pictures, those its text leads to first, in the text's order. */
+  pictures?: SkillPicture[];
 }
 
 /** One skill of an agent, as the agent's details list it. */

@@ -399,6 +399,13 @@
   "endpoint": "agents_api.export_skill"
  },
  {
+  "rule": "/api/agents/skills/<name>/pictures/<path:path>",
+  "methods": [
+   "GET"
+  ],
+  "endpoint": "agents_api.read_skill_picture"
+ },
+ {
   "rule": "/api/agents/skills/imports",
   "methods": [
    "POST"

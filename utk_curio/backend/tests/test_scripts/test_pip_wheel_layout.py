@@ -101,6 +101,8 @@ BUILT_PAGE = {
 NPM_PYTHON_FILE = PurePosixPath("node_modules", "flatted", "python", "flatted.py")
 #: The licenses of the fonts the built page carries, under the frontend.
 FONT_LICENSES = PurePosixPath("src", "assets", "fonts")
+#: A picture of a skill Curio ships, which the project holds and the repository does not.
+SKILL_PICTURE = PurePosixPath("skills", "nodes", "assets", "a-picture-of-the-test.png")
 
 
 def _sha256(data: bytes) -> str:
@@ -204,6 +206,13 @@ def _build_the_page(frontend: Path) -> None:
     assert (frontend / "dist" / BUILD_STAMP).is_file(), f"{postbuild!r} wrote no {BUILD_STAMP}"
 
 
+def _skill_picture() -> bytes:
+    """The bytes of :data:`SKILL_PICTURE`, a small PNG."""
+    from utk_curio.backend.app.agents.domain import pictures
+
+    return pictures.drawn_number("5")
+
+
 def _build(hook: str, project: Path, out: Path) -> Path:
     """Run setuptools' build backend *hook* (``build_sdist``, ``build_wheel``)
     in *project*, as ``python -m build --no-isolation`` does; the built file."""
@@ -218,9 +227,9 @@ def _build(hook: str, project: Path, out: Path) -> Path:
 @pytest.fixture(scope="module")
 def release(tmp_path_factory):
     """The sdist, and the wheel built from the unpacked sdist, of Curio's
-    code with its built page, every folder it ships beside it and ``docs/``,
-    with the record of the files the package leaves out, and the project
-    they were built from."""
+    code with its built page, every folder it ships beside it, a picture put
+    in one of its skills, and ``docs/``, with the record of the files the
+    package leaves out, and the project they were built from."""
     root = tmp_path_factory.mktemp("release")
     project = root / "project"
     project.mkdir()
@@ -232,6 +241,8 @@ def release(tmp_path_factory):
     _build_the_page(project / "utk_curio" / FRONTEND)
     for folder in FOLDERS:
         shutil.copytree(REPO / folder, project / folder, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    (project / SKILL_PICTURE).parent.mkdir(parents=True, exist_ok=True)
+    (project / SKILL_PICTURE).write_bytes(_skill_picture())
     recorded = subprocess.run(
         [sys.executable, str(project / "scripts" / "record_left_out_files.py"),
          "--commit", COMMIT, "--out", str(project / RECORD)],
@@ -326,7 +337,9 @@ def test_the_sdist_keeps_the_folders_where_the_repository_has_them(release):
     ``docs/``, is in the sdist at its repository path, byte for byte, and
     neither archive holds a file the package leaves out."""
     for folder in FOLDERS:
-        in_sdist = _in_sdist(release, folder)
+        # The picture the project adds is test_the_pip_package_carries_a_skills_picture's.
+        in_sdist = {rel: digest for rel, digest in _in_sdist(release, folder).items()
+                    if PurePosixPath(folder, rel) != SKILL_PICTURE}
         assert in_sdist, f"the sdist holds nothing at {folder}/"
         changed = sorted(rel for rel, digest in in_sdist.items() if digest != _sha256((REPO / folder / rel).read_bytes()))
         assert not changed, f"the sdist's {folder}/ differs from the repository's at {changed}"
@@ -498,6 +511,7 @@ def test_a_pip_install_reads_each_file_the_sdist_ships_and_nothing_else(pip_inst
         "discovery": report["discovery"]["root"],
         "packages": report["packages"]["root"],
         "scripts": str(Path(report["scripts"]["test_sh"]).parent),
+        "skills": _read(pip_install, "skills")["root"],
         "vendor/duckdb-extensions": report["duckdb_extensions"]["root"],
         "docs/examples": _read(pip_install, "dataflows")["root"],
         "docs/schemas": str(Path(_read(pip_install, "prompt_fixtures")["schema"]).parent),
@@ -684,6 +698,21 @@ def test_a_pip_installs_agents_read_every_skill_a_clone_reads(pip_install):
     assert len(clone) >= 16 and {"nodes", "node-functions", "map-edits"} <= set(clone), clone
     found = _read(pip_install, "skills")["skills"]
     assert found == clone, f"a pip install's agents read the skills {found}, where a clone's read {clone}"
+
+
+def test_the_pip_package_carries_a_skills_picture(pip_install, release):
+    """A picture in the folder of a skill Curio ships is in the sdist at its
+    path there, and in a pip install beside that skill's ``SKILL.md``, byte
+    for byte."""
+    assert release.sdist.get(SKILL_PICTURE.as_posix()) == _sha256(_skill_picture()), (
+        f"the sdist does not hold {SKILL_PICTURE} as the project does"
+    )
+    installed = Path(_read(pip_install, "skills")["root"]) / SKILL_PICTURE.relative_to("skills")
+    skill = installed.parents[1]
+    assert (skill / "SKILL.md").is_file(), f"a pip install has no skill in {skill}"
+    assert installed.is_file() and installed.read_bytes() == _skill_picture(), (
+        f"a pip install does not hold {installed} as the project does"
+    )
 
 
 def test_a_pip_installs_agents_read_every_skill_a_shipped_package_ships(pip_install):

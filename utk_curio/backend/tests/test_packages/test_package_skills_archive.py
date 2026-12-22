@@ -1,7 +1,8 @@
 """A package's skills travel with it, and one that breaks the Agent Skills format is refused.
 
 A package ships skills for Curio's agents in ``skills/<name>/SKILL.md``, with
-the format's other files beside it (``references/``). The archive takes
+the format's other files beside it (``references/``, and pictures in
+``assets/``). The archive takes
 ``skills/`` as it takes ``sources/``: an import installs it, an export carries
 it, publishing puts it in the shared catalog, adding the catalog's copy brings
 it, and each copy's ``integrity.json`` covers its files. An import and a
@@ -24,6 +25,8 @@ from pathlib import Path
 
 import pytest
 
+from utk_curio.backend.app.agents.domain import pictures
+
 REPO_ROOT = Path(__file__).resolve().parents[4]
 #: The archive helper's package (``conftest._manifest_dict``).
 DIR = "ai.test.demo@1"
@@ -32,22 +35,23 @@ SKILL = (
     "license: MIT\nmetadata:\n  author: test\n  version: \"1.0.0\"\n  curio-templates: demo-kind\n---\n"
     "## Street trees\n\nA tree's species is in its row; [species](references/species.md) lists them.\n"
 )
-#: A package's skill, with a file beside its ``SKILL.md``, by their paths in
-#: the package.
+#: A package's skill, with a text and a picture beside its ``SKILL.md``: the
+#: bytes of each, by its path in the package.
 FILES = {
-    "skills/street-trees/SKILL.md": SKILL,
-    "skills/street-trees/references/species.md": "Oak, elm, maple.\n",
+    "skills/street-trees/SKILL.md": SKILL.encode("utf-8"),
+    "skills/street-trees/assets/leaf.png": pictures.drawn_number("5"),
+    "skills/street-trees/references/species.md": b"Oak, elm, maple.\n",
 }
 
 
-def _sha256(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
-def _skill_files(root: Path) -> dict[str, str]:
+def _skill_files(root: Path) -> dict[str, bytes]:
     """Each file under *root*'s ``skills/``, by its path in the package."""
     return {
-        path.relative_to(root).as_posix(): path.read_text(encoding="utf-8")
+        path.relative_to(root).as_posix(): path.read_bytes()
         for path in sorted((root / "skills").rglob("*")) if path.is_file()
     }
 
@@ -56,10 +60,6 @@ def _covered(root: Path) -> dict[str, str | None]:
     """What *root*'s ``integrity.json`` records of each of :data:`FILES`."""
     recorded = json.loads((root / "integrity.json").read_text(encoding="utf-8"))["sha256"]
     return {path: recorded.get(path) for path in FILES}
-
-
-def _archive(make_archive, files: dict[str, str]) -> bytes:
-    return make_archive(extra_files={path: text.encode("utf-8") for path, text in files.items()})
 
 
 def _accepted(call):
@@ -76,10 +76,11 @@ def _accepted(call):
 
 
 def test_import_export_publish_and_add_keep_a_packages_skills(tmp_curio, tmp_path, monkeypatch, make_archive):
-    """An import installs the package's skill and its reference where the
-    archive has them, and the store copy's integrity map covers both; the
-    export carries them; publishing puts them in the shared catalog with its
-    own map; and another account's add of the catalog's copy brings them."""
+    """An import installs the package's skill, its reference and its picture
+    where the archive has them, byte for byte, and the store copy's integrity
+    map covers each; the export carries them; publishing puts them in the
+    shared catalog with its own map; and another account's add of the
+    catalog's copy brings them."""
     from utk_curio.backend.app.packages.application.publishing import publish_installed_to_catalog
     from utk_curio.backend.app.packages.application.store_install import (
         export_package_archive,
@@ -89,16 +90,16 @@ def test_import_export_publish_and_add_keep_a_packages_skills(tmp_curio, tmp_pat
     from utk_curio.backend.app.packages.repositories.store import package_dir
 
     monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(tmp_path / "catalog"))
-    hashes = {path: _sha256(text) for path, text in FILES.items()}
+    hashes = {path: _sha256(data) for path, data in FILES.items()}
 
-    archive = _archive(make_archive, FILES)
+    archive = make_archive(extra_files=FILES)
     _accepted(lambda: install_package_from_archive("guest", archive))
     installed = package_dir("guest", DIR)
     assert _skill_files(installed) == FILES
     assert _covered(installed) == hashes
 
     with zipfile.ZipFile(io.BytesIO(export_package_archive("guest", DIR))) as zf:
-        exported = {name: zf.read(name).decode("utf-8") for name in zf.namelist() if name.startswith("skills/")}
+        exported = {name: zf.read(name) for name in zf.namelist() if name.startswith("skills/")}
     assert exported == FILES
 
     _result, published = _accepted(lambda: publish_installed_to_catalog("guest", DIR, replace=False))
@@ -137,7 +138,7 @@ def test_a_package_whose_skills_break_the_format_is_refused_and_leaves_nothing(
     from utk_curio.backend.app.packages.repositories.catalog_dir import publish_package_archive_to_catalog_dir
     from utk_curio.backend.app.packages.repositories.store import package_dir
 
-    archive = _archive(make_archive, files)
+    archive = make_archive(extra_files={path: text.encode("utf-8") for path, text in files.items()})
     with pytest.raises(InstallerError) as refused:
         install_package_from_archive("guest", archive)
     assert said in str(refused.value), str(refused.value)

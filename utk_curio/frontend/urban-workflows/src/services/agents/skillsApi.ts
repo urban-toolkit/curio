@@ -1,8 +1,9 @@
 /**
  * REST client for skills in the Skill Catalog (`routes/skills.py`): the skills
- * the account sees, one skill's text, an agent's skills with this account's
- * changes to them, the skills a chat's next run lists, and the account's own
- * skills, imported through a review, exported, published and removed.
+ * the account sees, one skill's text and its pictures, an agent's skills with
+ * this account's changes to them, the skills a chat's next run lists, and the
+ * account's own skills, imported through a review, exported, published and
+ * removed.
  *
  * Its own module beside `agentsApi`, so a surface that only reads skills
  * reaches no other agent route. JSON goes through `apiFetch`; an upload is
@@ -30,6 +31,12 @@ const BACKEND_URL = backendUrl();
 
 function coordParam(coord: string): string {
   return encodeURIComponent(coord);
+}
+
+/** Where the picture at *path* in the folder of the skill *name* is served, for `useAuthedObjectUrl`. */
+export function skillPicturePath(name: string, path: string): string {
+  const inFolder = path.split("/").map(encodeURIComponent).join("/");
+  return `/api/agents/skills/${encodeURIComponent(name)}/pictures/${inFolder}`;
 }
 
 /**
@@ -82,7 +89,7 @@ export const skillsApi = {
     return skills.find((skill) => skill.name === name) ?? null;
   },
 
-  /** One skill's text as an agent reads it, and its other files. */
+  /** One skill's text as an agent reads it, its other files, and its pictures. */
   read(name: string): Promise<SkillText> {
     return apiFetch(`/api/agents/skills/${encodeURIComponent(name)}`);
   },

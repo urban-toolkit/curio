@@ -71,8 +71,11 @@ clients says (https://agentskills.io/client-implementation/adding-skills-support
 - **Loaded skills.** What ``skill.read`` loads in a chat turn is recorded on
   the turn (``skillsLoaded`` in its execution record), and every later run of
   the conversation is handed it again (``kept``), so it outlives the trimming
-  of older turns and is never loaded twice. A named or asked-for skill is kept
-  the same way.
+  of older turns. One the conversation holds is not loaded again. A named or
+  asked-for skill is kept the same way. A result left out of a turn too long
+  for its model's context window (``_RunConversation.shrink``) takes the
+  skills and files it brought with it, and each can be read, or handed, again
+  (:meth:`RunSkills.let_go`).
 - **Skills a view hands.** A chat attached to the canvas, not to a node or a
   connection, that gets a view tool's result on a node whose template declares a view
   (:data:`VIEW_TOOLS`) gets with that result the skills of its catalog that
@@ -162,10 +165,17 @@ class RunSkills:
     asked: tuple[skill_format.Skill, ...] = ()
     #: The skills its preamble holds already, by name.
     placed: frozenset[str] = frozenset()
-    #: What ``skill.read`` loaded this turn, by name, in order.
+    #: What ``skill.read`` loaded this turn, by name, in order, each once:
+    #: what later turns are handed again (``kept``).
     loaded: list[str] = field(default_factory=list)
-    #: The files ``skill.read`` read this turn, as ``(skill, path)``.
+    #: The files ``skill.read`` read this turn, as ``(skill, path)``, whose
+    #: results the conversation holds: a text, or a picture once it was sent.
     files_read: list[tuple[str, str]] = field(default_factory=list)
+    #: The skills of :attr:`loaded` whose text the conversation lost with the
+    #: result that brought it (:meth:`let_go`), and has not taken in again.
+    left_out: set[str] = field(default_factory=set)
+    #: What the latest call brought, until its result is kept (:meth:`brought`).
+    bringing: list[tuple[str, str | None]] = field(default_factory=list)
     #: The category of the run's agent, its manifest's, which a skill's
     #: ``curio-categories`` is read against (:func:`serving`).
     category: str | None = None
@@ -183,11 +193,39 @@ class RunSkills:
 
     def holds(self, name: str) -> bool:
         """Whether the run's conversation holds the skill *name* already: in
-        its preamble, handed, kept, named, asked for, or loaded this turn."""
+        its preamble, handed, kept, named, asked for, or loaded this turn and
+        not left out of it since."""
         return (
-            name in self.placed or name in self.loaded
+            name in self.placed or (name in self.loaded and name not in self.left_out)
             or any(skill.name == name for skill in (*self.handed, *self.kept, *self.named, *self.asked))
         )
+
+    def take_in(self, name: str, path: str | None = None) -> None:
+        """The result of the call that runs now brings the skill *name* into
+        the conversation, or with *path* its file at that path."""
+        self.bringing.append((name, path))
+        if path is not None:
+            self.files_read.append((name, path))
+            return
+        self.left_out.discard(name)
+        if name not in self.loaded:
+            self.loaded.append(name)
+
+    def brought(self) -> list[tuple[str, str | None]]:
+        """What the latest call brought (:meth:`take_in`), told once, to
+        whoever keeps its result."""
+        found, self.bringing = self.bringing, []
+        return found
+
+    def let_go(self, name: str, path: str | None = None) -> None:
+        """The conversation holds the skill *name*, or with *path* its file at
+        that path, no more: the result that brought it was left out. It can be
+        read, or handed, again. :attr:`loaded` keeps the skill, which later
+        turns are handed whatever this one left out."""
+        if path is None:
+            self.left_out.add(name)
+        elif (name, path) in self.files_read:
+            self.files_read.remove((name, path))
 
     def pins(self) -> dict:
         """What the run's system turn held of its skills, for its record:
@@ -471,7 +509,8 @@ def handed_on_touch(user_key: str, project_id: str, run: RunSkills, spec,
                                    templates=[node_type], packages=run.packages)
         if not run.holds(skill.name)
     )
-    run.loaded.extend(skill.name for skill in found)
+    for skill in found:
+        run.take_in(skill.name)
     return found
 
 
@@ -765,7 +804,7 @@ def read(run: RunSkills, params) -> tuple[str, str]:
         if run.holds(name):
             return "ok", agent_text.message("skills.already-loaded", name=name)
         text = content(skill, readable=True)
-        run.loaded.append(name)
+        run.take_in(name)
         return "ok", text
     if not isinstance(path, str) or path not in skill.files:
         return "refused", agent_text.message(
@@ -774,5 +813,5 @@ def read(run: RunSkills, params) -> tuple[str, str]:
     if (name, path) in run.files_read:
         return "ok", agent_text.message("skills.file-already-read", name=name, path=path)
     text = tools._truncate((skill.folder / path).read_text(encoding="utf-8", errors="replace").rstrip("\n"))
-    run.files_read.append((name, path))
+    run.take_in(name, path)
     return "ok", f"<skill_file name={quoteattr(name)} path={quoteattr(path)}>\n{text}\n</skill_file>"
