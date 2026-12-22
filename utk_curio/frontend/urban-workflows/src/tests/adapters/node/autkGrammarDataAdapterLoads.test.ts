@@ -60,6 +60,8 @@ jest.mock("@urban-toolkit/autk-grammar/data", () => {
 const mockAdapterCalls: unknown[][] = [];
 /** Each read of a table's rows: its name and the options autk-db was handed. */
 const mockReads: Array<{ table: string; options: unknown }> = [];
+/** Each OpenStreetMap area autk-db was asked to load: its table, its extract, its area and its tag sets. */
+const mockOsmLoads: unknown[] = [];
 
 type Table = { type?: string; source?: string; rows: any[] };
 
@@ -99,12 +101,23 @@ class mockDatabase {
   async loadJson({ outputTableName, jsonObject }: any) {
     this.current().set(outputTableName, { source: "json", rows: jsonObject });
   }
-  /** An area's layers, each with one OpenStreetMap feature. */
-  async loadOsm({ outputTableName, autoLoadLayers }: any) {
+  /**
+   * An area's layers, each with one OpenStreetMap feature, and each of its tag
+   * sets, a table of the features with its first tag, from the Overpass API or
+   * from the area's extract (`pbfFileUrl`), as autk-db 5 reads both.
+   */
+  async loadOsm({ outputTableName, autoLoadLayers, tagSets, pbfFileUrl, queryArea }: any) {
+    mockOsmLoads.push({ outputTableName, pbfFileUrl, queryArea, tagSets });
     for (const layer of autoLoadLayers?.layers ?? []) {
       this.current().set(`${outputTableName}_${layer}`, {
         type: layer, source: "osm",
         rows: [{ type: "Feature", id: 7, properties: { highway: "primary" }, geometry: { type: "LineString", coordinates: [[0, 0], [1, 1]] } }],
+      });
+    }
+    for (const { name, type, tags } of tagSets ?? []) {
+      this.current().set(`${outputTableName}_${name}_${type}`, {
+        type, source: "osm",
+        rows: [{ type: "Feature", id: 9, properties: { [tags[0].key]: tags[0].value }, geometry: { type: "Point", coordinates: [0, 0] } }],
       });
     }
   }
@@ -217,6 +230,7 @@ const loaders: Array<[string, (spec: any, options?: Record<string, unknown>) => 
 beforeEach(() => {
   mockAdapterCalls.length = 0;
   mockReads.length = 0;
+  mockOsmLoads.length = 0;
 });
 
 describe.each(loaders)("%s", (_name, load) => {
@@ -244,14 +258,26 @@ describe.each(loaders)("%s", (_name, load) => {
     expect(metres.spots.geojson.crs?.properties?.name).toBe("urn:ogc:def:crs:EPSG::3857");
   });
 
-  test("fails in the grammar's words on tag sets with an extract, and loads nothing of it", async () => {
+  // autk-grammar 5.7.3 refused tag sets with an extract ("tagSets are read from
+  // the Overpass API only"); 5.7.4 hands them to autk-db with the extract,
+  // which reads them from it.
+  test("hands an extract's tag sets to autk-db with the extract, and hands on each tag set's table", async () => {
+    const tagSets = [{ name: "cafes", type: "points", tags: [{ key: "amenity", value: "cafe" }] }];
     const source = {
       type: "osm", outputTableName: "tip", pbfFileUrl: "tip.osm.pbf", queryArea: { bbox: [-74.0194, 40.7, -74.0085, 40.7085] },
-      tagSets: [{ name: "cafes", type: "points", tags: [{ key: "amenity", value: "cafe" }] }],
+      tagSets,
     };
-    await expect(load({ data: [source] })).rejects.toThrow(
-      'OSM source "tip": tagSets are read from the Overpass API only, so a source with pbfFileUrl cannot take them.',
-    );
+    const layers = handedOn(await load({ data: [source] }));
+    expect(mockAdapterCalls).toEqual([["source", "osm", "tip"]]);
+    expect(mockOsmLoads).toEqual([{
+      outputTableName: "tip", pbfFileUrl: "tip.osm.pbf", queryArea: { bbox: [-74.0194, 40.7, -74.0085, 40.7085] }, tagSets,
+    }]);
+    expect(Object.keys(layers)).toEqual(["tip_cafes_points"]);
+    // Each feature with its OpenStreetMap id in `osm_id`, as any layer of an
+    // OSM load is handed on (autkDataCompile's withOsmIds).
+    expect(layers.tip_cafes_points.geojson.features.map((f: any) => [f.geometry.type, f.properties])).toEqual([
+      ["Point", { amenity: "cafe", osm_id: 9 }],
+    ]);
   });
 
   test("hands on a SQL table without a layer type and an updated CSV table as their rows, and no dropped table", async () => {
