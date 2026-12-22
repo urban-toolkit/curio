@@ -95,7 +95,7 @@ import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
 import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
-import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles } from './autkMapTiles';
+import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, plotPicture, trackMaps } from './autkMapDrawing';
 import {
     layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
@@ -1299,7 +1299,8 @@ export const useAutkGrammarBehavior = (
         // The links to the inputs its maps draw as map tiles come first
         // (autkMapTileLinks): the server can take minutes to prepare an image.
         // Meanwhile the node shows it runs, and a dashboard's tile that it
-        // computes. A drawing stopped or no longer wanted ends there.
+        // computes. A drawing stopped or no longer wanted ends there, as one
+        // whose node left the page does.
         tiledDocRef.current = autkMapTilesOnly(spec).length > 0 ? spec : null;
         let tiles = NO_TILES;
         if (autkMapTiles(spec).length > 0) {
@@ -1312,7 +1313,7 @@ export const useAutkGrammarBehavior = (
                 },
             });
             if (drawing) drawing.awaitsTiles = false;
-            if (asked === null || leftPage()) return;
+            if (asked === null) return;
             wrapperRef.current?.replaceChildren();
             clearEmptyState(wrapperRef.current);
             if (asked.problem !== null) {
@@ -3073,8 +3074,10 @@ export const useAutkGrammarBehavior = (
     // An agent's view.picture sees one of this node's maps or plots as this
     // tab shows it (utils/viewPictures): the view *view* names by its id (a
     // plot by its key too), else the first map, else the first plot, among
-    // the views the last draw made (autkViews `mapIndexOf`). A plot is drawn
-    // from the SVG autk-plot drew in its element (autkMapDrawing `plotPicture`).
+    // the views the last draw made (autkViews `mapIndexOf`). A map is seen
+    // once the tiles in its view have come (autkMapTiles `tilesSettled`), and
+    // a plot is drawn from the SVG autk-plot drew in its element
+    // (autkMapDrawing `plotPicture`).
     useEffect(
         () =>
             providePicture(data.nodeId, async (view) => {
@@ -3084,7 +3087,11 @@ export const useAutkGrammarBehavior = (
                 const index = view === null
                     ? (panes.some((pane) => pane.kind === 'map') ? 0 : -1)
                     : mapIndexOf(panes, view);
-                if (index >= 0) return mapPicture(grammarMaps(grammar)[index]);
+                if (index >= 0) {
+                    const map = grammarMaps(grammar)[index];
+                    await tilesSettled(map);
+                    return mapPicture(map);
+                }
                 const plot = panes.find((pane) => pane.kind === 'plot' && (view === null || pane.id === view || pane.key === view));
                 if (!plot) return { declined: 'no-view' };
                 return plotPicture(document.getElementById(viewElementId(data.nodeId, 'plot', plot.index)));

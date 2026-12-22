@@ -23,13 +23,24 @@ jest.mock("@urban-toolkit/autk-grammar", () => require("../../_support/autkCompu
 jest.mock("@urban-toolkit/autk-compute", () => require("../../_support/autkComputeStandIns").autkComputeModule, { virtual: true });
 jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeStandIns").autkCoreBuild(), { virtual: true });
 jest.mock("@urban-toolkit/autk-map", () => require("../../_support/autkMapWithoutGpu").autkMapWithoutGpu(), { virtual: true });
-jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeStandIns").autkPlotModule, { virtual: true });
+// What each plot of a document drew.
+const mockPlotted: string[] = [];
+jest.mock("@urban-toolkit/autk-plot", () => ({
+    ...require("../../_support/autkComputeStandIns").autkPlotModule,
+    AutkPlot: class {
+        events = { on: () => undefined, off: () => undefined };
+        constructor(_element: HTMLElement, { collection }: any) { mockPlotted.push(`${collection.features.length} rows`); }
+        setSelection() { }
+        destroy() { }
+    },
+}), { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps").autkDbOfMaps, { virtual: true });
 
 import { act, waitFor } from "@testing-library/react";
 import { AutkMap } from "@urban-toolkit/autk-map";
-import { editFeaturesCode } from "../../../utils/editFeatures/editFeatures";
+import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
 import { viewRowsOf } from "../../../utils/references/viewSelections";
+import { pictureOfTheMountedView } from "../../../utils/viewPictures";
 import { inWorkspace, tablesLoaded } from "../../_support/autkDbOfMaps";
 import { layersOf, layOutCanvases, mapsMade } from "../../_support/autkMapWithoutGpu";
 import {
@@ -105,6 +116,31 @@ function heldAnswer(): { give: (answer: unknown) => Promise<void>; signal: () =>
 const until = (ended: Promise<void>) => act(async () => { await ended; });
 const wait = (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
 
+/** A canvas where a Map Editor node hands the map its walks, and what writes the node's edits and draws the map again. */
+function mapEditorFeeding(): (node: ReturnType<typeof mount>, ...edits: FeatureEdit[]) => Promise<void> {
+    const canvas = (edits: FeatureEdit[] = []) => [
+        { id: "photo", type: "curio.builtin/data-loading", data: {} },
+        {
+            id: "edits", type: "curio.builtin/edit-features",
+            data: { input: FROM_WALKS, code: editFeaturesCode({ key: "id", layer: "input_0", edits }) },
+        },
+        { id: "map", type: "curio.builtin/autk-grammar", data: {} },
+    ];
+    flowNodes.current = canvas();
+    flowEdges.current = [
+        { source: "photo", target: "map", sourceHandle: "out", targetHandle: "in" },
+        { source: "edits", target: "map", sourceHandle: "out", targetHandle: "in_1" },
+    ];
+    return async (node, ...edits) => {
+        const drawn = mapsMade.length;
+        flowNodes.current = canvas(edits);
+        node.rerender();
+        await waitFor(() => expect(mapsMade.length).toBeGreaterThan(drawn));
+        // The rest of the drawing: it is no run, so nothing says when it ends.
+        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    };
+}
+
 beforeEach(() => {
     resetAutkNodeMocks();
     apiModule.fetchData.mockClear();
@@ -114,6 +150,7 @@ beforeEach(() => {
     inputsByPath.current = { walks: WALKS, files: FILES };
     mapsMade.length = 0;
     tablesLoaded.length = 0;
+    mockPlotted.length = 0;
     sessions += 1;
     mockSignIn = `ana-${sessions}`;
     layOutCanvases();
@@ -122,6 +159,7 @@ beforeEach(() => {
 
 afterEach(() => {
     jest.useRealTimers();
+    jest.restoreAllMocks();
     unstubWebGpu();
 });
 
@@ -130,6 +168,7 @@ describe("a map that draws an input as map tiles", () => {
         ["no list of layers", ALONE],
         ["an empty one", { map: { ...ALONE.map, layerRefs: [] } }],
     ])("is drawn with %s, from an output that is never fetched", async (_name, spec) => {
+        const warned = jest.spyOn(console, "warn").mockImplementation(() => undefined);
         const node = mount(PHOTO, spec);
         await node.play();
         expect(node.lastOutput()).toEqual(DREW);
@@ -138,6 +177,8 @@ describe("a map that draws an input as map tiles", () => {
         expect(asked()).toEqual([["photo", null]]);
         expect(apiModule.fetchData).not.toHaveBeenCalled();
         expect(showToast).not.toHaveBeenCalled();
+        // A map with no table is no document that lost its data.
+        expect(warned).not.toHaveBeenCalled();
     });
 
     test("lies under the tables of its other inputs, which alone are fetched, once", async () => {
@@ -178,6 +219,15 @@ describe("a map that draws an input as map tiles", () => {
         expect(node.lastOutput()).toEqual(DREW);
         expect(mapsMade.map(layersOf)).toEqual([["Photo", "input_0"]]);
         expect(tablesLoaded).toEqual(["input_0"]);
+    });
+
+    test("loads what the node's last document only drew so, once a layer of the next one draws it", async () => {
+        const node = mount(several(FROM_FILES, FROM_WALKS), UNDER_WALKS);
+        await node.play();
+        await node.run({ map: { basemap: image("input_1"), ...layers("input_0") } });
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(layersOf(mapsMade[1])).toEqual(["Photo", "input_0"]);
+        expect(apiModule.fetchData.mock.calls).toEqual([["walks"], ["files"]]);
     });
 
     test("makes no table of it: a selection that names none lands on what the map draws", async () => {
@@ -265,6 +315,25 @@ describe("an image that cannot be drawn", () => {
         expect(node.lastOutput()).toEqual({ code: "success", content: PRIVATE });
     });
 
+    test("whose files the reader may not see leaves a plot of the document drawn", async () => {
+        mint.mockResolvedValue(NOT_READABLE);
+        const node = mount(several(PHOTO, FROM_WALKS), { ...ALONE, plot: { dataRef: "input_1", mark: "bar", axis: ["id"] } });
+        await node.play();
+        expect(mockPlotted).toEqual(["2 rows"]);
+        expect(mapsMade).toEqual([]);
+        expect(node.lastOutput()).toEqual({ code: "success", content: PRIVATE });
+    });
+
+    test("whose files the reader may not see is said once a run, not as each edit of a Map Editor node is drawn", async () => {
+        mint.mockResolvedValue(NOT_READABLE);
+        const draw = mapEditorFeeding();
+        const node = mount(several(PHOTO, FROM_WALKS), UNDER_WALKS);
+        await node.play();
+        await draw(node, { op: "remove", ids: [1] });
+        expect((await viewRowsOf("map"))?.rows.count).toBe(1);
+        expect(showToast.mock.calls).toEqual([[PRIVATE, "warning"]]);
+    });
+
     test("for any other reason is the node's error, layers or not", async () => {
         mint.mockResolvedValue({ state: "refused", status: 422, code: "too-large", message: "it is over 100 GB" });
         const node = mount(several(PHOTO, FROM_WALKS), UNDER_WALKS);
@@ -342,6 +411,18 @@ describe("while the server prepares an image", () => {
         expect(mockListRun.mock.calls.map((listed) => listed[5])).toEqual([["ERROR"]]);
     });
 
+    test("a stop once the node has the link leaves the drawing to its end, as any map's", async () => {
+        let walks: (value: unknown) => void = () => undefined;
+        apiModule.fetchData.mockImplementationOnce(() => new Promise((resolve) => { walks = resolve; }));
+        const node = mount(several(PHOTO, FROM_WALKS), UNDER_WALKS);
+        const { ended } = await node.begin();
+        await waitFor(() => expect(apiModule.fetchData).toHaveBeenCalledTimes(1));
+        await node.show({ code: "error", content: "Stopped before this node finished, so its result was not kept." });
+        await act(async () => { walks(WALKS); });
+        await until(ended);
+        expect(mapsMade.map(layersOf)).toEqual([["Photo", "input_1"]]);
+    });
+
     test("a node that leaves the page asks no more", async () => {
         const server = heldAnswer();
         const node = mount(PHOTO, ALONE);
@@ -403,6 +484,41 @@ describe("what the node hands on", () => {
     });
 });
 
+describe("an agent's picture of the map", () => {
+    /** Each read of a canvas, which gives no picture here: jsdom draws none. */
+    let read: jest.SpyInstance;
+
+    beforeEach(() => {
+        read = jest.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation((give) => give(null));
+        jest.spyOn(console, "warn").mockImplementation(() => undefined);
+    });
+
+    test("is taken once the tiles in its view have come", async () => {
+        await mount(PHOTO, ALONE).play();
+        const stats = { selectedTiles: 4, readyTiles: 1, missingTiles: 0, idle: false };
+        jest.spyOn(mapsMade[0], "getTileStats").mockReturnValue(stats);
+        const picture = pictureOfTheMountedView("map", null);
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        expect(read).not.toHaveBeenCalled();
+        Object.assign(stats, { readyTiles: 4, idle: true });
+        expect(await picture).toEqual({ declined: "draw-failed" });
+        expect(read).toHaveBeenCalled();
+    });
+
+    test("is of no map the node let go to draw again, whichever of the two waits", async () => {
+        const node = mount(PHOTO, ALONE);
+        await node.play();
+        // No tile comes in jsdom.
+        const waiting = pictureOfTheMountedView("map", null);
+        const server = heldAnswer();
+        const { ended } = await node.begin();
+        expect(await waiting).toEqual({ declined: "not-drawn" });
+        expect(await pictureOfTheMountedView("map", null)).toEqual({ declined: "not-drawn" });
+        await server.give(mapTilesLink("photo"));
+        await until(ended);
+    });
+});
+
 describe("the link to an image", () => {
     /** Every line written to the console. */
     const lines: unknown[][] = [];
@@ -413,8 +529,6 @@ describe("the link to an image", () => {
             jest.spyOn(console, level).mockImplementation((...line: unknown[]) => { lines.push(line); });
         }
     });
-
-    afterEach(() => jest.restoreAllMocks());
 
     /** All that a person, an agent and the page's own reads have of *node*. */
     const allOf = async (node: ReturnType<typeof mount>) => JSON.stringify([
@@ -465,17 +579,7 @@ describe("the link to an image", () => {
     });
 
     test("is held as a Map Editor node's edits are drawn again, with what was set on the image", async () => {
-        const settings = { key: "id", layer: "input_0" };
-        const canvas = (code: string) => [
-            { id: "photo", type: "curio.builtin/data-loading", data: {} },
-            { id: "edits", type: "curio.builtin/edit-features", data: { input: FROM_WALKS, code } },
-            { id: "map", type: "curio.builtin/autk-grammar", data: {} },
-        ];
-        flowNodes.current = canvas(editFeaturesCode(settings));
-        flowEdges.current = [
-            { source: "photo", target: "map", sourceHandle: "out", targetHandle: "in" },
-            { source: "edits", target: "map", sourceHandle: "out", targetHandle: "in_1" },
-        ];
+        const draw = mapEditorFeeding();
         const node = mount(several(PHOTO, FROM_WALKS), UNDER_WALKS);
         await node.play();
         expect(node.lastOutput()).toEqual(DREW);
@@ -483,12 +587,9 @@ describe("the link to an image", () => {
         const address = addressOf(first);
         first.updateRenderInfo("Photo", { isSkip: true });
 
-        flowNodes.current = canvas(editFeaturesCode({ ...settings, edits: [{ op: "remove", ids: [1] }] }));
-        node.rerender();
-        await waitFor(() => expect(mapsMade).toHaveLength(2));
-        await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+        await draw(node, { op: "remove", ids: [1] });
         const [, again] = mapsMade;
-        expect(layersOf(again)).toEqual(["Photo (hidden)", "input_1"]);
+        await waitFor(() => expect(layersOf(again)).toEqual(["Photo (hidden)", "input_1"]));
         expect(addressOf(again)).toBe(address);
         expect(asked()).toEqual([["photo", null]]);
         expect((await viewRowsOf("map"))?.rows.count).toBe(1);

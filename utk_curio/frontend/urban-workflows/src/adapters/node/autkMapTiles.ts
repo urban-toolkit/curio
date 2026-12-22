@@ -249,8 +249,12 @@ export function keepTilesOpen(grammar: unknown, spec: any, tiles: RunTiles, repo
     };
 }
 
-/** How long a picture of a map waits for the tiles its view needs, and how often it looks. */
-const SETTLE_WITHIN_MS = 10_000;
+/**
+ * How long a picture of a map waits for the tiles its view needs, and how often
+ * it looks. The tab has time left to read the map after it
+ * (providers/agents/pictureAnswers `DRAW_WITHIN_MS`).
+ */
+export const SETTLE_WITHIN_MS = 10_000;
 const SETTLE_LOOK_MS = 100;
 
 /**
