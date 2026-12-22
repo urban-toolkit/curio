@@ -776,6 +776,8 @@ A skill tells Curio's agents how to do a specific task: instructions, procedural
 
 **The folder.** A skill is `skills/<name>/SKILL.md`, in a folder named as the skill: YAML frontmatter between two `---` lines, then the body, the Markdown an agent reads. Files a skill keeps beside its `SKILL.md`, such as `references/REFERENCE.md`, sit one level below its folder, as the format asks; a run reads the body of `SKILL.md`, and a chat reads one of those files with skill.read when the body names it. The skill's evaluations, in its `evals/` folder, are never among them ([Evaluating a skill](#evaluating-a-skill)).
 
+**Its pictures.** A file of the folder named `.png`, `.jpg` or `.jpeg` is one of the skill's pictures when it is a PNG or a JPEG of at most 1,600 pixels on a side and 1 MiB; an SVG is none. An agent whose model takes pictures sees one when it reads it with skill.read, and the skill's details show each. Name a picture in the body as a Markdown image, by its path in the folder, with its caption as the image's words: `![Five kinds of tree pit, a drawing of each](assets/pits.png)`. The caption is also its alt text in the details; a picture the body leads to nowhere has its path for a caption. Say in the body, in words, what the picture shows: a model that takes no pictures is told that none was sent, and reads those words alone.
+
 **The frontmatter** holds the format's fields and no other:
 
 ```yaml
