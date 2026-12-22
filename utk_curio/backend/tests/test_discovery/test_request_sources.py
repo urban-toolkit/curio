@@ -5,16 +5,19 @@ A ``request`` source's manifest describes the request that asks for one tile
 asked for and which answers are one (``providers/request.py``), and adding the
 photo writes the one row of its dataset (``application/service_acquire.py``).
 Nothing here reaches a socket: the providers are given nothing to ask with,
-and the photo is added while no service answers.
+the photo is added while no service answers, and the county's own tiles are
+those ``scripts/record_discovery_fixtures.py`` kept.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import errno
+import importlib.util
 import io
 import json
 import time
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
@@ -35,7 +38,7 @@ from utk_curio.backend.app.discovery.providers import build_service
 from utk_curio.backend.app.discovery.providers import request as R
 from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.tests._support import tile_sources as S
-from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT, write_source
+from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, write_source
 from utk_curio.backend.tests.test_discovery.test_acquire import CHICAGO, acquire, catalog_items, wait_for
 from utk_curio.common.tile_grid import tile_of_id
 
@@ -304,6 +307,145 @@ class TestWhatATileIs:
     ])
     def test_the_words_of_an_answer_that_is_no_tile(self, head, words):
         assert R.service_words(head) == words
+
+
+@pytest.fixture()
+def recorder():
+    """``scripts/record_discovery_fixtures.py``, which kept the tiles of Cook
+    County's photo that the corpus holds."""
+    path = SHIPPED_ROOT.parent / "scripts" / "record_discovery_fixtures.py"
+    spec = importlib.util.spec_from_file_location("_scripts_record_discovery_fixtures", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def recorded(tile_id: str) -> bytes:
+    """What the county's service answered when it was asked for *tile_id*."""
+    answer = []
+    T.FixtureDiscoveryTransport(FIXTURES).download(
+        address_of(cook(), tile_id), answer.append, max_bytes=R.MAX_BYTES_A_PIXEL * 256 * 256,
+    )
+    return b"".join(answer)
+
+
+class TestTheRecordedTiles:
+    def test_each_comes_back_by_its_address_and_is_a_tile(self, recorder):
+        index = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
+        planned = recorder.tile_urls(SOURCE)
+        assert len(planned) == 23
+        for url, tile in planned.items():
+            extension = R.check_tile(recorded(tile.tile_id), size=256, source="Example")
+            assert index[url]["member"] == f"{tile.file_id}.{extension}"
+
+    def test_the_corpus_holds_those_and_no_other(self, recorder):
+        base = cook().provider.base_url
+        index = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
+        of_the_county = {url: entry for url, entry in index.items() if url.startswith(base)}
+        assert set(of_the_county) == set(recorder.tile_urls(SOURCE))
+        assert {entry["file"] for entry in of_the_county.values()} == {"cookcounty/tiles.zip"}
+        with zipfile.ZipFile(FIXTURES / "cookcounty" / "tiles.zip") as kept:
+            assert sorted(kept.namelist()) == sorted(entry["member"] for entry in of_the_county.values())
+        assert (FIXTURES / "cookcounty" / "tiles.zip").stat().st_size < 1_000_000
+
+    def test_one_that_was_not_recorded_is_a_loud_miss(self):
+        with pytest.raises(T.FixtureMissing, match="no recorded response for"):
+            recorded("19/134536/194864")
+
+    def test_they_lie_where_their_numbers_say(self):
+        """The 16 tiles of zoom 19 under 17/33632/48716, set out by their
+        columns to the east and their rows to the south and made 4 times
+        smaller, show what that one tile shows. Set out any other way they
+        show something else."""
+        import numpy as np
+        from PIL import Image
+
+        def shown(tile_id):
+            return Image.open(io.BytesIO(recorded(tile_id))).convert("L")
+
+        fine = {
+            (column, row): shown(f"19/{134528 + column}/{194864 + row}") for column in range(4) for row in range(4)
+        }
+        coarse = np.asarray(shown("17/33632/48716"), dtype=float).ravel()
+
+        def alike(place) -> float:
+            whole = Image.new("L", (1024, 1024))
+            for (column, row), tile in fine.items():
+                x, y = place(column, row)
+                whole.paste(tile, (256 * x, 256 * y))
+            small = np.asarray(whole.resize((256, 256), Image.Resampling.BOX), dtype=float)
+            return np.corrcoef(small.ravel(), coarse)[0, 1]
+
+        assert alike(lambda column, row: (column, row)) > 0.9
+        assert alike(lambda column, row: (column, 3 - row)) < 0.5
+        assert alike(lambda column, row: (3 - column, row)) < 0.5
+        assert alike(lambda column, row: (row, column)) < 0.5
+
+    def test_off_the_county_its_service_sends_a_transparent_png(self):
+        """Inside the photo's bounds, which are a box, there are tiles with
+        nothing photographed. They are tiles too."""
+        from PIL import Image
+
+        blank = Image.open(io.BytesIO(recorded("19/133620/195659")))
+        assert (blank.format, blank.mode, blank.size) == ("PNG", "RGBA", (256, 256))
+        assert blank.getchannel("A").getextrema() == (0, 0)
+
+
+class TestTheRecorder:
+    """It asks a county's service for each planned tile once, and gently."""
+
+    @pytest.fixture()
+    def service(self, recorder, tmp_path, monkeypatch) -> SimpleNamespace:
+        """A stand-in for the county's: what the recorder does, in order, each
+        address it asks and each wait, and the asks answered with an error."""
+        said = SimpleNamespace(done=[], errors=0)
+
+        class Transport:
+            def download(self, url, sink, *, max_bytes):
+                said.done.append(url)
+                sink(OVER_ITS_LIMIT if len(said.done) == said.errors else picture())
+
+        monkeypatch.setattr(recorder, "FIXTURES", tmp_path)
+        monkeypatch.setattr(recorder, "HttpDiscoveryTransport", Transport)
+        monkeypatch.setattr(recorder, "time", SimpleNamespace(sleep=said.done.append))
+        return said
+
+    def test_it_asks_for_one_at_a_time_and_a_second_apart(self, recorder, service, tmp_path):
+        index = {}
+        recorder.record_tiles("cookcounty", index)
+        planned = list(recorder.tile_urls(SOURCE))
+        assert service.done[::2] == planned == list(index)
+        assert service.done[1::2] == [1] * 22
+        with zipfile.ZipFile(tmp_path / "cookcounty" / "tiles.zip") as kept:
+            assert {kept.read(entry["member"]) for entry in index.values()} == {picture()}
+
+    def test_it_stops_at_the_first_answer_that_is_no_tile_and_keeps_those_before_it(self, recorder, service, capsys):
+        service.errors = 5  # the third ask, after two waits
+        index = {}
+        recorder.record_tiles("cookcounty", index)
+        planned = list(recorder.tile_urls(SOURCE))
+        assert (service.done, list(index)) == ([planned[0], 1, planned[1], 1, planned[2]], planned[:2])
+        assert "no tile asked for after it" in capsys.readouterr().out
+        # A later run goes on from there, and one after it has nothing to ask.
+        service.done.clear()
+        service.errors = 0
+        recorder.record_tiles("cookcounty", index)
+        assert (service.done[::2], list(index)) == (planned[2:], planned)
+        service.done.clear()
+        recorder.record_tiles("cookcounty", index)
+        assert service.done == []
+
+    def test_it_never_asks_for_a_tile_the_corpus_holds(self, recorder, service, tmp_path):
+        """By a run that records every source either: Cook County's 23 are kept."""
+        (tmp_path / "cookcounty").mkdir()
+        tiles = (FIXTURES / "cookcounty" / "tiles.zip").read_bytes()
+        (tmp_path / "cookcounty" / "tiles.zip").write_bytes(tiles)
+        index = {}
+        recorder.record_tiles(None, index)
+        assert service.done == []
+        assert (tmp_path / "cookcounty" / "tiles.zip").read_bytes() == tiles
+        committed = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
+        assert index == {url: committed[url] for url in recorder.tile_urls(SOURCE)}
 
 
 class TestTheMonitor:
