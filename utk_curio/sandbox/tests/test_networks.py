@@ -760,6 +760,8 @@ def test_a_match_is_read_in_a_child(read_children, monkeypatch):
     isolated = _post(name, network)
     monkeypatch.setattr(api, "_isolation_state", False)
 
-    assert isolated == (200, {"field": "segment_id", "values": ["s1"], "rows": 1, "layer": "input_0"}), isolated
+    assert isolated == (200, {
+        "field": "segment_id", "values": ["s1"], "missing": [], "missingCount": 0, "rows": 1, "layer": "input_0",
+    }), isolated
     assert _post(name, network) == isolated
     assert read_children.reads() == ["map.network"], "no child made the match"

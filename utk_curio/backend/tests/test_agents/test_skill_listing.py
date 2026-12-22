@@ -53,7 +53,7 @@ VIEWS = ["vega-lite-views", "autark-views"]
 #: Checking a network of lines, which the View Analyst's chat lists: a message
 #: that holds one of its words is handed it.
 NETWORKS = ["network-fixes"]
-CODE =["node-functions", "catalogs", "widgets", "selection-chips"]
+CODE = ["node-functions", "catalogs", "widgets", "selection-chips"]
 VEGA = ["widgets", "selection-chips", "vega-lite-starter", "vega-lite-maps"]
 AUTK = ["widgets", "selection-chips", "autark", "autark-starter"]
 #: The node kinds of example 26, in its order.

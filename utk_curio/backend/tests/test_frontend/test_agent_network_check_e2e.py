@@ -181,11 +181,13 @@ def test_the_view_analyst_checks_a_network_and_every_tabs_map_lights_its_lines(d
         "nodeId": MAP, "source": "own", "layer": LAYER, "key": KEY, "selects": KEY, "edits": 1, "lines": len(LINES) + 1}
     assert _lines_to_select(answer["problems"]) == WRONG, answer["problems"]
 
-    # Both tabs' maps light those lines and no other.
+    # Both tabs' maps light those lines and no other. Bob's badge also says how
+    # many of them his own map holds; Ana's, who asked, says so only when some are missing.
     for page, _role, whose in tabs:
         _wait_for_lit(page, MAP, WRONG, f"{whose}, after the agent's selection", LAYER, KEY)
+    for page, held in ((ana, ""), (bob, f", {len(WRONG)} here")):
         expect(badge_of(page, MAP)).to_have_text(
-            re.compile(rf"^{AGENT_NAME}, asked by Ana: {len(WRONG)} segments\s*Clear$"), timeout=15000)
+            re.compile(rf"^{AGENT_NAME}, asked by Ana: {len(WRONG)} segments{held}\s*Clear$"), timeout=15000)
 
     # The chat closed, so nothing of it is over the map.
     panel.get_by_role("button", name="Close chat").click()
