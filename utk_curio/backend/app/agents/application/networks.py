@@ -80,7 +80,8 @@ class Table:
     input is one table (:meth:`settled`), None when the document writes no
     such chip; its *title*; the *fields* a selection in it goes by; the
     *workspace* it is in, None for the default one; the *view* that reads it,
-    by its id, None in a node of one view; and all a call may name it by."""
+    by its id, None in a node of one view; all a call may name it by; and the
+    one of these *names* that is as *written*, a chip's own words."""
 
     name: Optional[str]
     one: Optional[str] = None
@@ -89,6 +90,7 @@ class Table:
     workspace: Optional[str] = None
     view: Optional[str] = None
     names: frozenset = frozenset()
+    written: Optional[str] = None
 
     def settled(self, one_tables: list) -> Optional[str]:
         """The name a tab reads this table by, *one_tables* saying which of
@@ -168,6 +170,7 @@ def document_views(workflow, node) -> Optional[list]:
                 _workspace_of(entry), view_id if len(named) > 1 else None,
                 frozenset(filter(None, (name, one, title, _table_named(as_written),
                                         as_written if isinstance(as_written, str) else None))),
+                _table_named(as_written) or name,
             ))
         views.append(DocumentView(kind, view_id, tuple(tables)))
     return views
@@ -453,6 +456,7 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.projects.repositories import NotFoundError
     from utk_curio.common import redaction
+    from utk_curio.sandbox.reads.networks import layers_meant
 
     asked = _check_asked(params)
     node_id = tools._resolve_node_id(loop_ctx.get("target"), params)
@@ -476,8 +480,12 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
     if drawn is None:
         raise Refused(agent_text.message("network.not-a-map", node=name), params=True)
     wanted = asked.get("layer")
-    named = [table for table in drawn.tables or () if wanted in table.names]
+    named, names = layers_meant(drawn.tables or (), wanted, lambda table: table.written)
     feeds = drawn.feeds_of(named) if named else drawn.feeds
+    if len(feeds) > 1 and len({table.one or table.name for table in named}) > 1:
+        # Each of these inputs is a read of its own, which knows its layers alone.
+        raise Refused(agent_text.message("network.which-layer", node=name, layers=", ".join(map(repr, names))),
+                      params=True)
     editors = [feed.node_id for feed in feeds if feed.reading is not None]
     if wanted is None and len(editors) > 1:
         raise Refused(agent_text.message("network.which-editor", node=name, editors=", ".join(

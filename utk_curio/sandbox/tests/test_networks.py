@@ -510,6 +510,39 @@ def test_the_layer_is_named_when_a_map_draws_several_of_lines(tmp_path):
     assert _refused(tmp_path, value, {"check": {}}, one_table=(False,), layers=layers[1:2])[1] == "no-lines"
 
 
+@pytest.mark.parametrize("titles, offered", [
+    pytest.param(("Old", "New", None), ["Old", "New", "lanes"], id="titles-of-their-own"),
+    pytest.param(("Walks", "Walks", "Lanes"), ["streets", "paths", "Lanes"], id="one-title-of-two"),
+    pytest.param(("paths", "New", "input_0"), ["streets", "New", "lanes"], id="anothers-table-and-the-inputs-name"),
+])
+def test_a_name_that_fits_several_layers_is_refused_with_one_for_each(tmp_path, titles, offered):
+    """A map may draw several layers of one input, and the chip of each goes
+    by the input's name. A check takes no first one of them: it offers each
+    layer's title, or its table when the title fits another layer too, and
+    every name it offers finds that layer."""
+    value = {"streets": _table(), "paths": _table(_streets()[:3]), "lanes": _table(_streets()[:2])}
+    layers = [{"table": table, "title": title, "names": ["input_0", f"input_0:{table}"], "selects": "segment_id"}
+              for table, title in zip(value, titles)]
+    how = {"one_table": (False,), "layers": layers}
+
+    for ask in ({}, {"layer": "input_0"}):
+        assert _refused(tmp_path, value, {"check": ask}, **how) == (400, "which-layer", {"layers": offered})
+    for table, name in zip(value, offered):
+        for asked in (name, table, f"input_0:{table}"):
+            assert _checked(tmp_path, value, ask={"layer": asked}, **how)["layer"] == table
+
+
+def test_a_name_means_the_layer_whose_very_table_it_is(tmp_path):
+    """The chip of the layer beside it goes by that name too."""
+    value = [_table(), {"name": "paths", "type": "polylines", "geojson": _features(_table(_streets()[:3]))}]
+    layers = [{"table": "input_0", "selects": "segment_id"}, {"table": "paths", "names": ["input_0"], "selects": "segment_id"}]
+    how = {"one_table": (False,), "layers": layers}
+
+    assert _checked(tmp_path, value, ask={"layer": "input_0"}, **how)["lines"] == 4
+    assert _checked(tmp_path, value, ask={"layer": "paths"}, **how)["lines"] == 3
+    assert _refused(tmp_path, value, {"check": {}}, **how) == (400, "which-layer", {"layers": ["input_0", "paths"]})
+
+
 def test_a_layer_is_read_by_the_name_a_tab_gives_it(tmp_path):
     """A stored table has no name of its own in a tab, so a chip names its
     input; a layer record, and a dict's layer, keep theirs; and once edits make

@@ -300,21 +300,36 @@ def _all_lines(layer) -> bool:
     return bool(kinds) and kinds <= set(_LINES)
 
 
+def layers_meant(layers, wanted, table) -> tuple:
+    """``(meant, names)``: those of *layers* a call may mean by the name
+    *wanted*, the ones whose very *table* it is, else all that have it among
+    their ``names``; and what a refusal calls them, or all of *layers* when it
+    is none's, each once: by its title when that means it alone, else by its
+    table."""
+    def fit(name):
+        return [one for one in layers if table(one) == name] or [
+            one for one in layers if name is not None and name in one.names]
+
+    meant, names = fit(wanted), {}
+    for one in meant or layers:
+        if {table(other) for other in fit(one.title)} == {table(one)}:
+            names[table(one)] = one.title
+        names.setdefault(table(one), table(one))
+    return meant, list(names.values())
+
+
 def _asked_layer(shown, wanted):
-    """The layer of lines a check is of (:class:`_Shown`): the one *wanted*
-    names, else the only one."""
+    """The layer of lines a check is of (:class:`_Shown`): the only one the
+    name *wanted* may mean, or with None the only one there is."""
     lines = [one for one in shown if _all_lines(one.layer)]
-    names = [one.title or one.table for one in lines]
-    if wanted is not None:
-        for one in lines:
-            if wanted in one.names:
-                return one
-        raise _refused(400, "no-layer", "the map draws no layer of lines of that name", layer=wanted, layers=names)
-    if not lines:
+    if wanted is None and not lines:
         raise _refused(422, "no-lines", "the map draws no layer whose shapes are all lines")
-    if len(lines) > 1:
-        raise _refused(400, "which-layer", "the map draws more than one layer of lines", layers=names)
-    return lines[0]
+    meant, names = layers_meant(lines, wanted, lambda one: one.table)
+    if wanted is not None and not meant:
+        raise _refused(400, "no-layer", "the map draws no layer of lines of that name", layer=wanted, layers=names)
+    if len(meant or lines) > 1:
+        raise _refused(400, "which-layer", "the call may mean more than one layer of lines", layers=names)
+    return (meant or lines)[0]
 
 
 def _placed(layer):
