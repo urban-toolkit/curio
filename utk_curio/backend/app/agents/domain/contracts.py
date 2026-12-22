@@ -749,14 +749,28 @@ AUTK_REQUIRED_KEYS: tuple[dict, ...] = (
 )
 
 
+#: What a node runs otherwise than the schema's words say, or not all of: the
+#: section of ``AUTK_GRAMMAR_PAGE`` that says what a node runs of it, by the
+#: definition that holds the key, and the key ("" for the definition itself).
+AUTK_NODE_WORDS: dict[tuple[str, str], str] = {
+    ("CameraSpec", "fitBounds"): "camera-fit-bounds",
+    ("UrbanSpec", "links"): "links", ("LinkSpec", ""): "links",
+    ("LinkSpec", "action"): "links-action", ("LinkSpec", "target"): "links-target",
+    ("MapSpec", "regions"): "regions", ("NamedRegionSpec", "name"): "region-name",
+    ("MapSpec", "flowData"): "flow-data", ("MapUiSpec", ""): "map-ui",
+}
+
+
 def autk_schema_curio_runs(schema: dict) -> dict:
     """A copy of *schema* without what a node does not run yet
     (``AUTK_NOT_RUN_YET``): each such key taken out of the objects that hold
-    it where it is written, and each kind a value names (a heatmap source)
-    out of its union. And with the keys the grammar's run requires where its
-    schema does not (``AUTK_REQUIRED_KEYS``) required. The agents' text and
-    reply schema are made from it, so an agent does not write what a node
-    refuses."""
+    it where it is written, and out of the names such an object takes, and
+    each kind a value names (a heatmap source) out of its union. And with the
+    keys the grammar's run requires where its schema does not
+    (``AUTK_REQUIRED_KEYS``) required, and a node's own words where the
+    schema's say otherwise (``AUTK_NODE_WORDS``). The agents' text and reply
+    schema are made from it, and the document check tells an agent what is
+    wrong from it, so an agent does not write what a node refuses."""
     schema = json.loads(json.dumps(schema))
     for rule in AUTK_NOT_RUN_YET:
         for place in _places(schema, rule["in"]):
@@ -767,6 +781,9 @@ def autk_schema_curio_runs(schema: dict) -> dict:
                 holder.get("properties", {}).pop(rule["key"], None)
                 if rule["key"] in holder.get("required", []):
                     holder["required"] = [name for name in holder["required"] if name != rule["key"]]
+                names = holder.get("propertyNames", {})
+                if rule["key"] in names.get("enum", []):
+                    names["enum"] = [name for name in names["enum"] if name != rule["key"]]
     for rule in AUTK_REQUIRED_KEYS:
         holder = _definition(schema, rule["definition"])
         for step in rule["path"]:
@@ -774,6 +791,10 @@ def autk_schema_curio_runs(schema: dict) -> dict:
         if isinstance(holder, dict) and rule["key"] in holder.get("properties", {}):
             if rule["key"] not in holder.get("required", []):
                 holder["required"] = [*holder.get("required", []), rule["key"]]
+    for (name, key), section in AUTK_NODE_WORDS.items():
+        node = _property(_definition(schema, name), key) if key else _definition(schema, name)
+        if node:
+            node["description"] = _autk_words(section)
     return schema
 
 
@@ -910,8 +931,8 @@ def _plot_required(schema: dict) -> list[str]:
 
 def map_layers(schema: dict) -> tuple[str, list[str]]:
     """The map key that lists its layers, and what each layer requires: the
-    list of ``MapLayerSpec``. A map lists other things too, its named regions,
-    flows and controls, and the schema can name those lists first."""
+    list of ``MapLayerSpec``. A map lists other things too, such as its named
+    regions, and the schema can name that list first."""
     spec = _definition(schema, "MapSpec")
     for key, prop in spec.get("properties", {}).items():
         ref = prop.get("items", {}).get("$ref", "")
@@ -1107,27 +1128,12 @@ def _workspace_lines(schema: dict) -> list[str]:
     ]
 
 
-#: The keys a node runs otherwise than the schema's words say, or not all of,
-#: by their path: the section of ``AUTK_GRAMMAR_PAGE`` that says what a node
-#: runs of each.
-AUTK_NODE_WORDS = {
-    "camera.fitBounds": "camera-fit-bounds",
-    "links": "links", "links.action": "links-action", "links.target": "links-target",
-}
-
-
-def _node_words(path: str, said: str) -> str:
-    """The ``autark`` skill's words on the key at *path*: what a node runs of
-    it (``AUTK_NODE_WORDS``), else *said*, the schema's words."""
-    return _autk_words(AUTK_NODE_WORDS[path]) if path in AUTK_NODE_WORDS else said
-
-
 def _view_lines(schema: dict) -> list[str]:
     """The lines of a document's ``layout`` and ``links`` in the ``autark``
     skill, which arrange and link the views a node draws: what the schema says
     of each, its first paragraph less its note on which adapters read it, then
-    each of its fields, or what a node runs of it (``_node_words``). None for a
-    key *schema*, the schema of what a node runs, does not hold."""
+    each of its fields. None for a key *schema*, the schema of what a node
+    runs, does not hold."""
     root = _definition(schema, schema.get("$ref", "UrbanSpec"))
     lines: list[str] = []
     for key in ("layout", "links"):
@@ -1138,9 +1144,9 @@ def _view_lines(schema: dict) -> list[str]:
         if not isinstance(spec, dict):
             continue
         said = spec.get("description", "").split("\n\n", 1)[0].split(" Read by the ", 1)[0]
-        lines.append(f'- "{key}": {_node_words(key, said)}')
+        lines.append(f'- "{key}": {said}')
         lines += [
-            f'  - "{name}": {_node_words(f"{key}.{name}", field.get("description", ""))}'
+            f'  - "{name}": {field.get("description", "")}'
             for name, field in spec.get("properties", {}).items()
         ]
     return lines
@@ -1172,15 +1178,14 @@ def _map_key_lines(schema: dict) -> list[str]:
 def _camera_lines(schema: dict) -> list[str]:
     """The lines of a map's ``camera`` in the ``autark`` skill, which a node
     turns the map it framed by: what the schema says of it, less its note on
-    which adapters read it, then each of its fields, or what a node runs of it
-    (``_node_words``). None when *schema*, the schema of what a node runs,
-    holds no camera."""
+    which adapters read it, then each of its fields. None when *schema*, the
+    schema of what a node runs, holds no camera."""
     camera = _resolved(schema, _definition(schema, "MapSpec").get("properties", {}).get("camera"))
     if not isinstance(camera, dict):
         return []
     said = camera.get("description", "").split(" Read by the ", 1)[0]
     return [f'  - "camera": {said}'] + [
-        f'    - "{name}": {_node_words(f"camera.{name}", field.get("description", ""))}'
+        f'    - "{name}": {field.get("description", "")}'
         for name, field in camera.get("properties", {}).items()
     ]
 

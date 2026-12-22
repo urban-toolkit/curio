@@ -11,6 +11,11 @@ the schema's own choices between them. A section `source-<type>` ends the
 line of the data source of that `type`, each `{name}` in it the schema's
 words on one of that source's fields.
 
+A section that `AUTK_NODE_WORDS` (`contracts.py`) names takes the place of the
+schema's words on a key a node runs otherwise than they say, or not all of,
+wherever an agent reads them: in the skill, in the reply schema and in what the
+document check says. It holds no `{name}`.
+
 ## intro
 
 {label} nodes ({template}) are controlled through grammar: their content is one JSON document that follows the Autark grammar's JSON Schema ({schema_id}). Keys the schema does not name are allowed. A document names at least one of {families}.
@@ -106,3 +111,19 @@ Links a plot to a layer of a map: a selection in the plot highlights the same ro
 ## links-target
 
 The "id" of the map.
+
+## regions
+
+Named regions drawn on the map. With "flowData", a trip matches when either of its ends lies in a region, on its boundary included. A run refuses them in a CRS autk-core does not support.
+
+## region-name
+
+Name of the region, unique among the names of the map's "regions".
+
+## flow-data
+
+Trips of a table, drawn as points at the origins and destinations of the trips the map's "regions" match, in two layers of the map, "flow-origins" and "flow-destinations", which no other layer may take. Without regions it draws no points. A run refuses it in a CRS autk-core does not support.
+
+## map-ui
+
+The floating controls autk-map shows on a map, set apart: the menu and the legend, each shown unless it is set to false. The "made with autark" credit stays. A run refuses another key, and a value that is not true or false.
