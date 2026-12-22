@@ -34,6 +34,7 @@ import {
 import {
   GEOMETRY_KIND,
   KIND_NOUN,
+  carriedValues,
   editedFeatures,
   formDefaults,
   formValues,
@@ -56,6 +57,7 @@ import {
 } from "../../utils/editFeatures/areaCheck";
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
 import { publishMapSession, type MapEditMode, type ReshapedPart } from "../../utils/editFeatures/mapEditBus";
+import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
 import { mapTableName } from "../../utils/editFeatures/mapEditsPreview";
 import { withPart } from "../../utils/editFeatures/geometryParts";
@@ -76,7 +78,7 @@ import RemoveForm from "./RemoveForm";
 import AddPropertyForm, { type NewProperty } from "./AddPropertyForm";
 import { ruleText, type Condition, type RuleProps } from "./RuleBuilder";
 import type { RuleOp, ValueChangeState } from "./ValueChange";
-import { BackRow, PickBy, SoloSwitch, type PickMode } from "./workbenchParts";
+import { BackRow, PickBy, SoloSwitch, type PickMode, type RemovePick } from "./workbenchParts";
 import styles from "./EditFeatures.module.css";
 
 /** An Autark map the node feeds and is linked to: where it picks and draws. */
@@ -170,7 +172,9 @@ export default function LayerWorkbench({
   const [shapeMode, setShapeMode] = useState<ShapeMode>(null);
   const [editTexts, setEditTexts] = useState<Record<string, string>>({});
   const [newProp, setNewProp] = useState<NewProperty>({ name: "", type: "text", value: "" });
-  const [removeBy, setRemoveBy] = useState<PickMode>("click");
+  const [removeBy, setRemoveBy] = useState<RemovePick>("click");
+  // Snap ends to corners: a line drawn in Add ends on the corners near its ends.
+  const [snap, setSnap] = useState(true);
   // Editing by a rule: what it does to the features it matches, in which column, by what.
   const [editBy, setEditBy] = useState<PickMode>("click");
   const [ruleOp, setRuleOp] = useState<RuleOp>("set");
@@ -344,7 +348,34 @@ export default function LayerWorkbench({
     if (parts[0].row.id !== null) setRecent([parts[0].row.id]);
     return null;
   };
+  /** The id the next feature added to *layer* takes, after those of the log's adds on it, named or the node's own. */
+  const nextIdOn = (layer: WorkbenchLayer) => nextId(layer.fc, edits, layer.key ?? "id", layer.name, nodeLayer);
+  // The picked line split on the map at *place*, on its row *row*: the line
+  // redrawn up to that point, and the rest added under the layer's next id
+  // with every value the row holds that an edit can (`carriedValues`), one
+  // change, both labelled "Split" and its id (`networkTools`). Where it does
+  // not split, the words the map's tip says why come back.
+  const onSplit = (row: EditedFeature, place: LinePlace): string | null => {
+    if (!active || row.id === null || !row.geometry) return null;
+    const newId = nextIdOn(active);
+    const { values } = carriedValues(row.properties, layerKey);
+    const split = splitEdits({ id: row.id, geometry: row.geometry, values }, place, newId);
+    if (!split) {
+      return piecesOf(row.geometry).length > 1
+        ? `That ${nouns.one} is in several pieces, so it was not split.`
+        : `That is an end of the ${nouns.one}, so it was not split.`;
+    }
+    const [line, rest] = split;
+    const redraw = partRedraw(features, row, layerKey, line.geometry as Geometry);
+    if (!redraw) return null;
+    onEdits([{ ...redraw, label: line.label }, rest], active);
+    setRecent([row.id, newId]);
+    return null;
+  };
 
+  // Split, At a point and In a box work on lines alone.
+  const shape: ShapeMode = shapeMode === "split" && kind !== "lines" ? null : shapeMode;
+  const networkPick = action === "remove" && kind === "lines" && (removeBy === "corner" || removeBy === "box") ? removeBy : null;
   // What a click on the map does now: nothing until an action that draws.
   const mode: MapEditMode | null =
     !active || !action || action === "property"
@@ -356,9 +387,17 @@ export default function LayerWorkbench({
           // A feature whose parts nothing tells apart keeps its shape.
           : action === "edit" && pickedOne && shapeRefusal === null && partFor === "picked"
           ? "draw"
-          : action === "edit" && pickedOne && shapeRefusal === null && shapeMode
-            ? shapeMode
-            : "select";
+          : action === "edit" && pickedOne && shapeRefusal === null && shape
+            ? shape
+            : networkPick ?? "select";
+  // The map's Done: Remove's At a point or In a box goes back to Click, and
+  // keeps its pick; a way of changing the shape goes back to Pan.
+  const onShapeDone = () => {
+    if (networkPick) setRemoveBy("click");
+    else setShapeMode(null);
+  };
+  // A line drawn in Add ends on the corners near its ends, unless Snap ends to corners is off.
+  const snapping = action === "add" && kind === "lines" && snap;
   /** The table *surface*'s map draws *layer* under. */
   const tableOn = (surface: EditSurface, layer: WorkbenchLayer) =>
     mapTableName(layer.table ?? layer.name, !!layer.newLayer || !!layer.ownName, { ...surface, circles });
@@ -394,8 +433,8 @@ export default function LayerWorkbench({
   }, [outgoingKey, active?.name, layerKey, JSON.stringify(surfaces)]);
 
   // Linked to a map: the action is drawn there.
-  const handlers = useRef({ onDrawn, onReshape });
-  handlers.current = { onDrawn, onReshape };
+  const handlers = useRef({ onDrawn, onReshape, onSplit, onShapeDone });
+  handlers.current = { onDrawn, onReshape, onSplit, onShapeDone };
   // The body's Delete: the features picked to remove or edit, removed as Remove removes them.
   if (removePickedRef) {
     removePickedRef.current = () => {
@@ -431,14 +470,16 @@ export default function LayerWorkbench({
           draft: drawn,
           geographic,
           key: layerKey,
+          ...(snapping ? { snap: true } : {}),
         },
         onDrawn: (geometry, pickedRow) => handlers.current.onDrawn(geometry, pickedRow),
         onReshape: (parts, how) => handlers.current.onReshape(parts, how),
-        onShapeDone: () => setShapeMode(null),
+        onSplit: (row, place) => handlers.current.onSplit(row, place),
+        onShapeDone: () => handlers.current.onShapeDone(),
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surfacesKey, active, kind, mode, features, drawn, geographic, nouns.one, solo, byRule, layerKey]);
+  }, [surfacesKey, active, kind, mode, features, drawn, geographic, nouns.one, solo, byRule, layerKey, snapping]);
   // Back on the list of layers, the map shows them all again.
   useEffect(() => {
     if (activeName === null) setSolo(false);
@@ -455,8 +496,7 @@ export default function LayerWorkbench({
 
   const addDrawn = () => {
     if (!active || !drawn) return;
-    const key = active.key ?? "id";
-    const id = nextId(active.fc, edits, key, active.newLayer ? active.name : active.name === nodeLayer ? undefined : active.name);
+    const id = nextIdOn(active);
     onEdit({ op: "add", id, geometry: drawn, values: formValues(defs, texts) }, active);
     setRecent([id as SelectionId]);
     setDrawn(null);
@@ -585,6 +625,8 @@ export default function LayerWorkbench({
         onAddPart={() => setPartFor("draft")}
         onCancelPart={() => setPartFor(null)}
         onDiscard={() => setDrawn(null)}
+        snap={snap}
+        onSnap={setSnap}
       />
     );
   } else if (action === "edit" && editBy === "rule") {
@@ -631,8 +673,9 @@ export default function LayerWorkbench({
               kind={kind}
               nouns={nouns}
               feature={pickedOne}
+              idColumn={layerKey}
               refusal={shapeRefusal}
-              shapeMode={shapeMode}
+              shapeMode={shape}
               onShapeMode={setShapeMode}
               partFor={partFor}
               onAddPart={() => {
@@ -666,9 +709,14 @@ export default function LayerWorkbench({
     body = (
       <RemoveForm
         back={back}
+        kind={kind}
         nouns={nouns}
         removeBy={removeBy}
-        setRemoveBy={setRemoveBy}
+        setRemoveBy={(by) => {
+          setRemoveBy(by);
+          // At a point and In a box start a pick of their own.
+          if (by === "corner" || by === "box") setPicked([]);
+        }}
         picked={picked}
         rule={ruleProps}
         where={rule}

@@ -831,6 +831,12 @@ whose code is its only state: one call of `curio_edit_features`
   `plan_topology` allows its interaction edge only to such a map, telling
   the editor and the map by their templates' behaviors (`edit-features`,
   `autk-grammar`), never by their ids.
+- On a layer of lines, `networkTools.ts` holds the rules of Split, Snap ends to
+  corners, At a point and In a box: where a line splits and the two edits that
+  split it, the corner an end snaps to, and the lines a corner or a box picks.
+  Jest runs them on `networkTools.cases.json`, and pytest runs its splits
+  through the step. The map draws, as tool layers too, the line to split, the
+  corner under the pointer, the box, and the lines a pick would take.
 - Fed by several nodes, the code hands the step every circle (`by_input=True`),
   and the step names each unnamed layer after its circle, `input_<k>`, as the
   map does.
@@ -847,7 +853,9 @@ whose code is its only state: one call of `curio_edit_features`
   (`REFUSED_AREA_LINE`).
 - `edit_features` matches features by their id column, never by position, edits
   an Autark node's GeoJSON layers in place and a table as a table, and hands on
-  every other feature, property and layer as it came. An Autark compute node's
+  every other feature, property and layer as it came. A date or a time given to a
+  feature added to a table is read as its column holds it (`_time_cell`), so the
+  column keeps its type. An Autark compute node's
   layers reach it as GeoDataFrames that keep `layerName` and `layerType` in
   their `metadata`, in process and in the isolated child alike
   ([`util/stored_inputs.py`](../utk_curio/sandbox/util/stored_inputs.py)): one

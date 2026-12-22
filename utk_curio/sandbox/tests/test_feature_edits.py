@@ -14,6 +14,7 @@ test rather than at collection.
 """
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import textwrap
@@ -22,14 +23,18 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import geopandas as gpd
+import pandas as pd
 import pytest
-from shapely.geometry import Point, box
+from shapely.geometry import LineString, Point, box, mapping, shape
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/editFeaturesCode.cases.json"
 #: The expressions and edit logs this step shares with the node's table in the
 #: browser (``utils/editFeatures/editExpr.ts`` and ``applyEdits.ts``, in Jest).
 EXPR_CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/editExpr.cases.json"
+#: The edits the node's tools for a network of lines write
+#: (``utils/editFeatures/networkTools.ts``, in Jest).
+NETWORK_CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/networkTools.cases.json"
 CRS = {"type": "name", "properties": {"name": "urn:ogc:def:crs:EPSG::3395"}}
 
 
@@ -659,6 +664,34 @@ def test_python_calls_the_step_with_what_the_node_reads(case):
     assert keywords.get("crs") == settings.get("crs")
 
 
+def _split_cases():
+    """The cases where Split writes its two edits; read at collection, so a
+    checkout without the file fails this test rather than the whole module."""
+    try:
+        return [case for case in json.loads(NETWORK_CASES.read_text(encoding="utf-8"))["split"] if case["edits"]]
+    except FileNotFoundError:
+        return [{"name": "networkTools.cases.json is missing", "edits": None}]
+
+
+@pytest.mark.parametrize("case", _split_cases(), ids=lambda c: c["name"])
+def test_the_edits_split_writes_leave_the_line_in_two(case):
+    """The two edits ``networkTools.cases.json`` holds for a split (Jest checks
+    the tool writes them), run on a table of the line: its first part under its
+    own id, then the rest under the next one with the same values, each with
+    the shape the case writes, heights included."""
+    assert case["edits"], case["name"]
+    line, (first, rest) = case["line"], case["edits"]
+    values = line.get("values", {})
+    table = _edit(
+        gpd.GeoDataFrame([{"segment_id": line["id"], **values}], geometry=[shape(line["geometry"])], crs=3395),
+        case["edits"], key="segment_id",
+    )
+    assert table["segment_id"].tolist() == [line["id"], rest["id"]]
+    assert json.loads(json.dumps([mapping(part) for part in table.geometry])) == [first["geometry"], rest["geometry"]]
+    for column, value in values.items():
+        assert table[column].tolist() == [value, value]
+
+
 def _expr_cases(part):
     """One part of ``editExpr.cases.json``; read at collection, so a checkout
     without it fails these tests rather than the whole module."""
@@ -784,6 +817,84 @@ class TestTablesTakeTheNewEdits:
         assert "2 changed" in capsys.readouterr().out
 
 
+TIMES = ["2024-05-01T10:00:00", "2024-05-02T08:30:00"]
+
+
+class TestAnAddedRowKeepsTheTablesDates:
+    """A feature drawn on the map, and the rest of a line Split cuts, bring
+    their values as the node holds them: a time, a date or a month as its
+    text, a duration as its count of the column's unit, a missing time as
+    ``NaT``. The step reads each as the table's column holds it. Joined as
+    text, it would turn the column's every other date into text once stored."""
+
+    def _inspected(self, when):
+        return gpd.GeoDataFrame(
+            {"segment_id": [1, 2], "inspected": when},
+            geometry=[LineString([(0, 0), (1, 0)]), LineString([(1, 0), (2, 0)])],
+            crs=4326,
+        )
+
+    def _added(self, frame, values, *later):
+        line = {"type": "LineString", "coordinates": [[2, 0], [3, 0]]}
+        return _edit(frame, [{"op": "add", "id": 3, "geometry": line, "values": values}, *later], key="segment_id")
+
+    @pytest.mark.parametrize("column, sent, held", [
+        pytest.param(pd.to_datetime(TIMES), "2024-05-01T10:00:00", pd.Timestamp("2024-05-01T10:00:00"), id="times"),
+        pytest.param(pd.to_datetime(TIMES).tz_localize("America/New_York"), "2024-05-01T10:00:00-04:00",
+                     pd.Timestamp("2024-05-01T10:00:00", tz="America/New_York"), id="times in a zone"),
+        pytest.param(pd.to_datetime(TIMES).tz_localize("UTC"), "2024-05-01T10:00:00+00:00",
+                     pd.Timestamp("2024-05-01T10:00:00", tz="UTC"), id="times in UTC"),
+        pytest.param(pd.to_datetime(TIMES).tz_localize("America/New_York"), "2024-05-03 09:15",
+                     pd.Timestamp("2024-05-03T09:15:00", tz="America/New_York"), id="a time with no zone, in a column of one"),
+        pytest.param(pd.to_datetime(TIMES), "2024-05-03T09:15:00-04:00",
+                     pd.Timestamp("2024-05-03T09:15:00"), id="a time with a zone, in a column of none"),
+        pytest.param([datetime.date(2024, 5, 1), datetime.date(2024, 5, 2)], "2024-05-01", datetime.date(2024, 5, 1), id="dates"),
+        pytest.param(pd.PeriodIndex(["2024-05", "2024-06"], freq="M"), "2024-05", pd.Period("2024-05", freq="M"), id="months"),
+        pytest.param(pd.to_timedelta(["1h", "90min"]).as_unit("s"), 3600, pd.Timedelta("1h"), id="durations"),
+    ])
+    def test_a_value_is_read_as_its_column_holds_it(self, column, sent, held):
+        frame = self._inspected(column)
+        table = self._added(frame, {"inspected": sent})
+        assert table["inspected"].dtype == frame["inspected"].dtype
+        assert table["inspected"].tolist() == [*frame["inspected"], held]
+        assert type(table["inspected"].tolist()[-1]) is type(held)
+
+    @pytest.mark.parametrize("values", [{}, {"inspected": None}, {"inspected": "NaT"}], ids=["no value", "None", "NaT"])
+    @pytest.mark.parametrize("column", [
+        pytest.param(pd.to_datetime([TIMES[0], None]), id="times"),
+        pytest.param(pd.to_datetime([TIMES[0], None]).tz_localize("America/New_York"), id="times in a zone"),
+        pytest.param([datetime.date(2024, 5, 1), None], id="dates"),
+    ])
+    def test_a_missing_time_is_missing_and_the_column_keeps_its_type(self, column, values):
+        frame = self._inspected(column)
+        table = self._added(frame, values)
+        assert table["inspected"].dtype == frame["inspected"].dtype
+        assert table["inspected"].isna().tolist() == [False, True, True]
+
+    def test_a_time_in_the_hour_the_clocks_repeat_keeps_its_offset(self):
+        # 1:30 in the morning, twice: at -04:00, then at -05:00.
+        frame = self._inspected(pd.to_datetime(["2024-11-03T05:30:00Z", "2024-11-03T06:30:00Z"]).tz_convert("America/New_York"))
+        table = self._added(frame, {"inspected": "2024-11-03T01:30:00-05:00"})
+        assert table["inspected"].dtype == frame["inspected"].dtype
+        first, second, added = table["inspected"]
+        assert added == second and added != first
+
+    def test_a_line_restored_after_an_add_leaves_the_column_its_type(self):
+        frame = self._inspected(pd.to_datetime(TIMES))
+        table = self._added(frame, {"inspected": TIMES[0]}, {"op": "remove", "ids": [1]}, {"op": "restore", "ids": [1]})
+        assert table["segment_id"].tolist() == [1, 2, 3]
+        assert table["inspected"].dtype == frame["inspected"].dtype
+        assert table["inspected"].tolist() == [*frame["inspected"], pd.Timestamp(TIMES[0])]
+
+    @pytest.mark.parametrize("text", ["not yet", "10:30", "today", "now"])
+    def test_a_text_that_names_no_day_joins_as_it_was_written(self, text):
+        """pandas reads ``10:30``, ``today`` and ``now`` by the day of the run,
+        so each run would hand on another date."""
+        frame = self._inspected(pd.to_datetime(TIMES))
+        table = self._added(frame, {"inspected": text})
+        assert table["inspected"].tolist() == [*frame["inspected"], text]
+
+
 class ExecAppliesTheEditsTestCase(unittest.TestCase):
     """``/exec``, as a play or a run sends it: the input is an Autark node's
     stored output, read in process, and the output a new artifact."""
@@ -807,11 +918,11 @@ class ExecAppliesTheEditsTestCase(unittest.TestCase):
         self.addCleanup(release_connection)
         init_db()
 
-    def _run(self, value):
+    def _run(self, value, code=None):
         from utk_curio.sandbox.util import parsers
 
         art_id = parsers.save_to_duckdb(value, node_id="whatif-data", session_id="s1")
-        code = json.loads(CASES.read_text(encoding="utf-8"))["cases"][1]["code"]
+        code = code or json.loads(CASES.read_text(encoding="utf-8"))["cases"][1]["code"]
         response = self.client.post("/exec", json={
             "code": textwrap.indent(code, "    "),
             "file_path": art_id,
@@ -842,6 +953,26 @@ class ExecAppliesTheEditsTestCase(unittest.TestCase):
         self.assertEqual(_ids(out["data"][1]["data"]), [2])
         stdout = "\n".join(body.get("stdout") or [])
         self.assertIn("features matched on building_id: 3 removed.", stdout)
+
+    def test_a_table_with_a_split_line_stores_its_dates_as_dates(self):
+        # The code Split writes: the line's first part, then the rest with its
+        # values, the day it was inspected as the text the browser holds.
+        sidewalks = gpd.GeoDataFrame(
+            {"segment_id": [101, 102], "f_type": ["sidewalk", "crosswalk"], "inspected": pd.to_datetime(["2024-05-01", "2023-08-15"])},
+            geometry=[LineString([(0, 0), (10, 0)]), LineString([(10, 0), (10, 5)])],
+            crs=3395,
+        )
+        body, out = self._run(sidewalks, code=(
+            "return curio_edit_features(input_0, [\n"
+            '    {"op": "geometry", "ids": [101], "geometry": {"type": "LineString", "coordinates": [[0, 0], [4, 0]]}, "label": "Split 101"},\n'
+            '    {"op": "add", "id": 103, "geometry": {"type": "LineString", "coordinates": [[4, 0], [10, 0]]}, '
+            '"values": {"f_type": "sidewalk", "inspected": "2024-05-01T00:00:00"}, "label": "Split 101"},\n'
+            '], key="segment_id")\n'
+        ))
+        self.assertEqual(body["output"]["dataType"], "geodataframe")
+        self.assertEqual(out["segment_id"].tolist(), [101, 102, 103])
+        # What a node below asks of a column of dates; text has no year.
+        self.assertEqual(out["inspected"].dt.year.tolist(), [2024, 2023, 2024])
 
 
 def test_an_autark_layer_reaching_python_keeps_its_name_and_type():
