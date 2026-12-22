@@ -1,4 +1,4 @@
-import { echoedCircles, isSelectionEcho, markSelectionEcho, selectionEchoSource } from '../../utils/selectionEcho';
+import { echoedCircles, isSelectionEcho, markSelectionEcho, onCircle, selectionEchoSource } from '../../utils/selectionEcho';
 import { normalizeFlowInput } from '../../utils/flowOutputRef';
 
 describe('selectionEcho', () => {
@@ -70,6 +70,21 @@ describe('echoedCircles (#662)', () => {
     expect(echoedCircles(bundle(first, second, markSelectionEcho(frame())), before)).toEqual([]);
     expect(echoedCircles(bundle(first, markSelectionEcho(frame())), undefined)).toEqual([]);
     expect(echoedCircles(before, before)).toEqual([]);
+  });
+
+  test('an echo left alone as another input is taken off is not one, and the next selection on it is', () => {
+    const left = markSelectionEcho(frame());
+    expect(echoedCircles(left, bundle(left, frame()))).toEqual([]);
+    expect(echoedCircles(markSelectionEcho(frame()), left)).toEqual([0]);
+    // Nor is one that brings another number of tables than the node had.
+    expect(echoedCircles(markSelectionEcho(bundle(frame(), frame())), frame())).toEqual([]);
+  });
+
+  test('a circle holds the one input whole, or its table of a bundle', () => {
+    const first = frame();
+    const second = frame();
+    expect(onCircle(first, 0)).toBe(first);
+    expect(onCircle(bundle(first, second), 1)).toBe(second);
   });
 
   test('names the node whose selection it is on whichever input it comes back, when it is one node\'s', () => {

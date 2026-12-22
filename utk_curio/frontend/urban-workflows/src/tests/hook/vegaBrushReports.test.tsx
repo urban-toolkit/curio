@@ -41,6 +41,7 @@ jest.mock("../../providers/ToastProvider", () => ({ useToastContext: () => ({ sh
 jest.mock("../../services/api", () => ({ fetchData: jest.fn(), fetchPreviewData: jest.fn() }));
 
 import { useVega } from "../../hook/useVega";
+import { markSelectionEcho } from "../../utils/selectionEcho";
 import { objectRows, selectIndices } from "../../utils/selectionMatch";
 
 const vega = require("vega");
@@ -122,13 +123,16 @@ const settle = () => act(async () => {
   await new Promise((resolve) => setTimeout(resolve, 20));
 });
 
-/** The chart *spec* drawn over the six rows. */
-async function drawn(spec: object) {
+/** What the flow hands the chart: its input, and the selections of the views linked to it. */
+type Given = { input: unknown; interactions?: unknown };
+
+/** The chart *spec* drawn over the six rows, which is handed *meanwhile* before that draw has ended. */
+async function drawn(spec: object, meanwhile?: { given: Given; endDraw: () => void }) {
   const interactionsCallback = jest.fn();
   const data = { nodeId: "chart", interactionsCallback, outputCallback: jest.fn() };
   const hook = renderHook(
-    ({ input }: { input: unknown }) => useVega({ data: { ...data, input }, code: JSON.stringify(spec) }),
-    { initialProps: { input: frame(ROWS) as unknown } },
+    (given: Given) => useVega({ data: { ...data, ...given }, code: JSON.stringify(spec) }),
+    { initialProps: { input: frame(ROWS) } as Given },
   );
   const draw = async (next: object, how?: Parameters<typeof hook.result.current.handleCompileGrammar>[1]) => {
     await act(async () => {
@@ -136,7 +140,22 @@ async function drawn(spec: object) {
     });
     await settle();
   };
-  await draw(spec);
+  if (meanwhile) {
+    let drawing: Promise<unknown> = Promise.resolve();
+    await act(async () => {
+      drawing = hook.result.current.handleCompileGrammar(JSON.stringify(spec));
+    });
+    await settle();
+    hook.rerender(meanwhile.given);
+    await settle();
+    meanwhile.endDraw();
+    await act(async () => {
+      await drawing;
+    });
+    await settle();
+  } else {
+    await draw(spec);
+  }
   const view = () => views[views.length - 1];
   return {
     draw,
@@ -290,6 +309,51 @@ test.each([
   } finally {
     load.mockRestore();
   }
+});
+
+/** The six rows as a Data Pool sends them back, those at *lit* flagged. */
+const pooled = (lit: number[]) => {
+  const { dataType, data } = frame(ROWS);
+  return markSelectionEcho({ dataType, data: { ...data, interacted: ROWS.map((_, row) => (lit.includes(row) ? "1" : "0")) } });
+};
+
+// The rows of a view still at its first run are to go in with it: flags set before that took their place.
+test.each<[string, Given]>([
+  ["back through a Data Pool", { input: pooled([1, 4]) }],
+  ["along a direct link", {
+    input: frame(ROWS),
+    interactions: [{ details: { pick: { type: VisInteractionType.POINT, data: [1, 4], priority: 1 } }, priority: 1 }],
+  }],
+])("a selection that comes %s while a chart loads a file lights its rows once they are drawn", async (_, given) => {
+  let endDraw: () => void = () => undefined;
+  const load = jest.spyOn(vega.View.prototype, "request").mockImplementation(() => new Promise((resolve) => {
+    endDraw = () => resolve({ data: [{ v: 2 }], status: 0 });
+  }));
+  try {
+    const line = { data: { url: "marks.json" }, mark: "rule", encoding: { x: { field: "v", type: "quantitative" } } };
+    await drawn({ layer: [NUMBERS, line] }, { given, endDraw: () => endDraw() });
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(views).toHaveLength(1);
+    expect(views[0].data("input_0").map((row: any) => row.interacted)).toEqual(["0", "1", "0", "0", "1", "0"]);
+  } finally {
+    load.mockRestore();
+  }
+});
+
+test("a drag that goes on in a view the chart has replaced is not told", async () => {
+  const chart = await drawn(NUMBERS);
+  await chart.drag(80, 200);
+  // As new rows on one of several inputs draw it again, with the pointer still down.
+  await chart.draw(NUMBERS);
+  chart.news();
+
+  await act(async () => {
+    await views[0].signal("brush_x", [80, 240]).runAsync();
+  });
+  await settle();
+
+  expect(views).toHaveLength(2);
+  expect(chart.news()).toEqual([]);
 });
 
 test.each([

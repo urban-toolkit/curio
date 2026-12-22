@@ -16,6 +16,12 @@ export interface OutputOptions extends SelectionEchoOptions {
      * for the drawing it asked for (autkGrammarBehavior).
      */
     endsNoRun?: boolean;
+    /**
+     * The node ran nothing for the output: it is its input, going on as it
+     * came with a selection back on it. It ends no run either, and a node
+     * that was stale stays so.
+     */
+    ranNothing?: boolean;
 }
 
 export interface IOutput extends OutputOptions {

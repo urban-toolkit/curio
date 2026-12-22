@@ -7,7 +7,7 @@
  * attaching geometry unconditionally would inline all of it into
  * `spec.data.values` and re-ship it through `changeset()` on every brush.
  */
-import { injectInputs, prepareVegaInput, prepareVegaInputs, usesNamedDatasets } from "../../utils/vegaInput";
+import { injectInputs, prepareVegaInput, prepareVegaInputs, rowsInHand, usesNamedDatasets } from "../../utils/vegaInput";
 import { readsInputs } from "../../utils/vegaDatasets";
 import { resolveReferences } from "../../utils/references/codeReferences";
 import { inputScopeFor } from "../../utils/references/inputScope";
@@ -93,6 +93,25 @@ describe("fetching", () => {
 
     expect(fetchData).not.toHaveBeenCalled();
     expect(values[0].zip).toBe("60601");
+  });
+});
+
+describe("rowsInHand: the rows a table brings with it, with nothing fetched", () => {
+  test.each([
+    ["a dataframe", { dataType: "dataframe", data: framePayload }],
+    ["a GeoDataFrame, without its geometry", { dataType: "geodataframe", data: geoPayload }],
+  ])("%s", async (_, table) => {
+    expect(rowsInHand(table)).toEqual([
+      { zip: "60601", pop: 2746, __row_index__: 0 },
+      { zip: "60602", pop: 8804, __row_index__: 1 },
+    ]);
+    // As a chart reads the same table to draw it.
+    expect(rowsInHand(table)).toEqual((await prepareVegaInput(table, { mark: "bar" })).values);
+  });
+
+  test("a reference brings none", () => {
+    expect(rowsInHand({ path: "points", dataType: "dataframe" })).toBeNull();
+    expect(fetchData).not.toHaveBeenCalled();
   });
 });
 

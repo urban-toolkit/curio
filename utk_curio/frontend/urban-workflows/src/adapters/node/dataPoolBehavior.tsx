@@ -287,19 +287,14 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       );
       if (!hasRealInteraction && !anyInteractedRef.current) return;
 
-      // Group incoming interactions by the layer they target so multi-layer
-      // wrappers can route a brush on (say) roads to the roads features only,
-      // not surface. An Autark node of several views sends a select per
-      // view, each in the bucket of its own layer (utils/autkSelects).
-      // Interactions without a `layerRef` (Vega, plain Python
-      // dataframes) go to the `undefined` bucket and fall back to the legacy
-      // first-layer behavior so existing single-layer flows are unaffected.
-      const interactionsByLayer = new Map<string | undefined, any[]>();
-      for (const { layer: layerRef, selection: interaction } of byAutkLayer(interactions)) {
-        const bucket = interactionsByLayer.get(layerRef) ?? [];
-        bucket.push(interaction);
-        interactionsByLayer.set(layerRef, bucket);
-      }
+      // Each incoming interaction with the layer it targets, in the order held,
+      // so multi-layer wrappers can route a brush on (say) roads to the roads
+      // features only, not surface. An Autark node of several views sends a
+      // select per view, each for its own layer (utils/autkSelects).
+      // Interactions without a `layerRef` (Vega, plain Python dataframes) name
+      // no layer and fall back to the legacy first-layer behavior so existing
+      // single-layer flows are unaffected.
+      const routed = byAutkLayer(interactions);
 
       // The flags go on a copy of the output, never on the output itself:
       // what the pool sent before is still held downstream (utils/poolFlagCopy).
@@ -349,11 +344,9 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       if (layers.length === 1) {
         interactionsForLayer = interactions;
       } else {
-        interactionsForLayer = interactionsByLayer.get(layerName) ?? [];
-        if (layerIdx === 0) {
-          const fallback = interactionsByLayer.get(undefined);
-          if (fallback) interactionsForLayer = [...interactionsForLayer, ...fallback];
-        }
+        interactionsForLayer = routed
+          .filter(({ layer }) => layer === layerName || (layerIdx === 0 && layer === undefined))
+          .map(({ selection }) => selection);
       }
       if (interactionsForLayer.length === 0 && !nothingHeld) continue;
 

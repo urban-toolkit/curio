@@ -181,6 +181,24 @@ describe("a brush whose axis moves stays on its data, and the chart says nothing
     expect(rounded(chart.under())).toEqual(rounded(brushed));
   });
 
+  // vega-lite starts one from its first value to its last, which runs from the right on a reversed axis and from below on a y axis.
+  test.each([
+    ["on a y axis", "brush_y", { ...NUMBERS, params: [{ name: "brush", select: { type: "interval", encodings: ["y"] }, value: { y: [2, 8] } }] }],
+    ["on a reversed axis", "brush_x", { ...NUMBERS, params: [{ ...BRUSH[0], value: { x: [2, 8] } }], encoding: { x: { ...V, scale: { reverse: true } }, y: W } }],
+    ["over two categories apart", "brush_x", { ...BARS, params: [{ ...BRUSH[0], value: { x: ["b", "d"] } }] }],
+  ])("one its spec starts, where vega-lite draws it, as the selection comes back, %s", async (_, pixels, spec) => {
+    const chart = await drawn(spec);
+    const own = await drawn(spec, { held: false });
+
+    for (const row of [3, 5]) {
+      await chart.flag(row);
+
+      expect(chart.view.signal(pixels)).toEqual(own.view.signal(pixels));
+      expect(chart.held()).toEqual(own.held());
+      expect(chart.news()).toEqual([]);
+    }
+  });
+
   // What holdBrushes is for: vega-lite's own brush.
   test("guard: vega-lite's own says itself again on a number axis, and is gone from categories", async () => {
     const numbers = await drawn(NUMBERS, { held: false });
@@ -214,6 +232,23 @@ describe("a brush over categories, as new rows change which the axis shows", () 
     expect(chart.under()).toEqual(["b", "c", "d"]);
     expect(chart.held()).toEqual(["b", "c", "d"]);
     expect(chart.news()).toEqual([]);
+  });
+
+  test("that a spec starts at two apart is drawn from the one to the other, holding the two, as vega-lite starts it", async () => {
+    const chart = await drawn({ ...BARS, params: [{ ...BRUSH[0], value: { x: ["b", "d"] } }] });
+    expect(chart.under()).toEqual(["b", "c", "d"]);
+    expect(chart.held()).toEqual(["b", "d"]);
+
+    await chart.view.width(420).runAsync();
+    await chart.feed(rows().filter((row) => row.k !== "a"));
+    expect(chart.under()).toEqual(["b", "c", "d"]);
+    expect(chart.held()).toEqual(["b", "d"]);
+    expect(chart.news()).toEqual([]);
+
+    // Moved by hand, it holds all it covers.
+    const [from, to] = chart.view.signal("brush_x");
+    await chart.drag(from + 1, to - 1);
+    expect(chart.news()).toEqual([{ says: { k: ["b", "c", "d"] }, tookOff: false }]);
   });
 
   test("is taken off by an axis that shows none of them, which is said once, as its axis' doing", async () => {

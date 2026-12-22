@@ -55,7 +55,7 @@ import { DRAWN_AGAIN } from '../../utils/references/selectionTags';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
 import { withChipPlaceholders } from '../../utils/references/codeReferences';
-import { selectionEchoSource } from '../../utils/selectionEcho';
+import { echoedCircles, isSelectionEcho, selectionEchoSource } from '../../utils/selectionEcho';
 import {
     SANDBOX_BACKEND_URL_TOKEN,
     autkTableKey,
@@ -499,6 +499,19 @@ export const useAutkGrammarBehavior = (
     // stale data object (grammar subscriptions outlive individual renders).
     const dataRef = useRef(data);
     useEffect(() => { dataRef.current = data; });
+    // The input this node last handed on as it came, when its last run only
+    // drew its input (runGrammar); null while other rows wait to be drawn.
+    const handedInputRef = useRef<unknown>(null);
+    // Hands that input on again with the selection that came back on one of
+    // several since, so the nodes below show it too. An input that is one
+    // table goes on at a run alone, as in a Vega chart (hook/useVega.ts).
+    const handOnSelection = () => {
+        const { input } = dataRef.current;
+        const handed = handedInputRef.current;
+        if (handed === null || input === handed || isSelectionEcho(input) || echoedCircles(input, handed).length === 0) return;
+        handedInputRef.current = input;
+        handOn(input, { ranNothing: true });
+    };
     // The node's own selection, sent as its view's: a pick or a brush of
     // autk-map's or autk-plot's, in the view that made it, or a pick a Map
     // Editor node's overlay makes on the node's first map. A node of one
@@ -1255,6 +1268,7 @@ export const useAutkGrammarBehavior = (
         // and leaves the node's last drawing as it is, for the drawing after
         // it to let go as it starts.
         if (signal?.aborted) return;
+        if (!preview) handedInputRef.current = null;
         if (arrangement) {
             // The rows of panes the notebook sizes the node's cell by
             // (notebookOutputBox), set as the run starts: the cell can take
@@ -2262,7 +2276,11 @@ export const useAutkGrammarBehavior = (
                 // A node that only draws its input hands on what it was fed, as
                 // it came: the edits a Map Editor node feeding it made, as its
                 // last run made them.
-                if (onlyDrawsItsInput) handOnRun(data.input ?? null);
+                if (onlyDrawsItsInput) {
+                    handOnRun(data.input ?? null);
+                    if (!preview && !signal?.aborted) handedInputRef.current = data.input ?? null;
+                    handOnSelection();
+                }
                 // A selection still active from before this draw lights up
                 // the new map too, as a Vega chart re-applies its own.
                 syncHighlightsNow();
@@ -2922,6 +2940,8 @@ export const useAutkGrammarBehavior = (
     useEffect(() => {
         const previous = syncedInputRef.current;
         syncedInputRef.current = data.input;
+        if (echoedCircles(data.input, previous).length === 0) handedInputRef.current = null;
+        handOnSelection();
         if (selectionEchoSource(data.input, previous) === data.nodeId) return;
         syncHighlightsNow();
         // eslint-disable-next-line react-hooks/exhaustive-deps

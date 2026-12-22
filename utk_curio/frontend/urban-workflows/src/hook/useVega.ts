@@ -7,7 +7,7 @@ import { useFlowContext } from "../providers/FlowProvider";
 import { useToastContext } from "../providers/ToastProvider";
 import { applyContainerSizing, createFlipGuard, fitsItsContainer, refitToContainer, settleFit } from "../utils/vegaSpecSizing";
 import type { RenderCounts } from "../utils/renderOutcome";
-import { injectInputs, prepareVegaInputs, usesNamedDatasets, type VegaDataset } from "../utils/vegaInput";
+import { injectInputs, prepareVegaInputs, rowsInHand, usesNamedDatasets, type VegaDataset } from "../utils/vegaInput";
 import { DEFAULT_INPUT_DATASET } from "../utils/vegaGeoSpec";
 import { INPUTS_DATASET } from "../utils/vegaDatasets";
 import { inputTableName } from "../contracts/autkGrammar";
@@ -41,7 +41,7 @@ import {
   type SelectType,
 } from "../utils/vegaSelects";
 import { holdBrushes } from "../utils/vegaBrushes";
-import { echoedCircles } from "../utils/selectionEcho";
+import { echoedCircles, isSelectionEcho, onCircle } from "../utils/selectionEcho";
 import type { ScenarioLabel } from "../utils/scenarios/scenarioColors";
 import type { NodeEmptyReason } from "../utils/nodeEmptyState";
 import { resolveGrammarEmptyReason } from "../utils/nodeEmptyState";
@@ -198,6 +198,12 @@ export const useVega = ({
   // tells a selection coming back on one input from new data (#662).
   const heldDatasetsRef = React.useRef<VegaDataset[]>([]);
   const heldInputRef = React.useRef<any>(undefined);
+  // The newest input, which a draw can end behind, and the views whose first
+  // draw has ended: until then a view's rows are still to go in, and new flags
+  // would take their place.
+  const inputRef = React.useRef<any>(data.input);
+  inputRef.current = data.input;
+  const drawnViewsRef = React.useRef(new WeakSet<object>());
   // Whether the view reads its inputs as named datasets (#662), which a new
   // input reaches by building the view again rather than by a hot swap.
   const datasetViewRef = React.useRef(false);
@@ -239,11 +245,12 @@ export const useVega = ({
    * first input, which a spec reading `inputs` draws there too, under
    * `__input__` 0; the other inputs' rows there keep their flags. When the
    * edge goes, or the chart at its other end, the flow hands an empty list,
-   * and the rows go back to the flags the chart's input carries.
+   * and the rows go back to the flags the chart's input carries. A view still
+   * at its first draw takes it when that ends (compileGrammar).
    */
   const applyDirectSelection = (view: any) => {
     const incoming = incomingSelectionRef.current;
-    if (!view || !Array.isArray(incoming)) return;
+    if (!view || !drawnViewsRef.current.has(view) || !Array.isArray(incoming)) return;
     let flagOf: (t: any) => string;
     if (incoming.length > 0) {
       const picked = new Set(matchSelections(incoming, objectRows(lastValuesRef.current)));
@@ -259,6 +266,42 @@ export const useVega = ({
     if (heldDatasetsRef.current.some((d) => d.name === INPUTS_DATASET)) {
       setInteracted(view, (t: any) => ((t.__input__ ?? 0) === 0 ? flagOf(t) : t.interacted), INPUTS_DATASET);
     }
+  };
+
+  /**
+   * The selection the newest input brings back from a Data Pool, put in the
+   * view: the same rows with new `interacted` flags. Fresh rows would get
+   * fresh `_vgsid_` ids, and a selection made in this chart (a hovered bar)
+   * would then match none of them (#535), so only the flags change. The rows
+   * stay the view's own. With several inputs only those it came back on change
+   * their flags, and no other is read, which can take a fetch; the nodes below
+   * then get them all again, as a draw hands them on. A view still at its
+   * first draw takes it when that ends (compileGrammar). False when the view
+   * holds other rows.
+   */
+  const takeSelection = (): boolean => {
+    const view = currentViewRef.current;
+    const input = inputRef.current;
+    const circles = input === heldInputRef.current ? [] : echoedCircles(input, heldInputRef.current);
+    if (circles.length === 0 || !view || !drawnViewsRef.current.has(view)) return true;
+    const echoRows = new Map(circles.map((circle) => [circle, rowsInHand(onCircle(input, circle))]));
+    const heldRows = (circle: number) => heldDatasetsRef.current.find((d) => d.name === inputTableName(circle))?.values;
+    const viewHoldsThem = Array.from(echoRows).every(
+      ([circle, rows]) => rows !== null && rows.length === heldRows(circle)?.length,
+    );
+    if (!viewHoldsThem) return false;
+    heldInputRef.current = input;
+    if (echoRows.has(0)) keepInputFlags(echoRows.get(0));
+    const flagOf = (t: any, circle: number) => echoRows.get(circle)?.[t.__row_index__]?.interacted ?? t.interacted;
+    const flagRows = (circle: number) => setInteracted(view, (t: any) => flagOf(t, circle), inputTableName(circle));
+    const [first, ...others] = circles;
+    // A spec reading `inputs` draws those inputs' rows there too.
+    const stacked = heldDatasetsRef.current.some((d) => d.name === INPUTS_DATASET);
+    others.reduce((flagged, circle) => flagged.then(() => flagRows(circle)), flagRows(first))
+      .then(() => stacked ? setInteracted(view, (t: any) => flagOf(t, t.__input__), INPUTS_DATASET) : undefined)
+      .then(() => applyDirectSelection(view));
+    if (!isSelectionEcho(input)) data.outputCallback(data.nodeId, input, { ranNothing: true });
+    return true;
   };
 
   // Why the node body is blank, when it is. Persistent, unlike a toast.
@@ -344,37 +387,6 @@ export const useVega = ({
     // only -- which is a miserable thing to debug.
     const prepared = await prepareVegaInputs(data.input, lastSpecRef.current, inputLabelsRef.current);
     const prevView = currentViewRef.current;
-    const previousInput = heldInputRef.current;
-    heldInputRef.current = data.input;
-
-    // A Data Pool sending a selection back: the same rows with new
-    // `interacted` flags. Fresh rows would get fresh `_vgsid_` ids, and a
-    // selection made in this chart (a hovered bar) would then match none of
-    // them (#535), so only the flags change. The rows stay the view's own.
-    // With several inputs only those it came back on change their flags.
-    const rowsOf = (datasets: VegaDataset[], circle: number): any[] | undefined => {
-      const values = datasets.find((d) => d.name === inputTableName(circle))?.values;
-      return Array.isArray(values) ? values : undefined;
-    };
-    const echoRows = new Map(
-      echoedCircles(data.input, previousInput).map((circle) => [circle, rowsOf(prepared.datasets, circle)]),
-    );
-    const viewHoldsThem = Array.from(echoRows).every(
-      ([circle, rows]) => rows !== undefined && rows.length === rowsOf(heldDatasetsRef.current, circle)?.length,
-    );
-    if (prevView && echoRows.size > 0 && viewHoldsThem) {
-      setEmptyState(prepared);
-      if (echoRows.has(0)) keepInputFlags(echoRows.get(0));
-      const flagOf = (t: any, circle: number) => echoRows.get(circle)?.[t.__row_index__]?.interacted ?? t.interacted;
-      const flagRows = (circle: number) => setInteracted(prevView, (t: any) => flagOf(t, circle), inputTableName(circle));
-      const [first, ...others] = Array.from(echoRows.keys());
-      // A spec reading `inputs` draws those inputs' rows there too.
-      const stacked = heldDatasetsRef.current.some((d) => d.name === INPUTS_DATASET);
-      others.reduce((flagged, circle) => flagged.then(() => flagRows(circle)), flagRows(first))
-        .then(() => stacked ? setInteracted(prevView, (t: any) => flagOf(t, t.__input__), INPUTS_DATASET) : undefined)
-        .then(() => applyDirectSelection(prevView));
-      return;
-    }
 
     // Several inputs, or a spec that reads its inputs by name: a hot swap
     // reaches one dataset only, so the view is built again from its spec.
@@ -390,6 +402,7 @@ export const useVega = ({
     lastValuesRef.current = values;
     keepInputFlags(values);
     heldDatasetsRef.current = prepared.datasets;
+    heldInputRef.current = data.input;
 
     let changeset = vega
       .changeset()
@@ -409,6 +422,7 @@ export const useVega = ({
         const map = buildVgsidMap(prevView);
         if (map.size > 0) vgsidToIndexRef.current = map;
         applyDirectSelection(prevView);
+        takeSelection();
         // The brush, and the agent's selection, over the rows that came.
         brushOverNewRows(prevView);
         void agentOverNewRows(prevView);
@@ -425,8 +439,15 @@ export const useVega = ({
 
   };
 
+  // The input before the newest one.
+  const inputBeforeRef = React.useRef<any>(undefined);
   useEffect(() => {
+    const before = inputBeforeRef.current;
+    inputBeforeRef.current = data.input;
     if (currentView == null) return;
+    // A selection back on the rows the view holds goes in at once, and one on
+    // rows a draw under way still brings when that draw ends (compileGrammar).
+    if (echoedCircles(data.input, before).length > 0 && (heldInputRef.current !== before || takeSelection())) return;
     // `processData` is async: without the catch its rejection was unhandled and
     // the surrounding try/catch never saw it, so this error path reported
     // nothing at all.
@@ -1000,6 +1021,7 @@ export const useVega = ({
     // counted once the first render has finished, and the caller needs that
     // count to tell a drawn chart from an empty one.
     const rendered: Promise<number | undefined> = firstRun.then(() => {
+      drawnViewsRef.current.add(view);
       const container = document.getElementById("vega" + data.nodeId);
       const parentContainer = container?.parentElement;
       if (parentContainer) {
@@ -1022,6 +1044,8 @@ export const useVega = ({
       const map = buildVgsidMap(view);
       if (map.size > 0) vgsidToIndexRef.current = map;
       applyDirectSelection(view);
+      // The selection that came back while the chart drew.
+      takeSelection();
       return countDrawnMarks(view);
     }).catch(() => undefined);   // could not count: no claim (dev/136)
 
@@ -1151,6 +1175,9 @@ export const useVega = ({
     for (const [select, declared] of selects) {
       try {
         view.addSignalListener(select, (_name: any, value: any) => {
+          // A drag can go on in a view another has taken the place of: the
+          // chart no longer shows it.
+          if (currentViewRef.current !== view) return;
           // A brush its axis took off, showing none of its categories: told
           // also as it is put back, since the flow still holds it.
           const tookOff = brushes.tookOff(select);

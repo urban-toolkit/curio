@@ -637,6 +637,19 @@ describe("a selection a chart told by itself", () => {
     expect(echoed.data.map(geoFlags)).toEqual([["0", "0", "0"], ["0", "0", "1"]]);
   });
 
+  // A chart names no layer, so what it tells lands on the first of several tables.
+  test("a chart drawn with nothing selected leaves the pick a map made on the first of a pool's two tables", async () => {
+    mockEdges = [linkEdge("map"), linkEdge("bar")];
+    const layer = (layerName: string) => ({ ...places(), layerName });
+    const pool = mountPool({ dataType: "outputs", data: [layer("roads"), layer("parks")] });
+    await pool.ready();
+    await pool.select("map", { autk_selection: autkPick([0], "roads") });
+
+    const [, echoed] = await pool.deliver([byItself("bar", { brush: { type: VisInteractionType.UNDETERMINED, data: [] } })]);
+
+    expect(geoFlags(echoed.data[0])).toEqual(["1", "0", "0"]);
+  });
+
   // The map drew the rows as the pool had flagged them, its own pick among
   // them: named as its own, it would leave the echo alone and stay lit.
   test("a pick a map lost as it was drawn again is echoed as no chart's, so the map takes the flags off", async () => {
