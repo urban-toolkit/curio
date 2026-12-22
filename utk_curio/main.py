@@ -325,9 +325,9 @@ def main():
         help=(
             "How many reverse proxies in front of the backend add the visitor's "
             "address to X-Forwarded-For; the limits per address (sign-in "
-            "attempts, error reports, a dashboard's runs) then read it there "
-            "(sets CURIO_PROXY_HOPS, default 0: each request's own address). "
-            "Give no more than the proxies that add it."
+            "attempts, error reports, a dashboard's runs, map tiles) then read "
+            "it there (sets CURIO_PROXY_HOPS, default 0: each request's own "
+            "address). Give no more than the proxies that add it."
         ),
     )
     parser.add_argument(
