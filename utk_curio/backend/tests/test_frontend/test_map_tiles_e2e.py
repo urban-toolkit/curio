@@ -146,7 +146,7 @@ BY_WIDTH = {"dataRef": "input_1", "getFnv": "width"}
 DARK = {"dataRef": "input_1", "color": "#101010"}
 #: What that example calls its image, and whom it credits.
 TITLE, CREDIT = "Orthophoto", "Cook County"
-#: What the map's node is called, and what an agent on it answers.
+#: What the node of that map is called, and what an agent on it answers.
 MAP_TITLE, REPLY = "Streets over the photo", "It draws a photo of the county."
 
 #: The raster of the largest scene, over 8,192 cells on a side.
@@ -282,11 +282,11 @@ def _shows_the_photos(pixels: np.ndarray, *, photos: bool = True) -> None:
 # Dataflows
 # ---------------------------------------------------------------------------
 
-def _map(layers: list, *, title: str | None = None, credit: str = "", **more) -> dict:
-    """The map's node: input_0 as map tiles, under *layers*."""
+def _map(called: str, layers: list, *, title: str | None = None, credit: str = "", **more) -> dict:
+    """The map's node, *called* so: input_0 as map tiles, under *layers*."""
     basemap = {"source": {"urlTemplate": "input_0", "attribution": credit}, **({"title": title} if title else {})}
     document = json.dumps({"map": {"basemap": basemap, "layerRefs": layers}}, indent=2)
-    return _node(MAP, AUTARK, 700, document, **{"title": MAP_TITLE, "width": 600, "height": 480, **more})
+    return _node(MAP, AUTARK, 700, document, **{"title": called, "width": 600, "height": 480, **more})
 
 
 def _spec(name: str, image: dict, mapped: dict, layer: dict | None = None) -> dict:
@@ -306,7 +306,7 @@ def _of_the_areas(name: str, layer: dict, **more) -> dict:
     under the streets, drawn as *layer*."""
     return _spec(
         name, _node(IMAGE, PYTHON, 0, IMAGE_CODE, saveOutputDataset=True),
-        _map([layer], title=TITLE, credit=CREDIT, **more),
+        _map(MAP_TITLE, [layer], title=TITLE, credit=CREDIT, **more),
         _node(LAYER, PYTHON, 0, STREETS_CODE, y=520, saveOutputDataset=True),
     )
 
@@ -316,7 +316,7 @@ def _of_the_photos(name: str, collection: str, **more) -> dict:
     return _spec(
         name, _node(IMAGE, LOADING, 0, f'collection = curio_load_collection("{collection}")\n\nreturn collection\n',
                     saveOutputDataset=True),
-        _map(OVER_THE_PHOTOS, title=PHOTOS_TITLE, **more),
+        _map("Trees over the photos", OVER_THE_PHOTOS, title=PHOTOS_TITLE, **more),
         _node(LAYER, PYTHON, 0, TREES_CODE, y=520, saveOutputDataset=True),
     )
 
@@ -326,7 +326,7 @@ def _of_a_file(name: str, **more) -> dict:
     is given, alone, and credits whom the file does."""
     data = {"keywords": [], "widgets": [{"name": "data", "type": "dataset", "label": "Data", "default": ""}]}
     loader = _node(IMAGE, LOADING, 0, "data = curio_load_data([!! data !!])\nreturn data\n", metadata=data)
-    return _spec(name, loader, _map([], **more))
+    return _spec(name, loader, _map("Photo of the county", [], **more))
 
 
 def _new_dataflow(backend: str, token: str, spec: dict, collection: str | None = None) -> str:
