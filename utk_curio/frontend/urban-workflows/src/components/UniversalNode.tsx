@@ -355,8 +355,13 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const autarkRender = kind === NodeType.AUTK_GRAMMAR && classifyAutkSpecString(nodeState.code) === "render";
   const drawsFromInput = vegaChart || autarkRender;
   // What lands while the node draws, a new input or a new value of its own
-  // widgets, is drawn once that draw ends (below).
-  const drawing = output?.code === "exec";
+  // widgets, is drawn once that draw ends (below). What lands while that draw
+  // still waits for the server to prepare a map's tiles (`waits`), which can
+  // take minutes, is drawn at once: the newer document ends the older one's
+  // wait (autkGrammarBehavior's `drawGrammar`).
+  const drawing = output?.code === "exec" && !nodeState.output?.waits;
+  const drawingRef = useRef(drawing);
+  drawingRef.current = drawing;
   /**
    * Draw the node as a Play does, from its input and its widgets' values as
    * they stand.
@@ -396,7 +401,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     void detectWebGpuSupport().then((support) => {
       if (!support.supported && !(dashboardOn && !dashboardStoppedRef.current)) return;
       if (drawSeqRef.current !== seq) return;
-      if (runInFlightRef.current || outputCodeRef.current === "exec") return;
+      if (runInFlightRef.current || drawingRef.current) return;
       send();
     });
   };

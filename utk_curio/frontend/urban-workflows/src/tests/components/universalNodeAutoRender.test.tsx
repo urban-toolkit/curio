@@ -20,6 +20,8 @@
  *    widgets, a viewer's controls (#1117): once per new set of values, never
  *    twice in one tick, and a value set while it draws or while a run goes is
  *    drawn after.
+ *  - An input or a value that lands while a draw only waits for the server,
+ *    which prepares a map's tiles, is drawn at once, in that draw's place.
  *  - Only an Autark node: it needs WebGPU; a data or compute step never draws
  *    on its own (on the dashboard their layers come from the Data Catalog);
  *    a pinned tile with no input draws once on the dashboard.
@@ -380,6 +382,25 @@ describe.each([
     expect(mockSendCode).toHaveBeenLastCalledWith(spec);
   });
 
+  test("but one that lands while that draw still waits for the server is drawn at once", async () => {
+    // The server can take minutes to prepare a map's tiles, and the node says
+    // that it only waits for them (`waits`): new rows end that wait.
+    const waiting = { output: { code: "exec", content: "", waits: true } };
+    const utils = await open(node({ input: INPUT_A }));
+    await next(utils, { ...node({ input: INPUT_A }), ...waiting });
+    expect(mockSendCode).toHaveBeenCalledTimes(1);
+
+    await next(utils, { ...node({ input: INPUT_B }), ...waiting });
+
+    expect(mockSetOutput).toHaveBeenLastCalledWith({ code: "exec", content: "" });
+    expect(mockSendCode).toHaveBeenCalledTimes(2);
+    expect(mockSendCode).toHaveBeenLastCalledWith(spec);
+
+    await next(utils, { ...node({ input: INPUT_B }), output: { code: "exec", content: "" } });
+    await next(utils, { ...node({ input: INPUT_B }), output: { code: "success", content: "" } });
+    expect(mockSendCode).toHaveBeenCalledTimes(2);
+  });
+
   test("but a draw that ends on the input it drew is not drawn again", async () => {
     const utils = await open(node({ input: INPUT_A }));
     await next(utils, { ...node({ input: INPUT_A }), output: { code: "exec" } });
@@ -497,6 +518,18 @@ describe.each([
       expect(mockSendCode).toHaveBeenCalledTimes(2);
     });
 
+    test("but a value set while that draw still waits for the server is drawn at once", async () => {
+      const waiting = { output: { code: "exec", content: "", waits: true } };
+      const utils = await open(tile(1));
+      await next(utils, tile(1, waiting));
+      expect(mockSendCode).toHaveBeenCalledTimes(1);
+
+      await next(utils, tile(0.5, waiting));
+
+      expect(mockSendCode).toHaveBeenCalledTimes(2);
+      expect(mockSendCode).toHaveBeenLastCalledWith(spec);
+    });
+
     test("a value set while a viewer's run goes is drawn once the run ends", async () => {
       // The run's start re-renders the tile: NodeEditor writes the value into
       // the node's data in place, and the page's run flag is what comes next.
@@ -600,6 +633,17 @@ describe("only an Autark node", () => {
 
     expect(mockSendCode).toHaveBeenCalledTimes(1);
     expect(mockSendCode).toHaveBeenCalledWith(MAP_SPEC);
+  });
+
+  test("nor does that answer draw a map that draws by then", async () => {
+    // A Play's click shows the map running before its run is seen here.
+    let answer!: (support: { supported: boolean }) => void;
+    mockWebGpuAnswer = new Promise((resolve) => { answer = resolve; });
+    const utils = await mount(data(AUTARK, { code: MAP_SPEC, input: INPUT_A }));
+    await rerenderWith(utils, data(AUTARK, { code: MAP_SPEC, input: INPUT_A, output: { code: "exec", content: "" } }));
+    await act(async () => { answer({ supported: true }); });
+
+    expect(mockSendCode).not.toHaveBeenCalled();
   });
 
   test("a data or compute step is never run by an input or a page", async () => {

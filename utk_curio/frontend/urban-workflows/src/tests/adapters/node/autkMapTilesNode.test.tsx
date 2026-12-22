@@ -88,10 +88,16 @@ const handedOn = jest.fn();
 const mint = apiModule.mintMapTiles;
 let sessions = 0;
 
-/** The node holding *spec*, fed *input*, and its run. */
+/** The node holding *spec*, fed *input*, its run, and another input reaching it. */
 function mount(input: unknown, spec: object) {
-    const node = mountAutkNode("map", undefined, { input, code: JSON.stringify(spec), data: { outputCallback: handedOn } });
-    return { ...node, play: () => node.run(spec), begin: () => node.start(spec) };
+    const data: Record<string, unknown> = { outputCallback: handedOn };
+    const node = mountAutkNode("map", undefined, { input, code: JSON.stringify(spec), data });
+    return {
+        ...node,
+        play: () => node.run(spec),
+        begin: () => node.start(spec),
+        feed: (next: unknown) => { data.input = next; node.rerender(); },
+    };
 }
 /** Each output asked for as map tiles, in order, by its artifact and its place there. */
 const asked = () => mint.mock.calls.map(([fileName, { part }]) => [fileName, part]);
@@ -402,12 +408,14 @@ describe("while the server prepares an image", () => {
         const node = mount(PHOTO, ALONE);
         const { ended } = await node.begin();
         await wait(299_000);
-        expect(node.lastOutput()).toEqual({ code: "exec", content: "" });
+        // It says that it only waits, so an input that lands now is drawn at once (UniversalNode).
+        const waiting = { code: "exec", content: "", waits: true };
+        expect(node.outputs()).toEqual([waiting]);
         expect(mapsMade).toEqual([]);
         mint.mockResolvedValue(mapTilesLink("photo"));
         await wait(5_000);
         await until(ended);
-        expect(node.lastOutput()).toEqual(DREW);
+        expect(node.outputs()).toEqual([waiting, { code: "exec", content: "" }, DREW]);
         expect(mapsMade.map(layersOf)).toEqual([["Photo"]]);
     });
 
@@ -481,6 +489,23 @@ describe("while the server prepares an image", () => {
         expect(node.lastOutput()).toEqual(DREW);
         // The drawer lists both, neither as a run that failed.
         expect(mockListRun.mock.calls.map((listed) => listed[5])).toEqual([["RASTER"], ["RASTER"]]);
+    });
+
+    test("a new input is drawn in its place, and the last one's image is asked for no more", async () => {
+        const server = heldAnswer();
+        const node = mount(PHOTO, ALONE);
+        const { ended } = await node.begin();
+        await waitFor(() => expect(mint).toHaveBeenCalledTimes(1));
+        const last = server.signal();
+        node.feed({ path: "photo-later", dataType: "raster" });
+        mint.mockImplementation(async (fileName: string) => mapTilesLink(fileName));
+        // What UniversalNode sends the node as the input lands.
+        await node.queueInOneTick(ALONE);
+        await until(ended);
+        expect(last.aborted).toBe(true);
+        expect(asked()).toEqual([["photo", null], ["photo-later", null]]);
+        expect(mapsMade.map(addressOf)).toEqual([expect.stringContaining("photo-later")]);
+        expect(node.lastOutput()).toEqual(DREW);
     });
 });
 
