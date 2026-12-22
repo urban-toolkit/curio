@@ -68,7 +68,7 @@ PHOTOS = sorted(
 )
 RIO = "source.riodejaneiro.aerial-imagery-2024@1"
 NEW_YORK = "source.newyorkstate.aerial-imagery@1"
-NETHERLANDS = "source.netherlands.aerial-imagery@1"
+NETHERLANDS = "source.netherlands.aerial-imagery-2026@1"
 FRANCE = "source.france.aerial-imagery@1"
 USGS = "source.usgs.imagery@1"
 #: A tile of each photo and what its manifest asks for it, by the tile's sides,
@@ -90,7 +90,7 @@ ASKED_AT = {
     NETHERLANDS: (
         "19/269270/172292",
         "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap"
-        "&LAYERS=Actueel_orthoHR&STYLES=&CRS=EPSG%3A3857"
+        "&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857"
         "&BBOX=544690.26356%2C6867943.428451%2C544766.700588%2C6868019.86548"
         "&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg",
     ),
