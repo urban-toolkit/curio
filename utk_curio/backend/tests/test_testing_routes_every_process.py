@@ -336,6 +336,36 @@ def test_the_monitors_histories_are_written_now_in_every_process(app, start, mon
     assert start.itself.calls == [], "the process that wrote sent the step to itself"
 
 
+def test_what_every_process_asked_the_recorded_corpus_for_is_read_in_one_call(app, start, monkeypatch, tmp_path):
+    """An e2e test reads that the backend asked a photo's service for nothing
+    while a map drew. A map's request may reach any process, so the answer
+    holds what each of them asked, and a process that does not say fails the
+    call. With one process nothing is sent."""
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    here, there = "https://photos.example.test/asked-here", "https://photos.example.test/asked-by-the-other"
+    (tmp_path / "index.json").write_text("{}", encoding="utf-8")
+    monkeypatch.setenv(transport.ENV_FIXTURES, str(tmp_path))
+    monkeypatch.setattr(transport, "RECORDED_CALLS", [here])
+    start.other.results["discovery-requests"] = {"requests": [there]}
+    client = app.test_client()
+    both = client.get("/api/testing/discovery-requests")
+    sent_by_two = start.other.steps()
+    start.other.failing["discovery-requests"] = "it lost its list"
+    silent = client.get("/api/testing/discovery-requests")
+    _signed(start.other)
+    start.other.calls.clear()
+    as_the_one_process(monkeypatch)
+    alone = client.get("/api/testing/discovery-requests")
+
+    assert (both.status_code, both.get_json()) == (200, {"requests": [here, there]}), both.get_data(as_text=True)
+    assert sent_by_two == [("discovery-requests", {})]
+    assert silent.status_code == 502 and "it lost its list" in silent.get_json()["error"], silent.get_data(as_text=True)
+    assert (alone.status_code, alone.get_json()) == (200, {"requests": [here]}), alone.get_data(as_text=True)
+    assert start.other.calls == [], "a start of one process asked another"
+    assert start.itself.calls == [], "the process the call reached asked itself"
+
+
 def test_runs_are_held_in_every_process_and_their_waiting_nodes_counted_together(app, start):
     """A run executes in its dataflow's process, so a hold holds every
     process, and the nodes waiting at it are those of every process."""
@@ -646,6 +676,16 @@ def test_a_stopped_clock_another_process_sends_stands_here_until_it_runs_again(a
     assert here == here_again == moment, f"this process's record clock read {here}, then {here_again}"
     assert abs((back_here - datetime.now(timezone.utc)).total_seconds()) < 60, back_here
     assert as_the_other.calls == [], "a change another process sent was sent on again"
+
+
+def test_another_process_is_told_what_this_one_asked_the_recorded_corpus_for(app, as_the_other, monkeypatch):
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    asked = ["https://photos.example.test/one", "https://photos.example.test/two"]
+    monkeypatch.setattr(transport, "RECORDED_CALLS", list(asked))
+    told = _sent_here(app.test_client(), "discovery-requests", {})
+    assert (told.status_code, told.get_json()) == (200, {"ok": True, "result": {"requests": asked}})
+    assert as_the_other.calls == [], "the call was sent on again"
 
 
 def test_the_wheelhouse_and_a_broken_library_another_process_wrote_are_read_here(
