@@ -23,7 +23,7 @@
  */
 import { autkSelectionLayer } from "../autkSelects";
 import { WIDGET_NAME_RE } from "../widgets/widgetModel";
-import { isActiveSelect, matchSelections, type SelectDetail, type SelectionRows } from "../selectionMatch";
+import { isActiveSelect, matchSelections, VIEW_COLUMNS, type SelectDetail, type SelectionRows } from "../selectionMatch";
 
 /** The most ids one tag holds. A selection that picks more is refused, with a
  * message that says so. Kept in sync with `SELECTION_ID_CAP` in
@@ -34,9 +34,6 @@ export const SELECTION_ID_CAP = 10000;
  * first the one a new tag or Map Editor node starts on: a building's
  * `building_id`, which names every part of it, then the feature's `osm_id`. */
 export const STABLE_ID_COLUMNS = ["building_id", "osm_id"] as const;
-
-/** Columns a view adds to its own rows, which identify nothing upstream. */
-const VIEW_COLUMNS = new Set(["__row_index__", "__input__", "_vgsid_", "interacted", "linked"]);
 
 export type SelectionId = string | number;
 

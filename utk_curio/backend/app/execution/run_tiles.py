@@ -7,9 +7,12 @@ one queue that asks the services (``discovery/application/source_tiles.py``).
 The sandbox's request names the tiles, and the sandbox gives the run their
 files.
 
-Every kind of run asks :func:`bring`. What differs between them is who started
-the run, the Data Catalog it reads (:class:`Photos`), and what comes in on its
-circles (:func:`stored_on`, :func:`read_first_row`).
+Every kind of run looks first (:func:`look`), before anything is downloaded for
+its node, a model's weights among it, so a run that is refused for what its code
+asks has downloaded nothing. The tiles come last (:meth:`Looked.bring`). What
+differs between runs is who started one, the Data Catalog it reads
+(:class:`Photos`), and what comes in on its circles (:func:`stored_on`,
+:func:`read_first_row`).
 
 A run also links its tiles into the photo's dataset when whoever started it may
 delete that dataset (``discovery/application/photo_links.py``), so they stay
@@ -24,7 +27,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -107,36 +110,58 @@ class Brought:
     refused: Refused | None = None
 
 
-def bring(
-    code: str, *, first_row: FirstRow, photos: Photos | None, stopped: Callable[[], bool] = lambda: False,
-) -> Brought:
-    """Bring the map tiles that *code*, a node's as the request holds it, asks
-    for. No service is asked for one before every photo is known and every call
-    is within its limits.
+@dataclass(frozen=True)
+class Looked:
+    """What a look at the map tiles a run's code asks for found: why the run
+    goes no further (*refused*), or the tiles of each call (*tiles_of*), by its
+    dataset and its key, the photos they are of (*found*), by their dataset, and
+    who they are downloaded for (*asker*). Code that asks for none has none."""
 
-    *photos* are the run's; without them nobody is known to have started it.
-    *stopped* says whether the run was stopped, which is looked at before each
-    question to the queue. A stopped run gets nothing more, and what came for it
-    stays.
+    refused: Refused | None = None
+    tiles_of: Mapping[str, Mapping[str, list[Tile]]] = field(default_factory=dict)
+    found: Mapping[str, InCatalog] = field(default_factory=dict)
+    asker: Asker | None = None
 
-    How many tiles are here is told as a download on first use tells its bytes,
-    so this is called in the same block (``left_out_files.downloading``)."""
+    def bring(self, stopped: Callable[[], bool] = lambda: False) -> Brought:
+        """Download them, each that is not here. *stopped* says whether the run
+        was stopped, which is looked at before each question to the queue. A
+        stopped run gets nothing more, and what came for it stays.
+
+        How many tiles are here is told as a download on first use tells its
+        bytes, so this is called in the same block
+        (``left_out_files.downloading``)."""
+        if self.refused is not None:
+            return Brought(refused=self.refused)
+        if not self.tiles_of or stopped():
+            return Brought()
+        try:
+            return Brought(_downloaded(self.tiles_of, self.found, self.asker, stopped))
+        except Refused as refused:
+            return Brought(refused=refused)
+        except _Stopped:
+            return Brought()
+
+
+def look(code: str, *, first_row: FirstRow, photos: Photos | None) -> Looked:
+    """Look at the map tiles that *code*, a node's as the request holds it, asks
+    for: every photo must be known, and every call within its limits. No service
+    is asked for anything.
+
+    *photos* are the run's; without them nobody is known to have started it."""
     calls = tile_calls.calls_in(code)
-    if not calls or stopped():
-        return Brought()
+    if not calls:
+        return Looked()
     photos = photos or photos_for(None, None, None)
     try:
         asked, found = _of_photos_of_tiles(calls, first_row, photos.look_up)
         if not asked:
-            return Brought()
+            return Looked()
         tiles_of = tiles_for(asked)
         if photos.started_by is None:
             raise _refused(tile_words.NOBODY_KNOWN)
-        return Brought(_downloaded(tiles_of, found, photos.started_by, stopped))
     except Refused as refused:
-        return Brought(refused=refused)
-    except _Stopped:
-        return Brought()
+        return Looked(refused)
+    return Looked(None, tiles_of, found, photos.started_by)
 
 
 def mark_used(tiles: Mapping[str, dict] | None) -> None:
@@ -473,6 +498,6 @@ class _Download:
 
 
 __all__ = [
-    "Brought", "FIRST_ROW_MAX_BYTES", "InCatalog", "Photos", "bring", "mark_used", "photos_for", "read_first_row",
-    "stored_on",
+    "Brought", "FIRST_ROW_MAX_BYTES", "InCatalog", "Looked", "Photos", "look", "mark_used", "photos_for",
+    "read_first_row", "stored_on",
 ]

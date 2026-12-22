@@ -29,7 +29,7 @@ from utk_curio.backend.app.discovery.application.exec_collections import (
 )
 from utk_curio.backend.app.execution import run_tiles
 from utk_curio.backend.app.execution.run_stop import RunStop
-from utk_curio.backend.app.execution.run_tiles import Brought
+from utk_curio.backend.app.execution.run_tiles import Brought, Looked
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.monitor import counters as _monitor_counters
 from utk_curio.backend.app.monitor import errors as _monitor_errors
@@ -1187,9 +1187,9 @@ def _visitors_terms(run: NodeRun) -> dict:
     return {"dataflow_id": run.kept_on or run.dataflow_id, "viewers_step": run.viewers_step}
 
 
-def bring_tiles(user, session_token: str | None, run: NodeRun, access: _InputAccess | None = None) -> Brought:
-    """The map tiles that *run*'s code, a Python node's, asks for, brought as
-    for any run (``run_tiles.bring``): *user* reads the photos, and what comes in
+def look_at_tiles(user, session_token: str | None, run: NodeRun, access: _InputAccess | None = None) -> Looked:
+    """The map tiles that *run*'s code, a Python node's, asks for, looked at as
+    for any run (``run_tiles.look``): *user* reads the photos, and what comes in
     on a circle is read as *run* reads it (*access*, looked up here for a run
     that is not under way). Code that asks for none reads nothing."""
     input_ref = parse_input_ref(run.input)
@@ -1203,10 +1203,8 @@ def bring_tiles(user, session_token: str | None, run: NodeRun, access: _InputAcc
             return None  # the run is refused for it before anything else
         return run_tiles.read_first_row(name, **_read_as(user, session_token, run, reads, name))
 
-    return run_tiles.bring(
-        run.code, first_row=first_row, photos=run_tiles.photos_for(user, run.dataflow_id, run.started_by),
-        stopped=lambda: _stopped(run),
-    )
+    photos = run_tiles.photos_for(user, run.dataflow_id, run.started_by)
+    return run_tiles.look(run.code, first_row=first_row, photos=photos)
 
 
 def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
@@ -1217,7 +1215,7 @@ def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
 
     with left_out_files.downloading():
-        return replace(run, map_tiles=bring_tiles(user, session_token, run))
+        return replace(run, map_tiles=look_at_tiles(user, session_token, run).bring(lambda: _stopped(run)))
 
 
 def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):
@@ -1399,23 +1397,31 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 
         endpoint = '/exec'
         dataset_formats: dict = {}
+        exec_models: dict = {}
+        exec_model_weights: dict = {}
+        # The map tiles the code asks for are looked at before anything is
+        # downloaded for the run, so one refused for what its code asks has
+        # downloaded nothing. They come last. A run whose tiles were brought
+        # ahead of it (:func:`with_its_tiles`) has both behind it.
+        looked = look_at_tiles(user, session_token, run, access) if run.map_tiles is None else None
+        map_tiles = Brought(refused=looked.refused) if looked is not None else run.map_tiles
         # On a pip install, a dataset or model file its package leaves out is
         # downloaded as it resolves, as are the weights a shipped model
         # package's fetch names on their first use, before the sandbox runs
         # the node and its time limit starts. A download that fails ends the
         # run here, with its own error, where the sandbox would only say "not
         # available". A run on the server shows how far each has come on the
-        # node, and that they are over once this block ends. The map tiles the
-        # code asks for come last, unless they were brought ahead of the run.
+        # node, and that they are over once this block ends.
         with left_out_files.failures() as unavailable, left_out_files.downloading():
-            dataset_paths = resolve_dataset_paths(run.code, run.dataflow_id, user, dataset_formats)
-            exec_models = resolve_models(run.code, user, run.dataflow_id)
-            exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id) if exec_models else {}
-            map_tiles = run.map_tiles
-            if map_tiles is None:
-                map_tiles = Brought() if unavailable else bring_tiles(user, session_token, run, access)
-            else:
-                run_tiles.mark_used(map_tiles.tiles)
+            if map_tiles.refused is None:
+                dataset_paths = resolve_dataset_paths(run.code, run.dataflow_id, user, dataset_formats)
+                exec_models = resolve_models(run.code, user, run.dataflow_id)
+                if exec_models:
+                    exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id)
+                if looked is None:
+                    run_tiles.mark_used(map_tiles.tiles)
+                elif not unavailable:
+                    map_tiles = looked.bring(lambda: _stopped(run))
         words = list(unavailable.values())
         if map_tiles.refused is not None:
             words.append(str(map_tiles.refused))
@@ -1649,7 +1655,7 @@ def _unavailable_reply(
     """The reply of a Python run whose code reads what could not be
     downloaded for it: a file Curio downloads on first use, which the pip
     package leaves out, the weights a model package's ``fetch`` names, or
-    map tiles (:func:`bring_tiles`). A failed run whose error is *words*, the
+    map tiles (:func:`look_at_tiles`). A failed run whose error is *words*, the
     download's own, recorded as a failed run is, in the runtime journal of
     *journal_on* (:func:`_journal_on`), with what it read (*reads*), and in the
     error list as *summary*. The sandbox is not asked to run code that would

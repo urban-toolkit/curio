@@ -10,6 +10,7 @@
 import { VisInteractionType } from "../../constants";
 import { selectionLayer } from "../../utils/references/selectionTags";
 import { selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
+import { objectRows } from "../../utils/selectionMatch";
 
 const selects = () =>
   require("../../utils/autkSelects") as {
@@ -20,6 +21,7 @@ const selects = () =>
     autkSelects: (details: unknown) => Array<{ key: string; view: string | null; select: any }>;
     newestAutkSelect: (details: unknown) => any;
     selectsOnLayer: <T>(details: T, layer: string | undefined) => T;
+    selectionsForTable: (selections: any[], tables: any[], at: number, rowsOf: (held: any) => any) => any[];
     byAutkLayer: (selections: any[]) => Array<{ layer: string | undefined; selection: any }>;
     selectsOfView: (details: unknown, view: string) => Record<string, any>;
   };
@@ -107,6 +109,49 @@ describe("reading the selects", () => {
       { layer: "buildings", selection: { ...autark, details: { "autk_selection@city": { ...SEVERAL["autk_selection@city"], priority: 1 } } } },
       { layer: "parks", selection: { ...autark, details: { "autk_selection#1": SEVERAL["autk_selection#1"] } } },
     ]);
+  });
+
+  test("a view's table is matched with no row picked by its place in another of the view's tables", () => {
+    const table = (name: string | undefined, ids: string[]) => ({ name, held: ids.map((id) => ({ id })) });
+    const TABLES = [table("buildings", ["b1", "b2", "b3"]), table("parks", ["p1", "p2", "p3"])];
+    const [BUILDINGS, PARKS] = [0, 1];
+    const from = (details: any) => ({ nodeId: "views", details, priority: 1 });
+    const onTable = (details: any, at: number, tables: any[] = TABLES) =>
+      selects().selectionsForTable([from(details)], tables, at, objectRows)[0];
+    // Of the two views' picks each table has its own, the newest of those left at priority 1.
+    expect(onTable(SEVERAL, BUILDINGS)).toEqual(from({
+      "autk_selection@city": { ...SEVERAL["autk_selection@city"], priority: 1 },
+    }));
+    expect(onTable(SEVERAL, PARKS)).toEqual(from({ "autk_selection#1": SEVERAL["autk_selection#1"] }));
+    const onParks = { autk_selection: pick("parks", [2], 1) };
+    expect(onTable(onParks, BUILDINGS)).toEqual(from({}));
+    // Nor a table the view no longer shows.
+    expect(onTable(onParks, TABLES.length)).toEqual(from({}));
+
+    // A key's values and a brush's bounds name the rows that hold them in any table.
+    const byKey = { autk_selection: pick("parks", [{ unit_id: 103 }], 1) };
+    const byBounds = { autk_selection: { ...pick("parks", [], 1), type: VisInteractionType.INTERVAL, data: { level: [5, 6] } } };
+    const cleared = { autk_selection: pick("parks", [], 1) };
+    for (const kept of [byKey, byBounds, cleared]) expect(onTable(kept, BUILDINGS)).toEqual(from(kept));
+
+    // A table the view does not hold by that name, a view whose tables have no names, and a Vega chart's select.
+    expect(onTable(onParks, 0, [TABLES[BUILDINGS], table("roads", ["r1", "r2", "r3"])])).toEqual(from(onParks));
+    expect(onTable(onParks, 0, [table(undefined, ["b1", "b2", "b3"])])).toEqual(from(onParks));
+    const vega = { brush: pick("x", [1], 1) };
+    expect(onTable(vega, BUILDINGS)).toEqual(from(vega));
+  });
+
+  test("a table that holds the same rows as the picked one is matched with the pick, the two compared once", () => {
+    const parks = { name: "parks", held: ["p1", "p2", "p3"].map((id) => ({ id })) };
+    const shaded = { name: "parks_shade", held: parks.held.map((row, shade) => ({ ...row, shade })) };
+    const rowsOf = jest.fn(objectRows);
+    const picked = { nodeId: "map", details: { autk_selection: pick("parks", [2], 1) }, priority: 1 };
+    const matched = () => selects().selectionsForTable([picked], [parks, shaded], 1, rowsOf);
+
+    expect(matched()).toEqual([picked]);
+    // As a brush asks at each of its moves.
+    expect(matched()).toEqual([picked]);
+    expect(rowsOf).toHaveBeenCalledTimes(2);
   });
 });
 

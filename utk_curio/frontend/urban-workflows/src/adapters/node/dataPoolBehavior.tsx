@@ -153,6 +153,8 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
   const peers = useMemo(() => interactionPeers(poolEdges, data.nodeId), [poolEdges, data.nodeId]);
   const peersRef = useRef(new Map<string, InteractionRoute>());
   const [peerLeft, setPeerLeft] = useState(0);
+  // The older selection the pool went back to when the chart of the newest left.
+  const wentBackToRef = useRef<unknown>(undefined);
   useEffect(() => {
     const linked = new Set([...peersRef.current.values()].map(({ from }) => from));
     peersRef.current = peers;
@@ -168,7 +170,11 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
       if (other && !held.has(other)) kept.set(other, { ...selection, fromView: given.fromView });
     }
     selectionsRef.current = kept;
-    if (kept.size < held.size) setPeerLeft((count) => count + 1);
+    if (kept.size < held.size) {
+      const [newest, before] = [kept, held].map((all) => Array.from(all.values()).pop());
+      if (newest?.details !== before.details) wentBackToRef.current = newest?.details;
+      setPeerLeft((count) => count + 1);
+    }
   }, [peers]);
 
   useEffect(() => {
@@ -441,8 +447,10 @@ export const useDataPoolBehavior: NodeBehaviorHook = (data) => {
         // shows its own selection, and a plot's brush IS its selection, so it
         // leaves the echo alone (#541) while the other charts show the rows
         // the modes resolved. One a draw told is named as no chart's: a map
-        // drawn again, its pick lost, still shows the old flags.
-        const selectionSource = isDrawnAgainReport(latest?.details) ? undefined : latest?.nodeId;
+        // drawn again, its pick lost, still shows the old flags. So is one the
+        // pool went back to: its chart still shows the picks of the one that left.
+        const wentBack = latest?.details === wentBackToRef.current;
+        const selectionSource = wentBack || isDrawnAgainReport(latest?.details) ? undefined : latest?.nodeId;
         data.outputCallback(data.nodeId, clonedOutput,
           selectionSource ? { selectionEcho: true, selectionSource } : { selectionEcho: true });
       }
