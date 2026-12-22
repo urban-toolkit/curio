@@ -462,16 +462,12 @@ describe("what a map draws of the keys autk-grammar 5.7.4 adds, as the e2e tests
     });
   });
 
-  test("the selection editor, the named selections, the trips and buildings the grammar read, and the terrain tiles", () => {
-    const panel = document.createElement("div");
-    panel.style.display = "flex";
-    document.body.appendChild(panel);
+  test("the named selections, the trips and buildings the grammar read, and the terrain tiles", () => {
     const region = { kind: "region", ring: [[0, 0], [1, 0], [1, 1], [0, 0]] };
     const map = mapOf([], {
-      ui: { _selectionPanel: panel },
       namedSelections: [
-        { name: "West", color: "#126a82", places: [region], flows: [] },
-        { name: "West to east", color: "#6d28d9", places: [], flows: [{ from: region, to: region }] },
+        { name: "West", color: "#126a82", places: [region] },
+        { name: "Nowhere", color: "#6d28d9", places: [] },
       ],
       getTerrainTileStats: () => ({ readyTiles: 4, failedTiles: 0, complete: true, levels: 2 }),
     });
@@ -481,21 +477,16 @@ describe("what a map draws of the keys autk-grammar 5.7.4 adds, as the e2e tests
       getBuildingAnalysis: (index: number) => (index === 0 ? { type: "visibility", picked: 0, scores: [0, 0.5] } : undefined),
     };
     const drawn = mapDrawingOf(grammar);
-    expect(drawn.selectionEditor).toBe(true);
     expect(drawn.namedSelections).toEqual([
-      { name: "West", color: "#126a82", regions: 1, flows: 0 },
-      { name: "West to east", color: "#6d28d9", regions: 0, flows: 1 },
+      { name: "West", color: "#126a82", regions: 1 },
+      { name: "Nowhere", color: "#6d28d9", regions: 0 },
     ]);
     expect(drawn.flowRows).toEqual([0, 2]);
     expect(drawn.buildingAnalysis).toEqual({ type: "visibility", picked: 0, scores: [0, 0.5] });
     expect(drawn.terrainTiles).toEqual({ readyTiles: 4, failedTiles: 0, complete: true });
 
-    // A hidden editor does not show; a map with none of them reads none.
-    panel.style.display = "none";
-    expect(mapDrawingOf(grammar).selectionEditor).toBe(false);
-    panel.remove();
+    // A map with none of them reads none.
     const bare = mapDrawingOf({ maps: [mapOf([])] });
-    expect(bare.selectionEditor).toBe(false);
     expect(bare.namedSelections).toEqual([]);
     expect(bare.flowRows).toBeNull();
     expect(bare.buildingAnalysis).toBeNull();

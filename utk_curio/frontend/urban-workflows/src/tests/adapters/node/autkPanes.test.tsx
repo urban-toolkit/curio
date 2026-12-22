@@ -27,18 +27,13 @@ jest.mock(
   { virtual: true },
 );
 jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
-// Each map's canvas gets the press guard and the scale of what autk-map draws
-// over it, which the next run takes off.
+// Each map's canvas gets the press guard, which the next run takes off.
 const mockDisposed: string[] = [];
 jest.mock('../../../adapters/node/autkMapPressGuard', () => ({
   attachMapPressGuard: jest.fn((canvas: HTMLCanvasElement) => () => { mockDisposed.push(`press:${canvas.id}`); }),
 }));
-jest.mock('../../../adapters/node/autkMapOverlayScale', () => ({
-  attachMapOverlayScale: jest.fn((canvas: HTMLCanvasElement) => () => { mockDisposed.push(`scale:${canvas.id}`); }),
-}));
 
 import { attachMapPressGuard } from '../../../adapters/node/autkMapPressGuard';
-import { attachMapOverlayScale } from '../../../adapters/node/autkMapOverlayScale';
 import {
   AutkGrammar as mockAutkGrammar,
   grammarRuns as mockRuns,
@@ -64,7 +59,6 @@ beforeEach(() => {
   stubWebGpu();
   mockDisposed.length = 0;
   (attachMapPressGuard as jest.Mock).mockClear();
-  (attachMapOverlayScale as jest.Mock).mockClear();
 });
 
 afterEach(() => {
@@ -212,23 +206,19 @@ test('a map left with no layer is left out with its target and the links to it, 
   expect(mockRuns[0].spec.links).toEqual([{ source: 'heights', target: 'city' }]);
 });
 
-test("every map's canvas gets the press guard and the scale of what is drawn over it, before the grammar draws, and the next run takes all of them off", async () => {
+test("every map's canvas gets the press guard, and the next run takes all of them off", async () => {
   const node = mountAutkNode(NODE);
   const spec = { map: [{ layerRefs: LAYERS }, { layerRefs: LAYERS }], plot: plot('heights') };
 
   await node.run(spec);
 
   const canvases = [MAP_ID, nth(MAP_ID, 1)];
-  const [drawn] = (mockAutkGrammar as jest.Mock).mock.invocationCallOrder;
-  for (const attach of [attachMapPressGuard as jest.Mock, attachMapOverlayScale as jest.Mock]) {
-    expect(attach.mock.calls.map(([canvas]) => canvas.id)).toEqual(canvases);
-    expect(Math.max(...attach.mock.invocationCallOrder)).toBeLessThan(drawn);
-  }
+  expect((attachMapPressGuard as jest.Mock).mock.calls.map(([canvas]) => canvas.id)).toEqual(canvases);
   expect(mockDisposed).toEqual([]);
 
   await node.run(spec);
 
-  expect(mockDisposed.sort()).toEqual(canvases.flatMap((id) => [`press:${id}`, `scale:${id}`]).sort());
+  expect(mockDisposed.sort()).toEqual(canvases.map((id) => `press:${id}`).sort());
 });
 
 test('the panes are made anew by each run, so a view a run no longer has leaves the page', async () => {

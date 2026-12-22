@@ -79,7 +79,6 @@ import {
 } from './autkHandOn';
 import { executionInputRef } from '../../utils/flowOutputRef';
 import { attachMapPressGuard } from './autkMapPressGuard';
-import { attachMapOverlayScale } from './autkMapOverlayScale';
 import {
     countedItem, describeAutkRun, emptyStateWords, featureCount, hasFeatures, totalCount,
 } from './autkRunDescriptions';
@@ -419,8 +418,8 @@ export const useAutkGrammarBehavior = (
     // held a selection.
     const heldSelectsRef = useRef<Map<string, AutkSelect>>(new Map());
     // Disposer for the map canvas's window-bound pointer listeners (the
-    // press guard) and the scale of what autk-map draws over it, cleared and
-    // re-populated on each applyGrammar run with a map, and on unmount.
+    // press guard), cleared and re-populated on
+    // each applyGrammar run with a map, and on unmount.
     const pickFixCleanupRef = useRef<(() => void) | null>(null);
     // Destroys the last run's maps and lets its grammar go, which stops its
     // plots following their elements (adapters/node/autkMapDrawing): when the
@@ -1271,11 +1270,8 @@ export const useAutkGrammarBehavior = (
         if (wrapper && arrangement) {
             laidOut = layOutPanes(wrapper, nodeId, arrangement);
             // A drag that only passes over a map, begun on a handle, a
-            // node or the pane, leaves the map's view (autkMapPressGuard),
-            // and what autk-map draws over a map is on it at every zoom of
-            // Curio's canvas (autkMapOverlayScale).
-            const disposers = laidOut.canvases.flatMap(
-                (canvas) => [attachMapPressGuard(canvas), attachMapOverlayScale(canvas)]);
+            // node or the pane, leaves the map's view (autkMapPressGuard).
+            const disposers = laidOut.canvases.map((canvas) => attachMapPressGuard(canvas));
             if (disposers.length > 0) pickFixCleanupRef.current = () => disposers.forEach((dispose) => dispose());
         }
 

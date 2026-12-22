@@ -457,10 +457,8 @@ export type MapDrawing = {
      */
     highlightColor: unknown;
     invalidValueColor: unknown;
-    /** Whether autk-map's selection editor shows beside the map (`showUi.selection`). */
-    selectionEditor: boolean;
-    /** The map's named selections (`regions`, `flows`): each one's name and color, and its regions and flows. */
-    namedSelections: Array<{ name: string; color: string; regions: number; flows: number }>;
+    /** The map's named selections, one for each of its `regions`: its name and color, and how many regions it holds. */
+    namedSelections: Array<{ name: string; color: string; regions: number }>;
     /** The rows of `flowData` whose trips the named selections hold, before its `limit`; null with none to hold them. */
     flowRows: number[] | null;
     /** What the map's `buildingAnalysis` measured, as the grammar gives it; null for a map without one, or nothing yet. */
@@ -535,12 +533,11 @@ function grammarAnswer(grammar: unknown, ask: 'getFlowRows' | 'getBuildingAnalys
  * and its layers, read from autk-map's own objects: each layer's type, the
  * features it lights and hides, each line's width, each building's top and
  * its points, the size of its points and what a raster draws, the layer its
- * legend shows and the labels of its color scale, whether its menu, legend
- * and selection editor are on the page, the heights of its terrain and how
- * its terrain tiles loaded, its named selections, and what the grammar read
- * of its trips and measured of its buildings. The drawing tools a Map Editor
- * node puts on the map are left out. The e2e tests read it
- * (`window.__curio_mapDrawing`).
+ * legend shows and the labels of its color scale, whether its menu and
+ * legend are on the page, the heights of its terrain and how its terrain
+ * tiles loaded, its named selections, and what the grammar read of its trips
+ * and measured of its buildings. The drawing tools a Map Editor node puts on
+ * the map are left out. The e2e tests read it (`window.__curio_mapDrawing`).
  */
 export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
     const map = grammarMaps(grammar)[index];
@@ -588,12 +585,10 @@ export function mapDrawingOf(grammar: unknown, index = 0): MapDrawing | null {
             : null,
         highlightColor: map.style?.getHighlightColor?.() ?? null,
         invalidValueColor: map.style?.getInvalidValueColor?.() ?? null,
-        selectionEditor: shown(ui?._selectionPanel) && ui._selectionPanel.style?.display !== 'none',
         namedSelections: selections.map((selection) => ({
             name: String(selection?.name ?? ''),
             color: String(selection?.color ?? ''),
             regions: (selection?.places ?? []).filter((place: any) => place?.kind === 'region').length,
-            flows: (selection?.flows ?? []).length,
         })),
         flowRows: Array.isArray(flowRows) ? flowRows.map(Number) : null,
         buildingAnalysis: grammarAnswer(grammar, 'getBuildingAnalysis', index),
