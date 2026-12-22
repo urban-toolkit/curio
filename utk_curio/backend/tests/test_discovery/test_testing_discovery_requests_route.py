@@ -3,7 +3,7 @@ of the Discovery Catalog for.
 
 A map that draws an aerial photo asks the photo's service for its tiles from the
 page, and the e2e tests of such maps read here that the backend asked the
-service for none (``test_frontend/utils/photo_service.py``). A request missing
+service for none (``test_frontend/utils/photos.py``). A request missing
 from the list would let them pass, so these tests hold it to what the backend
 asks, by the very function it asks for a photo's tile with.
 """
