@@ -4,11 +4,12 @@ map draws, and every tab's map lights the lines that do not join.
 A loader hands sixteen sidewalks, each named by its ``segment_id``, to a Map
 Editor whose one edit is a seventeenth that Ana drew. The Map Editor feeds an
 Autark map it is linked to, whose layer is written as a chip,
-``[!! input_0 !!]``, and picks the lines by their ``segment_id``. The lines
-fail to join in five places: Ana's own stops 2 m short of another, two paths
-cross with no corner there, a path ends on a sidewalk with no corner there, a
-line runs along another, and two lines are joined to nothing else. Bob, an
-editor she invited, has the dataflow open too, and each of them ran it.
+``[!! input_0:input_0 !!]``, which each tab reads as the table ``input_0``,
+and picks the lines by their ``segment_id``. The lines fail to join in five
+places: Ana's own stops 2 m short of another, two paths cross with no corner
+there, a path ends on a sidewalk with no corner there, a line runs along
+another, and two lines are joined to nothing else. Bob, an editor she invited,
+has the dataflow open too, and each of them ran it.
 
 Ana asks the View Analyst. On Curio's scripted model it calls
 ``network.check`` on the map, then ``view.select`` with the ten lines of those
@@ -86,7 +87,7 @@ EDIT_CODE = NOTE + "return curio_edit_features(input_0, [\n    " + json.dumps({
     "values": {"f_type": "sidewalk"},
 }) + f',\n], key="{KEY}", layer="{LAYER}")\n'
 MAP_SPEC = json.dumps({"map": {"layerRefs": [
-    {"dataRef": "[!! input_0 !!]", "title": "Sidewalks", "isPick": True, "selectFields": [KEY]},
+    {"dataRef": "[!! input_0:input_0 !!]", "title": "Sidewalks", "isPick": True, "selectFields": [KEY]},
 ]}}, indent=2)
 
 
