@@ -1907,7 +1907,8 @@ def stored_table_levels(art_id, session_id=None, saved_paths=None):
 
 #: The kinds whose ``value_str`` names the file this store wrote the value to,
 #: under ``artifacts/``. Any other kind keeps its value in the row, or, for a
-#: raster, names a file the node's own code wrote, which is never deleted here.
+#: raster, names a file: the node's own code's, which is never deleted here, or
+#: the store's own (:func:`_kept_raster_file`).
 _STORED_FILE_KINDS = ("dataframe", "geodataframe", "list", "dict")
 
 
@@ -1923,6 +1924,15 @@ def _stored_file(kind, value_str):
         return None
 
 
+def _kept_raster_file(art_id, value_str):
+    """The file the store keeps the raster *art_id* in, whose row names
+    *value_str*: the one an isolated run's raster is moved into, named after
+    its artifact (``staging.persist_output``). None for a row that names
+    another file."""
+    path = _file_under((_shared_data_dir() / "artifacts").resolve(), value_str)
+    return path if path is not None and path.stem == str(art_id) else None
+
+
 def _session_rows(con, session_ids):
     placeholders = ",".join("?" for _ in session_ids)
     return con.execute(
@@ -1935,8 +1945,9 @@ def _session_rows(con, session_ids):
 
 def describe_session_artifacts(session_ids) -> dict:
     """``{session id: {"bytes", "ids"}}``: the artifacts each session made, by
-    id, and how many bytes they hold, the files they were written to, the
-    files their runs wrote (``output_files``) and the values their rows keep."""
+    id, and how many bytes they hold, the files they were written to, the file
+    the store keeps a raster in among them, the files their runs wrote
+    (``output_files``) and the values their rows keep."""
     from utk_curio.sandbox.util.output_files import folder_bytes
 
     session_ids = list(session_ids)
@@ -1951,7 +1962,7 @@ def describe_session_artifacts(session_ids) -> dict:
         con.close()
     for art_id, session_id, kind, value_str, blob_bytes, json_bytes in rows:
         size = (blob_bytes or 0) + (json_bytes or 0) + folder_bytes(str(art_id))
-        path = _stored_file(kind, value_str)
+        path = _kept_raster_file(art_id, value_str) if kind == "raster" else _stored_file(kind, value_str)
         if path is not None:
             with contextlib.suppress(OSError):
                 size += path.stat().st_size
@@ -1973,10 +1984,24 @@ def _rows_naming_run_files(con) -> list:
     ).fetchall()
 
 
+def _rasters_still_named(con, files) -> set:
+    """Those of *files*, by the name a raster's row gave each, that a raster's
+    row names now: a run in this process that hands a raster on keeps the name
+    it was opened by."""
+    if not files:
+        return set()
+    placeholders = ",".join("?" for _ in files)
+    return {name for (name,) in con.execute(
+        f"SELECT value_str FROM artifacts WHERE kind = 'raster' AND value_str IN ({placeholders})", files,
+    ).fetchall()}
+
+
 def forget_session_artifacts(session_ids) -> int:
     """Delete every artifact the sessions made: its row, the file the store
-    wrote its value to, and the folder of the files its run wrote, unless a
-    remaining row names a file there. Returns how many rows went."""
+    wrote its value to or keeps its raster in, and the folder of the files its
+    run wrote, unless a remaining row names that raster or a file there. A
+    raster's map tiles go with its file (``app/map_tiles.py``). Returns how
+    many rows went."""
     from utk_curio.sandbox.util.output_files import folders_named_by, forget_run_output
 
     session_ids = list(session_ids)
@@ -1989,10 +2014,14 @@ def forget_session_artifacts(session_ids) -> int:
         placeholders = ",".join("?" for _ in session_ids)
         con.execute(f"DELETE FROM artifacts WHERE session_id IN ({placeholders})", session_ids)
         named = folders_named_by(_rows_naming_run_files(con))
+        rasters = _rasters_still_named(con, [row[3] for row in rows if row[2] == "raster"])
     finally:
         con.close()
     for art_id, _session_id, kind, value_str, _blob, _json in rows:
-        path = _stored_file(kind, value_str)
+        if kind == "raster":
+            path = None if value_str in rasters else _kept_raster_file(art_id, value_str)
+        else:
+            path = _stored_file(kind, value_str)
         if path is not None:
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()

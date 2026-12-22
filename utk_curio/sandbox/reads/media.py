@@ -600,6 +600,7 @@ def stretched(src, *, edge: int = THUMB_EDGE, max_pixels: int | None = None):
     more cells than that is refused (:class:`Unavailable`) before any of it
     is read."""
     import numpy as np
+    import rasterio
     from PIL import Image
     from rasterio.enums import Resampling
 
@@ -608,7 +609,11 @@ def stretched(src, *, edge: int = THUMB_EDGE, max_pixels: int | None = None):
     width = max(1, int(src.width / max(scale, 1)))
     height = max(1, int(src.height / max(scale, 1)))
     bands = list(range(1, min(src.count, 3) + 1))
-    data = src.read(bands, out_shape=(len(bands), height, width), resampling=Resampling.average)
+    # In this thread alone: GDAL decodes the tiles of a JPEG 2000 file in
+    # threads of its own, where rasterio hears of no error, and the cells that
+    # do not decode would be drawn black (test_a_jpeg_2000_cut_short_has_no_picture).
+    with rasterio.Env(GDAL_NUM_THREADS="1"):
+        data = src.read(bands, out_shape=(len(bands), height, width), resampling=Resampling.average)
     nodata = src.nodata
     data = data.astype("float64")
     if nodata is not None:

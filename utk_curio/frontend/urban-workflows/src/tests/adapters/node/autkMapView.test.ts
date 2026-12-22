@@ -9,7 +9,9 @@
  * after that fit while the run loaded: then autk-map fits it again.
  */
 import * as path from "path";
-import { drawnExtent, frameMaps, keepMapViews, mapViews, sizedOffCanvas, sizeMapsToCanvas } from "../../../adapters/node/autkMapView";
+import {
+  drawnExtent, drawsImageryIn, frameMaps, keepMapViews, mapViews, sizedOffCanvas, sizeMapsToCanvas,
+} from "../../../adapters/node/autkMapView";
 import { autkCoreBuild } from "../../_support/autkComputeStandIns";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
 import { fittedCamera, rendererAt, resizedWithTheWindow, unseen, withFitBounds } from "../../_support/autkMapFit";
@@ -337,6 +339,31 @@ describe("frameMaps", () => {
     expect(first.map.camera.resetCamera).toHaveBeenCalledTimes(1);
     expect(second.map.camera.resetCamera).toHaveBeenCalledTimes(1);
     expect(first.map.camera.resetCamera.mock.calls[0][1]).toEqual([40, -10, 0]);
+  });
+
+  test("a map that draws an input as map tiles is framed on its layers and the image together, on the image alone with no layer, and by its R key", () => {
+    const both = fakeMap([flatLayer(0, 0, 1200, 700)]);
+    const alone = fakeMap([]);
+    // In the world's coordinates, east and north of ORIGIN, round which the layer lies.
+    for (const { map } of [both, alone]) drawsImageryIn(map, [1600, 2100, 3000, 3000]);
+    frameMaps(grammarThatRan({ map: [ONE_MAP.map, { layerRefs: [] }] }, both.map, alone.map));
+    const framed = ({ map }: typeof both) => map.camera.resetCamera.mock.calls[0].slice(0, 3);
+    const viewOn = (extent: number[]) => {
+      const { up, lookAt, eye } = fittedCamera(extent, 0, 1.6, FOVY);
+      return [up, lookAt, eye];
+    };
+    expect(framed(both)).toEqual(viewOn([-600, -350, 2000, 1000]));
+    expect(framed(alone)).toEqual(viewOn([600, 100, 2000, 1000]));
+    alone.map.camera.resetCamera.mockClear();
+    alone.map.resetCamera();
+    expect(framed(alone)).toEqual(viewOn([600, 100, 2000, 1000]));
+  });
+
+  test("an image with no place in the map's CRS is left out of the framing", () => {
+    const { map } = fakeMap([flatLayer(0, 0, 1200, 700)]);
+    drawsImageryIn(map, [1600, 2100, Infinity, 3000]);
+    frameMaps(grammarThatRan(ONE_MAP, map));
+    expect(map.camera.resetCamera.mock.calls[0][2]).toEqual(fittedCamera([-600, -350, 600, 350], 0, 1.6, FOVY).eye);
   });
 });
 

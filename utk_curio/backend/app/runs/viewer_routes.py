@@ -134,6 +134,18 @@ def get_output_raster(project_id: str):
     return error or relay_raster(request.args["fileName"], entry.session_id, account=_reader_of(project_id, entry))
 
 
+@dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/map-tiles", methods=["POST"])
+def link_map_tiles(project_id: str):
+    """``{fileName, part}``: a link to the map tiles of a raster, or of a
+    table of a raster collection's files, that a card of this dashboard reads,
+    one of the dataflow's saved outputs or what a viewer's run made
+    (``projects/map_tiles.linked`` says what it answers). Its tiles are read
+    at ``/api/projects/<id>/map-tiles/<z>/<x>/<y>``, as a canvas's are."""
+    from utk_curio.backend.app.projects import map_tiles
+
+    return map_tiles.linked(lambda asked: map_tiles.on_a_dashboard(project_id, asked, token=_token()))
+
+
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/output-file", methods=["GET"])
 def get_output_file(project_id: str):
     """``/output-file`` for a file a viewer's run wrote on this dashboard: a

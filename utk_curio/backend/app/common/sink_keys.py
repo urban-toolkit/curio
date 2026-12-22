@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Callable, Iterable, Mapping
 
 from utk_curio.backend.app.agents.infrastructure import llm_configs
+from utk_curio.backend.app.common import signed_links
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.users import connection_keys, source_keys
 from utk_curio.common import redaction
@@ -394,22 +395,29 @@ def scrubbed_response(response):
     return response
 
 
+def _put_through(record: logging.LogRecord, clean: Callable[[str], str]) -> None:
+    """*record* with its message and its traceback as *clean* leaves them."""
+    message = record.getMessage()
+    cleaned = clean(message)
+    if cleaned != message:
+        record.msg, record.args = cleaned, ()
+    text = record.exc_text
+    if not text and record.exc_info:
+        text = logging.Formatter().formatException(record.exc_info)
+    if text:
+        cleaned = clean(text)
+        if cleaned != text:
+            record.exc_info, record.exc_text = None, cleaned
+
+
 def _log_record_factory(previous: Callable) -> Callable:
     def make(*args, **kwargs):
         record = previous(*args, **kwargs)
         try:
+            _put_through(record, signed_links.without_tokens)
             scrubber = keys(ask=False)
-            if not scrubber:
-                return record
-            message = record.getMessage()
-            scrubbed = scrubber.text(message)
-            if scrubbed != message:
-                record.msg, record.args = scrubbed, ()
-            if record.exc_info and not record.exc_text:
-                text = logging.Formatter().formatException(record.exc_info)
-                scrubbed = scrubber.text(text)
-                if scrubbed != text:
-                    record.exc_info, record.exc_text = None, scrubbed
+            if scrubber:
+                _put_through(record, scrubber.text)
         except Exception:
             # A record whose message cannot be made is logged as it is.
             pass
@@ -421,9 +429,11 @@ def _log_record_factory(previous: Callable) -> Callable:
 
 
 def install_log_scrub() -> None:
-    """Scrub every log record of the keys of the scope it is made in and of
-    this Curio's own, as it is made, so every handler gets it scrubbed. A
-    factory that scrubs already stays as it is."""
+    """Scrub every log record of the token of every signed link
+    (``signed_links.without_tokens``), whatever keys are saved, and of the
+    keys of the scope it is made in and of this Curio's own, as it is made,
+    so every handler gets it scrubbed. A factory that scrubs already stays
+    as it is."""
     own_keys()
     with _lock:
         previous = logging.getLogRecordFactory()

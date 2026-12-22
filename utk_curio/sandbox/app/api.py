@@ -12,6 +12,7 @@ import os
 from utk_curio.sandbox.app.worker import _worker_init, execute_code, execute_js_code, chdir_locked
 from utk_curio.sandbox.util import package_modules as package_modules_util
 from utk_curio.sandbox.util.catalog_helpers import dataset_refs
+from utk_curio.sandbox.util.collections import shape_collections
 from utk_curio.sandbox.util.input_names import parse_slots
 from utk_curio.sandbox.util.secrets import shape_secrets
 from utk_curio.sandbox.util.db import connection_in_use
@@ -1230,12 +1231,15 @@ MIN_SWEEP_AGE_MS = 24 * 3600 * 1000
 
 @app.route('/artifacts/sweep', methods=['POST'])
 @require_sandbox_token
-@holds_duckdb
 def artifacts_sweep():
     """Delete what the store holds that was made before ``madeBefore``, epoch
-    milliseconds, and no kept run holds (``parsers.forget_made_before``)."""
+    milliseconds, and no kept run holds (``parsers.forget_made_before``), then
+    the sources of map tiles that are done with, a raster's whose file went
+    among them (``map_tiles.sweep``). The store's connection is held for the
+    first alone, since the second looks at files."""
     import time
 
+    from utk_curio.sandbox.app import map_tiles
     from utk_curio.sandbox.util.parsers import forget_made_before
 
     body = request.get_json(silent=True) or {}
@@ -1244,7 +1248,9 @@ def artifacts_sweep():
         abort(400, "madeBefore must be a time in epoch milliseconds")
     if made_before > int(time.time() * 1000) - MIN_SWEEP_AGE_MS:
         abort(400, "the store keeps what it made in the last day")
-    return jsonify({'forgotten': forget_made_before(made_before)})
+    with connection_in_use():
+        forgotten = forget_made_before(made_before)
+    return jsonify({'forgotten': forgotten, 'mapTiles': map_tiles.sweep()})
 
 
 @app.route('/raster', methods=['GET'])
@@ -1577,17 +1583,7 @@ def exec():
     # bucket read in place through its mount has the mount's folder as its
     # root and a tail before each relpath, or why its mount is down
     # (unavailable). The isolated path hands the entries to the child as they are.
-    collections = request.json.get('collections') or {}
-    if not isinstance(collections, dict):
-        collections = {}
-    collections = {
-        str(key): {
-            k: str(v) for k, v in value.items()
-            if k in ('root', 'objects', 'kind', 'tail', 'unavailable') and v
-        }
-        for key, value in list(collections.items())[:32]
-        if isinstance(value, dict)
-    }
+    collections = shape_collections(request.json.get('collections'))
     media_dir = request.json.get('media_dir') or None
     # {modelId: folder} for the code's curio_load_model("<id>") calls, resolved by
     # the backend from the account's Model Catalog, like dataset_paths.
@@ -1843,6 +1839,81 @@ def _named_file(kind, entry):
     if beneath is not None:
         raise reads.ReadRefused(400, 'bad-read', 'this read names its files by their paths alone')
     return reads.file_the_backend_names(entry['path'])
+
+
+@app.route('/map-tiles/open', methods=['POST'])
+@require_sandbox_token
+def open_map_tiles():
+    """Open the output ``fileName`` names, its ``part`` when it has several,
+    from its saved output's file (``savedPath``) first, as a source of map
+    tiles, under the session and for the account the request names, as
+    ``/raster`` reads one (``map_tiles.opened``). Answers ``{state, key,
+    ...}``: 200 ``ready``, whose ``oneFile`` says it is a raster of one file
+    alone, or 202 ``preparing`` at once, while it is made ready in the
+    background. A table of raster files is answered with its
+    ``collections`` alone, until the backend asks again with where their files
+    are (``collections``, ``indexes`` and ``opensAs``). The store's connection
+    is held only while the output is opened."""
+    from utk_curio.sandbox.app import map_tiles
+
+    who = _read_for()
+
+    def opened():
+        answer, status = map_tiles.opened(
+            request.get_json(silent=True), session_id=_read_session(), account=who["user_key"],
+            owners=who["library_keys"],
+        )
+        return jsonify(answer), status
+
+    return _map_tiles_answer(opened)
+
+
+@app.route('/map-tiles/tile', methods=['GET'])
+@require_sandbox_token
+def map_tile():
+    """The map tile ``z``, ``x``, ``y`` of the source whose key the request's
+    ``map_tiles.KEY_HEADER`` holds, a WebP (``map_tiles.tile``). The caller's
+    address is in ``map_tiles.ADDRESS_HEADER``, as a digest, and
+    ``map_tiles.VISITOR_HEADER`` says it is a dashboard's visitor or a hosted
+    guest. The key is in no URL, no header of the answer and no line of the
+    log."""
+    from utk_curio.common import map_tiles as shared
+    from utk_curio.sandbox.app import map_tiles
+
+    try:
+        z, x, y = (int(request.args.get(name, '')) for name in ('z', 'x', 'y'))
+    except ValueError:
+        return jsonify({'error': 'bad-request', 'message': 'z, x and y are whole numbers'}), 400
+
+    def drawn():
+        picture = map_tiles.tile(
+            request.headers.get(shared.KEY_HEADER, ''), z, x, y,
+            address=request.headers.get(shared.ADDRESS_HEADER, ''),
+            visitor=request.headers.get(shared.VISITOR_HEADER) == '1',
+        )
+        return Response(picture, mimetype=shared.TILE_TYPE)
+
+    return _map_tiles_answer(drawn)
+
+
+def _map_tiles_answer(answer):
+    """What a map tile route answers: what *answer* makes; its refusal, with its
+    status and ``{error, message}``; or 503 for anything else that stopped it,
+    which the log names, without the source's key."""
+    import traceback as _tb
+
+    from utk_curio.sandbox import reads
+    from utk_curio.sandbox.util.map_tile_store import without_keys
+
+    try:
+        return answer()
+    except reads.ReadRefused as refused:
+        return jsonify({'error': refused.code, 'message': str(refused)}), refused.status
+    except ReadInAChild:
+        raise
+    except Exception:  # noqa: BLE001 - the map is told that it cannot be read now
+        print(f"[sandbox {request.path}] failed\n{without_keys(_tb.format_exc())}", file=sys.__stderr__, flush=True)
+        return jsonify({'error': 'unavailable', 'message': 'it cannot be read now; try again in a moment'}), 503
 
 
 def _no_read_made_here(view):
