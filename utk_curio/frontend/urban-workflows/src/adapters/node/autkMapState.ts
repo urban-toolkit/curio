@@ -129,9 +129,10 @@ export function pickingTableOf(
  * is on (*layerId*). The table is that layer's, even when another one picks by
  * then: the map's menu can move picking from one layer to another, and what
  * was picked on the first is then reported empty. Null for a layer that *spec*
- * does not list on that map, whose numbers are no rows: a basemap's map tiles,
- * or a layer autk-grammar adds itself (the circles of a `flowData`). Null too
- * for a *mapId* that names no map among *panes*, those of *spec*.
+ * does not list on that map, whose numbers are no rows: a basemap's map tiles
+ * (`tilesPickedOn`), or a layer autk-grammar adds itself (the circles of a
+ * `flowData`). Null too for a *mapId* that names no map among *panes*, those
+ * of *spec*.
  *
  * A pick that names no map is on the map that draws *layerId*, else the first.
  * When either name is missing, the table is that of the layer that picks now,
@@ -153,6 +154,33 @@ export function pickOn(
         return table === null ? null : { index, entry, table };
     }
     return { index, entry, table: pickingTableOf(grammar, spec, layerId, mapId, panes) ?? pickLayerOf(entry) };
+}
+
+/** The layer of *map* that draws its basemap's map tiles, or null when it draws none. */
+export function tileLayerOf(map: any): any | null {
+    return layersOf(map).find((layer) => layer?.layerInfo?.typeLayer === 'tiles') ?? null;
+}
+
+/**
+ * The map whose basemap a pick was made on, with its entry of *spec* and the
+ * zoom of the map tiles picked, as the map drew them (`pickZoom`): the pick's
+ * numbers are tiles of that zoom (utils/references/tileSelections). *mapId*
+ * and *layerId* are those of autk-grammar's `map:picking`, as `pickOn` reads
+ * them, whichever layer picks by then. Null for a pick on any other layer, one
+ * *spec* lists on that map under the basemap's title among them.
+ */
+export function tilesPickedOn(
+    grammar: any,
+    spec: any,
+    mapId: string | number | undefined,
+    layerId: string | undefined,
+    panes?: ViewPanes | null,
+): { index: number; entry: any; zoom: number } | null {
+    if (mapId === undefined || layerId === undefined) return null;
+    const { index, map, refs } = pickedMap(grammar, spec, layerId, mapId, panes);
+    const tiles = tileLayerOf(map);
+    if (tiles?.layerInfo?.id !== layerId || tableOfLayer(refs, layerId) !== null) return null;
+    return { index, entry: mapEntries(spec)[index], zoom: tiles.pickZoom };
 }
 
 /** The features a map draws of each table, and the input row each of its positions stands for, read back once a draw. */
@@ -467,7 +495,7 @@ export type DrawnTiles = {
 
 /** The map tiles *map* draws, of an input or of a tile service, or null when it draws none. */
 export function drawnTilesOf(map: any): DrawnTiles | null {
-    const layer = layersOf(map).find((each) => each?.layerInfo?.typeLayer === 'tiles');
+    const layer = tileLayerOf(map);
     const title = idOf(layer);
     if (!title) return null;
     // The map finds the tiles its view needs as it draws a frame: it has none before its first.

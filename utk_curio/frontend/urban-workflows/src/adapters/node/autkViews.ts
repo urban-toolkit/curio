@@ -26,6 +26,7 @@
 import type { ViewArrangement, ViewPane } from '@urban-toolkit/autk-grammar';
 import { autkViewProblem } from '../../contracts/autkGrammar';
 import { autkWorkspaceOf } from './autkDataCompile';
+import { grammarMaps } from './autkMapDrawing';
 
 /** A document's views as autk-grammar's `arrangeViews` places them: one pane per view, maps first. */
 export type ViewPanes = readonly ViewPane[];
@@ -248,13 +249,21 @@ export function receivedByView<T extends { toView?: unknown }>(
     return { whole, byView };
 }
 
-/** What a view of a node lights: a table on one of its maps, by the map's index, or one of its plots, by its key. */
+/**
+ * What a view of a node lights: a table on one of its maps, by the map's
+ * index, the map tiles a map draws under its layers, by the title of its
+ * basemap and the tiles' numbers, or one of its plots, by its key.
+ */
 export type LitView =
     | { kind: 'map'; index: number; table: string; positions: number[] }
+    | { kind: 'tiles'; index: number; title: string; positions: number[] }
     | { kind: 'plot'; plot: string; positions: number[] };
 
-const litKey = (view: LitView): string =>
-    view.kind === 'map' ? `map:${view.index}:${view.table}` : `plot:${view.plot}`;
+/** The key `lightViews` knows *view* by among what it last asked a grammar to light. */
+export const litKey = (view: LitView): string => {
+    if (view.kind === 'tiles') return `tiles:${view.index}`;
+    return view.kind === 'map' ? `map:${view.index}:${view.table}` : `plot:${view.plot}`;
+};
 
 /**
  * Ask *grammar* to light each of *views* that lights other positions than it
@@ -266,13 +275,18 @@ const litKey = (view: LitView): string =>
  * `links` join it to, and one lit on a map to the plots linked to it, so a
  * view whose own positions did not change is not asked again, and a clear
  * never undoes what a view's light carried on to another.
+ *
+ * Map tiles are lit on the map itself: autk-grammar reads a basemap's title as
+ * a table's name when any map has a layer of that name.
  */
 export function lightViews(grammar: any, views: readonly LitView[], lit: Map<string, string>): void {
     const asked = new Map<string, LitView>();
     for (const view of views) if (!asked.has(litKey(view))) asked.set(litKey(view), view);
     const changed = [...asked.values()].filter((view) => lit.get(litKey(view)) !== JSON.stringify(view.positions));
     const call = (view: LitView) => {
-        if (view.kind === 'map') {
+        if (view.kind === 'tiles') {
+            grammarMaps(grammar)[view.index]?.setSelection?.(view.title, view.positions);
+        } else if (view.kind === 'map') {
             if (view.positions.length === 0) grammar?.clearHighlightOnMap?.(view.table, view.index);
             else grammar?.highlightOnMap?.(view.table, view.positions, view.index);
         } else if (view.positions.length === 0) {
