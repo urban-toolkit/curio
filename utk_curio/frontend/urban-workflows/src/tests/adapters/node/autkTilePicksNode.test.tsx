@@ -173,6 +173,10 @@ const A_COUNT = { name: "many", node: "map", column: "tile_id", count: SELECTION
 /** What `tag` reads the node by. */
 const READ = { view: undefined, column: "tile_id" };
 
+/** The View Analyst's selection of the tiles *values*, as the dataflow holds it for the node's one view. */
+const asked = (values: string[], changeId = "change-1") =>
+    ({ [NODE_VIEW]: { field: "tile_id", values, agent: "View Analyst", changeId } });
+
 /** What reaches the node from a chart linked to it whose marks *points* are selected. */
 const chart = (points: object[], more: object = {}) => [{
     nodeId: "chart", priority: 1, ...more,
@@ -572,9 +576,6 @@ describe("a run that draws no map", () => {
 });
 
 describe("an agent's selection of map tiles", () => {
-    /** The View Analyst's selection of the tiles *values*, as the dataflow holds it for the node's one view. */
-    const asked = (values: string[], changeId = "change-1") =>
-        ({ [NODE_VIEW]: { field: "tile_id", values, agent: "View Analyst", changeId } });
     /** The dataflow brings the node *selections* in place of those it holds in *data*. */
     const bring = async (node: Node, data: Record<string, unknown>, selections: object) => {
         data.sharedSelections = selections;
@@ -671,6 +672,33 @@ describe("an agent's selection of map tiles", () => {
         expect(lastTold(node)).toEqual({ autk_selection: ofTiles([NW], { agentChange: null }) });
     });
 
+    test("stays out of the map drawn again once a person's own pick took its place, as its tag says, until Show", async () => {
+        const node = mount(ON_TILES, "", { sharedSelections: asked([ALL_FOUR]) });
+        await node.play();
+        const dismissed = { changeId: "change-1", state: "dismissed", here: 4, count: 4, kind: "map" };
+        // One of its tiles dropped.
+        await pick([NW, NE, SW]);
+        forget(node);
+        tagged(tag([NW, NE, SW]));
+        await node.play();
+        expect(lit()).toEqual([NW, NE, SW]);
+        expect(told(node)).toEqual([{ autk_selection: ofTiles([NW, NE, SW], { drawnAgain: true }) }]);
+        expect(kept.mock.calls).toEqual([[[READ], lastTold(node)]]);
+        expect(status()).toEqual(dismissed);
+        // All of them let go.
+        await pick([]);
+        forget(node);
+        tagged(tag([]));
+        await node.play();
+        expect(lit()).toEqual([]);
+        expect(node.interactions).not.toHaveBeenCalled();
+        expect(status()).toEqual(dismissed);
+        act(() => showAgentSelection("map", NODE_VIEW));
+        await settled();
+        expect(lit()).toEqual([NW, NE, SW, SE]);
+        expect(status()).toMatchObject({ state: "shown" });
+    });
+
     test("is gone on a map where a layer takes the picks", async () => {
         const node = mount({ map: { basemap: TILES, layerRefs: [{ dataRef: "input_0", isPick: true }] } }, FROM_WALKS, { sharedSelections: asked([NW]) });
         await node.play();
@@ -732,21 +760,38 @@ describe("where a map of a tile service's image opens", () => {
         return [right / depth, up / depth];
     };
 
+    /** How much of the canvas's height, of 2, the tile *id* takes. */
+    const heightOf = (id: string) => onCanvas(id)[1] - onCanvas(id, 0, 1)[1];
+    /** The map shows all of the tile *id*, as large as it fits. */
+    const opensOn = (id: string) => {
+        expect(heightOf(id)).toBeGreaterThan(1.6);
+        const [west, north] = onCanvas(id);
+        const [east, south] = onCanvas(id, 1, 1);
+        expect(Math.max(-west, east, -south, north)).toBeLessThan(1);
+    };
+
     beforeEach(() => { mint.mockResolvedValue(tileServiceLink()); });
 
     test("is on the tiles selected on it again, and on the whole image with none", async () => {
         const node = mount({ map: { basemap: image(15) } }, FROM_COUNTY);
         await node.play();
-        /** How much of the canvas's height, of 2, the tile takes. */
-        const height = () => onCanvas(TILE)[1] - onCanvas(TILE, 0, 1)[1];
-        expect(height()).toBeLessThan(0.3);
+        expect(heightOf(TILE)).toBeLessThan(0.3);
         tagged(tag([TILE]));
         await node.play();
         expect(lit(0, 15)).toEqual([TILE]);
-        expect(height()).toBeGreaterThan(1.6);
-        const [west, north] = onCanvas(TILE);
-        const [east, south] = onCanvas(TILE, 1, 1);
-        expect(Math.max(-west, east, -south, north)).toBeLessThan(1);
+        opensOn(TILE);
+    });
+
+    test("is on the tiles of an agent's selection it shows, and on a person's own that took its place", async () => {
+        const OWN = "15/8402/12182";
+        const node = mount({ map: { basemap: image(15) } }, FROM_COUNTY, { sharedSelections: asked([TILE]) });
+        await node.play();
+        opensOn(TILE);
+        await pick([OWN]);
+        tagged(tag([OWN]));
+        await node.play();
+        expect(lit(0, 15)).toEqual([OWN]);
+        opensOn(OWN);
     });
 
     test("is where its document's camera says, tiles selected on it or not", async () => {

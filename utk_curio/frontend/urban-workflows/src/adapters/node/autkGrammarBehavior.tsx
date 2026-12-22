@@ -988,11 +988,16 @@ export const useAutkGrammarBehavior = (
 
     // The map tiles people select on this node's maps, by their basemaps
     // (autkTileSelection): what a draw puts back, and what each map lights.
-    /** The tiles of *map*, among the views of *panes*, that the agent's selection the dataflow holds for it stands for. */
+    /**
+     * The tiles of *map*, among the views of *panes*, that the agent's
+     * selection the dataflow holds for it stands for: null once a person's own
+     * took its place in this tab.
+     */
     const agentTilesFor = (map: TileMap, panes: ViewPanes | null): AgentTiles | null => {
         const key = agentKeyOfView({ kind: 'map', index: map.index }, panes ?? []);
         const entry = key === null ? undefined : agentEntriesRef.current[key];
-        return entry ? agentTilesOn(map, entry) : null;
+        if (key === null || !entry || agentDismissedRef.current.get(key) === entry.changeId) return null;
+        return agentTilesOn(map, entry);
     };
     /**
      * What a draw does of the tags on the node, given the maps *grammar* drew
@@ -2462,11 +2467,15 @@ export const useAutkGrammarBehavior = (
                     heldSelectsRef.current = after.held;
                     if (after.emptied.length > 0 || after.held.size > 0) tell(after.told);
                     // The new views show no agent's selection yet, nor the select
-                    // one went back to: each entry goes back in them, and a
-                    // person's pick that took its place is gone with the draw.
+                    // one went back to: each entry goes back in them. A person's
+                    // pick of rows that took its place is gone with the draw,
+                    // and one of map tiles keeps it, as on a chart.
                     agentShownRef.current.clear();
                     agentBeforeRef.current.clear();
-                    agentDismissedRef.current.clear();
+                    for (const key of [...agentDismissedRef.current.keys()]) {
+                        const view = agentViewOf(key), entry = agentEntriesRef.current[key];
+                        if (!view || !entry || !agentTilesIn(view, entry)) agentDismissedRef.current.delete(key);
+                    }
                     agentRestoredRef.current.clear();
                     lostSelectsRef.current = after.emptied.filter(([key]) => keys.includes(key));
                 }
