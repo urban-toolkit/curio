@@ -63,24 +63,27 @@ def _opened_files(table, held, work):
     )[0]["source"]
 
 
-@pytest.fixture
-def scenes(tmp_path):
-    """Three files of a collection: a red one, a green one that lies on its
-    last 32 columns and has no data in its first 16, and, past a gap of 76, a
-    blue one."""
-    folder = tmp_path / "scenes"
-    folder.mkdir()
+def _scenes_in(folder):
+    """Three files of a collection, in the new *folder*: a red one, a green one
+    that lies on its last 32 columns and has no data in its first 16, and,
+    past a gap of 76, a blue one."""
+    folder.mkdir(parents=True)
     red, green, blue = (_flat(*color, side=128) for color in ((220, 30, 30), (30, 200, 30), (30, 30, 210)))
     green[:, :, :16] = 0
-    files = [
+    return [
         _write(folder / name, cells, transform=_placed((at, 0)), nodata=0)
         for name, at, cells in (("red.tif", 0, red), ("green.tif", 96, green), ("blue.tif", 300, blue[:, :, :64]))
     ]
-    return folder, files
 
 
-#: Each color of :func:`scenes`'s files, from its first column to its last.
+#: Each color of those files, from its first column to its last.
 SEEN = [((0, 112), (220, 30, 30)), ((112, 224), (30, 200, 30)), ((300, 364), (30, 30, 210))]
+
+
+@pytest.fixture
+def scenes(tmp_path):
+    """:func:`_scenes_in`'s files, and their folder."""
+    return tmp_path / "scenes", _scenes_in(tmp_path / "scenes")
 
 
 @pytest.mark.parametrize("read_from", ["cells", "built"])
