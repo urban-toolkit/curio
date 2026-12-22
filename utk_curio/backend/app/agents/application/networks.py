@@ -296,10 +296,11 @@ def _reads_of(who: dict, held: node_outputs.Held) -> tuple:
 
 
 def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.Held, asked: dict) -> dict:
-    """What the sandbox answers *asked*, one ``check`` or one ``match``, of the
-    layers *tables* names that *feed* brings the map *drawn*, or of every one
-    it brings with None, read from *held* (``output_reads.map_network``).
-    Raises ``output_reads.MatchRefused`` when it refuses."""
+    """What the sandbox answers *asked*, one ``check``, one ``fix`` or one
+    ``match``, of the layers *tables* names that *feed* brings the map
+    *drawn*, or of every one it brings with None, read from *held*
+    (``output_reads.map_network``). Raises ``output_reads.MatchRefused`` when
+    it refuses."""
     from utk_curio.backend.app.projects import output_reads
 
     ones = one_tables(workflow, feed.node_id, held.ref)
