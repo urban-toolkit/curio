@@ -1,4 +1,4 @@
-"""Skills in the Skill Catalog: the skills an account sees, one skill's text, an agent's skills and the account's changes to them, a chat's skills, and an account's own skills, imported, exported, published and removed.
+"""Skills in the Skill Catalog: the skills an account sees, one skill's text and pictures, an agent's skills and the account's changes to them, a chat's skills, and an account's own skills, imported, exported, published and removed.
 
 Presentation layer of the agents package: the handlers of
 ``application/skill_catalog.py`` and ``application/skill_lifecycle.py``,
@@ -22,6 +22,7 @@ from __future__ import annotations
 import io
 import json
 
+from flask import Response
 from flask import g
 from flask import jsonify
 from flask import request
@@ -88,8 +89,20 @@ def list_skills():
 @require_auth
 @_map_agent_errors
 def read_skill(name: str):
-    """One skill's text as an agent reads it, and its other files."""
+    """One skill's text as an agent reads it, its other files, and which of
+    them are pictures."""
     return jsonify(agents_services.skill_text(_user_dir_key(g.user), name)), 200
+
+
+@agents_bp.route("/skills/<name>/pictures/<path:path>", methods=["GET"])
+@require_auth
+@_map_agent_errors
+def read_skill_picture(name: str, path: str):
+    """One of a skill's pictures, a PNG or a JPEG as its bytes say, served as
+    a turn's picture is (``nosniff``, never cached); 404 for any other path."""
+    data, media_type = agents_services.skill_picture(_user_dir_key(g.user), name, path)
+    return Response(data, mimetype=media_type,
+                    headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"})
 
 
 @agents_bp.route("/skills/<name>/export", methods=["GET"])

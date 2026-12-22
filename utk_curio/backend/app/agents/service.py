@@ -60,6 +60,7 @@ from utk_curio.backend.app.agents.application.skill_catalog import (
     remove_skill,
     restore_skills,
     run_skills,
+    skill_picture,
     skill_text,
     skills_listing,
 )
@@ -205,6 +206,7 @@ __all__ = [
     "remove_skill",
     "restore_skills",
     "run_skills",
+    "skill_picture",
     "skill_text",
     "skills_listing",
     "check_import",

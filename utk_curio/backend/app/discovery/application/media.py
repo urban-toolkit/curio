@@ -877,11 +877,26 @@ _FRAME_MARKERS = frozenset({0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA
 
 
 def jpeg_size(jpeg: bytes) -> tuple[int, int] | None:
-    """The width and height a JPEG's frame header gives, found by walking
-    the markers from its start, each segment skipped by the length it
-    gives: None when *jpeg* does not start as a JPEG, or its frame header
-    is not whole, or does not come before its scan or its end. Nothing
-    past the header is read, and nothing is decoded."""
+    """The width and height a JPEG's frame header gives (:func:`_jpeg_frame`);
+    None when it gives none."""
+    frame = _jpeg_frame(jpeg)
+    return None if frame is None else frame[1:]
+
+
+def jpeg_is_whole(jpeg: bytes) -> bool:
+    """Whether a JPEG goes on to its end mark, which one cut short does not
+    hold. The end mark of a thumbnail it holds comes before its own frame
+    header. Nothing is decoded."""
+    frame = _jpeg_frame(jpeg)
+    return frame is not None and b"\xff\xd9" in jpeg[frame[0]:]
+
+
+def _jpeg_frame(jpeg: bytes) -> tuple[int, int, int] | None:
+    """Where a JPEG's frame header starts, and the width and height it
+    gives, found by walking the markers from its start, each segment skipped
+    by the length it gives: None when *jpeg* does not start as a JPEG, or its
+    frame header is not whole, or does not come before its scan or its end.
+    Nothing past the header is read, and nothing is decoded."""
     if not jpeg.startswith(b"\xff\xd8"):
         return None
     at = 2
@@ -905,7 +920,7 @@ def jpeg_size(jpeg: bytes) -> tuple[int, int] | None:
                 return None
             height = int.from_bytes(jpeg[at + 5:at + 7], "big")
             width = int.from_bytes(jpeg[at + 7:at + 9], "big")
-            return width, height
+            return at, width, height
         at += 2 + length
     return None
 
