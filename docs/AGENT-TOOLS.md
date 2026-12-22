@@ -46,7 +46,7 @@ Reads come first, then changes, then proposals, as an agent's details list them.
 | `dataset.install` | Propose adding a dataset | Proposes adding a dataset of your Data Catalog to this dataflow | Proposes | Dataset Finder |
 | `package.install` | Propose a package install | Proposes adding a Node Catalog package to this dataflow, through the package's install review | Proposes | Researcher, Node Builder |
 | `package.draft.apply` | Propose a package draft | Proposes a new node package, or a change to one, built and shown for review with its code, its libraries and a preview | Proposes | Researcher, Node Builder, Dataflow Builder |
-| `discovery.acquire` | Propose a download | Proposes downloading one resource of a data portal into your Data Catalog, or adding one endpoint to it, which downloads nothing | Proposes | Dataset Finder |
+| `discovery.acquire` | Propose a download or an endpoint | Proposes downloading one resource of a data portal into your Data Catalog, or adding one endpoint to it, which downloads nothing | Proposes | Dataset Finder |
 
 `skill.read` is held by every chat that lists skills, whatever the agent's manifest names ([3. Using a skill](SKILL-CATALOG.md#3-using-a-skill)).
 

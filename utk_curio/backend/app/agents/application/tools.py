@@ -715,7 +715,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="discovery.acquire",
         contract_version="1",
         effect="mutate",
-        label="Propose a download",
+        label="Propose a download or an endpoint",
         parameter_schema=lambda say: _object(
             {
                 "sourceId": _text(say("sourceId")),
