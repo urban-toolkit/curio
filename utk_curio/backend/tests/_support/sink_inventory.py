@@ -235,6 +235,8 @@ REASONS = {
         "bytes of a model's file through CredentialedTransport.download, a choke",
     ('discovery/application/scan.py', 'ListingCache._run', 'state.error = f"{exc}"[:300] or type(exc).__name__'):
         "a scan's failure; a keyed source answers through CredentialedTransport.json_get or get_page, chokes",
+    ('discovery/application/source_tiles.py', '<module>', 'Blueprint("source_tiles", __name__, url_prefix=PREFIX)'):
+        "answers another backend process of the start over 127.0.0.1, signed; never a person",
     ('discovery/application/storage_acquire.py', 'StorageAcquire._copy', 'dest.open("wb")'):
         "bytes of a source's file, read in place from its bucket mount",
     ('discovery/application/storage_acquire.py', 'StorageAcquire._copy_remote', 'dest.open("wb")'):

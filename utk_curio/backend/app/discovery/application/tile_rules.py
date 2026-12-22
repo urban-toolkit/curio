@@ -236,6 +236,10 @@ class _Remembered:
         return value
 
 
+def _nobody() -> None:
+    """Whom to wake while nobody waits."""
+
+
 class MapAsk:
     """One map's request for one tile. *answer* is what the store holds of the
     tile, :data:`NONE` or a :class:`Why`; None while it waits, and *wake* is
@@ -255,15 +259,16 @@ class MapAsk:
 class Run:
     """A load of many tiles. *came* is what came of them since the run was last
     asked about, each tile with what the store holds of it, :data:`NONE` or, for
-    one that is missing, a :class:`Why`. *over* is why it ended, None before."""
+    one that is missing, a :class:`Why`. *over* is why it ended, None before.
+    *wake*, which whoever waits for either sets, is called when there is news."""
 
     def __init__(self, run_id: str, photo, asker: Asker, named: Iterable[Tile], new: Iterable[Tile],
-                 order: int, now: float, wake: Callable[[], None]) -> None:
+                 order: int, now: float) -> None:
         self.id = run_id
         self.photo = photo
         self.asker = asker
         self.order = order
-        self.wake = wake
+        self.wake: Callable[[], None] = _nobody
         #: Every tile it is about, those that were here already too: the store
         #: keeps them while the run is open.
         self.named = frozenset(named)
@@ -431,12 +436,12 @@ class Rules:
         return [tile for tile in tiles if self._none.get((photo.digest, tile), now)]
 
     def begin(self, run_id: str, photo, asker: Asker, named: Iterable[Tile], new: Iterable[Tile],
-              now: float, wake: Callable[[], None] = lambda: None) -> Run | Why:
+              now: float) -> Run | Why:
         """A run about the tiles *named*, of which *new* are to be asked for:
         their whole number is taken from the person's day. Or why it does not
         start: the day has too few left, or the service is paused for longer
         than a run waits."""
-        run = Run(run_id, photo, asker, named, new, self._next_count(), now, wake)
+        run = Run(run_id, photo, asker, named, new, self._next_count(), now)
         host = self._host(photo)
         day = self._day(photo, asker, RUNS, now)
         wait = day.seconds_until(now, run.taken)
@@ -488,7 +493,7 @@ class Rules:
 
     # -- a map ----------------------------------------------------------------
 
-    def show(self, photo, asker: Asker, tile: Tile, now: float, wake: Callable[[], None] = lambda: None) -> MapAsk:
+    def show(self, photo, asker: Asker, tile: Tile, now: float, wake: Callable[[], None] = _nobody) -> MapAsk:
         """A map's request for a tile that is not here. Its answer is there at
         once when nothing is sent for it."""
         ask = MapAsk(photo, asker, self._next_count(), wake)

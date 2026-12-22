@@ -82,29 +82,33 @@ class RequestService(BaseProvider):
         return self.assert_on_base(request_form.tile_address(self.base, spec.request, tile))
 
 
+class NoTile(ProviderError):
+    """An answer that is no map tile. *words* say what the source sent instead,
+    the service's own where it has any."""
+
+    def __init__(self, source: str, words: str) -> None:
+        super().__init__(f"{source} did not send a map tile: {words}")
+        self.words = words
+
+
 def check_tile(answer: bytes, *, size: int, source: str) -> str:
     """What the *answer* to a tile's request is kept as, ``jpg`` or ``png``:
     one picture of *size* by *size* pixels, of at most
     :data:`MAX_BYTES_A_PIXEL` bytes for each. Any other answer raises
-    :class:`ProviderError`, which names the *source* and says what it sent, in
-    the service's own words where it has any."""
+    :class:`NoTile`, which names the *source* and says what it sent."""
     kind = sniff(answer)
     if kind not in _EXTENSIONS:
         words = service_words(answer[:HEAD_BYTES])
-        raise _no_tile(source, words or ("its answer is no JPEG or PNG" if answer else "its answer is empty"))
+        raise NoTile(source, words or ("its answer is no JPEG or PNG" if answer else "its answer is empty"))
     most = MAX_BYTES_A_PIXEL * size * size
     if len(answer) > most:
-        raise _no_tile(source, f"its picture takes {len(answer):,} bytes, more than the {most:,} a tile may take")
+        raise NoTile(source, f"its picture takes {len(answer):,} bytes, more than the {most:,} a tile may take")
     found = _picture_size(answer, kind)
     if found is None:
-        raise _no_tile(source, "its picture's header gives no size")
+        raise NoTile(source, "its picture's header gives no size")
     if found != (size, size):
-        raise _no_tile(source, f"its picture is {found[0]:,} by {found[1]:,} pixels, not {size} by {size}")
+        raise NoTile(source, f"its picture is {found[0]:,} by {found[1]:,} pixels, not {size} by {size}")
     return _EXTENSIONS[kind]
-
-
-def _no_tile(source: str, words: str) -> ProviderError:
-    return ProviderError(f"{source} did not send a map tile: {words}")
 
 
 def _picture_size(picture: bytes, kind: str) -> tuple[int, int] | None:
@@ -164,4 +168,4 @@ def _cut(text: str) -> str:
     return words if len(words) <= WORDS_CHARS else words[:WORDS_CHARS - 1].rstrip() + "…"
 
 
-__all__ = ["RequestService", "check_tile", "service_words"]
+__all__ = ["NoTile", "RequestService", "check_tile", "service_words"]
