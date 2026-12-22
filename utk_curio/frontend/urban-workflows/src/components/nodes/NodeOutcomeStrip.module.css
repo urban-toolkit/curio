@@ -3,10 +3,10 @@
 
    It sits over the bottom of the node's content, which reaches the node's
    bottom edge (the run button and the editor tabs are in the header). In the
-   flow it would land past the body, where the node's hidden overflow cuts it,
-   but in a notebook cell and in an Autark node, below. The offsets are from
-   the `.resizable` node box, the nearest positioned ancestor; the body inside
-   it is 15px narrower on each side. */
+   flow it would land past the body, where the node's hidden overflow cuts it.
+   Only a notebook cell and an Autark node make room for it there (below). The
+   offsets are from the `.resizable` node box, the nearest positioned ancestor;
+   the body inside it is 15px narrower on each side. */
 
 .strip {
   position: absolute;
