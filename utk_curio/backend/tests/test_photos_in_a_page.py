@@ -271,8 +271,9 @@ WIDE, HIGH = 555, 432
 #: Where the middle four of the 16 recorded tiles of zoom 19 meet, by their
 #: columns and rows, and in degrees.
 CORNER = Tile(19, 134530, 194866)
-#: autk-map's background, on which it draws where the photo is clear.
-BACKGROUND = (178, 199, 205)
+#: The background of a map whose document sets no style, which shows where the
+#: photo is clear.
+BACKGROUND = (232, 239, 242)
 
 
 def _corner() -> tuple[float, float]:
