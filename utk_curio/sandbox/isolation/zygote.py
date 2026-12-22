@@ -664,13 +664,13 @@ class Zygote:
 
         Every process a node starts ends when the node does, whichever way it
         ended: it returned, it raised, it was stopped, or its deadline killed
-        it. So a child's
-        process group is killed before the child is reaped. ``WNOWAIT`` finds
-        an exited child without reaping it, and until the reap after the kill
-        its pid, which is its group's id, can go to no other process, so the
-        kill reaches that run alone. The owner's rule (11-07), with no way to
-        turn it off; ``test_every_process_a_node_starts_ends_when_the_node_*``
-        in ``sandbox/tests/test_isolation_linux.py`` guard it.
+        it. So a child's process group is killed before the child is reaped.
+        ``WNOWAIT`` finds an exited child without reaping it, and until the
+        reap after the kill its pid, which is its group's id, can go to no
+        other process, so the kill reaches that run alone. The owner's rule
+        (11-07), with no way to turn it off;
+        ``test_every_process_a_node_starts_ends_when_the_node_*`` in
+        ``sandbox/tests/test_isolation_linux.py`` guard it.
 
         A run with a place has every process left in it killed as well,
         whatever group it is in, and is reported once none is left
