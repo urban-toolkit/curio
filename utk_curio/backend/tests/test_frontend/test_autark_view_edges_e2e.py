@@ -111,6 +111,12 @@ _DOTS_JS = """(id) => [...document.querySelectorAll(`.react-flow__node[data-id="
 # Whether each pane of node *id* is ringed, by its view's id.
 _RINGED_JS = """(id) => Object.fromEntries([...document.querySelectorAll(
     `.react-flow__node[data-id="${id}"] [data-curio-autk-pane]`)].map((p) => [p.dataset.viewId, p.dataset.curioRinged === 'true']))"""
+# The ring of the pane *pane* of node *id*: how thick it is, and how far outside
+# the pane it starts (below 0, it lies over the view).
+_RING_JS = """([id, pane]) => {
+    const style = getComputedStyle(document.querySelector(`.react-flow__node[data-id="${id}"] [data-curio-autk-pane="${pane}"]`));
+    return { thick: style.outlineWidth, outside: style.outlineOffset };
+}"""
 # The box of node *id*.
 _NODE_BOX_JS = """(id) => document.querySelector(`.react-flow__node[data-id="${id}"]`).getBoundingClientRect().toJSON()"""
 # The box of the pane *pane* (`<kind>-<index>`) of node *id*.
@@ -284,6 +290,9 @@ def test_a_node_of_two_views_shows_a_dot_per_view_and_a_dot_s_hover_names_its_vi
     tip = hover_until_tooltip_says(page, selector, "the histogram's dot", ["interaction · values"])
     ringed = _wait_for(lambda: page.evaluate(_RINGED_JS, VIEWS), {"city": False, "values": True})
     assert ringed == {"city": False, "values": True}, f"a hover of the histogram's dot rang the panes {ringed}"
+    # The ring is around the pane, over none of its view.
+    ring = page.evaluate(_RING_JS, [VIEWS, "plot-0"])
+    assert ring == {"thick": "2px", "outside": "0px"}, f"the histogram's ring is not just outside its pane: {ring}"
     # The dot, its tooltip and the histogram's pane, the map left out.
     dot = page.locator(selector).bounding_box()
     pane = page.evaluate(_PANE_BOX_JS, [VIEWS, "plot-0"])

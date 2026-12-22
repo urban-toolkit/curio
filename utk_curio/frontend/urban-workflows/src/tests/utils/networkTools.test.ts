@@ -53,7 +53,7 @@ function rounded(value: unknown): unknown {
 /** The removal Remove writes for the lines picked, as the form writes it (`RemoveForm`). */
 const removal = (ids: SelectionId[]): FeatureEdit | null => (ids.length > 0 ? { op: "remove", ids } : null);
 
-/** A line drawn through *points*, each snapped as it was placed to the corner of *corners* within *reach*, as the map's overlay places them. */
+/** A line drawn through *points*, each snapped as it was placed to the corner of *corners* within *reach*, as a click on the map places it. */
 const drawn = (points: XY[], corners: XY[], reach: number, view?: ToolView): XY[] =>
   snapEnds(points.map((at) => ({ at, corner: cornerNear(corners, at, reach, view) })));
 

@@ -49,11 +49,23 @@
   border-radius: 50%;
 }
 
-/* The pane of an Autark view whose dot the pointer is on (NodeHandles):
-   an outline along the pane's own edge, while the pointer stays there. */
+/* The pane of an Autark view whose dot the pointer is on (NodeHandles): an
+   outline around the pane, while the pointer stays there. It is outside the
+   pane, so nothing lies over a view: in the gap between the panes, under the
+   next pane where there is no gap, and in the node's own margin, where the two
+   boxes that cut the views at the edge of the node's body let it show. */
 [data-curio-autk-pane][data-curio-ringed="true"] {
   outline: 2px solid var(--curio-focus-ring);
-  outline-offset: -2px;
+}
+
+[data-curio-autk-pane]:has(~ [data-curio-ringed="true"]) {
+  z-index: 1;
+}
+
+.tab-pane:has([data-curio-ringed="true"]),
+div:has(> [data-curio-autk-views] > [data-curio-ringed="true"]) {
+  overflow: clip !important;
+  overflow-clip-margin: 2px;
 }
 
 /* Notebook view: a cell's dots in the connections bar keep the right-handle

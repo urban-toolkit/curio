@@ -97,7 +97,10 @@
   outline-offset: 2px;
 }
 
-.backRow {
+/* Two things at the two ends of a row: the way back and Show only this layer,
+   and the points of the shape being drawn and Finish. */
+.backRow,
+.drawnRow {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -142,6 +145,12 @@
   font-size: var(--curio-font-size-xs);
   line-height: 1.4;
   color: var(--curio-text-secondary);
+}
+
+/* Why the last gesture on the map was refused, in place of a hint. */
+.refusal {
+  composes: hint;
+  color: var(--curio-danger-text);
 }
 
 .icon {
