@@ -828,9 +828,9 @@ def page_of(nodes, edges, outputs=None, geotiff=GEOTIFF, **fields):
 
 
 class TestARasterDrawnAsMapTiles:
-    """A map draws a large raster as map tiles, which the page asks the backend
-    for as a person looks at them. Its GeoTIFF would be read whole and would
-    put the page over its limit, so it travels only for a node that loads it
+    """A map draws a raster as map tiles, which the page asks the backend for as
+    a person looks at them. The raster's GeoTIFF counts toward the page's
+    limit, so it travels only for a node that loads it
     (``map_tiled_places``)."""
 
     @pytest.mark.parametrize("name", ["input_0", "[!! input_0 !!]"], ids=["name", "chip"])
