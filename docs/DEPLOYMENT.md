@@ -1004,11 +1004,12 @@ as LLM performance names them, each with its state, its reason in fixed
 words, its times and its 7 days' figures, and shows no more of an endpoint
 or an error than the status row.
 
-**The error log is the exception.** `GET /api/monitor/errors` returns raw,
-unredacted failures. Those
+**The error log is the exception.** `GET /api/monitor/errors` returns raw
+failures. Those
 entries will contain absolute server paths including the home directory of the
 account Curio runs as, fragments of other users' node code, and any values
-their tracebacks interpolated.
+their tracebacks interpolated. An address that opens a map tile or a
+collection's file with no sign-in is written there without its token.
 
 There is no redaction setting. If that exposure is not acceptable for your
 deployment, block the page and its API at the reverse proxy. In the Caddy site
