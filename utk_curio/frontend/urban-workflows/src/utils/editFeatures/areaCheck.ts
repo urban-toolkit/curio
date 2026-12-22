@@ -4,7 +4,7 @@
  * autk-db checks each building it loads with GEOS's `ST_IsValid`, on the
  * coordinates the map hands it, and refuses the whole layer for one shape that
  * fails: the map then draws none of it. So the map's tools refuse such a shape
- * before it is written (`LayerWorkbench`), and the map's tip says why. An
+ * before it is written (`LayerWorkbench`), and the node says why. An
  * edit that gives one some other way (typed into the node's code, written by
  * an agent, put back from Provenance) is skipped: by the map's preview
  * (`applyFeatureEdits`) and by a run, through this module's twin,
@@ -132,12 +132,12 @@ const DRAWN: Record<AreaProblem, string> = {
   overlap: "It overlaps another part",
 };
 
-/** The map's tip when a gesture (*how*) would give a shape *problem*: "That would make the outline cross itself, so the corner went back." */
+/** What the node says when a gesture (*how*) would give a shape *problem*: "That would make the outline cross itself, so the corner went back." */
 export function reshapeRefusal(problem: AreaProblem, how: ReshapeGesture = "drag"): string {
   return `That would ${WOULD[problem]}, so ${AFTER[how]}.`;
 }
 
-/** The map's tip when a shape drawn, a new area or a part of one, has *problem*: "That outline crosses itself, so the area was not added." */
+/** What the node says when a shape drawn, a new area or a part of one, has *problem*: "That outline crosses itself, so the area was not added." */
 export function drawnRefusal(problem: AreaProblem, what: "area" | "part"): string {
   return `${DRAWN[problem]}, so the ${what} was not added.`;
 }

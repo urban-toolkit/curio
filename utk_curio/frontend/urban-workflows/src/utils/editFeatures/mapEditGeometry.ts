@@ -1,6 +1,6 @@
 /**
- * How a Map Editor node's overlay sees the Autark map it edits on (#662,
- * `components/editFeatures/MapEditOverlay`): a data coordinate on the screen
+ * How a Map Editor node's tools see the Autark map it edits on (#662,
+ * `components/editFeatures/MapEditPointer`): a data coordinate on the screen
  * and back, through the map's camera and its origin; the view from straight
  * above that every action is worked in, and the tilt put back after it; the
  * buildings drawn flat meanwhile; and which feature a click reaches, as the
@@ -48,7 +48,7 @@ export function projectionOf(map: any, coordinates: LayerCoordinates): Projectio
   if (!origin) return null;
   let m: ArrayLike<number>;
   let eye: number[];
-  // Read while the overlay renders, where a throw would take the node down.
+  // Read while `MapEditPointer` renders, where a throw would take the node down.
   try {
     m = camera.getViewProjectionMatrix() as ArrayLike<number>;
     eye = camera.getEye() as number[];
@@ -99,8 +99,8 @@ export function cameraView(map: any): CameraView | null {
 }
 
 /**
- * Show *view* on *map*; false when its camera cannot take it. The overlay
- * moves the camera from its effects and its animation frames, where a throw
+ * Show *view* on *map*; false when its camera cannot take it. The camera is
+ * moved from `MapEditPointer`'s effects and animation frames, where a throw
  * would stop the tools or the node: autk-map 5 throws where autk-map 4 logged,
  * so a map that cannot move keeps the view it has.
  */
@@ -200,7 +200,7 @@ export function setBuildingsFlat(map: any, flat: boolean): void {
   }
 }
 
-/** A key for what the camera shows, so the overlay draws again only when it moved. */
+/** A key for what the camera shows, so the tools are placed again only when it moved. */
 export function cameraKey(map: any): string {
   try {
     const m = map.camera.getViewProjectionMatrix() as ArrayLike<number>;

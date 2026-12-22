@@ -3,7 +3,7 @@
  * on the cases `areaCheck.cases.json` holds: autk-db refuses a shape that
  * GEOS's ST_IsValid refuses once the map's grid has rounded it, and with it
  * the whole layer (#1112). Each case's problem is the one `areaProblem` finds,
- * null for a shape GEOS accepts; the words the map's tip says for each.
+ * null for a shape GEOS accepts; the words the node says for each.
  */
 import shared from "../../utils/editFeatures/areaCheck.cases.json";
 import {
@@ -63,7 +63,7 @@ describe("a change is refused only for a problem it brings (madeProblem)", () =>
   });
 });
 
-describe("the words the map's tip says for a refusal", () => {
+describe("the words the node says for a refusal", () => {
   test.each([
     ["crosses", "That would make the outline cross itself, so the corner went back.", "That outline crosses itself, so the area was not added."],
     ["flat", "That would leave the outline with no area, so the corner went back.", "That outline has no area, so the area was not added."],

@@ -1,7 +1,7 @@
 import { Node, Edge } from 'reactflow';
 
 import { NodeType } from '../constants';
-import { declaresBehavior } from '../registry/declaredNodes';
+import { declaresBehavior, isAutarkNodeType } from '../registry/declaredNodes';
 import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { autkOnlyDrawsItsInputString } from './autkSpecKind';
 import { getFlowNodeCanonicalType } from './flowNodeCanonicalType';
@@ -250,10 +250,6 @@ export const PASS_THROUGH_NODE_TYPES: ReadonlySet<string> = new Set([
   NodeType.DATA_POOL,
 ]);
 
-/** The Autark node, a pass-through only when its document only draws its input. */
-const AUTK_GRAMMAR_BEHAVIORS: ReadonlySet<string> = new Set(['autk-grammar']);
-const AUTK_GRAMMAR_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.AUTK_GRAMMAR]);
-
 /**
  * Nodes that pass data through rather than produce it: a node whose template
  * declares a Vega-Lite chart's, a Simple View's or a Data Pool's behavior
@@ -281,7 +277,7 @@ export function isPassThroughNode(node: { type?: string | null; data?: any }): b
   ) {
     return true;
   }
-  if (declaresBehavior(nodeType, AUTK_GRAMMAR_BEHAVIORS, AUTK_GRAMMAR_NODE_TYPES)) {
+  if (isAutarkNodeType(nodeType)) {
     const spec = node.data?.code ?? node.data?.defaultCode;
     return autkOnlyDrawsItsInputString(spec);
   }

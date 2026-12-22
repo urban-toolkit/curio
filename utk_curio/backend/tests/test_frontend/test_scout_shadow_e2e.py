@@ -68,13 +68,11 @@ import pytest
 from playwright.sync_api import expect
 
 from .test_map_edits_e2e import (
-    OUTLINES,
     _assert_linked,
     _back_to_layers,
     _commit,
     _edits_of,
     _open,
-    _overlay,
     _rule,
     _wait_for_edits,
     _wait_for_lit,
@@ -90,6 +88,7 @@ from .utils import (
     api_json,
     assert_autark_map_drawn,
     assert_map_legend,
+    assert_nothing_over_autark_map,
     assert_vega_canvas_rendered,
     assert_vega_charts_fit,
     frame_nodes,
@@ -833,7 +832,7 @@ def test_an_edit_in_the_towers_lever_reaches_the_shadow_with_commit_edits(
     )
     _wait_for_selection(page, buildings_map, lever, set(taller), f"the rule {TALLER}")
     _wait_for_lit(page, buildings_map, taller, f"the rule {TALLER}")
-    expect(_overlay(page, buildings_map).locator(OUTLINES)).to_have_count(0)
+    assert_nothing_over_autark_map(page, buildings_map)
     remove = edit.get_by_test_id("interaction-remove-picked")
     expect(remove).to_have_text(f"Remove {len(taller)} {'area' if len(taller) == 1 else 'areas'}")
     remove.click()
