@@ -18,7 +18,8 @@
  * moved and added to part by part, each edit naming the part it changes; one
  * whose parts no column tells apart keeps its shape. A corner dragged, or an
  * area drawn, that would make an outline cross itself is refused: nothing is
- * written, and the map's tip says why.
+ * written, and the map's tip says why. A corner dragged keeps its height, and
+ * one added at a midpoint gets the height halfway between its neighbors'.
  *
  * Each node is the behavior the canvas registers for its type, with the
  * node's own state (hook/useNodeState) for the Map Editor node; the map draws
@@ -39,6 +40,15 @@
  * line drawn in Add ends on the corners near its ends while Snap ends to
  * corners is on, each told as it is clicked, whatever the zoom after; and
  * Split splits the picked line where it is clicked, but near its ends.
+ *
+ * On a layer in another system than the map's, such as a UTM zone's, the
+ * tools work where the map draws it: what they add or move is written in the
+ * layer's own coordinates, and every corner they do not move as it holds it.
+ * In a system the page does not know, such as a State Plane one, they wait for
+ * the server to say how it is placed; where it cannot say, the workbench says
+ * why no tool works there, and a rule still edits the layer. On a map whose
+ * document sets another system than EPSG:3395 they work where that map draws
+ * the layer: one in the map's own system by its own numbers, with nothing asked.
  */
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -71,7 +81,8 @@ import { useInteractions } from "../../../providers/flow/useInteractions";
 import ProvenanceProvider, { useProvenanceContext } from "../../../providers/ProvenanceProvider";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
-import { toMercator } from "../../../utils/editFeatures/mapEditBus";
+import { mapSession, toMercator } from "../../../utils/editFeatures/mapEditBus";
+import systems from "../../../utils/editFeatures/layerCoordinates.cases.json";
 import {
   drawnExports, drawnMaps, grammarRuns, heldDraws, inputsByPath, nodeInput, resetAutkNodeMocks,
 } from "../../_support/autkNodeMocks";
@@ -2514,6 +2525,491 @@ test("on a network of lines, Split's tip names the columns whose values the new 
     expect(edits[1]).toMatchObject({ op: "add", id: 5, label: "Split 3" });
     expect(edits[1].values).toEqual({ f_type: "sidewalk", width_m: 1.5 });
   } finally {
+    putBack();
+  }
+});
+
+/**
+ * Edit's Move points, on the layer of the one shape *geometry*, picked at
+ * *at*, in degrees. `drag` drags the map from one place to another, and
+ * `edited` gives the shape the last edit holds, once the map drew that edit
+ * and shows its *corners* to drag.
+ */
+async function movePointsOf(geometry: { type: string; coordinates: unknown }, at: [number, number]) {
+  nodeInput.current = { type: "FeatureCollection", features: [{ type: "Feature", geometry, properties: { building_id: 136 } }] };
+  drawnMaps.make = projectingMap;
+  const canvas = mountCanvas();
+  await canvas.playMap();
+  await openAction("edit");
+  clickMap(at);
+  fireEvent.click(await screen.findByTestId("interaction-reshape"));
+  const overlay = () => screen.getByTestId("map-edit-overlay");
+  await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "reshape"));
+  let runs = grammarRuns.length;
+  return {
+    drag: (from: [number, number], to: [number, number]) => {
+      pointerOnMap("pointerdown", onScreen(from), true);
+      pointerOnMap("pointermove", onScreen(to), true);
+      pointerOnMap("pointerup", onScreen(to), false);
+    },
+    edited: async (corners: number) => {
+      runs += 1;
+      await waitFor(() => expect(grammarRuns).toHaveLength(runs));
+      await waitFor(() => expect(pointsOn(lastMap())).not.toEqual([]));
+      expect(JSON.parse(overlay().getAttribute("data-corners") ?? "[]")).toHaveLength(corners);
+      return (canvas.settings()?.edits?.at(-1) as any).geometry;
+    },
+  };
+}
+
+/** A corner about *x* and *y*, in degrees, where a drag let it go, a pixel being near 0.01 of one, at the height *z*. */
+const near = (x: number, y: number, z: number) => [expect.closeTo(x, 1), expect.closeTo(y, 1), z];
+
+test("on an area with heights, a corner added at a midpoint, by a click or by a drag, gets the height halfway between its neighbors', and a corner dragged keeps its own", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const [a, b, c, d] = [[1, 0, 10], [2, 0, 20], [2, 1, 40], [1, 1, 30]];
+    const { drag, edited } = await movePointsOf({ type: "Polygon", coordinates: [[a, b, c, d, a]] }, MIDDLE_136);
+
+    // A click on the midpoint of its north side, between 40 and 30.
+    clickMap([1.5, 1]);
+    const added = [1.5, 1, 35];
+    expect(await edited(5)).toEqual({ type: "Polygon", coordinates: [[a, b, c, added, d, a]] });
+
+    // The corner c dragged, and every other corner as it was.
+    drag([2, 1], [2.3, 1.2]);
+    expect(await edited(5)).toEqual({ type: "Polygon", coordinates: [[a, b, near(2.3, 1.2, 40), added, d, a]] });
+
+    // The midpoint of its west side dragged, between its last corner's 30 and its first one's 10.
+    drag([1, 0.5], [0.7, 0.5]);
+    expect(await edited(6)).toEqual({ type: "Polygon", coordinates: [[a, b, near(2.3, 1.2, 40), added, d, near(0.7, 0.5, 20), a]] });
+  } finally {
+    putBack();
+  }
+});
+
+test("on a line with heights, a corner added at a midpoint, by a click or by a drag, gets the height halfway between its neighbors', and a corner dragged keeps its own", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const [a, b, c] = [[0.5, 1, 10], [1.5, 1, 20], [1.5, 2, 50]];
+    const { drag, edited } = await movePointsOf({ type: "LineString", coordinates: [a, b, c] }, [1, 1]);
+
+    // A click on the midpoint of its second part, between 20 and 50.
+    clickMap([1.5, 1.5]);
+    const added = [1.5, 1.5, 35];
+    expect(await edited(4)).toEqual({ type: "LineString", coordinates: [a, b, added, c] });
+
+    // The corner b dragged, then the midpoint before it, between 10 and 20.
+    drag([1.5, 1], [1.7, 1.2]);
+    expect(await edited(4)).toEqual({ type: "LineString", coordinates: [a, near(1.7, 1.2, 20), added, c] });
+    drag([1.1, 1.1], [1.1, 0.6]);
+    expect(await edited(5)).toEqual({ type: "LineString", coordinates: [a, near(1.1, 0.6, 15), near(1.7, 1.2, 20), added, c] });
+  } finally {
+    putBack();
+  }
+});
+
+test("a point with a height keeps it as it is dragged", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const { drag, edited } = await movePointsOf({ type: "Point", coordinates: [1.5, 1, 12] }, [1.5, 1]);
+    drag([1.5, 1], [1.9, 1.4]);
+    expect(await edited(1)).toEqual({ type: "Point", coordinates: near(1.9, 1.4, 12) });
+  } finally {
+    putBack();
+  }
+});
+
+/** A layer of *features* whose coordinates are in the EPSG system *code*, which it names as geopandas does. */
+const inSystem = (code: number, features: any[]) => ({
+  type: "FeatureCollection",
+  crs: { type: "name", properties: { name: `urn:ogc:def:crs:EPSG::${code}` } },
+  features,
+});
+
+/**
+ * The network's corners and building 136's in UTM zone 31N (EPSG:32631), the
+ * zone this ground is in, in metres: the numbers pyproj gives, every digit.
+ * The map shows MEETING at (167, 289) of its own pixels, and line 3's corner
+ * 2 at (167, 245) and corner 3 at (167, 212).
+ */
+const UTM_WEST_END: [number, number] = [221765.83654015878, 110636.14838248596];
+const UTM_MEETING: [number, number] = [333093.6230430495, 110568.29544570793];
+const UTM_EAST_END: [number, number] = [444370.2252399811, 110534.39511881903];
+const UTM_LINE_3: [number, number][] = [
+  UTM_MEETING, [333117.87729483796, 154795.7547008424], [333141.37253711076, 187966.4395009316], [333169.4138747364, 221137.22062251947],
+];
+const UTM_NETWORK = inSystem(32631, [
+  sidewalk(1, [UTM_WEST_END, UTM_MEETING]),
+  sidewalk(2, [UTM_MEETING, UTM_EAST_END]),
+  sidewalk(3, UTM_LINE_3),
+]);
+const UTM_136: [number, number][] = [
+  [277404.5603243201, 0], [388719.34910859977, 0], [388736.18772109575, 110547.10570044894], [277438.26352113695, 110597.97252381318],
+];
+
+test("a point added to a layer in UTM is an edit in UTM coordinates, at the place clicked on the map", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const stop = (id: number, coordinates: [number, number]) => ({ type: "Feature", geometry: { type: "Point", coordinates }, properties: { stop_id: id } });
+    nodeInput.current = inSystem(32631, [stop(1, UTM_MEETING), stop(2, UTM_WEST_END)]);
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: { layer: "input_0", key: "stop_id" } });
+    await canvas.playMap();
+    await openAction("add");
+    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+
+    // 200 km east and 150 km north of the map's corner, which pyproj has at these UTM coordinates.
+    clickAt([200, 250]);
+    await waitFor(() => expect(pointsOn(lastMap()).map(km)).toEqual([[200, 150]]));
+    fireEvent.click(await screen.findByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({
+        op: "add", id: 3, crs: "EPSG:32631",
+        geometry: { type: "Point", coordinates: [expect.closeTo(366122.4843, 2), expect.closeTo(149959.3711, 2)] },
+      }),
+    ]);
+  } finally {
+    putBack();
+  }
+});
+
+test("on a network in UTM, At a point picks the lines that meet at the corner under the pointer, as on one in degrees", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = UTM_NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "corner"));
+
+    // 3 px east of the corner, which the map then draws where it is, with the lines that meet there.
+    pointerOnMap("pointermove", [170, 289], false);
+    const map = lastMap();
+    await waitFor(() => expect(pointsOn(map).map(km)).toEqual([[167, 111]]));
+    expect(linesOn(map).map((line) => line.map(km))).toEqual([
+      [[56, 111], [167, 111]], [[167, 111], [278, 111]], [[167, 111], [167, 155], [167, 188], [167, 221]],
+    ]);
+    clickAt([170, 289]);
+    await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 3 lines"));
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    expect(canvas.settings()?.edits).toEqual([{ op: "remove", ids: [1, 2, 3] }]);
+  } finally {
+    putBack();
+  }
+});
+
+test("on a network in UTM, Split writes the line's corners as the layer holds them, to the last digit, and the one it adds in UTM", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = UTM_NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("edit");
+    // Line 3 picked by a click between its corners 2 and 3, and split there by
+    // another, 2 px east of the point the map shows on it.
+    clickAt([167, 230]);
+    fireEvent.click(await screen.findByTestId("interaction-split"));
+    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "split"));
+    pointerOnMap("pointermove", [169, 230], false);
+    await waitFor(() => expect(pointsOn(lastMap()).map(km)).toContainEqual([167, 170]));
+    clickAt([169, 230]);
+    const [redraw, rest] = (canvas.settings()?.edits ?? []) as any[];
+    expect(redraw).toMatchObject({ op: "geometry", ids: [3], crs: "EPSG:32631", label: "Split 3" });
+    expect(rest).toMatchObject({ op: "add", id: 4, crs: "EPSG:32631", label: "Split 3" });
+    const [before, after] = [redraw.geometry.coordinates, rest.geometry.coordinates];
+    expect(before.slice(0, -1)).toEqual(UTM_LINE_3.slice(0, 2));
+    expect(after.slice(1)).toEqual(UTM_LINE_3.slice(2));
+    // Both go through the one point added, 170 km north of the equator by the zone's own northing.
+    expect(after[0]).toEqual(before.at(-1));
+    expect(km(after[0])).toEqual([333, 170]);
+  } finally {
+    putBack();
+  }
+});
+
+test("Move points on an area in UTM writes the corner dragged where it was let go, in UTM, and every other corner as the layer holds it", async () => {
+  const putBack = layOutCanvases();
+  try {
+    const area = { type: "Polygon", coordinates: [closedRing(UTM_136)] };
+    nodeInput.current = inSystem(32631, [{ type: "Feature", geometry: area, properties: { building_id: 136, height: 20 } }]);
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas();
+    await canvas.playMap();
+    await openAction("edit");
+    clickMap(MIDDLE_136);
+    fireEvent.click(await screen.findByTestId("interaction-reshape"));
+    // The map draws its corners where its layer has them.
+    await waitFor(() => expect(pointsOn(lastMap()).map(km)).toEqual(expect.arrayContaining([[111, 0], [223, 0], [223, 111], [111, 111]])));
+
+    // The third, which the map shows at (223, 289), dragged 20 px east and 15 px up.
+    pointerOnMap("pointerdown", [223, 289], true);
+    pointerOnMap("pointermove", [243, 274], true);
+    pointerOnMap("pointerup", [243, 274], false);
+    const moved = [expect.closeTo(409092.6695, 2), expect.closeTo(125954.2441, 2)];
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({
+        op: "geometry", ids: [136], crs: "EPSG:32631",
+        geometry: { type: "Polygon", coordinates: [[UTM_136[0], UTM_136[1], moved, UTM_136[3], UTM_136[0]]] },
+      }),
+    ]);
+  } finally {
+    putBack();
+  }
+});
+
+test("a click where the layer's system has no coordinates adds nothing, and the map's tip says why", async () => {
+  const putBack = layOutCanvases();
+  try {
+    nodeInput.current = UTM_NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("add");
+    await waitFor(() => expect(screen.getByTestId("map-edit-overlay")).toHaveAttribute("data-edit-mode", "draw"));
+
+    // The map moved to the equator at 93 E, a quarter of the world from the zone's meridian.
+    const map = lastMap();
+    const [x, y] = toMercator([93, 0]);
+    map.zoomTo({ span: WIDE.span, left: x - WIDE.span / 2, bottom: y - WIDE.span / 2 });
+    clickAt([SIZE / 2, SIZE / 2]);
+    expect(screen.getByTestId("map-edit-tip")).toHaveTextContent("The layer's coordinate system does not reach that place, so nothing was added.");
+    expect(loadedLayers(map)).toEqual([]);
+    expect(canvas.settings()?.edits ?? []).toEqual([]);
+  } finally {
+    putBack();
+  }
+});
+
+/**
+ * A network of three sidewalks in Chicago, in Illinois East feet (EPSG:3435),
+ * a system the page has to ask the server for: the numbers pyproj gives, every
+ * digit. On the map `chicagoMap` draws, 10 m to a pixel, lines 1, 2 and 3 meet
+ * at (200, 200) of its own pixels.
+ */
+const FEET_MEETING: [number, number] = [1178041.5870744614, 1900916.1560031937];
+const FEET_LINES = [
+  sidewalk(1, [[1175106.1383752443, 1900891.9973496213], FEET_MEETING]),
+  sidewalk(2, [FEET_MEETING, [1180977.03653219, 1900940.6834342286]]),
+  sidewalk(3, [FEET_MEETING, [1178017.2436535757, 1903851.420689062]]),
+];
+const chicagoMap = () => {
+  const map = projectingMap();
+  map.zoomTo({ span: SIZE * 10, left: -9756000, bottom: 5113000 });
+  return map;
+};
+
+/**
+ * The server, for the coordinate systems the page asks it for: *answer* gives
+ * each reply, and no other request gets one. Returns the codes it was asked
+ * for, and what puts the page's own fetch back.
+ */
+function standInForTheServer(answer: () => Promise<{ status: number; body: unknown }>) {
+  const originalFetch = global.fetch;
+  const asked: string[] = [];
+  global.fetch = (async (url: string) => {
+    const code = String(url).split("/api/coordinate-systems/")[1];
+    if (code === undefined) throw new TypeError("Failed to fetch");
+    asked.push(decodeURIComponent(code));
+    const { status, body } = await answer();
+    return { ok: status === 200, status, json: async () => body };
+  }) as unknown as typeof fetch;
+  return {
+    asked,
+    leave: () => {
+      global.fetch = originalFetch;
+    },
+  };
+}
+
+test("on a network in State Plane feet the tools wait until the server says how it is placed, then pick at a corner, and a line added is written in feet", async () => {
+  const putBack = layOutCanvases();
+  let answer = () => {};
+  const server = standInForTheServer(() => new Promise((resolve) => {
+    answer = () => resolve({ status: 200, body: systems["EPSG:3435"] });
+  }));
+  try {
+    nodeInput.current = inSystem(3435, FEET_LINES);
+    drawnMaps.make = chicagoMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    const remove = () => screen.getByTestId("interaction-remove-picked");
+
+    // Until the answer comes the map has no tools, as while it draws, and
+    // nothing says that anything is wrong.
+    expect(screen.queryByTestId("map-edit-overlay")).toBeNull();
+    clickAt([200, 200]);
+    expect(remove()).toBeDisabled();
+    expect(screen.queryByTestId("interaction-tools-problem")).toBeNull();
+
+    // It comes: a click 3 px off the corner picks the three lines.
+    await act(async () => answer());
+    const overlay = () => screen.getByTestId("map-edit-overlay");
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "corner"));
+    clickAt([203, 200]);
+    await waitFor(() => expect(remove()).toHaveTextContent("Remove 3 lines"));
+
+    // Add: a line from that corner, which its end snaps to, to a place 600 m
+    // east and 600 m north of it on the map, which pyproj has at these feet.
+    fireEvent.click(screen.getByTestId("interaction-back"));
+    fireEvent.click(screen.getByTestId("interaction-action-add"));
+    await waitFor(() => expect(overlay()).toHaveAttribute("data-edit-mode", "draw"));
+    clickAt([203, 200]);
+    clickAt([260, 140]);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({
+        op: "add", id: 4, crs: "EPSG:3435",
+        geometry: { type: "LineString", coordinates: [FEET_MEETING, [expect.closeTo(1179497.0479, 2), expect.closeTo(1902396.0523, 2)]] },
+      }),
+    ]);
+    // Asked once, as the layer was opened.
+    expect(server.asked).toEqual(["EPSG:3435"]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+test("a layer in a system the server cannot place either gets no tools on the map, and the workbench says why and what to do; a rule still edits it", async () => {
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = inSystem(9999, FEET_LINES);
+    drawnMaps.make = chicagoMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+
+    // On the layer's page: nothing can be drawn into it.
+    fireEvent.click(await screen.findByTestId("interaction-layer-input_0"));
+    const why = "The map's tools cannot work on this layer: Curio cannot place its coordinate system, EPSG:9999, on the map. Change it to EPSG:4326 upstream.";
+    expect(await screen.findByTestId("interaction-tools-problem")).toHaveTextContent(why);
+    expect(screen.getByTestId("interaction-action-add")).toBeDisabled();
+
+    // In Remove, where a click would pick, and nowhere on the map.
+    fireEvent.click(screen.getByTestId("interaction-action-remove"));
+    expect(screen.getByTestId("interaction-tools-problem")).toHaveTextContent(why);
+    expect(screen.queryByTestId("map-edit-overlay")).toBeNull();
+    clickAt([200, 200]);
+    expect(screen.getByTestId("interaction-remove-picked")).toBeDisabled();
+
+    // A rule needs no map, and says nothing of it.
+    fireEvent.click(screen.getByTestId("interaction-remove-by-rule"));
+    expect(screen.queryByTestId("interaction-tools-problem")).toBeNull();
+    fireEvent.change(screen.getByTestId("interaction-rule-value-0"), { target: { value: "sidewalk" } });
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    expect(canvas.settings()?.edits).toEqual([{ op: "remove", where: 'f_type == "sidewalk"' }]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+/** The map's document with its workspace set to *system*, which the map then draws every layer in. */
+const documentIn = (system: string) =>
+  JSON.stringify({ workspaces: [{ coordinateFormat: system, precisionGrid: 0.01 }], ...JSON.parse(MAP_SPEC) });
+
+/**
+ * Networks of three sidewalks on a map whose document sets another system than
+ * EPSG:3395, *map*, which draws the corner they meet at, *meeting*, at *at* in
+ * its own numbers. The layer is in the system *code*: *ends* are the lines'
+ * other ends, 3000 of the map's units west, east and north of that corner, and
+ * *clicked* the place 600 east and 600 north of it. The degrees are pyproj's.
+ */
+const ON_ITS_OWN: Record<string, { map: string; at: [number, number]; code: number; meeting: [number, number]; ends: [number, number][]; clicked: [number, number] }> = {
+  "a layer in the map's own system": {
+    map: "EPSG:3857", at: [-9754000, 5143500], code: 3857,
+    meeting: [-9754000, 5143500], ends: [[-9757000, 5143500], [-9751000, 5143500], [-9754000, 5146500]], clicked: [-9753400, 5144100],
+  },
+  "a layer in degrees": {
+    map: "EPSG:3857", at: [-9754000, 5143500], code: 4326,
+    meeting: [-87.62167281301812, 41.88320404003357],
+    ends: [[-87.6486222715417, 41.88320404003357], [-87.59472335449453, 41.88320404003357], [-87.62167281301812, 41.90326495794641]],
+    clicked: [-87.6162829213134, 41.8872167276681],
+  },
+  // Long Island in feet.
+  "a layer in the map's own system, one the page does not know": {
+    map: "EPSG:2263", at: [987000, 212000], code: 2263,
+    meeting: [987000, 212000], ends: [[984000, 212000], [990000, 212000], [987000, 215000]], clicked: [987600, 212600],
+  },
+};
+
+test.each(Object.keys(ON_ITS_OWN))("on a map whose document sets its system, the tools find a corner of %s where the map draws it and write a line where it is clicked, with nothing asked of the server", async (name) => {
+  const { map, at, code, meeting, ends: [west, east, north], clicked } = ON_ITS_OWN[name];
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = inSystem(code, [sidewalk(1, [west, meeting]), sidewalk(2, [meeting, east]), sidewalk(3, [meeting, north])]);
+    // The corner in the middle of the map, 10 of its units to a pixel.
+    drawnMaps.make = () => {
+      const drawn = projectingMap();
+      drawn.zoomTo({ span: SIZE * 10, left: at[0] - SIZE * 5, bottom: at[1] - SIZE * 5 });
+      return drawn;
+    };
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await act(async () => {
+      await canvas.playMapWith(documentIn(map));
+    });
+    await openAction("remove");
+    fireEvent.click(screen.getByTestId("interaction-remove-at-a-point"));
+    await waitFor(() => expect(mapSession(MAP)?.active?.mode).toBe("corner"));
+
+    // 3 px east of the corner, which the map then draws where its layer has it: a click picks the three lines.
+    pointerOnMap("pointermove", [203, 200], false);
+    await waitFor(() => expect(pointsOn(lastMap())).toEqual([at.map((v) => expect.closeTo(v, 3))]));
+    clickAt([203, 200]);
+    await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 3 lines"));
+
+    // A line from the corner, which its end snaps to, to a place 60 px east and 60 px north of it.
+    fireEvent.click(screen.getByTestId("interaction-back"));
+    fireEvent.click(screen.getByTestId("interaction-action-add"));
+    await waitFor(() => expect(mapSession(MAP)?.active?.mode).toBe("draw"));
+    clickAt([203, 200]);
+    clickAt([260, 140]);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([
+      expect.objectContaining({
+        op: "add", id: 4, crs: `EPSG:${code}`,
+        geometry: { type: "LineString", coordinates: [meeting, clicked.map((v) => expect.closeTo(v, 6))] },
+      }),
+    ]);
+    expect(server.asked).toEqual([]);
+  } finally {
+    server.leave();
+    putBack();
+  }
+});
+
+test("on a map in a system the server cannot place, a layer in another gets no tools, and the workbench names the map's system and says what to do", async () => {
+  const putBack = layOutCanvases();
+  const server = standInForTheServer(async () => ({ status: 404, body: { error: "no such system" } }));
+  try {
+    nodeInput.current = NETWORK;
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await act(async () => {
+      await canvas.playMapWith(documentIn("EPSG:9998"));
+    });
+    fireEvent.click(await screen.findByTestId("interaction-layer-input_0"));
+    expect(await screen.findByTestId("interaction-tools-problem")).toHaveTextContent(
+      "The map's tools cannot work on this layer: Curio cannot place the map's coordinate system, EPSG:9998. Set coordinateFormat to EPSG:3395 in the map's document.",
+    );
+    expect(screen.getByTestId("interaction-action-add")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("interaction-action-remove"));
+    expect(mapSession(MAP)?.active ?? null).toBeNull();
+    // The layer's own system is known: only the map's is asked for.
+    expect(server.asked).toEqual(["EPSG:9998"]);
+  } finally {
+    server.leave();
     putBack();
   }
 });

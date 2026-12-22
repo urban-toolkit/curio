@@ -14,7 +14,8 @@
  * - draw: a click places a point, or a corner of a line or an area, and a
  *   double-click, Enter or Finish ends it; Backspace takes back a corner and
  *   Escape gives up;
- * - reshape: drag a corner, click or drag a midpoint to add one, alt-click a
+ * - reshape: drag a corner, which keeps its height, click or drag a midpoint
+ *   to add one, at the height halfway between its neighbors', alt-click a
  *   part of a feature of several to remove it, alt-click a corner to
  *   delete it; move: drag the picked feature to move it whole.
  *
@@ -60,11 +61,12 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useFlowContext } from "../../providers/FlowProvider";
 import type { SelectionId } from "../../utils/references/selectionTags";
 import { withArticle, type Geometry } from "../../utils/editFeatures/editFeatures";
+import { MAP_METRES } from "../../utils/editFeatures/layerCoordinates";
 import { carriedValues, kindOf, type EditedFeature } from "../../utils/editFeatures/layerModel";
 import { editMap, editMapLayerId, editMapPositions, mapSession, useMapEdit } from "../../utils/editFeatures/mapEditBus";
 import { editSelection, selectedIdsIn, toggledIds, type SentSelection } from "../../utils/editFeatures/mapEditSelection";
 import { partsOf, withoutPart } from "../../utils/editFeatures/geometryParts";
-import { handlesOf, toRings, type Handle } from "../../utils/editFeatures/geometryRings";
+import { addedCorner, handlesOf, movedCorner, toRings, type Handle } from "../../utils/editFeatures/geometryRings";
 import { showMapEditTools, type MapEditTools } from "../../utils/editFeatures/mapEditLayers";
 import {
   CORNER_REACH_PX,
@@ -125,6 +127,9 @@ const isBox = (a: XY, b: XY): boolean => Math.abs(b[0] - a[0]) >= BOX_MIN_PX && 
 
 /** The point of the map nearest the screen point *s*, which a drag can take past its edge: a box holds only what the map shows. */
 const inView = ([x, y]: XY, p: Projection): XY => [Math.max(0, Math.min(p.width, x)), Math.max(0, Math.min(p.height, y))];
+
+/** Whether the layer worked on has coordinates for the place *at*: a UTM zone's grid has none near the equator, about 90 degrees of longitude from the zone. */
+const isPlace = (at: XY): boolean => Number.isFinite(at[0]) && Number.isFinite(at[1]);
 
 /** The box between the screen points *a* and *b*, as a shape of the layer worked on. */
 const boxShapeOf = ([x0, y0]: XY, [x1, y1]: XY, p: Projection): Geometry => ({
@@ -192,7 +197,7 @@ function splitPlaceAt(
 if (typeof window !== "undefined") {
   (window as any).__curio_mapEditScreen = (mapId: string, xy: XY): XY | null => {
     const active = mapSession(mapId)?.active;
-    const p = active ? projectionOf(editMap(mapId), active.geographic) : null;
+    const p = active ? projectionOf(editMap(mapId), active.coordinates) : null;
     return p ? p.toScreen(xy) : null;
   };
 }
@@ -262,7 +267,7 @@ export default function MapEditOverlay({
     setHover(null);
   }, [mode, kind, active?.table]);
 
-  const projection = active && map ? projectionOf(map, active.geographic) : null;
+  const projection = active && map ? projectionOf(map, active.coordinates) : null;
   const features = active?.features ?? [];
   const shown = useMemo(
     () => features.map((f, row) => (dragShapes?.[row] ? { ...f, geometry: dragShapes[row] } : f)),
@@ -388,12 +393,12 @@ export default function MapEditOverlay({
           hidden: changing !== null && hiddenPositions.length > 0 ? { layer: editMapLayerId(mapId, active.table), positions: hiddenPositions } : null,
         }
       : null;
-  const geographic = !!active?.geographic;
+  const coordinates = active?.coordinates ?? MAP_METRES;
   useEffect(() => {
-    showMapEditTools(map, tools, geographic);
+    showMapEditTools(map, tools, coordinates);
   });
   // A map replaced by the next draw, or left, keeps none of them.
-  useEffect(() => () => showMapEditTools(map, null, false), [map]);
+  useEffect(() => () => showMapEditTools(map, null, MAP_METRES), [map]);
 
   /**
    * A click that picks: the map's selection, *id*'s feature alone, or with
@@ -547,9 +552,10 @@ export default function MapEditOverlay({
       const { projection: p, handles: k, mode: m, features: rows, shown: all, pickedRows: picked } = live.current;
       if (!p) return;
       const s = local(event);
+      const at = p.toData(s[0], s[1]);
       // Drawing, and on a layer of lines splitting or picking at a point, the
       // map shows what a click there would do.
-      if (m === "draw" || m === "split" || m === "corner") setHover(p.toData(s[0], s[1]));
+      if (m === "draw" || m === "split" || m === "corner") setHover(isPlace(at) ? at : null);
       const g = gesture.current;
       if (!g) {
         // A corner shows it can be dragged and a midpoint that it adds one;
@@ -577,7 +583,7 @@ export default function MapEditOverlay({
         setBoxDrag([g.start, g.end]);
         return;
       }
-      const at = p.toData(s[0], s[1]);
+      if (!isPlace(at)) return;
       if (g.kind === "move") {
         // Every part by the same offset, each keeping its shape.
         setDragShapes(Object.fromEntries(g.origins.map(([row, origin]) => [row, shifted(origin, at[0] - g.at[0], at[1] - g.at[1])])));
@@ -588,10 +594,11 @@ export default function MapEditOverlay({
       if (!geometry || !picked.includes(g.row)) return;
       const base = toRings(g.shape ?? geometry);
       const rings = base.rings.map((rr) => [...rr]);
-      if (g.kind === "corner") rings[g.ring][g.index] = at;
+      const ring = rings[g.ring];
+      if (g.kind === "corner") ring[g.index] = movedCorner(ring[g.index], at);
       else {
         // A midpoint adds its corner once; the rest of the drag moves it.
-        rings[g.ring].splice(g.index + 1, 0, at);
+        ring.splice(g.index + 1, 0, addedCorner(ring[g.index], ring[(g.index + 1) % ring.length], at));
         gesture.current = { kind: "corner", row: g.row, ring: g.ring, index: g.index + 1, shape: base.rebuild(rings) };
       }
       setDragShapes({ [g.row]: base.rebuild(rings) });
@@ -618,8 +625,8 @@ export default function MapEditOverlay({
         if (geometry) {
           const base = toRings(geometry);
           const rings = base.rings.map((rr) => [...rr]);
-          const a = rings[g.ring][g.index], b = rings[g.ring][(g.index + 1) % rings[g.ring].length];
-          rings[g.ring].splice(g.index + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
+          const ring = rings[g.ring];
+          ring.splice(g.index + 1, 0, addedCorner(ring[g.index], ring[(g.index + 1) % ring.length]));
           setRefusal(s.onReshape([{ row: rows[g.row], geometry: base.rebuild(rings) }], "drag") ?? null);
         }
         setDragShapes(null);
@@ -636,7 +643,8 @@ export default function MapEditOverlay({
       if (g.moved) return;
       const at = p.toData(g.start[0], g.start[1]);
       if (m === "draw") {
-        if (k === "points") setRefusal(s.onDrawn({ type: "Point", coordinates: at }, pickedRow.current) ?? null);
+        if (!isPlace(at)) setRefusal("The layer's coordinate system does not reach that place, so nothing was added.");
+        else if (k === "points") setRefusal(s.onDrawn({ type: "Point", coordinates: at }, pickedRow.current) ?? null);
         else {
           // The corner it snaps to is told here, by the map as it is now: a
           // zoom before the line is finished changes no end already placed.

@@ -45,6 +45,7 @@ _LAT_MAX = 90
 _SAMPLE = 5
 _EPSG = re.compile(r"EPSG:{1,2}(\d+)", re.IGNORECASE)
 _DEGREES = re.compile(r"(^|:)4326$")
+_KNOWN = re.compile(r"(^|:)(4326|3395)$")
 
 #: How two sides, or two rings, meet when they cross or run along each other.
 _CROSS = "cross"
@@ -176,8 +177,12 @@ def _js_round(value):
 
 def _on_the_grid(geometry, coordinate_format):
     """*geometry* as autk-db gets it: each coordinate rounded by the map's own
-    grid for *coordinate_format* (``snapSourceToGrid``)."""
-    grid = GRID_DEGREES if _DEGREES.search("EPSG:4326" if coordinate_format is None else str(coordinate_format)) else GRID_METERS
+    grid for *coordinate_format* (``snapSourceToGrid``). Any code but EPSG:4326
+    and EPSG:3395 does not say whether it is in degrees, so the numbers do."""
+    name = "EPSG:4326" if coordinate_format is None else str(coordinate_format)
+    if not _KNOWN.search(name):
+        name = detect_coordinate_format({"features": [{"geometry": geometry}]})
+    grid = GRID_DEGREES if _DEGREES.search(name) else GRID_METERS
     scale = _js_round(1 / grid)
 
     def snap(value):
