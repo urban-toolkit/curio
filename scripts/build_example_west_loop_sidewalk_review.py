@@ -9,9 +9,12 @@ looks at first, what they find there, and how the map is put right.
   their line names change: the box ``BOX``, which holds the 1,920 tiles of
   zoom 19 of 120 whole windows, and the most windows one run reads.
 - The review is the one the package's skill writes: a Map Editor holds the
-  network, the screened tiles and a new layer, ``findings``, and an Autark node
-  draws them on a map beside a parallel coordinates plot of the tiles, linked by
-  ``tile_id``. This example adds the photo, the areas and the file.
+  network, the screened tiles and a new layer, ``findings``, with four findings
+  in it, an Autark map draws them, and a parallel coordinates plot of the tiles
+  is linked to the map by ``tile_id``. This example adds the photo, the areas
+  and the file, and gives the plot a node of its own: a plot in the map's own
+  document is linked to one of its layers, whose lit squares hide the photo,
+  while a plot beside it lights the photo's tiles, which stay clear.
 - The Map Editor's output is saved to the Data Catalog at each run, for other
   dataflows to load.
 
@@ -44,6 +47,7 @@ DRAWN = "drawn-network"
 TILES = "screened-tiles"
 AREAS = "drawn-areas"
 EDITOR = "fixed-network"
+PLOT = "tile-plot"
 REVIEW = "tile-review"
 LINES = "fixed-lines"
 EXPORT = "network-file"
@@ -77,9 +81,16 @@ EXTRACT, SIDEWALKS_CODE = template("extract-sidewalks")
 SIDEWALKS_WIDGETS = [{**w, "value": WINDOWS} if w["name"] == "max_windows" else w for w in EXTRACT["widgets"]]
 SCREENING, SCREEN_CODE = template("screen-tiles")
 
-#: The review's Map Editor call, word for word the skill's.
+#: The review's Map Editor call, the skill's, with four findings drawn on the
+#: map of the finished example by mouse: the edits are those the node wrote,
+#: their corners to the centimeter.
 EDITOR_CODE = """\
-return curio_edit_features([input_0, input_1], [], key="segment_id", layer="input_0", keys={"input_1": "tile_id"}, new_layers=[{"name": "findings", "geometry": "Polygon", "properties": [{"name": "verdict", "type": "choice", "required": True, "choices": ["Looks right", "Unclear", "Mapping issue"]}, {"name": "discrepancy", "type": "choice", "choices": ["Missing or broken", "Extra mapping", "Misaligned", "Wrong connection", "Other issue"]}, {"name": "condition", "type": "choice", "choices": ["Driveway apron", "Open paving", "Tree canopy", "Shadows", "Raised curb", "Crossing", "Unpaved edge", "Other", "Condition unclear"]}, {"name": "observation", "type": "text"}, {"name": "tile_id", "type": "text"}]}], by_input=True)
+return curio_edit_features([input_0, input_1], [
+    {"op": "add", "layer": "findings", "id": "new-1", "geometry": {"type": "Polygon", "coordinates": [[[-9756764.14, 5115375.69], [-9756683.11, 5115391.29], [-9756679.76, 5115381.26], [-9756760.79, 5115365.66], [-9756764.14, 5115375.69]]]}, "crs": "EPSG:3395", "values": {"verdict": "Mapping issue", "discrepancy": "Extra mapping", "condition": "Other", "observation": "This is a sign bridge over the Kennedy Expressway, drawn as a crosswalk. Nobody walks here.", "tile_id": "19/134500/194847"}},
+    {"op": "add", "layer": "findings", "id": "new-2", "geometry": {"type": "Polygon", "coordinates": [[[-9757655.12, 5114370.84], [-9757567.39, 5114371.95], [-9757567.39, 5114360.81], [-9757655.12, 5114359.14], [-9757655.12, 5114370.84]]]}, "crs": "EPSG:3395", "values": {"verdict": "Mapping issue", "discrepancy": "Missing or broken", "condition": "Tree canopy", "observation": "The north sidewalk has no line for about 60 m from the corner, where street trees cover it.", "tile_id": "19/134488/194861"}},
+    {"op": "add", "layer": "findings", "id": "new-3", "geometry": {"type": "Polygon", "coordinates": [[[-9760054.73, 5114177.31], [-9760041.87, 5114214.63], [-9759979.84, 5114214.63], [-9759979.84, 5114191.23], [-9760015.05, 5114181.76], [-9760054.73, 5114177.31]]]}, "crs": "EPSG:3395", "values": {"verdict": "Unclear", "condition": "Open paving", "observation": "Lines zigzag across a paved courtyard between two buildings. From above I cannot tell where people walk.", "tile_id": "19/134456/194863"}},
+    {"op": "add", "layer": "findings", "id": "new-4", "geometry": {"type": "Polygon", "coordinates": [[[-9759711.1, 5113642.57], [-9759686.51, 5113668.75], [-9759677.57, 5113668.75], [-9759675.89, 5113623.07], [-9759706.07, 5113623.07], [-9759711.1, 5113642.57]]]}, "crs": "EPSG:3395", "values": {"verdict": "Looks right", "condition": "Open paving", "observation": "Park paths meet at a wide paved corner, and each path has its line. Nothing to mend.", "tile_id": "19/134461/194870"}},
+], key="segment_id", layer="input_0", keys={"input_1": "tile_id"}, new_layers=[{"name": "findings", "geometry": "Polygon", "properties": [{"name": "verdict", "type": "choice", "required": True, "choices": ["Looks right", "Unclear", "Mapping issue"]}, {"name": "discrepancy", "type": "choice", "choices": ["Missing or broken", "Extra mapping", "Misaligned", "Wrong connection", "Other issue"]}, {"name": "condition", "type": "choice", "choices": ["Driveway apron", "Open paving", "Tree canopy", "Shadows", "Raised curb", "Crossing", "Unpaved edge", "Other", "Condition unclear"]}, {"name": "observation", "type": "text"}, {"name": "tile_id", "type": "text"}]}], crs="EPSG:3395", by_input=True)
 """
 
 #: The areas the model found, for the map. Autark keeps a map's shapes on a grid
@@ -94,31 +105,48 @@ areas = areas.set_geometry(areas.geometry.set_precision(0.01))
 return areas.loc[~areas.is_empty, ["f_type", "geometry"]]
 """
 
+#: What is picked or lit, on the map and in the plot alike.
+LIT = "#2962ff"
+#: The network's lines, which stand out on dark roofs and on light streets.
+LINE = "#ffe600"
+FINDING = "#e7298a"
+#: A brush in the plot lights the photo's own tiles, which stay clear, and not
+#: the layer of tiles, whose squares Autark draws solid when they are lit.
 REVIEW_SPEC = {
-    "layout": {"type": "horizontal", "gap": 8},
     "map": {
-        "id": "review-map",
-        "basemap": {"source": {"urlTemplate": "[!! input_1 !!]", "attribution": ""}},
+        "basemap": {"source": {"urlTemplate": "[!! input_1 !!]", "attribution": ""}, "isPick": True, "pickZoom": 19},
         "camera": CAMERA,
+        "highlightColor": LIT,
         "layerRefs": [
-            {"dataRef": "[!! input_0:input_1 !!]", "title": "Tiles", "isPick": True, "selectFields": ["tile_id"], "opacity": 0.1},
+            {"dataRef": "[!! input_0:input_1 !!]", "title": "Tiles", "opacity": 0.1},
             {"dataRef": "[!! input_2 !!]", "title": "Areas", "getFnv": "f_type", "colorMapDomain": ["sidewalk", "crosswalk"],
-             "colorMapCategoryColors": [KINDS["sidewalk"], KINDS["crosswalk"]], "opacity": 0.5, "stroke": False, "legend": True},
-            {"dataRef": "[!! input_0:input_0 !!]", "title": "Network", "selectFields": ["segment_id"], "color": "#111111", "width": 2},
-            {"dataRef": "[!! input_0:findings !!]", "title": "Findings", "color": "#e7298a"},
+             "colorMapCategoryColors": [KINDS["sidewalk"], KINDS["crosswalk"]], "opacity": 0.6, "stroke": False, "legend": True},
+            {"dataRef": "[!! input_0:findings !!]", "title": "Findings", "color": FINDING, "opacity": 0.5},
+            {"dataRef": "[!! input_0:input_0 !!]", "title": "Network", "selectFields": ["segment_id"], "color": LINE, "width": 2},
         ],
     },
+}
+
+#: A plot that people brush takes its colors from Autark's own list, in the
+#: order of ``colorMapDomain``. The first is a blue too near ``LIT``, so a word no
+#: tile holds takes it; a flagged tile's line takes the second, amber, and the
+#: other tiles' lines stay gray.
+PLOT_SPEC = {
     "plot": {
-        "id": "review-plot",
         "mark": "parallel-coordinates",
-        "dataRef": "[!! input_0:input_1 !!]",
+        "title": "Pixels of each map tile",
+        "dataRef": "[!! input_0 !!]",
         "axis": ["sidewalk_pixels", "uncertain_pixels", "strip_pixels", "unsupported_pixels", "flagged"],
+        "axisLabels": ["Sidewalk", "Uncertain", "Strip", "Unsupported", "Flagged"],
+        "color": "flagged",
+        "colorMapDomain": ["unused", "1"],
         "events": ["brushY"],
         "selectFields": ["tile_id"],
+        "highlightColor": LIT,
         "width": "auto",
-        "height": 560,
+        "height": 480,
+        "margins": {"left": 50, "right": 30, "top": 80, "bottom": 30},
     },
-    "links": [{"source": "review-plot", "target": "review-map", "layer": "Tiles"}],
 }
 
 LINES_CODE = """\
@@ -142,26 +170,28 @@ PYTHON = "curio.builtin/python-computation"
 NODES = [
     (LOADER, "curio.builtin/data-loading", "County's photo",
      "Read Cook County's aerial photo of 2025, an endpoint of the Discovery Catalog, whose service streams it to the map.",
-     LOADER_CODE, 0, 400, None, None, {}),
+     LOADER_CODE, 0, 388, 570, 350, {}),
     (SIDEWALKS, "model.curio.tile2net/extract-sidewalks", "Sidewalks",
      "Find the sidewalks, crosswalks and roads of the West Loop with Tile2Net, and draw the network from them.",
-     SIDEWALKS_CODE, 645, 0, 570, 350, {"widgets": SIDEWALKS_WIDGETS}),
-    (SCREEN, "model.curio.tile2net/screen-tiles", "Screen",
+     SIDEWALKS_CODE, 690, 430, 570, 350, {"widgets": SIDEWALKS_WIDGETS}),
+    (SCREEN, "model.curio.tile2net/screen-tiles", "Screen the tiles",
      "Name the map tiles where the model's mask and its lines disagree, for a person to look at.",
-     SCREEN_CODE, 1290, 400, 570, 350, {"widgets": SCREENING["widgets"]}),
+     SCREEN_CODE, 1380, 0, 570, 350, {"widgets": SCREENING["widgets"]}),
     (DRAWN, PYTHON, "Network", "Take the network's lines, in the map's own coordinates.",
-     "return [!! input_0:pedestrian_network_map !!]\n", 1935, 0, None, None, {}),
-    (TILES, PYTHON, "Tiles", "Take the screened tiles.", "return [!! input_0:tiles !!]\n", 1935, 400, None, None, {}),
+     "return [!! input_0:pedestrian_network_map !!]\n", 1402, 430, None, None, {}),
+    (TILES, PYTHON, "Tiles", "Take the screened tiles, a row for each.", "return [!! input_0:tiles !!]\n", 2070, 750, None, None, {}),
     (AREAS, PYTHON, "Areas", "Take the areas of the sidewalks and crosswalks, in the map's own coordinates.",
-     AREAS_CODE, 1935, 800, None, None, {}),
+     AREAS_CODE, 1402, 860, None, None, {}),
     (EDITOR, "curio.builtin/edit-features", "Sidewalk network, fixed",
      "Keep a person's findings on the tiles, and their fixes of the network's lines.",
-     EDITOR_CODE, 2580, 0, 560, 560, {}),
+     EDITOR_CODE, 2715, 325, 680, 560, {}),
     (REVIEW, AUTARK, "Review the tiles",
-     "Draw the tiles, the areas, the network and the findings on the photo, beside a plot of each tile's measures.",
-     grammar(REVIEW_SPEC), 3225, 0, 1400, 700, {}),
-    (LINES, PYTHON, "Fixed lines", "Take the network as fixed, in longitude and latitude.", LINES_CODE, 3225, 800, None, None, {}),
-    (EXPORT, "curio.builtin/data-export", "Export", "Hand on the fixed network as a GeoJSON file.", EXPORT_CODE, 3870, 800, None, None,
+     "Draw the tiles, the areas, the findings and the network on the photo.",
+     grammar(REVIEW_SPEC), 3515, 558, 680, 700, {}),
+    (PLOT, AUTARK, "The tiles' measures", "Plot each tile's measures, and light the brushed ones on the map.",
+     grammar(PLOT_SPEC), 2715, 965, 680, 560, {}),
+    (LINES, PYTHON, "Fixed lines", "Take the network as fixed, in longitude and latitude.", LINES_CODE, 3592, 128, None, None, {}),
+    (EXPORT, "curio.builtin/data-export", "Export", "Hand on the fixed network as a GeoJSON file.", EXPORT_CODE, 4315, 128, None, None,
      {"widgets": EXPORT_WIDGETS}),
 ]
 #: source, target, in the order of the target's inputs: the first is input_0.
@@ -170,11 +200,15 @@ EDGES = [
     (SIDEWALKS, DRAWN), (SCREEN, TILES), (SIDEWALKS, AREAS),
     (DRAWN, EDITOR), (TILES, EDITOR),
     (EDITOR, REVIEW), (LOADER, REVIEW), (AREAS, REVIEW),
+    (TILES, PLOT),
     (EDITOR, LINES), (LINES, EXPORT),
 ]
-#: The Map Editor and its map, linked both ways.
-LINKED = [(EDITOR, REVIEW)]
-LAYOUT = {REVIEW: {"dashboardX": 0, "dashboardY": 0, "dashboardWidth": 1280, "dashboardHeight": 700}}
+#: The Map Editor and the plot, each linked both ways with the map.
+LINKED = [(EDITOR, REVIEW), (PLOT, REVIEW)]
+LAYOUT = {
+    REVIEW: {"dashboardX": 0, "dashboardY": 0, "dashboardWidth": 640, "dashboardHeight": 640},
+    PLOT: {"dashboardX": 650, "dashboardY": 0, "dashboardWidth": 630, "dashboardHeight": 640},
+}
 
 
 def build(photo: str = PHOTO) -> dict:
@@ -202,7 +236,15 @@ def build(photo: str = PHOTO) -> dict:
         "nodes": nodes,
         "edges": edges,
         "name": NAME,
-        "description": "Tile2Net draws the West Loop's sidewalks from an aerial photo, and a person reviews the map.",
+        "description": (
+            "Tile2Net draws the sidewalks and crosswalks of Chicago's West Loop from Cook County's aerial photo of 2025, "
+            "which the map streams from the county's service, and a person reviews what it drew. A screen names the map "
+            "tiles where the model's mask and its lines disagree. A parallel coordinates plot shows each tile's "
+            "measures, and a brush in it lights its tiles on the photo. A Map Editor keeps a judgment of each place, "
+            "four of them written already, and the fixes of the network's lines, saves its output to the Data Catalog at "
+            "each run, and hands the fixed network on to a GeoJSON file. The map and the plot are pinned to the "
+            "dashboard."
+        ),
         "task": "Review the sidewalk map a model draws of Chicago's West Loop, and put it right.",
         "timestamp": 0,
         "provenance_id": "west-loop-sidewalk-review",
