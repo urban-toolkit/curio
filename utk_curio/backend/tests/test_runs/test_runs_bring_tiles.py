@@ -1,6 +1,7 @@
 """Each kind of run brings the map tiles its node's code asks for
 (``execution/run_tiles.py``): what the sandbox is sent of them, who is counted
-for the downloads, and whose dataset keeps the tiles.
+for the downloads, whose dataset keeps the tiles, and what its page is told of
+them.
 
 An account's own run keeps them in its own photo. A run of anyone who may not
 delete the photo reads the server's files and leaves every account's cached
@@ -659,3 +660,42 @@ def test_a_run_from_no_known_address_says_so_and_asks_for_nothing(client, guest,
     [step] = [step for event, step in shown if event == "step_finished"]
     assert played["stderr"] == step["stderrTail"] == tile_words.NOBODY_KNOWN
     assert calls.made == [] and sandbox.runs == []
+
+
+# ── what the photo's page is told of its tiles ─────────────────────────────
+
+
+def _tiles_here(client, token: str, dataset_id: str, **asked) -> dict | None:
+    """The tiles the photo keeps, as its page is told under the sign-in *token*."""
+    told = client.get(f"/api/discovery/collections/{dataset_id}", query_string=asked, headers=_auth(token))
+    assert told.status_code == 200, told.get_data(as_text=True)
+    return told.get_json()["tilesHere"]
+
+
+def test_a_photos_page_counts_the_tiles_its_accounts_runs_brought(client, alices, photo, sandbox, service):
+    assert _tiles_here(client, alices, photo.id) == {"count": 0, "bytes": 0}
+
+    _play(client, alices, photo.code)
+
+    assert _tiles_here(client, alices, photo.id) == {"count": 4, "bytes": FOUR}
+
+
+def test_an_editors_page_of_the_owners_photo_counts_no_tiles(client, alices, invited, sandbox, service):
+    _play(client, alices, invited.code)
+
+    owners, editors = (
+        _tiles_here(client, token, invited.id, dataflowId=invited.dataflow) for token in (alices, BOB_TOKEN)
+    )
+    assert owners == {"count": 4, "bytes": FOUR} and editors is None
+
+
+def test_the_page_of_an_examples_photo_counts_no_tiles(client, alices, examples, sandbox, service):
+    _play(client, alices, examples.code)
+
+    assert _tiles_here(client, alices, examples.id) is None
+
+
+def test_a_hosted_guests_page_of_a_photo_counts_no_tiles(client, guests_photo, sandbox, service):
+    _play(client, GUESTS_TOKEN, guests_photo.code, address=ADDRESS)
+
+    assert _tiles_here(client, GUESTS_TOKEN, guests_photo.id) is None
