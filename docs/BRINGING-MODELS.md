@@ -494,7 +494,9 @@ zip -r ../model.example.local-relief@1.curio.zip manifest.json models sources -x
 On the canvas, open the **Model Catalog** drawer from the top bar and click
 **Import package** in its footer: the model joins your account and the open
 dataflow. On the `/catalog/models` page, **Import package** in the header adds
-it to your account.
+it to your account. The packages it names in `dependencies.packages` come with
+it from the shared catalog, and one that neither your account nor the catalog
+has refuses the archive.
 
 **From a clone, for every user of the install.** Copy the folder into
 `packages/`, write its `integrity.json` with
@@ -514,8 +516,9 @@ Then the model works as every model of the Model Catalog does
   model goes through the review of **Add to project** first. Dragging the card
   onto a node that runs a model of the same type runs it there.
 - **Remove from project** in the drawer takes it out of the dataflow, and is
-  refused while its node is on the canvas. **Remove from account**, on the
-  `/catalog/models` page, removes a model of your own that no dataflow uses.
+  refused while its node is on the canvas or a package in the dataflow needs
+  it. **Remove from account**, on the `/catalog/models` page, removes a model
+  of your own that no dataflow uses and no package needs.
 - **Export**, in the model's details, saves `<id>@<major>.curio.zip` with the
   weights, which **Import package** reads in any Curio. **Publish**, on the
   `/catalog/models` page, lets every user of the install browse and add it.
