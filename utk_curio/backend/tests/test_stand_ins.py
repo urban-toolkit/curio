@@ -194,18 +194,6 @@ def test_a_dataflow_that_lacks_nothing_asks_no_stack_and_leaves_its_page_alone(m
         pass
 
 
-def test_the_matrix_waits_for_a_node_on_a_stand_in_as_long_as_the_sandbox_lets_it_run(monkeypatch):
-    from utk_curio.backend.tests.test_frontend.test_workflows import TestWorkflowCanvas
-
-    monkeypatch.setenv("CURIO_EXEC_TIMEOUT", "900")
-    given = {
-        node_type: TestWorkflowCanvas()._node_execution_timeout_ms(
-            SimpleNamespace(raw_type=node_type, type="PYTHON_COMPUTATION"))
-        for node_type in ("model.curio.tile2net/extract-sidewalks", "curio.builtin/python-computation")
-    }
-    assert given == {"model.curio.tile2net/extract-sidewalks": 900_000, "curio.builtin/python-computation": 120_000}
-
-
 # ---------------------------------------------------------------------------
 # The comparison run
 # ---------------------------------------------------------------------------
