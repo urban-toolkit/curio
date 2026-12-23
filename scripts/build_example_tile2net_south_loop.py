@@ -56,8 +56,7 @@ NETWORK = "network-map"
 EXPORT = "network-file"
 
 #: The blocks: the 256 photo tiles of zoom 19 of sixteen windows of zoom 17,
-#: from LaSalle Street Station's tracks to Grant Park, between Van Buren Street
-#: and about 11th Street.
+#: from LaSalle Street to Grant Park, between Jackson Boulevard and 11th Street.
 BLOCKS = [f"19/{x}/{y}" for y in range(194864, 194880) for x in range(134520, 134536)]
 #: Where every map opens: the middle of those windows. At this zoom they take
 #: 446 px a side, so a map from 447 to 891 px a side shows them whole and asks
@@ -475,7 +474,7 @@ NODES = [
     (AGAINST, PYTHON, "Against OSM",
      "Keep the lines that Tile2Net alone or OpenStreetMap alone has: less than half of each lies within 5 m of the other's lines.",
      AGAINST_CODE, 1935, 1415, None, None, {}),
-    (OSM_MAP, AUTARK, "What only one of them has",
+    (OSM_MAP, AUTARK, "Only in Tile2Net, or only in OpenStreetMap",
      "Draw the lines that Tile2Net alone has and those that OpenStreetMap alone has on the photo.",
      grammar(OSM_MAP_SPEC), 2580, 1170, 700, 700, {}),
     (BY_LINE, PYTHON, "Labels by line",
