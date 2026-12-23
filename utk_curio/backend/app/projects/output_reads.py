@@ -39,9 +39,10 @@ class OutputRead:
     own: bool = False
 
 
-def _read_alone() -> str:
-    """The session a read with no sign-in is made under: one of its own,
-    which no run made, so a saved output is read from its file."""
+def read_alone() -> str:
+    """The session a read with no sign-in is made under, and a dashboard's
+    step on a copy (``node_exec._input_access``): one of its own, which no run
+    made, so a saved output is read from its file."""
     return f"read-{uuid.uuid4().hex}"
 
 
@@ -78,7 +79,7 @@ def output_read(user, project_id: str, file_name: str, *, sign_in: Optional[str]
     owners = library_keys_of(owners_packages_for(user, project_id)).get("library_keys", [])
     return OutputRead(
         file_name=file_name,
-        session=entry.session_id if entry is not None else (sign_in or _read_alone()),
+        session=entry.session_id if entry is not None else (sign_in or read_alone()),
         saved_path=saved_path,
         owners=list(owners),
         own=entry is not None,
@@ -314,7 +315,7 @@ def map_network(given: dict, slots: list, reads, network: dict, *, account: Opti
         },
     }
     return _answered(sandbox_request(
-        "post", "/network", label="/network", timeout=SANDBOX_GET_TIMEOUT, params={"sessionId": _read_alone()},
+        "post", "/network", label="/network", timeout=SANDBOX_GET_TIMEOUT, params={"sessionId": read_alone()},
         json=body, account=account, owners=list(dict.fromkeys(key for read in reads for key in read.owners)),
     ))
 

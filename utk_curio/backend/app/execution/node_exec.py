@@ -1021,7 +1021,8 @@ class _InputAccess:
     """How a run reads its inputs (:func:`_input_access`): the hosted guest
     it is the play of, the dataflow its outputs are kept on, the names it
     reads, the saved and kept outputs among them by name, what a wrapper
-    among them names, and the kept session it runs in, if any."""
+    among them names, the kept session it runs in, if any, and the session of
+    its own a dashboard viewer's step on a copy reads in (*alone*)."""
 
     visitor: _Visitor | None
     kept_on: str | None
@@ -1029,10 +1030,13 @@ class _InputAccess:
     saved_inputs: dict
     wrapped: list | None
     kept_run: _KeptRun | None
+    alone: str | None = None
 
     def session(self, session_token):
-        """The session the run reads its inputs in: its kept one, or the
-        caller's, *session_token*."""
+        """The session the run reads its inputs in: *alone*, its kept one, or
+        the caller's, *session_token*."""
+        if self.alone is not None:
+            return self.alone
         kept_run = self.kept_run
         return session_token if kept_run is None or kept_run.reads_as_caller else kept_run.session_id
 
@@ -1057,6 +1061,7 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     # resolved and checked as the inputs are. A run whose wrapper the sandbox
     # cannot describe is not kept, nor is one whose input holds a value of its
     # own, which its key does not hold (``kept.holds_inline``).
+    from utk_curio.backend.app.projects.output_reads import read_alone
     from utk_curio.backend.app.runs import kept
 
     wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
@@ -1072,7 +1077,13 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
             **saved_inputs,
             **resolve_kept_inputs(user, names, run.dataflow_id, saved_inputs, kept_on=kept_on),
         }
-    return _InputAccess(visitor, kept_on, names, saved_inputs, wrapped, kept_run)
+    access = _InputAccess(visitor, kept_on, names, saved_inputs, wrapped, kept_run)
+    if _reads_what_a_copy_came_with(session_token, access):
+        # Each saved output from the copy's own file, as its page shows it,
+        # and the others, all this dataflow's, in the step's own session.
+        others = {name: {"session": session_token} for name in names}
+        return replace(access, alone=read_alone(), saved_inputs={**others, **saved_inputs})
+    return access
 
 
 def _reads_a_foreign_wrapper(session_token, access: _InputAccess) -> bool:
@@ -1084,6 +1095,28 @@ def _reads_a_foreign_wrapper(session_token, access: _InputAccess) -> bool:
     return (
         access.kept_run is None and is_kept_session(session_token)
         and _foreign_wrapped(access.kept_on, access.wrapped, access.saved_inputs)
+    )
+
+
+def _reads_what_a_copy_came_with(session_token, access: _InputAccess) -> bool:
+    """Whether a run in a kept session of its own that is not kept, a
+    dashboard viewer's step or an agent's try, reads a saved output its
+    dataflow came with as a copy. It has the name the original's run gave it,
+    whose row a kept session reads before the copy's own file. Never one that
+    reads what is not its dataflow's (:func:`_reads_a_foreign_wrapper`), or
+    may, nor one of more inputs than a request resolves."""
+    from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import made_by_a_kept_run
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.common.kept_sessions import is_kept_session
+
+    return (
+        access.kept_run is None and is_kept_session(session_token)
+        and access.wrapped is not None and len(access.names) <= MAX_SAVED_INPUTS
+        and not _reads_a_foreign_wrapper(session_token, access)
+        and any(
+            saved.get("path") and kept.owner_entry(access.kept_on, name) is None and made_by_a_kept_run(name)
+            for name, saved in access.saved_inputs.items()
+        )
     )
 
 
@@ -1401,8 +1434,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     }
     if run.input_slots:
         body["input_slots"] = list(run.input_slots)
-    if kept_run is not None and kept_run.reads_as_caller:
-        body["output_session"] = kept_run.session_id
+    made_in = kept_run.session_id if kept_run is not None else session_token
+    if body["session_id"] != made_in:
+        body["output_session"] = made_in
     if saved_inputs:
         body["saved_paths"] = saved_inputs
     dataset_paths = None
