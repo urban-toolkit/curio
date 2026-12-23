@@ -6,12 +6,13 @@ import type { IOutput, NodeExecOutcome } from "./flowTypes";
 import type { useGraphEdits } from "./useGraphEdits";
 
 export function useApplyOutput({
-    propagateDownstreamInputs, emittedForInputRef, reactFlow, setOutputs,
+    propagateDownstreamInputs, emittedForInputRef, reactFlow, outputsRef, setOutputs,
     markNodeExecutedRef, scheduleInstallSyncRef, signalNodeExecDone,
 }: {
     propagateDownstreamInputs: ReturnType<typeof useGraphEdits>["propagateDownstreamInputs"];
     emittedForInputRef: React.MutableRefObject<Map<string, unknown>>;
     reactFlow: ReactFlowInstance;
+    outputsRef: React.MutableRefObject<IOutput[]>;
     setOutputs: (fnOrValue: ((prev: IOutput[]) => IOutput[]) | IOutput[]) => void;
     markNodeExecutedRef: React.MutableRefObject<(nodeId: string) => void>;
     scheduleInstallSyncRef: React.MutableRefObject<(nodeId: string) => void>;
@@ -61,9 +62,10 @@ export function useApplyOutput({
     // (`onConnect`'s `sourceAddedByLoad`). Deferred one tick so loadTrill's
     // nodes/edges are committed to the React Flow store first. No exec
     // bookkeeping (signalNodeExecDone / install sync): nothing executed.
-    // Each was made from outputs restored with it.
+    // Each goes with what the canvas holds now: the outputs restored with it,
+    // and those of the nodes a dropped scenario joins.
     const hydrateRestoredOutputs = (restored: IOutput[], edges?: readonly any[]) => {
-        const madeFrom = { dataType: "outputs", data: restored.map((o) => o.output) };
+        const madeFrom = { dataType: "outputs", data: outputsRef.current.map((o) => o.output) };
         for (const o of restored) emittedForInputRef.current.set(o.nodeId, madeFrom);
         setTimeout(() => {
             for (const o of restored) {

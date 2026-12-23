@@ -346,7 +346,7 @@ describe("a run started on the canvas", () => {
     const live = stream();
     api.start.mockResolvedValue(run("r1", [step("join"), step("reader", { level: 1 })]));
     const edges = [{ id: "join->reader", source: "join", target: "reader" }];
-    const { hook, deps, node } = harness([{ id: "join" }, { id: "reader" }], edges);
+    const { hook, deps, node } = harness([{ id: "join", data: { code: "return input_0" } }, { id: "reader" }], edges);
     await act(async () => { await hook.result.current.startRun(); });
     const table = (path: string) => ({ path, dataType: "dataframe" });
     live.emit({

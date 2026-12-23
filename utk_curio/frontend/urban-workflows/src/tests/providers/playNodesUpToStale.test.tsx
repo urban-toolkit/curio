@@ -390,16 +390,25 @@ describe('playNodesUpTo: an ancestor whose result was made from an output it no 
     await flush();
   }
 
+  /** As a load, or a scenario's drop, takes in the outputs it restores. */
+  async function restore(ids: string[]) {
+    const outputs = ids.map((id) => outputOf(id, 1));
+    await act(async () => {
+      api.setOutputs((prev) => [...prev, ...outputs]);
+      api.hydrateRestoredOutputs(outputs);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await flush();
+  }
+
   const held: Array<[string, () => Promise<void>]> = [
     ['runs', async () => {
       for (const id of ['A', 'B', 'C']) await hand(id, 1);
     }],
-    ['a load', async () => {
-      await act(async () => {
-        api.hydrateRestoredOutputs(['A', 'B', 'C'].map((id) => outputOf(id, 1)));
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      await flush();
+    ['a load', () => restore(['A', 'B', 'C'])],
+    ['a scenario dropped below a node already here', async () => {
+      await hand('A', 1);
+      await restore(['B', 'C']);
     }],
   ];
 
