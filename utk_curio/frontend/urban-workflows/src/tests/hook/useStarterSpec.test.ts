@@ -116,4 +116,16 @@ describe("a starter is being chosen", () => {
     expect(result.current.choosing).toBe(true);
     await waitFor(() => expect(result.current.choosing).toBe(false));
   });
+
+  test("not without end for an output that gives none, its reference made anew on every render", async () => {
+    const read = jest.fn().mockResolvedValue(READ);
+    const { result } = renderHook(() =>
+      useStarterSpec({
+        input: { path: "art-1", dataType: "dataframe" }, buffer: "", written: undefined, read, choose: () => null,
+      }),
+    );
+    for (let round = 0; round < 20; round++) await act(async () => {});
+    expect(result.current).toEqual({ starter: undefined, choosing: false });
+    expect(read.mock.calls.length).toBeLessThan(3);
+  });
 });
