@@ -37,10 +37,11 @@ hold, pip's behaviour, the wheelhouse's pip settings, a broken library's
 import path and the monitor's histories written now (``monitor-flush``).
 ``discovery-requests`` reads in every process what it asked of the recorded
 Discovery corpus, and ``reset-db`` closes every process's door before it
-deletes, and opens every one after. Users, projects, the shared catalog and the
-package stores are the database and the disk, which every process reads, so
-those routes act once. The scripted model's queues are the dataflow's own
-process's, so ``agent-script`` is sent there by its dataflow's key.
+deletes, and opens every one after. Users, projects, the shared catalog, the
+package stores and the map tiles Curio has downloaded are the database and the
+disk, which every process reads, so those routes act once. The scripted model's
+queues are the dataflow's own process's, so ``agent-script`` is sent there by
+its dataflow's key.
 """
 
 from __future__ import annotations
@@ -315,10 +316,13 @@ def dataset_paths():
         where the browser runs every node as the shared guest.
       * ``dataflow_id`` – optional, forwarded to the catalog listing.
       * ``nodeType``: optional, the node's type, for ``packageModules``.
+      * ``filePath``, ``dataType`` and ``inputSlots``: optional, the node's
+        input as ``/exec`` takes it, on which a photo of map tiles may come in.
 
     Response: ``{"paths": {"<id>": "<absolute path>"}, "formats": {...},
     "collections": {...}, "mediaDir": ..., "models": {...},
-    "modelWeights": {...}, "packageModules": ...}``: ``formats`` as
+    "modelWeights": {...}, "packageModules": ..., "tiles": {...},
+    "tilesRefused": ...}``: ``formats`` as
     ``/processPythonCode`` sends them for ``curio_load_data``, ``collections``
     and ``mediaDir`` as ``resolve_exec_collections`` gives them for
     ``curio_load_collection`` calls, ``models`` as ``node_exec.resolve_models_for``
@@ -326,15 +330,21 @@ def dataset_paths():
     ``modelWeights`` as ``node_exec.resolve_fetched_weights_for`` does for
     them, ``packageModules`` as
     ``node_exec.resolve_package_modules`` does for the node's package, as
-    that user or the shared guest. Ids that do not resolve are simply absent,
+    that user or the shared guest, and ``tiles`` as ``run_tiles.look`` finds and
+    brings them for ``curio_load_tiles`` calls, or ``tilesRefused``, what the
+    node would say instead. Ids that do not resolve are simply absent,
     matching production's fail-open behaviour.
     """
     from flask import g
 
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.discovery.application.exec_collections import (
+        read_account_for,
         resolve_exec_collections,
     )
+    from utk_curio.backend.app.execution import run_starter, run_tiles
     from utk_curio.backend.app.execution.node_exec import (
+        parse_input_slots,
         resolve_dataset_paths,
         resolve_fetched_weights_for,
         resolve_models_for,
@@ -364,9 +374,19 @@ def dataset_paths():
     models = resolve_models_for(code, user_key)
     model_weights = resolve_fetched_weights_for(code, user_key) if models else {}
     package_modules = resolve_package_modules(body.get("nodeType"), user_key, body.get("dataflow_id"))
+
+    def first_row(slot: int):
+        name = run_tiles.stored_on(
+            slot, body.get("filePath"), body.get("dataType"), parse_input_slots(body.get("inputSlots")))
+        return run_tiles.read_first_row(name, session_id=None, account=read_account_for(g.user)) if name else None
+
+    photos = run_tiles.photos_for(g.user, body.get("dataflow_id"), run_starter.of(g.user))
+    with left_out_files.downloading():
+        brought = run_tiles.look(code, first_row=first_row, photos=photos).bring()
     return jsonify({
         "paths": paths, "formats": formats, "collections": collections, "mediaDir": media_dir,
         "models": models, "modelWeights": model_weights, "packageModules": package_modules,
+        "tiles": brought.tiles, "tilesRefused": str(brought.refused) if brought.refused else None,
     }), 200
 
 
@@ -2313,3 +2333,70 @@ def fetched_weights():
     if sources:
         refresh_package_integrity(root)
     return jsonify({"planted": dir_name, "files": sorted(listed)}), 200
+
+
+@testing_bp.route("/source-tiles", methods=["POST"])
+def map_tiles_of_a_photo():
+    """Put map tiles of a photo where a run finds those Curio has downloaded, or
+    take them out.
+
+    A node's run downloads the tiles its code asks ``curio_load_tiles`` for,
+    each once for every account (``discovery/infrastructure/tile_store.py``),
+    and one that is there is not asked for again. No test asks a photo's
+    service, so a test of a dataflow whose node reads a photo puts its tiles
+    there first. They are in the stack's own filesystem, which a pytest process
+    talking to a container cannot write, so they are written here.
+
+    Body (JSON):
+      * ``action``   - ``"plant"`` or ``"remove"``.
+      * ``source``   - the photo's source, by its folder in ``discovery/``.
+      * ``resource`` - the photo, by its id in that source.
+      * ``tiles``    - plant: ``{tile id: base64}``, each tile's picture;
+        remove: the ids.
+
+    Both first delete what is there of those tiles, so a run reads the pictures
+    a plant sent, and after a removal it finds none of them. ``there`` says how
+    many of them are there in the end.
+    """
+    import base64 as _base64
+
+    from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
+    from utk_curio.backend.app.discovery.domain.errors import SourceNotFound
+    from utk_curio.backend.app.discovery.domain.request_form import request_digest
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+    from utk_curio.backend.app.discovery.providers.request import NoTile, check_tile
+    from utk_curio.common.tile_grid import tile_of_id
+
+    body = request.get_json(silent=True) or {}
+    action, asked = body.get("action"), body.get("tiles")
+    if action not in ("plant", "remove"):
+        return jsonify({"error": "action must be 'plant' or 'remove'"}), 400
+    if not isinstance(asked, dict if action == "plant" else list) or not asked:
+        return jsonify({"error": "tiles must map tile ids to base64, or list the ids to remove"}), 400
+    try:
+        manifest = DiscoveryCatalog().get_manifest(str(body.get("source")))
+    except SourceNotFound as unknown:
+        return jsonify({"error": str(unknown)}), 404
+    photo = manifest.resource(body.get("resource"))
+    if photo is None or photo.request is None:
+        return jsonify({"error": f"{manifest.dir_name} has no photo of map tiles {body.get('resource')!r}"}), 400
+    tiles, pictures = [], {}
+    for tile_id in asked:
+        try:
+            tile = tile_of_id(tile_id)
+            if not photo.request.tile.offers(tile):
+                raise ValueError(f"{manifest.name} has no such tile")
+            if action == "plant":
+                picture = _base64.b64decode(asked[tile_id], validate=True)
+                pictures[tile] = picture, check_tile(picture, size=photo.request.tile.size, source=manifest.name)
+        except (TypeError, ValueError, NoTile) as wrong:
+            return jsonify({"error": f"tile {tile_id!r}: {wrong}"}), 400
+        tiles.append(tile)
+
+    digest = request_digest(manifest.provider.base_url, photo.request)
+    for tile in tiles:
+        while (path := tile_store.file_of(digest, tile)) is not None:
+            path.unlink()
+    for tile, (picture, ext) in pictures.items():
+        tile_store.keep(digest, tile, picture, ext)
+    return jsonify({"there": len(tile_store.held(digest, tiles))}), 200

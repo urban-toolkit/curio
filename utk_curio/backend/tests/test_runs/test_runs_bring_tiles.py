@@ -643,6 +643,53 @@ def test_a_run_finds_a_shipped_photo_by_its_row(client, alices, committed, sandb
     assert body["tiles"] == asked_for(code, committed.id, committed.sent[committed.id]["store"], committed.tiles)
 
 
+#: The photo's place among a node's inputs, by what its code calls it: the input
+#: as the comparison run posts it to the sandbox.
+INPUTS = {
+    "input_0": {"filePath": "photo", "dataType": "dataframe", "inputSlots": [0]},
+    "input_2": {
+        "filePath": [{"path": "other", "dataType": "dataframe"}, {"path": "photo", "dataType": "dataframe"}],
+        "dataType": "outputs", "inputSlots": [0, 2],
+    },
+}
+
+
+def _for_the_comparison_run(client, code: str, **on_circles) -> tuple[dict | None, str | None]:
+    """The tiles ``/api/testing/dataset-paths`` answers for alice's run of
+    *code*, and why it gets none."""
+    asked = {"code": tile_runs.as_played(code), "username": "alice", **on_circles}
+    answer = client.post("/api/testing/dataset-paths", json=asked).get_json()
+    return answer["tiles"], answer["tilesRefused"]
+
+
+@pytest.mark.parametrize("named", INPUTS)
+def test_the_comparison_run_of_the_e2e_is_handed_what_a_play_is(
+    client, alice, alices, committed, sandbox, service, calls, named,
+):
+    """It posts a node to the sandbox itself, with what this route answers."""
+    sandbox.rows.update(photo=tile_runs.row_of(committed.row), other={"height": 3.0})
+    code = code_of(named, committed.tiles)
+    sent = asked_for(code, committed.id, committed.sent[committed.id]["store"], committed.tiles)
+
+    assert _for_the_comparison_run(client, code, **INPUTS[named]) == (sent, None)
+    assert _for_the_comparison_run(client, committed.code) == (committed.sent, None)
+    assert calls.askers == [_account(alice)] * 2 and len(service.asked) == 4
+    # The first input holds no photo.
+    assert _for_the_comparison_run(client, code_of("input_0", committed.tiles), **INPUTS["input_2"]) == (None, None)
+
+
+def test_the_comparison_run_is_told_what_a_play_says_when_it_gets_no_tiles(
+    client, alices, committed, sandbox, service,
+):
+    code = code_of(committed.id, committed.tiles, most=3)
+
+    tiles, words = _for_the_comparison_run(client, code)
+
+    assert tiles is None and words and words in _play(client, alices, code)["stderr"]
+    assert _for_the_comparison_run(client, "return 1", **INPUTS["input_0"]) == (None, None)
+    assert sandbox.read == [] == service.asked and sandbox.runs == []
+
+
 @pytest.fixture()
 def as_shipped(monkeypatch):
     """What the guests' account does outside of every hosted guest's visit, as a
