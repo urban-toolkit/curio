@@ -187,15 +187,19 @@ def _with_tile2net(backend: str, token: str, spec: dict, photo: str | None = Non
     return dataflow
 
 
-def _sidewalks_of_a_photo(backend: str, token: str, name: str, **settings) -> str:
+#: The document that a map of the photo starts with, as a map holds it once
+#: somebody has edited it. Until then the map is saved with none.
+WRITTEN = json.dumps({"map": {"basemap": STARTS_WITH, "layerRefs": []}}, indent=2)
+
+
+def _sidewalks_of_a_photo(backend: str, token: str, name: str, *, document: str = WRITTEN, **settings) -> str:
     """The id of the new dataflow *name*, with *settings*: the county's photo, the
-    map it feeds, Extract Sidewalks, which reads the photo from the map and the
-    tiles from its tag, and the node that returns the tiles it ran on. The photo is
-    loaded and saved, so the map draws as the dataflow is opened. It opens on the
-    tile DROPPED, the only one the tag holds."""
+    map it feeds, which is saved with *document*, Extract Sidewalks, which reads the
+    photo from the map and the tiles from its tag, and the node that returns the
+    tiles it ran on. The photo is loaded and saved, so the map draws as the dataflow
+    is opened. It opens on the tile DROPPED, the only one the tag holds."""
     added = _add_photo(backend, token, COOK)
     loader = _node(LOADER, LOADING, 0, _loads(added), saveOutputDataset=True)
-    document = json.dumps({"map": {"basemap": STARTS_WITH, "layerRefs": []}}, indent=2)
     spec = _spec(name, [
         loader, _node(MAP, AUTARK, 700, document, width=500, height=400),
         _extract_sidewalks([DROPPED], 1250, y=560), _node(READER, PYTHON, 1800, COVERED_CODE),
@@ -238,21 +242,26 @@ def _finds_sidewalks_on(page, tiles: list[Tile], when: str) -> None:
     frame_nodes(page, [MAP, READER])
 
 
+@pytest.mark.parametrize("document", [WRITTEN, ""], ids=["written", "nobody-has-edited"])
 def test_extract_sidewalks_runs_on_the_tiles_a_person_selects_and_needs_a_run_again_once_one_is_dropped(
-    app_frontend: "FrontendPage", current_server: str, page,
+    app_frontend: "FrontendPage", current_server: str, page, document: str,
 ):
     """A double-click from farther out selects 16 tiles, and Extract Sidewalks
     finds sidewalks on them. Another one, from close up, drops a tile: the node now
     needs a run, and none starts by itself, though the dataflow runs its stale
     nodes when a widget changes. Played, it finds sidewalks on the other 15. The
     dataflow saved, left and opened again shows the 15 and what was found on them,
-    with nothing to run until one more tile is dropped."""
+    with nothing to run until one more tile is dropped.
+
+    All of it holds on a map whose document is written in it, and on one that nobody
+    has edited, which Curio starts with that same document and saves with none."""
     backend, base = current_server, app_frontend.base_url
     token = _sign_in(page, base, backend, "sidewalk_finder")
     up_to_date = node_locator(page, EXTRACT).locator(EXECUTED)
     with photo_service(page, COOK) as photo:
         before = photo.asked_by_the_backend(backend)
-        dataflow = _sidewalks_of_a_photo(backend, token, "Sidewalks on selected tiles", autoRun=True)
+        dataflow = _sidewalks_of_a_photo(
+            backend, token, "Sidewalks on selected tiles", document=document, autoRun=True)
         _open_drawn(page, base, dataflow, "owner", whose="the owner's")
         _double_click(page, DROPPED, zoom=17)
         when = "after a double-click from two zooms farther out"
@@ -281,6 +290,10 @@ def test_extract_sidewalks_runs_on_the_tiles_a_person_selects_and_needs_a_run_ag
         expect(up_to_date, f"{when}, Extract Sidewalks needs no run").to_have_count(1, timeout=30000)
         more = len(_runs(backend, token, dataflow)) - runs - 2
         assert not more, f"{when}, {more} runs started, and nobody asked for one"
+        saved = api_json(f"{backend}/api/projects/{dataflow}", token)["spec"]["dataflow"]["nodes"]
+        kept = next(node["content"] for node in saved if node["id"] == MAP)
+        assert json.loads(kept or "{}") == json.loads(document or "{}"), (
+            f"{when}, the map holds a document that nobody wrote: {kept}")
 
         # The same place from close up, with the four tiles about its middle in view.
         _at_zoom(page, 18)

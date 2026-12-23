@@ -343,6 +343,21 @@ class TestNodesTheServerDoesNotRun:
         assert "map" not in recorder.calls
         assert recorder.calls["count"]["input"] == {"path": "art-buildings", "dataType": "dataframe"}
 
+    @pytest.mark.parametrize("unwritten", ["", "{}"])
+    def test_a_map_nobody_has_written_forwards_its_input_too(self, unwritten):
+        # Its editor shows the map Curio starts it with for its input, which the
+        # save does not hold until someone edits it. The node below it runs with
+        # no tab open.
+        recorder, events, finished = run(spec(
+            [node("buildings"), node("map", AUTARK, unwritten), node("count")],
+            [edge("buildings", "map"), edge("map", "count")],
+        ))
+        assert finished["map"]["status"] == "forwarded"
+        assert "map" not in recorder.calls
+        assert finished["count"]["status"] == "ok"
+        assert recorder.calls["count"]["input"] == {"path": "art-buildings", "dataType": "dataframe"}
+        assert outcome(events)["status"] == "succeeded"
+
     def test_a_map_that_runs_a_pass_is_the_browsers_and_the_node_below_it_waits_for_the_canvas(self):
         # Example 35's sky map: it hands on what its pass computes, which only
         # the browser makes, so a run never hands the node below its input.
