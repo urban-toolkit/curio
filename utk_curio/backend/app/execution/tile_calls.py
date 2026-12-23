@@ -26,7 +26,7 @@ The code is anyone's and this runs in the backend, so what a read costs has
 bounds of its own:
 
 - code longer than ``tile_files.MOST_CODE`` characters is not parsed;
-- code with more than :data:`MOST_CALLS` calls has none of them read;
+- code with more than ``tile_files.MOST_CALLS`` calls has none of them read;
 - a list holds numbers and texts, never another list, so no name can double
   the one above it, line after line;
 - the texts of a list have no more characters in all than a code may, however
@@ -52,9 +52,6 @@ from utk_curio.common import shared_constants, tile_files, tile_grid
 #: The function whose calls are read, and its arguments in their order.
 FUNCTION = "curio_load_tiles"
 ARGUMENTS = ("photo", "tiles", "bounds", "zoom", "most")
-
-#: The most calls of the function that one code is read for.
-MOST_CALLS = 20
 
 #: The largest whole number that is read.
 LARGEST = 10**12
@@ -139,7 +136,7 @@ def calls_in(code: str) -> list[Call]:
             given[name] += 1
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == FUNCTION:
             found.append(node)
-    if given[FUNCTION] or len(found) > MOST_CALLS:
+    if given[FUNCTION] or len(found) > tile_files.MOST_CALLS:
         return []
     names = _Names(given, body)
     # The walk goes level by level, and a code is read line by line.

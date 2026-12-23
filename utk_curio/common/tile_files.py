@@ -4,8 +4,8 @@ of a node may ask of them.
 The backend keeps the tiles (``discovery/infrastructure/tile_store.py``), and
 the sandbox gives a run its links to them (``sandbox/util/staging.py``). Each
 works out a tile's place by itself, so both ask this module: a tile the one has
-written is where the other looks. The most tiles a run takes is here for the
-same reason, since both sides hold a run to it.
+written is where the other looks. The most tiles a run takes, and how much code
+is read for them, are here for the same reason.
 """
 
 from __future__ import annotations
@@ -29,8 +29,11 @@ EXTS = ("jpg", "png")
 MOST_A_RUN = 2_000
 
 #: The longest code, in characters, that Curio reads for what it asks
-#: ``curio_load_tiles`` for (``backend/app/execution/tile_calls.py``).
+#: ``curio_load_tiles`` for, and the most calls of the function it reads in one
+#: (``backend/app/execution/tile_calls.py``). The function itself names both,
+#: in the sandbox, where the code is past one of them.
 MOST_CODE = 200_000
+MOST_CALLS = 20
 
 _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 
