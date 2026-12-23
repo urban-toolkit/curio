@@ -1219,19 +1219,20 @@ def _new_layers(defs, crs_of, workspace=None):
 def _envelope(layer: _Layer, edited: bool):
     """A layer as the envelope an Autark node hands it on in: the one it came
     in when it was not edited."""
-    if not edited and layer.envelope is not None:
+    envelope = layer.envelope
+    if (
+        layer.name
+        and isinstance(envelope, dict)
+        and envelope.get("dataType") in ("geodataframe", "dataframe")
+        and not envelope.get("layerName")
+    ):
         # A layer named after its circle (``by_input``) carries that name on.
-        if (
-            layer.name
-            and isinstance(layer.envelope, dict)
-            and layer.envelope.get("dataType") in ("geodataframe", "dataframe")
-            and not layer.envelope.get("layerName")
-        ):
-            return {**layer.envelope, "layerName": layer.name}
-        return layer.envelope
+        envelope = {**envelope, "layerName": layer.name}
+    if not edited and envelope is not None:
+        return envelope
     if layer.fc is not None:
-        if layer.envelope is not None:
-            return {**layer.envelope, "data": layer.fc}
+        if envelope is not None:
+            return {**envelope, "data": layer.fc}
         out = {"dataType": "geodataframe", "data": layer.fc}
         if layer.name:
             out["layerName"] = layer.name
@@ -1257,7 +1258,7 @@ def _envelope(layer: _Layer, edited: bool):
         if layer.workspace:
             out["workspace"] = layer.workspace
         return out
-    return layer.envelope
+    return envelope
 
 
 class EditedLayers(NamedTuple):

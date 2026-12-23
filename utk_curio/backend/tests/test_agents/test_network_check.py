@@ -438,6 +438,9 @@ def test_a_title_that_layers_of_two_inputs_share_is_refused_before_either_is_rea
     straight into the map. Each knows its layers alone, so the first of them
     would be taken for both."""
     _two_networks(client, flow, edited=edited, titles=("Walks", "Walks"))
+    # A map is drawn once every node that feeds it ran, its Map Editors too.
+    flow.sandbox["frames"].update({f"art-edits{n}": _walks() for n in edited})
+    _record_as_saved(flow.key, flow.pid, {f"edits{n}": f"art-edits{n}" for n in edited})
 
     assert _check(app, flow, {"nodeId": "both", "layer": "Walks"}) == ("refused", _message(
         "network.which-layer", node="Both networks", layers="'input_0', 'input_1'"), [])
