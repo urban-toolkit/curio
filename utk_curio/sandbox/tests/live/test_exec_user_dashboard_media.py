@@ -19,9 +19,9 @@ overlay, of one id, in a folder of the play's own inside the guest's own folder
 (``media/visitors/<visitor>/kept/<name>/``), which its row names: both are as
 their plays drew them, and the guest reads each.
 
-A dashboard viewer's step and a hosted guest's play also read a map tile, each
-of a photo in the Data Catalog it reads, and add it to no account. A play of the
-dashboard's owner adds it to the owner's.
+A dashboard viewer's step, a hosted guest's play and a play of the dashboard's
+owner also read a map tile, each of a photo in the Data Catalog it reads, and add
+it to no account.
 
 Everything goes over HTTP to the stack's backend, as a browser's requests do:
 nothing here imports from the project, and the job installs only pytest.
@@ -307,9 +307,9 @@ PHOTO = "source.ci.photo@1"
 TILE_ID = "16/16816/24357"
 TILE_HOLDS = "a tile of the stack's own photo"
 
-#: A node that reads the tile. A photo that keeps a tile gives the server's
-#: file of it one more name, so the row, returned and printed as one line of
-#: JSON, says how many names that file has.
+#: A node that reads the tile. A run reads the server's file of it by a name of
+#: its own, and an account that kept the tile would give the file one more, so
+#: the row, returned and printed as one line of JSON, says how many it has.
 TILE_CODE = '''import json
 import os
 
@@ -337,9 +337,7 @@ def _loads_a_tile_of_its_own_photo(headers: dict) -> str:
     return TILE_CODE % (job["dataset"]["id"], TILE_ID)
 
 
-def test_a_viewers_step_and_a_hosted_guests_play_add_their_map_tile_to_no_account():
-    """The last run, the owner's own play, does add it: from then on the tile
-    counts among the owner's cached files."""
+def test_a_run_adds_its_map_tile_to_no_account_whoever_started_it():
     token = _sign_up()
     owner = {"Authorization": f"Bearer {token}"}
     guest, example = _a_hosted_guest()
@@ -354,8 +352,5 @@ def test_a_viewers_step_and_a_hosted_guests_play_add_their_map_tile_to_no_accoun
     }
 
     assert {run: row["holds"] for run, row in rows.items()} == dict.fromkeys(rows, TILE_HOLDS)
-    # The server's own name for the file and the one the run reads it by, and
-    # in the end the owner's photo's.
-    assert {run: row["names"] for run, row in rows.items()} == {
-        "a viewer's step": 2, "a hosted guest's play": 2, "the owner's play": 3,
-    }
+    # The server's own name for the file, and the one the run reads it by.
+    assert {run: row["names"] for run, row in rows.items()} == dict.fromkeys(rows, 2)

@@ -385,10 +385,6 @@ ELSEWHERE = {
         {"text_encoding.transcode_file_to_utf8": 1}, "a GTFS feed's text file, as UTF-8, read for its add",
         NOT_A_DATASET,
     ),
-    ("discovery/application/photo_links.py", "Links._linked"): Site(
-        {".link_in": 1}, "a map tile the server keeps once for every account, given a name in a photo's cached files",
-        SECOND_NAME,
-    ),
     ("discovery/application/service_acquire.py", "ServiceAcquire._add_images"): Site(
         {".move_in": 1}, "a service's images, downloaded and moved into the account's media cache", NOT_A_DATASET,
     ),

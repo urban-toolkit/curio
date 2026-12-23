@@ -7,7 +7,6 @@ own.
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -28,7 +27,9 @@ from utk_curio.backend.app.discovery.infrastructure import tile_store, transport
 from utk_curio.backend.app.discovery.infrastructure.tile_store import TileNotKept
 from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTransportError, answered
 from utk_curio.backend.tests._support import peers
-from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, load, picture_of
+from utk_curio.backend.tests._support.tile_service import (
+    HELD, KEPT_S, PICTURE, StandIn, fetched_ago, load, picture_of,
+)
 from utk_curio.common.tile_grid import Tile
 
 ONE, TWO = Asker("account:1", False), Asker("account:2", False)
@@ -98,14 +99,16 @@ class TestARun:
         assert again.run is None and again.new == () and again.here == dict.fromkeys(row(50), HELD)
         assert len(service.asked) == 50
 
-    def test_a_tile_that_is_here_is_never_asked_for_however_old(self, home, service):
-        tile_store.keep(DIGEST, Tile(18, 0, 0), b"a picture", "jpg")
-        (path,) = tile_store.root().rglob("*.jpg")
-        os.utime(path, (0, 0))
+    def test_a_tile_is_not_asked_for_on_its_last_day_and_is_once_its_days_are_over(self, home, service):
+        last_day, over = row(2)
+        for tile, ago in ((last_day, KEPT_S - 60), (over, KEPT_S + 60)):
+            tile_store.keep(DIGEST, tile, PICTURE.data, PICTURE.ext)
+            fetched_ago(DIGEST, [tile], ago)
         begun = home.begin(photo(), ONE, row(2))
-        assert begun.here == {Tile(18, 0, 0): HELD} and begun.new == (Tile(18, 1, 0),)
-        load(home, begun)
-        assert service.asked == [Tile(18, 1, 0)]
+        assert begun.here == {last_day: HELD} and begun.new == (over,)
+        assert load(home, begun) == Came({over: HELD})
+        assert service.asked == [over]
+        assert home.begin(photo(), TWO, row(2)).here == dict.fromkeys(row(2), HELD)
 
     def test_those_that_came_since_it_began_send_no_request(self, home, service):
         begun = home.begin(photo(per_day=8), ONE, row(8))
@@ -158,7 +161,12 @@ class TestARun:
     def test_one_nobody_asks_about_ends_by_itself(self, home, service, monkeypatch):
         monkeypatch.setattr(tile_rules, "LEFT_BEHIND_S", 0.05)
         begun = home.begin(photo(), ONE, row(3))
-        until(lambda: not home.names(DIGEST, Tile(18, 0, 0).file_id))
+
+        def is_over() -> bool:
+            with home._lock:
+                return home._rules.run(begun.run).over is not None
+
+        until(is_over)
         assert home.ask(begun.run, row(3)) == Came(over=Why(LEFT))
         assert service.asked == []
 
@@ -410,20 +418,6 @@ class TestForgetting:
             service.may_answer.set()
         until(lambda: home._handed == 0)
         assert not list(tile_store.root().rglob("*.jpg"))
-
-
-def test_the_sweep_leaves_what_an_open_run_is_about(home, service, monkeypatch):
-    here, new, another = row(3)
-    for tile in (here, another):
-        tile_store.keep(DIGEST, tile, b"a picture", "jpg")
-    begun = home.begin(photo(), ONE, [here, new])
-    for path in tile_store.root().rglob("*.jpg"):
-        os.utime(path, (0, 0))  # long since anybody used them
-    monkeypatch.setattr(tile_store, "cap_bytes", lambda: 0)
-    assert source_tiles.sweep() == 1
-    assert [path.stem for path in tile_store.root().rglob("*.jpg")] == [here.file_id]
-    home.end(begun.run)
-    assert source_tiles.sweep() == 1
 
 
 # -- one request --------------------------------------------------------------

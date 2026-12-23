@@ -253,8 +253,6 @@ REASONS = {
         "made into the header sent only by CredentialedTransport.json_get, get_page and download, chokes",
     ('discovery/infrastructure/credentials.py', 'key_rows', 'deployment_key(m.auth)'):
         "tests that the operator set a key; its value goes nowhere",
-    ('discovery/infrastructure/media_dirs.py', 'objects_held', 'exclusive_lock(lock, namespace="media-objects", key=f"{user_key}/{dataset_id}")'):
-        "takes the lock file of a dataset's cached files; writes no text",
     ('discovery/infrastructure/parquet_area.py', '_written', 'path.write_bytes(data)'):
         "bytes of a remote Parquet file through CredentialedTransport.download, a choke",
     ('discovery/infrastructure/tile_store.py', 'keep', 'os.fdopen(fd, "wb")'):

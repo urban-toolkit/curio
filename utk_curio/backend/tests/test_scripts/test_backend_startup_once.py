@@ -34,7 +34,6 @@ STARTUP_WORK = {
     "utk_curio.backend.app.packages.seed_dev_packages": [],
     "utk_curio.backend.app.projects.tasks.start_cleanup_scheduler": None,
     "utk_curio.backend.app.runs.kept.start_prune_scheduler": None,
-    "utk_curio.backend.app.discovery.application.source_tiles.start_sweep": None,
     # server.py, before it serves
     "utk_curio.backend.app.users.services._shared_guest_user": SimpleNamespace(id=1, username="guest", is_guest=True),
     "utk_curio.backend.app.projects.visitor_copies.drop_all": 0,

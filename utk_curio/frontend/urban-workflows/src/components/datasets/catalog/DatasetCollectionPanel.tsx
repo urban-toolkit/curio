@@ -287,7 +287,7 @@ export const CollectionInfoSection: React.FC<{
           </dl>
           <p className={stripStyles.inPlaceNote}>
             {here
-              ? "A node downloads the tiles it reads, and they stay here for its next runs."
+              ? "A node downloads the tiles it reads, and they stay here for 7 days."
               : "A node downloads the tiles it reads."}
           </p>
           {statusError}

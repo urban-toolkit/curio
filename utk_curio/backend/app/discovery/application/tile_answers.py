@@ -23,7 +23,7 @@ class Begun:
     for, in the order they were named. *run* is the id to ask with: None when
     there is no new one, or when the run was *refused*, which says why.
     *digest* names the folder of the store its tiles are in
-    (``tile_store.folder``)."""
+    (``common/tile_files.py``)."""
 
     digest: str
     run: str | None = None
