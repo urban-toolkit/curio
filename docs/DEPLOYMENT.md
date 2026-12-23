@@ -158,11 +158,11 @@ limit. GeoSampa's capabilities document is up to about 0.4 MB; the other
 answers are smaller. A start sends none of these until `/api/monitor` is
 first asked, as the monitor page does when opened.
 
-Rate limiting is per user, per source, and **in-process**; requests to buckets
-and repositories are not counted, and an OpenStreetMap download counts once. Under several
-workers the effective rate is the configured rate times the worker count. It is
-a politeness mechanism toward portals you do not own and a brake on accidental
-loops, not a guarantee you can make to a third party.
+Rate limiting is per user and per source, one budget for every backend
+process; requests to buckets and repositories are not counted, an
+OpenStreetMap download counts once, and a photo's map tiles have the limits
+above instead. It is a politeness mechanism toward portals you do not own and a
+brake on accidental loops, not a guarantee you can make to a third party.
 
 ### LLM configurations
 
