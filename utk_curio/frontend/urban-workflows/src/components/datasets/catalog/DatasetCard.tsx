@@ -4,6 +4,7 @@ import {
   DatasetCatalogItem,
   datasetDisplayTitle,
   datasetSubtitle,
+  shownFormat,
 } from "../../../services/datasetCatalog";
 import {
   CatalogKindIcon,
@@ -30,8 +31,8 @@ function datasetVersion(dirName?: string | null): string | null {
 
 // ── Format helpers ───────────────────────────────────────────────────────────
 
-function formatAvatarClass(format: DatasetCatalogItem["format"]): string {
-  return styles[`avatar_${format}` as keyof typeof styles] ?? "";
+function formatAvatarClass(dataset: DatasetCatalogItem): string {
+  return styles[`avatar_${shownFormat(dataset)}` as keyof typeof styles] ?? "";
 }
 
 // ── Props ────────────────────────────────────────────────────────────────────
@@ -100,7 +101,8 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
   const metaParts = [count, time].filter(Boolean).join(" · ");
 
   const title = datasetDisplayTitle(dataset);
-  const detailsLabel = `View ${title} (${DATASET_FORMAT_LABEL[dataset.format]}) details`;
+  const formatLabel = DATASET_FORMAT_LABEL[shownFormat(dataset)];
+  const detailsLabel = `View ${title} (${formatLabel}) details`;
 
 
   return (
@@ -118,14 +120,14 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
       <div className={styles.cardAvatarCol}>
         <button
           type="button"
-          className={`${styles.cardAvatar} ${formatAvatarClass(dataset.format)} ${styles.cardAvatarButton}`}
+          className={`${styles.cardAvatar} ${formatAvatarClass(dataset)} ${styles.cardAvatarButton}`}
           /* Short: the name is in its accessible name. */
           data-tooltip="View details"
           aria-label={detailsLabel}
           onClick={() => onOpenDetails?.(dataset)}
         >
           <CatalogKindIcon
-            className={`${styles.cardIcon} ${formatAvatarClass(dataset.format)} `}
+            className={`${styles.cardIcon} ${formatAvatarClass(dataset)} `}
             kind="dataset"
             size="md"
             title={detailsLabel}
@@ -165,7 +167,7 @@ export const DatasetCard: React.FC<DatasetCardProps> = ({
         <div className={styles.cardMetaRow}>
           <span className={styles.cardMetaText}>
             {[
-              DATASET_FORMAT_LABEL[dataset.format],
+              formatLabel,
               version,
               datasetSubtitle(dataset),
               metaParts,

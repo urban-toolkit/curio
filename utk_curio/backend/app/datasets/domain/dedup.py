@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from utk_curio.backend.app.datasets.domain.constants import JUNK_SOURCE_LABELS, SUPPORTED_SUFFIXES
+from utk_curio.backend.app.datasets.domain.manifest import shown_format
 from utk_curio.backend.app.datasets.domain.provenance import catalog_item_is_computed_provenance
 
 def catalog_item_rank(item: dict[str, Any]) -> int:
@@ -136,18 +137,19 @@ def catalog_facets(items: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
     facets = {
         "origin": {"source_node": 0, "computed": 0, "imported": 0, "hub": 0},
         # ``bundle`` (multi-output node result), ``osm`` and ``gtfs`` (synthetic
-        # layer groups) and ``collection`` (an index of files kept where they
-        # are) have no file suffix, so they aren't in ``SUPPORTED_SUFFIXES``;
-        # seed them explicitly so those catalog entries are counted.
+        # layer groups), ``collection`` (an index of files kept where they
+        # are) and ``endpoint`` (a photo of map tiles) have no file suffix, so
+        # they aren't in ``SUPPORTED_SUFFIXES``; seed them explicitly so those
+        # catalog entries are counted.
         "format": {
             fmt: 0
             for fmt in sorted(
-                set(SUPPORTED_SUFFIXES.values()) | {"bundle", "osm", "gtfs", "collection"}
+                set(SUPPORTED_SUFFIXES.values()) | {"bundle", "osm", "gtfs", "collection", "endpoint"}
             )
         },
     }
     for item in items:
-        fmt = item.get("format")
+        fmt = shown_format(item.get("format"), item.get("collection"))
         if fmt in facets["format"]:
             facets["format"][fmt] += 1
         if catalog_item_is_computed_provenance(item):

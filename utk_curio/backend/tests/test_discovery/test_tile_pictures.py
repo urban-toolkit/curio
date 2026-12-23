@@ -39,7 +39,7 @@ from utk_curio.backend.tests._support.tile_service import load
 from utk_curio.backend.tests.test_datasets.test_carry_published_copy import ENTRY, _from_catalog, _into
 from utk_curio.backend.tests.test_discovery.test_media_pictures import STORAGE
 from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT, SOURCE, TILE, recorded
-from utk_curio.backend.tests.test_discovery.test_storage_media import a_runs_folder, kept_of
+from utk_curio.backend.tests.test_discovery.test_storage_media import a_runs_folder, collection, kept_of
 from utk_curio.common.tile_grid import tile_of_id
 from utk_curio.sandbox.util.collections import make_collection_helpers, media_url
 
@@ -314,3 +314,25 @@ def test_a_photo_downloaded_as_one_geotiff_stays_a_collection_as_any_other(clien
     loaded = loaders["curio_load_collection"](photo["id"])
     assert loaders["curio_load_tiles"](loaded) is loaded
     assert Path(loaded["path"].iloc[0]).read_bytes() == (STORAGE / "orthos/2024/tile_0001.tif").read_bytes()
+
+
+def test_a_photo_of_tiles_is_counted_and_filtered_as_an_endpoint(client, alice, signed_in, photo):
+    """Beside one downloaded whole and another source's rasters, which stay
+    collections: what a row of the Data Catalog's rail counts is what it gives.
+    The format of all three is ``collection``, by which node code loads them."""
+    whole = downloaded_whole(alice)["id"]
+    other = collection(client, signed_in, "orthos")[0]["id"]
+
+    def listing(**asked) -> dict:
+        return client.get("/api/datasets/catalog", query_string=asked, headers=signed_in).get_json()
+
+    counts = listing()["facets"]["format"]
+    given = {shown: listing(format=shown)["items"] for shown in ("endpoint", "collection")}
+    assert {shown: counts[shown] for shown in given} == {shown: len(items) for shown, items in given.items()}
+
+    [endpoint] = given["endpoint"]
+    assert (endpoint["id"], endpoint["format"], endpoint["tags"]) == (photo, "collection", ["endpoint", "imported"])
+    collections = {item["id"]: item for item in given["collection"]}
+    assert photo not in collections
+    for dataset in (whole, other):
+        assert (collections[dataset]["format"], collections[dataset]["tags"]) == ("collection", ["collection", "imported"])

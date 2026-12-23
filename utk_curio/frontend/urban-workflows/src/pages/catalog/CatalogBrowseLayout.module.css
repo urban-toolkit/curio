@@ -172,6 +172,7 @@
 .dot_gpkg { background: var(--curio-format-gpkg-fg); }
 .dot_gtfs { background: var(--curio-format-gtfs-fg); }
 .dot_collection { background: var(--curio-format-collection-fg); }
+.dot_endpoint { background: var(--curio-format-endpoint-fg); }
 .dot_onnx { background: var(--curio-format-onnx-fg); }
 .dot_netcdf { background: var(--curio-format-netcdf-fg); }
 
@@ -495,6 +496,7 @@
 .strip_gpkg { background: var(--curio-format-gpkg-fg); }
 .strip_gtfs { background: var(--curio-format-gtfs-fg); }
 .strip_collection { background: var(--curio-format-collection-fg); }
+.strip_endpoint { background: var(--curio-format-endpoint-fg); }
 .strip_onnx { background: var(--curio-format-onnx-fg); }
 .strip_netcdf { background: var(--curio-format-netcdf-fg); }
 
@@ -510,6 +512,7 @@
 .cardActive.card_gpkg { border-color: var(--curio-format-gpkg-fg); }
 .cardActive.card_gtfs { border-color: var(--curio-format-gtfs-fg); }
 .cardActive.card_collection { border-color: var(--curio-format-collection-fg); }
+.cardActive.card_endpoint { border-color: var(--curio-format-endpoint-fg); }
 .cardActive.card_onnx { border-color: var(--curio-format-onnx-fg); }
 .cardActive.card_netcdf { border-color: var(--curio-format-netcdf-fg); }
 
@@ -975,6 +978,7 @@
 .dfmt_gpkg { background: var(--curio-format-gpkg-bg); color: var(--curio-format-gpkg-on-tint); }
 .dfmt_gtfs { background: var(--curio-format-gtfs-bg); color: var(--curio-format-gtfs-on-tint); }
 .dfmt_collection { background: var(--curio-format-collection-bg); color: var(--curio-format-collection-on-tint); }
+.dfmt_endpoint { background: var(--curio-format-endpoint-bg); color: var(--curio-format-endpoint-on-tint); }
 .dfmt_onnx { background: var(--curio-format-onnx-bg); color: var(--curio-format-onnx-on-tint); }
 .dfmt_netcdf { background: var(--curio-format-netcdf-bg); color: var(--curio-format-netcdf-on-tint); }
 

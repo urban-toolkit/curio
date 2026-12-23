@@ -22,6 +22,7 @@ from utk_curio.backend.app.datasets.domain.manifest import (
     load_dataset_manifest,
     manifest_text,
     replace_manifest,
+    shown_format,
     write_manifest,
 )
 from utk_curio.backend.app.common.record_clock import utc_now
@@ -1381,7 +1382,7 @@ def _install_imported(
             description=description or f"{fmt.upper()} dataset imported by the user.",
             publisher="User",
             license="",
-            tags=[fmt, "imported"],
+            tags=[shown_format(fmt, collection), "imported"],
             data_file=f"data/{safe_filename}",
             major=1,
             source_label="Imported",

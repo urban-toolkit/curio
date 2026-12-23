@@ -15,6 +15,9 @@ export type DatasetFormat =
   | "onnx"
   | "netcdf";
 
+/** A dataset's format as people read it: `shownFormat`. */
+export type DatasetShownFormat = DatasetFormat | "endpoint";
+
 export type DatasetSortMode = "recent" | "name";
 
 /**
@@ -258,6 +261,13 @@ export function isPhotoOfTiles(
   return block?.tiles != null;
 }
 
+/** The format a dataset is shown, counted and filtered by: "endpoint" for a
+ *  photo of map tiles, whose format is "collection" for node code. The twin of
+ *  the server's `shown_format`. */
+export function shownFormat(dataset: Pick<DatasetCatalogItem, "format" | "collection">): DatasetShownFormat {
+  return isPhotoOfTiles(dataset.collection) ? "endpoint" : dataset.format;
+}
+
 /** One path field of a collection and what it covers. */
 export interface DatasetCollectionField {
   name: string;
@@ -371,7 +381,7 @@ export interface DatasetCatalogItem {
 export interface DatasetCatalogFacets {
   /** Per-origin counts from the API; ``computed`` includes hub-published node outputs (tags/description). */
   origin: Record<DatasetOrigin, number>;
-  format: Record<DatasetFormat, number>;
+  format: Record<DatasetShownFormat, number>;
 }
 
 export interface DatasetCatalogResponse {
@@ -431,7 +441,7 @@ export interface DatasetPreviewQuery {
 export interface DatasetCatalogQuery {
   dataflowId?: string | null;
   search?: string;
-  format?: DatasetFormat | "";
+  format?: DatasetShownFormat | "";
   origin?: DatasetOrigin | "";
   sort?: DatasetSortMode;
   includeHub?: boolean;
@@ -784,7 +794,7 @@ export function sanitizePublisherLabel(raw: string | null | undefined): string {
   return t.replace(/\bdata\s*hub\b/gi, "Imported");
 }
 
-export const DATASET_FORMAT_LABEL: Record<DatasetFormat, string> = {
+export const DATASET_FORMAT_LABEL: Record<DatasetShownFormat, string> = {
   csv: "CSV",
   geojson: "GeoJSON",
   json: "JSON",
@@ -796,6 +806,7 @@ export const DATASET_FORMAT_LABEL: Record<DatasetFormat, string> = {
   gpkg: "GeoPackage",
   gtfs: "GTFS",
   collection: "Collection",
+  endpoint: "Endpoint",
   onnx: "ONNX",
   netcdf: "NetCDF",
 };

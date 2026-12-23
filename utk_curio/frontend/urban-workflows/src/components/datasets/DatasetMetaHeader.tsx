@@ -7,6 +7,7 @@ import {
   DATASET_FORMAT_LABEL,
   datasetProvenanceLabel,
   isNodeLinkedToAnyDataset,
+  shownFormat,
 } from "../../services/datasetCatalog";
 import { requestFor, requestWaitText, useHeldEditorRequests } from "../../services/editorRequests";
 import { useDatasetPalette } from "../../providers/DatasetPaletteContext";
@@ -47,7 +48,12 @@ export function DatasetMetaHeader({
   suggestionActive = false,
   compact = false,
 }: DatasetMetaHeaderProps) {
-  const { setDatasetRevealId, installedComputedByProducer } = useDatasetPalette();
+  const { setDatasetRevealId, installedComputedByProducer, datasetsById } = useDatasetPalette();
+  // The source holds no collection block: the dataset's listing does.
+  const format = shownFormat({
+    format: source.format,
+    collection: datasetsById?.get(source.datasetId)?.collection,
+  });
   const reactFlow = useReactFlow();
   const flowStore = useStoreApi();
   const { reveal } = useNotebookViewContext();
@@ -62,7 +68,7 @@ export function DatasetMetaHeader({
 
   const tooltip = useMemo(() => {
     const lines = [source.title];
-    const meta = [datasetProvenanceLabel(source.origin), DATASET_FORMAT_LABEL[source.format]]
+    const meta = [datasetProvenanceLabel(source.origin), DATASET_FORMAT_LABEL[format]]
       .filter(Boolean)
       .join(" · ");
     if (meta) lines.push(meta);
@@ -73,7 +79,7 @@ export function DatasetMetaHeader({
         : "Click to reveal in the dataset palette",
     );
     return lines.join("\n");
-  }, [source.title, source.origin, source.format, isProducer, waiting, viewer]);
+  }, [source.title, source.origin, format, isProducer, waiting, viewer]);
 
   const revealInPalette = useCallback(() => {
     if (suggestionActive) return;
