@@ -13,8 +13,9 @@
  * carries the same two optional fields:
  *
  *   ``importErrors``     ``{library: reason}`` - installed, cannot be imported.
- *   ``dependencyError``  pip itself failed; the package files are installed
- *                        anyway, on the paths that cannot take them back.
+ *   ``dependencyError``  pip itself failed, or a package it needs cannot be
+ *                        had; the package files are installed anyway, on the
+ *                        paths that cannot take them back.
  */
 
 export interface DependencyReport {
@@ -55,7 +56,7 @@ export function dependencyFailureNotice(
   // the import wording there told the user a library was broken when nothing
   // had been installed at all, and hid the sentence that says why.
   if (report?.dependencyError) {
-    return `${lead}, but its libraries could not be installed: ${report.dependencyError}. Nodes needing them will fail until they are installed.`;
+    return `${lead}, but something it needs could not be installed: ${report.dependencyError}. Nodes needing it will fail until it is installed.`;
   }
   const clause = brokenLibraryClause(report?.importErrors);
   if (clause) {

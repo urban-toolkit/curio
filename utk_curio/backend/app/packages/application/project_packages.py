@@ -358,6 +358,8 @@ def uninstall_from_project(
     lands_on: Callable[[str], str] | None = None, prunes: bool = True,
 ) -> dict:
     """Drop *dir_name* from *project_id*'s lockfile and run the prune sweep.
+    Refused, 409, while a node on the canvas uses it or another package of
+    the lockfile needs it (``package_dependencies.refuse_while_needed``).
 
     *lands_on*, given *project_id*, names the dataflow whose lockfile the
     removal writes, asked once the removal is allowed and changes the

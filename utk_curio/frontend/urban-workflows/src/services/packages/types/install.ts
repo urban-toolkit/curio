@@ -20,9 +20,9 @@ export interface InstallResponse {
    */
   importErrors?: Record<string, string>;
   /**
-   * pip itself failed. Reported rather than raised: the package files are
-   * installed either way on these paths, so an error status would describe
-   * neither outcome.
+   * pip itself failed, or a package this one needs cannot be had. Reported
+   * rather than raised: the package files are installed either way on these
+   * paths, so an error status would describe neither outcome.
    */
   dependencyError?: string;
   /** Present exactly when pip changed a shared library under the server. */
