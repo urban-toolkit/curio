@@ -52,6 +52,7 @@ import pytest
 
 from utk_curio.backend.app.discovery.domain.errors import RateLimited, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+from utk_curio.backend.app.discovery.infrastructure import ratelimit
 from utk_curio.backend.app.discovery.infrastructure.transport import (
     DiscoveryTransportError,
     FixtureDiscoveryTransport,
@@ -142,11 +143,12 @@ def _answers(monkeypatch, url: str, body: str) -> None:
 
 def _misses(monkeypatch, url: str, *failures: Exception) -> list[str]:
     """The asks of *url* meet *failures*, one each, before ArcGIS Hub answers
-    it as recorded. Returns the asks for the layer's file, as they come."""
+    it as recorded. Returns the asks of it and for the layer's file, as they
+    come."""
     get_page, left, asked = FixtureDiscoveryTransport.get_page, list(failures), []
 
     def _get_page(self, at, *, credential=None, headers=None):
-        if at.startswith(ITEM):
+        if at == url or at.startswith(ITEM):
             asked.append(at)
         if at == url and left:
             raise left.pop(0)
@@ -227,31 +229,72 @@ class TestTheFileLandsOnceArcgisHubMadeIt:
 
 class TestAnAskWithNoAnswerIsMadeAgain:
     """On dev (12-23) a layer's download ended with "hub.arcgis.com answered
-    500" at its first ask, and the same download landed two minutes later."""
+    500" at its first ask, and the same download landed two minutes later. A
+    layer a search lists by its item's id alone is looked up before that."""
+
+    #: The layer by its item's id, as a search lists it, and where the source
+    #: asks which layer that is.
+    BY_ITEM = LAYER.partition("_")[0]
+    LOOKUP = _layers_of(BY_ITEM)
+
+    @pytest.fixture(autouse=True)
+    def _its_layer(self, monkeypatch):
+        layers = (FIXTURES / "contracts" / "hub.arcgis.com-2.json").read_text(encoding="utf-8")
+        _answers(monkeypatch, self.LOOKUP, layers)
 
     @pytest.mark.parametrize(
-        ("missed", "asked"),
-        [(EXPORT, [EXPORT, EXPORT, EXPORT, POLL]), (POLL, [EXPORT, POLL, POLL, POLL])],
-        ids=["at the first ask", "while the file is made"],
+        ("resource", "missed", "asked"),
+        [
+            (BY_ITEM, LOOKUP, [LOOKUP, LOOKUP, LOOKUP, EXPORT, POLL]),
+            (LAYER, EXPORT, [EXPORT, EXPORT, EXPORT, POLL]),
+            (LAYER, POLL, [EXPORT, POLL, POLL, POLL]),
+        ],
+        ids=["at the look for its layer", "at the first ask", "while the file is made"],
     )
     @pytest.mark.parametrize(
         "failure", [answered(EXPORT, 500), answered(EXPORT, 429), RateLimited("too many requests to this source")],
         ids=["a server error", "too many requests", "Curio's own limit"],
     )
-    def test_twice_in_a_row_and_the_file_lands_all_the_same(self, client, auth, live, monkeypatch, missed, asked, failure):
+    def test_twice_in_a_row_and_the_file_lands_all_the_same(
+        self, client, auth, live, monkeypatch, resource, missed, asked, failure,
+    ):
         _asks_again_at_once(monkeypatch)
         met = _misses(monkeypatch, missed, failure, failure)
-        job = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        job = wait_for(client, auth, acquire(client, auth, HUB, resource, format="geojson").get_json()["jobId"])
         assert job["status"] == "completed", job
         assert met == asked, met
 
-    def test_three_in_a_row_end_the_download_with_what_the_last_one_met(self, client, auth, live, monkeypatch):
+    def test_curios_own_limit_at_the_click_is_waited_out_too(self, client, auth, live, monkeypatch):
+        """Used up by searches, it refuses the download before ArcGIS Hub is
+        asked for anything."""
         _asks_again_at_once(monkeypatch)
-        met = _misses(monkeypatch, POLL, answered(POLL, 503), answered(POLL, 502), answered(POLL, 500))
+        spend, refused = ratelimit.limiter.check, []
+
+        def _spend(*args, **kwargs):
+            if len(refused) < 2:
+                refused.append(args)
+                raise RateLimited("too many requests to this source")
+            return spend(*args, **kwargs)
+
+        monkeypatch.setattr(ratelimit.limiter, "check", _spend)
         job = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        assert job["status"] == "completed", job
+        assert len(refused) == 2, refused
+
+    @pytest.mark.parametrize(
+        ("resource", "missed", "asked"),
+        [(BY_ITEM, LOOKUP, [LOOKUP, LOOKUP, LOOKUP]), (LAYER, POLL, [EXPORT, POLL, POLL, POLL])],
+        ids=["at the look for its layer", "while the file is made"],
+    )
+    def test_three_in_a_row_end_the_download_with_what_the_last_one_met(
+        self, client, auth, live, monkeypatch, resource, missed, asked,
+    ):
+        _asks_again_at_once(monkeypatch)
+        met = _misses(monkeypatch, missed, answered(missed, 503), answered(missed, 502), answered(missed, 500))
+        job = wait_for(client, auth, acquire(client, auth, HUB, resource, format="geojson").get_json()["jobId"])
         assert job["status"] == "failed", job
         assert "hub.arcgis.com answered 500" in job["error"], job["error"]
-        assert met == [EXPORT, POLL, POLL, POLL], met
+        assert met == asked, met
         assert _held_from_the_hub(client, auth) == []
 
     def test_an_answer_between_them_starts_the_count_anew(self, client, auth, live, monkeypatch):
@@ -264,14 +307,40 @@ class TestAnAskWithNoAnswerIsMadeAgain:
         assert job["status"] == "completed", job
         assert met == [EXPORT, EXPORT, EXPORT, POLL, POLL, POLL], met
 
-    def test_a_refusal_is_an_answer_and_ends_it_at_once(self, client, auth, live, monkeypatch):
-        """Guard: ArcGIS Hub answers 404 for a layer it does not have."""
+    @pytest.mark.parametrize(
+        ("resource", "missed"), [(BY_ITEM, LOOKUP), (LAYER, EXPORT)],
+        ids=["at the look for its layer", "at the first ask"],
+    )
+    def test_a_refusal_is_an_answer_and_ends_it_at_once(self, client, auth, live, monkeypatch, resource, missed):
+        """Guard: ArcGIS Hub answers 404 for what it does not have."""
         _asks_again_at_once(monkeypatch)
-        met = _misses(monkeypatch, EXPORT, answered(EXPORT, 404))
-        job = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        met = _misses(monkeypatch, missed, answered(missed, 404))
+        job = wait_for(client, auth, acquire(client, auth, HUB, resource, format="geojson").get_json()["jobId"])
         assert job["status"] == "failed", job
         assert "hub.arcgis.com answered 404" in job["error"], job["error"]
-        assert met == [EXPORT], met
+        assert met == [missed], met
+
+    def test_the_row_says_the_file_is_being_made_once_the_portal_said_so(self, monkeypatch):
+        """An ask that got no answer says nothing of the file."""
+        from utk_curio.backend.app.discovery.application import acquire as acquire_mod
+
+        happened, answers = [], [answered(EXPORT, 500), None, MADE]
+        monkeypatch.setattr(acquire_mod, "_pause", lambda *_: happened.append("a pause"))
+
+        def made(again):
+            happened.append(f"an ask, again: {again}")
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        source = load_source_manifest(SHIPPED_ROOT / HUB)
+        assert acquire_mod._once_it_is_made(source, made, lambda: None, happened.append) == MADE
+        assert happened == [
+            "an ask, again: False", "a pause",
+            "an ask, again: False", "ArcGIS Hub Open Data is making the file…", "a pause",
+            "an ask, again: True",
+        ], happened
 
     @pytest.mark.parametrize(("said", "paused"), [("45", 45.0), ("1", 2.0)], ids=["longer", "shorter"])
     def test_it_is_made_no_sooner_than_the_portal_asks(self, monkeypatch, said, paused):

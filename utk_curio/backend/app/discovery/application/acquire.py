@@ -37,6 +37,7 @@ import shutil
 import tempfile
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import unquote, urlparse
@@ -155,7 +156,14 @@ class DiscoveryAcquire:
             # request at all, so re-clicking Download costs a portal nothing.
             return {"dataset": held, "alreadyPresent": True, "unchanged": True}
 
-        target = self._download_target(manifest, resource_id, fmt, values)
+        def check() -> None:
+            if cancelled is not None and cancelled():
+                raise _Cancelled()
+
+        target = _answer_of(
+            partial(self._download_target, manifest, resource_id, fmt, values), check,
+            pause=FIRST_PAUSE_S, deadline=time.monotonic() + MADE_WITHIN_S,
+        )
         if not target or not target.url:
             raise ResourceNotFound(f"{resource_id} has no download URL")
         if target.area is not None:
@@ -163,10 +171,6 @@ class DiscoveryAcquire:
                 manifest, resource_id, target, values, values_hash,
                 title=title, held=held, cancelled=cancelled, stage=stage,
             )
-
-        def check() -> None:
-            if cancelled is not None and cancelled():
-                raise _Cancelled()
 
         # An archive Curio does not unpack, named as one, costs no request.
         refuse_archives("", target.filename_hint)
@@ -481,8 +485,30 @@ class DiscoveryAcquire:
 MADE_WITHIN_S = 10 * 60
 FIRST_PAUSE_S = 2.0
 LONGEST_PAUSE_S = 30.0
-#: How many of those asks in a row may get no answer before the download ends.
+#: How many asks in a row may get no answer before the download ends.
 ASKS_MISSED = 3
+
+
+def _answer_of(ask: Callable[[], Any], check: Callable[[], None], *, pause: float, deadline: float) -> Any:
+    """What the portal answers *ask*. An ask that gets no answer this time
+    (``DiscoveryError.unanswered``) says nothing of the file, so it is made
+    again after *pause*, which doubles, and no sooner than a ``Retry-After``
+    says. :data:`ASKS_MISSED` of them in a row, or a pause past *deadline*,
+    end the download, and a cancelled one (*check*) ends at once."""
+    missed = 0
+    while True:
+        check()
+        try:
+            return ask()
+        except DiscoveryError as exc:
+            missed += 1
+            said = getattr(exc, "retry_after", None)
+            if said is not None:
+                pause = max(pause, asked_to_wait(said, time.time()))
+            if not exc.unanswered or missed >= ASKS_MISSED or time.monotonic() + pause > deadline:
+                raise
+        _pause(pause, check)
+        pause = min(pause * 2, LONGEST_PAUSE_S)
 
 
 def _once_it_is_made(
@@ -495,33 +521,21 @@ def _once_it_is_made(
     portal is asked (*made*, ``DownloadTarget.made``), then asked again after
     each pause while it makes the file, for at most :data:`MADE_WITHIN_S`,
     and a cancelled download (*check*) ends at once. What the portal answers
-    meanwhile is its word on the file, never the file. An ask that gets no
-    answer this time (``DiscoveryError.unanswered``) says nothing of the file,
-    so it is made again too, no sooner than a ``Retry-After`` says;
-    :data:`ASKS_MISSED` of them in a row end the download."""
+    meanwhile is its word on the file, never the file."""
     deadline = time.monotonic() + MADE_WITHIN_S
-    pause, again, missed = FIRST_PAUSE_S, False, 0
+    pause, again = FIRST_PAUSE_S, False
     while True:
-        check()
-        try:
-            where, again, missed = made(again), True, 0
-        except DiscoveryError as exc:
-            where, missed = None, missed + 1
-            said = getattr(exc, "retry_after", None)
-            if said is not None:
-                pause = max(pause, asked_to_wait(said, time.time()))
-            if not exc.unanswered or missed >= ASKS_MISSED or time.monotonic() + pause > deadline:
-                raise
+        where = _answer_of(partial(made, again), check, pause=pause, deadline=deadline)
         if where:
             return where
         if time.monotonic() + pause > deadline:
             raise DiscoveryError(
                 f"{manifest.name} was still making the file after {_minutes(MADE_WITHIN_S)}: download it again later"
             )
-        if stage is not None and again:
+        if stage is not None:
             stage(f"{manifest.name} is making the file…")
         _pause(pause, check)
-        pause = min(pause * 2, LONGEST_PAUSE_S)
+        pause, again = min(pause * 2, LONGEST_PAUSE_S), True
 
 
 def _pause(seconds: float, check: Callable[[], None]) -> None:
