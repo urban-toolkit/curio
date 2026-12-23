@@ -30,6 +30,7 @@ from .utils import (
     INTERACTION_VIEWPORT,
     CLOSEUP_PIXEL_THRESHOLD,
     _compare_images,
+    _node_limit_s,
     _wait_for_map_tiles,
     _wait_for_no_node_running,
     _wait_for_reactflow_ready,
@@ -77,6 +78,7 @@ from .utils import (
     node_execution_timeout_ms,
     play_node,
     read_node_error_text,
+    runs_on_a_stand_in,
     wait_for_node_capture,
     wait_for_node_done,
     wait_for_node_settled,
@@ -1002,7 +1004,11 @@ class TestWorkflowCanvas:
         ]
 
     def _node_execution_timeout_ms(self, node: NodeSpec) -> int:
-        """See ``utils.node_execution_timeout_ms``."""
+        """See ``utils.node_execution_timeout_ms``. A node that runs on a
+        model's stand-in reads every picture its input names, so it has as long
+        as the comparison run gives it: the sandbox's own limit."""
+        if runs_on_a_stand_in(node):
+            return _node_limit_s() * 1000
         return node_execution_timeout_ms(node.type)
 
     def _execute_all_playable_nodes(self):
@@ -1071,7 +1077,8 @@ class TestWorkflowCanvas:
             # node that never settles is a hard timeout failure - there is
             # no tolerance and no retry (all data is local/deterministic).
             try:
-                wait_for_node_done(self.page, node.id, node_type=node.type)
+                wait_for_node_done(self.page, node.id, node_type=node.type,
+                                   timeout_ms=self._node_execution_timeout_ms(node))
             except AssertionError:
                 # Capture the autk Error tab text (and the once-per-session
                 # WebGPU diagnostics) so the failure dump shows the literal

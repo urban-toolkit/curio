@@ -84,6 +84,11 @@ def declared_stand_ins(spec: dict) -> list[str]:
     return [dir_name for dir_name in (spec.get("dataflow") or {}).get("packages") or [] if dir_name in STAND_INS]
 
 
+def runs_on_a_stand_in(node) -> bool:
+    """Whether *node*, of a parsed dataflow, is of a package of :data:`STAND_INS`."""
+    return node.raw_type.split("/")[0] in {dir_name.split("@")[0] for dir_name in STAND_INS}
+
+
 def _downloads_on_first_use(backend_url: str, token: str, dir_name: str) -> bool:
     """Whether the Model Catalog says *dir_name*'s weights download on a
     node's first run: what its card's Weights row reads."""
