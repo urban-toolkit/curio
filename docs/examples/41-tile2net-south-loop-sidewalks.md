@@ -87,7 +87,8 @@ The example opens with 256 tiles selected, a square of about 910 m from LaSalle 
 between Jackson Boulevard and 11th Street. A double-click on the map drops the selected tiles under the
 pointer, or adds them when some are missing, and `sidewalks` then asks for a run. As the map opens, one
 double-click takes 64 tiles, a quarter of the square, or 16 on a screen with twice the pixels; zoom in to
-take fewer. Every map of the photo opens at the same `camera`, so that they can be compared.
+take fewer. Every map of the photo opens at the same `camera`, so that they can be compared. When you pick
+blocks elsewhere, drag the other maps there too, or write the blocks' middle as the `center` of each.
 
 ## Step 2: Find the sidewalks (`sidewalks`)
 
@@ -171,7 +172,7 @@ for piece in shapely.get_parts(shapely.union_all(metric.geometry.values, grid_si
 parts = sorted(nx.connected_components(graph), key=lambda corners: -graph.subgraph(corners).size("length_m"))
 part_of = {corner: part for part, corners in enumerate(parts, 1) for corner in corners}
 starts = shapely.get_coordinates(shapely.set_precision(shapely.get_point(metric.geometry.values, 0), 0.01))
-lines["part"] = [part_of[tuple(start)] for start in starts]
+lines["part"] = [part_of.get(tuple(start)) for start in starts]
 
 dangling = sum(1 for _, degree in graph.degree() if degree == 1)
 print(f"{len(lines):,} lines, {lines['length_m'].sum() / 1000:.1f} km, in {len(parts)} parts, with {dangling} dangling ends")
@@ -218,10 +219,13 @@ tips, lines drawn up to 3 m past the junction they reach; at the others, a line 
 ```
 
 `against-osm` cuts them to the tiles that Tile2Net draws lines from, measures how much of each side lies
-within 5 m of the other, and keeps the lines that only one of the two has.
+within 5 m of the other, and keeps the lines that only one of the two has. The extract ends at Roosevelt
+Road in the south and about 480 m west of LaSalle Street. Of blocks picked past its edge, the node leaves
+Tile2Net's lines out and says how many, and the map of Step 8 has no yellow band there.
 
 ```python
 import pandas as pd
+from shapely import box
 
 lines = [!! input_0:pedestrian_network !!]
 tiles = [!! input_0:coverage !!]
@@ -232,10 +236,17 @@ ours, osm = lines.to_crs(utm), [!! input_1:osm_sidewalks_polylines !!].to_crs(ut
 theirs = osm.clip(tiles[tiles["vectorized_context"]].to_crs(utm).union_all())
 # A line is found by the other when at least half of it lies within 5 m of the
 # other's lines.
-ours_near = ours.intersection(osm.buffer(5).union_all()).length
 theirs_near = theirs.intersection(ours.buffer(5).union_all()).length
-print(f"{ours_near.sum() / ours.length.sum():.0%} of Tile2Net's {ours.length.sum() / 1000:.1f} km lie within 5 m of OpenStreetMap's lines")
-print(f"{theirs_near.sum() / theirs.length.sum():.0%} of OpenStreetMap's {theirs.length.sum() / 1000:.1f} km lie within 5 m of Tile2Net's lines")
+# The extract is of the Loop alone, so a line that reaches beyond it is left out.
+known = lines.within(box(*osm.to_crs(4326).total_bounds))
+if not known.all():
+    print(f"{(~known).sum()} of Tile2Net's {len(ours)} lines reach beyond this extract of OpenStreetMap and are left out")
+ours = ours[known]
+ours_near = ours.intersection(osm.buffer(5).union_all()).length
+if len(ours):
+    print(f"{ours_near.sum() / ours.length.sum():.0%} of Tile2Net's {ours.length.sum() / 1000:.1f} km lie within 5 m of OpenStreetMap's lines")
+if len(theirs):
+    print(f"{theirs_near.sum() / theirs.length.sum():.0%} of OpenStreetMap's {theirs.length.sum() / 1000:.1f} km lie within 5 m of Tile2Net's lines")
 only_ours = ours.loc[ours_near / ours.length < 0.5, ["segment_id", "f_type", "length_m", "geometry"]]
 only_theirs = theirs.loc[theirs_near / theirs.length < 0.5, ["geometry"]]
 return pd.concat([
@@ -285,10 +296,12 @@ import pandas as pd
 
 lines = [!! input_0:pedestrian_network !!]
 labels = curio_load_data("data.projectsidewalk.chicago-labels")
-# Project Sidewalk's labels in the blocks, each counted on the line nearest it,
-# within 10 m, and on one line alone where two are as near, as at a corner.
+tiles = [!! input_0:coverage !!]
+# Project Sidewalk's labels in the tiles that Tile2Net draws lines from, each
+# counted on the line nearest it, within 10 m, and on one line alone where two
+# are as near, as at a corner.
 utm = lines.estimate_utm_crs()
-labels = labels.to_crs(utm).clip([!! input_0:coverage !!].to_crs(utm).union_all())
+labels = labels.to_crs(utm).clip(tiles[tiles["vectorized_context"]].to_crs(utm).union_all())
 near = gpd.sjoin_nearest(labels, lines.to_crs(utm)[["segment_id", "geometry"]], max_distance=10)
 near = near[~near.index.duplicated()]
 print(f"{len(near)} of the {len(labels)} labels in the blocks lie within 10 m of a line")
@@ -358,6 +371,8 @@ elif walk_from == walk_to:
     print("Choose two different places for a walk.")
 elif off:
     print(f"No line lies within 50 m of {' or '.join(off)}: pick the blocks around it.")
+elif start == end:
+    print(f"The same corner of the network is the nearest to {walk_from} and to {walk_to}.")
 else:
     print(f"No walk joins {walk_from} and {walk_to}: they are on two parts of the network that do not meet.")
 return gpd.GeoDataFrame(
