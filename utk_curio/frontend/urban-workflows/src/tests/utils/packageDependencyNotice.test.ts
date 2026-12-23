@@ -55,6 +55,14 @@ describe("dependencyFailureNotice", () => {
     expect(notice).not.toContain("cannot be imported");
   });
 
+  it("names no library when what it needs is a package that cannot be had", () => {
+    const missing = "ai.test.top@1 needs the package ai.test.base@1, which is in neither your account nor the catalog";
+    expect(dependencyFailureNotice("Saved Demo", { dependencyError: missing })).toBe(
+      `Saved Demo, but something it needs could not be installed: ${missing}. ` +
+      "Nodes needing it will fail until it is installed.",
+    );
+  });
+
   it("leads with pip's own failure when both are present", () => {
     // The probe still runs after a failed pip, and reports every dep pip did
     // not install as "not installed" - true, and a restatement of the failure

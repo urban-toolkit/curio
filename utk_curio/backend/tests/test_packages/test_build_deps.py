@@ -454,6 +454,33 @@ class TestPackageDeps:
         assert rows[0]["installedVersion"] == "1.0.0"
         assert findings == []
 
+    def test_one_named_with_its_major_is_that_major(self, tmp_curio, install_package, manifest_dict):
+        """``<packageId>@<major>`` is how the guide writes an entry and how a
+        save does: main found no such package installed, and the build was
+        blocked."""
+        install_package("guest")  # ai.test.demo@1 version 1.0.0
+        install_package("guest", manifest=manifest_dict(major=2, version="2.0.0"))
+        rows, findings = review_package_dependencies({"ai.test.demo@1": "*", "ai.test.demo@2": "^2.0"}, "guest")
+        assert [(row["status"], row.get("installedVersion")) for row in rows] == [
+            ("installed", "1.0.0"), ("installed", "2.0.0"),
+        ]
+        assert findings == []
+        rows, findings = review_package_dependencies({"ai.test.demo@3": "*"}, "guest")
+        assert rows[0]["status"] == "missing"
+        assert [finding.code for finding in findings] == ["package-dep-missing"]
+
+    @pytest.mark.parametrize("name", ["ai.test.top", "ai.test.top@1"])
+    def test_one_that_needs_the_package_of_the_build_blocks(self, tmp_curio, install_package, manifest_dict, name):
+        """Neither could be added before the other, and the Add review would
+        refuse every later add. Main took the bare id, and called the other
+        missing."""
+        install_package("guest")  # ai.test.demo@1, the package of the build
+        install_package("guest", manifest=manifest_dict("ai.test.top", package_deps={"ai.test.demo@1": "*"}))
+        report = resolve_dependencies("guest", _request(dependencies={"packages": {name: "*"}}), fetcher=None,
+                                      policy=DependencyPolicy())
+        assert _codes(report.findings) == ["package-dep-cycle"]
+        assert report.blocked is True
+
     def test_missing_blocks(self, tmp_curio):
         rows, findings = review_package_dependencies({"ai.test.ghost": "^1.0.0"}, "guest")
         assert rows[0]["status"] == "missing"

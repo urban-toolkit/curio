@@ -23,6 +23,7 @@ from utk_curio.backend.app.packages.domain.spec_packages import (
 )
 from utk_curio.backend.app.packages.application import (
     model_packages as packages_model_packages,
+    package_dependencies as packages_dependencies,
     prune as packages_prune,
     store_install as packages_store_install,
     store_reads as packages_store_reads,
@@ -340,11 +341,14 @@ def remove_unused_package(user_key: str, dir_name: str) -> None:
     uses it, and is refused with a 409 while one does. "Uses" is the prune's
     rule (``packages_in_use``), so a package the account added to all
     projects before it had a dataflow, in the defaults and in no lockfile,
-    leaves too, and new projects stop asking for it."""
+    leaves too, and new projects stop asking for it. It is refused too while
+    another package of the account needs it, by name
+    (``package_dependencies.refuse_while_needed``)."""
     if dir_name in packages_prune.packages_in_use(user_key, {dir_name}):
         raise PackageServiceError(
             f"a dataflow uses {dir_name}: remove it from that dataflow first", 409,
         )
+    packages_dependencies.refuse_while_needed(user_key, dir_name, "your account")
     packages_store_install.remove_package(user_key, dir_name)
     defaults_io.remove_from_defaults(user_key, dir_name)
 
@@ -354,6 +358,8 @@ def uninstall_from_project(
     lands_on: Callable[[str], str] | None = None, prunes: bool = True,
 ) -> dict:
     """Drop *dir_name* from *project_id*'s lockfile and run the prune sweep.
+    Refused, 409, while a node on the canvas uses it or another package of
+    the lockfile needs it (``package_dependencies.refuse_while_needed``).
 
     *lands_on*, given *project_id*, names the dataflow whose lockfile the
     removal writes, asked once the removal is allowed and changes the
@@ -389,6 +395,9 @@ def uninstall_from_project(
 
     current = get_project_lockfile(user_key, project_id)
     if dir_name in current:
+        # An add puts a package's needs in the lockfile beside it: each stays
+        # while the lockfile names what needs it.
+        packages_dependencies.refuse_while_needed(user_key, dir_name, "this project", current)
         current.discard(dir_name)
         _write_lockfile(user_key, lands_on(project_id) if lands_on is not None else project_id, current)
 

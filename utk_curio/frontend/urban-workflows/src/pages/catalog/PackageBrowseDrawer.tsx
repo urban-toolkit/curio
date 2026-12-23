@@ -43,8 +43,9 @@ export interface PackageBrowseDrawerProps {
   onViewDetails?: (pkg: PackagePayload) => void;
   onPublish?: (dirName: string) => void;
   onUnpublish?: (dirName: string) => void;
-  /** Given only for a package of the account's own that no dataflow uses:
-   *  the drawer then offers Remove from account, and asks first. */
+  /** Given only for a package of the account's own that no dataflow uses and
+   *  no other package needs: the drawer then offers Remove from account, and
+   *  asks first. */
   onRemoveFromAccount?: (pkg: PackagePayload) => void;
   onClose: () => void;
   onLayoutChange?: (slotOpen: boolean) => void;

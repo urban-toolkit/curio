@@ -730,6 +730,65 @@ class TestACopyKeepsTheFunctionsItsCodeCalls:
         assert (kept / "sources" / "caller.py").read_text(encoding="utf-8") == "return 1\n"
         assert load_package_manifest(kept).package_deps == {}
 
+    def test_and_refused_a_node_made_from_one_of_its_functions(self, tmp_curio):
+        """New node from a Python function names the function's package itself,
+        and says of no node that it was saved from it: main took it, and with
+        two packages that need each other the Add review refused every later
+        add."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+        install_package_from_archive("guest", _archive("ai.test.heights", modules=HEIGHTS))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.heights@1": "*"}, modules=LABELS,
+        ))
+        draft = _saved_into("ai.test.heights", "from height_labels import label\n\nreturn label(1)\n", "")
+        del draft["savedFrom"]
+        draft["manifest"]["dependencies"]["packages"] = {"ai.test.labels@1": "*"}
+        with pytest.raises(PackageServiceError) as refused:
+            install_draft("guest", draft, replace=True)
+        assert str(refused.value) == (
+            "This node calls functions of ai.test.labels, which needs ai.test.heights, so it cannot be "
+            "saved into ai.test.heights. Save it into a new package."
+        )
+        assert load_package_manifest(package_dir("guest", "ai.test.heights@1")).package_deps == {}
+
+    def test_and_refused_when_a_package_of_the_catalog_between_the_two_needs_it(self, tmp_curio, tmp_path, monkeypatch):
+        """The account lacks that package, and the save would bring it."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+
+        catalog = tmp_path / "catalog"
+        between = _dependent_archive("ai.test.between", {"ai.test.heights@1": "*"})
+        with zipfile.ZipFile(io.BytesIO(between)) as archive:
+            archive.extractall(catalog / "ai.test.between@1")
+        monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(catalog))
+        install_package_from_archive("guest", _archive("ai.test.heights", modules=HEIGHTS))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.between@1": "*"}, modules=LABELS,
+        ))
+        draft = _saved_into("ai.test.heights", "from height_labels import label\nreturn label(1)\n", "ai.test.labels@1")
+        with pytest.raises(PackageServiceError, match="which needs ai.test.heights, so it cannot be saved into"):
+            install_draft("guest", draft, replace=True)
+
+    def test_one_that_needs_it_already_still_takes_a_node(self, tmp_curio):
+        """The save adds no need, so it is not what stands in the way."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+
+        needs = {"ai.test.labels@1": "*"}
+        install_package_from_archive("guest", _dependent_archive("ai.test.heights", needs, modules=HEIGHTS))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.heights@1": "*"}, modules=LABELS,
+        ))
+        code = "from height_labels import label\nreturn label(2)\n"
+        draft = _saved_into("ai.test.heights", code, "ai.test.labels@1")
+        draft["manifest"]["dependencies"]["packages"] = needs
+        built, _ = install_draft("guest", draft, replace=True)
+        assert built.manifest.package_deps == needs
+        kept = package_dir("guest", "ai.test.heights@1")
+        assert (kept / "sources" / "caller.py").read_text(encoding="utf-8") == code
+
     def test_but_takes_a_node_that_calls_only_its_functions(self, tmp_curio):
         from utk_curio.backend.app.packages.application.factory_install import install_draft
 
