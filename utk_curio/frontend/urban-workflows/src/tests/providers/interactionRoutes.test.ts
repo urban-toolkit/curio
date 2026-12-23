@@ -22,7 +22,6 @@ const routes = () =>
     received: (held: any[], given: any[], receiver: string) => any[];
     byNewestHeld: (held: readonly any[]) => (a: any, b: any) => number;
     ownRoutes: (edges: readonly unknown[], isPool: (id: string) => boolean, takesItsOwn: (id: string) => boolean) => Map<string, Route>;
-    madeLast: (choices: any[][], selectedIn: readonly string[]) => any[] | undefined;
   };
 
 /** An interaction edge as a saved dataflow holds it, a node's own handle at an end with no view. */
@@ -87,13 +86,15 @@ describe("the views that get their own selection back", () => {
   const isPool = (id: string) => ["P", "Q"].includes(id);
   /** The ids of the views that do, in a dataflow whose Data Pools are P and Q and whose Autark map is M. */
   const own = (...edges: unknown[]) =>
-    [...routes().ownRoutes(edges, isPool, (id) => id !== "M" && !isPool(id)).keys()].sort();
+    [...routes().ownRoutes(edges, isPool, (id) => id !== "M" && !isPool(id)).values()].map(({ from }) => from).sort();
 
   test("each view of an interaction edge between two views, once, from it whole to it whole", () => {
-    const found = routes().ownRoutes(
+    const { ownRoutes, routeKey } = routes();
+    const found = ownRoutes(
       [edge("a", "A", null, "M", "city"), edge("b", "A", null, "M", "heights"), link("A", "B")], () => false, () => true,
     );
-    expect([...found]).toEqual(["A", "M", "B"].map((id) => [id, { from: id, fromView: null, to: id, toView: null }]));
+    expect([...found.values()]).toEqual(["A", "M", "B"].map((id) => ({ from: id, fromView: null, to: id, toView: null })));
+    expect([...found.keys()]).toEqual([...found.values()].map(routeKey));
   });
 
   test("not a node that lights its own by itself, one linked to a Data Pool alone, a pool, nor one with no link", () => {
@@ -116,7 +117,7 @@ describe("the views that get their own selection back", () => {
 });
 
 describe("what a route delivers", () => {
-  const route =(fromView: string | null, toView: string | null): Route => ({ from: "views", fromView, to: "chart", toView });
+  const route = (fromView: string | null, toView: string | null): Route => ({ from: "views", fromView, to: "chart", toView });
 
   test("out of a node's own handle into another's: every select as it was sent, as before", () => {
     expect(routes().deliveriesOver("views", VIEWS, [route(null, null)])).toEqual([
@@ -250,13 +251,24 @@ describe("what a view tells by itself, and the selection a node holds", () => {
     expect(routes().received(held, [hovered], "chart")).toBe(held);
   });
 
-  test("of several views' selections, the one of the view people selected in last; the first when none is known to be later", () => {
-    const [a, b, c] = ["a", "b", "c"].map((nodeId) => [{ ...clicked, nodeId }]);
-    const { madeLast } = routes();
-    expect(madeLast([a, b, c], ["b", "c", "a"])).toBe(a);
-    expect(madeLast([a, b, c], ["a", "b"])).toBe(b);
-    expect(madeLast([a, b, c], [])).toBe(a);
-    expect(madeLast([], ["a"])).toBeUndefined();
+  test("of a node of two views, the one selected in last is judged: its clear leaves the view's own", () => {
+    const held = [clicked];
+    const both = [drawn(clicked), { ...cleared, nodeId: "map" }];
+    expect(routes().received(held, both, "chart")).toBe(held);
+  });
+
+  // A chart leaves its zoom to the others (`forOthers`), and tells with it what its pick holds by then.
+  const REPICKED = { pick: { ...PICK.pick, data: [2] } };
+  test.each([
+    ["the pick it shows stays with it", "chart", PICK, null],
+    ["the pick it shows goes when it is emptied with it, as by a double click", "chart", CLEARED, CLEARED],
+    ["the pick it shows changes with it", "chart", REPICKED, REPICKED],
+    ["another view's stays", "map", CLEARED, null],
+  ])("a view that zooms: %s", (_, shown, { pick }, expected) => {
+    const grid = { type: VisInteractionType.INTERVAL, data: { v: [1, 3] }, priority: 1, source: NodeType.VIS_VEGA, forOthers: true };
+    const held = [{ ...clicked, nodeId: shown }];
+    const told = { nodeId: "chart", details: { grid, pick: { ...pick, priority: 0 } }, priority: 1 };
+    expect(routes().received(held, [told], "chart")).toEqual(expected ? [{ ...told, details: expected }] : held);
   });
 
   test("of deliveries in one moment, what the views of the selections held told by themselves goes first, the newest's before", () => {

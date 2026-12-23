@@ -283,6 +283,37 @@ class TestGuestRoute:
         assert first_body["user"]["id"] == second_body["user"]["id"]
         assert first_body["token"] == second_body["token"]
 
+    @pytest.mark.parametrize("origin, backend_url, collab_origins, status", [
+        ("http://localhost:8080", "", "*", 200),
+        ("http://127.0.0.1:8080", "", "*", 200),
+        ("http://[::1]:8080", "", "*", 200),
+        ("http://0.0.0.0:8080", "", "*", 200),
+        ("http://192.168.1.5:8080", "http://192.168.1.5:5002", "*", 200),
+        ("http://192.168.1.5:8080", "", "http://localhost:8080, http://192.168.1.5:8080", 200),
+        ("http://192.168.1.5:8080", "http://localhost:5002", "*", 403),
+        ("http://localhost.curio.example:8080", "http://localhost:5002", "*", 403),
+        ("null", "", "*", 403),
+        ("null", "/api", "*", 403),
+    ])
+    def test_auto_guest_signs_in_curios_own_page(
+        self, client, monkeypatch, origin, backend_url, collab_origins, status,
+    ):
+        monkeypatch.setattr(routes, "CURIO_NO_AUTH", True)
+        monkeypatch.setattr(routes, "BACKEND_URL", backend_url, raising=False)
+        monkeypatch.setattr(routes, "COLLAB_CORS_ORIGINS", collab_origins, raising=False)
+        answer = client.post("/api/auth/signin/auto-guest", headers={"Origin": origin})
+        assert answer.status_code == status
+        assert ("token" in answer.get_json()) == (status == 200)
+
+    def test_the_routes_that_sign_in(self, app):
+        """Without accounts, auto-guest signs in Curio's own page and programs
+        alone, and signup, signin and guest refuse everyone. A route added here
+        does one or the other."""
+        assert {rule.rule for rule in app.url_map.iter_rules() if "/sign" in rule.rule} == {
+            "/api/auth/signup", "/api/auth/signin", "/api/auth/signin/guest",
+            "/api/auth/signin/auto-guest", "/api/auth/signout",
+        }
+
     def test_auth_routes_blocked_when_auth_disabled(self, client, monkeypatch):
         monkeypatch.setattr(routes, "CURIO_NO_AUTH", True)
         assert _signup(client).status_code == 403

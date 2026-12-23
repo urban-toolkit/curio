@@ -61,7 +61,7 @@ class TestRenderPrompt:
         from utk_curio.backend.app.agents.domain import builtin
 
         manifests = builtin.list_builtin_manifests()
-        assert len(manifests) == 8
+        assert len(manifests) == 9
         for m in manifests:
             assert contracts.render_template("{{agent.name:" + m.agent_id + "}}") == m.name
 
@@ -278,7 +278,7 @@ class TestThePromptFacts:
         chart = prompt_text("vega-lite-views/SKILL.md")
         assert "shows the rows of the newest selection, made in it or in another view, in its column \"interacted\"" in chart
         content = prompt_text("new_content_prompt.md")
-        assert "once a selection is made in the chart or in a visualization linked to it by an Interaction edge" in content
+        assert "in a chart an Interaction edge links to another visualization, once a selection is made in either" in content
         assert "never valid into a transformation or analysis node" in rule
         assert "ONE legitimate feedback link" not in rule
         assert "feed back into the pool" not in rule

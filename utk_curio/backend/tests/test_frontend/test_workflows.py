@@ -649,7 +649,7 @@ _BRUSHED_AND_RED_POINTS_JS = """([id, select]) => {
 
 # Whether the element at a point of the window is the one *selector* names,
 # so a click there reaches it.
-_ON_TOP_JS ="([selector, x, y]) => document.elementFromPoint(x, y) === document.querySelector(selector)"
+_ON_TOP_JS = "([selector, x, y]) => document.elementFromPoint(x, y) === document.querySelector(selector)"
 
 # Where the overlay's player stands, and what it plays.
 _PLAYER_JS = """(selector) => {

@@ -51,11 +51,11 @@ def _pattern(agent_id: str) -> re.Pattern:
 
 def test_the_scan_knows_every_shipped_agent():
     ids = _shipped_ids()
-    # The six cards and the two helpers; a roster the scan cannot read
+    # The seven cards and the two helpers; a roster the scan cannot read
     # would make it pass on nothing.
     assert {"agent.curio.node-builder", "agent.curio.dataset-finder", "agent.curio.dataflow-builder",
             "agent.curio.researcher", "agent.curio.generated-content-evaluator",
-            "agent.curio.view-analyst"} <= ids
+            "agent.curio.view-analyst", "agent.curio.network-fixer"} <= ids
     assert _pattern("agent.curio.node-builder").search('coord="agent.curio.node-builder@1"')
     assert not _pattern("agent.curio.node-builder").search("agent.curio.node-builder-copy")
 

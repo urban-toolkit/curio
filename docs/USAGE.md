@@ -125,6 +125,8 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 
 Each server listens on its own host alone, so with the defaults only this machine reaches Curio. In a container, start Curio with `--backend-host 0.0.0.0` and `--frontend-host 0.0.0.0`, as Curio's Dockerfile and compose files do.
 
+Without `--deploy`, Curio's page signs in by itself on this machine, at the host `--backend-url` names, and at the addresses `--collab-origins` lists (list every address you open Curio at).
+
 > [!WARNING]
 > Leave `--sandbox-host` at `127.0.0.1` unless you are genuinely running the backend on another machine. The sandbox executes arbitrary node code and, while it requires a shared secret, there is no reason to offer that surface to the network.
 
@@ -847,6 +849,47 @@ of the person who asked leaves the count out while the view holds them all.
 - A view that no longer has the key field shows none, and its badge says so.
 - The dashboard page shows none.
 
+### Checking a network of lines
+
+Ask the Network Fixer whether the lines of an Autark map join up, such as "Check
+the sidewalk network", and it finds the places where they do not. Its reply shows
+a card, such as "Network check: 19 problems in 39 lines", with how many there are
+of each of five kinds:
+
+- **Ends that stop short**: a line ends within 3 m of another and does not reach
+  it.
+- **Crossings with no shared corner**: two lines cross and have no corner in
+  common there, so no route turns from one to the other.
+- **Ends on a line with no corner there**: a line ends on another that has no
+  corner at that point. They look joined, and no route passes. It counts once
+  for the line ended on, however many end on it.
+- **Lines drawn twice**: a line runs beside another all the way, within 1.5 m of
+  it.
+- **Parts cut off from the rest**: lines joined to each other and to nothing
+  else.
+
+The details of the `network-fixes` skill, in the [Skill Catalog](SKILL-CATALOG.md),
+show a drawing of each, as it is and mended.
+
+It then selects those lines on the map for everyone in the dataflow, as
+[an agent's selection](#an-agents-selection), and says which places are no
+mistake, such as a path that ends at a wall, and how to mend the others. It
+changes no line: mend an end that stops short, a line drawn twice or a part cut
+off from the rest with the tools of the [Map Editor](#the-map-editor-node), then
+ask it to check again. None of those tools gives two lines one corner where they
+cross, or where one ends on the other: for an analysis of routes, split the lines
+there first, in a Python Computation node.
+
+- It checks the lines as the map draws them, with the edits its Map Editor
+  holds, committed or not.
+- Ask for another distance than 3 m, from 0.5 to 10 m, when the lines are coarse
+  or run close together: "Check it again with 5 metres". Below 3 m, a line drawn
+  twice runs within half the distance you ask for.
+- The lines need a column that gives each its own id, such as `segment_id`, and
+  a coordinate system with a code, such as `EPSG:26916` or `ESRI:102003`. To be
+  selected, their layer names that column in `selectFields`.
+- A check takes at most 10,000 lines.
+
 ## Several inputs
 
 Data Loading, Python Computation, JS Computation, Data Pool, Simple View,
@@ -1457,8 +1500,6 @@ A `geoshape` mark draws a `Point` as a small filled circle. If a spec asks for
 body and lists the candidates.
 
 If you paste a spec into a vanilla Vega editor, add the projection yourself.
-An interval brush on a map with a projection selects nothing in the views
-linked to it; a point selection does.
 
 Geometry is attached only when the spec draws it; a bar chart over a
 `GeoDataFrame` sees its non-geometry columns.
@@ -2883,7 +2924,7 @@ For the full guide, covering runtimes, libraries, the manifest, and sharing a da
 
 ## Agent Catalog
 
-Agents are AI assistants you attach to your dataflow. The catalog lists six:
+Agents are AI assistants you attach to your dataflow. The catalog lists seven:
 
 - **Researcher**: explains a node or the whole dataflow, diagnoses errors,
   helps you define what to build, answers questions from the web as
@@ -2900,8 +2941,12 @@ Agents are AI assistants you attach to your dataflow. The catalog lists six:
 - **View Analyst**: looks at what the dataflow made: reads outputs, sees
   charts, maps and the images nodes made, selects in charts and maps for
   everyone, and reads, changes and tries the dashboard.
+- **Network Fixer**: checks the network of lines a map draws, such as
+  sidewalks, streets or trails: finds where its lines do not join up, selects
+  them on the map for everyone, and says how to mend each place
+  ([Checking a network of lines](#checking-a-network-of-lines)).
 
-Every dataflow you have or make starts with all six, in the left Tools panel's
+Every dataflow you have or make starts with all seven, in the left Tools panel's
 **Agent Catalog** dropdown.
 
 When the Node Builder or the Dataflow Builder hands the Evaluator the code it

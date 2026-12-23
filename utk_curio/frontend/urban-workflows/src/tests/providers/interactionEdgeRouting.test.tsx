@@ -623,29 +623,38 @@ describe('a view linked straight to another holds the newest selection, its own 
     expect(held('A', 'B')).toEqual({ A: from('B', pick([2])), B: from('B', pick([2])) });
   });
 
-  test.each([['A', 'B'], ['B', 'A']])('two charts linked once %s, then %s, has picked: both hold the later pick', async (first, last) => {
+  // A chart leaves its zoom to the others, and tells with it what its pick holds by then.
+  test("a double click that takes a chart's zoom off with its pick takes the pick off both charts", async () => {
+    const grid = { type: VisInteractionType.INTERVAL, data: {}, priority: 1, source: NodeType.VIS_VEGA, forOthers: true };
+    await linked();
+    await select('A', pick([1]));
+    expect(picksFrom('A', 'A')).toEqual([1]);
+
+    await select('A', { grid, pick: { ...pick([]).pick, priority: 0 } });
+
+    expect([picksFrom('A', 'A'), picksFrom('B', 'A')]).toEqual([[], []]);
+  });
+
+  test('linked once one of them has picked, two charts both hold that pick', async () => {
     await renderFlow();
     await addNodes(makeNode('A', VEGA), makeNode('B', VEGA));
-    await select(first, pick([0]));
-    await select(last, pick([2]));
-    expect(held('A', 'B')).toEqual({ A: [], B: [] });
+    await select('B', pick([2]));
 
     await draw('A', 'B', 'interaction');
 
-    expect(held('A', 'B')).toEqual({ A: from(last, pick([2])), B: from(last, pick([2])) });
+    expect(held('A', 'B')).toEqual({ A: from('B', pick([2])), B: from('B', pick([2])) });
   });
 
-  // A map lights its own, and takes what a new edge brings it.
-  test.each([['A', 'M'], ['M', 'A']])('a chart A and a map M linked once %s, then %s, has picked: the chart holds the later pick', async (first, last) => {
-    const picks: Record<string, Record<string, unknown>> = { A: pick([0]), M: { autk_selection: autkPick([2], 1) } };
+  test.each([['a chart', VEGA], ['a map', AUTARK]])("guard: linked once both have selected, a chart and %s hold each other's", async (_, type) => {
+    const [mine, other] = [pick([0]), type === VEGA ? pick([2]) : { autk_selection: autkPick([2], 1) }];
     await renderFlow();
-    await addNodes(makeNode('A', VEGA), makeNode('M', AUTARK));
-    await select(first, picks[first]);
-    await select(last, picks[last]);
+    await addNodes(makeNode('A', VEGA), makeNode('B', type));
+    await select('A', mine);
+    await select('B', other);
 
-    await draw('A', 'M', 'interaction');
+    await draw('A', 'B', 'interaction');
 
-    expect(held('A', 'M')).toEqual({ A: from(last, picks[last]), M: from('A', picks.A) });
+    expect(held('A', 'B')).toEqual({ A: from('B', other), B: from('A', mine) });
   });
 
   test('its own goes with its last interaction edge, and stays while it has another', async () => {

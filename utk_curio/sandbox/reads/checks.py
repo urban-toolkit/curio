@@ -14,9 +14,9 @@
 
 The table and its columns are read as ``output.match`` reads them
 (``matches.py``): a plain table with its index levels as its first columns,
-a geo table with its columns, each column found by its name, matched
-exactly (``matches.column_at``), and a value compared as a value, never
-read as SQL. A check of a column the table does not hold, or holds twice,
+a geo table with those that have a name after its own, each column found by
+its name, matched exactly (``matches.column_at``), and a value compared as a
+value, never read as SQL. A check of a column the table does not hold, or holds twice,
 fails, saying so, as does one whose column holds values of more than one
 kind. An empty value fails ``notEmpty`` alone: ``unique``, ``range`` and
 ``among`` leave it out. The rows that fail ``unique`` are all the rows
