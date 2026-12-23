@@ -568,11 +568,11 @@ def test_an_editors_selection_of_an_endpoint_waits_for_the_owner_to_add_it(clien
     a row Curio downloads is picked with it."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.tests.test_agents.test_fetch_delegation import (
-        PHOTO_KEY, WARDS_KEY, TestAnEndpointIsAddedNotDownloaded,
+        PHOTO_KEY, WARDS_KEY, TestAnEndpointIsPickedAsADownloadIs,
     )
 
     alice, _token = user_and_token
-    h, fake = TestAnEndpointIsAddedNotDownloaded._offered(client, user_and_token, monkeypatch)
+    h, fake = TestAnEndpointIsPickedAsADownloadIs._offered(client, user_and_token, monkeypatch)
     h.solve()
     access.add_editor(alice, h.pid, "bob")
     path = f"/api/agents/projects/{h.pid}/attachments/{h.finder_attachment_id()}/dataset-selection"

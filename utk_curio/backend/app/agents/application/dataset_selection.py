@@ -32,7 +32,6 @@ from utk_curio.backend.app.agents.application.solve import simulation as agents_
 from utk_curio.backend.app.agents.application.turns import grounding as agents_grounding
 from utk_curio.backend.app.agents.application.turns import roster as agents_roster
 from utk_curio.backend.app.agents.domain import agent_text
-from utk_curio.backend.app.agents.domain import content as agents_content
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.infrastructure import agent_jobs as agents_agent_jobs
 from utk_curio.backend.app.collaboration import dataflow_docs
@@ -625,7 +624,7 @@ def _what_comes_next(user_key: str, rows: list[dict], state: dict, delegated: di
         return f"The loader's build could not start: {reason.rstrip('.')}."
     then = _once_it_lands(user_key, waiting_plan)
     if any(r.get("acquiring") for r in rows):
-        return f"{agents_dataset_resolution.on_its_way_said({'picks': rows}, it='It')}: {then}."
+        return f"It is downloading into the Data Catalog: {then}."
     if state["status"] == agents_dataset_resolution.STATE_AWAITING_INSTALL:
         if not waiting_plan:
             return "It must be installed from the Data Catalog before Solve can load it."
@@ -673,7 +672,7 @@ def _say_the_source_is_recorded(user_key: str, project_id: str, spec: dict, atta
             f"{r['lane']} · {r.get('name') or r.get('datasetId') or r.get('url')}"
             + (f" · {_verdict_words(r.get('verification'))}"
                if r["lane"] == "external" else
-               (" · being added" if agents_content.is_endpoint(r) else " · downloading") if r.get("acquiring") else
+               " · downloading" if r.get("acquiring") else
                (" · installed" if r.get("installed") else " · not installed yet"))
             for r in rows[:8]
         ]

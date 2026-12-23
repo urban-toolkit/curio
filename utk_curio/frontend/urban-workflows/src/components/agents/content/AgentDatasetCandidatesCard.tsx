@@ -97,44 +97,11 @@ function manualDownload(row: AgentDatasetCandidateRow): boolean {
   return row.access === "manual-download" || (row.verification?.status === "verified" && Boolean(row.verification.webPage));
 }
 
-/** What the card says of a row Curio fetches: its button, by what became of the
- * click, and how a failure reads. A file is downloaded. An endpoint is added,
- * as its source's page says it, and adding it downloads nothing. */
-interface FetchWords {
-  offer: string;
-  running: string;
-  done: string;
-  again: string;
-  failed: string;
-  notStarted: string;
-  notRecorded: string;
-  ended: (name: string, status: string) => string;
-}
-
-const DOWNLOAD_WORDS: FetchWords = {
-  offer: "Download",
-  running: "Downloading…",
-  done: "Downloaded",
-  again: "Retry download",
-  failed: "Download failed",
-  notStarted: "the download could not start",
-  notRecorded: "the downloaded dataset could not be recorded",
-  ended: (name, status) => `The download of ${name} was ${status}.`,
-};
-
-const ADD_WORDS: FetchWords = {
-  offer: "Add to Data Catalog",
-  running: "Adding…",
-  done: "Added",
-  again: "Retry adding",
-  failed: "It could not be added",
-  notStarted: "the endpoint could not be added",
-  notRecorded: "the endpoint was added, but could not be recorded",
-  ended: (name, status) => `Adding ${name} was ${status}.`,
-};
-
-/** The words for *row*: an endpoint's row says what its request answers with. */
-const wordsFor = (row: AgentDatasetCandidateRow): FetchWords => (row.returns ? ADD_WORDS : DOWNLOAD_WORDS);
+/** What the button of a row Curio fetches says, by what became of the click. A
+ * file is downloaded. An endpoint (`returns`) is added, as its source's page
+ * says it, and adding it downloads nothing. */
+const DOWNLOAD_WORDS = { offer: "Download", running: "Downloading…", done: "Downloaded", again: "Retry download" };
+const ADD_WORDS = { offer: "Add to Data Catalog", running: "Adding…", done: "Added", again: "Retry adding" };
 
 /** *text* without the full stop it ends with. */
 function unstopped(text: string | undefined): string {
@@ -143,8 +110,8 @@ function unstopped(text: string | undefined): string {
 
 /** The one warning a row carries, or null: what keeps it from being used as
  * it is. A row Curio downloads, and a link that answered data, carry none
- * but their requirement. A row whose download, or an endpoint's add, a pick
- * started and that failed says why, as its pick recorded it (`acquireError`): the server
+ * but their requirement. A row whose download a pick started and that
+ * failed says why, as its pick recorded it (`acquireError`): the server
  * serves it as no row Curio downloads any more. A portal download says why,
  * and that its dataset id is not confirmed when its portal did not confirm
  * its coordinate; a link that gave no data says what it answered, in the
@@ -153,7 +120,7 @@ function unstopped(text: string | undefined): string {
 export function rowWarning(lane: Lane, row: AgentDatasetCandidateRow): string | null {
   const requirement = unstopped(row.requirement) ? `${unstopped(row.requirement)}.` : null;
   if (lane === "catalog" || row.acquirable) return requirement;
-  if (unstopped(row.acquireError)) return `${wordsFor(row).failed}: ${unstopped(row.acquireError)}.`;
+  if (unstopped(row.acquireError)) return `Download failed: ${unstopped(row.acquireError)}.`;
   if (manualDownload(row)) {
     const why = unstopped(row.accessWhy) || (row.verification?.webPage ? "the data URL answered with a web page" : "");
     const unconfirmed = row.sourceId && row.resourceId ? "its dataset id is not confirmed" : "";
@@ -497,13 +464,13 @@ export const AgentDatasetCandidatesCard: React.FC<{
         void landed(row, job);
       });
     } catch (e) {
-      setRecordError(e instanceof Error ? e.message : wordsFor(row).notStarted);
+      setRecordError(e instanceof Error ? e.message : "the download could not start");
     }
   };
 
   const landed = async (row: AgentDatasetCandidateRow, job: DiscoveryAcquireJob) => {
     if (job.status !== "completed" || !job.datasetId) {
-      setRecordError(job.error || wordsFor(row).ended(row.name, job.status));
+      setRecordError(job.error || `The download of ${row.name} was ${job.status}.`);
       return;
     }
     notifyDatasetCatalogRefresh();
@@ -514,7 +481,9 @@ export const AgentDatasetCandidatesCard: React.FC<{
     try {
       setRecorded(await onRecordSelection([{ lane: "catalog", key: job.datasetId }]));
     } catch (e) {
-      setRecordError(e instanceof Error ? e.message : wordsFor(row).notRecorded);
+      setRecordError(
+        e instanceof Error ? e.message : "the downloaded dataset could not be recorded",
+      );
     }
   };
 
@@ -524,7 +493,7 @@ export const AgentDatasetCandidatesCard: React.FC<{
       : undefined;
     const running = !!job && !isTerminal(job.status);
     const progress = job && running ? jobProgress(job) : null;
-    const words = wordsFor(row);
+    const words = row.returns ? ADD_WORDS : DOWNLOAD_WORDS;
     const label = running
       ? `${words.running}${progress !== null ? ` ${Math.round(progress * 100)}%` : ""}`
       : job?.status === "completed"

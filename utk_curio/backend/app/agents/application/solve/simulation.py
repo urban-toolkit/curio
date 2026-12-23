@@ -178,9 +178,7 @@ def _waits_said(wait: str, labels: list[str], *, owner: str | None = None, finde
     *wait* (a state of ``validate.SOURCE_WAITS``): the user's pick on each
     one's candidates card, which the chat of the plan's agent holds (the chat
     that asks for a loader's candidates gets their card), a download into the
-    Data Catalog, or the install of the dataset picked. An endpoint's add to
-    the Data Catalog, which downloads nothing, is said as an add
-    (``dataset_resolution.WAITS_FOR_ADD``). An install that waits
+    Data Catalog, or the install of the dataset picked. An install that waits
     for the review of the dataflow's owner, *owner*, of an invited editor's
     request (``dataset_resolution.WAITS_FOR_REVIEW``) says whose review, and
     where she gives it. A loader whose Dataset Finder found no usable source
@@ -208,9 +206,6 @@ def _waits_said(wait: str, labels: list[str], *, owner: str | None = None, finde
     if wait == agents_validate.AWAITING_DOWNLOAD:
         return (f"{names} waits for its source to download into the Data Catalog" if one
                 else f"{names} wait for their sources to download into the Data Catalog")
-    if wait == agents_dataset_resolution.WAITS_FOR_ADD:
-        return (f"{names} waits for its source to be added to the Data Catalog" if one
-                else f"{names} wait for their sources to be added to the Data Catalog")
     if wait == agents_dataset_resolution.WAITS_FOR_REVIEW:
         return (f"{names} waits {agents_dataset_resolution.owners_review(owner, 'its dataset')}" if one
                 else f"{names} wait {agents_dataset_resolution.owners_review(owner, 'their datasets')}")
@@ -278,14 +273,11 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
             wait = ADDED
         else:
             wait = state if state in agents_validate.SOURCE_WAITS else agents_validate.AWAITING_SOURCE
-            record = (finder or {}).get(agents_dataset_resolution.RECORD_KEY)
-            if wait == agents_validate.AWAITING_DOWNLOAD and agents_dataset_resolution.adds_alone(record):
-                # Its entry says so too: the ledger's state speaks of a download.
-                wait, entry["endpoint"] = agents_dataset_resolution.WAITS_FOR_ADD, True
             # An install the owner's review of an editor's request waits for
             # is said as hers.
-            owner = (agents_dataset_resolution.reviewer_of(record)
-                     if wait == agents_validate.AWAITING_INSTALL else None)
+            owner = agents_dataset_resolution.reviewer_of(
+                (finder or {}).get(agents_dataset_resolution.RECORD_KEY),
+            ) if wait == agents_validate.AWAITING_INSTALL else None
             if owner is not None:
                 wait, reviewer = agents_dataset_resolution.WAITS_FOR_REVIEW, reviewer or owner
             if wait == agents_validate.AWAITING_SEARCH:
@@ -302,8 +294,8 @@ def awaiting_source_reason(user_key: str, spec: dict, session: dict, plan: dict,
     # The suffix goes on the picks, else on the searches whose card's pick goes on.
     goes_on = agents_validate.AWAITING_SOURCE if picks else agents_validate.AWAITING_SEARCH
     for wait in (agents_validate.AWAITING_SOURCE, agents_validate.AWAITING_SEARCH,
-                 agents_validate.AWAITING_DOWNLOAD, agents_dataset_resolution.WAITS_FOR_ADD,
-                 agents_validate.AWAITING_INSTALL, agents_dataset_resolution.WAITS_FOR_REVIEW):
+                 agents_validate.AWAITING_DOWNLOAD, agents_validate.AWAITING_INSTALL,
+                 agents_dataset_resolution.WAITS_FOR_REVIEW):
         if wait not in waiting:
             continue
         part = _waits_said(wait, waiting[wait], owner=reviewer, finders=searched_by, rounds=searched_rounds)

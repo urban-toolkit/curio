@@ -1459,18 +1459,6 @@ class TestKeptTails:
         for text in kept:
             self._holds_no_key(text, "what the wait keeps")
 
-    @pytest.mark.parametrize("waits, traced", [
-        ({"wait": "download"}, "awaiting its download: City photo 2025"),
-        ({"wait": "download", "endpoint": True}, "awaiting its add: City photo 2025"),
-    ])
-    def test_a_wait_for_an_endpoint_is_traced_as_one_for_its_add(self, app, tmp_curio, waits, traced):
-        node = {"id": "n1", "type": DL, "goal": "load the city's photo", "content": ""}
-        with app.test_request_context():
-            waiting = self._loop(node)._awaiting_source(
-                {"detail": "City photo 2025", **waits}, rounds=0, after=None, stopped_by=None,
-            )
-        assert waiting["roundsTrace"] == [traced]
-
     @pytest.mark.parametrize("form", CUT_FORMS)
     @pytest.mark.parametrize("place", [
         "said first", "found nothing first", "said after", "said in the trail after", "awaits a pick after",

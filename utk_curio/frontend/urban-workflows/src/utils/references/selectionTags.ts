@@ -73,12 +73,30 @@ const isCount = (value: unknown): value is number =>
  * or one the draw took off. No new selection of a person's. */
 export const DRAWN_AGAIN = "drawnAgain";
 
-/** Whether the newest select of *details* (the one at priority 1) is one its
- * view told as it drew. */
+/** What marks a selection a view leaves to the views linked to it, its own rows
+ * keeping the marks they have: a chart's zoom, one made in a plot that shows
+ * only selected rows (`hook/useVega`), and what a Simple View's player played. */
+export const FOR_OTHERS = "forOthers";
+
+/** The newest select of *details*: the one at priority 1. */
+function newestSelectOf(details: unknown): any {
+  if (!details || typeof details !== "object") return undefined;
+  return Object.values(details as Record<string, any>).find((select) => select?.priority === 1);
+}
+
+/** Whether the newest select of *details* is one its view told as it drew. */
 export function isDrawnAgainReport(details: unknown): boolean {
-  if (!details || typeof details !== "object") return false;
-  const newest = Object.values(details as Record<string, any>).find((select) => select?.priority === 1);
-  return newest?.[DRAWN_AGAIN] === true;
+  return newestSelectOf(details)?.[DRAWN_AGAIN] === true;
+}
+
+/** Whether the newest select of *details* is one its view leaves to the others. */
+export function isForOthers(details: unknown): boolean {
+  return newestSelectOf(details)?.[FOR_OTHERS] === true;
+}
+
+/** Whether the newest select of *details* holds a selection, whatever the others hold. */
+export function selectsNow(details: unknown): boolean {
+  return isActiveSelect(newestSelectOf(details));
 }
 
 /** Whether a view told *details* by itself: it only declares its selects, or
@@ -249,8 +267,7 @@ export function sameState(a: SelectionTag, b: SelectionTag): boolean {
  * priority 1. A view that only declared its selects, as a Vega chart does when
  * it compiles, holds none, and changes no tag. */
 export function isNewSelection(details: unknown): boolean {
-  if (!details || typeof details !== "object") return false;
-  return Object.values(details as Record<string, any>).some((select) => select?.priority === 1);
+  return newestSelectOf(details) !== undefined;
 }
 
 /** Whether any select of *details* holds a selection. */

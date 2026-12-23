@@ -3988,19 +3988,12 @@ describe("AgentChatPanel: Solve this node says what the node's source waits on",
   };
 
   it.each([
-    ["download", {}, "Awaiting its source: it is downloading into the Data Catalog. Solve this node again once it lands."],
-    // An endpoint is added, and downloads nothing.
-    [
-      "download",
-      { endpoint: true },
-      "Awaiting its source: it is being added to the Data Catalog. Solve this node again once it lands.",
-    ],
+    ["download", "Awaiting its source: it is downloading into the Data Catalog. Solve this node again once it lands."],
     [
       "install",
-      {},
       "Awaiting its source: the dataset picked for it is not installed yet. Install it from the Data Catalog, then Solve this node again.",
     ],
-  ])("a source waiting for its %s (%j) says so, and asks for no pick", async (wait, more, said) => {
+  ])("a source waiting for its %s says so, and asks for no pick", async (wait, said) => {
     renderPanel({
       attachment: NODE_BUILDER,
       targetName: "Load boundaries",
@@ -4008,7 +4001,6 @@ describe("AgentChatPanel: Solve this node says what the node's source waits on",
         verdict: "awaiting-source",
         rounds: 0,
         sourceWait: wait,
-        ...more,
         remedy: { kind: "dataset-selection", attachmentId: "att-df", nodeId: "n1" },
       }),
       onOpenAgentChat: jest.fn(),

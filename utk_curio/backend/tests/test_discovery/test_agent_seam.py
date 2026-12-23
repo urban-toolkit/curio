@@ -11,7 +11,7 @@ proposal/apply path and cannot be executed by the model loop at all.
 
 An endpoint of the catalog, such as an aerial photo whose service is asked for
 its tiles as they are used, takes the same path. Adding one downloads nothing,
-so no word an agent or a person reads of it speaks of a download.
+and what offers it to an agent or a person says so.
 """
 
 from __future__ import annotations
@@ -25,7 +25,6 @@ from utk_curio.backend.app.agents.domain import agent_text, builtin, content
 from utk_curio.backend.app.agents.application import tool_rounds
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application import verify
-from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import acquire
 from utk_curio.backend.app.agents.application.proposals.acquire import _mint_row_acquirable
 from utk_curio.backend.app.agents.application.tool_rounds import _egress_cost
@@ -769,8 +768,7 @@ class TestAnEndpointIsAdded:
         assert added["status"] == "acquired", added
         [pick] = rows
         assert (pick["lane"], pick["datasetId"]) == ("catalog", added["datasetId"])
-        for told in (added, pick):
-            assert (told["returns"], told["bounds"]) == (said["returns"], said["bounds"])
+        assert (pick["returns"], pick["bounds"]) == (said["returns"], said["bounds"])
         assert UserDatasetRepository(alice).discovery_resource_index() == {
             (source_id, resource_id): added["datasetId"],
         }
@@ -794,16 +792,6 @@ class TestAnEndpointIsAdded:
             (source_id, resource_id): applied["datasetId"],
         }
         assert asked == []
-
-    def test_a_proposal_whose_add_fails_with_no_reason_speaks_of_no_download(
-        self, alice, asked, propose, monkeypatch
-    ):
-        *_said, proposal = propose(*ENDPOINTS[0])
-        monkeypatch.setattr(acquire, "_await_discovery_job", lambda *_args, **_kwargs: {"status": "failed"})
-        monkeypatch.setattr(acquire.agents_store, "_mark_stale", lambda *args: AgentServiceError(args[-1], 409))
-        with pytest.raises(AgentServiceError) as refused:
-            acquire._apply_discovery_acquire("1", "p", "a1", proposal["proposalId"], {}, proposal, None)
-        assert str(refused.value) == "that endpoint could not be added"
 
 
 class TestAPortalWhoseHostTheCheckRefuses:

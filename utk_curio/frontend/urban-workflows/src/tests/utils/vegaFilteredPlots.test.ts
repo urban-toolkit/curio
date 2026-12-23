@@ -66,3 +66,24 @@ test.each<[string, object]>([
 ])("a brush is not: %s", (_, spec) => {
   expect([...brushesInFilteredPlots(spec)]).toEqual([]);
 });
+
+// Linked straight to another view, a chart gets its own selections back but
+// these (`selectsForOthers`): a click in a filtered plot would leave the
+// clicked row alone, with no other to click, and a zoom would light every row
+// in view.
+const ZOOM = { name: "zoom", select: "interval", bind: "scales" };
+const HOVER = { name: "hover", select: { type: "point", on: "pointerover", clear: "pointerout" } };
+
+test.each<[string, object, string[]]>([
+  ["each made in a filtered plot, a click and a hover too", filtered({ params: [CLICK, BRUSH, HOVER] }), ["brush", "click", "hover"]],
+  ["a zoom, in any plot", plot({ params: [CLICK, ZOOM, BRUSH] }), ["zoom"]],
+  [
+    "a zoom above the plots, and a click in the filtered one of them",
+    { params: [ZOOM], hconcat: [plot({ params: [BRUSH] }), filtered({ params: [CLICK] })] },
+    ["click", "zoom"],
+  ],
+  ["none of a chart that draws every row, one bound to its legend among them", plot({ params: [BRUSH, { ...CLICK, bind: "legend" }] }), []],
+])("the selects a chart leaves to the views linked to it: %s", (_, spec, selects) => {
+  const { selectsForOthers } = require("../../utils/vegaSelects");
+  expect([...selectsForOthers(spec)].sort()).toEqual(selects);
+});

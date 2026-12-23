@@ -67,6 +67,7 @@ const interval = (range: [number, number] | null, priority: number) => ({
   data: range ? { t_s: range } : {},
   priority,
   source: NodeType.VIS_SIMPLE,
+  forOthers: true,
 });
 
 describe("Simple View's player as a selection", () => {

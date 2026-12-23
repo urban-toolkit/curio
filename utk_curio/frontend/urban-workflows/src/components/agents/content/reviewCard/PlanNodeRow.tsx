@@ -3,7 +3,7 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCheck } from "@fortawesome/free-solid-svg-icons";
 
 import styles from "../AgentReviewCard.module.css";
-import { ROW_ADD_WORDS, ROW_CHECK, ROW_UNCHECKED, ROW_WAIT_WORDS, type PlanRowView } from "./reviewCardText";
+import { ROW_CHECK, ROW_UNCHECKED, ROW_WAIT_WORDS, type PlanRowView } from "./reviewCardText";
 
 /** Where a row whose node waits for the person's pick goes: its sources, in
  *  this chat or in its Dataset Finder's, and the tooltip that says which; for
@@ -168,8 +168,6 @@ export const PlanNodeRow: React.FC<{
           <span className={styles.planRowWaits}>{ROW_WAIT_WORDS["awaiting-search"]}</span>
         ) : view === "download" ? (
           <span className={styles.planRowWaits}>{ROW_WAIT_WORDS["awaiting-download"]}</span>
-        ) : view === "add" ? (
-          <span className={styles.planRowWaits}>{ROW_ADD_WORDS}</span>
         ) : view === "install" ? (
           <span className={styles.planRowWaits}>{ROW_WAIT_WORDS["awaiting-install"]}</span>
         ) : view === "failed" ? (

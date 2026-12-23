@@ -16,7 +16,7 @@ import { selectionsForTable } from "../utils/autkSelects";
 import { isActiveSelect, matchSelections, objectRows, selectIndices, type PointValue } from "../utils/selectionMatch";
 import { columnsOfRows, outdateReport, provideViewRows } from "../utils/references/viewSelections";
 import { providePicture, vegaPicture } from "../utils/viewPictures";
-import { DRAWN_AGAIN, rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
+import { DRAWN_AGAIN, FOR_OTHERS, rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
 import {
   AGENT_CHANGE,
   NODE_VIEW,
@@ -36,6 +36,7 @@ import {
   pointStoreOf,
   pointStoreTuples,
   pointValues,
+  selectsForOthers,
   startingSelects,
   viewSelects,
   withMovedIds,
@@ -246,7 +247,8 @@ export const useVega = ({
 
   /**
    * A selection from a chart joined to this one by a direct interaction edge,
-   * with no Data Pool between them. The rows it picks out are flagged
+   * with no Data Pool between them, or this chart's own, which the flow hands
+   * back (providers/flow/interactionRoutes). The rows it picks out are flagged
    * `interacted` in the view as it is, so the spec's `datum.interacted`
    * condition highlights them exactly as it does behind a pool. The chart is
    * never rebuilt for it. Also re-applied after new rows arrive, so a selection
@@ -921,6 +923,7 @@ export const useVega = ({
     lastSpecRef.current = specObj;
     authoredSpecRef.current = JSON.stringify(specObj);
     filteredBrushesRef.current = brushesInFilteredPlots(specObj);
+    const forOthers = selectsForOthers(specObj);
     const prepared = await prepareVegaInputs(data.input, specObj, inputLabelsRef.current);
     setEmptyState(prepared);
     const values = prepared.datasets[0]?.values ?? [];
@@ -1097,7 +1100,8 @@ export const useVega = ({
     // value), told to the flow: as a click, a hover or a brush in the chart
     // tells it, and as one the chart holds with nobody selecting is told, put
     // back from the tags (#884) among them, marked as the draw's
-    // (*drawnAgain*). An agent's selection put in, or
+    // (*drawnAgain*), and one the chart leaves to the views linked to it as
+    // theirs (`selectsForOthers`). An agent's selection put in, or
     // taken off, is told marked (*agentChange*,
     // utils/references/agentSelections), and so is every other select that
     // still holds one.
@@ -1108,6 +1112,7 @@ export const useVega = ({
           if (key === select ? mark !== undefined : typeof mark === "string") all[key] = { ...detail, [AGENT_CHANGE]: mark };
         }
         if (drawnAgain) all[select] = { ...all[select], [DRAWN_AGAIN]: true };
+        if (forOthers.has(select)) all[select] = { ...all[select], [FOR_OTHERS]: true };
         setInteractions(all);
       };
       // detecting the type of interaction (point/hover or interval (brush))

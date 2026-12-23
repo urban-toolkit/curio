@@ -96,5 +96,3 @@ exactly as they always have.
 - Curio picks `mercator` for lon/lat data where plain Vega-Lite would use
   `equalEarth`, so add a `projection` if you paste one of these specs into
   another editor.
-- An interval brush on a map selects nothing in the views linked to it. A
-  point selection does.

@@ -209,6 +209,19 @@ describe("a new selection marks the node stale", () => {
     const click = { type: VisInteractionType.POINT, data: [2], priority: 1 };
     expect(isToldByItself({ brush: { ...drawn, priority: 0 }, click })).toBe(false);
   });
+
+  test("a view's newest select says whether it leaves the selection to the others, and whether it holds one", () => {
+    const { isForOthers, selectsNow } = require("../../utils/references/selectionTags");
+    const zoom = { ...brush({ height: [1, 2] }).brush, forOthers: true };
+    const click = { type: VisInteractionType.POINT, data: [2], priority: 1 };
+    expect(isForOthers({ zoom })).toBe(true);
+    expect(isForOthers({ zoom: { ...zoom, priority: 0 }, click })).toBe(false);
+    expect(isForOthers({})).toBe(false);
+    expect(selectsNow({ zoom })).toBe(true);
+    // A hover that left its mark, beside a click that still holds one.
+    expect(selectsNow({ hover: { ...click, data: [] }, click: { ...click, priority: 0 } })).toBe(false);
+    expect(selectsNow(undefined)).toBe(false);
+  });
 });
 
 describe("saved tags", () => {

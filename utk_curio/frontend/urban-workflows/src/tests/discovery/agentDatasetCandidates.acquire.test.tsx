@@ -1,7 +1,7 @@
 import React from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 
-import { AgentDatasetCandidatesCard, composeConfirmationPrompt, rowWarning } from '../../components/agents/content/AgentDatasetCandidatesCard';
+import { AgentDatasetCandidatesCard, composeConfirmationPrompt } from '../../components/agents/content/AgentDatasetCandidatesCard';
 import type { AgentDatasetCandidateRow } from '../../services/agents';
 import { discoveryCatalogApi } from '../../services/discoveryCatalog/discoveryCatalogApi';
 import { resetDiscoveryAcquisitions } from '../../services/discoveryCatalog/discoveryCatalogHooks';
@@ -182,8 +182,8 @@ describe('the Download button', () => {
     expect(onRecordSelection).not.toHaveBeenCalled();
   });
 
-  // An endpoint is added, and adding it downloads nothing: no word on its row
-  // speaks of a download, whatever becomes of the click.
+  // An endpoint is added, and adding it downloads nothing: its button speaks
+  // of no download.
   describe('of an endpoint adds it', () => {
     const photo = external({
       name: 'City aerial photo', acquirable: true, sourceId: 'source.a.photo@1', resourceId: 'photo',
@@ -210,7 +210,7 @@ describe('the Download button', () => {
       saysNoDownload();
     });
 
-    test('one that is not added says so, and is offered again', async () => {
+    test('one that is not added is offered again', async () => {
       api.acquire.mockResolvedValue(job() as never);
       api.getJob.mockResolvedValue(job({ status: 'cancelled' }) as never);
       render(<AgentDatasetCandidatesCard part={photoPart} onRecordSelection={jest.fn()} />);
@@ -218,14 +218,7 @@ describe('the Download button', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Add to Data Catalog' }));
       });
       await act(async () => { jest.advanceTimersByTime(1000); });
-      expect(screen.getByRole('alert')).toHaveTextContent('Adding City aerial photo was cancelled.');
       expect(screen.getByRole('button', { name: 'Retry adding' })).toBeEnabled();
-      saysNoDownload();
-    });
-
-    test('one a pick could not add says why, as its warning', () => {
-      const failed = { ...photo, acquirable: undefined, acquireError: 'the store is full.' };
-      expect(rowWarning('external', failed)).toBe('It could not be added: the store is full.');
     });
   });
 

@@ -72,12 +72,11 @@ export interface PlanLineWords {
 export interface PauseView {
   /** `pick`: nodes wait for the person's pick of their source; `search`:
    *  for the person's ask for another search, their Finders having found no
-   *  usable source; `download` and `install`: for a source picked; `add`: for
-   *  an endpoint picked, which is added and downloads nothing; `added`:
+   *  usable source; `download` and `install`: for a source picked; `added`:
    *  nothing but loaders whose source came while no run went on, which
    *  Resume builds; `failed`: a node's check failed; `other`: anything else,
    *  said in the server's words. */
-  kind: "pick" | "search" | "download" | "add" | "install" | "added" | "failed" | "other";
+  kind: "pick" | "search" | "download" | "install" | "added" | "failed" | "other";
   /** The nodes it is about, by name, in plan order. */
   names: string[];
   /** The loaders of a pause for sources whose source was added, by name,
@@ -212,13 +211,6 @@ function lineWordsBesidePicks(opts: {
         return { phase: "Paused", subject, predicate: "failed", tone: "fail" };
       case "download":
         return { phase: "Paused", subject, predicate: several ? "wait for their downloads" : "waits for its download", tone: "warn" };
-      case "add":
-        return {
-          phase: "Paused",
-          subject,
-          predicate: several ? "wait for their sources to be added" : "waits for its source to be added",
-          tone: "warn",
-        };
       case "install":
         return { phase: "Paused", subject, predicate: several ? "need their datasets installed" : "needs its dataset installed", tone: "warn" };
       case "pick":

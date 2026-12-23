@@ -616,13 +616,12 @@ class SolveBatch:
         """Why a node waits for its source, by what it waits on (the loop's
         ``sourceWait``), in the words Solve this node says it with: the user's
         selection of its candidates, the source picked for it downloading into
-        the Data Catalog, or an endpoint being added to it
-        (``dataset_resolution.on_its_way_said``), or that source not installed
-        yet, which for a dataset an invited editor asked the dataflow's owner
-        to add waits for her review (``dataset_resolution.reviewer_of``); or,
-        when its Finder found no usable source, why and what to do (the
-        evidence's detail, ``dataset_resolution.found_nothing_said``). A pick
-        the user already made is never asked for again."""
+        the Data Catalog, or that source not installed yet, which for a dataset
+        an invited editor asked the dataflow's owner to add waits for her review
+        (``dataset_resolution.reviewer_of``); or, when its Finder found no
+        usable source, why and what to do (the evidence's detail,
+        ``dataset_resolution.found_nothing_said``). A pick the user already
+        made is never asked for again."""
         wait = evidence.get("sourceWait") or agents_dataset_resolution.WAITS_FOR_PICK
         if wait == agents_dataset_resolution.WAITS_FOR_SEARCH:
             return "awaiting a source: " + kept_text.kept(evidence.get("detail"), None, 240)
@@ -635,10 +634,9 @@ class SolveBatch:
         except Exception:  # noqa: BLE001 - the reason names the source plainly without the record
             log.warning("Could not read the source record of node %s", node_id, exc_info=True)
             record = {}
-        if wait == agents_dataset_resolution.WAITS_FOR_DOWNLOAD:
-            coming = agents_dataset_resolution.on_its_way_said(record)
-            return f"awaiting its source: {coming}; Solve again once it lands"
         picked = agents_dataset_resolution._picks_detail(record) or "the source picked for it"
+        if wait == agents_dataset_resolution.WAITS_FOR_DOWNLOAD:
+            return f"awaiting its source: {picked} is downloading into the Data Catalog; Solve again once it lands"
         reviewer = agents_dataset_resolution.reviewer_of(record)
         if reviewer is not None:
             # Only the owner applies an invited editor's request.

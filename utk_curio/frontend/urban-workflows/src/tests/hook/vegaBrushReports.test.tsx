@@ -10,6 +10,8 @@
  *
  * And what the chart does with its own brush when a Data Pool sends it back: a
  * chart that filters its rows by the selection keeps them until the press ends.
+ * Linked straight to another view, the chart gets its own selection back from
+ * the flow, but one it tells as left to the others (`forOthers`).
  *
  * useVega runs here on the vega and vega-lite the app bundles, so the brush is
  * theirs, and a drag sets the signal the pointer sets. utils/vegaBrushes.test.ts
@@ -471,6 +473,45 @@ test("guard: behind a Data Pool, a chart that draws every row marks the rows of 
   expect(views[0].data("input_0").map((row: any) => row.interacted)).toEqual(["0", "0", "1", "0", "0", "0"]);
 });
 
+describe("linked straight to another view, a chart", () => {
+  const PICK = { name: "pick", select: { type: "point", fields: ["k"] } };
+  type Chart = Awaited<ReturnType<typeof drawn>>;
+  const brush = (chart: Chart) => chart.drag(80, 240);
+  const click = (chart: Chart) => chart.pick("c");
+
+  test("guard: marks the rows of its own brush once the flow hands it back, and none once it is cleared", async () => {
+    const chart = await drawn(NUMBERS);
+    const flags = () => views[0].data("input_0").map((row: any) => row.interacted);
+    /** A drag to the pixel *to*, which the chart tells, and gets back. */
+    const brushBack = async (to: number) => {
+      chart.news();
+      await chart.drag(80, to);
+      const [details] = chart.news();
+      await chart.receive({ interactions: [{ nodeId: "chart", details, priority: 1 }] });
+    };
+    await brushBack(240);
+    expect(flags()).toEqual(["0", "0", "1", "1", "0", "0"]);
+
+    await brushBack(80);
+    expect(flags()).toEqual(["0", "0", "0", "0", "0", "0"]);
+    // What it gets back it tells nobody again.
+    expect(chart.news()).toEqual([]);
+  });
+
+  test.each<[string, object, (chart: Chart) => Promise<void>, true | undefined]>([
+    ["leaves to the others a brush where it draws the selected rows alone", FILTERED, brush, true],
+    ["leaves to the others a click there", { ...FILTERED, params: [PICK] }, click, true],
+    ["guard: does not leave them a brush among all its rows", NUMBERS, brush, undefined],
+    ["guard: nor a click among them", { ...NUMBERS, params: [PICK] }, click, undefined],
+  ])("%s", async (_, spec, select, left) => {
+    const chart = await drawn(spec);
+    chart.news();
+    await select(chart);
+    const [details] = chart.news();
+    expect(Object.values<any>(details).map(({ priority, forOthers }) => [priority, forOthers])).toEqual([[1, left]]);
+  });
+});
+
 test("a drag that goes on in a view the chart has replaced is not told", async () => {
   const chart = await drawn(NUMBERS);
   await chart.drag(80, 200);
@@ -513,11 +554,33 @@ test("a zoom of a chart of several views is told by the columns somebody moved, 
   await chart.zoom("v", [1, 3]);
   const [{ grid }] = chart.news();
   expect(Object.entries(grid.data)).toEqual([["v", [1, 3]]]);
+  // It is for the views linked to the chart, whose own rows keep the marks they have.
+  expect(grid.forOthers).toBe(true);
   // So whoever reads it finds the rows in view.
   expect(selectIndices(grid, objectRows(ROWS))).toEqual([1, 2, 3]);
 
   await chart.zoom("v", null);
   expect(selectIndices(chart.news()[0].grid, objectRows(ROWS))).toEqual([]);
+});
+
+// Over a map, Vega-Lite names the marks under a brush, and no range of a column.
+test("a brush over a map is told as the rows under it", async () => {
+  const chart = await drawn({
+    params: [{ name: "brush", select: "interval" }], projection: { type: "mercator" },
+    mark: "point", encoding: { longitude: { field: "v", type: "quantitative" }, latitude: W },
+  });
+  chart.news();
+  const [view] = views;
+
+  // Over the left half of the plot, with room around the points at its top and bottom.
+  await act(async () => {
+    await view.signal("brush_longitude", [0, view.width() / 2]).signal("brush_latitude", [-9, view.height() + 9]).runAsync();
+  });
+  await settle();
+
+  const [{ brush }] = chart.news();
+  expect(brush.type).toBe(VisInteractionType.POINT);
+  expect(brush.data).toEqual([0, 1, 2]);
 });
 
 test("a chart drawn again from a spec that selects nothing any more tells the flow that it holds nothing", async () => {
