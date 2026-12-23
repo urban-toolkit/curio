@@ -126,9 +126,8 @@ export function playerSelect(
 }
 
 /**
- * Simple View's selects with *select* the latest of them, under *name*: as a
- * chart tells its selects, the one that changed has priority 1 and every
- * other keeps what it holds with priority 0.
+ * Simple View's selects with *select* the latest of them, under *name*: it has
+ * priority 1, and every other keeps what it holds with priority 0.
  */
 export function latestSelect(
   selects: Record<string, SelectDetail> | null | undefined,
