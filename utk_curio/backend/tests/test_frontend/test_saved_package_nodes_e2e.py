@@ -53,6 +53,7 @@ from .test_package_roundtrip_e2e import (
     _template_row,
     uninstall_packages,  # noqa: F401 - a fixture of these tests
 )
+from .test_widget_tags_e2e import _open_tab
 from .utils import (
     REPO_ROOT,
     api_json,
@@ -289,6 +290,8 @@ def test_a_saved_copy_of_each_kind_of_node_works_as_the_node_does(
     require_owner_view(page)
     wait_for_dataflow_open(page)
     node_locator(page, new_note).wait_for(state="visible", timeout=45000)
+    # A Map Editor opens on its code; its edits are its Output tab's.
+    _open_tab(page, EDITS, "output")
     problems = _draw_problems(page, {**DRAWS, **dropped}, "opened again")
     assert not problems, "\n".join(problems)
 
@@ -350,14 +353,15 @@ HEIGHTS_OF, CHART, TALL = "saved-heights", "saved-chart", "saved-tall"
 TALL_CODE = "print(f\"<<tall {int((input_0['height_m'] > 300).sum())}>>\")\nreturn input_0\n"
 
 
-def _heights(name: str, *, with_code: bool = False) -> dict:
-    """Thirty buildings and the chart of their heights, with a Python node of them."""
-    nodes = [
-        _node(HEIGHTS_OF, "curio.builtin/data-loading", "Buildings", (0, 0), _producer_code(0)),
-        _node(CHART, "curio.builtin/vis-vega", "Building heights", (650, 0), CHART_SPEC),
-    ]
+def _heights(name: str, *, shared: bool = False) -> dict:
+    """Thirty buildings and the chart of their heights. *shared*, the dataflow
+    is saved with the buildings, which it opens with for everyone, and has a
+    Python node of them."""
+    buildings = _node(HEIGHTS_OF, "curio.builtin/data-loading", "Buildings", (0, 0), _producer_code(0))
+    nodes = [buildings, _node(CHART, "curio.builtin/vis-vega", "Building heights", (650, 0), CHART_SPEC)]
     edges = [_edge(HEIGHTS_OF, CHART)]
-    if with_code:
+    if shared:
+        buildings["saveOutputDataset"] = True
         nodes.append(_node(TALL, "curio.builtin/python-computation", "Tall buildings", (650, 450), TALL_CODE))
         edges.append(_edge(HEIGHTS_OF, TALL))
     return _spec(name, nodes, edges)
@@ -406,7 +410,7 @@ def test_a_shared_dataflows_saved_chart_draws_for_someone_without_its_package(
     dataflow, uninstall_packages,  # noqa: F811
 ):
     nodes = (HEIGHTS_OF, CHART, TALL)
-    ana = dataflow.person(dataflow.owner, "Ana", spec=_heights("A shared saved chart", with_code=True))
+    ana = dataflow.person(dataflow.owner, "Ana", spec=_heights("A shared saved chart", shared=True))
     dataflow.open(ana, "owner", nodes)
     package = _save_into_package(ana, CHART, new_package="E2E Shared")
     uninstall_packages(dataflow.tokens[dataflow.owner], package)
@@ -415,7 +419,8 @@ def test_a_shared_dataflows_saved_chart_draws_for_someone_without_its_package(
         _is_of_the_package(ana, node_id, package)
     run_all_and_wait(ana, timeout_ms=120000)
     wait_for_lit(ana, CHART, list(HEIGHTS), [], "the owner's chart")
-    save_dataflow(ana)
+    kept = [output.get("node_id") for output in save_dataflow(ana).get("outputs") or []]
+    assert HEIGHTS_OF in kept, f"the dataflow was saved with the outputs of {kept}, not the buildings"
 
     # Bob is no editor of it: he has its link alone, and none of her packages.
     bob = dataflow.person(dataflow.editor, "Bob")

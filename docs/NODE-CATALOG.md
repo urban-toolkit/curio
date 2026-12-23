@@ -182,7 +182,7 @@ The function's parameters are read from the module's source; the module is not i
 - In `.js`, `.mjs` and `.cjs` sources, `import … from "X"`, dynamic `import("X")` and `require("X")` are collected. Relative paths are skipped, subpaths collapse to the package (`lodash/fp` → `lodash`), and scoped packages keep their scope (`@scope/pkg`).
 - Detected names are written with `*` as the version range. The UI does not offer version pins.
 - Saving into an existing package keeps every dependency it already declares, with its range, and adds newly detected names. It drops a library named like a module the package, or one in its `dependencies.packages`, ships.
-- A node whose code imports a module of its own package, as a Spatial Join's or a Media node's does, adds that package to `dependencies.packages` of the package you save it into, and the copy imports the module from there. When the node's package itself depends on the package you save into, the save is refused, and the message says to save the node into a new package.
+- A node whose code imports a module its package ships, as a Spatial Join's does, or one its package has from another, as a Mosaic Rasters' does, adds the package that ships the module to `dependencies.packages` of the package you save it into, and the copy imports the module from there. When that package itself depends on the package you save into, the save is refused, and the message says to save the node into a new package.
 - Imported archives and catalog installs are not re-scanned: their dependencies are what the package author declared.
 
 ### Editing package metadata

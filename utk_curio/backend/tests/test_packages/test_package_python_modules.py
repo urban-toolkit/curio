@@ -644,20 +644,19 @@ class TestACopyKeepsTheFunctionsItsCodeCalls:
         built, _ = install_draft("guest", _copy_of("curio.builtin@1", "data-summary"), replace=False)
         assert built.manifest.package_deps == {}
 
-    def test_a_function_its_package_has_from_another_comes_through_it(self, tmp_curio):
+    def test_a_function_its_package_has_from_another_comes_from_that_one(self, tmp_curio):
         """Mosaic Rasters calls ``scout_rasters``, which Media has from
-        Rasterization."""
+        Rasterization: the copy needs nothing of Media."""
         from utk_curio.backend.app.packages.application.factory_install import install_draft
         from utk_curio.backend.app.packages.service import modules_for_node
 
         _add_shipped("curio.rasterization@1", "curio.media@1")
         built, _ = install_draft("guest", _copy_of("curio.media@1", "mosaic-rasters"), replace=False)
-        assert built.manifest.package_deps == {"curio.media@1": "*"}
+        assert built.manifest.package_deps == {"curio.rasterization@1": "*"}
         assert built.manifest.python_deps == {}
-        assert modules_for_node("guest", f"{COPIES}/mosaic-rasters") == [
-            _sources_of("curio.media@1", "media_collections"),
-            _sources_of("curio.rasterization@1", "scout_rasters"),
-        ]
+        assert modules_for_node("guest", f"{COPIES}/mosaic-rasters", direct_only=True) == _sources_of(
+            "curio.rasterization@1", "scout_rasters",
+        )
 
     def test_a_package_that_has_the_function_already_gains_no_other(self, tmp_curio):
         from utk_curio.backend.app.packages.application.factory_install import install_draft
@@ -712,6 +711,35 @@ class TestACopyKeepsTheFunctionsItsCodeCalls:
         code = "from building_height.convert_to_raster import convert_raster\nreturn convert_raster(1)\n"
         built, _ = install_draft("guest", _saved_into("ai.test.heights", code, "ai.test.labels@1"), replace=True)
         assert (built.manifest.package_deps, built.manifest.python_deps) == ({}, {})
+
+    def test_and_one_that_calls_only_a_third_packages(self, tmp_curio):
+        """What the node's own package needs beside it does not count."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+
+        install_package_from_archive("guest", _archive("ai.test.heights", modules=HEIGHTS))
+        install_package_from_archive("guest", _archive("ai.test.plain"))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.heights@1": "*", "ai.test.plain@1": "*"}, modules=LABELS,
+        ))
+        code = "from building_height.convert_to_raster import convert_raster\nreturn convert_raster(1)\n"
+        built, _ = install_draft("guest", _saved_into("ai.test.plain", code, "ai.test.labels@1"), replace=True)
+        assert built.manifest.package_deps == {"ai.test.heights@1": "*"}
+
+    def test_a_copy_of_a_models_node_finds_them_without_that_model(self, tmp_curio):
+        """Image Segmentation calls ``semantic_segmentation``, which each of its
+        models has from the Segmentation package: the copy, a model package of
+        its own, needs that package and not the model it came from."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.application.store_install import remove_package
+        from utk_curio.backend.app.packages.service import modules_for_node
+
+        _add_shipped("curio.segmentation@1", "model.curio.ddrnet23-slim@1")
+        built, _ = install_draft("guest", _copy_of("model.curio.ddrnet23-slim@1", "image-segmentation"), replace=False)
+        assert (built.manifest.kind, built.manifest.package_deps) == ("model", {"curio.segmentation@1": "*"})
+        remove_package("guest", "model.curio.ddrnet23-slim@1")
+        assert modules_for_node("guest", f"{COPIES}/image-segmentation") == _sources_of(
+            "curio.segmentation@1", "semantic_segmentation",
+        )
 
     @pytest.mark.parametrize("saved_from", ["ai.test.absent@1", "curio.builtin@7", "no package", ["curio.builtin@1"], None])
     def test_a_package_the_account_does_not_hold_is_not_named(self, tmp_curio, saved_from):
