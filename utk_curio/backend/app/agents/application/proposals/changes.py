@@ -51,6 +51,8 @@ writes:
   stay as they are. A fix stays while the list holds an edit of its own that
   a person changed, or something after it that builds on it: the change
   stays applied until its last fix goes (``network_fixes.undo``);
+* a network's save turns the Map Editor's Save output dataset off again, as a
+  new point, only while it is on (``network_fixes.undo_save``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;
 * a plan puts back the dataflow as its first write found it
@@ -165,12 +167,12 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     """Land the change *proposal* holds, which its mint checked against
     *spec*, the dataflow it read; *part* is what its card shows. Waits first
     while a person holds a node it changes. A node's content or settings, the
-    fixes of a network in its Map Editor, and the dashboard's tiles, land held
-    by the change's agent in the room (:func:`_land_held`); a new node,
-    a plan and a scenario's copy land as that agent's actions, one at a time,
-    each new node dragged in (:func:`_land_played`). Returns the tool's ``(status, text
-    for the model, the change's card)``: :data:`LANDED`, or ``refused`` with
-    no card when nothing changed."""
+    fixes of a network in its Map Editor or its save, and the dashboard's
+    tiles, land held by the change's agent in the room (:func:`_land_held`);
+    a new node, a plan and a scenario's copy land as that agent's actions, one
+    at a time, each new node dragged in (:func:`_land_played`). Returns the
+    tool's ``(status, text for the model, the change's card)``: :data:`LANDED`,
+    or ``refused`` with no card when nothing changed."""
     kind = KIND_OF_TOOL[proposal["tool"]]
     if kind == SELECTION:
         return _land_unheld(user_key, project_id, loop_ctx, spec, proposal, part, agents_view_selects.land)
@@ -254,8 +256,9 @@ def _land_held(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propo
 def _writes_of(spec: dict, proposal: dict) -> str:
     """What a held change writes on its nodes, as the agent's lock and state
     say it: a node's code or spec, its widgets' values or its settings, or the
-    dashboard's pins and tiles."""
-    if proposal["tool"] == "node.content.write" or KIND_OF_TOOL[proposal["tool"]] == NETWORK:
+    dashboard's pins and tiles. The fixes of a network are the node's
+    ``code``, and its save is a setting."""
+    if proposal["tool"] == "node.content.write" or "code" in proposal:
         return agents_room.content_writes(spec, proposal["nodeId"])
     if KIND_OF_TOOL[proposal["tool"]] == DASHBOARD:
         return agent_peers.PINS
@@ -494,13 +497,13 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
     record = agents_spec_reads._record_or_404(spec, attachment_id)
     change = _change_or_404(record, change_id)
-    if fix is not None and change["kind"] != NETWORK:
+    if fix is not None and "fixes" not in change:
         raise AgentServiceError("this change has no fixes to undo one at a time", 400)
     if change.get("status") != APPLIED:
         raise AgentServiceError("this change was undone already", 409)
     by = _by(user)
     label = f"Undid {_agent_name(user_key, record)}'s change"
-    if change["kind"] == NETWORK:
+    if "fixes" in change:
         return agents_network_fixes.undo(user_key, project_id, spec, attachment_id, change, by, label, fix)
     typed: list[dict] = []
     if change["kind"] == PLAN:
@@ -514,7 +517,7 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     else:
         undo_kind = {DASHBOARD: agents_dashboard_writes.undo, CONTENT: _undo_content, NODE: _undo_node,
                      SETTINGS: _undo_settings, SCENARIO: agents_duplicates.undo,
-                     SELECTION: agents_view_selects.undo}[change["kind"]]
+                     SELECTION: agents_view_selects.undo, NETWORK: agents_network_fixes.undo_save}[change["kind"]]
         canvas = undo_kind(user_key, project_id, attachment_id, change, by, label)
     fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
     fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)

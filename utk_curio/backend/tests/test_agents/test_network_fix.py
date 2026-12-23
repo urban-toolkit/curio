@@ -13,7 +13,8 @@ of these tests hold it to who may ask it, where it may write, what, and when.
 Refused, it leaves the node as it was, keeps no change and shows no card, but
 for the one that says what a person can do about a map no Map Editor feeds.
 The card's Undo, of one fix or of all, takes the fixes' own edits out of the
-list again and no other.
+list again and no other. A call that saves turns on the Map Editor's Save
+output dataset instead, and its Undo turns that off again.
 
 The agent is one of alice's own, named as Curio's is, that holds the two tools.
 The sandbox is the fake of ``test_network_check.py``, whose answers the
@@ -219,13 +220,13 @@ def _landed(app, flow, *fixes, who="alice", **params) -> dict:
 
 
 def _refused(app, flow, params, text, who="alice") -> None:
-    """The call is refused with *text*. The Map Editor keeps its code, the
+    """The call is refused with *text*. The Map Editor stays as it was, the
     agent keeps no change more, and the chat shows no card."""
-    held, kept = _node(flow)["content"], _changes(flow)
+    held, kept = _node(flow), _changes(flow)
 
     assert _fix(app, flow, params, who) == ("refused", text, [])
 
-    assert _node(flow)["content"] == held
+    assert _node(flow) == held
     assert _changes(flow) == kept
 
 
@@ -439,7 +440,11 @@ def test_a_fix_is_ids_and_a_length_and_nothing_else(app, client, flow, fix):
      {"most": 20, "most_chars": 120}),
     ({"fixes": [SNAP], "left": [{"lines": ["d1"], "why": "x" * 121}]}, "network-fix.bad-left",
      {"most": 20, "most_chars": 120}),
-], ids=["another-parameter", "no-fix", "fifty-one-fixes", "a-long-reach", "no-reason", "no-line", "a-long-reason"])
+    ({"fixes": [SNAP], "save": True}, "network-fix.fixes-or-save", {"most": 50}),
+    ({"save": True, "left": CALL["left"]}, "network-fix.fixes-or-save", {"most": 50}),
+    ({"save": "true"}, "network-fix.fixes-or-save", {"most": 50}),
+], ids=["another-parameter", "no-fix", "fifty-one-fixes", "a-long-reach", "no-reason", "no-line", "a-long-reason",
+        "fixes-and-a-save", "a-save-that-leaves-lines", "a-word-for-a-save"])
 def test_a_call_the_model_can_put_right_says_how_and_reads_nothing(app, client, flow, params, message_id, named):
     _played(client, flow, _network())
 
@@ -654,12 +659,12 @@ def _undo(client, flow, card, who="alice", **asks):
 
 def _not_undone(client, flow, card, message, who="alice", status=409, **asks) -> None:
     """The Undo is refused with *message* and changes nothing."""
-    held, kept = _node(flow)["content"], _changes(flow)
+    held, kept = _node(flow), _changes(flow)
 
     refused = _undo(client, flow, card, who, **asks)
 
     assert (refused.status_code, refused.get_json()["error"]) == (status, message)
-    assert (_node(flow)["content"], _changes(flow)) == (held, kept)
+    assert (_node(flow), _changes(flow)) == (held, kept)
 
 
 def _all_seven(app, client, flow, edits=()) -> dict:
@@ -883,6 +888,235 @@ def test_an_undo_names_a_fix_by_its_number_and_each_goes_once(app, client, flow)
                               "summary": "Set it", "status": "applied", "nodeId": "edit-1", "settings": {}, "undo": []})
     dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
     _not_undone(client, flow, {"changeId": "settings-1"}, "this change has no fixes to undo one at a time", status=400, fix=1)
+
+
+# ── saved ────────────────────────────────────────────────────────────────────
+
+SAVE = {"nodeId": "map", "save": True}
+SAVED = CASES["saved"]
+#: A Data Export node, below the Map Editor by ``("edit-1", "file")``.
+EXPORT = {"id": "file", "type": "curio.builtin/data-export", "content": _content("file"),
+          "title": SAVED["owner"]["network"]["save"]["exports"][0]}
+#: The owner's next run of a Map Editor with no edits.
+PLAY = "network-fix.run-play"
+
+
+def _toggled(flow, on) -> None:
+    """A person's tab sets the Map Editor's Save output dataset. None takes
+    the field out, as on a node nobody set it on."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    [node] = [node for node in spec["dataflow"]["nodes"] if node["id"] == "edit-1"]
+    node.pop("saveOutputDataset", None)
+    node.update({} if on is None else {"saveOutputDataset": on})
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+
+def _saves(who="alice", run=PLAY, file=None) -> str:
+    """What *who* reads of a save: alice, whose runs keep the network, how the
+    next one starts, and bob, whose runs keep nothing, whose do and which node
+    writes a file, *file* or one to connect."""
+    if who == "alice":
+        return _message("network-fix.saves", run=_message(run))
+    return _message("network-fix.saves-for-owner", owner="Alice", name="Bob", file=_message(
+        "network-fix.file", node=file or _message("network-fix.file-to-connect", editor=NAME)))
+
+
+def _saving(app, flow, says, who="alice") -> dict:
+    """The card of a save *who* asks, which lands and answers *says*."""
+    status, text, [card] = _fix(app, flow, SAVE, who)
+    assert (status, text) == ("applied", _message("change.network-saved", summary=SAVED["owner"]["summary"], saves=says))
+    return card
+
+
+def test_a_save_turns_the_toggle_on_and_its_undo_off_again(app, client, flow):
+    """The card and the Undo's answer are the shared file's. The node keeps
+    its code, and no line is read: nothing of the dataflow has run."""
+    _join(flow, EXPORT, edges=[("edit-1", "file")])
+    held = _node(flow)
+
+    card = _saving(app, flow, _saves())
+
+    assert card == {**SAVED["owner"], "changeId": card["changeId"], "lines": []}
+    assert _node(flow) == {**held, "saveOutputDataset": True}
+    assert flow.sandbox["asked"] == []
+    assert _undo(client, flow, card).get_json() == {
+        **SAVED["undoAnswer"], "attachmentId": flow.att, "changeId": card["changeId"]}
+    assert _node(flow) == {**held, "saveOutputDataset": False}
+    _not_undone(client, flow, card, "this change was undone already")
+
+
+def test_an_editors_save_is_kept_by_the_owners_runs_and_says_so(app, flow):
+    """bob's own runs keep nothing (``test_editor_datasets.py``)."""
+    from utk_curio.backend.app.projects import access
+
+    card = _saving(app, flow, _saves("bob"), who="bob")
+
+    assert card == {**SAVED["editor"], "changeId": card["changeId"], "lines": [],
+                    "network": {"save": {**SAVED["editor"]["network"]["save"], "owner": "Alice"}}}
+    _toggled(flow, False)
+    _join(flow, EXPORT, edges=[("edit-1", "file")])
+    assert _saving(app, flow, _saves("bob", file=EXPORT["title"]), who="bob")["network"]["save"]["exports"] == [EXPORT["title"]]
+    _toggled(flow, False)
+    _refused(app, flow, SAVE, access.AGENTS_WATCHER_REFUSAL, who="carol")
+
+
+def test_the_owner_reads_which_button_starts_the_run_that_saves(app, client, flow):
+    """Commit edits is on the node while its edits wait to reach the nodes
+    below it. Else it is Play: with no edit, and once the node ran with them."""
+    code = "# node edit-1\n" + editor_code({"op": "set", "ids": ["c1"], "column": "width", "value": 9}, key="segment_id")
+    _saving(app, flow, _saves(run=PLAY))
+
+    _join(flow, content={"edit-1": code})
+    _toggled(flow, False)
+    walks = _played(client, flow, _network())
+    _saving(app, flow, _saves(run="network-fix.run-commit"))
+
+    ran = client.post("/processPythonCode", headers=_signed_in(flow), json={
+        "code": "".join(f"    {line}\n" for line in code.split("\n")), "nodeType": f"{EDITOR}@1", "nodeId": "edit-1",
+        "dataflowId": flow.pid, "input": {"path": walks, "dataType": "geodataframe"}, "inputSlots": [0],
+        "saveOutputDataset": False})
+    assert ran.status_code == 200, ran.get_data(as_text=True)
+    _toggled(flow, False)
+    _saving(app, flow, _saves(run=PLAY))
+
+
+def test_a_save_that_is_on_already_says_so_and_changes_nothing(app, flow, monkeypatch):
+    from utk_curio.backend import config
+
+    def on_already(who) -> None:
+        held, kept = _node(flow), _changes(flow)
+        said = _message("network-fix.saves-already", editor=NAME, saves=_saves(who))
+        assert _fix(app, flow, SAVE, who) == ("ok", said, [])
+        assert (_node(flow), _changes(flow)) == (held, kept)
+
+    _toggled(flow, True)
+    on_already("alice")
+    on_already("bob")
+    # On a node nobody set it on, this Curio's default is what a run reads.
+    _toggled(flow, None)
+    monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", True)
+    on_already("alice")
+    _toggled(flow, False)
+    _saving(app, flow, _saves())
+
+
+def test_a_hosted_guests_save_is_refused_with_the_way_to_a_file(client, example, script):  # noqa: F811
+    from utk_curio.backend.app.execution.node_exec import VISITOR_OUTPUT_REASON
+
+    body = _turn(client, example, script, example.att, ("network.fix", SAVE), "It cannot be saved here.", who="guest")
+
+    _config, messages = script.calls[-1]
+    file = _message("network-fix.file", node=_message("network-fix.file-to-connect", editor=NAME))
+    assert messages[-1]["content"] == "[tool result] network.fix: refused\n" + _message(
+        "network-fix.guest-save", why=VISITOR_OUTPUT_REASON, file=file)
+    assert [part for part in body["content"] if part["type"] in ("change", "card")] == []
+    assert "saveOutputDataset" not in _opened(client, example, "guest")
+
+
+def test_a_save_is_of_the_one_map_editor_that_feeds_the_map(app, flow):
+    """Which one is said before a line is read. Two on one circle of a map are
+    not told apart by its layer, and each is named by its own id."""
+    _join(flow, {"id": "edit-2", "type": EDITOR, "content": editor_code(key="segment_id"), "title": "Paths, fixed"},
+          {"id": "both", "type": AUTARK, "content": json.dumps(WALKS), "title": "Both"},
+          {"id": "alone", "type": AUTARK, "content": json.dumps(WALKS), "title": "Lone map"},
+          edges=[("walks", "edit-2"), ("edit-1", "both"), ("edit-2", "both")])
+
+    status, text, [card] = _fix(app, flow, {**SAVE, "nodeId": "plain"})
+    assert (status, text) == ("refused", _message("network-fix.no-editor", above="Extract Sidewalks", node="Plain map"))
+    assert card["lines"] == [_message("network-fix.card-line", above="Extract Sidewalks", node="Plain map")]
+    _refused(app, flow, {**SAVE, "nodeId": "alone"}, _message("network.nothing-feeds", node="Lone map"))
+    for layer in ({}, {"layer": "input_0"}):
+        _refused(app, flow, {**SAVE, "nodeId": "both", **layer}, _message(
+            "network.which-editor", node="Both", editors=f"{NAME} (edit-1), Paths, fixed (edit-2)"))
+    assert _changes(flow) == [] and flow.sandbox["asked"] == []
+
+    assert _fix(app, flow, {**SAVE, "nodeId": "edit-2"})[0] == "applied"
+    assert _node(flow, "edit-2")["saveOutputDataset"] is True
+    assert "saveOutputDataset" not in _node(flow)
+
+
+def test_a_save_lands_beside_what_a_person_does_meanwhile_or_not_at_all(app, flow, monkeypatch):
+    """It writes no code, so a node whose code its reader does not take is
+    saved too, and what someone types there meanwhile stays."""
+    from utk_curio.backend.app.agents.application.proposals import changes
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.tests.test_agents import test_agent_changes
+
+    monkeypatch.setattr(changes, "LOCK_WAIT_S", 0.1)
+    monkeypatch.setattr(changes, "_LOCK_POLL_S", 0.02)
+    in_it = test_agent_changes.TestAChangeWaitsForAPersonInTheNode._hold(monkeypatch, ("someone-else", "Ana"), node="edit-1")
+    _refused(app, flow, SAVE, _message("change.person-editing", name="Ana"))
+    in_it["held"] = False
+
+    _while_it_waits(monkeypatch, lambda: access.remove_editor(flow.alice, flow.pid, flow.bob.id))
+    _refused(app, flow, SAVE, access.AGENTS_WATCHER_REFUSAL, who="bob")
+
+    typed = editor_code({"op": "remove", "ids": ["b1"]}, key="segment_id")
+    _join(flow, content={"edit-1": "return curio_edit_features(input_0, drawn_here())\n"})
+    _while_it_waits(monkeypatch, lambda: _join(flow, content={"edit-1": typed}))
+    _saving(app, flow, _saves())
+    assert (_node(flow)["content"], _node(flow)["saveOutputDataset"]) == (typed, True)
+
+    _toggled(flow, False)
+    kept = _changes(flow)
+    _while_it_waits(monkeypatch, lambda: _removed(flow))
+    assert _fix(app, flow, SAVE) == ("refused", _message("change.node-removed-meanwhile", node_id="'edit-1'"), [])
+    assert _changes(flow) == kept
+
+
+def test_a_save_is_undone_while_it_is_on_and_nothing_else_of_the_node_is(app, client, flow):
+    from utk_curio.backend.app.projects import access
+
+    card = _saving(app, flow, _saves())
+    _not_undone(client, flow, card, access.AGENTS_WATCHER_REFUSAL, who="carol", status=403)
+    _not_undone(client, flow, card, "this change has no fixes to undo one at a time", status=400, fix=1)
+    _toggled(flow, False)
+    _not_undone(client, flow, card, "Someone changed this node after; nothing was undone.")
+
+    typed = editor_code({"op": "remove", "ids": ["b1"]}, key="segment_id")
+    _toggled(flow, True)
+    _join(flow, content={"edit-1": typed})
+    assert _undo(client, flow, card, who="bob").get_json()["status"] == "undone"
+    assert (_node(flow)["content"], _node(flow)["saveOutputDataset"]) == (typed, False)
+
+    _status, _text, [card] = _fix(app, flow, SAVE)
+    _removed(flow)
+    kept = _changes(flow)
+    gone = _undo(client, flow, card)
+    assert (gone.status_code, gone.get_json()["error"]) == (
+        409, "the node this change set is not on the canvas any more; nothing was undone.")
+    assert _changes(flow) == kept
+
+
+def test_a_save_after_the_fixes_is_a_change_of_its_own_in_the_chat(client, flow, script):  # noqa: F811
+    """bob asks for the fixes, then for the save, and alice undoes the save:
+    the fixes stay. The agent's lock and its state say it writes a setting,
+    and a canvas no doc binds takes the toggle from the turn's stream."""
+    _saved_for_everyone(flow)
+    _turn(client, flow, script, flow.att, ("network.fix", CALL), "Seven places are mended.", who="bob")
+    edits = _edits(flow)
+
+    body = _turn(client, flow, script, flow.att, ("network.fix", SAVE), "Alice's next run keeps it.", who="bob")
+
+    [card] = [part for part in body["content"] if part["type"] == "change"]
+    [landed] = body["changes"]
+    assert landed["canvas"] == SAVED["canvas"]
+    assert (landed["writing"]["editing"], landed["writing"]["writes"]) == ("edit-1", "settings")
+    versions = client.get(f"/api/projects/{flow.pid}/history", headers=_signed_in(flow)).get_json()["versions"]
+    assert versions[-1]["what"] == "Network Fixer, asked by Bob"
+
+    assert _undo(client, flow, card).get_json()["status"] == "undone"
+    assert _edits(flow) == edits
+    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/session", headers=_signed_in(flow))
+    cards = [part for turn in session.get_json()["turns"] for part in turn.get("content") or [] if part["type"] == "change"]
+    assert [one["status"] for one in cards] == ["applied", "undone"]
+    assert cards[1] == {**card, "status": "undone"}
+    _turn(client, flow, script, flow.att, "It is off.")
+    _config, messages = script.calls[-1]
+    line = f"[{card['summary']} (undone)]"
+    assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
 
 
 # ── whose lines, and what is said of them ────────────────────────────────────

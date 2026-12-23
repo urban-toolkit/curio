@@ -246,21 +246,24 @@ def test_an_editor_reads_the_owners_dataset_and_does_not_publish_it(client, flow
     assert not any(TREES == path.read_bytes() for path in catalog.rglob("*") if path.is_file())
 
 
-def test_an_editors_run_of_the_owners_dataflow_saves_nothing_in_the_editors_store(client, flow, sandbox):
+@pytest.mark.parametrize("node_type", ["PYTHON_COMPUTATION", "curio.builtin/edit-features@1"], ids=["code", "map-editor"])
+def test_an_editors_run_of_the_owners_dataflow_saves_nothing_in_the_editors_store(client, flow, sandbox, node_type):
     """A run that saves its output joins the account's Data Catalog and the
     dataflow's runtime journal: alice's does, in her store. bob's run of the
     same node on her dataflow saves neither into his store, as a run that
-    names no dataflow."""
+    names no dataflow. A Map Editor whose Save output the Network Fixer turned
+    on for bob is such a node."""
     from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
     from utk_curio.backend.app.projects import storage as projects_storage
 
     artifact = store_sandbox_artifact({"trees": 2})
     sandbox.reply = {"stdout": "", "stderr": "", "output": {"path": artifact, "dataType": "dict"}}
+    saving = {"nodeId": "count", "nodeType": node_type, "saveOutputDataset": True}
 
-    owners = _run(client, flow.tokens["alice"], flow.pid, flow.listed, nodeId="count", saveOutputDataset=True)
+    owners = _run(client, flow.tokens["alice"], flow.pid, flow.listed, **saving)
     assert (owners.get_json().get("installedDataset") or {}).get("id"), owners.get_json()
 
-    editors = _run(client, flow.tokens["bob"], flow.pid, flow.listed, nodeId="count", saveOutputDataset=True)
+    editors = _run(client, flow.tokens["bob"], flow.pid, flow.listed, **saving)
     bob_key = str(flow.people.bob.id)
     assert editors.get_json().get("installedDataset") is None, editors.get_json()
     assert [folder.name for folder in list_user_datasets(bob_key)] == []

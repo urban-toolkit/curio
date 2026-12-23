@@ -433,6 +433,10 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 
 {summary}, labelled with your name in its list, for everyone in the dataflow; the user can undo each of them, or all, from this chat: {titles}. Before, {problems_before} of the {lines_before} lines were in a problem ({counts_before}); now {problems} of {lines} are ({counts}). {more}The maps {editor} feeds draw the fixes already. The nodes below it take them at its next run, or with Commit edits on it.
 
+## change.network-saved
+
+{summary}, for everyone in the dataflow; the user can undo it from this chat. Nothing is saved yet: from the next one on, {saves}
+
 ## change.node-added
 
 a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; the user can undo it from this chat
@@ -3178,6 +3182,42 @@ Removed the dead end {line} ({metres} m)
 ## network-fix.line-left
 
 left as they are: {lines} {why}
+
+## network-fix.summary-save
+
+Turned on Save output of {editor}
+
+## network-fix.saves-already
+
+nothing changed: Save output dataset is on already in {editor}, so {saves}
+
+## network-fix.saves
+
+each run of the node by the user keeps the network in the user's Data Catalog, under Saved outputs, by the node's name. {run}
+
+## network-fix.saves-for-owner
+
+each run of the node by {owner}, who owns this dataflow, keeps the network in {owner}'s Data Catalog, under Saved outputs, by the node's name. A run of {name}'s own saves nothing. {file}
+
+## network-fix.run-commit
+
+The user starts one with Commit edits on the node, which runs the nodes below it too.
+
+## network-fix.run-play
+
+The user starts one with Play on the node.
+
+## network-fix.guest-save
+
+nothing changed: {why}. {file}
+
+## network-fix.file
+
+Each run of {node} writes the network to a file, which its Download button saves.
+
+## network-fix.file-to-connect
+
+a {{template.label:curio.builtin/data-export}} node connected to {editor}
 
 ## cell-file.empty
 

@@ -490,6 +490,13 @@ class Found:
     keys: list
 
 
+def which_editor(name: str, editors, name_of: Callable[[str], str]) -> Refused:
+    """The refusal of a call that names the node *name*, whose map several
+    Map Editors feed: *editors*, their ids."""
+    return Refused(agent_text.message("network.which-editor", node=name, editors=", ".join(
+        f"{name_of(one)} ({one})" for one in dict.fromkeys(editors))), params=True)
+
+
 def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict], params: dict) -> Named:
     """The network a call with *params* names in *spec*, the dataflow as it is
     now, None for one that is not there. A name that fits layers of two inputs
@@ -528,8 +535,7 @@ def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict
                       params=True)
     editors = [feed.node_id for feed in feeds if feed.reading is not None]
     if layer is None and len(editors) > 1:
-        raise Refused(agent_text.message("network.which-editor", node=name, editors=", ".join(
-            f"{name_of(one)} ({one})" for one in dict.fromkeys(editors))), params=True)
+        raise which_editor(name, editors, name_of)
     return Named(node_id, name, workflow, drawn, layer, tuple(tables), tuple(feeds), name_of)
 
 

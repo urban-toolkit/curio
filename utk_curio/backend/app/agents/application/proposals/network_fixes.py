@@ -26,6 +26,10 @@ may take, on every call.
 
 A person undoes one fix or all of them from the call's card: its edits leave
 the list as it is by then (:func:`undo`).
+
+With ``save`` in place of fixes, the call turns on that Map Editor's Save
+output dataset, for the same people but a hosted guest, and reads and writes
+nothing else (:func:`_save`).
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.common import sink_keys
+from utk_curio.backend.app.users.capabilities import is_hosted_guest
 
 TOOL = network_fixes.TOOL
 #: What the call takes.
@@ -179,8 +184,10 @@ def _named(user_key: str, project_id: str, loop_ctx: dict, spec: dict | None, pa
     """The network the call names (``networks.named_by``), nothing of it read
     yet; one that no Map Editor holds is refused."""
     named = networks.named_by(user_key, project_id, loop_ctx, spec, params)
-    if not any(feed.reading is not None for feed in named.feeds) and _givers(named):
-        raise _no_editor(named)
+    if not any(feed.reading is not None for feed in named.feeds):
+        if _givers(named):
+            raise _no_editor(named)
+        raise networks.Refused(agent_text.message("network.nothing-feeds", node=named.name))
     return named
 
 
@@ -297,6 +304,50 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     }
 
 
+# ── the save ─────────────────────────────────────────────────────────────────
+
+def _save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: networks.Named):
+    """``save``: turn on the Save output dataset of the Map Editor that holds
+    the network *named*, none of whose lines it reads. The runs of a dataflow
+    save for its owner alone, in the owner's Data Catalog, so the answer says
+    whose runs keep the network, and how the owner starts one. One that is on
+    already stays as it is, and a hosted guest, whose runs save nothing, is
+    refused."""
+    from utk_curio.backend.app.execution.node_exec import VISITOR_OUTPUT_REASON
+    from utk_curio.backend.app.execution.save_policy import resolve_save_output_dataset
+    from utk_curio.backend.app.packages import service as packages_services
+
+    feeds = {feed.node_id: feed for feed in named.feeds if feed.reading is not None}
+    if len(feeds) > 1:
+        raise networks.which_editor(named.name, feeds, named.name_of)
+    [(node_id, feed)] = feeds.items()
+    editor, who = named.name_of(node_id), node_outputs.who_asks(loop_ctx, project_id)
+    below = [one for one in named.workflow.nodes if node_id in named.workflow.upstream_nodes(one.id)]
+    exports = [named.name_of(one.id) for one in below
+               if packages_services.template_behavior(user_key, project_id, one.raw_type) == "data-export"]
+    file = agent_text.message("network-fix.file", node=network_fixes.joined(exports) if exports else
+                              agent_text.message("network-fix.file-to-connect", editor=editor))
+    if is_hosted_guest(who["asker"]):
+        raise networks.Refused(agent_text.message("network-fix.guest-save", why=VISITOR_OUTPUT_REASON, file=file))
+    if who["owns"]:
+        # The page offers Commit edits while the nodes below lack the edits.
+        waits = below and (feed.reading.get("settings") or {}).get("edits") and not any(
+            read.own for read in node_outputs.to_read(spec, node_id, user_key=user_key, project_id=project_id,
+                                                      reader=loop_ctx.get("asker")).reads)
+        saves = agent_text.message("network-fix.saves", run=agent_text.message("network-fix.run-commit") if waits else
+                                   agent_text.message("network-fix.run-play"))
+    else:
+        saves = agent_text.message("network-fix.saves-for-owner", owner=who["owner_name"], name=who["name"], file=file)
+    if resolve_save_output_dataset(agents_changes._node(spec, node_id)):
+        return "ok", agent_text.message("network-fix.saves-already", editor=editor, saves=saves), None
+    summary = agent_text.message("network-fix.summary-save", editor=editor)
+    return agents_changes.land(user_key, project_id, loop_ctx, spec, {
+        "tool": TOOL, "nodeId": node_id, "summary": summary,
+        "answer": agent_text.message("change.network-saved", summary=summary, saves=saves),
+    }, {"tool": TOOL, "summary": summary, "network": {
+        "save": {"name": editor, "owner": None if who["owns"] else who["owner_name"], "exports": exports}}})
+
+
 def _once_a_turn(loop_ctx: dict, card: dict | None) -> dict | None:
     """*card*, a refusal's, for the first refusal of the turn that has one."""
     if card is None or loop_ctx.get(_CARD_SHOWN):
@@ -308,7 +359,8 @@ def _once_a_turn(loop_ctx: dict, card: dict | None) -> dict | None:
 def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     """``network.fix``'s checks: who asks, the Map Editor it writes in, what
     the call says, and the fixes, which the sandbox works out on the network
-    as it is now; then the change lands as the agent's change (:func:`land`)."""
+    as it is now, or the save (:func:`_save`); then the change lands as the
+    agent's change (:func:`land`)."""
     refusal = _may_write(project_id, loop_ctx)
     if refusal is not None:
         return "refused", refusal, None
@@ -318,6 +370,8 @@ def mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
         asked = networks.lines_asked(params)
         spec = dataflow_docs.live(user_key, project_id)
         named = _named(user_key, project_id, loop_ctx, spec, params)
+        if params.get("save") is True and not (params.get("fixes") or params.get("left")):
+            return _save(user_key, project_id, loop_ctx, spec, named)
         fixes, left = _fixes_asked(params)
         landing = _worked_out(user_key, project_id, loop_ctx, spec, named, {"fixes": fixes, **asked}, left)
     except networks.Refused as refused:
@@ -364,10 +418,13 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     asked is read again, and what feeds the node is compared with what the
     fixes were worked out on. The write is tied to the code they were worked
     out on (``dataflow_docs.write``'s ``tied``): refused, the node keeps what
-    it holds, the change is not kept, and the model is told to check again."""
+    it holds, the change is not kept, and the model is told to check again. A
+    save, which has no code, lands by :func:`_land_save`."""
     refusal = _may_write(project_id, loop_ctx)
     if refusal is not None:
         return "refused", refusal, None
+    if "code" not in proposal:
+        return _land_save(user_key, project_id, loop_ctx, spec, proposal, part)
     node_id, editor, found = proposal["nodeId"], proposal["editor"], proposal["found"]
     now = dataflow_docs.read(user_key, project_id) or {}
     if agents_changes._node(now, node_id) is None:
@@ -399,7 +456,46 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     return agents_changes.LANDED, proposal["answer"], agents_changes.card(shown, change, network_fixes.lines(change))
 
 
+def _land_save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
+    """The Save output dataset of a Map Editor, turned on as a settings
+    change lands (``apply.land_settings``): a point of the history of its own,
+    on a node that still stands. The setting is a field of the node itself."""
+    node_id = proposal["nodeId"]
+    change = agents_changes.new_change(TOOL, proposal["summary"], nodeId=node_id)
+    agents_changes._node(spec, node_id)["saveOutputDataset"] = True
+    put_back = agents_changes.keep(spec, loop_ctx.get("attachment_id"), change)
+    written = dataflow_docs.write(user_key, project_id, spec, agents_changes.actor(user_key, spec, loop_ctx, "apply"),
+                                  point={"kind": history.AGENT, "what": ""}, on_refused=lambda _refused: put_back(),
+                                  standing=(node_id,))
+    if written.refused:
+        return "refused", agent_text.message("change.node-removed-meanwhile", node_id=repr(node_id)), None
+    agents_changes.landed(loop_ctx, change, _save_output(node_id, True))
+    return agents_changes.LANDED, proposal["answer"], agents_changes.card(part, change, [])
+
+
+def _save_output(node_id: str, on: bool) -> dict:
+    """What a canvas no doc binds takes of a node's Save output dataset."""
+    return {"kind": "node-save-output-applied", "nodeId": node_id, "saveOutputDataset": on}
+
+
 # ── the undo ─────────────────────────────────────────────────────────────────
+
+def undo_save(user_key: str, project_id: str, attachment_id: str, change: dict, by: dict, label: str) -> list[dict]:
+    """Turn the Save output dataset *change* turned on off again, a kind of
+    ``changes.undo``. Refused once someone turned it off themselves: no
+    history says who."""
+    spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
+    node_id = change["nodeId"]
+    node = agents_changes._node(spec, node_id)
+    if node is None:
+        raise AgentServiceError("the node this change set is not on the canvas any more; nothing was undone.", 409)
+    if node.get("saveOutputDataset") is not True:
+        raise agents_changes._refused(None)
+    node["saveOutputDataset"] = False
+    dataflow_docs.write(user_key, project_id, spec, agents_spec_reads._person(user_key, "undo"),
+                        point={"kind": history.EDIT, "what": label, "by": by})
+    return [_save_output(node_id, False)]
+
 
 def _taken_out(user_key: str, project_id: str, spec: dict, change: dict, fixes: list, by: dict, label: str) -> tuple:
     """Take the edits of *fixes*, some of *change*'s, out of the list its
