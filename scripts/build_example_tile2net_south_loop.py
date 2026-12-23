@@ -251,15 +251,18 @@ OSM_SPEC = {
     ]
 }
 
-#: The skill's comparison, with OpenStreetMap's lines cut to the blocks.
+#: The skill's comparison: a window that Tile2Net draws no line in counts for
+#: neither side.
 AGAINST_CODE = """\
 import pandas as pd
 
 lines = [!! input_0:pedestrian_network !!]
-# In meters, in the area's UTM zone, OpenStreetMap's lines cut to the blocks.
+tiles = [!! input_0:coverage !!]
+# In meters, in the area's UTM zone, OpenStreetMap's lines cut to the tiles that
+# Tile2Net draws lines from: none of a window with fewer than 13 of its 16.
 utm = lines.estimate_utm_crs()
 ours, osm = lines.to_crs(utm), [!! input_1:osm_sidewalks_polylines !!].to_crs(utm)
-theirs = osm.clip([!! input_0:coverage !!].to_crs(utm).union_all())
+theirs = osm.clip(tiles[tiles["vectorized_context"]].to_crs(utm).union_all())
 # A line is found by the other when at least half of it lies within 5 m of the
 # other's lines.
 ours_near = ours.intersection(osm.buffer(5).union_all()).length

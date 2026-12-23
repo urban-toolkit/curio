@@ -101,8 +101,9 @@ photo = curio_load_tiles(input_0, tiles=[!! selection blocks !!], zoom=19, most=
 return run_tile2net(photo, model, curio_output_file, max_windows=int([!! max_windows !!]))
 ```
 
-The model reads the photo in windows of 4 by 4 tiles, so 256 tiles are sixteen windows. The node
-returns, each by its key:
+The model reads the photo in windows of 4 by 4 tiles, so 256 tiles are sixteen windows. A window with
+fewer than 13 of its 16 tiles picked gets no areas and no lines, and the node says so. It returns, each by
+its key:
 
 - `classes` and `confidence`, two rasters: the class of each pixel, and how sure the model is of it, up
   to 255;
@@ -215,17 +216,19 @@ tips, lines drawn up to 3 m past the junction they reach; at the others, a line 
 ]
 ```
 
-`against-osm` cuts them to the blocks, measures how much of each side lies within 5 m of the other, and
-keeps the lines that only one of the two has.
+`against-osm` cuts them to the tiles that Tile2Net draws lines from, measures how much of each side lies
+within 5 m of the other, and keeps the lines that only one of the two has.
 
 ```python
 import pandas as pd
 
 lines = [!! input_0:pedestrian_network !!]
-# In meters, in the area's UTM zone, OpenStreetMap's lines cut to the blocks.
+tiles = [!! input_0:coverage !!]
+# In meters, in the area's UTM zone, OpenStreetMap's lines cut to the tiles that
+# Tile2Net draws lines from: none of a window with fewer than 13 of its 16.
 utm = lines.estimate_utm_crs()
 ours, osm = lines.to_crs(utm), [!! input_1:osm_sidewalks_polylines !!].to_crs(utm)
-theirs = osm.clip([!! input_0:coverage !!].to_crs(utm).union_all())
+theirs = osm.clip(tiles[tiles["vectorized_context"]].to_crs(utm).union_all())
 # A line is found by the other when at least half of it lies within 5 m of the
 # other's lines.
 ours_near = ours.intersection(osm.buffer(5).union_all()).length
@@ -383,8 +386,9 @@ No walk joins Harold Washington Library and Congress Plaza Garden: they are on t
 ## Step 8: The network, its labels and the walk (`network-map`)
 
 The map draws the network by kind of line over a wide yellow band, OpenStreetMap's sidewalks, with the
-walk in blue on top: a yellow band with no line on it is a sidewalk Tile2Net missed. Beside it, a plot
-has a dot for each line, by its length and its labels. `links` ties the two by `segment_id`.
+walk in blue on top: a yellow band with no line on it is a sidewalk Tile2Net missed, unless its window
+gets no lines (Step 2). Beside it, a plot has a dot for each line, by its length and its labels. `links`
+ties the two by `segment_id`.
 
 ```json
 {
