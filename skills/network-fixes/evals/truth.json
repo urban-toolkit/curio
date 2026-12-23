@@ -224,6 +224,15 @@
             "tool": "network.fix",
             "kind": "network",
             "summary": "4 fixes in Walks, mended",
+            "lines": [
+              "Snapped the end of w05 onto w01",
+              "Split w05 and w06 where they cross",
+              "w03: a corner where 1 line ends on it",
+              "Removed w07, drawn twice with w02",
+              "left as they are: w11 ends at the school's wall",
+              "left as they are: w10 and w01 cross on a footbridge",
+              "left as they are: w08 and w09 join no other walk"
+            ],
             "nodeId": "walks-mended",
             "undo": true
           },

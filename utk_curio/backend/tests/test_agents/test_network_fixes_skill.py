@@ -173,7 +173,9 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     code under the tool's labels, are the code the answer's change holds, to
     the centimetre: a coordinate's last digits are those of the machine that
     moves the walks to longitude and latitude. The check after them finds the
-    places its call leaves, and the answer selects their walks."""
+    places its call leaves, and the answer selects their walks. Its card's lines
+    are the tool's."""
+    from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import grader_truth
     from utk_curio.sandbox.util.feature_edits_code import (
         edit_features_code,
@@ -192,6 +194,10 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     status, answer = _answered(tmp_path, walks, held["settings"], fix={
         "by": FIXER, "fixes": call["fixes"], "tolerance": call["tolerance"]})
     assert status == 200, answer
+
+    [card] = [card for card in golden.changes["cards"] if card["tool"] == "network.fix"]
+    assert card["lines"] == network_fixes.lines({
+        "fixes": [{"title": network_fixes.title(fix)} for fix in answer["fixes"]], "left": call["left"]})
 
     labels = {row["fix"]["kind"]: row["label"] for row in json.loads(CASES_FILE.read_text(encoding="utf-8"))["titles"]}
     edits = [{**edit, "label": labels[fix["kind"]]} for fix, its in zip(answer["fixes"], answer["edits"]) for edit in its]
