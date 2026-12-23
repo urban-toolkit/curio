@@ -15,10 +15,8 @@ import {
   useHeldEditorRequests,
   type EditorRequest,
 } from "../services/editorRequests";
-// The modules themselves, not the services/packages barrel, which every node would load.
-import { isNewerPackageVersion } from "../services/packages/forkPackageLineage";
-import { packagesApi } from "../services/packages/packagesApi";
-import type { PackagePayload } from "../services/packages/types";
+import { isModelPackage, isNewerPackageVersion, packagesApi } from "../services/packages";
+import type { PackagePayload } from "../services/packages";
 import { isStandaloneDashboard } from "../standalone/dashboardPayload";
 import { notebookCellBox } from "../utils/notebookLayout";
 import { NodeHandles } from "./nodes/NodeHandles";
@@ -133,9 +131,8 @@ function sharedCatalog(): Promise<PackagePayload[]> {
  */
 function useUpdateWithType(nodeType: string, held: NodePackageMeta | undefined): PackagePayload | null {
   const [update, setUpdate] = useState<PackagePayload | null>(null);
-  // What the answer rests on: a registry refresh that leaves it as it was asks
-  // nothing.
-  const major = held?.major;
+  // What the answer rests on: a registry refresh that leaves the copy's version
+  // as it was asks nothing.
   const version = held?.ownersCopy ? undefined : held?.version;
   useEffect(() => {
     setUpdate(null);
@@ -144,13 +141,12 @@ function useUpdateWithType(nodeType: string, held: NodePackageMeta | undefined):
     void sharedCatalog().then((packages) => {
       if (left) return;
       setUpdate(packages.find((pkg) =>
-        pkg.major === major
-        && isNewerPackageVersion(pkg.version, version)
+        isNewerPackageVersion(pkg.version, version)
         && pkg.templates.some(({ id }) =>
           id === nodeType || splitCanonicalNodeType(id)?.unversioned === nodeType)) ?? null);
     });
     return () => { left = true; };
-  }, [nodeType, major, version]);
+  }, [nodeType, version]);
   return update;
 }
 
@@ -279,8 +275,8 @@ export function UnresolvedNode({
   // model's. The install or the update is deliberately the user's click there:
   // a package whose model runs on Transformers pulls ~3 GB of torch, which is
   // not something opening a dataflow should start on its own.
-  const openCatalogOn = (search: string, kind: PackagePayload["kind"]) =>
-    (kind === "model" ? openModelCatalogDrawer : openNodeCatalogDrawer)({ search });
+  const openCatalogOn = (search: string, listed: PackagePayload | undefined) =>
+    (listed && isModelPackage(listed) ? openModelCatalogDrawer : openNodeCatalogDrawer)({ search });
 
   if (!registryReady) {
     // Still genuinely loading: the registry may yet name a package to blame.
@@ -306,7 +302,7 @@ export function UnresolvedNode({
       "Outdated node package",
       <>This node needs a newer version of <strong>{update.name}</strong> than
         the one in your account.</>,
-      { label: `Update ${update.name}…`, onClick: () => openCatalogOn(update.packageId, update.kind) },
+      { label: `Update ${update.name}…`, onClick: () => openCatalogOn(update.packageId, update) },
       { "data-testid": "unresolved-node" },
     );
   }
@@ -376,10 +372,8 @@ export function UnresolvedNode({
   }
 
   const name = packageDisplayName(packageId);
-  const openItsCatalog = async () => {
-    const listed = (await sharedCatalog()).find((pkg) => pkg.packageId === packageId);
-    openCatalogOn(packageId, listed?.kind);
-  };
+  const openItsCatalog = async () =>
+    openCatalogOn(packageId, (await sharedCatalog()).find((pkg) => pkg.packageId === packageId));
   return amberCard(
     "Missing node package",
     <>This node needs <strong>{name}</strong>, which is not available in this

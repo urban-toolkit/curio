@@ -38,6 +38,9 @@ A draft looks like::
       },
       "saved": "uhvi-load",   # optional; the template that is all of a node just
                               # saved, in a draft laid over an installed package
+      "savedFrom": "ai.utk.uhvi@1",  # optional; the other package that node is of,
+                              # whose functions its code may call
+                              # (application/factory_install.py)
       "readme": "...",        # optional; goes to README.md
       "license_text": "..."   # optional; goes to LICENSE
     }
@@ -479,14 +482,16 @@ def _apply_detected_dependencies(
     *declared* is what the package being saved into already declares: every
     name in it stays, with its range, because the scan sees only the draft's
     sources and not the files carried forward with it (``backend/``, sources
-    no template names). *own_modules* are that package's own modules, which
-    its templates import and nobody installs. ``dependencies.packages``
+    no template names). *own_modules* are that package's own modules, and
+    those of the packages it depends on, which its templates import and nobody
+    installs: one declared as a library is dropped. ``dependencies.packages``
     (inter-package deps) is preserved verbatim: it cannot be derived from
     source. The mutation happens on a shallow copy.
     """
     detected = _detect_dependencies_from_sources(sources, own_modules)
     for kind, ranges in (declared or {}).items():
-        detected[kind] = dict(sorted({**detected[kind], **ranges}.items()))
+        libraries = {name: wanted for name, wanted in ranges.items() if name not in own_modules}
+        detected[kind] = dict(sorted({**detected[kind], **libraries}.items()))
     out = dict(manifest_raw)
     existing_deps = dict(out.get("dependencies") or {})
     existing_deps["python"] = detected["python"]

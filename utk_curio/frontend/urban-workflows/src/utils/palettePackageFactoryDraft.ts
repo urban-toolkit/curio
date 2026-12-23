@@ -482,7 +482,7 @@ export function buildSaveAsInstallDraft(opts: {
         : from,
     };
   }
-  return buildTemplateInstallDraft({
+  const draft = buildTemplateInstallDraft({
     label,
     slugBase: canonicalTemplateSlugForDescriptor(desc),
     makeTemplate: (templateId) => templateDraftFromCanvasNode(opts.canvasNode, desc, templateId, intoItsPackage),
@@ -490,6 +490,8 @@ export function buildSaveAsInstallDraft(opts: {
     getStarters: opts.getStarters,
     newPackage: { description: "Created from canvas Save As.", lineage },
   });
+  if (src && !intoItsPackage) draft.savedFrom = `${src.packageId}@${src.major}`;
+  return draft;
 }
 
 /**

@@ -99,6 +99,10 @@ export interface Draft {
    *  node, all of it. The package's other templates are named, and the backend
    *  keeps what the draft leaves out of them. */
   saved?: string;
+  /** The package the saved node is of, as `<packageId>@<major>`, when it is
+   *  saved into another: the backend makes the one depend on the other when the
+   *  node's code calls its functions. */
+  savedFrom?: string;
   /** Fork provenance when saving from the palette editor against an installed package. */
   lineage: PackageLineageDraft | null;
   /** Manifest ``createdAt`` (ISO instant). Omit to let backend stamp UTC on build/install. */
@@ -176,6 +180,7 @@ export function toApiPayload(d: Draft): {
   readme: string;
   license_text: string;
   saved?: string;
+  savedFrom?: string;
 } {
   const manifest: Record<string, unknown> = {
     id: d.packageId,
@@ -262,5 +267,6 @@ export function toApiPayload(d: Draft): {
     readme: d.readme,
     license_text: d.licenseText,
     ...(d.saved ? { saved: d.saved } : {}),
+    ...(d.savedFrom ? { savedFrom: d.savedFrom } : {}),
   };
 }
