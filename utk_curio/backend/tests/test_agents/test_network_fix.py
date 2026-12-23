@@ -793,6 +793,39 @@ def test_an_edit_of_a_fix_that_a_person_changed_is_theirs_to_take_out(app, clien
     assert _edits(flow) == [corner, snapped, removed]
 
 
+@pytest.mark.parametrize("typed, says", [
+    (lambda first, *rest: [{**first, "label": "Cut here"}, *rest], "in the list was changed after. Take that edit out first."),
+    (lambda *edits: [{**edit, "label": "Cut here"} for edit in edits],
+     "in the list was changed after. Take that edit out first."),
+    (lambda first, *rest: [{**first, "label": "Cut here", "geometry": _shape([(150, -30), (150, -1)])}, *rest],
+     "is not in the list as it was made. Take its other edits out yourself."),
+], ids=["the-firsts-label", "every-label", "the-firsts-label-and-shape"])
+def test_a_split_with_a_label_typed_anew_stays_whole(app, client, flow, typed, says):
+    """A split is four edits, the first of which makes the line shorter: left
+    in the list without the others, it would take half of the line away."""
+    _played(client, flow, _network())
+    card = _landed(app, flow, FIXES[1])
+    _join(flow, content={"edit-1": _written(flow, typed(*_edits(flow)))})
+
+    for asks in ({"fix": 1}, {}):
+        _not_undone(client, flow, card, f'"Split c1 and a1 where they cross" was not undone: its edit of c1 {says}', **asks)
+
+
+@pytest.mark.parametrize("left, says", [
+    (lambda removal: [{**removal, "enabled": False}], "a later edit in the list changes e1."),
+    (lambda removal: [], "its edit of e1 in the list was changed after."),
+], ids=["switched-off", "taken-out"])
+def test_a_line_a_person_removes_in_the_place_of_the_agent_stays_removed(app, client, flow, left, says):
+    """Their edit is the agent's but for its label."""
+    _played(client, flow, _network())
+    card = _landed(app, flow, FIXES[5])
+    [removal] = _edits(flow)
+    _join(flow, content={"edit-1": _written(flow, [*left(removal), {"op": "remove", "ids": ["e1"]}])})
+
+    _not_undone(client, flow, card, f'"Removed e1, drawn twice with a1" was not undone: {says} Take that edit out first.',
+                fix=1)
+
+
 def test_an_edit_a_person_makes_as_the_undo_is_written_stays(app, client, flow, monkeypatch):
     from utk_curio.backend.app.agents.application.proposals import changes
     from utk_curio.backend.app.collaboration import history

@@ -35,11 +35,17 @@ def ids_of(edit: dict) -> list:
     return [edit["id"]] if edit["op"] == "add" else list(edit.get("ids") or [])
 
 
+def _does(edit: dict) -> tuple:
+    """What *edit* does, and to which lines."""
+    return (edit["op"], *ids_of(edit))
+
+
 def digest(edit: dict) -> str:
-    """What tells *edit* again in the list, switched off or not."""
+    """What tells *edit* again in the list, switched off or not and whatever
+    its label."""
     from utk_curio.sandbox.util import js_values
 
-    as_written = js_values.stringify({name: value for name, value in edit.items() if name != "enabled"})
+    as_written = js_values.stringify({name: value for name, value in edit.items() if name not in ("enabled", "label")})
     return hashlib.sha256(as_written.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -57,16 +63,16 @@ def held(settings: dict, changes: list) -> list[Held]:
     """The list of the node's *settings*, each edit with the fix it is of,
     among those of *changes*, the calls that landed in the node. A fix's edit
     is the last one that is as the fix made it. When none is, a person changed
-    it: it is the last one under the fix's label that does the same to the
-    same lines."""
+    it: it is the last one that differs in its label alone, or the last one
+    under the fix's label that does the same to the same lines."""
     edits = settings.get("edits") or []
     whose: list = [(None, False)] * len(edits)
     missing = [(fix, one) for change in changes for fix in change["fixes"] if fix["status"] == "applied"
                for one in fix["edits"]]
     for changed, of_edit, of_fix in (
-        (False, digest, lambda fix, one: one["digest"]),
-        (True, lambda edit: (edit.get("label"), edit["op"], *ids_of(edit)),
-         lambda fix, one: (fix["label"], one["op"], *one["ids"])),
+        (False, lambda edit: (edit.get("label"), digest(edit)), lambda fix, one: (fix["label"], one["digest"])),
+        (True, digest, lambda fix, one: one["digest"]),
+        (True, lambda edit: (edit.get("label"), *_does(edit)), lambda fix, one: (fix["label"], one["op"], *one["ids"])),
     ):
         places: dict = {}
         for at, edit in enumerate(edits):
@@ -86,7 +92,9 @@ def _why_it_stays(edits: list[Held], fix: dict) -> str | None:
     they can go. A person changed one of them, or one that comes after builds
     on the fix: an edit of a line it redrew, added or removed, or an edit of a
     fix that ended a line on one of those, or on a line this one gave a corner
-    that no edit of that fix holds."""
+    that no edit of that fix holds. A fix with an edit missing stays as well
+    while one before it that a person made or changed does the same to the same
+    lines: it may be the missing one, its label and its shape both changed."""
     own = [at for at, one in enumerate(edits) if one.fix is fix]
     if not own:
         return None
@@ -95,9 +103,15 @@ def _why_it_stays(edits: list[Held], fix: dict) -> str | None:
         if edits[at].changed:
             line = named(ids_of(edits[at].edit)[0])
             return f"{stays} its edit of {line} in the list was changed after. Take that edit out first."
+    layer, there = edits[own[0]].layer, [_does(edits[at].edit) for at in own]
+    before = [_does(one.edit) for one in edits[:own[0]] if (one.fix is None or one.changed) and one.layer == layer]
+    for one in fix["edits"]:
+        if (one["op"], *one["ids"]) not in there and (one["op"], *one["ids"]) in before:
+            line = named(one["ids"][0])
+            return f"{stays} its edit of {line} is not in the list as it was made. Take its other edits out yourself."
     lines = {*fix["redrew"], *fix["added"], *fix["removed"]}
     for later in reversed(edits[own[0]:]):
-        if later.fix is fix or later.layer != edits[own[0]].layer:
+        if later.fix is fix or later.layer != layer:
             continue
         changes = [line for line in ids_of(later.edit) if line in lines]
         if later.fix is None:
