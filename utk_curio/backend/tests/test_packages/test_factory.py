@@ -14,6 +14,7 @@ from utk_curio.backend.app.packages.builder.factory import (
     FactoryError,
     build_package_archive,
     preserve_unedited_sources,
+    _OF_A_NODE,
     _STARTER_CODE_SENTINEL,
 )
 from utk_curio.backend.app.packages.application.store_install import install_package_from_archive
@@ -254,38 +255,121 @@ def test_saving_into_curio_weather_scans_the_sources_that_read_their_inputs_thro
     assert deps["pythermalcomfort"] == "^3.9" and deps["rasterstats"] == "^0.20", deps
 
 
-def test_a_code_node_saved_over_a_chart_takes_none_of_its_document_over(tmp_path):
-    """A node saved into a package takes the place of the template of its name
-    and keeps what its draft leaves out (#432). A chart's behavior and grammar
-    would have the page draw a code node's code as a chart's document."""
+#: What a draft says of every template (``toApiPayload``).
+_ALWAYS_SAID = {
+    "id", "label", "category", "engine", "editor", "description",
+    "hasCode", "hasWidgets", "hasGrammar", "inputPorts", "outputPorts",
+}
+#: What only the package says of a template: no node on a canvas holds it.
+_OF_THE_PACKAGE = {"badge", "iconRef", "paletteOrder", "dataflowCategories", "backendHandler"}
+
+
+def _installed(root, manifest, files):
+    """The package folder of *manifest*, as an install leaves it, with *files*."""
+    folder = root / "ai.test.demo@1"
+    (folder / "sources").mkdir(parents=True)
+    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for name, body in files.items():
+        (folder / name).write_text(body, encoding="utf-8")
+    return folder
+
+
+def _built_onto(installed, draft):
+    """The manifest and the files of *draft* saved into *installed*, as the
+    install builds them (``factory_install._build_into``)."""
+    built = build_package_archive(preserve_unedited_sources(draft, installed), onto=installed)
+    with zipfile.ZipFile(io.BytesIO(built.archive)) as zf:
+        files = {name: zf.read(name).decode("utf-8") for name in zf.namelist()}
+    return json.loads(files.pop("manifest.json")), files
+
+
+def _chart():
+    """A draft whose one template is a chart that says all a template can."""
     chart = _draft()
     chart["manifest"]["templates"][0].update(
         editor="grammar", hasCode=False, hasGrammar=True, behavior="vega", grammarId="vega-lite",
         bidirectional=True, view={"keyFields": ["/params/*/select/fields"]}, hasProvenance=True,
+        containerStyle={"nodeWidth": 460, "nodeHeight": 300}, starterIsContent=True,
+        loadsDataset=True, opensOnControls=True, widgets=[{"name": "limit", "type": "number"}],
+        badge="VEGA", iconRef="fa-solid:chart-line", paletteOrder=7,
+        dataflowCategories={"tags": ["Charts"]},
     )
-    installed = tmp_path / "ai.test.demo@1"
-    (installed / "sources").mkdir(parents=True)
-    (installed / "manifest.json").write_text(json.dumps(chart["manifest"]), encoding="utf-8")
-    (installed / "sources" / "demo-kind.py").write_text("{}", encoding="utf-8")
-    of_a_document = {"behavior", "grammarId", "bidirectional", "view"}
+    return chart
 
-    def saved(draft):
-        with zipfile.ZipFile(io.BytesIO(build_package_archive(draft, onto=installed).archive)) as zf:
-            [template] = json.loads(zf.read("manifest.json"))["templates"]
-        return template
 
-    code_node = saved(_draft())
-    assert code_node["editor"] == "code"
-    assert not of_a_document & set(code_node), code_node
-    assert code_node["hasProvenance"] is True
+def test_a_code_node_saved_over_a_chart_takes_none_of_its_document_over(tmp_path):
+    """A node saved into a package takes the place of the template of its name.
+    A chart's behavior and grammar would have the page draw a code node's code
+    as a chart's document, so the node the draft names as ``saved`` is all of
+    itself: only what the package says of the template stays (#432)."""
+    chart = _chart()
+    was = chart["manifest"]["templates"][0]
+    installed = _installed(tmp_path, chart["manifest"], {"sources/demo-kind.py": "{}"})
 
-    # The chart saved again keeps what its draft leaves out.
+    manifest, _files = _built_onto(installed, _draft(saved="demo-kind"))
+    of_the_package = {key: was[key] for key in ("badge", "iconRef", "paletteOrder", "dataflowCategories")}
+    assert manifest["templates"] == [{**_draft()["manifest"]["templates"][0], **of_the_package}]
+
+    # The chart as another node joins its package: it keeps what a draft that
+    # only names it leaves out.
     again = _draft()
     again["manifest"]["templates"][0].update(editor="grammar", hasCode=False, hasGrammar=True)
-    kept = saved(again)
-    assert {key: kept[key] for key in of_a_document} == {
-        key: chart["manifest"]["templates"][0][key] for key in of_a_document
-    }
+    manifest, _files = _built_onto(installed, again)
+    assert manifest["templates"] == [was]
+
+
+def test_a_node_saved_empty_leaves_nothing_of_the_code_it_replaces(tmp_path):
+    """A Simple View or a Data Pool holds no code, so its draft names no
+    source. The template it replaces keeps neither its ``source`` nor its
+    file, and the files no template ever named stay."""
+    code_node = _draft()["manifest"]
+    kept = {"sources/helpers.py": "def area(row):\n    return 1\n", "README.md": "# Demo\n"}
+    installed = _installed(tmp_path, code_node, {"sources/demo-kind.py": "return 'old'\n", **kept})
+
+    pool = _draft(saved="demo-kind", sources={})
+    template = pool["manifest"]["templates"][0]
+    template.update(editor="none", hasCode=False, behavior="data-pool", bidirectional=True)
+    del template["source"]
+    manifest, files = _built_onto(installed, pool)
+    assert manifest["templates"] == [template]
+    assert files == kept
+
+
+def test_a_saved_nodes_old_file_goes_when_its_new_one_has_another_name(tmp_path):
+    """A chart saved over a code node keeps its document in a ``.json`` file."""
+    installed = _installed(tmp_path, _draft()["manifest"], {"sources/demo-kind.py": "return 'old'\n"})
+    chart = _draft(saved="demo-kind", sources={"demo-kind": {"filename": "demo-kind.json", "code": '{"mark": "bar"}'}})
+    chart["manifest"]["templates"][0].update(editor="grammar", behavior="vega", source="sources/demo-kind.json")
+    manifest, files = _built_onto(installed, chart)
+    assert manifest["templates"][0]["source"] == "sources/demo-kind.json"
+    assert files == {"sources/demo-kind.json": '{"mark": "bar"}'}
+
+
+def test_a_node_saved_with_its_starter_code_keeps_it(tmp_path):
+    """The starter code stands for "not edited" in the package's other
+    templates alone: in the node just saved it is the node's own code."""
+    both = _draft()
+    [first] = both["manifest"]["templates"]
+    both["manifest"]["templates"].append({**first, "id": "other-kind", "source": "sources/other-kind.py"})
+    installed = _installed(tmp_path, both["manifest"], {
+        "sources/demo-kind.py": "return 'old'\n", "sources/other-kind.py": "return 'other'\n",
+    })
+    draft = _draft(manifest=both["manifest"], saved="demo-kind", sources={
+        name: {"filename": f"{name}.py", "code": _STARTER_CODE_SENTINEL} for name in ("demo-kind", "other-kind")
+    })
+    _manifest, files = _built_onto(installed, draft)
+    assert files == {"sources/demo-kind.py": _STARTER_CODE_SENTINEL, "sources/other-kind.py": "return 'other'\n"}
+
+
+def test_every_key_of_a_template_is_the_nodes_or_the_packages():
+    """A key added to a template's schema says which it is: one a draft always
+    says, one it says where the node has it (``_OF_A_NODE``), which a saved
+    node does not take over, or one only the package says, which stays."""
+    schema = json.loads(
+        (Path(__file__).resolve().parents[4] / "docs" / "schemas" / "node-package.v4.json").read_text(encoding="utf-8"),
+    )
+    keys = sorted([*_ALWAYS_SAID, *_OF_A_NODE, *_OF_THE_PACKAGE])
+    assert keys == sorted(schema["$defs"]["template"]["properties"])
 
 
 def test_publish_package_archive_to_catalog_dir(tmp_path):

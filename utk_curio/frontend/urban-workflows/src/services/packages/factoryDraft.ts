@@ -6,7 +6,9 @@
  */
 
 import { normalizePortTypes } from "../../constants/supportedPortTypes";
+import type { TemplateView } from "../../registry/types";
 import type { WidgetDef } from "../../utils/widgets/widgetModel";
+import type { PackageTemplatePayload } from "./types";
 
 export type Category = "data" | "computation" | "vis_grammar" | "vis_simple" | "flow";
 export type Engine = "python" | "javascript";
@@ -69,6 +71,14 @@ export interface TemplateDraft {
   grammarId?: string;
   /** The template's `bidirectional`: a node of it has an interaction dot. */
   bidirectional?: boolean;
+  /** The template's `starterIsContent`: its source is a node's whole content. */
+  starterIsContent?: boolean;
+  /** The template's `view`: what a node of it draws for the agents. */
+  view?: TemplateView;
+  /** The template's `containerStyle`: a new node's size, and what it hides. */
+  containerStyle?: NonNullable<PackageTemplatePayload["containerStyle"]>;
+  /** The template's `hasProvenance`: whether a node of it has that tab. */
+  hasProvenance?: boolean;
 }
 
 export interface Draft {
@@ -85,6 +95,10 @@ export interface Draft {
   jsDeps: { id: string; pkg: string; range: string }[];
   packageDeps: { id: string; pkg: string; range: string }[];
   templates: TemplateDraft[];
+  /** Saved into an installed package: the id of the template that is the saved
+   *  node, all of it. The package's other templates are named, and the backend
+   *  keeps what the draft leaves out of them. */
+  saved?: string;
   /** Fork provenance when saving from the palette editor against an installed package. */
   lineage: PackageLineageDraft | null;
   /** Manifest ``createdAt`` (ISO instant). Omit to let backend stamp UTC on build/install. */
@@ -161,6 +175,7 @@ export function toApiPayload(d: Draft): {
   sources: Record<string, { filename: string; code: string }>;
   readme: string;
   license_text: string;
+  saved?: string;
 } {
   const manifest: Record<string, unknown> = {
     id: d.packageId,
@@ -210,6 +225,10 @@ export function toApiPayload(d: Draft): {
       if (k.opensOnControls) entry.opensOnControls = true;
       if (k.grammarId) entry.grammarId = k.grammarId;
       if (k.bidirectional) entry.bidirectional = true;
+      if (k.starterIsContent && k.sourceFilename) entry.starterIsContent = true;
+      if (k.view) entry.view = k.view;
+      if (k.containerStyle) entry.containerStyle = k.containerStyle;
+      if (typeof k.hasProvenance === "boolean") entry.hasProvenance = k.hasProvenance;
       return entry;
     }),
   };
@@ -242,5 +261,6 @@ export function toApiPayload(d: Draft): {
     sources,
     readme: d.readme,
     license_text: d.licenseText,
+    ...(d.saved ? { saved: d.saved } : {}),
   };
 }

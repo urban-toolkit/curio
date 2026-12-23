@@ -68,6 +68,33 @@ export function isSimpleViewNodeType(nodeType: string | null | undefined): boole
   return declaresBehavior(nodeType, SIMPLE_VIEW_BEHAVIORS, SIMPLE_VIEW_NODE_TYPES);
 }
 
+const DATA_POOL_BEHAVIORS: ReadonlySet<string> = new Set(['data-pool']);
+const DATA_POOL_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.DATA_POOL]);
+
+/** Whether a node of *nodeType* is the Data Pool, or a package's that behaves as it. */
+export function isDataPoolNodeType(nodeType: string | null | undefined): boolean {
+  return declaresBehavior(nodeType, DATA_POOL_BEHAVIORS, DATA_POOL_NODE_TYPES);
+}
+
+const MAP_EDITOR_BEHAVIORS: ReadonlySet<string> = new Set(['edit-features']);
+const MAP_EDITOR_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.EDIT_FEATURES]);
+
+/** Whether a node of *nodeType* is the Map Editor, or a package's that behaves as it. */
+export function isMapEditorNodeType(nodeType: string | null | undefined): boolean {
+  return declaresBehavior(nodeType, MAP_EDITOR_BEHAVIORS, MAP_EDITOR_NODE_TYPES);
+}
+
+/**
+ * Whether the code of a node of *nodeType* is JavaScript: its template's
+ * `engine` says so, as it does on the server. A type no descriptor is
+ * registered for is JavaScript when it is the built-in node by its id.
+ */
+export function runsJavaScript(nodeType: string | null | undefined): boolean {
+  if (!nodeType) return false;
+  const engine = tryGetNodeDescriptor(nodeType)?.engine;
+  return engine === undefined ? withoutMajor(nodeType) === NodeType.JS_COMPUTATION : engine === 'javascript';
+}
+
 /**
  * Whether a node of *nodeType* brings the dataset it names into its dataflow,
  * as the Data Loading node does: its template declares `loadsDataset`, the

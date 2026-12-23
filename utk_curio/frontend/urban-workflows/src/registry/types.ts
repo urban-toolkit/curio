@@ -269,6 +269,13 @@ export interface NodeAdapter {
 
 /* ── Descriptor ────────────────────────────────────────────────────── */
 
+/** The view a template's node draws for the agents (its manifest's `view`):
+ *  the paths into the node's document where a selection of it names the fields
+ *  it is keyed by. */
+export interface TemplateView {
+  keyFields?: string[];
+}
+
 export interface NodeDescriptor {
   /**
    * Dispatch key. Either a built-in `NodeType` enum value (default) or a
@@ -276,6 +283,9 @@ export interface NodeDescriptor {
    */
   id: NodeTemplateId;
   category: NodeCategory;
+  /** The language of the node's code, which its template declares
+   *  (`runsJavaScript` in `registry/declaredNodes`). */
+  engine?: 'python' | 'javascript';
   label: string;
   icon: IconDefinition;
   inputPorts: PortDef[];
@@ -292,6 +302,11 @@ export interface NodeDescriptor {
    *  only its controls on its Widgets tab, and opens there while its code
    *  reads one of its widgets (NodeEditor). */
   opensOnControls?: boolean;
+  /** True when the template declares `starterIsContent`: its starter is a
+   *  node's whole content. */
+  starterIsContent?: boolean;
+  /** The view the template declares, when its node draws one. */
+  view?: TemplateView;
   inPalette: boolean;
   paletteOrder?: number;
   /** Optional small label rendered as a badge over the icon in ToolsMenu (e.g. "AUTK", "Vega-Lite"). */
