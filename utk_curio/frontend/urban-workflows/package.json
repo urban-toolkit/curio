@@ -63,6 +63,9 @@
   "overrides": {
     "uuid": "^14.0.0",
     "jsdom": "^29.0.0",
+    "@types/jsdom": {
+      "parse5": "^8.1.1"
+    },
     "dompurify": "^3.5.1",
     "babel-plugin-istanbul": "^8.0.0",
     "test-exclude": {
