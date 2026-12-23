@@ -219,6 +219,17 @@ describe("the editor wiring", () => {
     expect(editor.setPosition).not.toHaveBeenCalled();
   });
 
+  test("a caret typing leaves inside a chip stays there, and one that is put there does not", () => {
+    const editor = fakeEditor(CODE);
+    renderHook(() => useCodeReferences(editor, undefined, scope, "python"));
+    // The last "!" of a reference typed by hand made it a chip, and the caret
+    // is before the "]" Monaco added, which the next "]" goes over.
+    editor.handlers.cursor({ position: { lineNumber: 1, column: 18 }, source: "keyboard", reason: 0 });
+    expect(editor.setPosition).not.toHaveBeenCalled();
+    editor.handlers.cursor({ position: { lineNumber: 1, column: 17 }, source: "api", reason: 0 });
+    expect(editor.setPosition).toHaveBeenCalledWith({ lineNumber: 1, column: 19 });
+  });
+
   test("Backspace after a chip removes the reference in one undoable edit", () => {
     const editor = fakeEditor(CODE);
     editor.moveTo({ lineNumber: 1, column: 19 });

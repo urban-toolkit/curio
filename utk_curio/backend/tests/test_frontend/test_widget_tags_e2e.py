@@ -25,7 +25,8 @@ close-ups of the Widgets tab, the form and the code are baselines to review.
 A third test checks a reference in the code is one chip: the brackets kept
 in the text take no room, the name sits in one rounded box, one arrow key
 steps over it, and one Backspace removes the whole reference. What is typed or
-clicked in before a chip stays before it, with the caret right after it.
+clicked in before a chip stays before it, with the caret right after it. A
+reference typed whole by hand is the one that was typed.
 
 Run::
 
@@ -573,3 +574,11 @@ def test_a_reference_is_one_chip_that_edits_as_one(
     assert clicked == "factor = max([!! factor !!] + 1, [!! factor !!])\nreturn factor\n", (
         f"' + 1' typed after the tag was clicked in left {clicked!r}"
     )
+
+    # 6. A reference typed whole by hand: the editor adds the closing bracket
+    # with the first "[", and the one typed at the end goes over it.
+    set_node_code(page, node, "factor = \nreturn factor\n")
+    assert _caret(page, node, CHIP_START) == CHIP_START
+    page.keyboard.type("[!! factor !!] * 2")
+    by_hand = read_node_code(page, node)
+    assert by_hand == "factor = [!! factor !!] * 2\nreturn factor\n", f"a reference typed by hand left {by_hand!r}"
