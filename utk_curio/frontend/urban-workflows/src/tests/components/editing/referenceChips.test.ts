@@ -159,6 +159,9 @@ describe("the editor wiring", () => {
     const editor = {
       handlers,
       collection,
+      write: (text: string) => {
+        code = text;
+      },
       createDecorationsCollection: jest.fn(() => collection),
       getModel: () => ({ getValue: () => code }),
       onDidChangeModelContent: subscription("content"),
@@ -198,6 +201,22 @@ describe("the editor wiring", () => {
     renderHook(() => useCodeReferences(editor, undefined, scope, "python"));
     editor.handlers.cursor({ position: { lineNumber: 1, column: 6 } });
     expect(editor.setPosition).toHaveBeenCalledWith({ lineNumber: 1, column: 19 });
+  });
+
+  test("a caret an edit moved is judged by the chips of the new text", () => {
+    const editor = fakeEditor(CODE);
+    editor.moveTo({ lineNumber: 1, column: 5 });
+    renderHook(() => useCodeReferences(editor, undefined, scope, "python"));
+    // "2" typed right in front of the chip. Monaco tells of the new text, and
+    // of the caret as soon as a listener of the text changes a decoration.
+    editor.write("s = 2[!! season !!]");
+    editor.collection.set.mockImplementationOnce(() => {
+      editor.moveTo({ lineNumber: 1, column: 6 });
+      editor.handlers.cursor({ position: { lineNumber: 1, column: 6 } });
+    });
+    editor.handlers.content({});
+    expect(editor.collection.set).toHaveBeenCalledTimes(2);
+    expect(editor.setPosition).not.toHaveBeenCalled();
   });
 
   test("Backspace after a chip removes the reference in one undoable edit", () => {

@@ -331,8 +331,11 @@ export function useCodeReferences(
     const update = () => {
       const code = editor.getModel?.()?.getValue?.() ?? "";
       const marks = referenceMarks(code, scope, language);
-      collection.set(chipDecorations(marks));
+      // Before the chips are drawn: as soon as a decoration changes, Monaco
+      // tells of the caret this edit moved, and the caret is kept out of the
+      // new text's chips, not of where they were.
       spans = chipSpans(marks);
+      collection.set(chipDecorations(marks));
     };
     update();
     const contentSub = editor.onDidChangeModelContent?.(update);
