@@ -708,8 +708,9 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
 def _tiles_of_its_photo(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str,
                         view: _View) -> view_tiles.TilePicks:
     """The tiles people select on the map *view*, which nobody has written: those
-    of the photo that reaches the node's input for the asker, at the zoom the
-    photo's row gives, as the starter reads it (``utils/autkDefaultSpec.ts``).
+    of the photo that reaches the node's input for the asker, a table of one
+    row, at the zoom that row gives, as the starter reads it
+    (``utils/autkDefaultSpec.ts``).
     Refused with no stored output there, and with no photo among them."""
     from utk_curio.backend.app.execution.run_tiles import read_first_row
     from utk_curio.backend.app.projects import output_reads
@@ -728,7 +729,7 @@ def _tiles_of_its_photo(user_key: str, project_id: str, loop_ctx: dict, spec: di
     account = output_reads.reader_account(asker, given.dataflow)
     for read in reads:
         row = read_first_row(read.file_name, session_id=read.session, saved_path=read.saved_path,
-                             account=account, owners=read.owners)
+                             account=account, owners=read.owners, alone=True)
         if row and row.get("ext") == TILES_EXT:
             return view_tiles.at_zoom(row.get("zoom"))
     raise _Refused(agent_text.message("view-select.no-select-fields", view=view.name))

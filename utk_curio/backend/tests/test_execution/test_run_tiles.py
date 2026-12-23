@@ -848,6 +848,14 @@ def test_the_first_row_of_an_input_is_read_as_the_run_reads_it(sandbox, saved):
     })]
 
 
+@pytest.mark.parametrize("rows", [1, 2])
+def test_a_row_that_must_be_alone_is_none_of_a_table_of_several(sandbox, rows):
+    sandbox.answer = tile_runs.answered({"count": rows, "row": 0, "cells": {"ext": "tiles"}})
+
+    assert first_row_of("photo") == {"ext": "tiles"}
+    assert first_row_of("photo", alone=True) == ({"ext": "tiles"} if rows == 1 else None)
+
+
 @pytest.mark.parametrize("status, error", [
     (400, "no-row"), (404, "not-found"), (422, "not-a-table"), (500, "failed"), (503, "runner-unavailable"),
 ])

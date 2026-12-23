@@ -222,19 +222,21 @@ def stored_on(slot: int, file_path: Any, data_type: str, input_slots: Sequence[i
 
 def read_first_row(
     name: str, *, session_id: str | None, saved_path: str | None = None, account: str | None,
-    owners: Iterable[str] = (),
+    owners: Iterable[str] = (), alone: bool = False,
 ) -> Mapping[str, Any] | None:
     """The first row of the stored table *name*, its cells by column, read under
     *session_id*, or from *saved_path*, for *account* and *owners*, as a run
     reads that input (``node_exec.read_artifact_value``). None for a raster, a
-    list, an empty table, or anything else the sandbox gives no row of."""
+    list, an empty table, or anything else the sandbox gives no row of, and,
+    for a row that must be *alone*, for a table of several."""
     from utk_curio.backend.app.projects.output_reads import MatchRefused, OutputRead, OutputTooLarge, output_rows
 
     read = OutputRead(file_name=name, session=session_id, saved_path=saved_path, owners=list(owners))
     try:
-        return output_rows(read, {"at": 0}, FIRST_ROW_MAX_BYTES, account=account).get("cells")
+        answer = output_rows(read, {"at": 0}, FIRST_ROW_MAX_BYTES, account=account)
     except (MatchRefused, OutputTooLarge):
         return None
+    return None if alone and answer.get("count") != 1 else answer.get("cells")
 
 
 # -- the photo in the Data Catalog --------------------------------------------

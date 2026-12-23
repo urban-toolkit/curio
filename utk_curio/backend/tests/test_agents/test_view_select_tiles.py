@@ -78,15 +78,15 @@ def _add(flow, document) -> None:
     dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
 
 
-def _a_photo_comes_in(flow, client=None, *, zoom=17) -> None:
-    """The heights node gives the one row of a photo of tiles, read at *zoom*:
-    alice's own result with a *client* to play it with, else the dataflow's
-    saved output."""
+def _a_photo_comes_in(flow, client=None, *, zoom=17, times=1) -> None:
+    """The heights node gives the one row of a photo of tiles, read at *zoom*,
+    or that row *times* over: alice's own result with a *client* to play it
+    with, else the dataflow's saved output."""
     import pandas as pd
 
     name = _alices_result(client, flow) if client is not None else _saved(flow)
     flow.sandbox["frames"][name] = pd.DataFrame(
-        {"dataset_id": ["discovered.the-county.photo"], "ext": ["tiles"], "zoom": [zoom], "path": [None]})
+        {"dataset_id": ["discovered.the-county.photo"] * times, "ext": "tiles", "zoom": zoom, "path": None})
 
 
 def _content_of(flow, node_id: str) -> str:
@@ -382,7 +382,8 @@ def test_the_tiles_of_a_photo_that_gives_no_zoom_are_not_counted_on_a_map_nobody
 def test_a_map_nobody_has_written_is_refused_by_what_its_starter_lacks(client, flow, script):
     """The document Curio starts a map with has tiles to select only when it
     draws a photo. Before anything reaches the map nobody knows which one that
-    is, and a table's names no column to select rows by."""
+    is, and a table's names no column to select rows by. Nor does one of
+    several rows, a photo's each: a photo is a table of one row."""
     _add(flow, None)
     call = {"nodeId": "photo", "values": [A_TILE]}
 
@@ -390,6 +391,10 @@ def test_a_map_nobody_has_written_is_refused_by_what_its_starter_lacks(client, f
         _ask(client, flow, flow.token, script, call), script)
 
     _alices_result(client, flow)
+    assert _message("view-select.no-select-fields", view="Aerial photo") in _refused(
+        _ask(client, flow, flow.token, script, call), script)
+
+    _a_photo_comes_in(flow, client, times=2)
     assert _message("view-select.no-select-fields", view="Aerial photo") in _refused(
         _ask(client, flow, flow.token, script, call), script)
     assert _held(flow, "photo") == {}
