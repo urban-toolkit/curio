@@ -414,18 +414,20 @@ def _ends(network: Network, tree, tolerance: float, twins: dict, going, edge, gr
         groups.join(a, b)
     on_one = np.zeros(len(points), dtype=bool)
     on_one[end[on]] = True
+    short = ~double & ~on_one[end] & ~going[own]
+    near_none = np.ones(len(points), dtype=bool)
+    near_none[end[apart <= ON_A_LINE]] = False
 
-    # An end that lies on none is not short of a line it is joined to near by.
-    asked = np.flatnonzero(~on_one[end] & (apart > ON_A_LINE))
+    # An end joined near by to a line is not short of it, nor counted as near it.
+    asked = np.flatnonzero(short | near_none[end])
     joined = np.zeros(len(end), dtype=bool)
     joined[asked] = _joined_within(network, tree, points, end[asked], line[asked], 2 * tolerance)
-    near_none = np.ones(len(points), dtype=bool)
+    short &= ~joined
     near_none[end[~joined]] = False
     open_ends = int((near_none & ~edge[network.ends]).sum())
 
     # The nearest line of each end that lies on none, one that stays first.
     nearest: dict = {}
-    short = ~joined & ~double & ~on_one[end] & ~going[own]
     for at in np.lexsort((line, apart, going[line], end)).tolist():
         if short[at]:
             nearest.setdefault(int(end[at]), (int(line[at]), float(apart[at])))
