@@ -86,7 +86,7 @@ def test_a_dataflow_is_built_in_a_folder_and_pushed(curio):
 
     code, said = curio("new", "Roofs", "roofs")
     assert code == 0 and said.startswith("roofs: 0 nodes. Canvas: http://localhost:8080/dataflow/")
-    assert Path("roofs", ".gitignore").read_text(encoding="utf-8") == ".curio-pulled.json\n"
+    assert Path("roofs", ".curio-pulled", ".gitignore").read_text(encoding="utf-8") == "*\n"
     curio("add", "roofs", "data-loading", "Green roofs")
     curio("add", "roofs", "Python Computation", "Largest roofs", "--code", "largest.py")
     assert curio("connect", "roofs", "Green roofs", "largest-roofs.py") == (0, "Largest roofs reads Green roofs as input_0\n")
@@ -138,7 +138,8 @@ def test_code_changed_on_both_sides_is_refused_by_its_nodes_name(curio, two_fold
     assert (mine / "roofs.py").read_text(encoding="utf-8") == "return 'mine'"
 
 
-def test_a_removed_node_goes_with_its_file_and_its_connections(curio, two_folders):
+@pytest.mark.parametrize("pushes", [1, 2])
+def test_a_removed_node_goes_with_its_file_and_its_connections(curio, two_folders, pushes):
     mine, theirs = two_folders
     curio("add", "theirs", "python-computation", "Roofs")
     curio("connect", "theirs", "roofs.py", "roofs-2.py")
@@ -146,14 +147,17 @@ def test_a_removed_node_goes_with_its_file_and_its_connections(curio, two_folder
     curio("pull", "mine")
     graph = json.loads((theirs / "dataflow.json").read_text(encoding="utf-8"))
     (theirs / "dataflow.json").write_text(json.dumps({**graph, "nodes": graph["nodes"][1:]}), encoding="utf-8")
-    assert curio("push", "theirs") == (0, "Pushed:\n  Roofs: removed\n  Roofs -> Roofs: removed\n")
+    removed, added = ["  Roofs: removed", "  Roofs -> Roofs: removed"], ["  City roofs: added", "  City roofs -> Roofs: added"]
+    if pushes == 2:
+        assert curio("push", "theirs")[1].splitlines() == ["Pushed:", *removed]
     curio("add", "theirs", "python-computation", "City roofs")
     assert curio("connect", "theirs", "City roofs", "Roofs") == (0, "Roofs reads City roofs as input_0\n")
-    assert curio("push", "theirs")[0] == 0
+    said = curio("push", "theirs")[1].splitlines()
+    assert sorted(said[1:]) == sorted(added if pushes == 2 else removed + added), said
 
     curio("pull", "mine")
     assert sorted(path.name for path in mine.iterdir()) == [
-        ".curio-pulled.json", ".gitignore", "city-roofs.py", "dataflow.json", "roofs-2.py"]
+        ".curio-pulled", "city-roofs.py", "dataflow.json", "roofs-2.py"]
 
 
 def test_with_accounts_the_commands_sign_in_as_the_account_a_file_names(app, client, typed, monkeypatch):

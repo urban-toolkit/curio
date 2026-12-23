@@ -53,7 +53,7 @@ A push sends only what you changed, so what others changed meanwhile stays. When
 
 - `dataflow.json` holds the goal (`task`), the nodes and the connections, in [the dataflow format](TRILL-SPEC.md), with the name of a node's file in `file` in place of its code. Edit it to change a title, a widget's value or a connection, or to remove a node.
 - A node's file ends in `.py`, `.js`, `.json` for a chart or a map, or `.md` for a note's text. It keeps its name when the node's title changes.
-- `.curio-pulled.json` is what the next push compares the folder with. Leave it as it is, and out of git, as the folder's `.gitignore` says. When you go back to older code in git, the next push then sends that code.
+- `.curio-pulled/` holds what the next push compares the folder with. Leave it as it is: it stays out of git by itself. When you go back to an older commit, the next push puts the dataflow back as that commit has it.
 
 ## The commands
 

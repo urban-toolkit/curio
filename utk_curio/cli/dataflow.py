@@ -1,8 +1,8 @@
 """``curio dataflow``: build and run dataflows from the terminal (``docs/CLI.md``).
 
 A dataflow is a folder here: its nodes and connections in ``dataflow.json``,
-each node's code in a file of its own, and in ``.curio-pulled.json`` what the
-next push compares them with. The commands are a program over the calls of
+each node's code in a file of its own, and in ``.curio-pulled/`` what the next
+push compares them with. The commands are a program over the calls of
 ``docs/API.md``, so they import nothing of the backend.
 """
 
@@ -20,7 +20,7 @@ from urllib.request import ProxyHandler, Request, build_opener
 
 from utk_curio import shipped
 
-GRAPH, PULLED = "dataflow.json", ".curio-pulled.json"
+GRAPH, PULLED = "dataflow.json", ".curio-pulled/dataflow.json"
 CANVAS = "Canvas: http://localhost:8080/dataflow/"
 #: What ``run`` says of a step by its status; of another, the server's reason.
 OUTCOMES = {"ok": "done", "forwarded": "done", "error": "failed", "browser": "ready, open the canvas to see it"}
@@ -115,10 +115,10 @@ def _write(folder, dataflow, flow, types):
     """Put *flow* in *folder*, each node's code in the file it has there or a new one. What a push compares with
     goes last, and a file that holds its node's code is left alone: after a pull cut short, a push sends only what
     the dataflow holds already, or is refused."""
-    folder.mkdir(parents=True, exist_ok=True)
-    if not (folder / ".gitignore").exists():
-        # In git, it would go back with older code, which a push then takes for sent.
-        (folder / ".gitignore").write_text(PULLED + "\n", encoding="utf-8")
+    pulled = folder / PULLED
+    pulled.parent.mkdir(parents=True, exist_ok=True)
+    # In git, it would go back with older code, which a push then takes for sent.
+    (pulled.parent / ".gitignore").write_text("*\n", encoding="utf-8")
     held = _graph(folder)["nodes"] if (folder / GRAPH).exists() else []
     files = {node["id"]: node["file"] for node in held if "file" in node}
     flow = {part: flow[part] for part in ("task", "nodes", "edges") if part in flow}
@@ -137,7 +137,7 @@ def _write(folder, dataflow, flow, types):
     _save(folder / GRAPH, flow | {"nodes": nodes})
     for name in {*files.values()} - written:
         (folder / name).unlink()
-    _save(folder / PULLED, {"id": dataflow, "dataflow": flow})
+    _save(pulled, {"id": dataflow, "dataflow": flow})
 
 
 def _read(folder):
