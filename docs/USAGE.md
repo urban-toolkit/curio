@@ -51,7 +51,7 @@ If installed from Git:
 python curio.py --help
 ```
 
-There are three commands. `start` launches the servers (running `setup` first automatically); `setup` installs the framework and every installed package's Python dependencies for the current interpreter, then exits without starting anything, which is useful for warming a container image or a CI job; `test` runs the test suite (`test --help` lists the suites).
+There are four commands. `start` launches the servers (running `setup` first automatically); `setup` installs the framework and every installed package's Python dependencies for the current interpreter, then exits without starting anything, which is useful for warming a container image or a CI job; `test` runs the test suite (`test --help` lists the suites); `dataflow` builds and runs dataflows from the terminal (see [CLI.md](CLI.md)).
 
 ```bash
 curio start                  # all three servers

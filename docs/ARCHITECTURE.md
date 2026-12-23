@@ -4652,3 +4652,4 @@ such a widget.
 | `cli/services.py` | `start_frontend`, `start_backend` (with the backend's number and a new boot id for each start), `spawn_backend`, `start_sandbox`, the database migration (whose app does none of the startup work), `_kill_port` |
 | `cli/backend_group.py` | `--backend-processes N`: the home process, then the others, then nginx with the config it writes at each start; any one's exit stops them all |
 | `cli/test_runner.py` | `curio test` and its translation to `scripts/test.sh` flags |
+| `cli/dataflow.py` | `curio dataflow` ([CLI.md](CLI.md)): a dataflow as a folder, over the calls of [API.md](API.md), with nothing of the backend imported |
