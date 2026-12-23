@@ -693,15 +693,17 @@ class TestACopyKeepsTheFunctionsItsCodeCalls:
         built, _ = install_draft("guest", _copy_of("curio.media@1", "mosaic-rasters", needs=needs), replace=False)
         assert built.manifest.package_deps == needs
 
-    def test_a_declared_library_named_like_its_functions_module_is_dropped(self, tmp_curio):
+    def test_a_node_saved_again_brings_its_packages_declarations_up_to_date(self, tmp_curio):
         from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 
         _add_shipped("curio.builtin@1")
-        unnamed = _copy_of("curio.builtin@1", "spatial-join")
-        del unnamed["savedFrom"]
-        unnamed["sources"]["spatial-join"]["code"] = "import numpy\n" + unnamed["sources"]["spatial-join"]["code"]
-        built, _ = install_draft("guest", unnamed, replace=False)
-        assert built.manifest.python_deps == {"numpy": "*", "spatial_join": "*"}
+        install_draft("guest", _copy_of("curio.builtin@1", "spatial-join"), replace=False)
+        copies = package_dir("guest", f"{COPIES}@1")
+        manifest = json.loads((copies / "manifest.json").read_text(encoding="utf-8"))
+        manifest["dependencies"] = {"packages": {}, "python": {"numpy": "*", "spatial_join": "*"}, "js": {}}
+        (copies / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        assert load_package_manifest(copies).python_deps == {"numpy": "*", "spatial_join": "*"}
 
         built, _ = install_draft("guest", _copy_of("curio.builtin@1", "spatial-join"), replace=True)
         assert built.manifest.python_deps == {"numpy": "*"}
