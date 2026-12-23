@@ -58,6 +58,12 @@ def _provider(dir_name: str):
     return build_provider(manifest, transport), transport, manifest
 
 
+#: A file of Camden's Socrata portal as data.gov.uk lists it, by the export
+#: Socrata switched off on 2026-12-22, and where the file is now.
+OLD_EXPORT = "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.csv?accessType=DOWNLOAD"
+FILE_NOW = "https://opendata.camden.gov.uk/resource/gc7n-mvxa.csv?$limit=2147483647"
+
+
 class _OneDocument:
     """A transport that answers every request with the same document."""
 
@@ -235,6 +241,18 @@ class TestCkan:
         strict = build_provider(tightened, FixtureDiscoveryTransport(FIXTURES))
         with pytest.raises(ResourceNotFound, match="another host"):
             strict.download_url(row.resource_id, None)
+
+    def test_a_file_listed_by_the_export_socrata_switched_off_comes_from_where_it_is_now(self):
+        """Camden's air quality readings, as data.gov.uk lists them: that
+        address answers 410."""
+        package, file = "8c69f2f0-ba2a-44b7-9e3e-576d41cd553d", "800578de-dfaf-4655-9ea9-50f2c5baefc0"
+        manifest = load_source_manifest(SHIPPED_ROOT / "source.uk.data-gov@1")
+        provider = build_provider(manifest, _OneDocument(json.dumps({"success": True, "result": {
+            "id": package, "title": "London Air Quality Network Camden",
+            "resources": [{"id": file, "format": "CSV", "url": OLD_EXPORT}],
+        }})))
+        target = provider.download_url(f"{package}:{file}", None)
+        assert (target.url, target.declared_format) == (FILE_NOW, "csv")
 
 
 class TestArcgis:
@@ -526,6 +544,27 @@ class TestDirect:
         provider, _, _ = _provider("source.curio.direct-url@1")
         target = provider.download_url("https://example.org/download?id=7", None)
         assert target.declared_format is None
+
+    @pytest.mark.parametrize("ext", ["csv", "geojson", "json"])
+    def test_a_link_to_the_export_socrata_switched_off_downloads_from_where_the_file_is_now(self, ext):
+        """The dataset is still known by the link it was given."""
+        provider, _, _ = _provider("source.curio.direct-url@1")
+        old, now = (link.replace(".csv", f".{ext}") for link in (OLD_EXPORT, FILE_NOW))
+        target = provider.download_url(old, None)
+        assert (target.url, target.declared_format) == (now, ext)
+        assert provider.download_url(old.partition("?")[0], None).url == now
+        assert provider.describe(old).resource.resource_id == old
+
+    @pytest.mark.parametrize("link", [
+        "https://data.cityofchicago.org/resource/x8fc-8rcq.csv?$where=year=2025",
+        "https://data.cityofchicago.org/api/geospatial/hz9b-7nh8?method=export&format=GeoJSON",
+        "https://data.cityofchicago.org/api/views/x8fc-8rcq/files/3f0b?filename=rows.csv",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.rdf?accessType=DOWNLOAD",
+        "https://example.org/data/rows.csv?from=/api/views/gc7n-mvxa/rows.csv",
+    ])
+    def test_any_other_link_downloads_as_it_is(self, link):
+        provider, _, _ = _provider("source.curio.direct-url@1")
+        assert provider.download_url(link, None).url == link
 
     @pytest.mark.parametrize(
         "bad",

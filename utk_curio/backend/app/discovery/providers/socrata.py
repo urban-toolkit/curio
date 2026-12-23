@@ -46,6 +46,13 @@ _EXT = {"csv": "csv", "geojson": "geojson", "json": "json"}
 #: any limit; the byte cap is what bounds the download.
 EXPORT_LIMIT = 2_147_483_647
 
+#: A link to the older export of a portal's views API, which Socrata switched
+#: off on every portal (it answers 410 since 2026-12-22): the portal, the
+#: dataset and the file's extension.
+_OLD_EXPORT_RE = re.compile(
+    r"^(https://[^/?#]+)/api/views/([a-z0-9]{4}-[a-z0-9]{4})/rows\.(csv|geojson|json)(?:[?#]|$)"
+)
+
 #: Column types an area applies to: a point is tested with ``within_box``, a
 #: shape with ``intersects``.
 _POINT_TYPES = frozenset({"point", "location"})
@@ -92,6 +99,19 @@ def metadata_evidence(payload: dict) -> dict:
         if isinstance(c, dict)
     ]
     return out
+
+
+def export_url(site: str, resource_id: str, ext: str) -> str:
+    """Where the portal *site* gives all of the dataset *resource_id* as a file."""
+    return f"{site}/resource/{resource_id}.{ext}?$limit={EXPORT_LIMIT}"
+
+
+def current_link(url: str) -> str:
+    """*url*, or, when it names the export Socrata switched off, where the same
+    dataset's file is now. Other portals' catalogs still list such links, as
+    data.gov.uk does, and so do the pages people copy them from."""
+    old = _OLD_EXPORT_RE.match(url)
+    return export_url(*old.groups()) if old else url
 
 
 class SocrataProvider(BaseProvider):
@@ -213,13 +233,12 @@ class SocrataProvider(BaseProvider):
         ext = _EXT.get(chosen)
         if ext is None:
             raise self.unsupported(f"{chosen} export")
-        query = f"$limit={EXPORT_LIMIT}"
+        url = export_url(self.base, resource_id, ext)
         area = (values or {}).get("area")
         if area:
-            query += f"&$where={self.q(self._area_clause(resource_id, area['box']))}"
-        url = self.assert_on_base(f"{self.base}/resource/{resource_id}.{ext}?{query}")
+            url += f"&$where={self.q(self._area_clause(resource_id, area['box']))}"
         return DownloadTarget(
-            url=url,
+            url=self.assert_on_base(url),
             declared_format=chosen,
             filename_hint=f"{resource_id}.{ext}",
         )
