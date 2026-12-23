@@ -2,6 +2,7 @@
 // edges, and pushing a node's output to the nodes it feeds.
 import React, { useCallback } from "react";
 import type { Edge, Node, NodeChange, ReactFlowInstance } from "reactflow";
+import { NodeType } from "../../constants";
 import { TrillGenerator } from "../../TrillGenerator";
 import { runsJavaScript } from "../../registry/declaredNodes";
 import {
