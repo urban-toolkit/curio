@@ -564,6 +564,7 @@ class TestVolatileText:
         ("proposal 0e4210b6", "0e4210b6"),
         ("ad6e9e15 pending", "ad6e9e15"),
         ("user.configured.d3dp5whi8@1", "d3dp5whi8"),
+        ("imported.x54385065f0a5@1", "x54385065f0a5"),
         ("v 131 · 9/29/2026", "9/29/2026"),
         ("9/29/2026, 2:59:55 PM", "2:59:55 PM"),
         ("0.16.158", "0.16.158"),
