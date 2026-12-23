@@ -14,7 +14,11 @@ hold the door to what the docstring of the route promises:
   use again;
 - a plant is refused where real weights are in place, where
   ``--model-weights-dir`` names the folder of the weights, and for any other
-  package or any other files than the block lists.
+  package or any other files than the block lists;
+- another text of a source the package has is written with the weights and its
+  integrity after it, and the package's own comes back with the removal, or
+  with the next plant when a run was killed. An account's copy of the package
+  follows the catalog's both ways, and no other account's copy does.
 
 The stand-in's bytes here are a few of their own: the route reads none of
 them, as Curio reads the stamps and never the weights.
@@ -24,7 +28,9 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import shutil
+import time
 from pathlib import Path
 
 import pytest
@@ -63,9 +69,9 @@ def _stand_in(folder: Path) -> dict[str, bytes]:
     return {item.path: f"stand-in for {item.path}\n".encode() for item in _manifest(folder).model.fetch.files}
 
 
-def _plant(client, files: dict[str, bytes], dir_name: str = SAM3):
+def _plant(client, files: dict[str, bytes], dir_name: str = SAM3, **more):
     return _post(client, action="plant", dirName=dir_name,
-                 files={rel: base64.b64encode(data).decode("ascii") for rel, data in files.items()})
+                 files={rel: base64.b64encode(data).decode("ascii") for rel, data in files.items()}, **more)
 
 
 def _tree(folder: Path) -> dict[str, bytes]:
@@ -82,6 +88,7 @@ def test_a_plant_is_read_in_place_as_fetched_weights_and_a_removal_puts_the_pack
     entry = package / manifest.model.entry
     files = _stand_in(package)
     assert model_packages.weights_on_first_use(manifest, package) is True
+    shipped = _post(client, action="remove", dirName=SAM3).get_json()["package"]
 
     planted = _plant(client, files)
 
@@ -100,7 +107,7 @@ def test_a_plant_is_read_in_place_as_fetched_weights_and_a_removal_puts_the_pack
     removed = _post(client, action="remove", dirName=SAM3)
 
     assert removed.status_code == 200, removed.get_json()
-    assert removed.get_json() == {"removed": sorted(files), "dirName": SAM3}
+    assert removed.get_json() == {"removed": sorted(files), "dirName": SAM3, "package": shipped}
     assert _tree(package) == before and not (package / "models").exists()
     assert model_packages.weights_on_first_use(manifest, package) is True
 
@@ -149,7 +156,7 @@ def test_a_plant_never_replaces_weights_in_place_and_a_removal_leaves_them(clien
 
     assert planted.status_code == 409, planted.get_json()
     assert item.path in planted.get_json()["error"]
-    assert removed.get_json() == {"removed": [], "dirName": SAM3}
+    assert removed.get_json()["removed"] == []
     assert (entry / item.path).read_bytes() == b"downloaded" and is_stamped(entry / item.path, item)
     assert sorted(path.name for path in entry.iterdir()) == sorted([item.path, f".{item.path}.digest"])
 
@@ -201,3 +208,133 @@ def test_only_every_file_the_fetch_lists_is_planted_and_only_for_a_package_that_
         400, 400, 404, 400, 400,
     ]
     assert not (catalog / SAM3 / "models").exists()
+
+
+# ---------------------------------------------------------------------------
+# Another text of the package's sources
+# ---------------------------------------------------------------------------
+
+TEXT = "# é: the stand-in's own text\r\n"
+
+
+@pytest.fixture()
+def sources(catalog) -> list[str]:
+    """The Python files the package has under ``sources/``, by their paths in it."""
+    found = sorted(rel for rel in _tree(catalog / SAM3) if rel.startswith("sources/") and rel.endswith(".py"))
+    assert len(found) > 1, found
+    return found
+
+
+def test_a_source_gets_the_plants_text_and_its_own_back_with_the_removal(client, catalog, sources):
+    """Its integrity follows it both ways, and nothing else in the package changes."""
+    from utk_curio.backend.app.packages.repositories.archive import integrity_mismatch
+
+    package, source = catalog / SAM3, sources[0]
+    before = _tree(package)
+    shipped = _post(client, action="remove", dirName=SAM3).get_json()["package"]
+
+    planted = _plant(client, _stand_in(package), sources={source: TEXT})
+
+    assert planted.status_code == 200, planted.get_json()
+    now = _tree(package)
+    assert now[source] == TEXT.encode("utf-8") and integrity_mismatch(package) is None
+    assert {rel for rel in before if now[rel] != before[rel]} == {source, "integrity.json"}
+
+    removed = _post(client, action="remove", dirName=SAM3)
+
+    assert _tree(package) == before
+    assert removed.get_json()["package"] == shipped
+
+
+def test_a_plant_takes_out_the_sources_of_one_a_killed_run_left(client, catalog, sources):
+    """What the package gets back is its own text, not the first plant's."""
+    package = catalog / SAM3
+    before = _tree(package)
+    assert _plant(client, _stand_in(package), sources={source: TEXT for source in sources}).status_code == 200
+
+    assert _plant(client, _stand_in(package), sources={sources[0]: "# another\n"}).status_code == 200
+
+    now = _tree(package)
+    assert now[sources[0]] == b"# another\n"
+    assert {rel: now[rel] for rel in sources[1:]} == {rel: before[rel] for rel in sources[1:]}
+    assert _post(client, action="remove", dirName=SAM3).status_code == 200
+    assert _tree(package) == before
+
+
+def test_a_removal_leaves_a_source_no_longer_as_planted(client, catalog, sources):
+    """One a person edited since, as in a checkout whose run was killed, stays
+    as they left it."""
+    package = catalog / SAM3
+    assert _plant(client, _stand_in(package), sources={sources[0]: TEXT}).status_code == 200
+    (package / sources[0]).write_text("# edited since\n", encoding="utf-8")
+    integrity = (package / "integrity.json").read_bytes()
+
+    assert _post(client, action="remove", dirName=SAM3).status_code == 200
+
+    assert (package / sources[0]).read_text(encoding="utf-8") == "# edited since\n"
+    assert (package / "integrity.json").read_bytes() == integrity
+
+
+@pytest.mark.parametrize("path", [
+    "manifest.json", "integrity.json", "sources", "sources/not_there.py", "sources/../manifest.json",
+    "/sources/track-objects.py", "../curio.builtin@1/manifest.json", "sources\\track-objects.py", "",
+])
+def test_only_a_file_the_package_has_under_sources_gets_another_text(path, client, catalog):
+    before = _tree(catalog)
+
+    refused = _plant(client, _stand_in(catalog / SAM3), sources={path: TEXT})
+
+    assert refused.status_code == 400, refused.get_json()
+    assert repr(path) in refused.get_json()["error"]
+    assert _tree(catalog) == before
+
+
+def test_a_source_that_is_no_text_is_refused_and_so_is_one_of_a_package_that_is_no_model(client, catalog, sources):
+    before = _tree(catalog)
+    files = _stand_in(catalog / SAM3)
+
+    refused = [
+        _plant(client, files, sources={sources[0]: 1}),
+        _plant(client, files, sources=[sources[0]]),
+        _plant(client, {}, dir_name="curio.builtin@1", sources={"sources/data-loading.py": TEXT}),
+    ]
+
+    assert [answer.status_code for answer in refused] == [400, 400, 400], [answer.get_json() for answer in refused]
+    assert _tree(catalog) == before
+
+
+def test_an_accounts_copy_follows_a_plant_and_its_removal_and_no_other_accounts_does(
+    client, catalog, sources, user_and_token,
+):
+    """A run imports the modules of its account's own copy of the package. That
+    copy is the planted one from the account's next request on, and the shipped
+    one again from its next after the removal. A copy of another account, which
+    asked for nothing meanwhile, was never the planted one."""
+    from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
+    from utk_curio.backend.app.packages.repositories.store import package_dir
+    from utk_curio.backend.app.projects import services as projects_services
+
+    user, token = user_and_token
+    alice, bob = projects_services._user_dir_key(user), str(user.id + 1)
+    for account in (alice, bob):
+        install_package_from_directory(account, catalog / SAM3)
+    own = (catalog / SAM3 / sources[0]).read_bytes()
+
+    def held(account: str) -> bytes:
+        return (package_dir(account, SAM3) / sources[0]).read_bytes()
+
+    def alice_asks() -> bytes:
+        assert client.get("/api/packages", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+        return held(alice)
+
+    assert alice_asks() == own
+    assert _plant(client, _stand_in(catalog / SAM3), sources={sources[0]: TEXT}).status_code == 200
+    # A class runs for longer than the clock of a file system ticks.
+    a_minute_ago = time.time() - 60
+    for path in (catalog / SAM3).rglob("*"):
+        os.utime(path, (a_minute_ago, a_minute_ago))
+    assert alice_asks() == TEXT.encode("utf-8")
+    assert _post(client, action="remove", dirName=SAM3).status_code == 200
+    assert held(alice) == TEXT.encode("utf-8"), "the copy changes with the account's requests alone"
+    assert alice_asks() == own
+    assert held(bob) == own

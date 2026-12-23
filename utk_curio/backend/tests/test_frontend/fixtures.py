@@ -754,9 +754,9 @@ def loaded_workflow(
 
     What the dataflow reads that CI lacks is put in place first, for the
     class (``utils/stand_ins.py``): the files of a committed bucket
-    collection it declares, cached for the user, and a tiny model for a
-    model package it declares whose weights download on first use, planted
-    as fetched and taken out after the class.
+    collection it declares, cached for the user, and a stand-in for a model
+    package it declares whose weights download on first use, planted as
+    fetched and taken out after the class.
     """
     from .workflow_spec import parse_workflow
 
