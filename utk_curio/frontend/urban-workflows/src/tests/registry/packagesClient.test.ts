@@ -212,7 +212,7 @@ describe('the built-in Note', () => {
 });
 
 describe('the built-in behaviors', () => {
-  test('hold no Parameter node: Builtin has no such template, so a saved one is a type Curio does not know', () => {
+  test('hold the one each built-in node declares, and none for a Parameter node, which Builtin does not have', () => {
     expect(getBehavior('parameter')).toBeUndefined();
     for (const key of ['code', 'data-export', 'data-pool', 'data-summary', 'vega', 'simple-vis', 'autk-grammar',
       'edit-features', 'note']) {

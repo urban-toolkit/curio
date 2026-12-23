@@ -11,8 +11,7 @@
  * cell width, and its dots on its right edge where every cell has them, so its
  * connections run in the bar.
  *
- * A type its installed package does not have, such as a saved Compare
- * Scenarios or Merge Flow node of Builtin, has nothing to install either
+ * A type its installed package does not have has nothing to install either
  * (#1048): it gets the card of a type Curio does not know, with no button.
  */
 import React from "react";
@@ -66,10 +65,8 @@ import { notebookCellMinHeight, notebookHandlePlaces } from "../../utils/noteboo
 
 // Example 10's Image Segmentation: DDRNet23-Slim's model package's node.
 const SEGMENTATION = "model.curio.ddrnet23-slim/image-segmentation";
-// A Merge Flow node, as a dataflow saved before Merge Flow left Builtin names it.
-const MERGE_FLOW = "curio.builtin/merge-flow";
-// A Parameter node, as a dataflow saved before the Parameter node left Builtin names it.
-const PARAMETER = "curio.builtin/parameter@1";
+// A type Builtin does not have.
+const UNKNOWN = "curio.builtin/no-such-node";
 
 /** A node of *packageId* at *major*, as the registry holds each installed package's. */
 function packageNode(id: string, packageId: string, major: number): NodeDescriptor {
@@ -291,30 +288,21 @@ describe("UnresolvedNode", () => {
 });
 
 describe("UnresolvedNode for a type its installed package does not have (#1048)", () => {
-  it("says Curio does not know it, and offers no install", () => {
-    // The report: a saved Compare Scenarios node opened as "Missing node
-    // package ... Install Builtin…", though Builtin is installed. The button
-    // searched the Node Catalog for a package with nothing to install.
-    render(<UnresolvedNode nodeId="n1" nodeType={MERGE_FLOW} registryReady />);
+  it.each([UNKNOWN, `${UNKNOWN}@1`])("says Curio does not know %s, and offers no install", (nodeType) => {
+    // The report: such a node opened as "Missing node package ... Install
+    // Builtin…", though Builtin is installed. The button searched the Node
+    // Catalog for a package with nothing to install.
+    render(<UnresolvedNode nodeId="n1" nodeType={nodeType} registryReady />);
     const card = screen.getByTestId("unrecognized-node");
     expect(card).toHaveTextContent("Unrecognized node type");
     expect(card).toHaveTextContent(
-      `This dataflow asks for ${MERGE_FLOW}, which is not a node type Curio knows. ` +
+      `This dataflow asks for ${nodeType}, which is not a node type Curio knows. ` +
         "It may come from an older or hand-edited file.",
     );
-    expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${MERGE_FLOW}`);
+    expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${nodeType}`);
     expect(screen.queryByRole("button")).toBeNull();
     expect(screen.queryByText("Missing node package")).toBeNull();
     expect(screen.queryByTestId("unresolved-node")).toBeNull();
-  });
-
-  it("gives a saved Parameter node, which Builtin does not have, the same card", () => {
-    render(<UnresolvedNode nodeId="n1" nodeType={PARAMETER} registryReady />);
-    const card = screen.getByTestId("unrecognized-node");
-    expect(card).toHaveTextContent("Unrecognized node type");
-    expect(card).toHaveTextContent(`This dataflow asks for ${PARAMETER}, which is not a node type Curio knows.`);
-    expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${PARAMETER}`);
-    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says so for a versioned type whose major the account has", () => {
@@ -344,7 +332,7 @@ describe("UnresolvedNode for a type its installed package does not have (#1048)"
   });
 
   it("keeps saying 'Loading' while the registry might still deliver", () => {
-    render(<UnresolvedNode nodeId="n1" nodeType={MERGE_FLOW} registryReady={false} />);
+    render(<UnresolvedNode nodeId="n1" nodeType={UNKNOWN} registryReady={false} />);
     expect(screen.getByText("Loading node…")).toBeInTheDocument();
     expect(screen.queryByTestId("unrecognized-node")).toBeNull();
   });
@@ -365,7 +353,7 @@ describe("UnresolvedNode for a type its installed package does not have (#1048)"
       { id: "e2", source: "n1", target: "join", sourceHandle: "out_points" },
     ];
     const { container } = render(
-      <UnresolvedNode nodeId="n1" nodeType={MERGE_FLOW} registryReady />,
+      <UnresolvedNode nodeId="n1" nodeType={UNKNOWN} registryReady />,
     );
     expect(handleIds(container, "target")).toEqual(["in"]);
     expect(handleIds(container, "source").sort()).toEqual(["out", "out_points"]);
@@ -403,7 +391,7 @@ describe("UnresolvedNode in the notebook view", () => {
   it.each([
     ["missing its package", SEGMENTATION, true],
     ["of an unrecognized type", "DATA_LOADING", true],
-    ["of a type its package does not have", MERGE_FLOW, true],
+    ["of a type its package does not have", UNKNOWN, true],
     ["still loading", SEGMENTATION, false],
   ])("is a cell like any other when %s: the page's width, its dots on its right edge where every cell's are", (
     _label, nodeType, registryReady,

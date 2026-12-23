@@ -109,16 +109,9 @@ def test_the_roster_decides_what_a_package_node_runs():
 
 
 @pytest.mark.parametrize("node_type", [
-    # A saved Compare Scenarios node: its package no longer holds the template.
-    "curio.builtin/compare-scenarios",
-    "curio.builtin/compare-scenarios@1",
-    # A saved Parameter node, the same.
-    "curio.builtin/parameter",
-    "curio.builtin/parameter@1",
-    # A saved Data Transformation node, the same: Python Computation runs its
-    # code (#1327).
-    "curio.builtin/data-transformation",
-    "curio.builtin/data-transformation@1",
+    # A type its installed package does not have.
+    "curio.builtin/no-such-node",
+    "curio.builtin/no-such-node@1",
     # A package nothing holds.
     "curio.nowhere/missing-node",
     "curio.nowhere/missing-node@1",
