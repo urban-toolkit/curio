@@ -557,6 +557,7 @@ class Zygote:
         try:
             if self._places is None:
                 self._places = _make_places(*self._budget)
+                self._told_no_place = False  # a run that gets none now is news
             return self._places.take(memory_mb if isinstance(memory_mb, int) and memory_mb > 0 else None)
         except OSError as exc:
             if not self._told_no_place:

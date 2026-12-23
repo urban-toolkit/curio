@@ -40,7 +40,8 @@ _process = None
 # runs answers the socket it was started with.
 _started_with = None
 # The memory limit the running zygote's children have, (kind, reason), once
-# one started; memory_limit() reads it.
+# one started; memory_limit() reads it. After a setup that failed, the cap
+# until a node ran in a cgroup (node_ran_in_a_cgroup).
 _memory = None
 # The memory limit the sandbox's start settled, (kind, reason), as it laid out
 # the container's cgroups (lay_out_at_start), or the cgroup once a node ran in
@@ -276,8 +277,10 @@ def memory_limit():
 
     The running zygote's children's once one started, else the one the
     sandbox's start laid out (:func:`lay_out_at_start`): /version answers with
-    the outcome before any node has run. In a process that laid nothing out,
-    as the unit suites' app, what the container would allow."""
+    the outcome before any node has run. After a setup that failed, the cap
+    until a node ran in a cgroup (:func:`node_ran_in_a_cgroup`). In a process
+    that laid nothing out, as the unit suites' app, what the container would
+    allow."""
     if _memory is not None:
         return _memory
     if _laid_out is not None:
@@ -369,7 +372,8 @@ def ensure_running(config, *, exec_user=None, require_seccomp=True, memory_limit
     Each start gives its children the memory limit the sandbox's start laid
     out (:func:`_choose_node_memory`), *memory_limit*
     ``node_cgroups.ADDRESS_SPACE`` asking for the address-space cap, and says
-    it in the log.
+    it in the log. After a setup that failed, the zygote tries it again for
+    each run.
     """
     with _lock:
         return _start(config, exec_user=exec_user, require_seccomp=require_seccomp,
@@ -433,7 +437,7 @@ def _start(config, *, exec_user, require_seccomp, memory_limit):
 
     said = _wait_for_ready(process, socket_path)
     # A zygote that could not make its places runs its children under
-    # the address-space cap, and said so.
+    # the address-space cap until it can, and said so.
     if kind == node_cgroups.CGROUP and (said or {}).get("limit") != node_cgroups.CGROUP:
         kind, reason = node_cgroups.ADDRESS_SPACE, (said or {}).get("reason") or "places"
 

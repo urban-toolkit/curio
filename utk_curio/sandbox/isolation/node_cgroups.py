@@ -18,7 +18,8 @@ which the host's ``nsdelegate`` keeps, and an unprivileged account, as
 (``child._apply_rlimits``).
 
 The layout, which the sandbox makes as it starts, before it serves
-(:func:`lay_out`, ``lifecycle.lay_out_at_start``)::
+(:func:`lay_out`, ``lifecycle.lay_out_at_start``), or a zygote for a run where
+that failed::
 
     /sys/fs/cgroup                  the container's own cgroup
     /sys/fs/cgroup/curio            every process of the container
