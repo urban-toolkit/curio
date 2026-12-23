@@ -975,8 +975,8 @@ def test_an_end_that_lies_on_a_line_keeps_its_place(tmp_path, asked):
 
 
 def test_an_end_lands_on_a_corner_in_reach_else_on_the_place_nearest_it(tmp_path):
-    """A corner gets no other beside it, and two ends of one line never land on
-    one place: the nearer one does, and the line keeps its length."""
+    """A corner gets no other beside it, and two ends of one short line never
+    land on one place: the nearer one does, and the line keeps its length."""
     street = [(0, 0), (50, 0), (100, 0)]
     corner, _settings, out = _mended(tmp_path, _lines(street, [(51, 2), (51, 40)]), _snap("s1", "s0"))
     assert (corner["fixes"][0]["cornered"], _corners(out, "s1")[0]) == ([], _corners(out, "s0")[1])
@@ -988,6 +988,29 @@ def test_an_end_lands_on_a_corner_in_reach_else_on_the_place_nearest_it(tmp_path
     table = _lines(street, [(48.5, 1), (51, 2)])
     _answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))
     assert _corners(out, "s1") == [_corners(table, "s0")[1], _corners(table, "s1")[1]]
+
+
+@pytest.mark.parametrize("street, line, mended", [
+    pytest.param(
+        [(0, 0), (50, 0), (90, 0)], [(50, 0), (20, 40), (80, 40), (51.5, 2)],
+        [(50, 0), (20, 40), (80, 40), (50, 0)], id="a-way-round-a-block-back-beside-its-start"),
+    pytest.param(
+        [(0, 0), (50, 0), (90, 0)], [(49, 1), (20, 40), (80, 40), (51.5, 2)],
+        [(50, 0), (20, 40), (80, 40), (50, 0)], id="both-ends-of-a-way-round-a-block"),
+    pytest.param(
+        [(0, 0), (50, 0), (90, 0), (90, 4), (0, 4)], [(50, 0), (50, 2.5)],
+        [(50, 0), (50, 4)], id="a-short-stub-by-the-second-pass-of-the-line-it-leaves"),
+])
+def test_a_snap_a_check_asks_for_mends_each_end_it_names(tmp_path, street, line, mended):
+    """Beside a corner its own line already ends at too: a long line closes on
+    it, and a stub that starts there lands on the pass nearer its end."""
+    table = _lines(street, line)
+    ends = [one for one in _checked(tmp_path, table)["problems"] if one["kind"] == "end"]
+    assert {(one["line"], one["to"]) for one in ends} == {("s1", "s0")}
+
+    answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))
+    assert set(answer["after"]["counts"].values()) == {0}
+    assert _corners(out, "s1") == [pytest.approx(_at(*point), abs=1e-6) for point in mended]
 
 
 def test_the_lines_that_end_where_an_end_does_move_with_it(tmp_path):
