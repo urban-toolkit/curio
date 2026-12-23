@@ -2142,7 +2142,9 @@ service stands otherwise:
 ```
 
 The image lies under all the map's layers, and the map opens framed on both. To
-draw the image alone, write `"layerRefs": []`. The input is one of:
+draw the image alone, write `"layerRefs": []`; the **Mosaic Map** node of the
+[Media package](../packages/curio.media@1/README.md) opens with that map
+written. The input is one of:
 
 - a raster a node returns, as a `rasterio` dataset;
 - a GeoTIFF of the Data Catalog, from its Data Loading node;

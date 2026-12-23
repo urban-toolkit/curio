@@ -175,11 +175,13 @@
   },
   "18-storage-orthorectified-imagery": {
     "tags": [
+      "Autark",
       "Vega-Lite",
       "Pandas"
     ],
     "data_type": [
       "Tables",
+      "Geometries",
       "Imagery",
       "Rasters"
     ]

@@ -26,7 +26,7 @@
       "astral": ">=3.2"
     }
   },
-  "description": "The default set of nodes that ships with Curio. Auto-installed for every user; provides Data Loading/Export/Transformation, Computation, Visualization, AUTK integrations, and flow control.",
+  "description": "The default set of nodes that ships with Curio. Auto-installed for every user; provides data loading and export, computation, charts, maps and notes.",
   "id": "curio.builtin",
   "license": "MIT",
   "name": "Curio Built-in Nodes",

@@ -4,6 +4,7 @@
 // its tests share one set of numbers.
 import { NodeType } from "../constants";
 import { interactionHandleView, isInteractionHandle } from "../contracts/interactionEdges";
+import { isAutarkNodeType } from "../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../registry/vegaLiteNodes";
 import { unversionedNodeType } from "./flowNodeCanonicalType";
 import { inputSlotOf } from "./inputSlots";
@@ -191,7 +192,6 @@ const NATURAL_HEIGHT_KINDS: ReadonlySet<string> = new Set([
   NodeType.DATA_SUMMARY,
   "curio.builtin/note",
 ]);
-const MAP_KINDS: ReadonlySet<string> = new Set([NodeType.AUTK_GRAMMAR]);
 
 export interface NotebookOutputBox {
   height?: number;
@@ -208,9 +208,9 @@ export interface NotebookOutputBox {
  */
 export function notebookOutputBox(nodeType: string, viewRows = 1): NotebookOutputBox {
   const kind = unversionedNodeType(nodeType);
-  // A package's chart too (registry/vegaLiteNodes).
+  // A package's chart or map too (registry/vegaLiteNodes, registry/declaredNodes).
   if (isVegaLiteNodeType(kind)) return { height: CHART_HEIGHT, overflow: "auto" };
-  if (MAP_KINDS.has(kind)) return { height: MAP_HEIGHT * Math.max(1, Math.floor(viewRows) || 1) };
+  if (isAutarkNodeType(kind)) return { height: MAP_HEIGHT * Math.max(1, Math.floor(viewRows) || 1) };
   if (NATURAL_HEIGHT_KINDS.has(kind)) return { maxHeight: OUTPUT_CAP, overflow: "auto" };
   return { height: OUTPUT_CAP, overflow: "auto" };
 }

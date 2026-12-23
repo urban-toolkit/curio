@@ -849,6 +849,24 @@ class TestARasterDrawnAsMapTiles:
         assert body["outputs"] == {"photo": RASTER_ENVELOPE}
         assert body["outputRefs"] == [{"node_id": "photo", "filename": "photo", "data_type": "raster"}]
 
+    def test_a_raster_a_packages_map_draws_as_map_tiles_stays_out_too(self):
+        # Media's Mosaic Map is an Autark node by what its template declares,
+        # and its own document draws its input as map tiles alone.
+        from utk_curio.backend.app.projects.seed import _repo_root
+
+        source = _repo_root() / "packages" / "curio.media@1" / "sources" / "mosaic-map.json"
+        mosaic_map = node(
+            "map", "curio.media/mosaic-map@1", code=source.read_text(encoding="utf-8"), dashboardPinned=True,
+        )
+
+        payload, asked = page_of([python("photo"), mosaic_map], [edge("photo", "map")])
+        assert asked == [] and payload.to_dict()["outputs"] == {"photo": RASTER_ENVELOPE}
+
+        # With a layer of the input beside it, the raster travels, as for the built-in node.
+        layered = {**mosaic_map, "content": json.dumps({"map": tiles_map("input_0", "input_0")})}
+        _, asked = page_of([python("photo"), layered], [edge("photo", "map")])
+        assert asked == [("photo", None)]
+
     def test_two_maps_of_a_card_that_draw_it_as_map_tiles_leave_it_out(self):
         _, asked = page_of(
             [python("photo"), card("map", tiles_map("input_0"), tiles_map("[!! input_0 !!]"))], [edge("photo", "map")],

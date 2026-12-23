@@ -34,10 +34,12 @@ jest.mock("../../../providers/ToastProvider", () => ({
 }));
 
 import { useEditFeaturesBehavior } from "../../../adapters/node/editFeaturesBehavior";
+import { upstreamLabels } from "../../../components/editFeatures/EditFeaturesBody";
 import ProvenanceProvider, { useProvenanceContext, type NodeExecRecord } from "../../../providers/ProvenanceProvider";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { historyApi } from "../../../api/historyApi";
 import { setServerHistory } from "../../../providers/history/serverHistory";
+import { AUTARK_TEMPLATE, clearAutarkTemplate, registerAutarkTemplate } from "../../_support/autarkTemplate";
 
 const NODE = "edit-1";
 const MAP = "map";
@@ -488,6 +490,27 @@ test("a layer with no column that identifies its features is refused: nothing in
   expect(screen.getByTestId("interaction-active-layer")).toHaveTextContent("This layer has no column that identifies its features");
   for (const action of ["add", "edit", "remove", "property"]) {
     expect(screen.getByTestId(`interaction-action-${action}`)).toBeDisabled();
+  }
+});
+
+test("a layer that comes through a map is called by the node that feeds the map, a package's map too", () => {
+  const canvas = (map: string) => [
+    { id: "roads", type: "curio.builtin/data-loading", data: { title: "Roads" } },
+    { id: MAP, type: map, data: { title: "Streets on a map" } },
+    { id: NODE, type: "curio.builtin/edit-features", data: {} },
+  ];
+  const edges = [
+    { source: "roads", target: MAP, sourceHandle: "out", targetHandle: "in" },
+    { source: MAP, target: NODE, sourceHandle: "out", targetHandle: "in" },
+  ];
+  registerAutarkTemplate();
+  try {
+    expect(upstreamLabels(NODE, canvas("curio.builtin/autk-grammar"), edges)).toEqual({ input_0: "Roads" });
+    expect(upstreamLabels(NODE, canvas(AUTARK_TEMPLATE), edges)).toEqual({ input_0: "Roads" });
+    // Any other node's rows are its own.
+    expect(upstreamLabels(NODE, canvas("curio.builtin/python-computation"), edges)).toEqual({ input_0: "Streets on a map" });
+  } finally {
+    clearAutarkTemplate();
   }
 });
 

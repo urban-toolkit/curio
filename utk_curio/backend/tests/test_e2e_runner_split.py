@@ -37,6 +37,25 @@ class ClassificationTest(unittest.TestCase):
         self.assertTrue(runner_split.dataflow_needs_webgpu(
             str(EXAMPLES / "07-autark-gpu-shader.json")))
 
+    def test_a_packages_autark_node_needs_webgpu_with_no_word_of_it_in_the_dataflow(self):
+        """Media's Mosaic Map is an Autark node by what its template declares:
+        neither its type nor its document names Autark or WebGPU. Mosaic
+        Rasters, a code node of the same package, needs neither."""
+        document = (REPO / "packages" / "curio.media@1" / "sources" / "mosaic-map.json").read_text(encoding="utf-8")
+        with tempfile.TemporaryDirectory() as folder:
+            def dataflow(name, node_type):
+                path = Path(folder) / name
+                nodes = [{"id": "map", "type": node_type, "content": document}]
+                path.write_text(json.dumps({"dataflow": {"nodes": nodes}}), encoding="utf-8")
+                self.assertIsNone(runner_split.WEBGPU_RE.search(path.read_text(encoding="utf-8")))
+                return str(path)
+
+            for name, node_type in (("bare.json", "curio.media/mosaic-map"), ("major.json", "curio.media/mosaic-map@1")):
+                self.assertTrue(runner_split.dataflow_needs_webgpu(dataflow(name, node_type)), node_type)
+            self.assertFalse(runner_split.dataflow_needs_webgpu(dataflow("code.json", "curio.media/mosaic-rasters@1")))
+        self.assertTrue(runner_split.dataflow_needs_webgpu(
+            str(EXAMPLES / "18-storage-orthorectified-imagery.json")))
+
     def test_a_vega_dataflow_does_not(self):
         self.assertFalse(runner_split.dataflow_needs_webgpu(str(DATAFLOWS / "vega.json")))
         self.assertFalse(runner_split.dataflow_needs_webgpu(

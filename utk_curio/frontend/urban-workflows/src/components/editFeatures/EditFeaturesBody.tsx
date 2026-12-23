@@ -67,11 +67,10 @@ import {
 import { crsName, drawnAmong } from "../../utils/editFeatures/layerModel";
 import LayerWorkbench, { type EditSurface, type WorkbenchLayer } from "./LayerWorkbench";
 import { CheckboxInput, FieldTheme } from "./fields";
-import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
-import { NodeType, VisInteractionType } from "../../constants";
+import { VisInteractionType } from "../../constants";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../../utils/inputSlots";
 import { EDIT_SELECTION } from "../../utils/editFeatures/mapEditSelection";
-import { circlesInto, circleTitles, linkedMaps, nodeCode, nodeName } from "../../utils/editFeatures/mapLayerEdits";
+import { circlesInto, circleTitles, isAutkMap, linkedMaps, nodeCode, nodeName } from "../../utils/editFeatures/mapLayerEdits";
 import { redoStep, undoStep, type HistoryStep } from "../../utils/nodeRuns";
 import styles from "./EditFeatures.module.css";
 
@@ -172,8 +171,7 @@ export function upstreamLabels(nodeId: string, nodes: any[], edges: any[]): Reco
   const feed = into(nodeId)[0];
   if (!feed) return {};
   const source = nodes.find((n) => n.id === feed.source);
-  const isMap = !!source && getUnversionedFlowNodeType(source) === NodeType.AUTK_GRAMMAR;
-  const sources = isMap ? into(feed.source).map((e) => e.source) : [feed.source];
+  const sources = isAutkMap(source) ? into(feed.source).map((e) => e.source) : [feed.source];
   const out: Record<string, string> = {};
   sources.forEach((id, n) => {
     const title = titleOf(id);
