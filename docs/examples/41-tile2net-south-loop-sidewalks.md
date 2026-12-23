@@ -14,10 +14,11 @@ the network and the walk's two places are pinned to the dataflow's dashboard.
 > with a working GPU stack.
 
 Tile2Net itself runs on the server, on its GPU when there is one. The first run on a Curio downloads the
-model's weights, 578 MB, and the 256 tiles of the photo that the blocks of this example hold, which the
-county's service sends in half a minute on a good day and in ten minutes or more on a slow one. With both
-there, those blocks take the model about three minutes on a CPU and far less on a GPU:
-on dev.urbantk.org's, the whole dataflow takes under half a minute.
+model's weights, 578 MB. The 256 tiles of the photo that the blocks of this example hold come with Curio.
+The tiles of other blocks are downloaded from the county's service, which sends as many in half a minute
+on a good day and in ten minutes or more on a slow one. With the weights there, the example's blocks take
+the model about three minutes on a CPU and far less on a GPU: on dev.urbantk.org's, the whole dataflow
+takes under half a minute.
 
 ## Pipeline overview
 
@@ -49,8 +50,8 @@ draws.
 
 - `data.cookcounty.aerial-photo-2025`, in the Data Catalog: Cook County's aerial photo of 2025, an
   endpoint of the Discovery Catalog with pixels of 0.15 m. The dataset holds the photo's address and no
-  picture: a map streams the tiles in view from the county's service, and only the tiles that Extract
-  Sidewalks reads are downloaded. Credit: Cook County GIS 2025 Imagery.
+  picture: a map streams the tiles in view from the county's service, and Curio keeps as files only the
+  tiles that Extract Sidewalks reads. Credit: Cook County GIS 2025 Imagery.
 - `docs/examples/data/chicago_loop.osm.pbf`: an OpenStreetMap extract for the Chicago Loop
   (© OpenStreetMap contributors, ODbL 1.0), built by `scripts/build_example_pbfs.py`.
 - `data.projectsidewalk.chicago-labels`, in the Data Catalog: Project Sidewalk's 145,880 labels of

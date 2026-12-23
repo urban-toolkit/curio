@@ -267,7 +267,7 @@
     "skip": [
       {
         "when": "external-network",
-        "reason": "The maps and Tile2Net read the photo's tiles from the county's service; the plan and apply half of this fixture still runs offline.",
+        "reason": "The maps stream the photo from the county's service, and Tile2Net's weights are downloaded on its first run; the plan and apply half of this fixture still runs offline.",
         "scope": "execution"
       },
       {
