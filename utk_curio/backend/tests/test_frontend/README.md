@@ -703,6 +703,9 @@ test_frontend/
                                    # writes nothing to the shared catalog)
   test_package_roundtrip_e2e.py    # canvas node -> package -> archive -> import -> run it
   test_package_metadata_roundtrip_e2e.py  # Node settings + package metadata survive the archive
+  test_saved_package_nodes_e2e.py  # a saved copy of each kind of node works as the node, for an
+                                   # agent and a shared dataflow's reader too; a node its package is
+                                   # too old for says to update it
   test_workflow_deps_e2e.py   # loading a dataflow auto-installs its declared packages
   test_package_libraries_offline_e2e.py  # a package's library installs on every path that adds
                                    # it: a drawer card drop (and its menu of a package's
@@ -846,10 +849,9 @@ Other things that surprise people here:
   `#pkg-meta-runtime` (`compatibility.curioRuntime`) is not carried on
   `PackagePayload`, so `PackageMetadataModal` opens it blank every time and a
   reopened modal can never show what was saved. The Node settings modal's
-  `Provenance button` checkbox is canvas-local:
-  `applyCanvasTemplateConfigToTemplateDraft` does not copy `hasProvenance` into
-  the template draft and `toApiPayload` emits no such manifest field. Asserting
-  it through an archive fails for reasons that have nothing to do with the
+  `Provenance button` checkbox is canvas-local: a saved node declares its
+  template's own `hasProvenance`, whatever the box says. Asserting the box
+  through an archive fails for reasons that have nothing to do with the
   archive.
 - **Node settings port rows have no label, id or test id**, and their class
   names are hashed CSS modules. Locate the section by its heading text and step
