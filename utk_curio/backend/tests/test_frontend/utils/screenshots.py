@@ -20,6 +20,7 @@ from .capture_waits import (
     WEBFONT_FAMILY,
     _wait_for_changes_kept,
     _wait_for_functions_read,
+    _wait_for_map_tiles,
     _wait_for_no_node_running,
     _wait_for_previews_read,
     _wait_for_reactflow_ready,
@@ -827,6 +828,8 @@ def save_workflow_test_screenshot(
     # A Data Pool shows the server's preview of its input once it has read it,
     # and its own table under "Loading preview..." until then.
     _wait_for_previews_read(page)
+    # An Autark map draws its map tiles as they come, after its node says Done.
+    _wait_for_map_tiles(page)
     _wait_for_webfont(page)
 
     # Options only when asked for: a plain capture is the call it always was.

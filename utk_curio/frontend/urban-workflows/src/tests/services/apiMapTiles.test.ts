@@ -3,7 +3,8 @@
  * route of the page it is on: a dashboard's page the dashboard's, with the
  * token of the viewer's run that made the output; a canvas its dataflow's,
  * and one with no dataflow yet a route of its own. The link opens the image to
- * whoever holds it, so the console never has it.
+ * whoever holds it, so the console never has it. An image that a tile service
+ * holds is answered with that service's address, which the page takes as it is.
  */
 import { mapTilesRoute, mintMapTiles } from "../../services/api";
 import { setOpenDataflow } from "../../services/dataflowReads";
@@ -56,6 +57,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+    delete (window as any).__CURIO_BACKEND_URL__;
     global.fetch = originalFetch;
     forgetDashboardRunFiles();
     setOpenDataflow(null);
@@ -128,6 +130,23 @@ describe("the answer", () => {
         expect(await mintMapTiles("art-1", { part: null })).toEqual({ state: "ready", ...LINK });
         answer = { status: 200, body: { ...LINK, attribution: null } };
         expect(await mintMapTiles("art-1", { part: null })).toEqual({ state: "ready", ...LINK, attribution: null });
+    });
+
+    it("has the server's address in front of its own link, and nothing in front of a tile service's", async () => {
+        (window as any).__CURIO_BACKEND_URL__ = "https://curio.example.test/app/api";
+        expect(await mintMapTiles("art-1", { part: null })).toEqual({
+            state: "ready", ...LINK, urlTemplate: `https://curio.example.test/app/api${TEMPLATE}`,
+        });
+        const { expiresIn: _none, ...given } = LINK;
+        for (const urlTemplate of [
+            "https://photos.example.test/2025/{z}/{x}/{reverseY}.v1.png?format=image%2Fpng&key=a+b",
+            "https://photos.example.test/export?bbox={bbox-epsg-3857}&size=256,256&format=image%2Fpng",
+        ]) {
+            const service = { ...given, urlTemplate, fromService: true };
+            answer = { status: 200, body: service };
+            // Nor an end: the answer names none.
+            expect(await mintMapTiles("art-1", { part: null })).toStrictEqual({ state: "ready", ...service });
+        }
     });
 
     it("says the image is being prepared", async () => {

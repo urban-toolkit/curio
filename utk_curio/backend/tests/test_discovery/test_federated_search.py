@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse, _interleave
+from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse, interleave
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, RateLimited
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 from utk_curio.backend.app.discovery.domain.resource import (
@@ -190,7 +190,7 @@ class TestBounds:
         assert legs[0]["status"] == "rate-limited"
 
     def test_the_merge_respects_the_limit(self):
-        rows = _interleave(
+        rows = interleave(
             [
                 SearchPage(resources=tuple(_row(f"a{i}") for i in range(10))),
                 SearchPage(resources=tuple(_row(f"b{i}") for i in range(10))),
@@ -200,7 +200,7 @@ class TestBounds:
         assert len(rows) == 6
 
     def test_rows_are_interleaved_so_no_portal_owns_the_first_screen(self):
-        rows = _interleave(
+        rows = interleave(
             [
                 SearchPage(resources=tuple(_row(f"a{i}") for i in range(4))),
                 SearchPage(resources=tuple(_row(f"b{i}") for i in range(4))),
@@ -210,7 +210,7 @@ class TestBounds:
         assert [r.resource_id for r in rows] == ["a0", "b0", "a1", "b1", "a2", "b2"]
 
     def test_a_short_source_does_not_stop_the_round_robin(self):
-        rows = _interleave(
+        rows = interleave(
             [
                 SearchPage(resources=(_row("a0"),)),
                 SearchPage(resources=tuple(_row(f"b{i}") for i in range(3))),

@@ -88,8 +88,9 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--catalog-root PATH` | `<repo_root>/datasets/` | Where the shared Data Catalog is read from and published to |
 | `--discovery-root PATH` | `<repo_root>/discovery/` | Where the shipped Discovery Catalog sources are read from. Your own sources stay in `.curio/discovery/` |
 | `--discovery-max-download-mb MB` | `1024` | The largest file the Discovery Catalog downloads, or adds from a bucket. A source's manifest may set a lower limit for itself |
-| `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files and downloaded street-level images |
+| `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files, downloaded street-level images and the map tiles its aerial photos keep for it |
 | `--media-cache-max-file-gb GB` | `4` | The largest file **Cache files** copies from a bucket. A collection holding a larger file is refused before any file is copied |
+| `--source-tiles-max-gb GB` | `2` | How much the map tiles of aerial photos, which nodes download, may take in `.curio/source-tiles/`, for every account together. Past it, the least recently used are removed, and downloaded again when a node reads them. A tile an account's photo keeps stays and does not count |
 | `--packages-root PATH` | `<repo_root>/packages/` | Where the shared Node Catalog is read from and published to. Start it from a copy of `packages/`: the built-in nodes are installed from it |
 | `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output dataset** toggle starts on. Users can still flip it on each node |
 | `--allow-publish` / `--no-allow-publish` | on | Whether the node, model, data, agent and skill catalogs allow Publish/Unpublish |
@@ -108,12 +109,12 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--backend-processes N` | 1 | How many backend processes serve, each keeping the dataflows it owns. Above 1 they serve behind nginx on the backend's host and port, which sends each request to the process that owns its dataflow; nginx must be on `PATH`, and `--dev` runs one. See [DEPLOYMENT.md](DEPLOYMENT.md#3-build-and-run) |
 | `--js-parallelism N` | half the host's cores, from 2 to 16 | How many JavaScript nodes the sandbox runs at once |
 | `--read-parallelism N` | the CPUs the sandbox can use, from 2 to 8 | With isolation on, how many reads the sandbox makes at once: stored rasters, geo tables and lists and dicts for the page and for JavaScript nodes' inputs, the outputs a dict of more than 1 MiB that spells `outputs` names, the table a JavaScript node's list or dict saves, a JavaScript node's result of more than 1 MiB that its code writes in a layout of its own, a dataset's extent, zip exports, Parquet files' and JSON and GeoJSON datasets' previews, Parquet files' GeoJSON or CSV exports, the first rows the agents read of a Parquet dataset, the count of a CSV, JSON or GeoJSON dataset's rows, the media URLs a saved output's rows hold, a copy's table with its paths pointed at the account it goes into, GeoPackage, OSM PBF and shapefile imports, a Discovery job's reads (a source's files combined into one table, JSON Lines files, GTFS feeds, a collection's metadata tables, OpenStreetMap layers, and remote GeoParquet files and the areas placed on them), thumbnails, and the details of a collection's files. Each read runs in a process of its own with a memory budget of 1024 MB, but the read of the outputs a node's input names, of a saved output's media URLs, of a copy's paths and a Discovery job's reads, which have the node run's (`--exec-memory-mb`). The reads of a collection's files and a Discovery job's, which adds make several at once, take every slot but one, at least one, so with two slots or more they leave one that they never take, for any other read, a view's among them. The reads that draw map tiles share the places of those, at most half of the slots, each with a memory budget of 512 MB. The smaller copies of a large raster that map tiles are drawn from are made outside the slots, each within 1024 MB: one at a time for accounts, two with 8 slots or more, and one for dashboard visitors and hosted guests together |
-| `--map-tiles-max-gb GB` | `10` | How much disk the map tiles of large rasters and of collections' raster files may take together, for every account. Past it, those of the rasters shown longest ago go first, and are made again when a map asks for them. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
+| `--map-tiles-max-gb GB` | `10` | How much disk the map tiles Curio makes of large rasters and of collections' raster files may take together in `.curio/data/map-tiles/`, for every account. Past it, those of the rasters shown longest ago go first, and are made again when a map asks for them. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
 | `--package-workers N` | half the host's cores, from 2 to 8 | How many package backend handlers run at once |
 | `--js-registry-url URL` | none | The npm registry a package build fetches JavaScript dependencies from: every request, and every redirect the registry answers with, stays at this URL or under it. Without one, a build that needs a JavaScript dependency is refused |
 | `--js-block-unpinned` / `--no-js-block-unpinned` | off | Whether a package build refuses a JavaScript dependency without a pinned version, rather than warning |
 | `--db-pool-size N` / `--db-pool-overflow N` / `--db-pool-timeout SECONDS` | 64 / 128 / 30 | The backend's database connections: how many it keeps open, how many more it may open while those are all in use, and how long a request waits for one |
-| `--proxy-hops N` | 0 | How many reverse proxies in front of the backend add the visitor's address to `X-Forwarded-For`. The limits per address (sign-in attempts, error reports, a dashboard's runs, map tiles) then read it there. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
+| `--proxy-hops N` | 0 | How many reverse proxies in front of the backend add the visitor's address to `X-Forwarded-For`. The limits per address (sign-in attempts, error reports, a dashboard's runs, map tiles, the tiles nodes download of aerial photos) then read it there. See [DEPLOYMENT.md](DEPLOYMENT.md#security-checklist) |
 | `--shared-guest-name NAME` / `--shared-guest-username NAME` | `Shared Guest` / `guest_shared` | The shared guest, the one account every guest sign-in uses. A new username gives guests a new, empty account |
 | `--guest-packages PACKAGES` | none | The catalog packages every guest has, by folder name with commas between them, such as `model.curio.sam3@1`. Each start adds them, with the packages they need, to the shared guest's account, installs their libraries with the examples', and takes off what an earlier start added that the list no longer names. A name that is not a package of the catalog stops the start. See [DEPLOYMENT.md](DEPLOYMENT.md#packages-every-guest-has) |
 | `--log-to-stdout` / `--no-log-to-stdout` | on | Whether the backend and sandbox write their logs to their output, which the launcher keeps in its own log, or to `utk_curio/logs/` |
@@ -589,6 +590,9 @@ opens them again.
 
 **Run All** runs every node. A node's **Play** button, or Ctrl+Enter (Cmd+Enter
 on a Mac), runs that node and the nodes above it whose output is out of date.
+An output is out of date once something that made it changed: the code, a widget
+value, a selection or a connection of its node or of a node above it. A node run
+again with nothing changed leaves the outputs below it in use.
 
 A code node whose code, inputs, packages and the datasets it reads are those of
 a result you ran it to in the last 7 days, on the same version of Curio, shows
@@ -2170,14 +2174,27 @@ menu of layers and its legend, and an object sets each apart:
 A map's `basemap` draws web map tiles under its layers, fetched as the view
 moves. Its `source` is a preset, `esriWorldImagery` for aerial imagery,
 `openStreetMap`, or `osmLight` and `osmDark`, OpenStreetMap's tiles muted
-light or dark, or a source of your own: a `urlTemplate` with `{z}`, `{x}` and
-`{y}`, and the `attribution` its provider asks for. The attribution shows on
-the map, and each provider sets its own terms of use. `opacity` runs from 0 to
-1, and `title`, `Basemap` by default, names the tiles in the map's menu of
-layers, where they can be hidden.
+light or dark, or a source of your own: a `urlTemplate` and the `attribution`
+its provider asks for. The attribution shows on the map, and each provider sets
+its own terms of use. `opacity` runs from 0 to 1, and `title`, `Basemap` by
+default, names the tiles in the map's menu of layers, where they can be hidden.
 
 ```json
 {"map": {"basemap": {"source": "osmLight", "opacity": 0.8}, "layerRefs": [{"dataRef": "input_0"}]}}
+```
+
+A `urlTemplate` names a tile by its zoom, column and row, `{z}`, `{x}` and
+`{y}`, or by its four edges in Web Mercator meters, `{bbox-epsg-3857}`, as a WMS
+and an ArcGIS image service take them:
+
+```json
+{"map": {
+  "basemap": {"source": {
+    "urlTemplate": "https://maps.example.org/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=photo&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg",
+    "attribution": "The city's aerial photo"
+  }},
+  "layerRefs": [{"dataRef": "input_0"}]
+}}
 ```
 
 ### Large rasters as map tiles
@@ -2196,7 +2213,9 @@ service stands otherwise:
 ```
 
 The image lies under all the map's layers, and the map opens framed on both. To
-draw the image alone, write `"layerRefs": []`. The input is one of:
+draw the image alone, write `"layerRefs": []`; the **Mosaic Map** node of the
+[Media package](../packages/curio.media@1/README.md) opens with that map
+written. The input is one of:
 
 - a raster a node returns, as a `rasterio` dataset;
 - a GeoTIFF of the Data Catalog, from its Data Loading node;
@@ -2204,6 +2223,10 @@ draw the image alone, write `"layerRefs": []`. The input is one of:
   of its rows, such as one year's from a Python node:
   `return input_0[input_0["year"] == 2022]`. The files its rows name, by their
   `dataset_id` and `file_id`, draw side by side as one image.
+
+An endpoint of the Discovery Catalog, such as an aerial photo, draws by the same
+form, straight from its service: see
+[Map tiles from an endpoint](#map-tiles-from-an-endpoint).
 
 **Colors.** The image draws the raster's red, green and blue bands, by the
 colors its file names, else its first three. A raster of one or two bands draws
@@ -2229,13 +2252,14 @@ dashboard. One that reads its cells from other files shows in the dataflow only
 to those who may open these files. A collection's images show to the dataflow's
 owner and the editors they invited, and, with the map pinned, to everyone who
 opens the dashboard or the dataflow. Anyone else sees the map's other layers,
-and a message that says who can see the images.
+and a message that says that pinning the map shows them the images.
 
 **Limits.**
 
 - A map draws one image this way.
-- It is an image only: it has no color map, legend, hover or picking. Draw a
-  raster you color by value as a layer (see [Its input](#its-input)).
+- It is an image only: it has no color map or legend, and shows no value under
+  the pointer. Draw a raster you color by value as a layer (see
+  [Its input](#its-input)).
 - The bands drawn hold at most 6 GB uncompressed, such as 44,000 by 44,000
   cells of three 8-bit bands. Crop a larger raster, or keep fewer rows of a
   collection, in a node before the map.
@@ -2249,6 +2273,38 @@ An image of up to 4096 by 4096 cells also draws as a layer in true color, with
 `rgbBands` (see [GeoTIFF rasters](#geotiff-rasters)). Use that layer for an
 image that goes between the map's other layers, or whose colors each mark a
 class and need a legend.
+
+### Map tiles from an endpoint
+
+A `basemap` also draws an endpoint of the Discovery Catalog, such as the aerial
+photo of a city ([Request sources](DISCOVERY-CATALOG.md#request-sources)). Add
+the endpoint to your Data Catalog. In the dataflow, open **Data Catalog** in the
+top bar and click **Add to project** on it, then drag it from the left panel's
+**Data Catalog** onto the canvas for a Data Loading node that loads it. Connect
+an Autark node, which starts with this document:
+
+```json
+{"map": {
+  "basemap": {"source": {"urlTemplate": "input_0", "attribution": ""}},
+  "layerRefs": []
+}}
+```
+
+The map streams the tiles in view straight from the endpoint's service, in the
+browser of whoever opens it. It opens on its layers, or on the whole photo when
+it has none. When the `attribution` is `""`, it shows the credit the photo's
+publisher asks for. Where the service gives no tile, the map shows a gap, and it
+asks again for the tiles in view after a timeout or a server error. A map draws
+one endpoint this way.
+
+To draw the photo on a map that does not have it as an input, open its details in
+the Data Catalog, copy its **Address for maps**, and write it as the map's
+`urlTemplate`, with the `attribution` its publisher asks for and the photo's
+**Zooms** as the source's `minZoom` and `maxZoom`.
+
+Once the owner of the dataflow has added the endpoint to it with **Add to
+project**, everyone who may open the dataflow sees the photo. With the map
+pinned, everyone who opens the dashboard does.
 
 ### Regions, trips and buildings
 
@@ -2689,6 +2745,7 @@ The first matching rule wins:
 
 | the input has | you get |
 |---|---|
+| a photo its service gives as map tiles: a layer of one row whose `ext` is `tiles` | a map of that photo: a basemap that names the input. The input's other layers lie over it, drawn as the rules below say. Of several photos, the first |
 | two or more layers with geometry | a map with one layer per table |
 | one layer with a quantitative column | a map coloured by the first quantitative column, `interpolateViridis`, its legend titled with the column |
 | one layer with a nominal column | a map coloured by the first nominal column, `schemeTableau10`, its legend titled with the column |
@@ -2896,7 +2953,8 @@ the page opens.
   and videos a Simple View tile shows come from the server, to a viewer with no account
   too: the page reads each through a link to that one file, and no other file of yours.
   So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
-  that image alone. Only its owner edits its layout.
+  that image alone. An [endpoint's map tiles](#map-tiles-from-an-endpoint) come straight
+  from its service. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either
@@ -2963,13 +3021,13 @@ For the full guide, covering the storage layers, the action matrix, computed dat
 
 ## Discovery Catalog
 
-The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
+The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. Its **endpoints** are aerial photos of several places: you add a whole photo in one click, an Autark map streams it straight from its service, and a node downloads the map tiles of it that it reads. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
 
 Sources are JSON manifests under `<repo_root>/discovery/`, relocated with **`--discovery-root`** the same way `--catalog-root` relocates the dataset catalog, and under `.curio/discovery/` for your own. Users cannot import one from the app.
 
 A Docker deployment can also run a mount service for buckets beside Curio, `docker-compose.bucket-mounts.yml` ([DEPLOYMENT.md § Bucket mounts](DEPLOYMENT.md#bucket-mounts)). Curio then starts with **`--bucket-mounts-dir`**, the folder where the service's mounts appear in Curio's container (`/bucket-mounts`), and **`--bucket-mount-socket`**, the service's control socket (`/run/curio-bucket-mounts/rc.sock`): both, or neither. Curio tests the service as it starts, and `/monitor` shows the outcome under Deployment, as **Bucket mounts**. A public S3 bucket's files are then read in place, through its mount, with no **Cache files**.
 
-For the full guide, covering searching, downloading, storage sources, collections, street-level images, models, API tokens step by step, and the Dataset Finder, see [docs/DISCOVERY-CATALOG.md](DISCOVERY-CATALOG.md).
+For the full guide, covering searching, downloading, storage sources, collections, street-level images, aerial photos, models, API tokens step by step, and the Dataset Finder, see [docs/DISCOVERY-CATALOG.md](DISCOVERY-CATALOG.md).
 
 ## Model Catalog
 

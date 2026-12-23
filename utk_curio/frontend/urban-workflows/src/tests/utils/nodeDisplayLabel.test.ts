@@ -30,8 +30,8 @@ function descriptor(id: string, label: string): NodeDescriptor {
 describe("resolveNodeDisplayLabel (node-type → display name)", () => {
   test("derives a non-empty label from the node type", () => {
     // A real (non-numeric) node type always resolves to a non-empty name; in the
-    // running app the populated registry maps it to a human label (e.g. "Data
-    // Transformation"), here it falls back to the type slug.
+    // running app the populated registry maps it to a human label (e.g. "Python
+    // Computation"), here it falls back to the type slug.
     expect(resolveNodeDisplayLabel({ nodeType: NodeType.PYTHON_COMPUTATION })).toBeTruthy();
   });
 

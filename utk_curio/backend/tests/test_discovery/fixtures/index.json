@@ -1,4 +1,58 @@
 {
+  "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/13/3191/1912": {
+    "file": "usgs/tiles.zip",
+    "headers": {
+      "Content-Length": "15710",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "0d00007780000c77.jpg",
+    "status": 200
+  },
+  "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/15/12536/9373": {
+    "file": "usgs/tiles.zip",
+    "headers": {
+      "Content-Length": "33203",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "0f000249d00030f8.jpg",
+    "status": 200
+  },
+  "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/16/25072/18746": {
+    "file": "usgs/tiles.zip",
+    "headers": {
+      "Content-Length": "30075",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "10000493a00061f0.jpg",
+    "status": 200
+  },
+  "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/16/25072/18747": {
+    "file": "usgs/tiles.zip",
+    "headers": {
+      "Content-Length": "30662",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "10000493b00061f0.jpg",
+    "status": 200
+  },
+  "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/16/25073/18746": {
+    "file": "usgs/tiles.zip",
+    "headers": {
+      "Content-Length": "30216",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "10000493a00061f1.jpg",
+    "status": 200
+  },
+  "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/16/25073/18747": {
+    "file": "usgs/tiles.zip",
+    "headers": {
+      "Content-Length": "30756",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "10000493b00061f1.jpg",
+    "status": 200
+  },
   "https://bucket.test/?list-type=2&max-keys=1000&prefix=": {
     "file": "remote_parquet/listing-all.xml",
     "headers": {
@@ -214,6 +268,69 @@
       "Content-Length": "34",
       "Content-Type": "text/csv"
     },
+    "status": 200
+  },
+  "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857&BBOX=111292.313183%2C5131064.834727%2C111368.750212%2C5131141.271756&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "france/tiles.zip",
+    "headers": {
+      "Content-Length": "1651",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "1300405b0002f9c7.jpg",
+    "status": 200
+  },
+  "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857&BBOX=244598.490513%2C5811660.134579%2C249490.460323%2C5816552.104389&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "france/tiles.zip",
+    "headers": {
+      "Content-Length": "15513",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "0d00010320000b5b.jpg",
+    "status": 200
+  },
+  "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857&BBOX=261567.510792%2C6249950.054766%2C261643.94782%2C6250026.491794&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "france/tiles.zip",
+    "headers": {
+      "Content-Length": "12385",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130040d5e002c099.jpg",
+    "status": 200
+  },
+  "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857&BBOX=261567.510792%2C6249950.054766%2C261720.384848%2C6250102.928822&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "france/tiles.zip",
+    "headers": {
+      "Content-Length": "16473",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "1200206af001604c.jpg",
+    "status": 200
+  },
+  "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857&BBOX=261567.510792%2C6250026.491794%2C261643.94782%2C6250102.928822&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "france/tiles.zip",
+    "headers": {
+      "Content-Length": "12254",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130040d5e002c098.jpg",
+    "status": 200
+  },
+  "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857&BBOX=261643.94782%2C6249950.054766%2C261720.384848%2C6250026.491794&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "france/tiles.zip",
+    "headers": {
+      "Content-Length": "12143",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130040d5f002c099.jpg",
+    "status": 200
+  },
+  "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&CRS=EPSG%3A3857&BBOX=261643.94782%2C6250026.491794%2C261720.384848%2C6250102.928822&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "france/tiles.zip",
+    "headers": {
+      "Content-Length": "11500",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130040d5f002c098.jpg",
     "status": 200
   },
   "https://data.urbantk.org/idot/?list-type=2&max-keys=1000&prefix=&delimiter=%2F": {
@@ -12417,6 +12534,411 @@
     },
     "status": 200
   },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-10018754.171395%2C5009377.085697%2C-9862211.137467%2C5165920.119625&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "080000040000005f.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-10018754.171395%2C5165920.119625%2C-9862211.137467%2C5322463.153553&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "080000040000005e.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9705668.103539%2C5009377.085697%2C-9549125.06961%2C5165920.119625&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "080000042000005f.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9705668.103539%2C5009377.085697%2C-9627396.586575%2C5087648.602661&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008400000bf.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9705668.103539%2C5087648.602661%2C-9627396.586575%2C5165920.119625&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008400000be.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9705668.103539%2C5165920.119625%2C-9549125.06961%2C5322463.153553&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "080000042000005e.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9705668.103539%2C5165920.119625%2C-9627396.586575%2C5244191.636589&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008400000bd.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754052.742443%2C5142606.825998%2C-9753976.305415%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "20197",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d87002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754129.179471%2C5142606.825998%2C-9754052.742443%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "15778",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d86002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754205.6165%2C5142606.825998%2C-9754129.179471%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "17646",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d85002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754282.053528%2C5142606.825998%2C-9754205.6165%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "14209",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d84002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142377.514914%2C-9754282.053528%2C5142453.951942&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "14692",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f933.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142453.951942%2C-9754282.053528%2C5142530.38897&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "16329",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f932.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142530.38897%2C-9754282.053528%2C5142606.825998&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "16684",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f931.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142606.825998%2C-9754282.053528%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "18619",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142377.514914%2C-9754282.053528%2C5142530.38897&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "20002",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "1200106c10017c99.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142377.514914%2C-9754358.490556%2C5142453.951942&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "12828",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f933.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142453.951942%2C-9754358.490556%2C5142530.38897&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "18134",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f932.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142530.38897%2C-9754282.053528%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "22049",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "1200106c10017c98.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142530.38897%2C-9754358.490556%2C5142606.825998&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "17948",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f931.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142606.825998%2C-9754358.490556%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "17308",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142377.514914%2C-9754434.927584%2C5142453.951942&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "16465",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f933.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142453.951942%2C-9754434.927584%2C5142530.38897&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "15101",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f932.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142530.38897%2C-9754434.927584%2C5142606.825998&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "13512",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f931.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142606.825998%2C-9754434.927584%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "12025",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142377.514914%2C-9754282.053528%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "17980",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008360000be4c.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142377.514914%2C-9754434.927584%2C5142530.38897&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "18865",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "1200106c00017c99.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142377.514914%2C-9754511.364613%2C5142453.951942&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "15246",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f933.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142453.951942%2C-9754511.364613%2C5142530.38897&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "14165",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f932.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142530.38897%2C-9754434.927584%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "16243",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "1200106c00017c98.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142530.38897%2C-9754511.364613%2C5142606.825998&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "15842",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f931.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142606.825998%2C-9754511.364613%2C5142683.263027&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "12316",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9783939.620503%2C5009377.085697%2C-9705668.103539%2C5087648.602661&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "10805",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008300000bf.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9783939.620503%2C5087648.602661%2C-9705668.103539%2C5165920.119625&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "74154",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008300000be.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9783939.620503%2C5165920.119625%2C-9705668.103539%2C5244191.636589&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "13079",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008300000bd.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9788831.590313%2C5131676.330954%2C-9783939.620503%2C5136568.300764&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "22323",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "0d000082f0000be6.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9823992.623324%2C5081839.388512%2C-9823916.186296%2C5081915.82554&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "1300209f4002fc4b.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9862211.137467%2C5009377.085697%2C-9705668.103539%2C5165920.119625&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "33071",
+      "Content-Type": "image/png"
+    },
+    "member": "080000041000005f.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9862211.137467%2C5009377.085697%2C-9783939.620503%2C5087648.602661&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008200000bf.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9862211.137467%2C5087648.602661%2C-9783939.620503%2C5165920.119625&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "28583",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008200000be.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9862211.137467%2C5165920.119625%2C-9705668.103539%2C5322463.153553&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "11506",
+      "Content-Type": "image/png"
+    },
+    "member": "080000041000005e.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9862211.137467%2C5165920.119625%2C-9783939.620503%2C5244191.636589&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "25644",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008200000bd.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9940482.654431%2C5009377.085697%2C-9862211.137467%2C5087648.602661&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008100000bf.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9940482.654431%2C5087648.602661%2C-9862211.137467%2C5165920.119625&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008100000be.png",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9940482.654431%2C5165920.119625%2C-9862211.137467%2C5244191.636589&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/tiles.zip",
+    "headers": {
+      "Content-Length": "854",
+      "Content-Type": "image/png"
+    },
+    "member": "09000008100000bd.png",
+    "status": 200
+  },
   "https://graph.mapillary.com/images?bbox=-87.642%2C41.918%2C-87.639%2C41.92&fields=id%2Ccaptured_at%2Ccompass_angle%2Ccomputed_geometry%2Cgeometry%2Csequence%2Cis_pano%2Ccreator&is_pano=true&start_captured_at=2023-01-01T00%3A00%3A00Z&limit=2000": {
     "file": "mapillary/03.json",
     "headers": {
@@ -13197,6 +13719,69 @@
     },
     "status": 200
   },
+  "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export?bbox=-8236319.108813%2C4974368.926743%2C-8236242.671784%2C4974445.363771&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpg&f=image": {
+    "file": "newyorkstate/tiles.zip",
+    "headers": {
+      "Content-Length": "14461",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130025b1700301c9.jpg",
+    "status": 200
+  },
+  "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export?bbox=-8236319.108813%2C4974445.363771%2C-8236242.671784%2C4974521.800799&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpg&f=image": {
+    "file": "newyorkstate/tiles.zip",
+    "headers": {
+      "Content-Length": "17202",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130025b1700301c8.jpg",
+    "status": 200
+  },
+  "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export?bbox=-8236395.545841%2C4974368.926743%2C-8236242.671784%2C4974521.800799&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpg&f=image": {
+    "file": "newyorkstate/tiles.zip",
+    "headers": {
+      "Content-Length": "22999",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "120012d8b00180e4.jpg",
+    "status": 200
+  },
+  "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export?bbox=-8236395.545841%2C4974368.926743%2C-8236319.108813%2C4974445.363771&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpg&f=image": {
+    "file": "newyorkstate/tiles.zip",
+    "headers": {
+      "Content-Length": "20678",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130025b1600301c9.jpg",
+    "status": 200
+  },
+  "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export?bbox=-8236395.545841%2C4974445.363771%2C-8236319.108813%2C4974521.800799&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpg&f=image": {
+    "file": "newyorkstate/tiles.zip",
+    "headers": {
+      "Content-Length": "23625",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130025b1600301c8.jpg",
+    "status": 200
+  },
+  "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export?bbox=-8443539.892494%2C5273543.455451%2C-8438647.922683%2C5278435.425261&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpg&f=image": {
+    "file": "newyorkstate/tiles.zip",
+    "headers": {
+      "Content-Length": "18242",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "0d00009420000bc9.jpg",
+    "status": 200
+  },
+  "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/export?bbox=-8516002.195308%2C5086349.17318%2C-8515925.75828%2C5086425.610209&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpg&f=image": {
+    "file": "newyorkstate/tiles.zip",
+    "headers": {
+      "Content-Length": "2419",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130024ccc002fc10.jpg",
+    "status": 200
+  },
   "https://overturemaps-us-west-2.s3.us-west-2.amazonaws.com/release/2000-01-01.0/theme=buildings/type=building/part-00000-synthetic.zstd.parquet bytes=0-11272": {
     "file": "overture/ranges/buildings-part-00000-synthetic-0-11272.bin",
     "headers": {
@@ -13273,6 +13858,69 @@
       "Content-Type": "application/octet-stream"
     },
     "status": 206
+  },
+  "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage?bbox=-4806131.027487%2C-2620337.766644%2C-4806054.590459%2C-2620261.329616&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpgpng&f=image": {
+    "file": "riodejaneiro/tiles.zip",
+    "headers": {
+      "Content-Length": "12593",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130030a6300485e8.jpg",
+    "status": 200
+  },
+  "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage?bbox=-4806131.027487%2C-2620414.203672%2C-4806054.590459%2C-2620337.766644&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpgpng&f=image": {
+    "file": "riodejaneiro/tiles.zip",
+    "headers": {
+      "Content-Length": "16673",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130030a6300485e9.jpg",
+    "status": 200
+  },
+  "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage?bbox=-4806207.464515%2C-2620337.766644%2C-4806131.027487%2C-2620261.329616&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpgpng&f=image": {
+    "file": "riodejaneiro/tiles.zip",
+    "headers": {
+      "Content-Length": "11681",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130030a6200485e8.jpg",
+    "status": 200
+  },
+  "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage?bbox=-4806207.464515%2C-2620414.203672%2C-4806054.590459%2C-2620261.329616&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpgpng&f=image": {
+    "file": "riodejaneiro/tiles.zip",
+    "headers": {
+      "Content-Length": "16334",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "12001853100242f4.jpg",
+    "status": 200
+  },
+  "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage?bbox=-4806207.464515%2C-2620414.203672%2C-4806131.027487%2C-2620337.766644&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpgpng&f=image": {
+    "file": "riodejaneiro/tiles.zip",
+    "headers": {
+      "Content-Length": "13855",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130030a6200485e9.jpg",
+    "status": 200
+  },
+  "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage?bbox=-4809035.634562%2C-2642963.127017%2C-4808959.197534%2C-2642886.689988&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpgpng&f=image": {
+    "file": "riodejaneiro/tiles.zip",
+    "headers": {
+      "Content-Length": "1686",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130030a3d0048710.jpg",
+    "status": 200
+  },
+  "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/exportImage?bbox=-4838158.142339%2C-2622095.818295%2C-4833266.172528%2C-2617203.848484&bboxSR=3857&imageSR=3857&size=256%2C256&format=jpgpng&f=image": {
+    "file": "riodejaneiro/tiles.zip",
+    "headers": {
+      "Content-Length": "15909",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "0d0000c230001217.jpg",
+    "status": 200
   },
   "https://portal.test/archive.zip": {
     "file": "download/crimes.csv",
@@ -13897,6 +14545,69 @@
       "Content-Type": "application/octet-stream"
     },
     "status": 206
+  },
+  "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857&BBOX=489732.040223%2C6638938.091709%2C489808.477251%2C6639014.528737&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "netherlands/tiles.zip",
+    "headers": {
+      "Content-Length": "1651",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130041907002acb8.jpg",
+    "status": 200
+  },
+  "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857&BBOX=544690.26356%2C6867866.991423%2C544766.700588%2C6867943.428451&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "netherlands/tiles.zip",
+    "headers": {
+      "Content-Length": "20563",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130041bd6002a105.jpg",
+    "status": 200
+  },
+  "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857&BBOX=544690.26356%2C6867866.991423%2C544843.137617%2C6868019.86548&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "netherlands/tiles.zip",
+    "headers": {
+      "Content-Length": "25699",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "120020deb0015082.jpg",
+    "status": 200
+  },
+  "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857&BBOX=544690.26356%2C6867943.428451%2C544766.700588%2C6868019.86548&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "netherlands/tiles.zip",
+    "headers": {
+      "Content-Length": "23414",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130041bd6002a104.jpg",
+    "status": 200
+  },
+  "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857&BBOX=544766.700588%2C6867866.991423%2C544843.137617%2C6867943.428451&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "netherlands/tiles.zip",
+    "headers": {
+      "Content-Length": "22901",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130041bd7002a105.jpg",
+    "status": 200
+  },
+  "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857&BBOX=544766.700588%2C6867943.428451%2C544843.137617%2C6868019.86548&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "netherlands/tiles.zip",
+    "headers": {
+      "Content-Length": "17604",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130041bd7002a104.jpg",
+    "status": 200
+  },
+  "https://service.pdok.nl/hwh/luchtfotorgb/wms/v1_0?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=2026_orthoHR&STYLES=&CRS=EPSG%3A3857&BBOX=582144.40742%2C6829189.855111%2C587036.37723%2C6834081.824921&WIDTH=256&HEIGHT=256&FORMAT=image%2Fjpeg": {
+    "file": "netherlands/tiles.zip",
+    "headers": {
+      "Content-Length": "24602",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "0d00010770000a8b.jpg",
+    "status": 200
   },
   "https://services7.arcgis.com/p0Gk2nDbPs7KEqSZ/arcgis/rest/services/CityZipCodeBoundary_1/FeatureServer/replicafilescache/CityZipCodeBoundary_1_2764593636677654684.geojson": {
     "file": "download/santa-fe-zip-boundary.geojson",

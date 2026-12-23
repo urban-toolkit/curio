@@ -3185,6 +3185,28 @@ def write_node_code(user, project_id: str, node_id: str, body: dict) -> dict:
     ))
 
 
+def change_dataflow(user, project_id: str, body: dict) -> dict:
+    """A program's change (``changes.py``): what it wants (``to``) in place of
+    what it read (``from``), made on the dataflow as it is now, all of it or
+    none, as one version named ``label``. Answers with the dataflow then."""
+    from utk_curio.backend.app.collaboration import doc_mapping, history
+    from utk_curio.backend.app.projects import changes
+
+    own, ukey = _history_to_change(user, project_id)
+    label = str(body.get("label") or "").strip() or "Changed by a program"
+
+    def made() -> dict:
+        with storage.spec_write_lock(ukey, own), history.holding(ukey, own):
+            live = dataflow_docs.live(ukey, own)
+            flow = changes.landed(body.get("from"), body.get("to"), live.get("dataflow") or {})
+            dataflow_docs.put(ukey, own, {**live, "dataflow": flow}, over=live,
+                              actor=dataflow_docs.person(_user_dir_key(user), "change"),
+                              point={"kind": history.EDIT, "what": label, "by": _history_person(user)})
+            return {"dataflow": doc_mapping.owned(dataflow_docs.live(ukey, own)["dataflow"])}
+
+    return _history_errors(made)
+
+
 def clear_history(user, project_id: str, point_id: str) -> dict:
     """The owner clears the history before the version *point_id*: a hosted
     guest, its own copy's."""

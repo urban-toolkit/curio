@@ -507,6 +507,11 @@ export interface AgentApplyResult {
   installedCoord?: string;
   /** dataset.install: the installed dataset. */
   installedDataset?: { id: string; name: string };
+  /** discovery.acquire: the dataset it brought into the Data Catalog, none
+   * while its job still runs. */
+  datasetId?: string | null;
+  /** discovery.acquire: that job, none when the dataset was there already. */
+  jobId?: string | null;
   /** package.install / package.draft.apply: the installed package. */
   installedPackage?: { dirName: string; name: string; replaced?: boolean };
   /** package.draft.apply (dev/89): the requested nodes inserted after the

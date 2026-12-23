@@ -1,7 +1,7 @@
 """What a capture waits for first: the dataflow a canvas page opens, the
 viewport fit, toasts swept away, the webfont, no node running, the server
-holding the tab's last change, and each Data Pool's preview read. Also a
-viewport that has landed after a move.
+holding the tab's last change, each Data Pool's preview read, and each Autark
+map's map tiles come. Also a viewport that has landed after a move.
 """
 
 import contextlib
@@ -511,6 +511,39 @@ def _wait_for_previews_read(page) -> bool:
     try:
         page.wait_for_function(_PREVIEWS_READ_JS, timeout=PREVIEWS_READ_TIMEOUT_MS)
         return True
+    except Exception:  # noqa: BLE001 - a settle wait must never fail a test
+        return False
+
+
+#: How long a capture waits for the map tiles of the Autark maps on the page.
+MAP_TILES_TIMEOUT_MS = 60000
+
+# False while a map on the page still waits for a map tile its view needs, then
+# 'drawn' once every one of them draws its own image, or 'refused' when one
+# never will (autkMapState's ``drawnTilesOf``). A map with no tiles, or whose
+# tiles are hidden in its layer menu, has none to wait for.
+_MAP_TILES_JS = """() => {
+    const tiles = [...document.querySelectorAll('.react-flow__node')].flatMap((node) => {
+        const id = node.getAttribute('data-id');
+        return (window.__curio_mapViews?.(id) ?? []).map((_, map) => window.__curio_mapDrawing(id, map)?.tiles);
+    }).filter((drawn) => drawn?.shown);
+    if (!tiles.every((drawn) => drawn.settled)) return false;
+    return tiles.every((drawn) => drawn.ready === drawn.selected && drawn.missing === 0) ? 'drawn' : 'refused';
+}"""
+
+
+def _wait_for_map_tiles(page) -> bool:
+    """Wait until every Autark map on the page has the map tiles its view needs,
+    which come after its node says Done, so a frame shows its whole image, not
+    the part that came first. Returns whether each tile came.
+
+    Never raises: a tile that never comes shows up as a diff, and the shipped
+    dataflows' test asks for the answer (``test_node_execution``).
+    """
+    try:
+        # On a timer: one look reads every layer of every map.
+        came = page.wait_for_function(_MAP_TILES_JS, polling=250, timeout=MAP_TILES_TIMEOUT_MS)
+        return came.json_value() == "drawn"
     except Exception:  # noqa: BLE001 - a settle wait must never fail a test
         return False
 

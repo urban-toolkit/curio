@@ -377,6 +377,8 @@ export function acquireKey(sourceId: string, resourceId: string): string {
  */
 const acquisitions = {
   jobs: {} as Record<string, DiscoveryAcquireJob>,
+  /** The starts the server has not answered yet. */
+  starting: {} as Record<string, Promise<DiscoveryAcquireStart>>,
   timers: {} as Record<string, ReturnType<typeof setTimeout>>,
   settled: {} as Record<string, Array<(job: DiscoveryAcquireJob) => void>>,
   listeners: new Set<() => void>(),
@@ -433,15 +435,28 @@ function follow(key: string, jobId: string, delay: number): void {
  * call `onSettled` with the job's terminal state either way: `completed`
  * (with the dataset, also when it was already held), `failed`, `refused` or
  * `cancelled`. A request refused before any job exists settles as a `failed`
- * job on the row.
+ * job on the row. A double click is one start: its second click comes before
+ * the server has answered the first.
  */
-export async function startDiscoveryAcquire(
+export function startDiscoveryAcquire(
   dirName: string,
   resourceId: string,
   opts: DiscoveryAcquireBody = {},
   onSettled?: (job: DiscoveryAcquireJob) => void,
 ): Promise<DiscoveryAcquireStart> {
   const key = acquireKey(dirName, resourceId);
+  return (acquisitions.starting[key] ??= askToAcquire(key, dirName, resourceId, opts, onSettled).finally(() => {
+    delete acquisitions.starting[key];
+  }));
+}
+
+async function askToAcquire(
+  key: string,
+  dirName: string,
+  resourceId: string,
+  opts: DiscoveryAcquireBody,
+  onSettled?: (job: DiscoveryAcquireJob) => void,
+): Promise<DiscoveryAcquireStart> {
   if (onSettled) (acquisitions.settled[key] ??= []).push(onSettled);
   // One job per row: its progress, its result and its Cancel are keyed by the
   // row, so a second start while one runs is the one already running.
@@ -502,6 +517,7 @@ export async function startDiscoveryAcquire(
 export function resetDiscoveryAcquisitions(): void {
   Object.values(acquisitions.timers).forEach(clearTimeout);
   acquisitions.jobs = {};
+  acquisitions.starting = {};
   acquisitions.timers = {};
   acquisitions.settled = {};
   acquisitions.listeners.forEach((listener) => listener());

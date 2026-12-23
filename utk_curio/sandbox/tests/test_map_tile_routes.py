@@ -433,6 +433,43 @@ def test_a_table_of_raster_files_is_opened_in_two_calls(sandbox, monkeypatch):
     assert _near(seen[0], RED) and _near(seen[1], GREEN) and _near(seen[2], BLUE), seen
 
 
+def test_a_photo_that_comes_as_map_tiles_is_told_by_its_datasets_id(sandbox, monkeypatch):
+    """Its one row, as ``curio_load_collection`` gives it, is a raster's with a
+    file's id and no path. Nothing of the photo is opened."""
+    from utk_curio.sandbox.app import api
+    from utk_curio.sandbox.util.collections import make_collection_helpers
+
+    from .test_collection_helpers import write_index
+    from .test_source_tiles import NORTH_WEST, PHOTO
+
+    row = {
+        "file_id": NORTH_WEST.file_id, "relpath": "photo", "name": "A photo", "ext": "tiles", "kind": "raster",
+        "zoom": NORTH_WEST.z,
+    }
+    index = write_index(sandbox.folder / "photo.parquet", [row], geo=True)
+    helpers = make_collection_helpers(lambda _id: str(index), {PHOTO: {"kind": "rasters"}}, None)
+    with monkeypatch.context() as in_a_node:
+        # A node reads the index in a process of its own.
+        in_a_node.setattr(api, "_isolation_state", False)
+        photo = helpers["curio_load_collection"](PHOTO)
+    assert photo[["kind", "ext", "path"]].values.tolist() == [["raster", "tiles", None]]
+
+    assert sandbox.opening(sandbox.stored(photo)) == (200, {"state": "collections", "collections": [PHOTO]})
+    assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
+
+
+def test_the_tiles_a_node_downloaded_of_a_photo_are_no_raster(sandbox):
+    """Each row of the table ``curio_load_tiles`` gives is a picture's, though
+    it names the photo's dataset too."""
+    from .test_source_tiles import NORTH_EAST, NORTH_WEST, PHOTO, loader, named, photo_row
+
+    tiles = loader(named(NORTH_WEST, NORTH_EAST), zoom=16)(photo_row(), zoom=16)
+    assert tiles[["kind", "dataset_id"]].values.tolist() == [["image", PHOTO]] * 2
+
+    assert sandbox.opening(sandbox.stored(tiles)) == _refused(422, "not-a-raster", "it has no raster file")
+    assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
+
+
 def test_a_planted_path_or_no_data_value_opens_nothing(sandbox, monkeypatch):
     """A table with the path of another raster beside each id, and a no-data
     value, is answered as the ids alone are, by a key that is of every file and
@@ -460,7 +497,7 @@ def test_a_collection_whose_files_cannot_be_read_is_refused(here, monkeypatch):
     for given, refused in (
         ({"collections": {}, "indexes": {}}, _refused(422, "not-available", (
             "its collection 'scenes' is not available in this environment; "
-            "add it from the Discovery Catalog, then run the node that loads it again"))),
+            "add it again if the Discovery Catalog still has it, then run the node that loads it"))),
         ({"collections": {"scenes": {**entry, "unavailable": "the mount is down"}}}, _refused(503, "unavailable", (
             "its collection 'scenes' is read in place from its bucket, which cannot be read now: the mount is down"))),
         ({"indexes": {"scenes": str(elsewhere)}}, _refused(422, "not-available", (

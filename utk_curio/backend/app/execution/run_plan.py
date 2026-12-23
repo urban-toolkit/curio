@@ -24,12 +24,11 @@
   only the browser can (an Autark compute node, an Autark node with no data of
   its own to load, an Autark node that draws and also loads data or runs
   passes, which hands on what it loads and computes), so nothing below it can
-  run until a tab does; ``missing`` is a node whose type names a
-  package's template that no installed package provides (a saved Compare
-  Scenarios node, a node of a package only another account's store holds):
-  the canvas cannot run it either, so a run fails it, naming the
-  type as the canvas's card for it does (:func:`missing_type_message`), and
-  skips what it feeds. A node is what its
+  run until a tab does; ``missing`` is a node whose type names a package's
+  template that no installed package provides (a type written wrong, a node of
+  a package only another account's store holds): the canvas cannot run it
+  either, so a run fails it, naming the type as the canvas's card for it does
+  (:func:`missing_type_message`), and skips what it feeds. A node is what its
   template's declared ``behavior`` says (``projects/template_grammars``),
   never what its type is named.
 """

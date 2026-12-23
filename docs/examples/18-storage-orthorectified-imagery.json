@@ -2,8 +2,8 @@
   "dataflow": {
     "categories": {"city": ["Chicago"], "complexity": ["Intermediate"]},
     "name": "Storage: orthorectified imagery",
-    "description": "A folder of GeoTIFF tiles by year, indexed in place as one collection: footprints on a map, then one year's tiles joined into a mosaic.",
-    "task": "Map where each year's tiles fall, then join 2024's tiles into one raster and summarise its bands.",
+    "description": "A folder of GeoTIFF tiles by year, indexed in place as one collection: each year's footprints, then one year's photos as a mosaic on a map and the mean of each of their bands.",
+    "task": "Map where each year's tiles fall, then draw 2024's photos as a mosaic on a map and average each of their bands.",
     "timestamp": 0,
     "provenance_id": "storage-orthorectified-imagery",
     "packages": [
@@ -63,14 +63,16 @@
         }
       },
       {
-        "id": "orthos-mosaic",
-        "type": "curio.media/mosaic-rasters",
+        "id": "orthos-photos",
+        "type": "curio.media/mosaic-map",
         "x": 1325,
-        "y": 430,
-        "content": "\"\"\"Mosaic Rasters.\n\nInput: a raster collection's rows, as Data Loading's `curio_load_collection(...)`\nreturns them, usually filtered first to one year, one sensor or one area.\nOutput: one raster, a virtual mosaic (a GDAL VRT) of every tile, which any\nnode that takes a RASTER reads, the zonal-statistics nodes included. The\ntiles stay where they are: the mosaic points at them.\n\nEvery tile must share its CRS, resolution, band count, data type and no-data\nvalue, and be north-up. The node names the first difference it finds. Where\ntiles overlap, a tile's no-data pixels leave the tile below them showing.\n\"\"\"\n\nfrom scout_rasters.mosaic import mosaic_collection\n\nreturn mosaic_collection(input_0, curio_output_file)\n",
+        "y": 612,
+        "width": 600,
+        "height": 480,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": {\n        \"urlTemplate\": \"[!! input_0 !!]\",\n        \"attribution\": \"\"\n      },\n      \"title\": \"2024 orthophotos\"\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"title\": \"Footprints\",\n        \"color\": \"#ffd400\",\n        \"opacity\": 0.25\n      }\n    ],\n    \"showUi\": {\n      \"legend\": false\n    }\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Join the kept tiles into one raster.",
+        "goal": "Draw 2024's photos as a mosaic on a map, under their footprints.",
         "metadata": {
           "keywords": []
         }
@@ -78,12 +80,12 @@
       {
         "id": "orthos-bands",
         "type": "curio.builtin/python-computation",
-        "x": 1970,
-        "y": 430,
-        "content": "import pandas as pd\n\nmosaic = input_0\npixels = mosaic.read()\n\nreturn pd.DataFrame({\n    \"band\": [f\"band {i + 1}\" for i in range(mosaic.count)],\n    \"mean\": [round(float(band.mean()), 2) for band in pixels],\n    \"width\": mosaic.width,\n    \"height\": mosaic.height,\n})\n",
+        "x": 1362,
+        "y": 182,
+        "content": "import pandas as pd\nimport rasterio\n\nphotos = input_0\n\n# Each file's cells, added up band by band, one file at a time.\ntotals, pixels = 0, 0\nfor path in photos[\"path\"]:\n    with rasterio.open(path) as photo:\n        bands = photo.read()\n    totals = totals + bands.sum(axis=(1, 2))\n    pixels += bands[0].size\n\nreturn pd.DataFrame({\n    \"band\": [f\"band {i + 1}\" for i in range(len(totals))],\n    \"mean\": (totals / pixels).round(2),\n    \"files\": len(photos),\n    \"pixels\": pixels,\n})\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Summarise the mosaic's bands.",
+        "goal": "Average each band over the photos' pixels.",
         "metadata": {
           "keywords": []
         }
@@ -91,12 +93,12 @@
       {
         "id": "orthos-view",
         "type": "curio.builtin/vis-simple",
-        "x": 2615,
-        "y": 430,
+        "x": 2045,
+        "y": 182,
         "content": "",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Show the band summary.",
+        "goal": "Show the band means.",
         "metadata": {
           "keywords": []
         }
@@ -114,13 +116,13 @@
         "target": "orthos-2024"
       },
       {
-        "id": "reactflow__edge-orthos-2024out-orthos-mosaicin",
+        "id": "reactflow__edge-orthos-2024out-orthos-photosin",
         "source": "orthos-2024",
-        "target": "orthos-mosaic"
+        "target": "orthos-photos"
       },
       {
-        "id": "reactflow__edge-orthos-mosaicout-orthos-bandsin",
-        "source": "orthos-mosaic",
+        "id": "reactflow__edge-orthos-2024out-orthos-bandsin",
+        "source": "orthos-2024",
         "target": "orthos-bands"
       },
       {

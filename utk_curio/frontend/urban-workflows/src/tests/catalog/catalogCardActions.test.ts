@@ -68,7 +68,7 @@ describe("catalog card actions", () => {
   });
 
   test("a Discovery Catalog source offers the browse, then its details", () => {
-    expect(discoverySourceCardActions({ browsable: true }).map((a) => a.id)).toEqual([
+    expect(discoverySourceCardActions({ browsable: true, label: "Browse datasets" }).map((a) => a.id)).toEqual([
       "browse-datasets",
       "view-details",
     ]);
@@ -76,7 +76,7 @@ describe("catalog card actions", () => {
 
   test("a source that cannot be searched offers only its details", () => {
     // The drawer shows why in that slot, not a button, as for a current package.
-    expect(discoverySourceCardActions({ browsable: false }).map((a) => a.id)).toEqual([
+    expect(discoverySourceCardActions({ browsable: false, label: "Browse datasets" }).map((a) => a.id)).toEqual([
       "view-details",
     ]);
   });
@@ -85,7 +85,7 @@ describe("catalog card actions", () => {
     // Its page takes the link, so it has a page to open even though it has
     // nothing to browse (#439).
     expect(
-      discoverySourceCardActions({ browsable: false, byLink: true }).map((a) => a.id),
+      discoverySourceCardActions({ browsable: false, byLink: true, label: "Add by link" }).map((a) => a.id),
     ).toEqual(["add-by-link", "view-details"]);
   });
 
@@ -136,7 +136,7 @@ describe("catalog card actions", () => {
       ...agentCardActions({ imported: true }),
       ...packageCardActions({ isInstalled: false, hasUpdate: false }),
       ...packageCardActions({ isInstalled: true, hasUpdate: true }),
-      ...discoverySourceCardActions({ browsable: true }),
+      ...discoverySourceCardActions({ browsable: true, label: "Browse datasets" }),
       ...packageCardActions({ isInstalled: true, hasUpdate: false }),
       ...scenarioCardActions(),
       ...skillCardActions(),
@@ -154,7 +154,7 @@ describe("catalog card actions", () => {
       ...datasetCardActions({ inAllProjects: true }),
       ...agentCardActions({ imported: true }),
       ...packageCardActions({ isInstalled: true, hasUpdate: true }),
-      ...discoverySourceCardActions({ browsable: true }),
+      ...discoverySourceCardActions({ browsable: true, label: "Browse datasets" }),
       ...scenarioCardActions(),
     ];
     expect(every.every((a) => !a.destructive)).toBe(true);
@@ -165,7 +165,7 @@ describe("catalog card actions", () => {
       datasetCardActions({ inAllProjects: false }),
       agentCardActions({ imported: true }),
       packageCardActions({ isInstalled: false, hasUpdate: false }),
-      discoverySourceCardActions({ browsable: true }),
+      discoverySourceCardActions({ browsable: true, label: "Browse datasets" }),
       packageCardActions({ isInstalled: true, hasUpdate: true }),
       packageCardActions({ isInstalled: true, hasUpdate: false }),
       scenarioCardActions(),
@@ -181,7 +181,7 @@ describe("catalog card actions", () => {
       ...datasetCardActions({ inAllProjects: true }),
       ...agentCardActions({ imported: false }),
       ...packageCardActions({ isInstalled: true, hasUpdate: true }),
-      ...discoverySourceCardActions({ browsable: true }),
+      ...discoverySourceCardActions({ browsable: true, label: "Browse datasets" }),
       ...packageCardActions({ isInstalled: false, hasUpdate: false }),
       ...scenarioCardActions(),
     ]) {

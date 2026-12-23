@@ -16,7 +16,7 @@ from flask import current_app
 from utk_curio.backend.app.discovery.application.acquire import DiscoveryAcquire, _Cancelled
 from utk_curio.backend.app.discovery.application import bucket_mount_check
 from utk_curio.backend.app.discovery.application import bucket_mount_sources
-from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse
+from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse, interleave
 from utk_curio.backend.app.discovery.application import scan as scanning
 from utk_curio.backend.app.discovery.application.model_acquire import ModelAcquire
 from utk_curio.backend.app.discovery.application.service_acquire import ServiceAcquire
@@ -39,7 +39,6 @@ from utk_curio.backend.app.discovery.domain.errors import (
     SourceNotFound,
 )
 from utk_curio.backend.app.discovery.domain import parameters as P
-from utk_curio.backend.app.discovery.domain import request_form
 from utk_curio.backend.app.discovery.domain import text_match
 from utk_curio.backend.app.discovery.domain.manifest import (
     AUTARK_OVERPASS_BASE,
@@ -379,9 +378,24 @@ class DiscoveryService:
 
     def search_all(
         self, *, q: str = "", fmt: str | None = None, limit: int | None = None,
-        provider: str | None = None, auth: str | None = None, include_storage: bool = True,
+        provider: str | None = None, auth: str | None = None, source: str | None = None,
+        include_storage: bool = True,
     ) -> dict[str, Any]:
+        """The rows a search finds over every source, or in *source* alone (its
+        id with its major), and how each source answered.
+
+        The rows of a storage or a service source that only their source's
+        words find (``text_match.matching``) come after the others and take no
+        place of theirs: *limit* counts the others, and there are at most as
+        many again.
+
+        Without *include_storage* it finds what an agent is offered: the
+        portals' rows, and those of a service's rows an agent may propose to
+        add (``offered_to_agents``). The others are added from their source's
+        own page, with its form."""
         manifests = self._catalog.manifests()
+        if source:
+            manifests = [m for m in manifests if m.dir_name == source]
         if provider:
             manifests = [m for m in manifests if m.provider.type == provider]
         # The access filter the roster takes, so every row has its source listed.
@@ -390,21 +404,26 @@ class DiscoveryService:
         # A model source holds models, not datasets: searched on its own page.
         manifests = [m for m in manifests if not m.is_model]
         if not include_storage:
-            # A storage or service source is added from its own page, with its
-            # own form; a caller that wants portals only gets portals.
-            manifests = [m for m in manifests if not m.is_storage and not m.is_service]
+            manifests = [
+                m for m in manifests
+                if (m.offered_to_agents() if m.is_service else not m.is_storage)
+            ]
         portals = [m for m in manifests if not m.is_storage and not m.is_service]
         query = _query(q, fmt, limit, None)
-        storage_pages = []
+        # Of the rows storage and service sources declare: those that say the
+        # search's words themselves, and those only their source's words find.
+        own_pages, source_pages = [], []
         storage_legs = []
         # Each storage row's files, by source and row, for what an add of it would refuse.
         storage_groups: dict[tuple[str, str], scanning.Group] = {}
         for manifest in (m for m in manifests if m.is_service):
             # A service searches what it declares, with no network.
-            found = [r for r in self._service_for(manifest).rows() if _storage_matches(r, query.text)]
-            if query.fmt:
-                found = [r for r in found if query.fmt in r.formats]
-            storage_pages.append(SearchPage(resources=tuple(found)))
+            declared = self._service_for(manifest).rows()
+            if not include_storage:
+                declared = [r for r in declared if manifest.offered_to_agents(r.resource_id)]
+            found = _matching(manifest, declared, query.text, query.fmt)
+            pages = own_pages if _in_their_own_words(found, query.text) else source_pages
+            pages.append(SearchPage(resources=tuple(found)))
             storage_legs.append({"sourceId": manifest.id, "status": "ok", "count": len(found)})
         for manifest in (m for m in manifests if m.is_storage):
             # A storage source searches what it declares, from the listing's
@@ -421,10 +440,9 @@ class DiscoveryService:
             state = self._listing(manifest, wait=0)
             view = state.view()
             if view is not None:
-                found = [r for r in view.resources if _storage_matches(r, query.text)]
-                if query.fmt:
-                    found = [r for r in found if query.fmt in r.formats]
-                storage_pages.append(SearchPage(resources=tuple(found)))
+                found = _matching(manifest, view.resources, query.text, query.fmt)
+                pages = own_pages if _in_their_own_words(found, query.text) else source_pages
+                pages.append(SearchPage(resources=tuple(found)))
                 storage_legs.append({"sourceId": manifest.id, "status": "ok", "count": len(found)})
                 storage_groups.update(
                     ((manifest.id, r.resource_id), view.groups[r.resource_id])
@@ -442,7 +460,8 @@ class DiscoveryService:
                 else:
                     leg = {"sourceId": manifest.id, "status": "scanning"}
                 storage_legs.append(leg)
-        rows, legs = self._browse.search_all(portals, query, extra_pages=storage_pages)
+        rows, legs = self._browse.search_all(portals, query, extra_pages=own_pages)
+        rows = [*rows, *interleave(source_pages, query.limit)]
         legs = sorted(legs + storage_legs, key=lambda leg: leg["sourceId"])
         held = self._held_formats()
         by_id = {m.id: m for m in manifests}
@@ -510,8 +529,7 @@ class DiscoveryService:
         held = self._held_formats()
         rows = [
             self._resource_row(manifest, r, held, group=view.groups.get(r.resource_id))
-            for r in (view.resources if view is not None else [])
-            if _storage_matches(r, q)
+            for r in _matching(manifest, view.resources if view is not None else [], q)
         ]
         # "ok" like a portal leg; "scanning" and "failed" say why rows are missing.
         status = "ok" if state.status == "ready" else state.status
@@ -581,8 +599,7 @@ class DiscoveryService:
         held = self._held_formats()
         rows = [
             self._resource_row(manifest, r, held)
-            for r in self._service_for(manifest).rows()
-            if _storage_matches(r, q)
+            for r in _matching(manifest, self._service_for(manifest).rows(), q)
         ]
         return search_payload(rows, sources=[{"sourceId": manifest.id, "status": "ok", "count": len(rows)}])
 
@@ -727,11 +744,6 @@ class DiscoveryService:
                 raise ResourceNotFound(f"{resource_id!r} is not a resource of {manifest.name}")
             # What it lands as is the manifest's to say, not the caller's.
             fmt = spec.dataset_format
-            if spec.request is not None and spec.request.sized:
-                # A box too large for the service is refused here, before a
-                # job, a download slot or a request of the source's is spent
-                # on it; the job checks it again before it asks.
-                request_form.check_image_size(spec.request, values, name=manifest.name)
         held = None if narrowed or manifest.is_model else self._acquire.already_held(
             manifest, resource_id, fmt, parameters_hash=values_hash
         )
@@ -786,8 +798,10 @@ class DiscoveryService:
                         budget=budget,
                     )
                     job.status = "running"
+                    # A photo of map tiles is added with nothing asked of its service.
                     job.stage_message = (
                         "Reading the files…" if manifest.is_storage
+                        else "Adding to your Data Catalog…" if manifest.provider.type == "request"
                         else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model
                         else "Contacting the portal…"
                     )
@@ -909,7 +923,18 @@ class DiscoveryService:
         return self._dataset_catalog
 
     def collection(self, dataset_id: str) -> tuple[dict[str, Any], DiscoverySourceManifest]:
-        """This account's collection dataset and the source its files are in.
+        """This account's collection dataset (:meth:`dataset`) and the source
+        its files are in (:meth:`source_of`)."""
+        from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound
+
+        item = self.dataset(dataset_id)
+        if item.get("format") != "collection" or not (item.get("collection") or {}).get("sourceId"):
+            raise ResourceNotFound(f"{dataset_id!r} is not a collection")
+        return item, self.source_of(item)
+
+    def dataset(self, dataset_id: str) -> dict[str, Any]:
+        """A dataset as this account reads it, a collection or not;
+        ``ResourceNotFound`` when it reads none by that id.
 
         One this account's Data Catalog does not hold may be one the dataflow
         this service is for (*dataflow_id*) lists: it is looked up in the Data
@@ -919,7 +944,7 @@ class DiscoveryService:
         store (:meth:`collection_store`). Anyone else finds none of them.
 
         The lookups count no dataset's usage (``consumer_counts``): only the
-        collection's own fields are read, and a node's run asks for each
+        dataset's own fields are read, and a node's run asks for each
         collection it loads, while counting reads every dataflow of the
         account.
         """
@@ -935,10 +960,12 @@ class DiscoveryService:
                 item = self._listed_by_the_dataflow(dataset_id)
                 if item is None:
                     raise ResourceNotFound(f"no dataset {dataset_id!r}") from exc
-        block = item.get("collection") or {}
-        if item.get("format") != "collection" or not block.get("sourceId"):
-            raise ResourceNotFound(f"{dataset_id!r} is not a collection")
-        return item, self._catalog.get_manifest(_renamed_source_dir(str(block["sourceId"])))
+        return item
+
+    def source_of(self, item: dict[str, Any]) -> DiscoverySourceManifest:
+        """The source the files of the collection *item* are in, as the
+        Discovery Catalog has it now; ``SourceNotFound`` when it has none."""
+        return self._catalog.get_manifest(_renamed_source_dir(str(item["collection"]["sourceId"])))
 
     def _the_owners_copy(self, dataset_id: str) -> dict[str, Any] | None:
         """For an editor of :attr:`dataflow_id`, *dataset_id* as the dataflow
@@ -985,6 +1012,18 @@ class DiscoveryService:
         listed = self._datasets().installed.listed_store(index_path) if index_path else None
         return listed or self.user_key
 
+    def keeps_tiles(self, item: dict[str, Any]) -> bool:
+        """Whether the photo of map tiles *item*, as :meth:`dataset` found it,
+        keeps the tiles of the runs this account starts: it is in the account's
+        own store (:meth:`collection_store`), and a delete by the account would
+        remove it (``DatasetCatalogService.may_delete``), so nobody fills an
+        account with files they cannot take out again.
+
+        Its id alone does not say: an editor whose photo the owner added to her
+        dataflow reads her copy there, which has the id of his own
+        (:meth:`_the_owners_copy`)."""
+        return self.collection_store(item) == self.user_key and self._datasets().may_delete(item["id"])
+
     def collection_status(self, dataset_id: str, *, samples: int = 12) -> dict[str, Any]:
         """Where a collection's files are, and a few of them to show.
 
@@ -993,9 +1032,17 @@ class DiscoveryService:
         mounts its bucket (``readInPlace``, with the bucket's ``bucketHost``),
         when they are all readable too. ``mountProblem`` says why such a
         bucket cannot be read now; its copies cached before are not read.
+
+        A photo of map tiles is one file, and always here. Only a photo has
+        ``mapAddress``, the one address a map asks its service at for any tile
+        (``RequestService.map_address``), or None when its source has the
+        photo no more, and ``tilesHere``, how many tiles this account's runs
+        brought it and their bytes, or None where it keeps none
+        (:meth:`keeps_tiles`).
         """
         import pandas as pd
 
+        from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
         from utk_curio.backend.app.discovery.application import cache_collection
         from utk_curio.sandbox.util.collections import DRAWN
 
@@ -1020,7 +1067,7 @@ class DiscoveryService:
         # reloaded meanwhile follows that job rather than offering another.
         owner = cache_collection.running_cache(self.user_key, dataset_id)
         cache_job = job_store.jobs.get(self.user_key, owner) if owner else None
-        return {
+        status = {
             "datasetId": dataset_id,
             "provider": manifest.provider.type,
             "local": local,
@@ -1041,6 +1088,15 @@ class DiscoveryService:
                 else None
             ),
         }
+        if is_photo_of_tiles(block):
+            photo = manifest.resource(block.get("resource"))
+            offered = photo is not None and photo.request is not None
+            status["mapAddress"] = self._service_for(manifest).map_address(photo) if offered else None
+            status["tilesHere"] = None
+            if self.keeps_tiles(item):
+                count, size = cache_collection.cached_count(self.user_key, dataset_id)
+                status["tilesHere"] = {"count": count, "bytes": size}
+        return status
 
     def start_cache(self, dataset_id: str) -> dict[str, Any]:
         """Fetch a bucket collection's files to this machine, as a job.
@@ -1209,13 +1265,28 @@ def _bucket_host(manifest: DiscoverySourceManifest) -> str | None:
         return None
 
 
-def _storage_matches(resource, text: str) -> bool:
-    """A declared resource matches a search by its name, description or files."""
-    return text_match.matches(
+def _own_texts(resource) -> tuple:
+    """What a row says itself: its name, its description and its files."""
+    return (resource.name, resource.description, *(str(v) for row in resource.fields for v in row.get("values", [])))
+
+
+def _in_their_own_words(found, text: str) -> bool:
+    """Whether the rows of one source that a search finds (:func:`_matching`)
+    say every word of *text* themselves. When one does, only such rows are
+    found."""
+    return all(text_match.matches(text, *_own_texts(r)) for r in found)
+
+
+def _matching(manifest: DiscoverySourceManifest, resources, text: str, fmt: str | None = None) -> list:
+    """Those of *resources*, rows of what *manifest* declares, that a search
+    finds: by a row's name, description and files, and by its source's name,
+    description and tags (``text_match.matching``). Of those that download as
+    *fmt*, when it is given."""
+    return text_match.matching(
         text,
-        resource.name,
-        resource.description,
-        *(str(v) for row in resource.fields for v in row.get("values", [])),
+        [r for r in resources if not fmt or fmt in r.formats],
+        own=_own_texts,
+        shared=(manifest.name, manifest.description, *manifest.tags),
     )
 
 

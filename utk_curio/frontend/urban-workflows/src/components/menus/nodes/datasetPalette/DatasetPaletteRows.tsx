@@ -13,6 +13,7 @@ import {
   datasetDisplayTitle,
   datasetSubtitle,
   datasetProvenanceLabel,
+  shownFormat,
   type DatasetPaletteGroup,
 } from "../../../../services/datasetCatalog";
 import {
@@ -57,8 +58,9 @@ export const DatasetRow = memo(function DatasetRow({
   const time = relativeTime(dataset.updatedAt);
   const metaParts = [count, time].filter(Boolean).join(" · ");
   const tooltipParts = [datasetDisplayTitle(dataset), metaParts].filter(Boolean);
+  const format = shownFormat(dataset);
   const formatChipClass =
-    rowStyles[`chip_${dataset.format}` as keyof typeof rowStyles] ?? rowStyles.formatChip;
+    rowStyles[`chip_${format}` as keyof typeof rowStyles] ?? rowStyles.formatChip;
 
   const reactFlow = useReactFlow();
   const flowStore = useStoreApi();
@@ -106,7 +108,7 @@ export const DatasetRow = memo(function DatasetRow({
           className={`${packageStyles.packageKindDragIcon} ${rowStyles.datasetDragIcon}`}
         />
         <span className={`${rowStyles.iconBadge} ${formatChipClass}`}>
-          {DATASET_FORMAT_LABEL[dataset.format]}
+          {DATASET_FORMAT_LABEL[format]}
         </span>
       </div>
       <button type="button" className={packageStyles.packageKindRowMeta} onClick={selectOnCanvas}>

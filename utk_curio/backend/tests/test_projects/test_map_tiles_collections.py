@@ -21,7 +21,7 @@ from utk_curio.backend.tests._support import map_tiles as tiles
 SHIPPED = "data.curio.storage-orthos"
 
 NOT_READABLE = (403, "collection-not-readable",
-                "it is in files that only this dataflow's owner and the editors they invited can read")
+                "it comes from a dataset that you cannot read in this dataflow")
 
 
 @pytest.fixture()

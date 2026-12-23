@@ -7,6 +7,7 @@ import { BUILTIN_PACKAGE_ID } from "../registry/packageKeys";
 import { getFlowNodeCanonicalType } from "./flowNodeCanonicalType";
 import { nodeDisplayLabel } from "./nodeDisplayLabel";
 import { normalizePortTypes } from "../constants/supportedPortTypes";
+import { isInteractionHandle } from "../contracts/interactionEdges";
 import { normalizeWidgets } from "./widgets/widgetModel";
 import {
   applyCanvasTemplateConfigToTemplateDraft,
@@ -248,7 +249,17 @@ function templateDraftFromCanvasNode(
   const label = canvasTemplateLabelFromNode(node, desc);
   const base = descriptorToTemplateDraft(desc, body, kindIdOverride, label);
   const config = readCanvasTemplateConfig(node);
-  const draft = applyCanvasTemplateConfigToTemplateDraft(base, config, label);
+  const configured = applyCanvasTemplateConfigToTemplateDraft(base, config, label);
+  // A copy of a chart or a map draws its document as the node does, unless the
+  // node's settings gave it another editor.
+  const draft: TemplateDraft = desc.editor === "grammar" && configured.editor === "grammar"
+    ? {
+        ...configured,
+        behavior: desc.behavior,
+        grammarId: desc.grammarId,
+        bidirectional: desc.adapter.handles.some((handle) => isInteractionHandle(handle.id)),
+      }
+    : configured;
   // #662: the node's widgets travel with its code, so the package's source
   // resolves its references. Set values become the template's defaults.
   const widgets = normalizeWidgets(node.data?.widgets).map(({ value, ...w }) =>

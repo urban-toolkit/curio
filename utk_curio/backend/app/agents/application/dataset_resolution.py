@@ -67,6 +67,7 @@ from utk_curio.backend.app.agents.application import source_grounding
 from utk_curio.backend.app.agents.application import spec_reads
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application import verify
+from utk_curio.backend.app.agents.domain import content as agents_content
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import node_context
 from utk_curio.backend.app.agents.repositories import sessions
@@ -1306,7 +1307,8 @@ def _from(origin: str | None) -> dict:
 def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> dict:
     """The catalog pick a downloaded external row becomes. The file is in the
     account store, so ``curio_data_path("<id>")`` resolves it like an import.
-    *origin* is where its data comes from (:func:`_from`)."""
+    *origin* is where its data comes from (:func:`_from`). A pick made from an
+    endpoint's row says so still (``content.endpoint_fields``)."""
     return {
         "lane": "catalog",
         "name": str(row.get("name") or dataset_id)[:120],
@@ -1315,6 +1317,7 @@ def acquired_pick(row: dict, dataset_id: str, *, origin: str | None = None) -> d
         "installed": False,
         "imported": True,
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
+        **agents_content.endpoint_fields(row),
         **_from(origin),
     }
 
@@ -1334,6 +1337,7 @@ def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None, star
         "discoverySource": {"sourceId": row.get("sourceId"), "resourceId": row.get("resourceId")},
         "acquiring": {"jobId": str(job_id or ""), **({"start": str(start)} if start else {})},
         "pickedRow": {key: value for key, value in row.items() if key != "acquirable"},
+        **agents_content.endpoint_fields(row),
         **_from(origin),
     }
 
@@ -1444,7 +1448,8 @@ def settle_acquisitions(spec: dict, held: dict) -> list[str]:
             dataset_id = held.get((discovered.get("sourceId"), discovered.get("resourceId")))
             if dataset_id:
                 picks[index] = acquired_pick(
-                    {**discovered, "name": pick.get("name")}, dataset_id, origin=pick.get("provider"),
+                    {**discovered, "name": pick.get("name"), **agents_content.endpoint_fields(pick)}, dataset_id,
+                    origin=pick.get("provider"),
                 )
                 settled = True
         if not settled:
@@ -1929,7 +1934,9 @@ def confirmed_source(spec: dict | None, node_id: str, *, user_key: str | None = 
               "verification", "access", "accessWhy", "downloadSteps",
               # The Discovery Catalog coordinate, and whether Curio downloads it: a
               # builder must not write fetch code for a row Curio downloads.
-              "sourceId", "resourceId", "acquirable", "discoverySource")}
+              "sourceId", "resourceId", "acquirable", "discoverySource",
+              # What an endpoint's request answers with, and where it lies.
+              *agents_content.ENDPOINT_FIELDS)}
             for pick in picks
         ],
     }

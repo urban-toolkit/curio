@@ -41,11 +41,9 @@ ARCGIS = "source.esri.hub-opendata@1"
 CKAN = "source.uk.data-gov@1"
 HUGGING_FACE = "source.huggingface.documentation-images@1"
 OVERTURE = "source.overture.maps@1"
-#: A shipped source with a base that no recorded URL is on: autk-db asks
+#: The shipped source with a base that no recorded URL is on: autk-db asks
 #: Overpass from the page, never through Curio's transport.
 OVERPASS = "source.osm.openstreetmap@1"
-#: The other: its tests answer its request with a GeoTIFF they write, so the
-#: corpus records nothing of the county's (``test_request_sources.py``).
 COOK_COUNTY = "source.cookcounty.aerial-imagery-2025@1"
 
 HUB = "https://hub.arcgis.com"
@@ -286,7 +284,7 @@ class TestEveryShippedSourceKeepsItsRecordedUrls:
     """The recorded corpus holds what the portals answered to the URLs Curio
     asked them, so each is a URL its source must keep asking."""
 
-    @pytest.mark.parametrize("dir_name", [d for d in _shipped_with_a_base() if d not in (COOK_COUNTY, OVERPASS)])
+    @pytest.mark.parametrize("dir_name", [d for d in _shipped_with_a_base() if d != OVERPASS])
     def test_its_recorded_urls_are_on_its_base_and_its_hosts_others_are_not(self, dir_name):
         manifest = load_source_manifest(SHIPPED_ROOT / dir_name)
         base = manifest.provider.base_url
@@ -300,26 +298,21 @@ class TestEveryShippedSourceKeepsItsRecordedUrls:
             with pytest.raises(ResourceNotFound, match="outside its own site"):
                 provider.assert_on_base(url)
 
-    @pytest.mark.parametrize("url, on", [
-        # The request ``test_request_sources.py`` pins for a box in the Loop.
-        ("https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage"
-         "?bbox=-87.6305%2C41.8835%2C-87.6295%2C41.8843&bboxSR=4326&imageSR=32616&size=277%2C296"
-         "&bandIds=0%2C1%2C2&format=tiff&compression=LZ77&f=image", True),
-        # The county's 2024 photos: another service on its host.
-        ("https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2024/ImageServer/exportImage"
-         "?bbox=-87.6305%2C41.8835%2C-87.6295%2C41.8843&bboxSR=4326&f=image", False),
-    ])
-    def test_cook_countys_request_is_on_its_base_and_its_hosts_other_services_are_not(self, url, on):
+    def test_cook_countys_photo_of_another_year_is_off_its_base(self):
+        """The county's 2024 photo is another service on its host, which the
+        corpus records nothing of: each recorded address of the 2025 one is
+        on its base (above), and is not with the year changed alone."""
         provider = BaseProvider(load_source_manifest(SHIPPED_ROOT / COOK_COUNTY), None)
-        if on:
-            assert provider.assert_on_base(url) == url
-        else:
+        tiles = _its_own(_base_of(COOK_COUNTY), _recorded_urls())
+        assert tiles
+        for url in tiles:
+            assert url.count("/CookOrtho2025/") == 1
             with pytest.raises(ResourceNotFound, match="outside its own site"):
-                provider.assert_on_base(url)
+                provider.assert_on_base(url.replace("/CookOrtho2025/", "/CookOrtho2024/"))
 
-    def test_overpass_and_cook_countys_photos_are_the_shipped_bases_with_no_recorded_urls(self):
+    def test_overpass_is_the_one_shipped_base_with_no_recorded_urls(self):
         recorded = _recorded_urls()
-        assert [d for d in _shipped_with_a_base() if not _its_own(_base_of(d), recorded)] == [COOK_COUNTY, OVERPASS]
+        assert [d for d in _shipped_with_a_base() if not _its_own(_base_of(d), recorded)] == [OVERPASS]
 
 
 class _Answers:

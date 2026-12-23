@@ -1,8 +1,8 @@
 """Which skills each agent's runs hold: the listing, every skill reaches an agent, and no run loses a procedure.
 
 Every agent Curio ships, and one agent a user imports, on one dataflow,
-``docs/examples/26-several-inputs.json`` (Data Loading, Python, Data
-Transformation, JavaScript, Vega-Lite and Autark nodes and a Data Pool):
+``docs/examples/26-several-inputs.json`` (Data Loading, Python, JavaScript,
+Vega-Lite and Autark nodes and a Data Pool):
 
 - each chat's catalog, the skills it loads with ``skill.read`` when it needs
   one, the skills it is handed on the canvas, the ones its instruction names,

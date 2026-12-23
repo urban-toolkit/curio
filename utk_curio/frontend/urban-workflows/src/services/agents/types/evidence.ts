@@ -39,6 +39,12 @@ export interface AgentDatasetCandidateRow {
    *  name a source, it may not claim the run can act on one. A row Curio
    *  downloads offers only that, never the portal steps. */
   acquirable?: boolean;
+  /** An endpoint's row alone, both set by the runtime: what its request
+   *  answers with, such as `tiles`, and where it lies, `[west, south, east,
+   *  north]` in degrees. An endpoint is added, and adding it downloads
+   *  nothing. */
+  returns?: string;
+  bounds?: [number, number, number, number];
   /** A confirmed pick Curio downloaded, or is downloading: where it came from. */
   discoverySource?: { sourceId?: string; resourceId?: string };
   /** A confirmed pick whose download is still running. */

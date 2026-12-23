@@ -7,14 +7,18 @@ from hashlib import sha256
 from importlib.metadata import version
 
 from .city_discovery import screen_tiles
-from .segmentation import GRID_CRS, segment
+from .segmentation import GRID_CRS, recipe_digest, segment
 from .topology import MIN_EDGE_LENGTH_M, TOPOLOGY_COMMIT, build_geometry
 
 __all__ = ["run_tile2net", "run_city_tile2net", "screen_tiles"]
 
 
 def run_tile2net(orthophoto, model, output_file, *, max_windows=None):
-    """Return Tile2Net masks, confidence, sidewalk and crossing polygons, pedestrian lines and run provenance from an RGB GeoTIFF.
+    """Return Tile2Net masks, confidence, sidewalk and crossing polygons, pedestrian lines and run provenance from an RGB GeoTIFF or the map tiles ``curio_load_tiles`` gives.
+
+    A window of map tiles is one tile of zoom 17. The tiles may lie apart:
+    only the windows that hold a picture are read and counted, and
+    ``coverage`` has a row for each tile.
 
     *max_windows* is the most 1,024-pixel windows of 4 by 4 zoom-19 tiles one
     run reads, 48 when None. Each network line has a ``segment_id``, each
@@ -29,7 +33,7 @@ def run_tile2net(orthophoto, model, output_file, *, max_windows=None):
 
 
 def run_city_tile2net(orthophoto, model, output_file, *, checkpoints=None):
-    """Run Tile2Net over a city's photo in batches of 48 windows, up to 16 of them, or restore the baseline prepared for that photo.
+    """Run Tile2Net over a city's photo, an RGB GeoTIFF or the map tiles ``curio_load_tiles`` gives, in batches of 48 windows, up to 16 of them, or restore the baseline prepared for that photo.
 
     A baseline prepared ahead for this photo and these weights, a folder named
     by the photo's digest under ``prepared/`` beside the weights' folder, with
@@ -159,7 +163,7 @@ def _assemble(result):
     }
     recipe_json = json.dumps(recipe, sort_keys=True, allow_nan=False)
     provenance = pd.DataFrame([{
-        "run_id": sha256(recipe_json.encode()).hexdigest(),
+        "run_id": recipe_digest(recipe),
         "recipe": recipe_json,
     }])
 

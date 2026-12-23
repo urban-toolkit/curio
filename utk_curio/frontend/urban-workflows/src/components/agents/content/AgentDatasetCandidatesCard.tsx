@@ -97,6 +97,12 @@ function manualDownload(row: AgentDatasetCandidateRow): boolean {
   return row.access === "manual-download" || (row.verification?.status === "verified" && Boolean(row.verification.webPage));
 }
 
+/** What the button of a row Curio fetches says, by what became of the click. A
+ * file is downloaded. An endpoint (`returns`) is added, as its source's page
+ * says it, and adding it downloads nothing. */
+const DOWNLOAD_WORDS = { offer: "Download", running: "Downloading…", done: "Downloaded", again: "Retry download" };
+const ADD_WORDS = { offer: "Add to Data Catalog", running: "Adding…", done: "Added", again: "Retry adding" };
+
 /** *text* without the full stop it ends with. */
 function unstopped(text: string | undefined): string {
   return (text ?? "").trim().replace(/\.$/, "");
@@ -155,8 +161,8 @@ export function composeTickedPrompt(
 ): string {
   const builder = variant === "builder";
   const handoff = `hand off to ${(handoffName ?? "").trim() || "an agent that builds nodes"}`;
-  // A row Curio can download is downloaded by its own button on the card, not
-  // asked for in the chat. The rest go to the agent that builds nodes, which
+  // A row Curio can download or add is fetched by its own button on the card,
+  // not asked for in the chat. The rest go to the agent that builds nodes, which
   // is the right answer for a source no provider covers.
   const parts: { head: string; names: string[] }[] = [];
   ticked.forEach(({ lane, row }) => {
@@ -290,7 +296,8 @@ export function verifiedPortalUrl(row: AgentDatasetCandidateRow): string | null 
  * Toggling a selection composes the editable confirmation prompt into the
  * chat input (the suggested-prompt vehicle); Apply/Dismiss stay exclusively
  * on review cards. The one row action is Download, on a row Curio can
- * download: the same download the Discovery Catalog page runs. A row may also
+ * download, or Add to Data Catalog, on an endpoint's, which downloads nothing:
+ * the same job the Discovery Catalog page runs. A row may also
  * open what it names, read-only, with one link: a catalog row's View details,
  * or the portal page of an external row whose link the runtime vouched for.
  * A portal download's How to get it opens the portal's own steps and Import
@@ -446,9 +453,9 @@ export const AgentDatasetCandidatesCard: React.FC<{
     }
   };
 
-  /** The Discovery Catalog page's own download: the same endpoint and the same job,
-   * followed after this card unmounts. The dataset it lands is this node's
-   * source, confirmed by id like an import. */
+  /** The Discovery Catalog page's own download, or its add of an endpoint: the
+   * same route and the same job, followed after this card unmounts. The
+   * dataset it lands is this node's source, confirmed by id like an import. */
   const download = async (row: AgentDatasetCandidateRow) => {
     if (!row.sourceId || !row.resourceId) return;
     setRecordError(null);
@@ -486,13 +493,14 @@ export const AgentDatasetCandidatesCard: React.FC<{
       : undefined;
     const running = !!job && !isTerminal(job.status);
     const progress = job && running ? jobProgress(job) : null;
+    const words = row.returns ? ADD_WORDS : DOWNLOAD_WORDS;
     const label = running
-      ? `Downloading…${progress !== null ? ` ${Math.round(progress * 100)}%` : ""}`
+      ? `${words.running}${progress !== null ? ` ${Math.round(progress * 100)}%` : ""}`
       : job?.status === "completed"
-        ? "Downloaded"
+        ? words.done
         : job
-          ? "Retry download"
-          : "Download";
+          ? words.again
+          : words.offer;
     return (
       <button
         type="button"
@@ -733,8 +741,8 @@ export const AgentDatasetCandidatesCard: React.FC<{
         </div>
       ) : null}
       {!onRecordSelection && (downloaded || recordError) ? (
-        // A chat with no node to confirm for: the download still lands in the
-        // Data Catalog, and the card says so, or says why it did not.
+        // A chat with no node to confirm for: what the button fetched still
+        // lands in the Data Catalog, and the card says so, or says why it did not.
         <div className={styles.confirmRow}>
           {downloaded ? (
             <span className={styles.recorded} role="status">{downloaded}</span>

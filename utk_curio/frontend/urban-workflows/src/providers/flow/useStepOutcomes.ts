@@ -12,13 +12,14 @@ import type { NodeChange } from "./serverRunSteps";
 
 export function useStepOutcomes({
     reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-    markNodeErroredRef, workflowNameRef, nodeExecProv,
+    markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
 }: {
     reactFlow: ReactFlowInstance;
     setNodes: React.Dispatch<React.SetStateAction<Node[]>>;
     applyNewOutput: (output: IOutput) => void;
     setOutputs: (fnOrValue: ((prev: IOutput[]) => IOutput[]) | IOutput[]) => void;
     hydrateRestoredOutputs: (restored: IOutput[], edges?: readonly any[]) => void;
+    markNodeExecutedRef: React.MutableRefObject<(nodeId: string) => void>;
     markNodeErroredRef: React.MutableRefObject<(nodeId: string) => void>;
     workflowNameRef: React.MutableRefObject<string>;
     nodeExecProv: (...args: any[]) => void;
@@ -98,8 +99,10 @@ export function useStepOutcomes({
             applyNewOutput({ nodeId, output: artifact });
             return;
         }
-        // As a load restores an output: passed downstream, the dataflow unchanged.
+        // As a load restores an output: marked run and passed downstream, the
+        // dataflow unchanged.
         const restored = { nodeId, output: artifact };
+        markNodeExecutedRef.current(nodeId);
         setOutputs((prev) => [...prev.filter((o) => o.nodeId !== nodeId), restored]);
         hydrateRestoredOutputs([restored]);
     };

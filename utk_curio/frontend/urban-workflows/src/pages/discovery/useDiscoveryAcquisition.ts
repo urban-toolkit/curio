@@ -3,6 +3,7 @@ import {
   viewDatasetDetailsToast,
 } from "../../components/datasets/catalog/datasetDetailsContext";
 import { useToastContext } from "../../providers/ToastProvider";
+import { isPhotoOfTiles, type DatasetCollection } from "../../services/datasetCatalog/datasetCatalogTypes";
 import { landedToast } from "../../services/datasetCatalog/landedToast";
 import {
   notifyDatasetCatalogRefresh,
@@ -73,7 +74,8 @@ export function useDiscoveryAcquisition({
         );
         return;
       }
-      const landed = landedToast(`${isStorage(job) ? "Added" : "Downloaded"} ${title} to your Data Catalog`, job.note);
+      const added = isStorage(job) || isPhotoOfTiles(job.dataset?.collection as DatasetCollection | undefined);
+      const landed = landedToast(`${added ? "Added" : "Downloaded"} ${title} to your Data Catalog`, job.note);
       showToast(landed.message, landed.variant, viewDatasetDetailsToast(openDatasetDetails, job.datasetId));
     }
   });

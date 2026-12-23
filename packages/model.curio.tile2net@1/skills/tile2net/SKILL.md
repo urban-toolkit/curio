@@ -2,12 +2,13 @@
 name: tile2net
 description: >-
   Use this skill when a dataflow uses Tile2Net (model.curio.tile2net@1) and a task writes, wires or
-  fixes its Extract Sidewalks node, which finds the sidewalks, crosswalks and roads of an aerial RGB
-  GeoTIFF and draws the pedestrian network from them, or its Screen Tiles node, which screens each
+  fixes its Extract Sidewalks node, which finds the sidewalks, crosswalks and roads of an aerial
+  photo and draws the pedestrian network from them, or its Screen Tiles node, which screens each
   map tile for places where the sidewalk mask and its lines disagree, or reads, maps, reviews or
-  analyzes what either returns. It gives each node's input and settings, its outputs' tables and
-  id columns, how to review the screen's tiles in an Autark plot and map with a findings layer, the
-  analyses of the network, street-level images near its tiles, and what each of its stops means.
+  analyzes what either returns. It gives each node's input and settings, how its code names the
+  tiles of a photo, its outputs' tables and id columns, how to review the screen's tiles in an
+  Autark plot and map with a findings layer, the analyses of the network, street-level images near
+  its tiles, and what each of its stops means.
 license: MIT
 compatibility: Written for Curio's agents, on a dataflow that uses Curio's Tile2Net model package, model.curio.tile2net@1.
 metadata:
@@ -22,12 +23,34 @@ Tile2Net, by VIDA-NYU, is a model of the Model Catalog that finds the sidewalks,
 
 ### What Extract Sidewalks needs
 
-- One input: an RGB GeoTIFF with 8-bit red, green and blue bands, a coordinate system and a georeferencing transform, at about 0.3 m a pixel. For an area in Cook County, Illinois, the photo comes from the Discovery Catalog's Cook County Aerial Imagery 2025 source (Aerial photo, 0.3 m a pixel by default), which the person downloads on that source's page, since no tool reaches it. It lands in the Data Catalog as a collection of one raster: a Data Loading node gives its row, and Media's Mosaic Rasters node (`curio.media/mosaic-rasters`), wired from that node, gives the raster wired into Extract Sidewalks. Elsewhere, the photo is a GeoTIFF uploaded to the Data Catalog, or fetched from its link by the Discovery Catalog's Direct URL source, and its Data Loading node is wired into Extract Sidewalks. A coarser photo runs, and the run prints a note: narrow sidewalks may be missed.
-- Its code is one call of `run_tile2net`, handed `curio_load_model("model.curio.tile2net")` and `curio_output_file`. Keep the call; change what it does through its widget.
+- One input: an aerial photo of about 0.3 m a pixel, whose Data Loading node is wired straight into Extract Sidewalks. It is a photo of tiles, which its service gives as map tiles, or an RGB GeoTIFF with 8-bit red, green and blue bands, a coordinate system and a georeferencing transform. A coarser photo runs, and the run prints a note: narrow sidewalks may be missed.
+- A photo of tiles is an endpoint of the Discovery Catalog, which has aerial photos of several places. It is found as datasets are, and its `bounds` say where it lies: take the one that holds the place, and never say that it is the only one. Adding it to the Data Catalog downloads nothing, and it is then a dataset of one row, which its Data Loading node gives. An Autark node wired from that node draws the whole photo, and other layers over it, such as the network. Tile2Net reads zoom 19, so it needs a photo that has it: the USGS's photo of the United States stops at zoom 16.
+- For another place, the photo is a GeoTIFF uploaded to the Data Catalog, or fetched from its link by the Discovery Catalog's Direct URL source.
+- Its code names the photo's tiles in one line, then makes one call of `run_tile2net`, handed `curio_load_model("model.curio.tile2net")` and `curio_output_file`. Keep the call; change what it does through its widget.
 - `max_windows`, a number, 48 by default: the most windows one run reads. The photo is read on the zoom-19 map tiles, about 57 m a side at Chicago's latitude, 4 by 4 tiles a window, so an area needs about one window for each 230 by 230 m there. A window takes about ten seconds on a CPU and far less with a GPU, so 48 windows take eight minutes or more where Curio runs on a CPU.
-- `run_tile2net` reads at most `max_windows`. The package's `run_city_tile2net`, called with the same first three arguments, reads up to 16 batches of 48 windows in one run, for a city's photo where the run may take that long.
+- `run_tile2net` reads at most `max_windows`. The package's `run_city_tile2net`, called with the same first three arguments, reads up to 16 batches of 48 windows in one run, for a city's photo where the run may take that long. Of a photo of tiles, one run takes at most 2,000 tiles, which is 125 windows: for them, leave `most` out of the line that names the tiles.
 
 The first run downloads the weights, 578 MB, from Tile2Net's authors, checked against their digest, and later runs read them.
+
+### The tiles its code names
+
+Of a photo of tiles, the node reads the tiles its line of `curio_load_tiles` names. In place of `tiles=None`, give their ids, where one of zoom 17 names the 16 tiles of a whole window:
+
+```python
+photo = curio_load_tiles(input_0, tiles=["17/33632/48716", "17/33633/48716"], zoom=19, most=16 * [!! max_windows !!])
+```
+
+or a box, its west, south, east and north in degrees:
+
+```python
+photo = curio_load_tiles(input_0, bounds=(-87.6269, 41.8758, -87.6243, 41.8777), zoom=19, most=16 * [!! max_windows !!])
+```
+
+- Change nothing else of the line. Curio reads it before the node runs, to download the tiles, so write the ids or the box out, never code that works them out.
+- A window is one tile of zoom 17. The box above holds the 16 tiles of `17/33632/48716`. An id of zoom 19, such as `19/134528/194864`, names one tile.
+- Name whole windows: Tile2Net draws no polygon and no line in a window when more than a quarter of it is black or has no picture, so one black pixel is enough where 4 of its 16 tiles are missing. A box cuts the windows at its edge, so make it 0.003 degrees wider than the area on each side, about a window, and every window of the area is whole.
+- The tiles may lie apart, in a box of at most 768 windows, about 40 km² at Chicago's latitude. Only the windows that hold a picture are run and count against `max_windows`.
+- A GeoTIFF comes out of the line as it went in, so its code needs no change.
 
 ### What Extract Sidewalks returns
 
@@ -36,7 +59,7 @@ A dict, each part read by its key with a chip, such as `[!! input_0:pedestrian_n
 - `pedestrian_network`: the network's lines in longitude and latitude (EPSG:4326), one line a row: `segment_id`, `f_type` (`sidewalk`, `crosswalk` or `sidewalk_connection`, a short line that joins a crosswalk to a sidewalk), `length_m`, its length on the ground in meters, and its geometry. Analyses read this one.
 - `pedestrian_network_map`: the same lines in Autark's map coordinates (EPSG:3395, to the centimeter), with `segment_id` and `f_type`: the one a map draws and a Map Editor edits.
 - `sidewalk_polygons`, each with `sidewalk_id` and `f_type`, and `crossing_polygons`, each with `crossing_id` and `f_type`: the areas the model found, in longitude and latitude.
-- `coverage`: one row per map tile, in Web Mercator (EPSG:3857): `tile_id` (`19/x/y`), `tile_x`, `tile_y`, `zoom`, `coverage_fraction` (the share of the tile the photo covers), `sidewalk_pixels`, `vectorized_context` (false where more than a quarter of its window is black, as outside the photo: its pixels have classes, and no polygon or line is drawn from them) and the tile's square.
+- `coverage`: one row per map tile (of a photo of tiles, each tile the code names), in Web Mercator (EPSG:3857): `tile_id` (`19/x/y`), `tile_x`, `tile_y`, `zoom`, `coverage_fraction` (the share of the tile the photo covers, 0 where it has no picture), `sidewalk_pixels`, `vectorized_context` (false where more than a quarter of its window is black, as outside the photo: its pixels have classes, and no polygon or line is drawn from them) and the tile's square.
 - `classes`: a GeoTIFF on the zoom-19 Web Mercator grid, each pixel's class: 0 sidewalk, 1 road, 2 crosswalk, 3 background, 255 where the photo has none. `confidence`: 255 times the probability of that class, 0 where the photo has none. A map draws each by its band, `band_1`.
 - `provenance`: one row, `run_id` and `recipe`, the photo, the weights and every setting of the run as JSON text.
 
@@ -44,7 +67,7 @@ Each id comes from its feature's shape: `seg-`, `sw-` or `cw-` and 12 hexadecima
 
 ## Screen Tiles
 
-Wire the node that hands Extract Sidewalks its photo, its Data Loading node or Mosaic Rasters, to its first circle and Extract Sidewalks to its second: the photo must be the one Extract Sidewalks read. Its code is one call of `screen_tiles`, and its widgets:
+Wire the photo's Data Loading node to its first circle and Extract Sidewalks to its second: the photo must be the one Extract Sidewalks read. Its code names the photo's tiles in one line, `photo = curio_load_tiles(input_0, tiles=None, zoom=19)`, then makes one call of `screen_tiles`. Of a photo of tiles, copy into that line the `tiles` or the `bounds` of Extract Sidewalks' line, word for word. Its widgets:
 
 - `seed`, a number, 709 by default: fixes every draw, so a rerun gives the same screen.
 - `excluded`, a text list, empty by default: tiles kept out of the screen with their neighbors, each by its `tile_id`, such as tiles already reviewed.
@@ -237,11 +260,20 @@ A Simple View wired from it shows those photos.
 - *Install the pinned Tile2Net weights (satellite_2021.pth) before running this node*, *Curio could not download satellite_2021.pth, a file of the weights of model.curio.tile2net*, *Curio could not write the weights of model.curio.tile2net*, or *The weights of model 'model.curio.tile2net' are not on this Curio*: the first run's download failed, for the reason the message gives. Whoever runs this Curio can fetch them once, with `python scripts/fetch_model_weights.py model.curio.tile2net`. No change to the dataflow helps: say so, and change no node.
 - *The installed Tile2Net weights do not match the pinned checksum*, or *The Tile2Net checkpoint holds something other than the network's weights*: the file in place is not the one Tile2Net's authors publish, and is not loaded; whoever runs this Curio fetches the weights again as above.
 - *Tile2Net loads its weights with torch 2.6 or later*: this Curio's torch is older, and whoever runs it upgrades torch.
-- *Load a georeferenced RGB GeoTIFF with a defined CRS*, *The orthophoto needs a valid georeferencing transform*, *Load an RGB GeoTIFF with identifiable red, green and blue bands*, or *Load an 8-bit RGB GeoTIFF for the pinned Tile2Net model*: the input is not such a photo; load an aerial orthophoto as above.
-- *The orthophoto CRS could not be projected to the Tile2Net grid*, *The mapped area must lie within one continuous Web Mercator extent*, *The selected area contains no Tile2Net tiles*, or *The selected orthophoto contains no usable RGB coverage on the Tile2Net grid*: the photo covers no area of the map Tile2Net reads.
+- *Load a georeferenced RGB GeoTIFF with a defined CRS*, *The orthophoto needs a valid georeferencing transform*, *Load an RGB GeoTIFF with identifiable red, green and blue bands*, or *Load an 8-bit RGB GeoTIFF for the pinned Tile2Net model*: the input is not such a photo; load an aerial photo as above.
+- Curio stops a node before it runs when its line of `curio_load_tiles` names no tile, too many, or a zoom the photo does not have, and says what to write there. For too many in Extract Sidewalks, name fewer, or raise `max_windows`, which `most` follows, up to the 125 windows one run takes.
+- *Tile2Net reads an RGB GeoTIFF, or the tiles curio_load_tiles gives, and this table is neither*: the code has no line of `curio_load_tiles`, or hands the function `input_0` in place of what that line gives. Write the line above, and hand `photo` to the function. When it is there, the input is no photo: wire in the photo's Data Loading node.
+- *Tile2Net reads tiles of zoom 19, and these are of zoom N*: write `zoom=19` in the line of `curio_load_tiles`.
+- *The orthophoto CRS could not be projected to the Tile2Net grid*, *The mapped area must lie within one continuous Web Mercator extent*, *The selected area contains no Tile2Net tiles*, or *The selected orthophoto contains no usable RGB coverage on the Tile2Net grid*: the photo covers no area of the map Tile2Net reads, or no tile the code names has a picture: name tiles that lie on the photo.
 - *The selected area needs N Tile2Net inference windows. Load an orthophoto covering up to M windows for this run, or raise Maximum windows per run*: set `max_windows` to N or more where the run's time allows, or load a smaller area. `run_city_tile2net`'s *The city workflow supports up to 16 batches of 48 windows*: load a smaller area.
+- *The selected tiles fall in N Tile2Net windows of 4 by 4 tiles, and this run reads at most M*: name tiles that lie closer together, so that they fill fewer windows, or set `max_windows` to N or more where the run's time allows.
+- *The selected tiles lie in a box of N Tile2Net windows, and this node reads a box of at most 768*: name tiles that lie closer together, and read the others with a second Extract Sidewalks node.
+- *Tile 19/x/y is no 8-bit picture with red, green and blue*: the photo has no color pictures Tile2Net can read; use another photo of the place.
+- *The pictures of these tiles are gone*: the input holds tiles another node read, whose pictures are there only while that node runs. Wire in the photo's Data Loading node, and name the tiles in this node's own line.
+- *Tile2Net note: 2 of the 5 windows draw no polygon and no line*, which a run prints and does not stop at: those windows have too few tiles with a picture. Name each window that matters whole, by its id of zoom 17. For a box, it counts the windows at its edge.
 - *The orthophoto window is too large to resample for a single tile*: the photo is far finer than 0.3 m a pixel; load it resampled to about 0.3 m.
 - *max_windows is a whole number of windows, 1 or more*: set the widget to such a number.
 - Screen Tiles' *Need six fresh check blocks and at least one discovery block*: the area holds fewer than seven full blocks of 3 by 3 tiles the screen may use; screen a larger area, or keep fewer tiles out.
 - *Use a JSON array of excluded z19 x_y strings*: an entry of `excluded` names no tile; write each as its `tile_id`, such as `19/134493/194847`.
+- Screen Tiles' *These are not the tiles this extraction read*: its line of `curio_load_tiles` names other tiles than Extract Sidewalks' did when it last ran. Copy the `tiles` or the `bounds` from there.
 - *Check the aerial, class and confidence rasters against this extraction*, *Tile counts do not match the supplied class and confidence rasters*, or *Check duplicate or out-of-grid Tile2Net coverage*: Screen Tiles' circles do not hold one photo and the extraction made from it; wire the photo Extract Sidewalks read and Extract Sidewalks itself.

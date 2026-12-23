@@ -18,6 +18,7 @@ import {
     useReactFlow,
 } from "reactflow";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
+import { madeFrom, type Emitted } from "../providers/flow/runLevels";
 import { noteSaved, setServerHistory } from "../providers/history/serverHistory";
 import { CHANGE_REFUSED_MESSAGE } from "../providers/collab/docProvider";
 import { useToastContext } from "../providers/ToastProvider";
@@ -51,6 +52,7 @@ import {
 } from "../registry/projectPackagesStore";
 import { tryGetNodeDescriptor } from "../registry/nodeRegistry";
 import { isRegistryReady } from "../registry/registryReadiness";
+import { resultKeysOf } from "../utils/references/runKeys";
 import type { WidgetDef } from "../utils/widgets/widgetModel";
 
 /** How long the load fit waits for the package registry to give every node
@@ -104,6 +106,8 @@ export interface WorkflowOperationsDeps {
     /** Records, a moment later, the outputs a pinned tile or a scenario reads
      *  (`useDashboardPinSave`). */
     recordSourcesRef?: React.MutableRefObject<() => void>;
+    /** What each node's last output came from, which a play reads. */
+    emittedForInputRef?: React.MutableRefObject<Map<string, Emitted>>;
 }
 
 /** What the canvas asks its binding to the dataflow's doc. */
@@ -654,6 +658,16 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         const addedEdges: any[] = merge
             ? loaded_edges.filter((e: Edge) => !currentEdgeIds.has(e.id))
             : [...loaded_edges];
+
+        // What made each result this load restored, so that a play runs its
+        // node again once that changes.
+        const resultKeys = resultKeysOf([...priorNodes, ...addedNodes]);
+        for (const node of addedNodes) {
+            if (node.data?.executedCode === undefined) continue;
+            deps.emittedForInputRef?.current.set(node.id, {
+                madeFrom: madeFrom(node.id, [...priorEdges, ...addedEdges], resultKeys),
+            });
+        }
 
         /** One provenance version per loaded node, then one per loaded edge.
          *

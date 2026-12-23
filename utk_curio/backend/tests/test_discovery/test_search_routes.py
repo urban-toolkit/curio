@@ -48,8 +48,11 @@ class TestScopedSearch:
             "publisher", "formats", "updatedAt", "landingUrl", "sizeHint",
             "acquirable", "unavailableReason", "alreadyHeldDatasetId", "heldFormats",
             "parameters", "kind", "fileCount", "fieldValues", "samples", "alreadyHeldModelId",
+            "returns", "bounds",
         }
         assert row["unavailableReason"] is None
+        # An endpoint's alone: a portal's dataset is downloaded.
+        assert (row["returns"], row["bounds"]) == (None, None)
 
     def test_a_source_that_cannot_search_says_so(self, client, auth, live):
         res = client.get(

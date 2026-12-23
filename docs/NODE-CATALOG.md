@@ -128,6 +128,8 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 4. Choose **New package…** (a fresh package containing this kind) or an installed package as the target. Read-only packages, including `curio.builtin@1`, are not offered; the way to change a read-only package is to fork it into a new one.
 5. After the save, the canvas node is rebound to the new package's kind.
 
+A Vega-Lite chart or an Autark map saved this way still draws its document, and a new node of the saved kind opens with it.
+
 A new package from a node whose code loads one of your models (`curio_load_model("<id>")`) is a model package: it holds a copy of that model's weights and its `model` block, it is in the [Model Catalog](MODEL-CATALOG.md) rather than the Node Catalog, and its node names the new package's id.
 
 Saving into a package you added from the catalog makes that copy your own. Curio keeps it as you saved it when the shared catalog's copy changes, and **Update** replaces it with the catalog's version when the catalog has a higher one. The same holds after you edit the package's metadata or import an archive over it.
@@ -241,7 +243,7 @@ A template that declares `"opensOnControls": true` shows only its controls on it
 
 A template whose nodes load a dataset into the dataflow declares `"loadsDataset": true`, as Data Loading does. An agent whose node target requires `loadsDataset`, such as the Dataset Finder, attaches to its nodes, and Solve finds such a node a source before it writes its code ([Agent Catalog](AGENT-CATALOG.md#solve)). In the [Data Catalog](DATA-CATALOG.md#lineage), such a node carries the dataset it names, and the nodes after it are the dataset's consumers. A template that does not declare it is none of these, whatever its category and ports, and a node saved with **Save as package node** keeps its template's flag.
 
-A template whose nodes draw a view, a chart, a map or a plot, declares `"view"`, as the Vega-Lite and Autark nodes and the Vega-Lite package's charts do, with `keyFields`, where the node's document names the fields a selection of the view is keyed by. The agents see such a node's view with `view.picture` and select in it with `view.select`, by the first of those fields, or in a Vega-Lite or Autark node as its grammar's selections name it ([Agent tools](AGENT-TOOLS.md#the-tools)); a view that names none takes no selection. The package ships a views skill for it ([Extending Curio](EXTENDING.md#9-writing-a-skill)).
+A template whose nodes draw a view, a chart, a map or a plot, declares `"view"`, as the Vega-Lite and Autark nodes, the Vega-Lite package's charts and Media's Mosaic Map do, with `keyFields`, where the node's document names the fields a selection of the view is keyed by. The agents see such a node's view with `view.picture` and select in it with `view.select`, by the first of those fields, or in a Vega-Lite or Autark node as its grammar's selections name it ([Agent tools](AGENT-TOOLS.md#the-tools)); a view that names none takes no selection. The package ships a views skill for a view its own behavior draws; Curio's own skills serve one a built-in behavior draws ([Extending Curio](EXTENDING.md#9-writing-a-skill)).
 
 A package, or one of its templates, can name the tags and data types a dataflow that uses it is filed under on the **Projects** page, beside those Curio finds in the dataflow itself:
 

@@ -376,55 +376,35 @@ class TestNodesTheServerDoesNotRun:
         assert "count" not in recorder.calls
         assert outcome(events)["status"] == "needs_canvas"
 
-    def test_a_node_no_installed_package_provides_fails_naming_its_type_and_skips_what_it_feeds(self):
-        # A saved Compare Scenarios node: no package holds its template any
-        # more, so the canvas shows a card for it and cannot run it either.
-        gone = "curio.builtin/compare-scenarios"
+    @pytest.mark.parametrize("unknown", ["curio.builtin/no-such-node", "curio.builtin/no-such-node@1"])
+    def test_a_node_no_installed_package_provides_fails_naming_its_type_and_skips_what_it_feeds(self, unknown):
+        # The canvas shows a card for it and cannot run it either, so the run
+        # fails it in the card's words and skips the chart it feeds. The same
+        # code in a Python Computation node runs.
         recorder, events, finished = run(spec(
             [node("a"),
-             node("gone", gone, "return curio_stack_scenarios([])",
-                  title="Compare Scenarios"),
-             node("chart", "curio.builtin/vis-vega", "{}"),
-             node("other")],
-            [edge("a", "gone"), edge("gone", "chart"), edge("a", "other")],
-        ))
-        assert "gone" not in recorder.calls
-        assert finished["gone"]["status"] == "error"
-        assert finished["gone"]["stderrTail"] == f"No installed package provides {gone}"
-        assert finished["chart"]["status"] == "skipped"
-        assert '"Compare Scenarios", failed' in finished["chart"]["skipReason"]
-        assert finished["other"]["status"] == "ok"
-        assert outcome(events) == {"status": "failed", "ok": 2, "failed": 1, "skipped": 1, "waiting": 0}
-
-    @pytest.mark.parametrize("gone", ["curio.builtin/data-transformation", "curio.builtin/data-transformation@1"])
-    def test_a_saved_data_transformation_node_fails_naming_its_type_and_skips_what_it_feeds(self, gone):
-        # A saved Data Transformation node: Builtin holds its template no more
-        # (#1327), so the run fails it as the canvas's card names it and skips
-        # the chart it fed. The same code in a Python Computation node runs.
-        recorder, events, finished = run(spec(
-            [node("a"),
-             node("gone", gone, "return input_0", title="Keep the rows"),
+             node("unknown", unknown, "return input_0", title="Keep the rows"),
              node("chart", "curio.builtin/vis-vega", "{}"),
              node("kept", CODE, "return input_0")],
-            [edge("a", "gone"), edge("gone", "chart"), edge("a", "kept")],
+            [edge("a", "unknown"), edge("unknown", "chart"), edge("a", "kept")],
         ))
-        assert "gone" not in recorder.calls
-        assert finished["gone"]["status"] == "error"
-        assert finished["gone"]["stderrTail"] == f"No installed package provides {gone}"
+        assert "unknown" not in recorder.calls
+        assert finished["unknown"]["status"] == "error"
+        assert finished["unknown"]["stderrTail"] == f"No installed package provides {unknown}"
         assert finished["chart"]["status"] == "skipped"
         assert '"Keep the rows", failed' in finished["chart"]["skipReason"]
         assert "kept" in recorder.calls
         assert finished["kept"]["status"] == "ok"
         assert outcome(events) == {"status": "failed", "ok": 2, "failed": 1, "skipped": 1, "waiting": 0}
 
-    def test_a_saved_parameter_node_fails_naming_its_type_and_its_tag_names_no_widget(self):
-        # A saved Parameter node: no package holds its template any more, so
-        # the run fails it as the canvas's card names it, and a node whose code
-        # names [!! @factor !!] fails before the sandbox, the name being no
-        # widget's. A node that reads neither runs.
-        gone = "curio.builtin/parameter@1"
+    def test_a_name_that_starts_with_at_fails_its_node_whatever_widget_another_node_holds(self):
+        # A node whose code names [!! @factor !!] fails before the sandbox, the
+        # name being no widget's, though a node no package provides holds a
+        # widget named factor. That one fails naming its type, and a node that
+        # reads neither runs.
+        unknown = "curio.builtin/no-such-node@1"
         recorder, events, finished = run(spec([
-            node("p", gone, "",
+            node("p", unknown, "",
                  metadata={"widgets": [{"name": "factor", "type": "number", "default": 2, "value": 5}]}),
             node("a", content="return [!! @factor !!] * 10"),
             node("j", "curio.builtin/js-computation", "return [!! @factor !!] + 1;"),
@@ -432,7 +412,7 @@ class TestNodesTheServerDoesNotRun:
         ]))
         assert not {"p", "a", "j"} & set(recorder.calls)
         assert finished["p"]["status"] == "error"
-        assert finished["p"]["stderrTail"] == f"No installed package provides {gone}"
+        assert finished["p"]["stderrTail"] == f"No installed package provides {unknown}"
         for reader in ("a", "j"):
             assert finished[reader]["status"] == "error"
             assert (

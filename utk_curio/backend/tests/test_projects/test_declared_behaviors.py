@@ -237,8 +237,8 @@ def test_a_run_never_forwards_a_package_template_that_declares_the_data_exports_
 @pytest.mark.parametrize("node_type, content, role", [
     ("curio.builtin/data-export@1", "", "run"),
     ("curio.builtin/note@1", "# A note", "forward"),
-    # A saved Parameter node: no package provides its template any more.
-    ("curio.builtin/parameter", "", "missing"),
+    # A type Builtin does not have.
+    ("curio.builtin/no-such-node", "", "missing"),
     ("curio.builtin/vis-vega@1", "{}", "forward"),
     ("curio.builtin/vis-simple", "", "forward"),
     ("curio.builtin/data-pool@1", "", "forward"),

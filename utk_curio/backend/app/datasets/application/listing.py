@@ -40,6 +40,7 @@ from utk_curio.backend.app.datasets.domain.layer_group import (
     members_of,
 )
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
+from utk_curio.backend.app.datasets.domain.manifest import shown_format
 from utk_curio.backend.app.datasets.repositories.installed import InstalledDatasetRepository
 from utk_curio.backend.app.datasets.repositories.local import LocalDatasetRepository
 from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
@@ -391,7 +392,7 @@ class CatalogListing:
         facets = catalog_facets(items)
 
         if fmt:
-            items = [item for item in items if item.get("format") == fmt]
+            items = [item for item in items if shown_format(item.get("format"), item.get("collection")) == fmt]
         if origin:
             if origin == "imported":
                 items = [item for item in items if not catalog_item_is_computed_provenance(item)]

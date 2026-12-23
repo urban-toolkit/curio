@@ -100,4 +100,16 @@ describe("CopyButton", () => {
     rerender(<CopyButton value="x" label="Copy reference" variant="labelled" />);
     expect(screen.getByText("Copy reference")).toBeInTheDocument();
   });
+
+  test("shows a shorter text beside a heading, and keeps its name", async () => {
+    jest.spyOn(console, "warn").mockImplementation(() => {});
+    mockClipboard(() => Promise.reject(new Error("denied")));
+    render(<CopyButton value="x" label="Copy address for maps" variant="labelled" text="Copy" />);
+    expect(button()).toHaveTextContent(/^Copy$/);
+    expect(button()).toHaveAccessibleName("Copy address for maps");
+
+    await clickAndSettle();
+    expect(button()).toHaveTextContent(/^Copy failed$/);
+    expect(button()).toHaveAccessibleName("Copy address for maps failed");
+  });
 });

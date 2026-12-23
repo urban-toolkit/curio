@@ -474,6 +474,7 @@ DENIED = (
     ("datasets", "the shared Data Catalog's published files"),
     (".curio/discovery", "the operator's source manifests: each names a folder or host the server reads"),
     (".curio/fetched", "the catalog files a pip install downloaded"),
+    (".curio/source-tiles", "the map tiles fetched once for every account"),
 )
 
 

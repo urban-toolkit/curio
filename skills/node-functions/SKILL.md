@@ -46,6 +46,18 @@ Reads a collection's index, one row per file: where this node can open the file 
 
 - `dataset_id` (a Data Catalog collection): the collection's id.
 
+### curio_load_tiles(photo, tiles=None, bounds=None, zoom=None, most=None)
+
+Engines: python.
+
+Reads tiles of an aerial photo kept as map tiles, which is one row whose `ext` is `tiles`, as a GeoDataFrame in longitude and latitude, one row per tile: its id (`tile_id`), its outline (`geometry`) and where this node can open its image (`path`, None where the service has no picture), such as `rows = curio_load_tiles(input_0, bounds=(-87.63, 41.88, -87.62, 41.885))`. Curio downloads them before the node runs, so each argument is written in the call, or is a name given its value once on a line above, never worked out. Any other `photo`, such as a GeoTIFF, comes back as it is.
+
+- `photo`: an input of the node, such as `input_0`, or `curio_load_collection("<id>")`.
+- `tiles`: a list of tile ids, `"<zoom>/<column>/<row>"`; an id of another zoom stands for the tiles of `zoom` it holds, or for the one that holds it.
+- `bounds`: a box instead of ids, `(west, south, east, north)` in degrees.
+- `zoom`: the zoom of the tiles it gives; None is the photo's own.
+- `most`: the most tiles the node takes, past which the run ends and downloads none; None is the source's limit for a run.
+
 ### curio_derived_file(dataset_id, file_id, t_ms, ext=None, *, kind="video", tag=None)
 
 Engines: python.

@@ -793,6 +793,18 @@ nothing this catalog can ingest
 
 proposal {proposal_id} created to download {name} from {source}; it awaits the user's explicit review - do NOT assume it was downloaded
 
+## acquire.proposed-endpoint
+
+proposal {proposal_id} created to add the endpoint {name} from {source} to the Data Catalog, which downloads nothing; it awaits the user's explicit review - do NOT assume it was added
+
+## acquire.applied
+
+Applied: {name} is in your Data Catalog.
+
+## acquire.applied-on-its-way
+
+Applied: {name} is downloading into your Data Catalog.
+
 ## request.not-object
 
 toolRequest must be an object
@@ -1655,11 +1667,11 @@ The node names {ids} by id, and the Data Catalog listing of the person this sear
 
 ## dataset.discovery-searched
 
-The Discovery Catalog's portals as discovery.search returned them for this need
+The Discovery Catalog's rows as discovery.search returned them for this need
 
 ## dataset.discovery-unavailable
 
-The Discovery Catalog's portals could not be searched for this need: say so, and name no portal dataset you cannot ground.
+The Discovery Catalog could not be searched for this need: say so, and name no dataset or endpoint of it you cannot ground.
 
 ## dataset.candidates-none-usable-under-the-fit-floor
 
@@ -1839,7 +1851,7 @@ no delegate of this agent declares capability {capability}
 
 ## dataset.confirmed-source
 
-The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), an external row from its exact url.
+The user confirmed these sources for this node. Load every one of them and ONLY these: a catalog row through curio_data_path("<datasetId>"), a collection's or an endpoint's (one with `returns`) through curio_load_collection("<datasetId>"), an external row from its exact url.
 
 ## delegate.result-truncated
 

@@ -72,7 +72,7 @@ class _ADownloadThatOutlastsTheWait(_FakeDiscovery):
     confirmation's wait: its job is a job of the store a process keeps its
     download jobs in (``discovery/application/jobs.py``), which runs until
     the test ends it, as the job's worker ends it. *ends_first*: the job ends
-    before the pick's record is written."""
+    before the pick's record is written, once the confirmation read it."""
 
     def __init__(self, *, ends_first: bool = False):
         super().__init__()
@@ -83,10 +83,7 @@ class _ADownloadThatOutlastsTheWait(_FakeDiscovery):
     def start_acquire(self, source_id, resource_id, fmt=None, title=None):
         self.calls.append((source_id, resource_id, fmt))
         self.job = self.store.create("the-picker", source_id, resource_id)
-        started = self.job.to_row()
-        if self.ends_first:
-            self.ends()
-        return started
+        return self.job.to_row()
 
     def get_job(self, job_id):
         from utk_curio.backend.app.discovery.service import JobNotFound
@@ -94,7 +91,11 @@ class _ADownloadThatOutlastsTheWait(_FakeDiscovery):
         job = self.store.get("the-picker", job_id)
         if job is None:
             raise JobNotFound(f"no download job {job_id!r}")
-        return job.to_row()
+        row = job.to_row()
+        if self.ends_first:
+            self.ends_first = False
+            self.ends()
+        return row
 
     def when_job_ends(self, job_id, callback):
         return self.store.when_finished("the-picker", job_id, callback)
