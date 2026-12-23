@@ -16,7 +16,7 @@
  * the versioned form is what the palette produces.
  *
  * Drives the REAL FlowProvider (applyNewOutput -> propagateDownstreamInputs).
- * The harness mirrors playAllFlakiness.test.tsx.
+ * The harness mirrors runAllFlakiness.test.tsx.
  */
 import React from 'react';
 import { render, act } from '@testing-library/react';

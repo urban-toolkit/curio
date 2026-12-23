@@ -88,7 +88,9 @@ import FlowProvider, { useFlowContext } from '../../providers/FlowProvider';
 import { useCode } from '../../hook/useCode';
 import { UserContext } from '../../providers/userContext';
 import type { UserData } from '../../utils/authApi';
-import { restoredByNode, restoredOutputs, withOutputs, type SavedOutputRef } from '../../utils/restoredOutputs';
+import {
+  outOfDateNodes, restoredByNode, restoredOutputs, withOutputs, type SavedOutputRef,
+} from '../../utils/restoredOutputs';
 
 const PROJECT_ID = 'tuple-reopen';
 const NODE_TYPE = 'curio.builtin/python-computation';
@@ -194,7 +196,9 @@ async function flush() {
 
 /** `ProjectLoader`'s `applyResult` for a loaded project, as it runs it. */
 function applyResult(result: { spec: any; outputs: SavedOutputRef[] }) {
-  const loaded = code.loadTrill(result.spec, undefined, undefined, restoredByNode(result.outputs));
+  const loaded = code.loadTrill(
+    result.spec, undefined, undefined, restoredByNode(result.outputs), { outOfDate: outOfDateNodes(result.outputs) },
+  );
   const outputs = restoredOutputs(result.outputs);
   api.setOutputs((prev) => withOutputs(prev, outputs));
   api.hydrateRestoredOutputs(outputs, loaded.edges);
@@ -368,5 +372,62 @@ describe('a restored result below a node that saved none', () => {
 
     const { body } = await playOnServer('report');
     expect(Object.keys(body.reuse).sort()).toEqual(reused);
+  });
+});
+
+describe('a restored result something changed since', () => {
+  /** A table, a join of it and a report of the join: the first two restored, *stale*'s out of date. */
+  function chainResponse(stale: string) {
+    const ids = ['table', 'joined', 'report'];
+    return {
+      ...loadResponse(),
+      spec: {
+        dataflow: {
+          name: 'Changed since',
+          task: '',
+          nodes: ids.map((id, i) => ({ id, type: NODE_TYPE, x: i * 700, y: 0, content: `return '${id}'\n` })),
+          edges: ids.slice(1).map((id, i) => ({
+            id: `${ids[i]}->${id}`, source: ids[i], target: id, sourceHandle: 'out', targetHandle: 'in',
+          })),
+        },
+      },
+      outputs: ['table', 'joined'].map((id) => ({
+        node_id: id, filename: `art_${id}`, data_type: 'dataframe', ...(id === stale ? { stale: true } : {}),
+      })),
+    };
+  }
+
+  test.each<[string, string[]]>([
+    ['joined', ['table']],
+    ['table', []],
+  ])('of %s is shown marked stale, and a play below makes it and all that reads it again', async (stale, reused) => {
+    mockGetProject.mockResolvedValue(chainResponse(stale));
+    await openSaved(SIGNED_IN);
+
+    expect(api.outputs).toEqual(['table', 'joined'].map((id) => (
+      { nodeId: id, output: { path: `art_${id}`, dataType: 'dataframe' } }
+    )));
+    expect(api.nodes.find((n: any) => n.id === stale)?.data?.output)
+      .toMatchObject({ code: 'success', content: `Saved to file: art_${stale}` });
+    // The report, which opens with no result, waits for a run.
+    expect(api.nodeExecStatus).toEqual({ table: 'executed', joined: 'executed', report: 'stale', [stale]: 'stale' });
+
+    const { body } = await playOnServer('report');
+    expect(Object.keys(body.reuse)).toEqual(reused);
+  });
+
+  test('leaves what was made from it to be made again once its own node has run alone', async () => {
+    mockGetProject.mockResolvedValue(chainResponse('table'));
+    await openSaved(SIGNED_IN);
+
+    // The table's new result, stamped with what it ran, as useNodeState stamps it.
+    const { data } = api.nodes.find((n: any) => n.id === 'table')!;
+    data.executedCode = data.code;
+    await act(async () => {
+      api.applyNewOutput({ nodeId: 'table', output: { path: 'art_table_2', dataType: 'dataframe' } });
+    });
+
+    const { body } = await playOnServer('report');
+    expect(body.reuse).toEqual({ table: { path: 'art_table_2', dataType: 'dataframe' } });
   });
 });

@@ -1,9 +1,9 @@
-"""Save-time computed dataset titling (the "Play All" / project-save path).
+"""Save-time computed dataset titling (the "Run All" / project-save path).
 
 Non-CodeEditor nodes (autk-grammar, data-pool, …) persist their outputs only via
 project save (``_auto_install_computed_outputs``), not the execution route. These
-tests pin that the save path titles such datasets by the producing node — never
-the raw generated filename — so a "Play All" rerun produces friendly titles.
+tests pin that the save path titles such datasets by the producing node, never
+the raw generated filename, so a "Run All" rerun produces friendly titles.
 """
 from __future__ import annotations
 
@@ -47,14 +47,14 @@ def test_save_titles_computed_output_by_node_name(client, user_and_token):
     """The producing node's client-resolved label (``node_name``) becomes the
     computed dataset title on save — not the generated filename."""
     _, token = user_and_token
-    project_id = create_project(client, token, name="Play All node-name title")
+    project_id = create_project(client, token, name="Run All node-name title")
     filename = store_sandbox_artifact({"a": 1})
 
     node_id = "whatif-data"
     resp = client.put(
         f"/api/projects/{project_id}",
         data=json.dumps({
-            "spec": _grammar_spec("Play All node-name title", node_id),
+            "spec": _grammar_spec("Run All node-name title", node_id),
             "outputs": [{
                 "node_id": node_id,
                 "filename": filename,
@@ -75,14 +75,14 @@ def test_save_falls_back_to_the_node_header_name_without_node_name(client, user_
     header shows, from its type: the template's label, "Autark" for
     ``curio.builtin/autk-grammar`` (#775), never the raw filename."""
     _, token = user_and_token
-    project_id = create_project(client, token, name="Play All type fallback")
+    project_id = create_project(client, token, name="Run All type fallback")
     filename = store_sandbox_artifact({"a": 1})
 
     node_id = "whatif-baseline-compute"
     resp = client.put(
         f"/api/projects/{project_id}",
         data=json.dumps({
-            "spec": _grammar_spec("Play All type fallback", node_id),
+            "spec": _grammar_spec("Run All type fallback", node_id),
             "outputs": [{"node_id": node_id, "filename": filename, "data_type": "dict"}],
         }),
         headers=auth_headers(token),

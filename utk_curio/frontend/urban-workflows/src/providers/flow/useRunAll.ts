@@ -1,6 +1,6 @@
 // Run All and run up to a node: the level-by-level runner, its stall
 // watchdog, and the signal a node sends when its run ends. FlowProvider holds
-// the run's state (playAllStateRef, isRunActive) and passes it in.
+// the run's state (runAllStateRef, isRunActive) and passes it in.
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import type { useToastContext } from "../ToastProvider";
@@ -10,7 +10,7 @@ import { markReusable, nodeRunIsOpen, unmarkReusable } from "../../utils/nodeRun
 import type { NodeExecOutcome } from "./flowTypes";
 import { computeTopologicalLevels, directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
 
-export interface PlayAllState {
+export interface RunAllState {
     levels: string[][];
     currentLevel: number;
     pending: Set<string>;
@@ -36,7 +36,7 @@ export interface PlayAllState {
 }
 
 
-// Play All advances level-by-level only once every node in the active level
+// Run All advances level-by-level only once every node in the active level
 // reports it finished. If a node never does — the backend never returns, its
 // output never reaches success/error, or a node type forgets to signal — the run
 // would wedge forever and every downstream level (and the datasets those nodes
@@ -46,13 +46,13 @@ export interface PlayAllState {
 // of legitimately-slow nodes is fine as long as they keep finishing, and a node
 // whose run the backend still holds is never counted as stuck (#888). Sized to
 // the backend's timeout for one run.
-const PLAY_ALL_STALL_TIMEOUT_MS = 600_000;
+const RUN_ALL_STALL_TIMEOUT_MS = 600_000;
 
-export function usePlayAll({
-    playAllStateRef, setIsRunActive, flushInstallSyncRef, showToast, reactFlow,
+export function useRunAll({
+    runAllStateRef, setIsRunActive, flushInstallSyncRef, showToast, reactFlow,
     markNodeErroredRef, setNodes, emittedForInputRef,
 }: {
-    playAllStateRef: React.MutableRefObject<PlayAllState | null>;
+    runAllStateRef: React.MutableRefObject<RunAllState | null>;
     setIsRunActive: React.Dispatch<React.SetStateAction<boolean>>;
     flushInstallSyncRef: React.MutableRefObject<() => void>;
     showToast: ReturnType<typeof useToastContext>["showToast"];
@@ -61,25 +61,25 @@ export function usePlayAll({
     setNodes: React.Dispatch<React.SetStateAction<Node[]>>;
     emittedForInputRef: React.MutableRefObject<Map<string, Emitted>>;
 }) {
-    const playAllStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const runAllStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // A canvas that goes takes its run's marks with it: no later request of
     // a node it marked may reuse what was kept.
     useEffect(() => () => unmarkReusable(), []);
 
-    const clearPlayAllStallTimer = () => {
-        if (playAllStallTimerRef.current) {
-            clearTimeout(playAllStallTimerRef.current);
-            playAllStallTimerRef.current = null;
+    const clearRunAllStallTimer = () => {
+        if (runAllStallTimerRef.current) {
+            clearTimeout(runAllStallTimerRef.current);
+            runAllStallTimerRef.current = null;
         }
     };
 
     // End the run: stop the watchdog, drop the state, and persist the final burst
     // immediately so the last level's datasets can't be lost to the install-save
     // debounce window (see flushInstallSyncRef / scheduleInstallSyncRef).
-    function finishPlayAll() {
-        const onFinish = playAllStateRef.current?.onFinish;
-        clearPlayAllStallTimer();
-        playAllStateRef.current = null;
+    function finishRunAll() {
+        const onFinish = runAllStateRef.current?.onFinish;
+        clearRunAllStallTimer();
+        runAllStateRef.current = null;
         unmarkReusable();
         setIsRunActive(false);
         flushInstallSyncRef.current();
@@ -91,26 +91,26 @@ export function usePlayAll({
     // discard changes. Nodes already executing still settle on their own;
     // their signals then find no run and are ignored (#271).
     function cancelRun() {
-        clearPlayAllStallTimer();
-        playAllStateRef.current = null;
+        clearRunAllStallTimer();
+        runAllStateRef.current = null;
         unmarkReusable();
         setIsRunActive(false);
     }
 
-    function advancePlayAll(state: PlayAllState) {
+    function advanceRunAll(state: RunAllState) {
         const next = state.currentLevel + 1;
         if (next < state.levels.length) triggerLevel(next);
-        else finishPlayAll();
+        else finishRunAll();
     }
 
     // (Re)arm the stall watchdog for the active level. Armed when a level is
     // triggered and reset on every node completion, so it fires only after a
     // genuine no-progress stall — never while nodes are still finishing.
-    function armPlayAllStallTimer() {
-        clearPlayAllStallTimer();
-        playAllStallTimerRef.current = setTimeout(() => {
-            playAllStallTimerRef.current = null;
-            const state = playAllStateRef.current;
+    function armRunAllStallTimer() {
+        clearRunAllStallTimer();
+        runAllStallTimerRef.current = setTimeout(() => {
+            runAllStallTimerRef.current = null;
+            const state = runAllStateRef.current;
             if (!state) return;
             // A node whose run the backend still holds is waiting for its turn
             // or running, not stuck: the backend answers it, with its own
@@ -128,11 +128,11 @@ export function usePlayAll({
                 unmarkReusable(id);
             });
             if (state.pending.size > 0) {
-                armPlayAllStallTimer();
+                armRunAllStallTimer();
                 return;
             }
-            advancePlayAll(state);
-        }, PLAY_ALL_STALL_TIMEOUT_MS);
+            advanceRunAll(state);
+        }, RUN_ALL_STALL_TIMEOUT_MS);
     }
 
     // The reason a node this run does not run shows instead of an outcome: the
@@ -149,10 +149,10 @@ export function usePlayAll({
     }
 
     function triggerLevel(levelIndex: number) {
-        const state = playAllStateRef.current;
+        const state = runAllStateRef.current;
         if (!state) return;
         const levelNodeIds = state.levels[levelIndex];
-        if (!levelNodeIds?.length) { finishPlayAll(); return; }
+        if (!levelNodeIds?.length) { finishRunAll(); return; }
         state.currentLevel = levelIndex;
         // A node fed by one that failed in this run, or by one this run did not
         // run, is not run either, as the agent runner stops at the first failure
@@ -195,14 +195,14 @@ export function usePlayAll({
             })
         );
         if (toRun.length === 0) {
-            advancePlayAll(state);
+            advanceRunAll(state);
             return;
         }
-        armPlayAllStallTimer();
+        armRunAllStallTimer();
     }
 
     const signalNodeExecDone = useCallback((nodeId: string, outcome?: NodeExecOutcome) => {
-        const state = playAllStateRef.current;
+        const state = runAllStateRef.current;
         if (!state) return;
         // Ignore signals from nodes that aren't part of the active level (e.g. a
         // straggler/duplicate from an earlier level) — they must not drain the
@@ -216,15 +216,15 @@ export function usePlayAll({
         if (failed) state.failed.add(nodeId);
         state.onNodeDone?.(nodeId, outcome?.message ? { failed, message: outcome.message } : { failed });
         if (state.pending.size === 0) {
-            advancePlayAll(state);
+            advanceRunAll(state);
         } else {
             // Progress made — reset the watchdog so slow-but-alive levels survive.
-            armPlayAllStallTimer();
+            armRunAllStallTimer();
         }
     }, [setNodes]);
 
-    function playAllNodes() {
-        if (playAllStateRef.current != null) {
+    function runAllNodes() {
+        if (runAllStateRef.current != null) {
             // Say so. A silent no-op here is indistinguishable from a dead
             // button, which is how #271 was reported.
             showToast(
@@ -244,12 +244,12 @@ export function usePlayAll({
         }
         // A run marks only its own nodes: none of a run that ended unseen.
         unmarkReusable();
-        playAllStateRef.current = newRunState(levels, allEdges);
+        runAllStateRef.current = newRunState(levels, allEdges);
         setIsRunActive(true);
         triggerLevel(0);
     }
 
-    function newRunState(levels: string[][], edges: Edge[], mustRun: readonly string[] = []): PlayAllState {
+    function newRunState(levels: string[][], edges: Edge[], mustRun: readonly string[] = []): RunAllState {
         return {
             levels,
             currentLevel: 0,
@@ -264,11 +264,11 @@ export function usePlayAll({
     // *target* is one node, or a list that all run: a scenario's levers
     // (#662), with only those of its context that cannot be reused.
     function playNodesUpTo(target: string | readonly string[]) {
-        // Same guard playAllNodes has. Without it a second play click - which
+        // Same guard runAllNodes has. Without it a second play click - which
         // the e2e helper issues on its own, retrying up to three times when a
-        // node has not visibly acknowledged - overwrites playAllStateRef and
+        // node has not visibly acknowledged - overwrites runAllStateRef and
         // orphans the level already in flight.
-        if (playAllStateRef.current != null) {
+        if (runAllStateRef.current != null) {
             showToast(
                 "A run is already in progress. Wait for it to finish, or cancel it with the stop button.",
                 "info",
@@ -294,10 +294,10 @@ export function usePlayAll({
      */
     function playNodes(
         nodeIds: string[],
-        hooks: Pick<PlayAllState, "onNodeDone" | "onFinish"> = {},
+        hooks: Pick<RunAllState, "onNodeDone" | "onFinish"> = {},
         mustRun: readonly string[] = [],
     ): boolean {
-        if (playAllStateRef.current != null) {
+        if (runAllStateRef.current != null) {
             showToast(
                 "A run is already in progress. Wait for it to finish, or cancel it with the stop button.",
                 "info",
@@ -315,11 +315,11 @@ export function usePlayAll({
 
         // A run marks only its own nodes: none of a run that ended unseen.
         unmarkReusable();
-        playAllStateRef.current = { ...newRunState(levels, subgraphEdges, mustRun), ...hooks };
+        runAllStateRef.current = { ...newRunState(levels, subgraphEdges, mustRun), ...hooks };
         setIsRunActive(true);
         triggerLevel(0);
         return true;
     }
 
-    return { cancelRun, signalNodeExecDone, playAllNodes, playNodesUpTo, playNodes };
+    return { cancelRun, signalNodeExecDone, runAllNodes, playNodesUpTo, playNodes };
 }

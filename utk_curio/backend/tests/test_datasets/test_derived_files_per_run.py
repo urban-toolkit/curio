@@ -580,9 +580,9 @@ def test_a_replaced_output_reads_until_the_sweep_an_hour_on_takes_it(client, use
     assert kept.owner_session(user.id, first_name) == first_session, "the replaced output no longer reads"
     assert _reads(client, token, first["image_url"], "red"), _read(client, token, first["image_url"]).status_code
     assert kept.kept_output(project_id, key)[1] == json.loads(later.artifact_ids), "a reuse picked the replaced output"
-    assert kept.owner_outputs_by_key(project_id)[key].session_id == later.session_id, (
-        "a reopen picked the replaced output"
-    )
+    assert [(entry.step_key, entry.session_id) for entry in kept.owner_outputs(project_id)] == [
+        (key, later.session_id),
+    ], "a reopen picked the replaced output"
     assert kept.prune(now=naive_utc_now() + timedelta(minutes=59)) == 0, "a sweep within the hour took it"
 
     assert kept.prune(now=_an_hour_on()) == 1, "the sweep an hour on kept the replaced output"

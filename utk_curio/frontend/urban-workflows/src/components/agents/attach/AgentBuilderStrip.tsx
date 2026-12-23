@@ -231,7 +231,7 @@ export const AgentBuilderStrip: React.FC<{
   upstream,
   solveHold = null,
 }) => {
-  const { playAllNodes, isRunActive: browserRunActive, serverRunActive, nodes } = useFlowContext();
+  const { runAllNodes, isRunActive: browserRunActive, serverRunActive, nodes } = useFlowContext();
   const isRunActive = browserRunActive || serverRunActive;
   // Each plan node by the name its header shows, its title, else its
   // template's label; its short id only when it is not on the canvas.
@@ -803,7 +803,7 @@ export const AgentBuilderStrip: React.FC<{
             className={styles.solve}
             disabled={isRunActive}
             data-tooltip={isRunActive ? "A run is already in progress" : RUN_HINT}
-            onClick={() => playAllNodes()}
+            onClick={() => runAllNodes()}
           >
             Run workflow
           </button>

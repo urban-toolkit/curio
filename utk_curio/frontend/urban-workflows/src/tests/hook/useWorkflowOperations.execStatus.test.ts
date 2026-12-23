@@ -15,7 +15,7 @@ jest.mock("../../providers/UserProvider", () => ({
   useUserContext: () => ({ user: null, enableUserAuth: false }),
 }));
 jest.mock("../../api/projectsApi", () => ({
-  projectsApi: { create: jest.fn(), update: jest.fn() },
+  projectsApi: { create: jest.fn(), update: jest.fn(), get: jest.fn(), getShared: jest.fn() },
 }));
 jest.mock("../../TrillGenerator", () => ({
   TrillGenerator: {
@@ -38,6 +38,7 @@ jest.mock("../../registry/projectPackagesStore", () => ({
   subscribe: jest.fn(() => jest.fn()),
 }));
 
+import { projectsApi } from "../../api/projectsApi";
 import { useWorkflowOperations } from "../../hook/useWorkflowOperations";
 
 const makeDeps = () =>
@@ -98,5 +99,23 @@ describe("nodeExecStatus marks", () => {
 
     act(() => result.current.markNodeStale("n1"));
     expect(result.current.nodeExecStatus).toEqual({ n1: "stale" });
+  });
+
+  it.each([
+    ["loadProject", "get"],
+    ["loadSharedProject", "getShared"],
+  ] as const)("%s marks a node stale when its restored output is out of date", async (load, read) => {
+    (projectsApi[read] as jest.Mock).mockResolvedValue({
+      project: { id: "p1", name: "Trees" },
+      spec: {},
+      outputs: [{ node_id: "n1", filename: "a" }, { node_id: "n2", filename: "b", stale: true }],
+    });
+    const { result } = renderHook(() => useWorkflowOperations(makeDeps()));
+
+    await act(async () => {
+      await result.current[load]("p1");
+    });
+
+    expect(result.current.nodeExecStatus).toEqual({ n1: "executed", n2: "stale" });
   });
 });

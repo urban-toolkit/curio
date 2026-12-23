@@ -211,6 +211,12 @@ export interface NodeBehaviorResult {
    */
   viewRows?: number;
   /**
+   * An Autark node's document draws a map of its basemap alone, with no input:
+   * unwired, it draws by itself as its dataflow opens with results
+   * (UniversalNode).
+   */
+  drawsAlone?: boolean;
+  /**
    * Controls of the node's own, with its widgets' controls: under their rows
    * on its Widgets tab, and under its dashboard tile's controls. Data Export's
    * Download button.

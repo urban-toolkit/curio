@@ -4,8 +4,9 @@
 argument.
 
 Which output a node shows a person is the one their canvas opens with
-(``runs/reopen.py``): the newest result their own runs kept, else the
-dataflow's saved output, and for a view, such as a chart, what it is given.
+(``runs/reopen.py``), but for one something changed since: the last result
+their own runs kept, else the dataflow's saved output, and for a view, such
+as a chart, what it is given.
 A read of it goes under the kept session that made it, else under the
 person's sign-in, with the saved output's file beside it, for the person's
 account and, for an editor, the owner's after it."""

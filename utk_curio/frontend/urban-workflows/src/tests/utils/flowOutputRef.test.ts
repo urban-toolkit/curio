@@ -3,6 +3,7 @@ import {
   normalizeFlowInput,
   executionInputRef,
   sandboxArtifactId,
+  storedInputRef,
 } from '../../utils/flowOutputRef';
 
 describe('flowOutputRefFromRaw', () => {
@@ -163,5 +164,26 @@ describe('executionInputRef', () => {
     const inline = { dataType: 'geodataframe', data: { type: 'FeatureCollection', features: [] } };
     expect(executionInputRef(inline)).toBe(inline);
     expect(executionInputRef('')).toBe('');
+  });
+});
+
+describe('storedInputRef', () => {
+  const STORED = { path: 'art_1', dataType: 'dataframe' };
+  const NAMED = { dataType: 'dataframe', data: { label: ['a'] }, filename: 'art_2' };
+  const INLINE = { dataType: 'geodataframe', data: { type: 'FeatureCollection', features: [] } };
+
+  test('names what a step read: a stored output, each of several, or no input', () => {
+    expect(storedInputRef(STORED)).toEqual(STORED);
+    expect(storedInputRef(NAMED)).toEqual({ dataType: 'dataframe', filename: 'art_2' });
+    expect(storedInputRef({ dataType: 'outputs', data: [STORED, NAMED] })).toEqual({
+      dataType: 'outputs', data: [STORED, { dataType: 'dataframe', filename: 'art_2' }],
+    });
+    expect(storedInputRef('')).toBe('');
+    expect(storedInputRef(undefined)).toBe('');
+  });
+
+  test('is null for rows no stored output has, alone or as one of several', () => {
+    expect(storedInputRef(INLINE)).toBeNull();
+    expect(storedInputRef({ dataType: 'outputs', data: [STORED, INLINE] })).toBeNull();
   });
 });

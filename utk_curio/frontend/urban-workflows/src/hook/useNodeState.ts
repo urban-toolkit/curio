@@ -5,7 +5,7 @@ import { Starter, useStarterContext } from '../providers/StarterProvider';
 import { useUserContext } from '../providers/UserProvider';
 import { useFlowContext } from '../providers/FlowProvider';
 import { reportFromNodeOutput, reportNodeRuntime } from '../services/nodeRuntimeReport';
-import { runKeyOf } from '../utils/references/runKeys';
+import { OUT_OF_DATE, runKeyOf } from '../utils/references/runKeys';
 import { noteCodeEdit } from '../utils/references/codeEdits';
 import { nobodyHasWritten } from '../utils/starterSpec';
 
@@ -27,6 +27,11 @@ export interface NodeOutput {
    * meanwhile is drawn at once, in that draw's place (UniversalNode).
    */
   waits?: boolean;
+  /**
+   * On `exec`: a map draws, as its dataflow opens, the result it was left
+   * with, in this file. It is no run of the node (autkGrammarBehavior).
+   */
+  opensWith?: string;
 }
 
 export function useNodeState(data: any, nodeType: NodeTemplateId) {
@@ -102,13 +107,14 @@ export function useNodeState(data: any, nodeType: NodeTemplateId) {
     // reporting from it covers Vega, Autark, the pool, the simple
     // view, the spatial join, the export and the render boundary at once — and
     // a kind added later is covered by construction. Fire and forget: nothing
-    // is awaited, a repeat is deduplicated, and a failed report is silent.
+    // is awaited, a repeat is deduplicated, and a failed report is silent. A
+    // restored result that is out of date says nothing of the node as it is.
     const ran = ranRef.current;
     if (output?.code === 'exec') ran.running = true;
     else if (ran.running || ran.code === undefined) {
       ranRef.current = { code: nobodyHasWritten({ ...data, code }) ? '' : code, running: false };
     }
-    const report = reportFromNodeOutput(output, {
+    const report = output?.runKey === OUT_OF_DATE ? null : reportFromNodeOutput(output, {
       dataflowId: projectId ?? '',
       nodeId: data?.nodeId ?? '',
       code: ranRef.current.code,

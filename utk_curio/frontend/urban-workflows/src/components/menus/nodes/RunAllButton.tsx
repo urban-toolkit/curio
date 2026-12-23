@@ -8,22 +8,22 @@ import styles from "./ToolsMenu.module.css";
 
 export function RunAllButton() {
     const {
-        playAllNodes, isRunActive: browserRunActive, serverRunActive, cancelRun, autoRun, autoRunAvailable,
+        runAllNodes, isRunActive: browserRunActive, serverRunActive, cancelRun, autoRun, autoRunAvailable,
     } = useFlowContext();
     const isRunActive = browserRunActive || serverRunActive;
     // #845: a small bolt while the dataflow runs its stale nodes on its own.
     const autoRunOn = !!autoRun && !!autoRunAvailable;
     return (
-        <div className={styles.playAllRow}>
+        <div className={styles.runAllRow}>
             {/* One button, two states: while a run is in flight it cancels
                 it. The guard used to be invisible, so the only sign a run
                 was stuck was that clicks did nothing (#271). */}
             <button
                 type="button"
-                className={styles.playAllButton}
+                className={styles.runAllButton}
                 data-run-active={isRunActive ? "true" : undefined}
                 data-auto-run={autoRunOn ? "true" : undefined}
-                onClick={isRunActive ? cancelRun : playAllNodes}
+                onClick={isRunActive ? cancelRun : runAllNodes}
                 data-tooltip={
                     isRunActive
                         ? "Cancel the run in progress"

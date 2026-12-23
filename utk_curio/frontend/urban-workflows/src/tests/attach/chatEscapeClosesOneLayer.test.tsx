@@ -23,7 +23,7 @@ import "@testing-library/jest-dom";
 import { MemoryRouter } from "react-router-dom";
 
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn(), projectDirty: false }),
+  useFlowContext: () => ({ runAllNodes: jest.fn(), projectDirty: false }),
 }));
 jest.mock("../../services/packages/packagesApi", () => ({
   packagesApi: { catalog: jest.fn(), listInstalled: jest.fn(), resolve: jest.fn() },

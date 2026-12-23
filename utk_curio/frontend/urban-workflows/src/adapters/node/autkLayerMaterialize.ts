@@ -12,7 +12,7 @@ import type { FeatureCollection } from 'geojson';
 import { fetchData } from '../../services/api';
 import { askedOfPage, keepPageResult } from '../../services/runs/dashboardRunSteps';
 import { NodeType } from '../../constants';
-import type { JavaScriptInterpreter } from '../../JavaScriptInterpreter';
+import type { BrowserStep, JavaScriptInterpreter } from '../../JavaScriptInterpreter';
 import { coordinateFormatOf } from '../../utils/geoCrs';
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { closeAutkDb, newAutkDb, whileItsWorkerLives } from './autkDbClose';
@@ -559,14 +559,20 @@ async function plainTables(
 // `ia-data` uses. The augmented FC was computed in the browser (WGSL needs a
 // GPU); this just ships the result to the backend for persistence, so every
 // downstream node sees a DuckDB artifact reference instead of an inline payload.
+//
+// With *ran*, the step of a saved dataflow that made them, the backend keeps
+// them as the node's last result, which its canvas opens with. The rows it
+// keeps already (`storedAs`) are not sent again: it is only told what step
+// makes them now.
 function persistLayersToBackend(
     jsInterpreter: JavaScriptInterpreter,
     literal: string,
     nodeId: string,
+    ran?: RanStep,
 ): Promise<{ path: string; dataType: string }> {
     // The sandbox JS just inlines the wrapper as a literal and returns it; the
     // sandbox wraps return values into a `{path, dataType}` artifact ref.
-    const code = `const __wrapper = ${literal};\nreturn __wrapper;`;
+    const code = ran?.step.storedAs ? '' : `const __wrapper = ${literal};\nreturn __wrapper;`;
     return new Promise((resolve, reject) => {
         jsInterpreter.interpretCode(
             code, code, '', [],
@@ -579,12 +585,20 @@ function persistLayersToBackend(
             },
             NodeType.AUTK_GRAMMAR,
             nodeId, '', () => {}, // nodeExecProv: a part of the node's run, which applyGrammar lists once
+            ran?.dataflowId, false, undefined, undefined, ran?.step,
         );
     });
 }
 
-/** A hand-on a node kept in the sandbox: a digest of what it kept, and the reference it is kept under. */
-export type StoredHandOn = { digest: string; output: { path: string; dataType: string } };
+/** The step a node ran in the browser, and the saved dataflow it ran in. */
+export type RanStep = { dataflowId: string; step: BrowserStep };
+
+/**
+ * A hand-on a node kept in the sandbox: a digest of what it kept, the
+ * reference it is kept under, and the step that made it last (`RanStep`), as
+ * JSON.
+ */
+export type StoredHandOn = { digest: string; output: { path: string; dataType: string }; ran?: string };
 
 /**
  * A digest of *text*: its length and two 32-bit FNV-1a hashes of its UTF-16
@@ -611,22 +625,33 @@ function digestOf(text: string): string {
 // (#1117): a viewer has no session to persist it with. With *stored*, what the
 // node kept last (adapters/node/autkHandOn `handOnOutput`): a wrapper the same
 // as that goes on as its reference again, with no call to the sandbox, and
-// one the sandbox keeps is what *stored* holds next.
+// one the sandbox keeps is what *stored* holds next. *ran* is the step that
+// made the layers, in a saved dataflow (persistLayersToBackend).
 export async function toPoolOutput(
     layers: AutkLayer[],
     jsInterpreter: JavaScriptInterpreter | undefined,
     nodeId: string,
     stored?: { current: StoredHandOn | null },
+    ran?: RanStep,
 ): Promise<any> {
     const wrapper = layersToPoolWrapper(layers);
     if (wrapper && askedOfPage(nodeId)) return keepPageResult(nodeId, wrapper);
     if (wrapper && jsInterpreter) {
         const literal = JSON.stringify(wrapper);
         const digest = stored ? digestOf(literal) : '';
-        if (stored?.current && stored.current.digest === digest) return stored.current.output;
+        const by = ran && JSON.stringify(ran);
+        const last = stored?.current;
+        if (last && last.digest === digest) {
+            if (ran && last.ran !== by) {
+                const again = { ...ran, step: { ...ran.step, storedAs: last.output.path } };
+                await persistLayersToBackend(jsInterpreter, '', nodeId, again).catch(() => undefined);
+                stored!.current = { ...last, ran: by };
+            }
+            return last.output;
+        }
         try {
-            const output = await persistLayersToBackend(jsInterpreter, literal, nodeId);
-            if (stored) stored.current = { digest, output };
+            const output = await persistLayersToBackend(jsInterpreter, literal, nodeId, ran);
+            if (stored) stored.current = { digest, output, ran: by };
             return output;
         } catch (e) {
             console.warn('[autk-grammar] backend persist failed; emitting inline wrapper', e);

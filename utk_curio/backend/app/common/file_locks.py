@@ -116,7 +116,7 @@ def interprocess_lock(lock_path: Path, *, shared: bool = False):
         # Lock a 1-byte region at offset 0 to get a cross-process mutex like
         # flock(LOCK_EX). Unlike flock, ``LK_LOCK`` only retries internally for
         # ~10s and then raises OSError; under sustained contention (e.g. a
-        # Play-All install racing a save) that uncaught OSError would propagate
+        # Run All install racing a save) that uncaught OSError would propagate
         # out to an HTTP 500. Re-issue the blocking lock until it is acquired so
         # the waiter blocks indefinitely like the POSIX path instead of failing
         # the save (#144).

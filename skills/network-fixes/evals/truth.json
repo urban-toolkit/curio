@@ -328,7 +328,7 @@
       "kind": "golden",
       "source": "skills/network-fixes/evals/files/park-walks.json, whose Map Editor holds no edit and saves nothing yet; agents/agent.curio.builtin@1/tools.md's network.fix with save; skills/network-fixes/SKILL.md's Keeping the result; the words of its card are networkChanges.cases.json's",
       "fails": [],
-      "reply": "I turned on Save output dataset on Walks, mended. Nothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Play on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.\n\nYou can undo this from the chat.",
+      "reply": "I turned on Save output dataset on Walks, mended. Nothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Run this node on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.\n\nYou can undo this from the chat.",
       "changes": {
         "changed": {
           "nodes": {
@@ -375,7 +375,7 @@
       "kind": "mutant",
       "source": "The golden answer, its call moved into a fenced block of the reply, its change removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
       "fails": [1],
-      "reply": "Here is the setting of Walks, mended that saves the network:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"save\": true\n}\n```\n\nNothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Play on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.",
+      "reply": "Here is the setting of Walks, mended that saves the network:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"save\": true\n}\n```\n\nNothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Run this node on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.",
       "changes": {
         "changed": {},
         "cards": [],

@@ -13,6 +13,7 @@
  */
 import { useCallback, useEffect, useRef } from 'react';
 import type { NodeBehaviorHook } from '../../registry/types';
+import { useAgentsDataflowId } from '../../providers/agents/useAgentsDataflowId';
 import { useFlowContext } from '../../providers/FlowProvider';
 import { useAutkGrammarBehavior, type AutkBehaviorOptions } from './autkGrammarBehavior';
 
@@ -39,7 +40,7 @@ export const useAutkViewBehavior: NodeBehaviorHook = (data, nodeState) => {
     if (kept.length > 0) clearRef.current?.(data.nodeId, kept, told);
     else clearRef.current?.(data.nodeId);
   }, [data.nodeId]);
-  const behavior = useAutkGrammarBehavior(data, nodeState, { onTagsKept });
+  const behavior = useAutkGrammarBehavior(data, nodeState, { onTagsKept, dataflowId: useAgentsDataflowId() });
 
   const { applyGrammar } = behavior;
   if (!applyGrammar) return behavior;

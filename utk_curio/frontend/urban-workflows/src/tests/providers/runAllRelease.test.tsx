@@ -2,12 +2,12 @@
  * A run that ends - by finishing, failing or being cancelled - releases the
  * runner, and a run in flight is visible (#271).
  *
- * `playAllStateRef` guarded Run All and run-up-to, and was released only when
+ * `runAllStateRef` guarded Run All and run-up-to, and was released only when
  * every node in the level flipped its output to success or error. It lived in
  * a ref, so no button ever showed a run was active, a click during one silently
  * did nothing, and a wedged run (an Autark node that never reported) held the
  * whole dataflow until the ten-minute watchdog or a page reload. These tests
- * drive the REAL FlowProvider the way playAllFlakiness.test.tsx does.
+ * drive the REAL FlowProvider the way runAllFlakiness.test.tsx does.
  */
 import React from 'react';
 import { render, act } from '@testing-library/react';
@@ -157,9 +157,9 @@ async function seedChain() {
   await addEdge('A', 'B');
 }
 
-async function playAll() {
+async function runAll() {
   await act(async () => {
-    api.playAllNodes();
+    api.runAllNodes();
   });
   await flush();
 }
@@ -181,7 +181,7 @@ describe('the run guard is released and visible (#271)', () => {
     await seedChain();
     expect(api.isRunActive).toBe(false);
 
-    await playAll();
+    await runAll();
     expect(api.isRunActive).toBe(true);
 
     await signalDone('A');
@@ -192,12 +192,12 @@ describe('the run guard is released and visible (#271)', () => {
 
   test('a finished run releases the guard, so Run All can start again', async () => {
     await seedChain();
-    await playAll();
+    await runAll();
     await signalDone('A');
     await signalDone('B');
     expect(triggerExecOf('A')).toBe(1);
 
-    await playAll();
+    await runAll();
     expect(triggerExecOf('A')).toBe(2);
     expect(mockShowToast).not.toHaveBeenCalledWith(expect.stringMatching(/already in progress/), 'info');
   });
@@ -207,9 +207,9 @@ describe('the run guard is released and visible (#271)', () => {
     // output, and either one completes the node for its level. This pins that
     // a failed node does not hold the run, which is the contract the Autark
     // finally relies on. A signal that says the node failed also stops the
-    // nodes below it (playAllUpstreamFailed.test.tsx); this one says nothing.
+    // nodes below it (runAllUpstreamFailed.test.tsx); this one says nothing.
     await seedChain();
-    await playAll();
+    await runAll();
     await signalDone('A');
     expect(triggerExecOf('B')).toBe(1);
     await signalDone('B');
@@ -218,9 +218,9 @@ describe('the run guard is released and visible (#271)', () => {
 
   test('a second Run All while one is running toasts instead of silently doing nothing', async () => {
     await seedChain();
-    await playAll();
+    await runAll();
 
-    await playAll();
+    await runAll();
 
     expect(mockShowToast).toHaveBeenCalledWith(
       expect.stringMatching(/already in progress/),
@@ -233,7 +233,7 @@ describe('the run guard is released and visible (#271)', () => {
 
   test('run-up-to during a run gets the same toast', async () => {
     await seedChain();
-    await playAll();
+    await runAll();
 
     await act(async () => {
       api.playNodesUpTo('B');
@@ -250,7 +250,7 @@ describe('the run guard is released and visible (#271)', () => {
   test('cancelRun abandons the run: later signals are ignored and the watchdog is disarmed', async () => {
     jest.useFakeTimers();
     await seedChain();
-    await playAll();
+    await runAll();
     expect(api.isRunActive).toBe(true);
 
     await act(async () => {
@@ -270,7 +270,7 @@ describe('the run guard is released and visible (#271)', () => {
     expect(mockShowToast).not.toHaveBeenCalledWith(expect.stringMatching(/didn't finish/), 'warning');
 
     // And a new run is accepted immediately.
-    await playAll();
+    await runAll();
     expect(triggerExecOf('A')).toBe(2);
   });
 
@@ -278,7 +278,7 @@ describe('the run guard is released and visible (#271)', () => {
     // A cancelled run has nothing new to persist, and on "New workflow" the
     // user has just agreed to discard changes - saving there would be wrong.
     await seedChain();
-    await playAll();
+    await runAll();
     mockRecordOutputs.mockClear();
 
     await act(async () => {
@@ -296,7 +296,7 @@ describe('the run guard is released and visible (#271)', () => {
     ['discardProject', () => api.discardProject(), mockDiscardProject],
   ])('%s cancels a run in flight before delegating', async (_name, invoke, delegate) => {
     await seedChain();
-    await playAll();
+    await runAll();
     expect(api.isRunActive).toBe(true);
 
     await act(async () => {
@@ -307,14 +307,14 @@ describe('the run guard is released and visible (#271)', () => {
     expect(delegate).toHaveBeenCalledTimes(1);
     expect(api.isRunActive).toBe(false);
     // The next dataflow's first Run All is not refused.
-    await playAll();
+    await runAll();
     expect(mockShowToast).not.toHaveBeenCalledWith(expect.stringMatching(/already in progress/), 'info');
   });
 
   test('the stall toast names the stuck nodes and points at Cancel', async () => {
     jest.useFakeTimers();
     await seedChain();
-    await playAll();
+    await runAll();
 
     await act(async () => {
       jest.advanceTimersByTime(STALL_TIMEOUT_MS + 1000);

@@ -25,7 +25,9 @@ import { UNREPORTED_MESSAGE, describeError, runAndAlwaysSettle } from './autkRun
 import { withExtensionRetry } from './duckdbExtensionRetry';
 import { RunCancelled, isRunCancelled, newAutkDb, runDatabase } from './autkDbClose';
 import { awaitMapDevice } from './autkMapDevice';
-import { AutkSpecKind, autkOnlyDrawsItsInput, classifyAutkSpec, classifyAutkSpecString } from '../../utils/autkSpecKind';
+import {
+    AutkSpecKind, autkOnlyDrawsItsInput, autkOnlyDrawsItsInputString, classifyAutkSpec, classifyAutkSpecString,
+} from '../../utils/autkSpecKind';
 import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
@@ -81,7 +83,9 @@ import {
     withRows, workspaceCrs,
     type HandOnTable, type StoredHandOn,
 } from './autkHandOn';
-import { executionInputRef } from '../../utils/flowOutputRef';
+import { executionInputRef, storedInputRef } from '../../utils/flowOutputRef';
+import { wiredInputSlots } from '../../utils/inputSlots';
+import { restoredLine } from '../../utils/restoredOutputs';
 import { attachMapPressGuard } from './autkMapPressGuard';
 import {
     countedItem, describeAutkRun, emptyStateWords, featureCount, hasFeatures, totalCount,
@@ -391,17 +395,24 @@ export type AutkBehaviorOptions = {
      * failed before it drew, those that hold map tiles, which the next draw
      * puts back, with the last report when the maps drawn before it stay; none
      * for a run that has nothing to draw. Null from a run asked for while a
-     * drawing is under way: that of its own document tells. A redraw for a Map
-     * Editor node's edit tells nothing, and neither does a drawing another
-     * replaced.
+     * drawing is under way: that of its own document tells. Null too from a
+     * map drawn as its dataflow opens (`Drawing.opensWith`), whose tags stay as
+     * they are. A redraw for a Map Editor node's edit tells nothing, and
+     * neither does a drawing another replaced.
      */
     onTagsKept?: (kept: readonly TagRead[] | null, told?: unknown) => void;
+    /**
+     * The saved dataflow whose canvas the node is on, which keeps what a run
+     * of it loads and computes as the node's last result (autkHandOn
+     * `handOnOutput`): none on a canvas never saved, or one that is watched.
+     */
+    dataflowId?: string | null;
 };
 
 export const useAutkGrammarBehavior = (
     data: NodeBehaviorData,
     nodeState: UseNodeStateReturn,
-    { marksNodeErrored = true, recordsProvenance = true, keepsView = false, onTagsKept }: AutkBehaviorOptions = {},
+    { marksNodeErrored = true, recordsProvenance = true, keepsView = false, onTagsKept, dataflowId }: AutkBehaviorOptions = {},
 ): NodeBehaviorResult => {
     const toasts = useToastContext();
     const wrapperRef = useRef<HTMLDivElement>(null);
@@ -422,9 +433,6 @@ export const useAutkGrammarBehavior = (
     const [specKind, setSpecKind] = useState<AutkSpecKind>(() =>
         classifyAutkSpecString((data as any).code || data.defaultCode),
     );
-    // One line per table/layer the last successful run produced. Null while
-    // running and after an error, so a stale summary never outlives its data.
-    const [runSummary, setRunSummary] = useState<string | null>(null);
 
     // Grammar instance and last-run spec, kept in refs so effects can access
     // them without causing re-renders.
@@ -514,8 +522,11 @@ export const useAutkGrammarBehavior = (
     const leftPage = () => !mountedRef.current;
     // What a run tells the person, while its node is on the page and the
     // drawing under way is still wanted (`supersede`, below).
+    // A map drawn as its dataflow opens (`opensWith`, below) raises no toast.
     const showToast: typeof toasts.showToast = (...args) =>
-        leftPage() || drawingRef.current?.cancel.signal.aborted ? () => undefined : toasts.showToast(...args);
+        leftPage() || drawingRef.current?.cancel.signal.aborted || drawingRef.current?.opensWith
+            ? () => undefined
+            : toasts.showToast(...args);
     // What a run hands to the nodes this one feeds, while it is on the page,
     // and how (`OutputOptions`), when it says.
     const handOn = (...handed: [output: unknown, options?: OutputOptions]) => {
@@ -720,6 +731,15 @@ export const useAutkGrammarBehavior = (
         edges?: any[];
         dashboardOn?: boolean;
     };
+    // One line per table/layer the last successful run produced. Null while
+    // running and after an error, so a stale summary never outlives its data.
+    // A step that draws nothing opens on a canvas with what the load says of
+    // the result it restored, as a code node does.
+    const [runSummary, setRunSummary] = useState<string | null>(
+        !dashboardOn && (specKind === 'data' || specKind === 'compute') && nodeState.output?.code === 'success'
+            ? String(nodeState.output.content)
+            : null,
+    );
     // The canvas's nodes as they are now, whose tags on this node a draw reads.
     const flowNodesRef = useRef(flowNodes);
     flowNodesRef.current = flowNodes;
@@ -1239,9 +1259,12 @@ export const useAutkGrammarBehavior = (
     // still waits for the links to its map tiles (`awaitsTiles`), and whether
     // a stop ended it there (`stopped`, setOutputFromOutside). Whether it told
     // what the node's tags keep, as a drawing does as it draws (`tagsTold`).
+    // The file of the stored result it draws as its dataflow opens
+    // (`opensWith`, NodeOutput): no run of the node, so it loads nothing on
+    // the server, hands nothing on, and leaves the node as it opened.
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
-        letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean;
+        letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean; opensWith?: string;
     };
     const drawingRef = useRef<Drawing | null>(null);
     // A drawing no longer wanted: its node left the page, or a document that
@@ -1260,7 +1283,7 @@ export const useAutkGrammarBehavior = (
     // the run its entry lists, from then, as a run that overtakes nothing is
     // listed from when it reaches the node (drawGrammar).
     const runReachedRef = useRef<Date | null>(null);
-    // A run reaching the node. usePlayAll's `triggerLevel` counts the node's
+    // A run reaching the node. useRunAll's `triggerLevel` counts the node's
     // `triggerExec` up when the run runs the node, and its `skipExec` when it
     // does not, as a node feeding it failed; UniversalNode's effects, which
     // run after this hook's, react to each.
@@ -1395,9 +1418,10 @@ export const useAutkGrammarBehavior = (
     ) => {
         // What the run asks for each database with (autkDbClose `newAutkDb`).
         const signal = drawing?.cancel.signal;
+        const opensWith = drawing?.opensWith;
         const handOnRun = (output: unknown) => {
             // A drawing no longer wanted (supersede) hands nothing on.
-            if (preview || signal?.aborted) return;
+            if (preview || opensWith || signal?.aborted) return;
             // A drawing under way when a run reached the node, which no
             // document of that run replaced, hands on what it drew as rows
             // that end no run: the run ends on its own drawing's hand-on, or
@@ -1405,6 +1429,16 @@ export const useAutkGrammarBehavior = (
             if (drawing?.overtaken) handOn(output, { endsNoRun: true });
             else handOn(output);
         };
+        // The step this run is, which the dataflow keeps what it makes under:
+        // none when its input holds rows that no stored output has.
+        const ranOn = dataflowId ? storedInputRef(data.input) : null;
+        const ran = dataflowId && ranOn !== null ? {
+            dataflowId,
+            step: {
+                nodeType: data.nodeType, code: specString, input: ranOn,
+                inputSlots: wiredInputSlots(flowEdges ?? [], data.nodeId),
+            },
+        } : undefined;
         // The checks the run makes of its document before it lets the node's
         // last maps go, which the queue of the node's runs makes too
         // (checkDocument): what they refuse fails the run in their words.
@@ -1433,6 +1467,12 @@ export const useAutkGrammarBehavior = (
         const onlyDrawsItsInput = autkOnlyDrawsItsInput(checked.written);
         const handsOnInput = handsOnItsInput(checked.written);
         let spec: any = checked.spec;
+        // As its dataflow opens, a map with nothing wired in finds all it
+        // draws in its stored result, what its passes wrote too: none runs.
+        if (opensWith && !data.input) {
+            const { compute: _passes, ...drawn } = spec;
+            spec = drawn;
+        }
         const grammarModule = checked.grammarModule ?? null;
         const arrangement = checked.arrangement ?? null;
 
@@ -1715,7 +1755,13 @@ export const useAutkGrammarBehavior = (
             // The tables of the input the data section reads, as the node
             // reads its input, for the in-browser loader.
             const inputTables = sectionInputs.length > 0 ? preparedInput?.sources ?? [] : [];
-            if (specDataSources.length > 0) {
+            if (opensWith && specDataSources.length > 0 && !spec.compute?.length) {
+                // Its stored result holds the section's tables, and with an
+                // input wired in the input's too, which come from the input.
+                const own = new Set(sectionTablesHandedOn(specDataSources));
+                backendLayers = (await materializeBackendLayers(null, { path: opensWith, dataType: 'dict' }))
+                    .filter((layer) => !data.input || own.has(autkTableKey(layer.workspace, layer.name)));
+            } else if (specDataSources.length > 0) {
                 const resolvedForBackend = resolveDataSourceUrls({ data: specDataSources }, true).data;
                 // The load the sandbox runs is the authored data sources, with
                 // the document's workspaces and the tables its views read as
@@ -2211,7 +2257,7 @@ export const useAutkGrammarBehavior = (
                 // A read that fails is named as a compute step names it
                 // (autkHandOn `computeFailure`), and fails the run below once
                 // its maps are drawn.
-                const handsOnWhatItMakes = !preview && !onlyDrawsItsInput;
+                const handsOnWhatItMakes = !preview && !opensWith && !onlyDrawsItsInput;
                 let readBacks = new Map<string, HandOnTable>();
                 let readBackFailure = null as string | null;
                 const readAfterCompute = async (db: any): Promise<void> => {
@@ -2540,7 +2586,7 @@ export const useAutkGrammarBehavior = (
                 // The tags that hold what came back stay as they are, and the
                 // others are emptied (autkViewBehavior), in the same moment as
                 // the flow is told, so no node reads a tag without its tiles.
-                if (after) {
+                if (after && !drawing?.tagsTold) {
                     if (drawing) drawing.tagsTold = true;
                     onTagsKeptRef.current?.(tileReadsKept(tags, after.told), toldRef.current);
                 }
@@ -2601,7 +2647,7 @@ export const useAutkGrammarBehavior = (
                             : asHandedFromTheRun(table, undefined, false)),
                     });
                     handOnRun(await handOnOutput(tables, {
-                        jsInterpreter: data.jsInterpreter, nodeId, onDashboard: !!dashboardOn, stored: storedHandOnRef,
+                        jsInterpreter: data.jsInterpreter, nodeId, onDashboard: !!dashboardOn, stored: storedHandOnRef, ran,
                     }));
                 }
                 // A partial drop still drew something; say what it lost rather
@@ -2749,7 +2795,7 @@ export const useAutkGrammarBehavior = (
                     // nothing under this node's error. The verdict below says why.
                     if (!renderOutcome(runCounts).empty) {
                         handOnRun(await handOnOutput(layers, {
-                            jsInterpreter: data.jsInterpreter, nodeId: data.nodeId, onDashboard: !!dashboardOn,
+                            jsInterpreter: data.jsInterpreter, nodeId: data.nodeId, onDashboard: !!dashboardOn, ran,
                         }));
                     }
                 }
@@ -2863,8 +2909,12 @@ export const useAutkGrammarBehavior = (
      * draws to its end, gives the node no outcome, and hands on what it drew
      * as rows that end no run (`endsNoRun`, runGrammar's `handOnRun`), so
      * neither ends the run or is reported to it.
+     *
+     * With *opensWith*, the map draws the stored result its dataflow opens
+     * with (`Drawing.opensWith`): drawn or not, the node shows what it opened
+     * with, its tags stay as they are, and no run is listed.
      */
-    const drawGrammar = async (specString: string, preview = false): Promise<void> => {
+    const drawGrammar = async (specString: string, preview = false, opensWith?: string): Promise<void> => {
         // A node that has left the page starts no run: a draw asked for as
         // it left, or a run queued behind the one under way (see mountedRef).
         if (leftPage()) return;
@@ -2907,9 +2957,10 @@ export const useAutkGrammarBehavior = (
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
-            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: false,
+            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith,
         };
         drawingRef.current = drawing;
+        if (opensWith) onTagsKeptRef.current?.(null);
         // The run as the provenance drawer lists it, once, as it ends (#860). A
         // dropped run is not listed, and neither is a redraw. The drawing a
         // run asked for once it overtook the drawing under way starts after
@@ -2918,7 +2969,7 @@ export const useAutkGrammarBehavior = (
         if (!preview) runReachedRef.current = null;
         const run = { startedAt: reached ?? new Date(), code: writtenRef.current, listed: false };
         const listRun = (outcome: string) => {
-            if (run.listed || leftPage() || preview || drawing.overtaken) return;
+            if (run.listed || leftPage() || preview || opensWith || drawing.overtaken) return;
             run.listed = true;
             recordRun(run, outcome);
         };
@@ -2936,6 +2987,15 @@ export const useAutkGrammarBehavior = (
             // run that does not run the node) shows why on the node, which an
             // outcome would replace.
             if (drawing.overtaken) return;
+            if (opensWith && settled) {
+                // One that did not draw says so in its body, as before a run.
+                if (failed) hasRunRef.current = false;
+                nodeState.setOutput({
+                    code: 'success', content: restoredLine(opensWith),
+                    runKey: (data as { executedCode?: string }).executedCode,
+                });
+                return;
+            }
             if (o.code === 'error' && marksNodeErrored) markNodeErrored?.(data.nodeId);
             nodeState.setOutput(o);
             if (settled) listRun(o.code);
@@ -2985,7 +3045,7 @@ export const useAutkGrammarBehavior = (
         pendingSpecRef.current = null;
         if (next != null) await drawGrammarRef.current(next.spec, next.preview);
     };
-    const applyGrammar = (specString: string): Promise<void> => drawGrammar(specString);
+    const applyGrammar = (specString: string): Promise<void> => drawGrammar(specString, false, nodeState.output?.opensWith);
     // The run queued behind the one under way goes through the latest render's
     // drawGrammar, so it reads the node's input as it is when it starts, not
     // as it was when the run under way began.
@@ -3625,6 +3685,7 @@ export const useAutkGrammarBehavior = (
         // The rows of panes its views are arranged in, which a notebook cell
         // gives a map's height each.
         viewRows,
+        drawsAlone: !needsInput && autkOnlyDrawsItsInputString(liveCode),
         // A dot per view with an id, of a node of several views.
         ...(dynamicHandles ? { dynamicHandles } : {}),
         // Only ever offered for an empty editor, so it cannot displace real

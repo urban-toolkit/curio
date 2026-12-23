@@ -98,6 +98,9 @@ _FOR_THEIR_DAYS = (MADE_BY_OWNER, MADE_BY_EDITOR)
 #: such an output: never a digest, so no run token, and so no viewer, reads
 #: or reuses it.
 OWNER_ONLY = "owner"
+#: What marks what made an output (:func:`made_from`) when it rests on an input
+#: known by its name alone.
+BY_NAME = "?"
 #: The backend's deadline for asking the sandbox about sessions.
 SANDBOX_SESSIONS_TIMEOUT = 30
 #: The most sessions one call to the sandbox names (its ``MAX_SESSIONS_PER_CALL``).
@@ -127,26 +130,62 @@ def canonical(value) -> str:
 # Step keys
 # ---------------------------------------------------------------------------
 
+def _package_folders(user_key: str) -> list:
+    """The folder of each package of *user_key*'s store, by name."""
+    from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+
+    try:
+        root = user_packages_dir(user_key)
+        return sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
+    except OSError:
+        return []
+
+
+def _package_file(folder, *names: str) -> bytes:
+    """The first of *names* the package in *folder* has, or nothing. Its
+    ``integrity.json``, else its manifest, says a file of it changed."""
+    for name in names:
+        path = folder / name
+        if path.is_file():
+            return path.read_bytes()
+    return b""
+
+
 def packages_fingerprint(user_key: str) -> str:
     """A digest of the owner's package store: each package's folder and its
     ``integrity.json`` (else its manifest). Installing, removing or upgrading
     any package, a model package included, changes it."""
-    from utk_curio.backend.app.packages.repositories.store import user_packages_dir
-
     found = hashlib.sha256()
-    try:
-        root = user_packages_dir(user_key)
-        folders = sorted(p for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
-    except OSError:
-        folders = []
-    for folder in folders:
-        found.update(folder.name.encode("utf-8") + b"\0")
-        for name in ("integrity.json", "manifest.json"):
-            path = folder / name
-            if path.is_file():
-                found.update(path.read_bytes())
-                break
+    for folder in _package_folders(user_key):
+        found.update(folder.name.encode("utf-8") + b"\0" + _package_file(folder, "integrity.json", "manifest.json"))
     return found.hexdigest()
+
+
+def packages_named(text: str, *user_keys: Optional[str]) -> dict:
+    """``{folder: digest}`` of the packages *text*, a step's type and its
+    code, names, its own and those of the models it runs, and of the packages
+    each of those depends on in turn (``dependencies.packages``), whose
+    functions its code may call too: each in the first store of *user_keys*
+    that holds it. The built-in one, which comes with Curio, is left out."""
+    from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID
+
+    folders: dict = {}
+    for user_key in dict.fromkeys(key for key in user_keys if key):
+        for folder in _package_folders(user_key):
+            folders.setdefault(folder.name, folder)
+    named: dict = {}
+    texts = [text]
+    for text in texts:
+        for name, folder in folders.items():
+            package_id = name.partition("@")[0]
+            if name not in named and package_id != BUILTIN_PACKAGE_ID and package_id in text:
+                named[name] = hashlib.sha256(_package_file(folder, "integrity.json", "manifest.json")).hexdigest()
+                try:
+                    texts.append(" ".join(json.loads(_package_file(folder, "manifest.json"))["dependencies"]["packages"]))
+                except (ValueError, KeyError, TypeError):
+                    # A manifest that names none.
+                    continue
+    return named
 
 
 def packages_key(owner_key: str, runner_key: Optional[str] = None) -> str:
@@ -271,12 +310,30 @@ def step_call(plan, step, code: str, input_ref) -> StepCall:
     when its data section reads tables of its input (``step.autk_input``), on
     its input with no circles named, so the sandbox gives each input under its
     place among the node's inputs, the name the node reads it by. Its input is
-    then part of the key its output is kept under."""
+    then part of the key its output is kept under. A step only a browser runs
+    is :func:`browser_call`."""
+    slots = tuple(plan.spec.input_slots(step.node_id)) or None
     if step.autk_data:
         from utk_curio.common.autk_data_compiler import compile_data_spec
 
         return StepCall(compile_data_spec(code), "javascript", input_ref if step.autk_input else None, None)
-    return StepCall(code, step.engine, input_ref, tuple(plan.spec.input_slots(step.node_id)) or None)
+    if step.role == "browser":
+        return browser_call(code, input_ref, slots)
+    return StepCall(code, step.engine, input_ref, slots)
+
+
+def browser_call(document: str, input_ref, slots: Optional[tuple]) -> StepCall:
+    """What a browser runs of an Autark node on its GPU: its *document*, as
+    what it says rather than how it is laid out, its input and its wired
+    circles. Nothing is kept under its key, since a run of it stores what the
+    browser made (``node_exec.NodeRun.result_of``): it tells what made that
+    (:func:`made_from`)."""
+    try:
+        document = canonical(json.loads(document))
+    except ValueError:
+        # No JSON: told by its text.
+        pass
+    return StepCall(document, "browser", input_ref, slots)
 
 
 def call_key(call: StepCall, *, packages: str, node_type: str, datasets: dict) -> str:
@@ -287,6 +344,36 @@ def call_key(call: StepCall, *, packages: str, node_type: str, datasets: dict) -
         packages=packages, node_type=node_type, engine=call.engine, code=call.code,
         input_ref=input_identity(call.input), input_slots=call.slots, datasets=datasets,
     )
+
+
+def made_from(call: StepCall, *, packages: dict, node_type: str, datasets: dict, made: Optional[dict] = None) -> str:
+    """What makes the output of *call*, the same for every run that changes
+    nothing: half says the step, half its inputs. The step is what its key
+    holds of it (:func:`call_key`), but of the packages those *call* names
+    alone (*packages*, :func:`packages_named`), and not Curio's version. Each
+    input is told by what made it, *made*'s ``{name: made_from}``, since every
+    run names its output anew. One *made* does not know, such as a saved output
+    that outlived its kept run, stands by its name (:data:`BY_NAME`)."""
+    from utk_curio.backend.app.packages.service import canonical_template_id
+
+    read, known = input_identity(call.input)["path"], made or {}
+    names = read if isinstance(read, list) else [read] if read else []
+    step, inputs = (hashlib.sha256(canonical(part).encode("utf-8")).hexdigest() for part in (
+        [canonical_template_id(node_type), call.engine, call.code, list(call.slots or ()), datasets, packages],
+        [known.get(name) or name for name in names],
+    ))
+    by_name = any(BY_NAME in (known.get(name) or BY_NAME) for name in names)
+    return (step[:32] + (BY_NAME if by_name else "") + inputs)[:64]
+
+
+def changed(before: Optional[str], now: Optional[str]) -> bool:
+    """Whether *before*, what made an output, and *now*, what a run of its
+    step would make it from (:func:`made_from`), say that something changed:
+    the step, or an input, unless one stands by its name, which every run
+    changes."""
+    if not before or not now:
+        return False
+    return before[:32] != now[:32] or (before != now and BY_NAME not in before + now)
 
 
 # ---------------------------------------------------------------------------
@@ -415,39 +502,29 @@ def editor_entry(project_id: str, user_id, name: str) -> Optional[KeptStepOutput
     )
 
 
-def editor_outputs_by_key(project_id: str, user_id) -> dict:
-    """``{step key: entry}``: the newest live output the runs of the account
-    *user_id* kept as an editor of *project_id* under each key, as
-    :func:`owner_outputs_by_key` gives the owner's."""
-    newest: dict = {}
+def _newest_first(query) -> list:
+    """The live outputs of *query* that no later run replaced, the newest
+    first. Read only: nothing is touched, since they are bounded by their
+    days alone."""
+    return (
+        query.filter(_alive(naive_utc_now()), _not_replaced()).order_by(KeptStepOutput.created_at.desc()).all()
+    )
+
+
+def editor_outputs(project_id: str, user_id) -> list:
+    """The outputs the runs of the account *user_id* kept as an editor of
+    *project_id* (:func:`_newest_first`)."""
     if user_id is None:
-        return newest
-    for entry in (
-        _editors(user_id).filter(
-            KeptStepOutput.project_id == project_id, KeptStepOutput.made_by == MADE_BY_EDITOR,
-        )
-        .filter(_alive(naive_utc_now()), _not_replaced())
-        .order_by(KeptStepOutput.created_at.desc())
-        .all()
-    ):
-        newest.setdefault(entry.step_key, entry)
-    return newest
+        return []
+    return _newest_first(_editors(user_id).filter(
+        KeptStepOutput.project_id == project_id, KeptStepOutput.made_by == MADE_BY_EDITOR,
+    ))
 
 
-def owner_outputs_by_key(project_id: str) -> dict:
-    """``{step key: entry}``: the newest live output the owner's runs of
-    *project_id* kept under each key, none a later run replaced. Read only:
-    nothing is touched, since an owner's outputs are bounded by their days
-    alone."""
-    newest: dict = {}
-    for entry in (
-        KeptStepOutput.query.filter_by(project_id=project_id, made_by=MADE_BY_OWNER)
-        .filter(_alive(naive_utc_now()), _not_replaced())
-        .order_by(KeptStepOutput.created_at.desc())
-        .all()
-    ):
-        newest.setdefault(entry.step_key, entry)
-    return newest
+def owner_outputs(project_id: str) -> list:
+    """The outputs the owner's runs of *project_id* kept
+    (:func:`_newest_first`)."""
+    return _newest_first(KeptStepOutput.query.filter_by(project_id=project_id, made_by=MADE_BY_OWNER))
 
 
 def owner_session(user_id, name: str) -> Optional[str]:
@@ -597,11 +674,13 @@ def readable_by_account(user_id, names) -> set:
 
 
 def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
-                made_by: Optional[str] = None, node_id: Optional[str] = None) -> Optional[KeptStepOutput]:
+                made_by: Optional[str] = None, node_id: Optional[str] = None,
+                made_from: Optional[str] = None) -> Optional[KeptStepOutput]:
     """The newest output kept under *key* that this run may read, a shared one
     or one private to *private_to*, live and not replaced, or None; with
     *made_by*, only one that maker's runs kept, and with *node_id* only one of
-    that node. Touches it, so it is the last to go."""
+    that node. Touches it, so it is the last to go, and with *made_from* it is
+    what that made from then on."""
     now = naive_utc_now()
     readable = KeptStepOutput.private_to.is_(None)
     if private_to is not None:
@@ -620,9 +699,10 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
     if entry is None:
         return None
     entry_id = entry.id
+    touched = {"used_at": now, **({"made_from": made_from} if made_from else {})}
 
     def _touch():
-        db.session.query(KeptStepOutput).filter_by(id=entry_id).update({"used_at": now})
+        db.session.query(KeptStepOutput).filter_by(id=entry_id).update(touched)
 
     commit_with_retry(_touch)
     return entry
@@ -642,16 +722,18 @@ def kept_output(project_id: str, key: str, private_to: Optional[str] = None, *,
 
 
 def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
-               made_by: Optional[str] = None, node_id: Optional[str] = None) -> Optional[dict]:
+               made_by: Optional[str] = None, node_id: Optional[str] = None,
+               made_from: Optional[str] = None) -> Optional[dict]:
     """The reply of a step whose key holds an output it may read
     (:func:`kept_output`), which runs nothing: no logs, the kept output, its
     artifact ids, and when it was made (``reused``). A dashboard viewer's
     step answers with it, and so does a step of the owner's or an editor's
     runs that its run was not asked for (``runs/service.py``,
-    ``execution/node_exec.py``). None when no such output is kept."""
+    ``execution/node_exec.py``). *made_from* is :func:`_kept_entry`'s. None
+    when no such output is kept."""
     from utk_curio.backend.app.runs.service import _iso
 
-    entry = _kept_entry(project_id, key, private_to, made_by=made_by, node_id=node_id)
+    entry = _kept_entry(project_id, key, private_to, made_by=made_by, node_id=node_id, made_from=made_from)
     if entry is None:
         return None
     return {
@@ -690,10 +772,11 @@ def serves_its_save(output: dict, *, engine: str, saves: bool) -> bool:
 def keep(
     project_id: str, node_id: str, key: str, session_id: str, output: dict,
     private_to: Optional[str] = None, made_by: str = MADE_BY_VIEWER,
-    media_folders=None, media_bytes: int | None = 0,
+    media_folders=None, media_bytes: int | None = 0, made_from: Optional[str] = None,
 ) -> Optional[list]:
     """Keep a step's output under *key*, with what its session made, as one
-    *made_by* made; its artifact ids. *media_folders* are the folders of the
+    *made_by* made, from *made_from* (:func:`made_from`, None for a viewer's,
+    which no canvas opens with); its artifact ids. *media_folders* are the folders of the
     runs before it whose files its rows may name, which stay while it does
     (:func:`forget_kept_media`), as its own run's folder does. *media_bytes*,
     the bytes of the files its run derived, count in its size, with its
@@ -733,7 +816,7 @@ def keep(
         entry = KeptStepOutput(
             project_id=project_id, node_id=node_id, step_key=key, session_id=session_id,
             output=json.dumps(output), output_path=path, artifact_ids=json.dumps(ids),
-            size_bytes=size, private_to=private_to, made_by=made_by,
+            size_bytes=size, private_to=private_to, made_by=made_by, made_from=made_from,
             media_folders=folders, created_at=now, used_at=now,
         )
         db.session.add(entry)

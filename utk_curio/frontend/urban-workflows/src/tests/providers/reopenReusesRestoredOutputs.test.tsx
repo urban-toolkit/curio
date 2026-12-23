@@ -129,7 +129,7 @@ function triggerExecOf(id: string): number {
   return (n?.data?.triggerExec as number) ?? 0;
 }
 
-async function reopen(restored: Record<string, string>) {
+async function reopen(restored: Record<string, string>, spec: typeof SPEC = SPEC) {
   render(
     <ReactFlowProvider>
       <FlowProvider>
@@ -140,7 +140,7 @@ async function reopen(restored: Record<string, string>) {
   await flush();
   await act(async () => {
     // The fourth argument is the restored outputs, by node id.
-    code.loadTrill(SPEC, undefined, undefined, restored);
+    code.loadTrill(spec, undefined, undefined, restored);
   });
   await flush();
   await act(async () => {
@@ -192,6 +192,25 @@ describe('reopening a saved dataflow', () => {
     expect(triggerExecOf('load')).toBe(0);
     expect(triggerExecOf('shape')).toBe(1);
     expect(triggerExecOf('chart')).toBe(0);
+  });
+
+  test('each node is told the result of its own it opens with, which a map that only draws its input has none of', async () => {
+    const view = { layerRefs: [{ dataRef: 'input_0' }] };
+    const maps = [
+      { id: 'sun', type: 'curio.builtin/autk-grammar', content: JSON.stringify({ compute: [{ dataRef: 'input_0' }], map: view }), x: 0, y: 900 },
+      { id: 'plain', type: 'curio.builtin/autk-grammar', content: JSON.stringify({ map: view }), x: 900, y: 900 },
+    ];
+    const spec = { dataflow: { ...SPEC.dataflow, nodes: [...SPEC.dataflow.nodes, ...maps] } };
+    const told = () => Object.fromEntries(mockLoaded.nodes.map((n: any) => [n.id, n.data.opensWith]));
+
+    await reopen({ ...RESTORED, sun: '1700000000000_aaaa0003', plain: RESTORED.shape }, spec);
+    expect(told()).toEqual({
+      load: RESTORED.load, shape: RESTORED.shape, chart: '', sun: '1700000000000_aaaa0003', plain: '',
+    });
+
+    // With no result of any node, the dataflow opens as one never run.
+    await act(async () => { code.loadTrill(spec, undefined, undefined, {}); });
+    expect(mockLoaded.nodes.filter((n: any) => 'opensWith' in n.data)).toEqual([]);
   });
 
   test('with nothing restored the whole chain runs, loader first', async () => {

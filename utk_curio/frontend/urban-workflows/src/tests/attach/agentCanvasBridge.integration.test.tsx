@@ -12,7 +12,7 @@ import React from 'react';
 import { render, act } from '@testing-library/react';
 import { ReactFlow, ReactFlowProvider } from 'reactflow';
 
-// ── jsdom polyfills ReactFlow needs (same as playAllFlakiness) ─────────────
+// ── jsdom polyfills ReactFlow needs (same as runAllFlakiness) ─────────────
 class ResizeObserverStub {
   observe() {}
   unobserve() {}

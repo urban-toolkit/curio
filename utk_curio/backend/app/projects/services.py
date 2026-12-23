@@ -488,7 +488,7 @@ def _auto_install_computed_outputs(
         if result is None:
             # The producing node ran, but its output artifact wasn't found in
             # shared storage at save time (or the bundle was empty) — the most
-            # common "Play All didn't generate all datasets" cause. Surface it.
+            # common "Run All didn't generate all datasets" cause. Surface it.
             _record_failure(node_id, filename, OUTPUT_NOT_FOUND)
             continue
 
@@ -712,6 +712,8 @@ def _output_ref_dict(ref: OutputRef) -> dict:
     entry = {"node_id": ref.node_id, "filename": ref.filename}
     if ref.data_type:
         entry["data_type"] = ref.data_type
+    if ref.stale:
+        entry["stale"] = True
     return entry
 
 
@@ -1388,7 +1390,7 @@ def update_project(
         dataflow_docs.flush(project_id)
 
     # Serialize the spec read-modify-write so a concurrent dataset mutation
-    # (replace_dataflow_datasets) or Play-All can't clobber freshly-installed
+    # (replace_dataflow_datasets) or Run All can't clobber freshly-installed
     # refs. Read existing_spec INSIDE the lock so we merge/preserve against
     # the dataflow as it is now (its doc's over the file). The project row is
     # written inside it too, and only once the outputs are installed: the
@@ -1839,8 +1841,8 @@ def _saved_outputs(
 def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     """The owner's dataflow, its spec and the outputs it opens with: its saved
     outputs, or, with *last_results*, as its canvas left them, each node its
-    runs ran showing its newest kept result where one matches the saved
-    dataflow (``runs/reopen.py``). A hosted guest who has a copy of the
+    runs ran showing its last kept result, one something changed since marked
+    so (``runs/reopen.py``). A hosted guest who has a copy of the
     dataflow of their own (``visitor_copies.py``) opens that copy, with the
     results their plays kept on it, and opens its own new dataflow
     (:func:`_load_kept`); another visitor's is not found.
@@ -1890,6 +1892,7 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
             shown = kept_results(
                 user, ukey, project_id, opened, readable,
                 kept_on=visitor_copies.for_request(user, project_id, make=False) if own is not None else None,
+                stale=True,
             )
         except Exception:  # noqa: BLE001 - a dataflow always opens, with its saved outputs at least
             logger.exception("could not find the kept results of dataflow %s", project_id)
@@ -1929,7 +1932,7 @@ def _load_kept(user, own: str, *, last_results: bool) -> dict:
         from utk_curio.backend.app.runs.reopen import last_results as kept_results
 
         try:
-            shown = kept_results(user, ukey, own, detail.spec, [], kept_on=own)
+            shown = kept_results(user, ukey, own, detail.spec, [], kept_on=own, stale=True)
         except Exception:  # noqa: BLE001 - a dataflow always opens, with no output at least
             logger.exception("could not find the kept results of dataflow %s", own)
     # Its page names its own id, which copies no dataflow.
@@ -1961,8 +1964,8 @@ def _opened_by_link(project_id: str):
 def _editors_last_results(user, project, ukey: str, spec, readable: list) -> list:
     """The outputs *project* opens with for *user* when the owner invited
     them to edit it: each node their own runs kept a result for showing the
-    newest such result (``runs/reopen.py``), else *readable*, its saved
-    outputs, which everyone else opening its link gets."""
+    last one, marked when something changed since (``runs/reopen.py``), else
+    *readable*, its saved outputs, which everyone else opening its link gets."""
     from utk_curio.backend.app.projects import access
 
     if user is None or access.agents_role(user, project) != access.EDITOR:
@@ -1971,7 +1974,7 @@ def _editors_last_results(user, project, ukey: str, spec, readable: list) -> lis
 
     try:
         return kept_results(
-            project.owner, ukey, project.id, spec, readable, editor=user, editor_key=_user_dir_key(user),
+            project.owner, ukey, project.id, spec, readable, editor=user, editor_key=_user_dir_key(user), stale=True,
         )
     except Exception:  # noqa: BLE001 - a dataflow always opens, with its saved outputs at least
         logger.exception("could not find an editor's kept results of dataflow %s", project.id)
@@ -1984,7 +1987,7 @@ def load_shared_project(project_id: str, *, user=None, last_results: bool = Fals
     Used by the unauthenticated ``GET /api/projects/<id>/shared`` route to
     power link-based sharing (:func:`_opened_by_link`). With *last_results*,
     an editor the owner invited (*user*, signed in) opens it as his canvas
-    left it: each node his runs ran showing his newest kept result
+    left it: each node his runs ran showing his last kept result
     (:func:`_editors_last_results`); anyone else gets the saved outputs.
 
     ``missing_outputs`` are the saved outputs the manifest lists that have no

@@ -26,7 +26,7 @@ browser's Run All asks it too, saying ``reuseKept``.
   reused output the dataflow saves again over the newer one, through the
   real record on outputs the store holds;
 - an editor's key holds the owner's packages: once she installs one, his
-  reopen shows none of his results and his next Run All runs every node;
+  next Run All runs every node, while his reopen still shows his results;
 - a reused step counts no node run and adds no runtime journal entry;
 - the key a step looks up is the key its run kept, for a node that reads a
   dataset, a layer group or a collection, a JavaScript node and an Autark
@@ -583,8 +583,9 @@ def _install_a_package(user) -> None:
 
 def test_an_editors_key_holds_the_owners_packages(client, people, sandbox):
     """bob's runs use alice's packages for her dataflow's nodes, so what his
-    runs kept is keyed by her store too: once she installs a package, his
-    reopen shows none of his results, and his next Run All runs every node."""
+    runs kept is keyed by her store too: once she installs a package, his next
+    Run All runs every node. His reopen still shows his results, which a
+    package no node uses changes nothing of."""
     project_id = _alices(client, people, *_chain())
     bob = people.tokens["bob"]
     _run(client, bob, project_id)
@@ -594,8 +595,8 @@ def test_an_editors_key_holds_the_owners_packages(client, people, sandbox):
 
     _install_a_package(people.alice)
 
-    assert _open(client, bob, project_id, shared=True) == {}, (
-        "bob's reopen shows results kept before alice's packages changed"
+    assert _open(client, bob, project_id, shared=True) == _outputs(second), (
+        "bob's reopen hides results alice's package changed nothing of"
     )
     _run(client, bob, project_id)
     assert sandbox.sent() == [*CHAIN, *CHAIN], "bob's Run All after alice's install reused what her old packages made"

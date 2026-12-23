@@ -190,7 +190,7 @@ export interface FlowContextProps {
     markNodeExecuted: (nodeId: string) => void;
     markNodeStale: (nodeId: string) => void;
     markNodeErrored: (nodeId: string) => void;
-    playAllNodes: () => void;
+    runAllNodes: () => void;
     /** Run *target*, or every node of a list (a scenario's levers, #662), and
      * the ancestors whose output cannot be reused. */
     playNodesUpTo: (target: string | readonly string[]) => void;

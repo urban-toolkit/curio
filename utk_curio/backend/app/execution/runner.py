@@ -523,7 +523,7 @@ def run_through_node(
         report["notExecutable"] = True
         report["error"] = (
             f"node {node_id!r} ({target.raw_type}) has no code the sandbox could run, as "
-            "it works in the browser or through its own service; Play the dataflow to see it"
+            "it works in the browser or through its own service; Run the dataflow to see it"
         )
         return report
     wanted = _ancestor_slice(spec, node_id)
