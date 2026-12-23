@@ -15,7 +15,7 @@
  * selection tags, the Autark node's own highlights and the Map Editor's picks.
  */
 import interactionEdges from "../contracts/interactionEdges.json";
-import type { SelectDetail } from "./selectionMatch";
+import { sameRows, type SelectDetail, type TableRows } from "./selectionMatch";
 
 /** The key a node of one view sends its select under. */
 export const AUTK_SELECTION = "autk_selection";
@@ -86,20 +86,67 @@ export function autkSelectionLayer(details: unknown): string | undefined {
 }
 
 /**
- * *details* with only the Autark selects made on the table *layer*: each other
- * select of another view is left out, and so is every select when *layer* is
- * undefined and the details name tables. Each view's select is that view's
- * selection of its table, so the newest of those kept is the one at priority
- * 1: the one sent at 1, else the last, since a node sends its views' selects
- * oldest first. Details that hold no Autark select (a Vega-Lite chart's) are
- * as they were.
+ * *details* with only the Autark selects *keeps* says. Each view's select is
+ * that view's selection of its table, so the newest of those kept is the one
+ * at priority 1: the one sent at 1, else the last, since a node sends its
+ * views' selects oldest first. Details that hold no Autark select (a
+ * Vega-Lite chart's) are as they were.
  */
-export function selectsOnLayer<T>(details: T, layer: string | undefined): T {
+function withSelects<T>(details: T, keeps: (select: AutkSelect) => boolean): T {
   const selects = autkSelects(details);
   if (selects.length === 0) return details;
-  const kept = selects.filter(({ select }) => layerOf(select) === layer);
+  const kept = selects.filter(({ select }) => keeps(select));
   const newest = kept.find(({ select }) => select.priority === 1) ?? kept[kept.length - 1];
   return Object.fromEntries(kept.map(({ key, select }) => [key, { ...select, priority: key === newest.key ? 1 : 0 }])) as T;
+}
+
+/**
+ * *details* with only the Autark selects made on the table *layer*: each other
+ * select of another view is left out, and so is every select when *layer* is
+ * undefined and the details name tables (`withSelects`).
+ */
+export function selectsOnLayer<T>(details: T, layer: string | undefined): T {
+  return withSelects(details, (select) => layerOf(select) === layer);
+}
+
+/** A table a view shows: the name it came under, when it has one, and what holds its rows. */
+export interface ViewTable {
+  name?: string;
+  held: object;
+}
+
+/** What `sameRows` said of two tables, by what holds their rows: a brush asks at each of its moves. */
+const compared = new WeakMap<object, WeakMap<object, boolean>>();
+
+function holdSameRows(one: object, other: object, rowsOf: (held: any) => TableRows): boolean {
+  const said = compared.get(one) ?? new WeakMap<object, boolean>();
+  compared.set(one, said);
+  if (!said.has(other)) said.set(other, sameRows(rowsOf(one), rowsOf(other)));
+  return said.get(other) === true;
+}
+
+/**
+ * *selections* as a view linked to their views matches them against the table
+ * at *at*, one of its *tables*, whose rows *rowsOf* reads. Rows picked by their
+ * places in another of those tables are left out, unless this one holds the
+ * same rows (`sameRows`), as a table a compute pass writes from another does.
+ * Values picked, a key's or a brush's, name the rows that hold them in any table.
+ */
+export function selectionsForTable<S extends { details?: unknown }>(
+  selections: readonly S[],
+  tables: readonly ViewTable[],
+  at: number,
+  rowsOf: (held: any) => TableRows,
+): S[] {
+  const own = tables[at];
+  const elsewhere = (select: AutkSelect) => {
+    const layer = layerOf(select);
+    const byPlace = Array.isArray(select.data) && select.data.some((picked) => typeof picked === "number");
+    if (!byPlace || layer === undefined || layer === own?.name) return false;
+    const pickedOn = tables.find(({ name }) => name === layer);
+    return pickedOn !== undefined && !(own && holdSameRows(pickedOn.held, own.held, rowsOf));
+  };
+  return selections.map((selection) => ({ ...selection, details: withSelects(selection?.details, (select) => !elsewhere(select)) }));
 }
 
 /**

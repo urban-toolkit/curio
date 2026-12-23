@@ -10,7 +10,7 @@
  * inside a concatenation, a facet or a repeat keeps that one in its own view's
  * scope. So the selects are read from the spec.
  */
-import { viewsOf } from "./vegaDatasets";
+import { namesDataset, viewPaths, viewsOf } from "./vegaDatasets";
 import type { PointValue } from "./selectionMatch";
 import type { HeldBrushes } from "./vegaBrushes";
 
@@ -44,10 +44,70 @@ export function viewSelects(spec: unknown, signals: readonly string[]): Map<stri
   return selects;
 }
 
+/** The params of *views* that declare a select. */
+const selectParams = (views: Record<string, any>[]): any[] =>
+  views.flatMap((view) => (Array.isArray(view.params) ? view.params : [])).filter((param) => param?.select != null);
+
 /** The selects of a chart that start with a selection, by name: each param with a `select` whose spec gives it a `value`. */
 export function startingSelects(spec: unknown): Set<string> {
-  const params = viewsOf(spec).flatMap((view) => (Array.isArray(view.params) ? view.params : []));
-  return new Set(params.filter((param) => param?.select != null && param.value != null).map((param) => param.name));
+  return new Set(selectParams(viewsOf(spec)).filter((param) => param.value != null).map((param) => param.name));
+}
+
+/** A column an expression reads off its row: `datum.k` or `datum['k']`. */
+const DATUM_COLUMN = /\bdatum\s*(?:\.\s*([\w$]+)|\[\s*(["'])(.*?)\2\s*\])/g;
+
+/** The columns *part* of a transform reads: those its expressions take off a row, and those its `field`s name. */
+function columnsRead(part: unknown): string[] {
+  if (typeof part === "string") return [...part.matchAll(DATUM_COLUMN)].map(([, named, , quoted]) => named ?? quoted);
+  if (part === null || typeof part !== "object") return [];
+  return Object.entries(part).flatMap(([key, held]) => (key === "field" && typeof held === "string" ? [held] : columnsRead(held)));
+}
+
+/** Whether the transform *steps* filter rows by whether they are selected: by `interacted`, or by a column made from it. */
+function filtersBySelection(steps: any[]): boolean {
+  const flags = new Set<unknown>(["interacted"]);
+  const readsFlags = (part: unknown) => columnsRead(part).some((column) => flags.has(column));
+  return steps.some((step) => {
+    if (step?.filter !== undefined) return readsFlags(step.filter);
+    // What makes the step's columns: each of its ops, or, when it has none, the step.
+    const ops = step?.aggregate ?? step?.joinaggregate ?? step?.window;
+    for (const maker of Array.isArray(ops) ? ops : [step]) {
+      if (readsFlags(maker)) [maker.as].flat().forEach((column) => flags.add(column));
+    }
+    return false;
+  });
+}
+
+/** The names of the *params* that select by a brush. */
+const brushNames = (params: any[]): string[] =>
+  params.filter(({ select }) => (select.type ?? select) === "interval").map(({ name }) => name);
+
+/**
+ * The brushes of a chart made in a plot that shows only selected rows, by name:
+ * one whose every layer of the node's rows filters them by the selection. The
+ * brush's own selection, back on those rows, would take the ones it has yet to
+ * reach from under the pointer. A brush declared above several plots is made in
+ * all of them, and a layer with rows of its own is no layer of the node's.
+ */
+export function brushesInFilteredPlots(spec: unknown): Set<string> {
+  // A plot is a unit view, or the outermost view that layers some.
+  const plots = new Map<object, { brushes: string[]; filtered: boolean[] }>();
+  for (const path of viewPaths(spec)) {
+    const unit = path[path.length - 1];
+    if (unit.mark === undefined) continue;
+    const view = path.find(({ layer }) => Array.isArray(layer)) ?? unit;
+    const plot = plots.get(view) ?? { brushes: [], filtered: [] };
+    plots.set(view, plot);
+    plot.brushes.push(...brushNames(selectParams(path)));
+    // A view below the top with `data` starts from its rows as they are. The top's own is the node's input.
+    const from = path.reduce((last, { data }, depth) => (depth > 0 && data !== undefined ? depth : last), 0);
+    if (from > 0 && !namesDataset(path[from].data)) continue;
+    plot.filtered.push(filtersBySelection(path.slice(from).flatMap(({ transform }) => (Array.isArray(transform) ? transform : []))));
+  }
+  const all = [...plots.values()];
+  const madeInFiltered = (brush: string) =>
+    all.every(({ brushes, filtered }) => !brushes.includes(brush) || (filtered.length > 0 && filtered.every(Boolean)));
+  return new Set(all.flatMap(({ brushes }) => brushes).filter(madeInFiltered));
 }
 
 /**

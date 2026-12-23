@@ -193,7 +193,7 @@ def test_the_jobs_that_hold_a_selected_test(tmp_path):
 
 def test_a_failed_collection_starts_every_part_of_the_selected_suites_and_no_other():
     """A misspelled test name fails the collection: its suite's parts run, no other suite's."""
-    assert selected.whole_suites([UNIT]) == [f"unit-backend-{k}" for k in range(1, 7)]
+    assert selected.whole_suites([UNIT]) == [f"unit-backend-{k}" for k in range(1, 8)]
     e2e_parts = sorted(f"e2e-desktop-{k}" for k in range(1, 15))
     assert selected.whole_suites([], remint_filter="test_x") == e2e_parts
     assert selected.whole_suites([E2E, SANDBOX, JEST]) == sorted([*e2e_parts, "jest", "unit-sandbox"])
@@ -231,7 +231,7 @@ def test_a_filtered_run_whose_selected_tests_ran_passes(tmp_path):
     _job(inputs, "unit-backend-2", _case("tests.test_suite_parts.PartsTest", "test_a_part_is_k_of_n"))
     _job(inputs, "unit-sandbox", _case("utk_curio.sandbox.tests.test_codec.TestCodec", "test_round_trip"))
     _jest(inputs, "split")
-    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6)}, "unit-backend-2": [UNIT_KEY]}
+    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6, 7)}, "unit-backend-2": [UNIT_KEY]}
     errors, notes = selected.check(inputs, listed, [UNIT, SANDBOX, JEST])
     assert errors == []
     assert "3 test(s) ran, in jest, unit-backend-2, unit-sandbox" in notes
@@ -334,7 +334,7 @@ def test_a_selected_test_its_job_deselected_by_a_marker_and_no_job_ran_fails_nam
     _record(inputs, "unit-backend-2", {real: ["marker preview_runner"], f"{module}::test_in_part_5": ["part"],
                                        "tests.test_b::test_unselected": ["marker checkout"]},
             file="backend-2.deselected.json")
-    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6)}, "unit-backend-2": [guard]}
+    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6, 7)}, "unit-backend-2": [guard]}
     errors, _ = selected.check(inputs, listed, [word])
     assert errors == [f"{real}, selected, was deselected in unit-backend-2 (marker preview_runner), and no job "
                       "of this run ran it, as the job that runs it did not start: run it in a Full stack "
@@ -377,7 +377,7 @@ def test_a_selected_test_every_job_left_out_for_a_reason_outside_every_ci_run_is
     _record(inputs, "unit-backend-2", {real: ["marker preview_runner"],
                                        seeded: ["examples", "marker preview_runner"]},
             file="backend-2.deselected.json")
-    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6)}, "unit-backend-2": [guard]}
+    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6, 7)}, "unit-backend-2": [guard]}
     errors, _ = selected.check(inputs, listed, [word])
     assert errors == [f"{real}, selected, was deselected in unit-backend-2 (marker preview_runner), and no job "
                       "of this run ran it, as the job that runs it did not start: run it in a Full stack "
@@ -391,7 +391,7 @@ def test_a_unit_or_jest_test_that_skipped_fails_whatever_its_reason(tmp_path):
     _job(inputs, "unit-backend-2", _case("tests.test_suite_parts.PartsTest", "test_a_part_is_k_of_n",
                                          skipped="no chromium"))
     _jest(inputs, "split", status="pending")
-    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6)}, "unit-backend-2": [UNIT_KEY]}
+    listed = {**{f"unit-backend-{k}": [] for k in (1, 3, 4, 5, 6, 7)}, "unit-backend-2": [UNIT_KEY]}
     errors, _ = selected.check(inputs, listed, [UNIT, JEST])
     jest_key = "src/tests/ciParts.test.ts::split"
     assert errors == [
@@ -423,7 +423,7 @@ def test_without_a_listing_it_checks_what_ran_and_says_so(tmp_path):
 def test_check_reads_the_downloaded_listing_and_fails_the_run(tmp_path, capsys, monkeypatch):
     inputs = tmp_path / "inputs"
     _job(inputs, "unit-backend-1", _case("tests.test_suite_parts.PartsTest", "test_a_part_is_k_of_n"))
-    listing = _listing(tmp_path / "selected", {f"unit-backend-{k}": [UNIT_KEY] if k == 1 else [] for k in range(1, 7)})
+    listing = _listing(tmp_path / "selected", {f"unit-backend-{k}": [UNIT_KEY] if k == 1 else [] for k in range(1, 8)})
     monkeypatch.setenv("CURIO_TESTS", UNIT)
     assert selected.main(["check", str(inputs), str(listing)]) == 0
     assert "OK: every selected test ran" in capsys.readouterr().out

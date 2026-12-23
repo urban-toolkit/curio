@@ -22,20 +22,25 @@ export const namesDataset = (data: unknown): boolean =>
   isObject(data) && typeof data.name === "string" && data.url === undefined && data.values === undefined;
 
 /**
- * A spec's views: the spec itself, then every view below it, in a layer, a
- * concatenation, or a facet's or a repeat's inner spec.
+ * A spec's views, each as the way down to it, itself last: the spec itself,
+ * then every view below it, in a layer, a concatenation, or a facet's or a
+ * repeat's inner spec.
  */
-export function viewsOf(spec: any): Record<string, any>[] {
-  const views: Record<string, any>[] = [];
-  const visit = (node: any) => {
-    if (Array.isArray(node)) return node.forEach(visit);
+export function viewPaths(spec: any): Record<string, any>[][] {
+  const paths: Record<string, any>[][] = [];
+  const visit = (node: any, above: Record<string, any>[]) => {
+    if (Array.isArray(node)) return node.forEach((inner) => visit(inner, above));
     if (!isObject(node)) return;
-    views.push(node);
-    for (const key of ["layer", "concat", "hconcat", "vconcat", "spec"]) visit(node[key]);
+    const path = [...above, node];
+    paths.push(path);
+    for (const key of ["layer", "concat", "hconcat", "vconcat", "spec"]) visit(node[key], path);
   };
-  visit(spec);
-  return views;
+  visit(spec, []);
+  return paths;
 }
+
+/** A spec's views, in the order `viewPaths` gives them. */
+export const viewsOf = (spec: any): Record<string, any>[] => viewPaths(spec).map((path) => path[path.length - 1]);
 
 /**
  * Whether anything below the spec's top level reads a dataset by name: a
