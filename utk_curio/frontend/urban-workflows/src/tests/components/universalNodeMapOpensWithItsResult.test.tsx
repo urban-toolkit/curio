@@ -24,6 +24,8 @@ import { act, render, waitFor } from "@testing-library/react";
 /** What each document the editor handed the grammar returned, in order. */
 const mockApplies: Array<Promise<void>> = [];
 const mockMarkNodeErrored = jest.fn();
+/** The node telling the run it ended, which a run waits for. */
+const mockSignalNodeExecDone = jest.fn();
 /** What the canvas does with the selection tags on a node a run drew (autkViewBehavior). */
 const mockClearSelectionTagsOf = jest.fn();
 /** The flow's edges, the same list on every read, as the canvas keeps them. */
@@ -93,7 +95,7 @@ jest.mock("../../registry/registryReadiness", () => ({
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     projectId: "flow-1",
-    signalNodeExecDone: () => {},
+    signalNodeExecDone: mockSignalNodeExecDone,
     isRunActive: false,
     serverRunActive: false,
     dashboardOn: false,
@@ -133,7 +135,7 @@ import UniversalNode from "../../components/UniversalNode";
 import ProvenanceProvider, { useProvenanceContext } from "../../providers/ProvenanceProvider";
 import { OUT_OF_DATE, runKeyOf } from "../../utils/references/runKeys";
 import {
-  apiModule, drawnExports, failedDraws, grammarRuns, inputsByPath, resetAutkNodeMocks, showToast,
+  apiModule, drawnExports, failedDraws, grammarRuns, heldDraws, inputsByPath, resetAutkNodeMocks, showToast,
 } from "../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../_support/autkNode";
 
@@ -183,7 +185,7 @@ async function drawn(count: number) {
   await act(async () => { await Promise.all(mockApplies); });
 }
 
-/** The map *document* in a dataflow that just opened, with the result it was left with. */
+/** The map *document* in a dataflow that just opened, with the result it was left with, drawn unless a test holds that. */
 async function openTheMap(document: object, more: Record<string, unknown> = {}) {
   const code = JSON.stringify(document);
   const data: any = {
@@ -203,7 +205,8 @@ async function openTheMap(document: object, more: Record<string, unknown> = {}) 
   };
   let view!: ReturnType<typeof render>;
   await act(async () => { view = render(canvas(data)); });
-  await drawn(1);
+  if (heldDraws.until) await waitFor(() => expect(grammarRuns).toHaveLength(1));
+  else await drawn(1);
   return { view, data };
 }
 
@@ -243,6 +246,7 @@ beforeEach(() => {
   mockApplies.length = 0;
   mockEdges.current = [];
   mockMarkNodeErrored.mockClear();
+  mockSignalNodeExecDone.mockClear();
   mockClearSelectionTagsOf.mockClear();
   provenance.current = null;
   stubWebGpu();
@@ -307,4 +311,28 @@ test("guard: a run of the map after it opened loads its data", async () => {
 
   expect(interpretCode.mock.calls[0][1]).toContain("streets.geojson");
   expect(tablesDrawn(1)).toEqual({ streets: ["streets loaded again"] });
+});
+
+test("guard: a run that reaches the map while it still draws what it opened with ends once, on its own drawing", async () => {
+  let openingEnds: () => void = () => {};
+  heldDraws.until = new Promise<void>((resolve) => { openingEnds = resolve; });
+  const { view, data } = await openTheMap({ data: [STREETS], ...draws("streets") });
+  expect(data.output).toMatchObject({ code: "exec", opensWith: STORED });
+  mockSignalNodeExecDone.mockClear();
+
+  const running: any = { ...data, triggerExec: 1 };
+  await act(async () => { view.rerender(canvas(running)); });
+  await waitFor(() => expect(mockApplies).toHaveLength(2));
+  expect(mockSignalNodeExecDone).not.toHaveBeenCalled();
+  await act(async () => {
+    heldDraws.until = null;
+    openingEnds();
+  });
+  await drawn(2);
+
+  expect(tablesDrawn(1)).toEqual({ streets: ["streets loaded again"] });
+  expect(mockSignalNodeExecDone).toHaveBeenCalledTimes(1);
+  expect(running.output.code).toBe("success");
+  expect(running.output.content).not.toBe(OPENED.content);
+  expect(doneOfARun(running)).toMatchObject({ "handed on": 1, "tags emptied": 1, "runs listed": 1 });
 });

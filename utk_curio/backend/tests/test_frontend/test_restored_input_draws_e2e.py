@@ -9,9 +9,10 @@ saved, left and reopened, and the node must draw with nobody pressing Play.
 
 A map that also loads data or runs a pass has a result of its own, which its
 run stores, and a reopened one draws that: all of a map with nothing wired in,
-and the layer an input's map loads itself. Each keeps its check mark, the page
-asks the server for no run, and a pick on the map reaches the table linked to
-it as after a run.
+and the layer an input's map loads itself. A compute step, which only a browser
+runs too, opens with its result, and so does the node below it. Each keeps its
+check mark, the page asks the server for no run, and a pick on the map reaches
+the table linked to it as after a run.
 
 The map tests run the Autark node, which needs WebGPU: without an adapter they
 fail.
@@ -37,6 +38,7 @@ from .test_keyed_selection_between_charts_e2e import (
 )
 from .test_pick_lights_its_own_table_e2e import MAP_ID, PICKED, VIEW_ID, _pick_the_unit, _Tabs
 from .utils import (
+    _OUTPUT_ARTIFACT_JS,
     assert_autark_map_drawn,
     assert_vega_canvas_rendered,
     frame_nodes,
@@ -92,6 +94,8 @@ CHART_SPEC = json.dumps({
 
 #: The table a map's own pass writes, the layer another loads under its input, and that map.
 SCALED, UNDER, OVER_ID = "squares_scaled", "under", "reopen-over"
+#: A compute step of the loader's squares, and the Python node that reads what it computed.
+STEP_ID, BELOW_ID = "reopen-step", "reopen-below"
 #: Where a page posts a node's code to run or a browser's result to store, and a run of the dataflow to start.
 RUN_PATHS = ("/processPythonCode", "/processJavaScriptCode", "/runs")
 
@@ -110,7 +114,8 @@ def _squares(table: str) -> dict:
 
 def _own_results_spec() -> dict:
     """A map of squares it loads and a pass scales by a widget, which feeds the
-    table linked to it, and a map of a loader's squares over some of its own."""
+    table linked to it; a map of a loader's squares over some of its own; and a
+    compute step of the loader's squares, with a Python node below it."""
     colored = {"getFnvType": "quantitative", "colorMapInterpolator": "interpolateViridis"}
     alone = _node(MAP_ID, AUTARK, 0, 0, json.dumps({
         "data": [_squares("squares")],
@@ -124,13 +129,19 @@ def _own_results_spec() -> dict:
         "data": [_squares(UNDER)],
         "map": {"layerRefs": [{"dataRef": UNDER}, {"dataRef": "[!! input_0 !!]", "getFnv": "height", **colored}]},
     }, indent=2))
+    step = _node(STEP_ID, AUTARK, 1300, 0, json.dumps({"compute": [{
+        "dataRef": "input_0", "attributes": {"h": "properties.height"}, "wgslFunction": "return h * 2.0;",
+        "outputColumnName": "twice",
+    }]}, indent=2))
     return {"dataflow": {
         "name": "Restored maps", "task": "", "timestamp": 1789193389280, "provenance_id": "Restored maps",
         "nodes": [
             alone, _node(VIEW_ID, "curio.builtin/vis-simple", 650, 0, ""),
-            _node("reopen-units", "curio.builtin/data-loading", 0, 600, UNITS_CODE), over,
+            _node("reopen-units", "curio.builtin/data-loading", 0, 600, UNITS_CODE), over, step,
+            _node(BELOW_ID, "curio.builtin/python-computation", 1300, 600, "return input_0[['name', 'twice']]\n"),
         ],
-        "edges": [_edge(MAP_ID, VIEW_ID), _interaction(MAP_ID, VIEW_ID), _edge("reopen-units", OVER_ID)],
+        "edges": [_edge(MAP_ID, VIEW_ID), _interaction(MAP_ID, VIEW_ID), _edge("reopen-units", OVER_ID),
+                  _edge("reopen-units", STEP_ID), _edge(STEP_ID, BELOW_ID)],
     }}
 
 
@@ -216,6 +227,8 @@ def test_reopened_maps_draw_what_they_loaded_and_computed_and_ask_for_no_run(
     require_webgpu(page)
     run_all_and_wait(page, timeout_ms=240000)
     wait_for_changes_kept(page)
+    read = page.evaluate(_OUTPUT_ARTIFACT_JS, BELOW_ID)
+    assert read, "the node below the compute step shows no result before the dataflow is left"
 
     asked: list[str] = []
     page.on("request", lambda request: asked.append(request.url)
@@ -227,9 +240,13 @@ def test_reopened_maps_draw_what_they_loaded_and_computed_and_ask_for_no_run(
         state = page.evaluate("(id) => window.__curio_mapState(id)", node_id) or {}
         drawn = {table: layer["drawn"] for table, layer in state.items()}
         assert drawn == dict.fromkeys(tables, len(UNITS)), f"{node_id} drew {drawn}"
+    # The compute step shows what it made, and the node below it the result it had.
+    assert page.evaluate(_OUTPUT_ARTIFACT_JS, STEP_ID), "the compute step shows no result"
+    assert page.evaluate(_OUTPUT_ARTIFACT_JS, BELOW_ID) == read
+    for node_id in (MAP_ID, OVER_ID, STEP_ID, BELOW_ID):
         expect(node_locator(page, node_id).locator('[data-tooltip="Executed"]')).to_have_count(1, timeout=30000)
 
-    # Its table and its picks are those of the run: the pick lights the row it stands for.
+    # The first map's table and its picks are those of the run: the pick lights the row it stands for.
     view = _Tabs(page, ["squares", SCALED])
     _pick_the_unit(page)
     view.open(SCALED, NAMES[PICKED])
