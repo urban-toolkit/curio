@@ -495,6 +495,46 @@ class AutarkOutputsAsInputTestCase(unittest.TestCase):
         read = self._in_process(READ_INPUT_0, edited["output"]["path"], edited["output"]["dataType"])
         self.assertEqual(read, {**BUILDINGS_READ, "rows": [{"building_id": 2, "height": 30.0}], "geometry": ["Polygon"]})
 
+    def test_the_map_editor_edits_a_table_by_the_name_a_map_shows_whatever_it_calls_itself(self):
+        """Two tables that name themselves in ``metadata``. Of those a Python
+        node returned a map shows no name and calls them by their places; of
+        those an Autark node handed on it shows the name that node gave each.
+        Each stays under the name it was edited by, for the map after it, and
+        keeps its own for a node."""
+        from utk_curio.sandbox.app.worker import execute_code
+
+        code = '''
+import geopandas as gpd
+from shapely.geometry import LineString
+
+def table(name):
+    lines = [LineString([(0, 0), (1, 0)]), LineString([(1, 1), (2, 1)])]
+    frame = gpd.GeoDataFrame({"highway": ["primary", "service"]}, geometry=lines, crs=3395)
+    vars(frame)["metadata"] = {"name": name}
+    return frame
+
+return [table("walks"), table("trails")]
+'''
+        returned = execute_code(textwrap.indent(code, "    "), "", PYTHON_NODE, "", session_id=SESSION, save_dataset=False)
+        self.assertEqual(returned["stderr"], "", returned["stderr"])
+        named = [{**_roads(), "metadata": {"name": name}} for name in ("walks", "trails")]
+        handed_on = self._stored_by_autark(
+            {"dataType": "outputs", "data": [_layer(name, "roads", fc) for name, fc in zip(("paths", "tracks"), named)]})
+
+        for output, names, after in (
+            (returned["output"], ("input_0", "input_1"), (None, None)),
+            (handed_on, ("paths", "tracks"), ("paths", "tracks")),
+        ):
+            for at, name in enumerate(names):
+                with self.subTest(layer=name):
+                    edited = textwrap.indent(
+                        "import json\n"
+                        f'out = curio_edit_features(input_0, [{{"op": "remove", "ids": ["primary"]}}], key="highway", layer="{name}")\n'
+                        'return json.dumps([[layer.get("layerName"), layer["data"]["metadata"]["name"], '
+                        'len(layer["data"]["features"])] for layer in out["data"]])\n', "    ")
+                    self.assertEqual(self._both(edited, output["path"], output["dataType"]), [
+                        [after[0], "walks", 1 if at == 0 else 2], [after[1], "trails", 1 if at == 1 else 2]])
+
     def test_the_layers_a_map_editor_hands_on_with_no_rows_are_read_as_layers(self):
         """A Map Editor whose edits remove every road, and whose new layer has
         nothing drawn in it yet: the nodes after it read both beside the

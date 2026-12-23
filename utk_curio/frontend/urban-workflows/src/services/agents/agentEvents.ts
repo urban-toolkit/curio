@@ -117,6 +117,13 @@ type AgentCanvasMutationBody =
       settings: AgentNodeSettings;
     }
   | {
+      /** A node's Save output, turned on by an agent or put back by its
+       * Undo: the live node takes it as its header's toggle sets it. */
+      kind: "node-save-output-applied";
+      nodeId: string;
+      saveOutputDataset: boolean;
+    }
+  | {
       /** dev/52: a whole applied plan graph — bulk nodes + edges, then a
        * fit. dev/59: removals apply FIRST (the live graph drops victims
        * before inserts wire to survivors). */
@@ -200,6 +207,7 @@ const MUTATION_KINDS = new Set([
   "node-created",
   "node-content-applied",
   "node-settings-applied",
+  "node-save-output-applied",
   "graph-created",
   "plan-removals",
   "package-nodes-created",

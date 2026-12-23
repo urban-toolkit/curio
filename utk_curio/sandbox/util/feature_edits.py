@@ -87,17 +87,21 @@ What the input may be, and what the step hands on:
   as it came, and the result is the envelope ``persistLayersToBackend`` stores
   for an Autark node (``adapters/node/autkLayerMaterialize.ts``);
 - a table (a DataFrame or a GeoDataFrame): the edited table;
-- several tables, each named by its ``metadata`` as Curio names a layer: the
-  same envelope, one layer per table;
+- several tables: the same envelope, one layer per table, named by its
+  ``metadata``, as the Autark node that handed it on names it or as the table
+  names itself. A map shows no name a table gives itself: an edit may call
+  such a table by its place too, as the map does (``input_<k>``), and is then
+  handed on without that name, so the map the node feeds reads it as before;
 - with ``by_input``, the node's inputs, one per circle (``[input_0, input_1,
   ...]``), each any of the above: a layer with no name of its own is named
-  after its circle, ``input_<k>``, then ``input_<k>_<n>`` for the n-th more on
-  that circle, as an Autark map names the layers it reads. The result is
+  after its circle, ``input_<k>``, then ``input_<k>_<n>`` for the n-th more of
+  that name, as an Autark map names the layers it reads. The result is
   always the envelope, every layer under its name, edited or not, so the map
   the node feeds reads each layer by the name its document and the log use.
 """
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from typing import NamedTuple
@@ -143,6 +147,9 @@ class _Layer:
 
     def __init__(self, name=None, layer_type=None, fc=None, frame=None, envelope=None, workspace=None):
         self.name = name
+        #: The name a map shows it by, and one its table gives itself, which no
+        #: map shows (``_layer_of_frame``).
+        self.shown, self.own = name, None
         self.layer_type = layer_type
         self.fc = fc
         self.frame = frame
@@ -150,10 +157,19 @@ class _Layer:
         self.envelope = envelope
         # None for autk-db's default workspace, `autk`, named or not.
         self.workspace = workspace if isinstance(workspace, str) and workspace and workspace != "autk" else None
+        #: What the map the node feeds calls it when it shows no name of it, and
+        #: the input it is the only layer of (``_call_by_place``).
+        self.place = self.alone_on = None
+
+    @property
+    def names(self) -> tuple:
+        """What an edit may call it, first as the map the node feeds does."""
+        return self.shown or self.place, self.alone_on, self.own
 
     @property
     def label(self) -> str:
-        return f"layer {self.name}" if self.name else "the input"
+        name = self.name or (None if self.alone_on else self.place)
+        return f"layer {name}" if name else "the input"
 
 
 def _is_frame(value) -> bool:
@@ -179,6 +195,18 @@ def _frame_workspace(frame):
     return meta.get("workspace") if isinstance(meta, dict) else None
 
 
+def _layer_of_frame(frame):
+    """A table as a layer, under the name in its ``metadata``: that of the
+    layer an Autark node handed on, or one the table gives itself."""
+    from utk_curio.sandbox.util.stored_inputs import shown_name
+
+    name, layer_type = _frame_name(frame)
+    layer = _Layer(name=name, layer_type=layer_type, frame=frame, workspace=_frame_workspace(frame))
+    layer.shown = shown_name(frame)
+    layer.own = None if name == layer.shown else name
+    return layer
+
+
 def _layer_of_envelope(item):
     """The layer an Autark envelope holds, or None for one this step cannot edit."""
     if not isinstance(item, dict) or item.get("dataType") != "geodataframe" or not _is_fc(item.get("data")):
@@ -192,8 +220,7 @@ def _layers_of(value):
     """``(layers, single_table)``: the layers of *value*, and whether it is one
     table, which is handed on as a table."""
     if _is_frame(value):
-        name, layer_type = _frame_name(value)
-        return [_Layer(name=name, layer_type=layer_type, frame=value, workspace=_frame_workspace(value))], True
+        return [_layer_of_frame(value)], True
     if isinstance(value, dict) and value.get("dataType") == "outputs" and isinstance(value.get("data"), list):
         return [_layer_of_envelope(item) or _Layer(envelope=item) for item in value["data"]], False
     if isinstance(value, dict) and value.get("dataType") == "geodataframe":
@@ -210,11 +237,7 @@ def _layers_of(value):
                 for item in value
             ], False
         if all(_is_frame(item) for item in value):
-            layers = []
-            for item in value:
-                name, layer_type = _frame_name(item)
-                layers.append(_Layer(name=name, layer_type=layer_type, frame=item, workspace=_frame_workspace(item)))
-            return layers, False
+            return [_layer_of_frame(item) for item in value], False
         if all(isinstance(item, dict) and item.get("dataType") for item in value):
             return [_layer_of_envelope(item) or _Layer(envelope=item) for item in value], False
     if value is None:
@@ -234,16 +257,30 @@ def _layers_by_input(values):
         raise ValueError(
             f"{_NAME} has no input. Run the nodes that feed it, and check that their code returns their result."
         )
-    layers = []
-    for circle, value in enumerate(values):
-        if value is None:
-            continue
-        found, _ = _layers_of(value)
-        for n, item in enumerate(found):
-            if not item.name:
-                item.name = f"input_{circle}" if n == 0 else f"input_{circle}_{n}"
-        layers.extend(found)
+    inputs = {circle: _layers_of(value)[0] for circle, value in enumerate(values) if value is not None}
+    _call_by_place(inputs, by_input=True)
+    layers = list(itertools.chain(*inputs.values()))
+    for layer in layers:
+        layer.name = layer.name or layer.place
     return layers
+
+
+def _call_by_place(inputs, by_input=False) -> None:
+    """Lets an edit call the layers of *inputs*, those each circle brings, as
+    the map the node feeds does (``autkSourcesFrom``): one it shows no name of
+    by its place, ``input_<k>`` for the k-th of the one input or *by_input*
+    for any of circle k, then ``_1``, ``_2`` after a name an earlier one has;
+    and the only layer of an input by that input's name too."""
+    taken = set()
+    for circle, layers in inputs.items():
+        for k, layer in enumerate(layers):
+            if not layer.shown:
+                first = f"input_{circle if by_input else k}"
+                places = itertools.chain([first], (f"{first}_{n}" for n in itertools.count(1)))
+                layer.place = next(place for place in places if (layer.workspace, place) not in taken)
+            taken.add((layer.workspace, layer.names[0]))
+        if len(layers) == 1:
+            layers[0].alone_on = f"input_{circle}"
 
 
 def _editable(layer: _Layer) -> bool:
@@ -253,23 +290,23 @@ def _editable(layer: _Layer) -> bool:
 def _pick_layer(layers, layer_name):
     """The layer the edits apply to: *layer_name*, or the only one there is."""
     editable = [layer for layer in layers if _editable(layer)]
-    named = [layer.name for layer in editable if layer.name]
+    named = [layer.names[0] for layer in editable if layer.shown or layer.own]
     if layer_name not in (None, ""):
-        for layer in editable:
-            if layer.name == layer_name:
-                return layer
+        for names in zip(*(layer.names for layer in editable)):
+            if layer_name in names:
+                return editable[names.index(layer_name)]
         if len(editable) == 1 and not editable[0].name:
             # One layer that lost its name on the way (a table saved without
             # it): the one the node's map showed.
             return editable[0]
-        # Unnamed layers, such as the tables an Autark map hands on as its
-        # inputs gave them: the node's map calls them by their place, input_<k>
+        # An unnamed layer, such as a table an Autark map hands on as its
+        # input gave it: the node's map calls it by its place, input_<k>
         # for the k-th, or input_0_<n> for the n-th more of one input
         # (``autkSourcesFrom``).
         place = _INPUT_PLACE.fullmatch(layer_name)
-        if place and not named:
+        if place:
             index = int(place.group(2)) if place.group(2) is not None else int(place.group(1))
-            if index < len(layers) and _editable(layers[index]):
+            if index < len(layers) and _editable(layers[index]) and not layers[index].name:
                 return layers[index]
         listed = ", ".join(named) if named else "none with a name"
         raise ValueError(f"{_NAME}: the input has no layer {layer_name}. Its layers are {listed}.")
@@ -1182,19 +1219,20 @@ def _new_layers(defs, crs_of, workspace=None):
 def _envelope(layer: _Layer, edited: bool):
     """A layer as the envelope an Autark node hands it on in: the one it came
     in when it was not edited."""
-    if not edited and layer.envelope is not None:
+    envelope = layer.envelope
+    if (
+        layer.name
+        and isinstance(envelope, dict)
+        and envelope.get("dataType") in ("geodataframe", "dataframe")
+        and not envelope.get("layerName")
+    ):
         # A layer named after its circle (``by_input``) carries that name on.
-        if (
-            layer.name
-            and isinstance(layer.envelope, dict)
-            and layer.envelope.get("dataType") in ("geodataframe", "dataframe")
-            and not layer.envelope.get("layerName")
-        ):
-            return {**layer.envelope, "layerName": layer.name}
-        return layer.envelope
+        envelope = {**envelope, "layerName": layer.name}
+    if not edited and envelope is not None:
+        return envelope
     if layer.fc is not None:
-        if layer.envelope is not None:
-            return {**layer.envelope, "data": layer.fc}
+        if envelope is not None:
+            return {**envelope, "data": layer.fc}
         out = {"dataType": "geodataframe", "data": layer.fc}
         if layer.name:
             out["layerName"] = layer.name
@@ -1220,7 +1258,7 @@ def _envelope(layer: _Layer, edited: bool):
         if layer.workspace:
             out["workspace"] = layer.workspace
         return out
-    return layer.envelope
+    return envelope
 
 
 class EditedLayers(NamedTuple):
@@ -1249,8 +1287,18 @@ def edited_layers(
     line and ``skipped`` (:func:`_say`): a read that keeps the lines out of
     its log counts them instead (``reads/networks.py``)."""
     layers, single_table = (_layers_by_input(value), False) if by_input else _layers_of(value)
+    if not by_input:
+        _call_by_place({0: layers})
     made = _new_layers(new_layers, _drawn_crs(layers, crs), _shared_workspace(layers))
     made_names = {item.name for item in made}
+    # A table is handed on under the name it gives itself, but where a new layer has that name, and where the edits
+    # call the layers of the one input as only the map does, which then goes on reading them so.
+    tables = [item for item in layers if item.own]
+    called = {layer, *(edit.get("layer") for edit in edits or [] if isinstance(edit, dict))}
+    on_the_map = not by_input and any(item.names[0] in called and item.names[0] != item.name for item in layers)
+    for item in tables:
+        if item.own in made_names or on_the_map and not any(table.own in called for table in tables):
+            item.name = item.shown or (item.place if by_input else None)
     taken = {item.name for item in layers if item.name}
     clash = sorted(made_names & taken)
     if clash:

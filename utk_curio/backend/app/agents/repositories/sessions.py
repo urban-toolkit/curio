@@ -256,7 +256,8 @@ def update_change_status(
 ) -> bool:
     """Set the status of one persisted change part: an agent's change, undone
     from the chat, with the fields *also* gives (a plan undone anyway: who
-    typed where). Returns True when a part was updated."""
+    typed where; a network's fixes: which of them are undone, the change
+    still applied while one is left). Returns True when a part was updated."""
     return _set_part_status(user_key, project_id, session_id, "change", "changeId", change_id, status, also=also)
 
 
@@ -268,7 +269,7 @@ def _set_part_status(user_key: str, project_id: str, session_id: str, kind: str,
     path = _session_path(user_key, project_id, session_id)
     if not path.exists():
         return False
-    also = sink_keys.scrub(dict(also or {}), dataflow=project_id, accounts=(user_key,))
+    put = {**sink_keys.scrub(dict(also or {}), dataflow=project_id, accounts=(user_key,)), "status": status}
     with _writing(user_key, project_id):
         turns = read_turns(user_key, project_id, session_id)
         changed = False
@@ -278,10 +279,9 @@ def _set_part_status(user_key: str, project_id: str, session_id: str, kind: str,
                     isinstance(part, dict)
                     and part.get("type") == kind
                     and part.get(key) == part_id
-                    and part.get("status") != status
+                    and any(part.get(name) != value for name, value in put.items())
                 ):
-                    part["status"] = status
-                    part.update(also or {})
+                    part.update(put)
                     changed = True
         if not changed:
             return False

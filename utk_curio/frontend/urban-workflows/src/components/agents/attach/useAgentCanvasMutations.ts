@@ -62,6 +62,9 @@ const PINS_SHOWN_LOOKS = 50;
  *   changes names the entry after.
  * - ``node-settings-applied`` → `FlowProvider.applyNodeSettings`, which hands
  *   each setting to the node's own setter (`utils/nodeSettingsWriters`).
+ * - ``node-save-output-applied`` → the node's Save output into its data, as
+ *   the toggle in its header sets it. The node's next run keeps its output:
+ *   the one it holds now, made before the change, is not recorded.
  * - ``dashboard-pins-applied`` → each tile's place and size into its node's
  *   data, then its pin through `FlowProvider.setPinForDashboard`, as the pin
  *   in its header takes it. On a canvas the doc binds too, the tab that asked
@@ -310,6 +313,13 @@ export function useAgentCanvasMutations(): void {
     }
     if (mutation.kind === "node-settings-applied") {
       applyNodeSettings(mutation.nodeId, mutation.settings);
+      return;
+    }
+    if (mutation.kind === "node-save-output-applied") {
+      const saved = getNodes().find((n) => n.id === mutation.nodeId);
+      if (!saved) return;
+      updateDataNode(saved.id, { ...saved.data, saveOutputDataset: mutation.saveOutputDataset });
+      markDirty();
       return;
     }
     if (mutation.kind === "dashboard-pins-applied") {
