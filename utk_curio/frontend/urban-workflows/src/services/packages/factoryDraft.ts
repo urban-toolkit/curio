@@ -6,7 +6,9 @@
  */
 
 import { normalizePortTypes } from "../../constants/supportedPortTypes";
+import type { TemplateView } from "../../registry/types";
 import type { WidgetDef } from "../../utils/widgets/widgetModel";
+import type { PackageTemplatePayload } from "./types";
 
 export type Category = "data" | "computation" | "vis_grammar" | "vis_simple" | "flow";
 export type Engine = "python" | "javascript";
@@ -69,6 +71,16 @@ export interface TemplateDraft {
   grammarId?: string;
   /** The template's `bidirectional`: a node of it has an interaction dot. */
   bidirectional?: boolean;
+  /** The template's `starterIsContent`: its source is a node's whole content. */
+  starterIsContent?: boolean;
+  /** The template's `view`: what a node of it draws for the agents. */
+  view?: TemplateView;
+  /** The template's `containerStyle`: a new node's size, and what it hides. */
+  containerStyle?: NonNullable<PackageTemplatePayload["containerStyle"]>;
+  /** The template's `hasProvenance`: whether a node of it has that tab. */
+  hasProvenance?: boolean;
+  /** The template's `backendHandler`: what of its package's backend runs a node of it. */
+  backendHandler?: string;
 }
 
 export interface Draft {
@@ -85,6 +97,14 @@ export interface Draft {
   jsDeps: { id: string; pkg: string; range: string }[];
   packageDeps: { id: string; pkg: string; range: string }[];
   templates: TemplateDraft[];
+  /** Saved into an installed package: the id of the template that is the saved
+   *  node, all of it. The package's other templates are named, and the backend
+   *  keeps what the draft leaves out of them. */
+  saved?: string;
+  /** The package the saved node is of, as `<packageId>@<major>`, when it is
+   *  saved into another: the backend makes the one depend on the other when the
+   *  node's code calls its functions. */
+  savedFrom?: string;
   /** Fork provenance when saving from the palette editor against an installed package. */
   lineage: PackageLineageDraft | null;
   /** Manifest ``createdAt`` (ISO instant). Omit to let backend stamp UTC on build/install. */
@@ -161,6 +181,8 @@ export function toApiPayload(d: Draft): {
   sources: Record<string, { filename: string; code: string }>;
   readme: string;
   license_text: string;
+  saved?: string;
+  savedFrom?: string;
 } {
   const manifest: Record<string, unknown> = {
     id: d.packageId,
@@ -210,6 +232,11 @@ export function toApiPayload(d: Draft): {
       if (k.opensOnControls) entry.opensOnControls = true;
       if (k.grammarId) entry.grammarId = k.grammarId;
       if (k.bidirectional) entry.bidirectional = true;
+      if (k.starterIsContent && k.sourceFilename) entry.starterIsContent = true;
+      if (k.view) entry.view = k.view;
+      if (k.containerStyle) entry.containerStyle = k.containerStyle;
+      if (typeof k.hasProvenance === "boolean") entry.hasProvenance = k.hasProvenance;
+      if (k.backendHandler) entry.backendHandler = k.backendHandler;
       return entry;
     }),
   };
@@ -231,9 +258,11 @@ export function toApiPayload(d: Draft): {
     };
   }
 
+  // A template that names a file and holds no text leaves the installed one
+  // there: the backend reads it back.
   const sources: Record<string, { filename: string; code: string }> = {};
   for (const k of d.templates) {
-    if (k.sourceFilename) {
+    if (k.sourceFilename && k.sourceCode) {
       sources[k.id] = { filename: k.sourceFilename, code: k.sourceCode };
     }
   }
@@ -242,5 +271,7 @@ export function toApiPayload(d: Draft): {
     sources,
     readme: d.readme,
     license_text: d.licenseText,
+    ...(d.saved ? { saved: d.saved } : {}),
+    ...(d.savedFrom ? { savedFrom: d.savedFrom } : {}),
   };
 }

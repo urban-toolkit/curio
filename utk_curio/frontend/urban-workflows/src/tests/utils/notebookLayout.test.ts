@@ -23,7 +23,9 @@ import {
   graphEditGates,
   type NotebookDotPlace,
 } from "../../utils/notebookLayout";
+import { clearPackageNodes } from "../../registry/nodeRegistry";
 import { AUTARK_TEMPLATE, clearAutarkTemplate, registerAutarkTemplate } from "../_support/autarkTemplate";
+import { registerSavedNode } from "../_support/savedNode";
 import { VEGA_LITE_TEMPLATE, clearVegaLiteTemplate, registerVegaLiteTemplate } from "../_support/vegaLiteTemplate";
 
 const pane = { width: 1600, top: 110, left: 56 };
@@ -264,6 +266,19 @@ describe("the height of a cell's output", () => {
       expect(notebookOutputBox(AUTARK_TEMPLATE)).toEqual({ height: 400 });
       expect(notebookOutputBox("curio.media/mosaic-map", 2)).toEqual({ height: 800 });
     });
+  });
+
+  test("a table, a summary or a note saved as a package's node takes its own height too, and a saved code node a code node's", () => {
+    try {
+      for (const behavior of ["data-pool", "simple-vis", "data-summary", "note"]) {
+        expect([behavior, notebookOutputBox(registerSavedNode(behavior, { behavior }))])
+          .toEqual([behavior, { maxHeight: 360, overflow: "auto" }]);
+      }
+      // Named as a table, but its template declares code.
+      expect(notebookOutputBox(registerSavedNode("data-pool", {}))).toEqual({ height: 360, overflow: "auto" });
+    } finally {
+      clearPackageNodes();
+    }
   });
 });
 

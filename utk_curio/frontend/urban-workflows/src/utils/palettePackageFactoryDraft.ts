@@ -1,9 +1,11 @@
 import { Node as RFNode } from "reactflow";
 import type { FunctionTemplatePayload, PackageTemplatePayload, PackagePayload } from "../services/packages/types";
+import { isCuriosBehavior } from "../registry/behaviorRegistry";
 import { NodeDescriptor } from "../registry/types";
 import { NodeTemplateId } from "../registry/types";
 import { tryGetNodeDescriptor } from "../registry/nodeRegistry";
 import { BUILTIN_PACKAGE_ID } from "../registry/packageKeys";
+import { packageStarterName } from "../registry/packageStarter";
 import { getFlowNodeCanonicalType } from "./flowNodeCanonicalType";
 import { nodeDisplayLabel } from "./nodeDisplayLabel";
 import { normalizePortTypes } from "../constants/supportedPortTypes";
@@ -11,12 +13,15 @@ import { isInteractionHandle } from "../contracts/interactionEdges";
 import { normalizeWidgets } from "./widgets/widgetModel";
 import {
   applyCanvasTemplateConfigToTemplateDraft,
+  engineOf,
+  portDefToDraft,
   readCanvasTemplateConfig,
 } from "./canvasTemplateConfig";
 import {
   Draft,
   TemplateDraft,
   Category,
+  Editor,
   Engine,
   makeDraft,
   factoryUiMakeId,
@@ -71,18 +76,13 @@ export function buildFactoryInstallEnvelope(draft: Draft, replace?: boolean): Fa
   return { ...payload, replace: true };
 }
 
+/** A node's own content, its code or its document, or "" when it has none. */
 export function runtimeCodeFromRfNode(node: RFNode<any>): string {
-  const d = node?.data ?? {};
-  if (typeof (d as { code?: unknown }).code === "string" && ((d as { code: string }).code as string).trim()) {
-    return (d as { code: string }).code;
+  const { code, defaultCode } = (node?.data ?? {}) as { code?: unknown; defaultCode?: unknown };
+  for (const text of [code, defaultCode]) {
+    if (typeof text === "string" && text.trim()) return text;
   }
-  if (
-    typeof (d as { defaultCode?: unknown }).defaultCode === "string" &&
-    ((d as { defaultCode: string }).defaultCode as string).trim()
-  ) {
-    return (d as { defaultCode: string }).defaultCode as string;
-  }
-  return STARTER_CODE;
+  return "";
 }
 
 export function canonicalTemplateSlugForDescriptor(desc: NodeDescriptor): string {
@@ -92,47 +92,35 @@ export function canonicalTemplateSlugForDescriptor(desc: NodeDescriptor): string
   return id.toLowerCase().replace(/_/g, "-");
 }
 
-function inferSourceFilename(packageRelativePath: string | undefined, templateId: string): string {
-  if (packageRelativePath) {
-    const parts = packageRelativePath.split("/").filter(Boolean);
-    const last = parts[parts.length - 1];
-    if (last) return last;
-  }
-  // Per kind, never a shared "default.py". A canvas node has no
-  // package-relative source, so every node saved out of the canvas lands here:
-  // with a constant fallback, saving a second node into the same package wrote
-  // over the first kind's source (`toApiPayload` maps each kind to
-  // `sources/<sourceFilename>`, so the later save simply won). The manifest kept
-  // both kinds, which made it invisible until you ran them - the palette showed
-  // two rows executing identical code. `templateId` already carries the
-  // collision suffix that keeps two same-typed nodes apart, and this mirrors the
-  // wizard's own fallback in factoryDraftModel.
-  return `${templateId}.py`;
+/** The ending of a template's source file, by what the file holds: a grammar's
+ *  document, the words of a node with no editor (a Note), or code. */
+function sourceEnding(editor: Editor, engine: Engine): string {
+  if (editor === "grammar") return ".json";
+  if (editor === "none") return ".md";
+  return engine === "javascript" ? ".js" : ".py";
 }
 
-function deriveEngine(desc: NodeDescriptor): Engine {
-  if (desc.editor === "grammar") return "javascript";
-  return "python";
+/** The source file of *desc*'s own template, when *templateId* is its id. */
+function ownSourceFile(desc: NodeDescriptor, templateId: string): string | undefined {
+  return templateId === canonicalTemplateSlugForDescriptor(desc)
+    ? desc.package?.source?.split("/").pop()?.trim()
+    : undefined;
 }
 
-function ensurePorts(desc: NodeDescriptor): { inP: TemplateDraft["inputPorts"]; outP: TemplateDraft["outputPorts"] } {
-  const inputPorts =
-    desc.inputPorts.length === 0
-      ? []
-      : desc.inputPorts.map((p) => ({
-          id: factoryUiMakeId(),
-          types: [...p.types],
-          cardinality: String(p.cardinality ?? "1"),
-        }));
-  const outputPortsRaw =
-    desc.outputPorts.length === 0
-      ? [{ id: factoryUiMakeId(), types: ["JSON"], cardinality: "1" }]
-      : desc.outputPorts.map((p) => ({
-          id: factoryUiMakeId(),
-          types: [...p.types],
-          cardinality: String(p.cardinality ?? "1"),
-        }));
-  return { inP: inputPorts, outP: outputPortsRaw };
+/**
+ * The source file of the template *templateId* saved from a node of *desc*:
+ * the node's own template's file name when the copy has its id and holds the
+ * same kind of text, else one named for the id.
+ *
+ * Per template, never a constant: `toApiPayload` writes each template's source
+ * to `sources/<sourceFilename>`, so two templates of one name kept one file,
+ * the later save's. `buildTemplateInstallDraft` checks the name against the
+ * rest of the package.
+ */
+function sourceFilenameFor(desc: NodeDescriptor, templateId: string, editor: Editor, engine: Engine): string {
+  const ending = sourceEnding(editor, engine);
+  const own = ownSourceFile(desc, templateId);
+  return own?.toLowerCase().endsWith(ending) ? own : `${templateId}${ending}`;
 }
 
 /** Maps manifest default template paths to dropdown names (see `packageNodeBehavior.tsx`). */
@@ -167,24 +155,22 @@ export function descriptorToTemplateDraft(
   labelOverride?: string,
 ): TemplateDraft {
   const templateId = kindIdOverride ?? canonicalTemplateSlugForDescriptor(desc);
-  const sourceFilename = inferSourceFilename(desc.package?.source, templateId);
-
-  const { inP, outP } = ensurePorts(desc);
+  const engine = engineOf(desc);
 
   return {
     id: templateId,
     label: labelOverride?.trim() || desc.label || templateId,
     category: desc.category as Category,
-    engine: deriveEngine(desc),
+    engine,
     editor: desc.editor,
     description: desc.description ?? "",
     hasCode: !!desc.hasCode,
     hasWidgets: !!desc.hasWidgets,
     hasGrammar: !!desc.hasGrammar,
-    inputPorts: inP,
-    outputPorts: outP,
-    sourceFilename,
-    sourceCode: code?.trim()?.length ? code : STARTER_CODE,
+    inputPorts: portDefToDraft(desc.inputPorts),
+    outputPorts: portDefToDraft(desc.outputPorts),
+    sourceFilename: sourceFilenameFor(desc, templateId, desc.editor, engine),
+    sourceCode: code,
     // A copy of a node that loads a dataset loads it too (`loadsData`).
     ...(desc.loadsDataset ? { loadsDataset: true } : {}),
     ...(desc.opensOnControls ? { opensOnControls: true } : {}),
@@ -240,32 +226,82 @@ export function resolveComputedInstallTitle(
   return label || undefined;
 }
 
+/** The `containerStyle` a template of *desc* declares: a new node's size, and
+ *  what it hides. Undefined for one that declares none. */
+function containerStyleOf(desc: NodeDescriptor): TemplateDraft["containerStyle"] {
+  const { nodeWidth, nodeHeight, noContent, disablePlay } = desc.adapter?.container ?? {};
+  const style = { nodeWidth, nodeHeight, noContent, disablePlay };
+  return Object.values(style).some((value) => value !== undefined) ? style : undefined;
+}
+
+/**
+ * What the copy of a node does with its content: the node's own behavior, with
+ * what its template declares beside it, so the copy of a chart, a map, a
+ * Simple View, a Data Pool, a Map Editor or a Note is one too. A template that
+ * names no behavior runs its nodes' code.
+ *
+ * Every page has the behaviors Curio ships. One a package brings needs that
+ * package's script, so only a node saved back into its own package
+ * (*intoItsPackage*) keeps it. Any other copy runs its code, and so does the
+ * copy of a node whose settings gave it another editor.
+ */
+function behaviorOfTheCopy(desc: NodeDescriptor, configured: TemplateDraft, intoItsPackage: boolean): Partial<TemplateDraft> {
+  const behavior = desc.behavior ?? "code";
+  const keeps = configured.editor === desc.editor && (intoItsPackage || isCuriosBehavior(behavior));
+  if (!keeps) return { behavior: "code" };
+  return {
+    behavior,
+    grammarId: desc.grammarId,
+    view: desc.view,
+    starterIsContent: desc.starterIsContent,
+    bidirectional: (desc.adapter?.handles ?? []).some((handle) => isInteractionHandle(handle.id)),
+    containerStyle: containerStyleOf(desc),
+    // The template's own: the node's settings hide the tab on this canvas alone.
+    hasProvenance: desc.hasProvenance,
+  };
+}
+
+/** Whether *draft* is a node whose Python code runs, which a new one opens
+ *  with starter code when it was saved with none. */
+function runsPython(draft: TemplateDraft): boolean {
+  return draft.behavior === "code" && draft.engine === "python" && (draft.editor === "code" || draft.editor === "widgets");
+}
+
 function templateDraftFromCanvasNode(
   node: RFNode<any>,
   desc: NodeDescriptor,
-  body: string,
-  kindIdOverride?: string,
+  kindIdOverride: string,
+  intoItsPackage: boolean,
 ): TemplateDraft {
   const label = canvasTemplateLabelFromNode(node, desc);
-  const base = descriptorToTemplateDraft(desc, body, kindIdOverride, label);
+  const content = runtimeCodeFromRfNode(node);
+  const base = descriptorToTemplateDraft(desc, content, kindIdOverride, label);
   const config = readCanvasTemplateConfig(node);
   const configured = applyCanvasTemplateConfigToTemplateDraft(base, config, label);
-  // A copy of a chart or a map draws its document as the node does, unless the
-  // node's settings gave it another editor.
-  const draft: TemplateDraft = desc.editor === "grammar" && configured.editor === "grammar"
-    ? {
-        ...configured,
-        behavior: desc.behavior,
-        grammarId: desc.grammarId,
-        bidirectional: desc.adapter.handles.some((handle) => isInteractionHandle(handle.id)),
-      }
-    : configured;
+  const copy: TemplateDraft = { ...configured, ...behaviorOfTheCopy(desc, configured, intoItsPackage) };
+  // A node with nothing in it, saved over the template it is of, leaves the
+  // template's source there: its text may never have come to the node.
+  const left = !content && intoItsPackage && copy.editor === desc.editor && copy.engine === engineOf(desc)
+    ? ownSourceFile(desc, copy.id)
+    : undefined;
+  // Any other node with nothing in it is saved with no source: starter code
+  // would be a chart's document or a Note's words.
+  const sourceCode = content || (runsPython(copy) && !left ? STARTER_CODE : "");
   // #662: the node's widgets travel with its code, so the package's source
-  // resolves its references. Set values become the template's defaults.
-  const widgets = normalizeWidgets(node.data?.widgets).map(({ value, ...w }) =>
-    value !== undefined ? { ...w, default: value } : w,
-  );
-  return widgets.length > 0 ? { ...draft, widgets } : draft;
+  // resolves its references. Set values become the template's defaults. A node
+  // that holds none has its template's beside the source it leaves there, and
+  // where no starter brings them: a Simple View's Time column until it is set.
+  const own = normalizeWidgets(node.data?.widgets);
+  const held = own.length === 0 && (left || !packageStarterName(desc)) ? desc.widgets ?? [] : own;
+  const widgets = held.map(({ value, ...w }) => (value !== undefined ? { ...w, default: value } : w));
+  return {
+    ...copy,
+    sourceCode,
+    sourceFilename: sourceCode ? sourceFilenameFor(desc, copy.id, copy.editor, copy.engine) : left ?? "",
+    ...(widgets.length > 0 ? { widgets } : {}),
+    // A handler runs the nodes of the package whose backend it is.
+    ...(intoItsPackage && desc.backendHandler ? { backendHandler: desc.backendHandler } : {}),
+  };
 }
 
 function categoryFromPackageTemplate(cat: string): Category {
@@ -293,20 +329,12 @@ function packageTemplatePayloadToTemplateDraft(template: PackageTemplatePayload,
   // Empty for a template that ships no source (a behavior bundle drives it):
   // `toApiPayload` then sends it without one, as it is installed (#432).
   const sourceFilename = template.source?.split("/").pop()?.trim() ?? "";
-  const inputPorts =
-    template.inputPorts?.map((p) => ({
+  const portRows = (ports: PackageTemplatePayload["inputPorts"] | undefined) =>
+    (ports ?? []).map((p) => ({
       id: factoryUiMakeId(),
       types: normalizePortTypes(p.types),
       cardinality: String(p.cardinality ?? "1"),
-    })) ?? [];
-  const outputPortsRaw =
-    template.outputPorts?.length ?
-      template.outputPorts.map((p) => ({
-        id: factoryUiMakeId(),
-        types: normalizePortTypes(p.types),
-        cardinality: String(p.cardinality ?? "1"),
-      }))
-    : [{ id: factoryUiMakeId(), types: ["JSON"], cardinality: "1" }];
+    }));
   const engine: Engine = template.engine === "javascript" ? "javascript" : "python";
   return {
     id: template.templateId,
@@ -318,8 +346,8 @@ function packageTemplatePayloadToTemplateDraft(template: PackageTemplatePayload,
     hasCode: !!template.hasCode,
     hasWidgets: !!template.hasWidgets,
     hasGrammar: !!template.hasGrammar,
-    inputPorts,
-    outputPorts: outputPortsRaw,
+    inputPorts: portRows(template.inputPorts),
+    outputPorts: portRows(template.outputPorts),
     behavior: template.behavior ?? undefined,
     iconRef: template.iconRef ?? undefined,
     paletteOrder: typeof template.paletteOrder === "number" ? template.paletteOrder : undefined,
@@ -382,13 +410,27 @@ export type TemplateSaveTarget =
   | { kind: "new"; packageDisplayName?: string }
   | { kind: "installed"; package: PackagePayload };
 
+/** *template* with a source file none of *others* has: its own name, else one
+ *  named for its id. Compared in lower case, as some disks do. A file it only
+ *  leaves there keeps its name. */
+function withItsOwnSourceFile(template: TemplateDraft, others: readonly TemplateDraft[]): TemplateDraft {
+  const taken = new Set(others.map((other) => other.sourceFilename.toLowerCase()));
+  let name = template.sourceFilename;
+  if (!template.sourceCode || !taken.has(name.toLowerCase())) return template;
+  const ending = name.slice(name.lastIndexOf("."));
+  name = `${template.id}${ending}`;
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${template.id}-${n}${ending}`;
+  return { ...template, sourceFilename: name };
+}
+
 /**
  * The factory install draft that saves ONE template into *target*: a new
- * package holding just it, or an installed package it joins. In an installed
- * package a template of the same label is replaced, keeping its id; otherwise
- * the template takes *slugBase*, forked away from an id already taken.
- * *makeTemplate* builds the template for the id it ends up with. Shared by
- * Save as package node and New node from a Python function.
+ * package holding just it, or an installed package it joins, where the draft
+ * names it (`saved`) so the backend takes it as all of that node. In an
+ * installed package a template of the same label is replaced, keeping its id;
+ * otherwise the template takes *slugBase*, forked away from an id already
+ * taken. *makeTemplate* builds the template for the id it ends up with. Shared
+ * by Save as package node and New node from a Python function.
  */
 export function buildTemplateInstallDraft(opts: {
   label: string;
@@ -417,14 +459,15 @@ export function buildTemplateInstallDraft(opts: {
   const labelMatchIdx = draft.templates.findIndex(
     (k) => normalizeTemplateLabel(k.label) === normalizeTemplateLabel(label),
   );
-  if (labelMatchIdx >= 0) {
-    draft.templates[labelMatchIdx] = makeTemplate(draft.templates[labelMatchIdx]!.id);
-    return draft;
-  }
-
   const kindsMap = new Map(draft.templates.map((k) => [k.id, k]));
-  const templateId = kindsMap.has(slugBase) ? forkTemplateSlugAwayFrom(slugBase, kindsMap) : slugBase;
-  draft.templates.push(makeTemplate(templateId));
+  const templateId = labelMatchIdx >= 0
+    ? draft.templates[labelMatchIdx]!.id
+    : kindsMap.has(slugBase) ? forkTemplateSlugAwayFrom(slugBase, kindsMap) : slugBase;
+  const others = draft.templates.filter((_, idx) => idx !== labelMatchIdx);
+  const template = withItsOwnSourceFile(makeTemplate(templateId), others);
+  if (labelMatchIdx >= 0) draft.templates[labelMatchIdx] = template;
+  else draft.templates.push(template);
+  draft.saved = templateId;
   return draft;
 }
 
@@ -440,12 +483,14 @@ export function buildSaveAsInstallDraft(opts: {
   if (!desc) return null;
 
   const label = canvasTemplateLabelFromNode(opts.canvasNode, desc);
-  const body = runtimeCodeFromRfNode(opts.canvasNode);
+  const { target } = opts;
+  const src = desc.package;
+  const intoItsPackage = target.kind === "installed"
+    && target.package.packageId === src?.packageId && target.package.major === src?.major;
 
   // A node of an installed package makes a new package a fork of it, so the
   // Node Catalog groups the two. A built-in node forks nothing.
   let lineage: Draft["lineage"] = null;
-  const src = desc.package;
   if (src && src.packageId !== BUILTIN_PACKAGE_ID) {
     const from = { packageId: src.packageId, major: src.major };
     lineage = {
@@ -455,14 +500,16 @@ export function buildSaveAsInstallDraft(opts: {
         : from,
     };
   }
-  return buildTemplateInstallDraft({
+  const draft = buildTemplateInstallDraft({
     label,
     slugBase: canonicalTemplateSlugForDescriptor(desc),
-    makeTemplate: (templateId) => templateDraftFromCanvasNode(opts.canvasNode, desc, body, templateId),
-    target: opts.target,
+    makeTemplate: (templateId) => templateDraftFromCanvasNode(opts.canvasNode, desc, templateId, intoItsPackage),
+    target,
     getStarters: opts.getStarters,
     newPackage: { description: "Created from canvas Save As.", lineage },
   });
+  if (src && !intoItsPackage) draft.savedFrom = `${src.packageId}@${src.major}`;
+  return draft;
 }
 
 /**

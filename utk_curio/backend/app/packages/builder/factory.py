@@ -36,6 +36,11 @@ A draft looks like::
       "sources": {
         "uhvi-load": { "filename": "uhvi-load.py", "code": "import rasterio\n..." }
       },
+      "saved": "uhvi-load",   # optional; the template that is all of a node just
+                              # saved, in a draft laid over an installed package
+      "savedFrom": "ai.utk.uhvi@1",  # optional; the other package that node is of,
+                              # whose functions its code may call
+                              # (application/factory_install.py)
       "readme": "...",        # optional; goes to README.md
       "license_text": "..."   # optional; goes to LICENSE
     }
@@ -68,7 +73,7 @@ import shutil
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import IO, Any
+from typing import IO, Any, Iterable
 
 from utk_curio.backend.app.common.record_clock import utc_now
 from utk_curio.backend.app.execution.code_references import references_as_names
@@ -137,7 +142,8 @@ def preserve_unedited_sources(
 
     No-op when *existing_package_dir* is ``None`` or does not exist
     (fresh install — the draft body wins). Templates whose draft body is a
-    real edit are also left untouched.
+    real edit are also left untouched, and so is the one the draft names as
+    ``saved``: its body is the node's own, starter code included.
     """
     if existing_package_dir is None or not existing_package_dir.is_dir():
         return draft
@@ -151,7 +157,7 @@ def preserve_unedited_sources(
 
     merged_sources: dict[str, Any] = {}
     for template_id, entry in sources.items():
-        if not isinstance(entry, dict):
+        if template_id == draft.get("saved") or not isinstance(entry, dict):
             merged_sources[template_id] = entry
             continue
         filename = entry.get("filename")
@@ -180,9 +186,15 @@ def preserve_unedited_sources(
     return out
 
 
-# What a template says of the document its nodes draw, a chart's or a map's: a
-# node of another editor saved in its place takes none of it over.
-_OF_A_DOCUMENT = frozenset({"behavior", "grammarId", "bidirectional", "view"})
+# What a draft says of a node only where the node has it (``toApiPayload`` in
+# the frontend's ``services/packages/factoryDraft.ts``). A node saved in a
+# template's place has none of what its draft leaves out of these; any other key
+# left out is the package's own, such as a badge, and stays.
+_OF_A_NODE = frozenset({
+    "source", "widgets", "loadsDataset", "opensOnControls", "starterIsContent",
+    "behavior", "grammarId", "bidirectional", "view", "containerStyle", "hasProvenance",
+    "backendHandler",
+})
 
 
 @dataclass(frozen=True)
@@ -190,6 +202,32 @@ class _InstalledBase:
     """What a Save As draft is laid over: the target package as installed."""
     files: dict[str, bytes]  # every content file but manifest.json, by package-relative path
     declared: dict[str, dict[str, str]]  # its declared python / js ranges
+
+
+def _leave_the_packages_own_files(
+    templates: list[dict], sources: dict[str, Any], files: Iterable[str], of_its_templates: set[str],
+) -> None:
+    """Give another file name, in *templates* and in *sources*, to a template
+    whose source would be written over a file of the package's own: one of
+    *files* that no template it has installed names (*of_its_templates*), such
+    as a module its nodes import. A node called Labels, saved into a package
+    that ships ``labels.py``, is ``labels-2.py``. Names are compared in lower
+    case, as some disks do."""
+    own = {path.lower() for path in files} - {path.lower() for path in of_its_templates}
+    taken = own | {str(template.get("source")).lower() for template in templates}
+    for template in templates:
+        source = template.get("source")
+        if not isinstance(source, str) or source.lower() not in own:
+            continue
+        stem, _, ending = source.rpartition(".")
+        n = 2
+        while f"{stem}-{n}.{ending}".lower() in taken:
+            n += 1
+        template["source"] = f"{stem}-{n}.{ending}"
+        taken.add(template["source"].lower())
+        entry = sources.get(template["id"])
+        if isinstance(entry, dict):
+            sources[template["id"]] = {**entry, "filename": template["source"].rsplit("/", 1)[-1]}
 
 
 def _onto_installed_package(
@@ -202,9 +240,13 @@ def _onto_installed_package(
     ``scripts/``, ``backend/``, ``behaviorScript`` and every template key it
     does not model. The installed manifest is the base here: the draft's keys
     win, a template merges with its installed namesake by id, and an installed
-    template the draft does not name is kept. Every installed file the draft
-    does not write is carried forward byte-identical, the same rule
-    :mod:`.extension` applies to agent-built extensions.
+    template the draft does not name is kept. The template the draft names as
+    ``saved`` is all of the node just saved: what it leaves out of
+    ``_OF_A_NODE`` is gone from the package, so a Data Pool saved over a chart
+    is no chart. Every installed file is carried forward byte-identical, the
+    same rule :mod:`.extension` applies to agent-built extensions, but a
+    template's source the draft writes and one no template names any more
+    (:func:`_leave_the_packages_own_files`).
     """
     if installed_dir is None or not (installed_dir / "manifest.json").is_file():
         return draft, None
@@ -222,10 +264,13 @@ def _onto_installed_package(
             if isinstance(t, dict) and isinstance(t.get("id"), str)
         }
 
+    def sources_of(templates: Iterable[dict]) -> set[str]:
+        return {t["source"] for t in templates if isinstance(t.get("source"), str)}
+
     def onto_its_namesake(template: dict) -> dict:
         installed = base_templates.get(template["id"], {})
-        if installed.get("editor") == "grammar" and template.get("editor", "grammar") != "grammar":
-            installed = {key: value for key, value in installed.items() if key not in _OF_A_DOCUMENT}
+        if template["id"] == draft.get("saved"):
+            installed = {key: value for key, value in installed.items() if key not in _OF_A_NODE}
         return {**installed, **template}
 
     base_templates = by_id(base.get("templates") or base.get("kinds"))
@@ -242,10 +287,14 @@ def _onto_installed_package(
         rel = entry.relative_to(installed_dir).as_posix()
         if rel != "manifest.json":
             files[rel] = entry.read_bytes()
+    of_its_templates = sources_of(base_templates.values())
+    for unnamed in of_its_templates - sources_of(templates):
+        files.pop(unnamed, None)
+    sources = dict(draft.get("sources") or {})
+    _leave_the_packages_own_files(templates, sources, files, of_its_templates)
 
     # An installed template the draft does not name keeps its source, which
     # the source validator needs to find among the draft's sources.
-    sources = dict(draft.get("sources") or {})
     for t in templates:
         source = t.get("source")
         if t["id"] in sources or not isinstance(source, str):
@@ -463,14 +512,16 @@ def _apply_detected_dependencies(
     *declared* is what the package being saved into already declares: every
     name in it stays, with its range, because the scan sees only the draft's
     sources and not the files carried forward with it (``backend/``, sources
-    no template names). *own_modules* are that package's own modules, which
-    its templates import and nobody installs. ``dependencies.packages``
+    no template names). *own_modules* are that package's own modules, and
+    those of the packages it depends on, which its templates import and nobody
+    installs: one declared as a library is dropped. ``dependencies.packages``
     (inter-package deps) is preserved verbatim: it cannot be derived from
     source. The mutation happens on a shallow copy.
     """
     detected = _detect_dependencies_from_sources(sources, own_modules)
     for kind, ranges in (declared or {}).items():
-        detected[kind] = dict(sorted({**detected[kind], **ranges}.items()))
+        libraries = {name: wanted for name, wanted in ranges.items() if name not in own_modules}
+        detected[kind] = dict(sorted({**detected[kind], **libraries}.items()))
     out = dict(manifest_raw)
     existing_deps = dict(out.get("dependencies") or {})
     existing_deps["python"] = detected["python"]

@@ -5,6 +5,7 @@
  * and `services/agents`. Components render; this layer owns transport, the hooks over it
  * (F2–F3) and pure logic.
  */
+import type { TemplateView } from "../../../registry/types";
 
 export interface PortPayload {
   types: string[];
@@ -58,6 +59,10 @@ export interface PackageTemplatePayload {
   /** Whether a node of this template shows only its controls on its Widgets
    *  tab, and opens there. */
   opensOnControls?: boolean;
+  /** Whether the starter is a node's whole content. */
+  starterIsContent?: boolean;
+  /** The view a node of this template draws for the agents, or null. */
+  view?: TemplateView | null;
 }
 
 
