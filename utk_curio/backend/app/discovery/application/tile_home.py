@@ -45,9 +45,6 @@ REQUEST_S = 15
 #: How long a run's call waits for a tile to come.
 ASK_S = 5
 
-#: How long :meth:`Home.forget` waits for a tile that is being written.
-WRITTEN_S = 10
-
 #: How long the worker waits after it failed, before it looks again.
 WORKS_AGAIN_S = 1
 
@@ -130,15 +127,13 @@ class Home:
         self._lock = threading.Lock()
         #: Rung when there may be something new to send, or to end.
         self._changed = threading.Condition(self._lock)
-        #: Rung when a tile is written, or could not be.
-        self._written = threading.Condition(self._lock)
         self._rules = Rules()
         #: What the senders take: a tile to send for, with the rules it is of.
         self._to_send: queue.SimpleQueue = queue.SimpleQueue()
         self._worker: threading.Thread | None = None
-        #: How many senders there are, how many tiles they were handed and are
-        #: not done with, and how many of these are being written.
-        self._senders = self._handed = self._writing = 0
+        #: How many senders there are, and how many tiles they were handed and
+        #: are not done with.
+        self._senders = self._handed = 0
 
     # -- what the calls ask ---------------------------------------------------
 
@@ -200,14 +195,12 @@ class Home:
 
     def forget(self) -> None:
         """End every run and remember nothing: no day, no pause, no 404. What a
-        request that is still out brings is not kept, and none is being written
-        once this returns. For a test rig's reset, and for tests."""
+        request that is still out brings is not kept. For a test rig's reset,
+        and for tests."""
         with self._lock:
             self._rules.close(time.monotonic())
             self._rules = Rules()
             self._changed.notify()
-            if not self._written.wait_for(lambda: not self._writing, WRITTEN_S):
-                log.warning("a map tile is still being written after %s s", WRITTEN_S)
 
     # -- the threads ----------------------------------------------------------
 
@@ -289,18 +282,12 @@ class Home:
         came = fetch(photo, tile)
         if isinstance(came, Answer):
             return came
-        with self._lock:
-            if rules is not self._rules:
-                return Answer(UNANSWERED)  # forgotten meanwhile
-            self._writing += 1
+        if rules is not self._rules:
+            return Answer(UNANSWERED)  # forgotten meanwhile
         try:
             return Answer(KEPT, held=tile_store.keep(photo.digest, tile, came.data, came.ext))
         except tile_store.TileNotKept as exc:
             return Answer(NOT_KEPT, words=exc.words)
-        finally:
-            with self._lock:
-                self._writing -= 1
-                self._written.notify_all()
 
 
 __all__ = ["ASK_S", "Fetched", "Home", "Photo", "REQUEST_S", "fetch"]
