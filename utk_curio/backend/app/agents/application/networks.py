@@ -1,14 +1,15 @@
-"""The lines an Autark map draws, as ``network.check`` checks them, and the
-features of a map a Map Editor feeds, as ``view.select`` picks them.
+"""The lines an Autark map draws, as ``network.check`` checks them and
+``network.fix`` mends them (``proposals/network_fixes.py``), and the features
+of a map a Map Editor feeds, as ``view.select`` picks them.
 
 A map shows a Map Editor's edits before any run (``editFeedsOf`` in
-``utils/editFeatures/mapEditsPreview.ts``), so both tools read the Map
+``utils/editFeatures/mapEditsPreview.ts``), so each tool reads the Map
 Editor's stored input with the edits its code holds now, never its stored
 output, which every edit leaves behind. A map no Map Editor feeds is read from
 its own stored input. Which of them bring the layer a call names is
 :func:`map_of` and :meth:`DrawnMap.feeds_of`; whose results they are is
 ``node_outputs.for_everyone``, since everyone in the dataflow sees what comes
-of either tool. The sandbox's read ``map.network`` makes each read
+of each tool. The sandbox's read ``map.network`` makes each read
 (:func:`ask`), the geometry among it: this process opens no node data.
 
 What ``network.check`` answers holds ids, numbers, the kinds of the problems
@@ -21,7 +22,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, replace
-from typing import Optional
+from typing import Callable, Optional
 
 from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import node_outputs
@@ -38,13 +39,15 @@ LEAST_TOLERANCE, MOST_TOLERANCE = 0.5, 10
 
 
 class Refused(Exception):
-    """Nothing is read: *text* says why, a refusal of the call's parameters
-    when *params*."""
+    """Nothing is read, or written: *text* says why, a refusal of the call's
+    parameters when *params*, and *card* is what the chat shows of it, None
+    for nothing."""
 
-    def __init__(self, text: str, *, params: bool = False):
+    def __init__(self, text: str, *, params: bool = False, card: Optional[dict] = None):
         super().__init__(text)
         self.text = text
         self.params = params
+        self.card = card
 
 
 # ── what a document draws ────────────────────────────────────────────────────
@@ -80,7 +83,8 @@ class Table:
     input is one table (:meth:`settled`), None when the document writes no
     such chip; its *title*; the *fields* a selection in it goes by; the
     *workspace* it is in, None for the default one; the *view* that reads it,
-    by its id, None in a node of one view; and all a call may name it by."""
+    by its id, None in a node of one view; all a call may name it by; and the
+    one of these *names* that is as *written*, a chip's own words."""
 
     name: Optional[str]
     one: Optional[str] = None
@@ -89,6 +93,7 @@ class Table:
     workspace: Optional[str] = None
     view: Optional[str] = None
     names: frozenset = frozenset()
+    written: Optional[str] = None
 
     def settled(self, one_tables: list) -> Optional[str]:
         """The name a tab reads this table by, *one_tables* saying which of
@@ -168,6 +173,7 @@ def document_views(workflow, node) -> Optional[list]:
                 _workspace_of(entry), view_id if len(named) > 1 else None,
                 frozenset(filter(None, (name, one, title, _table_named(as_written),
                                         as_written if isinstance(as_written, str) else None))),
+                _table_named(as_written) or name,
             ))
         views.append(DocumentView(kind, view_id, tuple(tables)))
     return views
@@ -202,12 +208,13 @@ class DrawnMap:
     def feeds_of(self, tables) -> list:
         """The feeds that may bring *tables*, in order: where the node has
         several inputs, those of the input each table names, when each names
-        one."""
+        one, the node's own for an input no Map Editor is on."""
         places = {part_of(table.one or table.name) for table in tables} if self.inputs > 1 else {None}
         if None in places:
             return list(self.feeds)
-        return ([feed for feed in self.feeds if feed.place in places]
-                or [feed for feed in self.feeds if feed.reading is None] or list(self.feeds))
+        editors = [feed for feed in self.feeds if feed.place in places]
+        own = [feed for feed in self.feeds if feed.reading is None] if places - {feed.place for feed in editors} else []
+        return editors + own or list(self.feeds)
 
 
 def _shown_by(user_key: str, project_id: str, workflow, node) -> Optional[DrawnMap]:
@@ -293,10 +300,11 @@ def _reads_of(who: dict, held: node_outputs.Held) -> tuple:
 
 
 def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.Held, asked: dict) -> dict:
-    """What the sandbox answers *asked*, one ``check`` or one ``match``, of the
-    layers *tables* names that *feed* brings the map *drawn*, or of every one
-    it brings with None, read from *held* (``output_reads.map_network``).
-    Raises ``output_reads.MatchRefused`` when it refuses."""
+    """What the sandbox answers *asked*, one ``check``, one ``fix`` or one
+    ``match``, of the layers *tables* names that *feed* brings the map
+    *drawn*, or of every one it brings with None, read from *held*
+    (``output_reads.map_network``). Raises ``output_reads.MatchRefused`` when
+    it refuses."""
     from utk_curio.backend.app.projects import output_reads
 
     ones = one_tables(workflow, feed.node_id, held.ref)
@@ -321,7 +329,22 @@ def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_out
     )
 
 
-# ── network.check: the call ──────────────────────────────────────────────────
+# ── the call ─────────────────────────────────────────────────────────────────
+
+def lines_asked(params: dict) -> dict:
+    """What a call of either tool says of the lines it wants, checked, as the
+    sandbox's read takes it: the layer, the key that names each line and the
+    tolerance, without those the call leaves out."""
+    for name in ("layer", "key"):
+        if params.get(name) is not None and not (isinstance(params[name], str) and params[name].strip()):
+            raise Refused(agent_text.message("network.name-not-text", name=name), params=True)
+    tolerance = params.get("tolerance")
+    if tolerance is not None and (isinstance(tolerance, bool) or not isinstance(tolerance, (int, float))
+                                  or not LEAST_TOLERANCE <= tolerance <= MOST_TOLERANCE):
+        raise Refused(agent_text.message("network.bad-tolerance", least=LEAST_TOLERANCE, most=MOST_TOLERANCE),
+                      params=True)
+    return {name: params[name] for name in ("layer", "key", "tolerance") if params.get(name) is not None}
+
 
 def _check_asked(params: dict) -> dict:
     """The check the call asks, as the sandbox's read takes it, its
@@ -330,23 +353,17 @@ def _check_asked(params: dict) -> dict:
     if unknown:
         raise Refused(agent_text.message("network.unknown-params", keys=", ".join(PARAMS),
                                          unknown=", ".join(unknown)), params=True)
-    for name in ("layer", "key"):
-        if params.get(name) is not None and not (isinstance(params[name], str) and params[name].strip()):
-            raise Refused(agent_text.message("network.name-not-text", name=name), params=True)
-    tolerance, kind, first = params.get("tolerance"), params.get("kind"), params.get("from")
-    if tolerance is not None and (isinstance(tolerance, bool) or not isinstance(tolerance, (int, float))
-                                  or not LEAST_TOLERANCE <= tolerance <= MOST_TOLERANCE):
-        raise Refused(agent_text.message("network.bad-tolerance", least=LEAST_TOLERANCE, most=MOST_TOLERANCE),
-                      params=True)
+    asked, kind, first = lines_asked(params), params.get("kind"), params.get("from")
     if kind is not None and kind not in networks.KINDS:
         raise Refused(agent_text.message("network.bad-kind", kinds=", ".join(networks.KINDS)), params=True)
     if isinstance(first, float) and first.is_integer():
         first = int(first)
     if first is not None and (isinstance(first, bool) or not isinstance(first, int) or first < 1):
         raise Refused(agent_text.message("network.bad-from"), params=True)
-    asked = {"layer": params.get("layer"), "key": params.get("key"), "tolerance": tolerance, "kind": kind, "from": first}
-    return {name: value for name, value in asked.items() if value is not None}
+    return {**asked, **{name: value for name, value in (("kind", kind), ("from", first)) if value is not None}}
 
+
+# ── why a network is not read ────────────────────────────────────────────────
 
 def _unread(who: dict, found: node_outputs.ForEveryone, given, name: str, above: list) -> Refused:
     """Why there is no stored input to read for a check that everyone in the
@@ -404,8 +421,7 @@ def _refusal(refused, meta: dict, name: str, editor: Optional[str], above: list)
     if in_key is not None:
         return Refused(in_key, params=True)
     if code == "which-layer":
-        return Refused(agent_text.message("network.which-layer", node=name,
-                                          layers=", ".join(map(repr, meta.get("layers") or []))), params=True)
+        return which_layer(name, meta.get("layers") or [])
     if code == "edits-failed":
         return Refused(agent_text.message("network.edits-failed", editor=editor or name, why=meta.get("why")))
     if code == "no-coordinate-system":
@@ -434,31 +450,74 @@ def _not_brought(name: str, wanted: Optional[str], layers: list) -> Refused:
                                       layers=", ".join(map(repr, layers))), params=True)
 
 
-def run(user_key: str, project_id: str, loop_ctx: dict, params: dict, minted: list) -> tuple[str, object]:
-    """``network.check`` on the dataflow *project_id* that *user_key* stores,
-    for the person the turn asks for. Its card joins *minted*, the turn's
-    parts, unless the call goes on from an earlier answer (``from``). A
-    refused call reads nothing."""
-    try:
-        return "ok", _checked(user_key, project_id, loop_ctx, params, minted)
-    except Refused as refused:
-        if refused.params:
-            return "refused", agents_tool_rounds.ParamRefusal(refused.text)
-        return "error", refused.text
+# ── the network a call names ─────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Named:
+    """The network a call names, nothing of it read yet: the node *node_id*
+    of *workflow*, with its *name*; what its map draws (*drawn*); the *layer*
+    the call gives, None when it gives none, and the *tables* of the map that
+    layer may be; what a refusal calls those, or all the map draws when there
+    are none (*names*); the *feeds* that may bring it, in the order they are
+    read; and *name_of*, which names a node of the dataflow by its id."""
+
+    node_id: str
+    name: str
+    workflow: object
+    drawn: DrawnMap
+    layer: Optional[str]
+    tables: tuple
+    names: tuple
+    feeds: tuple
+    name_of: Callable[[str], str]
+
+    def above(self, feed: Feed) -> list:
+        """The names of the nodes that feed what *feed* reads."""
+        return [self.name_of(one) for one in dict.fromkeys(self.workflow.upstream_nodes(feed.node_id))]
 
 
-def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minted: list) -> str:
+@dataclass(frozen=True)
+class Found:
+    """The network a call names, as the sandbox read it: the *feed* it was in,
+    the name of that feed's Map Editor (*editor*, None when it has none),
+    *who* asked, whose *results* the read took (``node_outputs.ForEveryone``),
+    the sandbox's *answer* as it came, and the saved *keys* to take out of
+    whatever is said of it (``redaction.redact_tree``)."""
+
+    feed: Feed
+    editor: Optional[str]
+    who: dict
+    results: node_outputs.ForEveryone
+    answer: dict
+    keys: list
+
+
+def which_layer(name: str, names) -> Refused:
+    """The refusal of a call that may mean more than one of the layers the
+    node *name* draws: *names*, what each is called."""
+    return Refused(agent_text.message("network.which-layer", node=name, layers=", ".join(map(repr, names))), params=True)
+
+
+def which_editor(name: str, editors, name_of: Callable[[str], str]) -> Refused:
+    """The refusal of a call that names the node *name*, whose map several
+    Map Editors feed: *editors*, their ids."""
+    return Refused(agent_text.message("network.which-editor", node=name, editors=", ".join(
+        f"{name_of(one)} ({one})" for one in dict.fromkeys(editors))), params=True)
+
+
+def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict], params: dict) -> Named:
+    """The network a call with *params* names in *spec*, the dataflow as it is
+    now, None for one that is not there. A name that fits layers of two inputs
+    is refused here, and so is a map several Map Editors feed when the call
+    gives no layer: no read of one input knows of the other. Raises
+    :class:`Refused`."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
-    from utk_curio.backend.app.projects import output_reads
-    from utk_curio.backend.app.projects.repositories import NotFoundError
-    from utk_curio.common import redaction
+    from utk_curio.sandbox.reads.networks import layers_meant
 
-    asked = _check_asked(params)
     node_id = tools._resolve_node_id(loop_ctx.get("target"), params)
     if not node_id:
         raise Refused(agent_text.message("tools.no-node-id"), params=True)
-    spec = dataflow_docs.read(user_key, project_id)
     if spec is None:
         raise Refused(agent_text.message("mint.no-saved-spec"))
     workflow = parse_workflow_dict(spec)
@@ -475,44 +534,90 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
     drawn = map_of(user_key, project_id, workflow, node)
     if drawn is None:
         raise Refused(agent_text.message("network.not-a-map", node=name), params=True)
-    wanted = asked.get("layer")
-    named = [table for table in drawn.tables or () if wanted in table.names]
-    feeds = drawn.feeds_of(named) if named else drawn.feeds
+    layer = params.get("layer")
+    tables, names = layers_meant(drawn.tables or (), layer, lambda table: table.written)
+    feeds = drawn.feeds_of(tables) if tables else drawn.feeds
+    if len(feeds) > 1 and len({table.one or table.name for table in tables}) > 1:
+        # Each of these inputs is a read of its own, which knows its layers alone.
+        raise which_layer(name, names)
     editors = [feed.node_id for feed in feeds if feed.reading is not None]
-    if wanted is None and len(editors) > 1:
-        raise Refused(agent_text.message("network.which-editor", node=name, editors=", ".join(
-            f"{name_of(one)} ({one})" for one in dict.fromkeys(editors))), params=True)
+    if layer is None and len(editors) > 1:
+        raise which_editor(name, editors, name_of)
+    return Named(node_id, name, workflow, drawn, layer, tuple(tables), tuple(names), tuple(feeds), name_of)
+
+
+def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Named, asked: dict,
+         words: Optional[Callable[[Feed, str, dict], Optional[str]]] = None) -> Found:
+    """The network *named* names, with what the sandbox answers *asked* of it,
+    one ``check`` or one ``fix`` (:func:`ask`), on *spec*, the dataflow it was
+    named in. Both tools find it here, the feeds read in one order, so a fix
+    mends the network the check read. Raises :class:`Refused` when it cannot
+    be read, or the sandbox refuses: in the words *words* gives for the feed,
+    the refusal's code and what it says (its meta, saved keys taken out), a
+    tool's own, else in the check's."""
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+    from utk_curio.common import redaction
+
+    def in_its_own_words(feed: Feed, code: Optional[str], meta: dict) -> Optional[Refused]:
+        text = words(feed, code, meta) if words is not None and code else None
+        return Refused(text) if text is not None else None
 
     who = node_outputs.who_asks(loop_ctx, project_id)
     keys = askers.saved_key_values(askers.keys_account(user_key, who["asker"]))
     layers: list = []
-    for feed in feeds:
-        editor = name_of(feed.node_id) if feed.reading is not None else None
+    for feed in named.feeds:
+        editor = named.name_of(feed.node_id) if feed.reading is not None else None
         if editor and feed.reading.get("problem"):
             raise Refused(agent_text.message("network.unreadable-editor", editor=editor,
                                              problem=feed.reading["problem"]))
-        above = [name_of(one) for one in dict.fromkeys(workflow.upstream_nodes(feed.node_id))]
+        above = named.above(feed)
         try:
-            found = for_everyone(user_key, project_id, spec, who, feed)
-            if found.held is None:
+            results = for_everyone(user_key, project_id, spec, who, feed)
+            if results.held is None:
                 given = output_reads.node_input(who["asker"], user_key, project_id, spec, feed.node_id)
-                raise _unread(who, found, given, editor or name, above)
-            answer = ask(workflow, who, drawn, feed, drawn.tables, found.held, {"check": asked})
+                raise (in_its_own_words(feed, results.why, {"datasets": results.datasets})
+                       or _unread(who, results, given, editor or named.name, above))
+            answer = ask(named.workflow, who, named.drawn, feed, named.drawn.tables, results.held, asked)
         except NotFoundError:
             raise Refused(agent_text.message("mint.no-saved-spec")) from None
         except output_reads.MatchRefused as refused:
             meta = redaction.redact_tree(refused.meta if isinstance(refused.meta, dict) else {}, keys)
             if refused.code not in ("no-layer", "no-lines"):
-                raise _refusal(refused, meta, name, editor, above) from None
+                raise (in_its_own_words(feed, refused.code, meta)
+                       or _refusal(refused, meta, named.name, editor, above)) from None
             layers += meta.get("layers") or []
             continue
-        break
-    else:
-        raise _not_brought(name, wanted, layers)
+        return Found(feed, editor, who, results, answer, keys)
+    raise _not_brought(named.name, named.layer, layers)
 
-    answer = redaction.redact_tree(answer, keys)
+
+# ── network.check ────────────────────────────────────────────────────────────
+
+def run(user_key: str, project_id: str, loop_ctx: dict, params: dict, minted: list) -> tuple[str, object]:
+    """``network.check`` on the dataflow *project_id* that *user_key* stores,
+    for the person the turn asks for. Its card joins *minted*, the turn's
+    parts, unless the call goes on from an earlier answer (``from``). A
+    refused call reads nothing."""
+    try:
+        return "ok", _checked(user_key, project_id, loop_ctx, params, minted)
+    except Refused as refused:
+        if refused.params:
+            return "refused", agents_tool_rounds.ParamRefusal(refused.text)
+        return "error", refused.text
+
+
+def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minted: list) -> str:
+    from utk_curio.common import redaction
+
+    asked = _check_asked(params)
+    spec = dataflow_docs.read(user_key, project_id)
+    named = named_by(user_key, project_id, loop_ctx, spec, params)
+    found = find(user_key, project_id, loop_ctx, spec, named, {"check": asked})
+
+    drawn, answer = named.drawn, redaction.redact_tree(found.answer, found.keys)
     if asked.get("from") is None:
-        part = networks.part_of(node_id, answer)
+        part = networks.part_of(named.node_id, answer)
         if part not in minted:
             minted.append(part)
     del answer["card"]
@@ -520,8 +625,9 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
                    key=lambda table: not table.fields)
     record = {
         "nodeId": drawn.node_id, **({"view": shown[0].view} if shown and shown[0].view else {}),
-        "editor": {"nodeId": feed.node_id, "name": editor} if editor else None, "source": found.kind, **answer,
+        "editor": {"nodeId": found.feed.node_id, "name": found.editor} if found.editor else None,
+        "source": found.results.kind, **answer,
     }
     if drawn.node_id is None:
-        record["note"] = agent_text.message("network.no-map", editor=editor)
+        record["note"] = agent_text.message("network.no-map", editor=found.editor)
     return tools._truncate(json.dumps(record, ensure_ascii=False))

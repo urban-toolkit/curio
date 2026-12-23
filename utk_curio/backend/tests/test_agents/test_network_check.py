@@ -87,16 +87,17 @@ def _shape(line) -> dict:
 @pytest.fixture()
 def sandbox(monkeypatch, tmp_path):
     """A play answers an artifact of its own, named after its node and its
-    turn. A check answers what the sandbox's own read finds on the tables
-    ``frames`` holds for its input's names, or what ``answers`` holds for the
-    first; each is noted in ``asked``."""
+    turn, one table unless ``dataType`` says otherwise. A check answers what
+    the sandbox's own read finds on the tables ``frames`` holds for its
+    input's names, or what ``answers`` holds for the first; each is noted in
+    ``asked``."""
     from utk_curio.backend import config
     from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.runs import kept
 
     monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
-    state = {"made": {}, "plays": 0, "frames": {}, "answers": {}, "asked": []}
+    state = {"made": {}, "plays": 0, "dataType": "geodataframe", "frames": {}, "answers": {}, "asked": []}
 
     def run(method, path, **kwargs):
         body = json.loads(kwargs["data"])
@@ -104,7 +105,7 @@ def sandbox(monkeypatch, tmp_path):
         state["plays"] += 1
         made = f"art-{node}-{state['plays']}"
         state["made"][body["session_id"]] = made
-        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "geodataframe"}})
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": state["dataType"]}})
 
     def sessions(method, path, **kwargs):
         named = json.loads(kwargs["data"])["sessionIds"]
@@ -367,11 +368,32 @@ def test_a_layer_is_named_by_its_title_its_table_or_its_chip(app, client, flow, 
     assert _answer(app, flow, {"nodeId": "map", "layer": layer})["layer"] == "input_0"
 
 
-def _two_networks(client, flow, *, edited) -> None:
+@pytest.mark.parametrize("editor", [True, False], ids=["below-a-map-editor", "on-its-own-input"])
+def test_a_name_that_fits_two_layers_of_one_input_checks_neither(app, client, flow, monkeypatch, editor):
+    """The sidewalks' node hands on two networks and the map draws both, each
+    by a chip of that input. The input's name means either, so the check
+    refuses it with a name for each, and each of those finds its own."""
+    monkeypatch.setattr("utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.wrapped_names", lambda *_given: [])
+    layers = [{"dataRef": f"[!! input_0:{name} !!]", "title": title, "selectFields": ["segment_id"]}
+              for name, title in (("streets", "Old walks"), ("paths", "New walks"))]
+    node_id = "map" if editor else "plain"
+    _join(flow, content={node_id: json.dumps({"map": {"layerRefs": layers}})})
+    flow.sandbox["dataType"] = "list"
+    _played(client, flow, {"streets": _walks(), "paths": _walks(STREETS[:3])})
+
+    for layer in ({}, {"layer": "input_0"}):
+        assert _check(app, flow, {"nodeId": node_id, **layer}) == ("refused", _message(
+            "network.which-layer", node="Walks map" if editor else "Plain map", layers="'Old walks', 'New walks'"), [])
+    for name, layer, lines in (("Old walks", "streets", 4), ("New walks", "paths", 3), ("input_0:paths", "paths", 3)):
+        answer = _answer(app, flow, {"nodeId": node_id, "layer": name})
+        assert (answer["layer"], answer["lines"]) == (layer, lines)
+
+
+def _two_networks(client, flow, *, edited, titles=("First walks", "Second walks")) -> None:
     """A map of two views, one of each of two nodes' sidewalks, those of the
     circles in *edited* below a Map Editor each. The second has three lines."""
     views = [{"id": place, "layerRefs": [{"dataRef": f"input_{n}", "title": title, "selectFields": ["segment_id"]}]}
-             for n, (place, title) in enumerate((("left", "First walks"), ("right", "Second walks")))]
+             for n, (place, title) in enumerate(zip(("left", "right"), titles))]
     nodes = [{"id": "more", "type": CODE, "title": "More sidewalks", "content": _content("more")},
              {"id": "both", "type": AUTARK, "title": "Both networks", "content": json.dumps({"map": views})}]
     edges = []
@@ -408,6 +430,69 @@ def test_a_map_of_two_networks_no_map_editor_feeds_asks_for_the_layer(app, clien
 
     answer = _answer(app, flow, {"nodeId": "both", "layer": "First walks"})
     assert (answer["view"], answer["layer"], answer["lines"], answer["editor"]) == ("left", "input_0", 4, None)
+
+
+@pytest.mark.parametrize("edited", [(0, 1), (0,), (1,)], ids=["two-map-editors", "the-first-below-one", "the-second-below-one"])
+def test_a_title_that_layers_of_two_inputs_share_is_refused_before_either_is_read(app, client, flow, edited):
+    """Each Map Editor's input is a read of its own, and so is what goes
+    straight into the map. Each knows its layers alone, so the first of them
+    would be taken for both."""
+    _two_networks(client, flow, edited=edited, titles=("Walks", "Walks"))
+    # A map is drawn once every node that feeds it ran, its Map Editors too.
+    flow.sandbox["frames"].update({f"art-edits{n}": _walks() for n in edited})
+    _record_as_saved(flow.key, flow.pid, {f"edits{n}": f"art-edits{n}" for n in edited})
+
+    assert _check(app, flow, {"nodeId": "both", "layer": "Walks"}) == ("refused", _message(
+        "network.which-layer", node="Both networks", layers="'input_0', 'input_1'"), [])
+    assert flow.sandbox["asked"] == []
+
+    answer = _answer(app, flow, {"nodeId": "both", "layer": "input_1"})
+    editor = {"nodeId": "edits1", "name": "Edits 1"} if 1 in edited else None
+    assert (answer["view"], answer["editor"], answer["lines"]) == ("right", editor, 3)
+
+
+def test_a_fix_is_asked_of_the_very_lines_the_check_reads(app, client, flow):
+    """``network.check`` and ``network.fix`` find the network a call names in
+    one place (``networks.named_by``, ``networks.find``). Of the two Map
+    Editors that feed one map both take the same, on one stored output, and
+    neither takes a call that may mean either. A tool with words of its own
+    for a refusal of the sandbox has them said."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import networks
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    _two_networks(client, flow, edited=(0, 1))
+    spec = dataflow_docs.read(flow.key, flow.pid)
+    loop_ctx = {"asker": flow.alice, "target": None, "attachment_id": "network-fixer-1"}
+    second = {"layer": "Second walks"}
+
+    def snapped(line: str) -> dict:
+        return {"fix": {**second, "by": "Network Fixer", "fixes": [{"fix": "snap", "line": line, "to": "s2"}]}}
+
+    def found(named, asked):
+        return networks.find(flow.key, flow.pid, loop_ctx, spec, named, asked, words=lambda feed, code, meta: (
+            f"{feed.node_id}, {code}: {meta['fixes'][0]['why']}" if code == "misfit" else None))
+
+    with app.test_request_context(headers={"Authorization": f"Bearer {flow.tokens['alice']}"}):
+        g.user = flow.alice
+        try:
+            named = networks.named_by(flow.key, flow.pid, loop_ctx, spec, {"nodeId": "both", **second})
+            taken = [found(named, asked) for asked in ({"check": second}, snapped("s1"))]
+            with pytest.raises(networks.Refused) as misfit:
+                found(named, snapped("s9"))
+            with pytest.raises(networks.Refused) as either:
+                networks.named_by(flow.key, flow.pid, loop_ctx, spec, {"nodeId": "both"})
+        finally:
+            g.pop("user", None)
+
+    assert [(one.feed.node_id, one.editor, one.results.kind, one.answer["layer"]) for one in taken] == [
+        ("edits1", "Edits 1", "own", "input_1")] * 2
+    assert taken[1].answer["editor"] == {"layer": "input_0", "key": "segment_id", "crs": "EPSG:4326", "made": False}
+    assert len({tuple(asked["names"]) for asked in flow.sandbox["asked"]}) == 1
+    assert misfit.value.text == "edits1, misfit: no-line"
+    assert either.value.text == _message(
+        "network.which-editor", node="Both networks", editors="Edits 0 (edits0), Edits 1 (edits1)")
 
 
 # ── refusals ─────────────────────────────────────────────────────────────────
@@ -601,8 +686,8 @@ def script(monkeypatch):
     return replies
 
 
-def _signed_in(flow) -> dict:
-    return {"Authorization": f"Bearer {flow.tokens['alice']}"}
+def _signed_in(flow, who="alice") -> dict:
+    return {"Authorization": f"Bearer {flow.tokens[who]}"}
 
 
 def _attached(client, flow) -> str:
@@ -614,13 +699,13 @@ def _attached(client, flow) -> str:
     return made.get_json()["attachmentId"]
 
 
-def _turn(client, flow, script, attachment_id, *replies) -> dict:
-    """A turn of the Network Fixer alice asks, whose model answers *replies*:
+def _turn(client, flow, script, attachment_id, *replies, who="alice") -> dict:
+    """A turn of the Network Fixer *who* asks, whose model answers *replies*:
     text, or a call as ``(tool, params)``."""
     script.calls.clear()
     script.replies[:] = [reply if isinstance(reply, str) else "```curio.v1\n" + json.dumps(
         {"toolRequest": {"tool": reply[0], "params": reply[1]}}) + "\n```" for reply in replies]
-    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run", headers=_signed_in(flow),
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run", headers=_signed_in(flow, who),
                       json={"message": "Check the walks."})
     assert ran.status_code == 200, ran.get_data(as_text=True)
     return ran.get_json()

@@ -214,16 +214,20 @@ export const agentsApi = {
    * by its kind; a 409 says who changed it after (nothing was undone). The
    * answer carries the canvas mutations a canvas no doc binds takes. A plan
    * whose nodes people typed into after it landed answers who typed where,
-   * still applied, until asked again with *anyway*. */
+   * still applied, until asked again with *anyway*. Of the fixes of a
+   * network of lines, *fix* undoes the one of that number alone; without it
+   * they all go, but those the answer names as kept. */
   undoChange(
     projectId: string,
     attachmentId: string,
     changeId: string,
-    anyway = false
+    anyway = false,
+    fix?: number
   ): Promise<AgentUndoResult> {
+    const asks = { ...(anyway ? { anyway: true } : {}), ...(fix === undefined ? {} : { fix }) };
     return apiFetch(
       `/api/agents/projects/${encodeURIComponent(projectId)}/attachments/${encodeURIComponent(attachmentId)}/changes/${encodeURIComponent(changeId)}/undo`,
-      anyway ? { method: "POST", body: JSON.stringify({ anyway: true }) } : { method: "POST" }
+      Object.keys(asks).length > 0 ? { method: "POST", body: JSON.stringify(asks) } : { method: "POST" }
     );
   },
 

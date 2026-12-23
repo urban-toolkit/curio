@@ -426,6 +426,75 @@ class TestNamedTables:
             _edit([a, a.copy()], REMOVE_1, key="building_id", layer="table_osm_buildings")
 
 
+def _names_itself(name, *ids):
+    """A table that names itself, as a Python node returns one, with a point
+    for each ``osm_id``."""
+    table = gpd.GeoDataFrame({"osm_id": list(ids)}, geometry=[Point(at, 2) for at in range(len(ids))], crs=3395)
+    table.__dict__["metadata"] = {"name": name}
+    return table
+
+
+def _handed_on(out):
+    """Each layer of *out*: the name a map shows it by, the one its table gives
+    itself, which a node below finds, and its ``osm_id``s."""
+    return [(layer.get("layerName"), layer["data"].get("metadata", {}).get("name"),
+             [feature["properties"].get("osm_id") for feature in layer["data"]["features"]]) for layer in out["data"]]
+
+
+class TestATableNamesItself:
+    """A Python node's table can hold a name of its own (``metadata``), which no
+    map shows: the map the node feeds calls the table by its place, and so do
+    the edits made on it."""
+
+    REMOVED = [{"op": "remove", "layer": "input_0", "ids": [7]}, {"op": "remove", "layer": "input_1", "ids": [8]}]
+
+    def _tables(self):
+        return [_names_itself("walks", 7, 8), _names_itself("trees", 7, 8)]
+
+    def test_the_tables_of_one_input_are_edited_by_the_names_the_map_gives_them(self, capsys):
+        """And handed on with none a map would show from then on, so that it
+        goes on calling them as the edits do."""
+        assert _handed_on(_edit(self._tables(), self.REMOVED, key="osm_id")) == [(None, "walks", [8]), (None, "trees", [7])]
+        assert capsys.readouterr().out.splitlines() == [
+            f"Map Editor: layer {name}, features matched on osm_id: 1 removed." for name in ("input_0", "input_1")]
+
+    @pytest.mark.parametrize("called", [("walks", "trees"), ("input_0", "trees")], ids=["both", "one"])
+    def test_edits_that_call_a_table_as_it_calls_itself_hand_it_on_so(self, called):
+        """As the edits of a dataflow made before do, whose nodes below read
+        those names."""
+        edits = [{**edit, "layer": name} for edit, name in zip(self.REMOVED, called)]
+
+        assert _handed_on(_edit(self._tables(), edits, key="osm_id")) == [("walks", "walks", [8]), ("trees", "trees", [7])]
+
+    def test_a_table_an_autark_node_handed_on_is_called_by_the_name_that_node_gave_it(self):
+        """The map shows that one, and no place."""
+        from utk_curio.sandbox.util.stored_inputs import keep_layer_identity
+
+        layers = [keep_layer_identity(table, {"layerName": name}) for table, name in zip(self._tables(), ("paths", "trees"))]
+
+        out = _edit(layers, [{**self.REMOVED[0], "layer": "paths"}], key="osm_id")
+        assert _handed_on(out) == [("paths", "walks", [8]), ("trees", "trees", [7, 8])]
+        with pytest.raises(ValueError, match=r"has no layer input_0\. Its layers are paths, trees\."):
+            _edit(layers, self.REMOVED[:1], key="osm_id")
+
+    def test_on_one_of_several_circles_they_are_called_by_its_place_and_handed_on_as_they_call_themselves(self):
+        roads = gpd.GeoDataFrame({"osm_id": [7, 8]}, geometry=[Point(0, 2), Point(1, 2)], crs=3395)
+        edits = [{**edit, "layer": name} for edit, name in zip(self.REMOVED, ("input_1", "input_1_1"))]
+
+        out = _edit([roads, self._tables()], edits, key="osm_id", by_input=True)
+        assert _handed_on(out) == [("input_0", None, [7, 8]), ("walks", "walks", [8]), ("trees", "trees", [7])]
+
+    @pytest.mark.parametrize("by_input, first", [(False, None), (True, "input_0")], ids=["one-input", "several"])
+    def test_a_new_layer_may_take_the_name_a_table_gives_itself(self, by_input, first):
+        """The person who adds it sees no layer of that name. The new one has
+        it, and the table its place."""
+        drawn = {"op": "add", "layer": "walks", "id": "w1", "geometry": {"type": "Point", "coordinates": [3, 3]}}
+
+        out = _edit(self._tables(), [drawn], new_layers=[{"name": "walks", "geometry": "Point"}], key="osm_id",
+                    crs="EPSG:3395", by_input=by_input)
+        assert _handed_on(out) == [(first, "walks", [7, 8]), ("trees", "trees", [7, 8]), ("walks", None, [None])]
+
+
 class TestByInput:
     """The node fed by several data nodes, one per circle (``by_input``): it
     names each unnamed layer after its circle, as the Autark map it feeds
@@ -465,6 +534,15 @@ class TestByInput:
         assert [item["layerName"] for item in out["data"]] == [
             "input_0", "table_osm_roads", "table_osm_buildings", "input_2", "input_2_1",
         ]
+
+    def test_a_layer_with_no_name_after_one_with_a_name_is_called_by_its_circle_alone(self):
+        """As the map calls it, which counts the layers of one name."""
+        roads, _ = self._tables()
+        wrapper = _wrapper()
+        del wrapper["data"][1]["layerName"]
+        out = _edit([wrapper, roads], [{"op": "remove", "layer": "input_0", "ids": [1]}], key="building_id", by_input=True)
+        assert [item["layerName"] for item in out["data"]] == ["table_osm_roads", "input_0", "input_1"]
+        assert _ids(out["data"][1]["data"]) == [2, 3]
 
     def test_a_circle_with_nothing_yet_is_left_out_and_none_at_all_says_so(self):
         roads, _ = self._tables()
@@ -576,6 +654,32 @@ class TestDrawnOnTheMap:
         out = _edit([roads, buildings], [{"op": "remove", "layer": "input_1", "ids": [1]}],
                     key="osm_id", layer="input_0", keys={"input_1": "building_id"})
         assert [f["properties"]["building_id"] for f in out["data"][1]["data"]["features"]] == [2]
+
+    def test_an_unnamed_layer_is_named_by_its_place_beside_one_with_a_name(self):
+        wrapper = _wrapper()
+        del wrapper["data"][1]["layerName"]
+        out = _edit(wrapper, [{"op": "remove", "layer": "input_1", "ids": [1]}], key="building_id")
+        assert _ids(out["data"][1]["data"]) == [2, 3]
+        # A layer with a name is called by it, and by no place.
+        with pytest.raises(ValueError, match=r"has no layer input_0\. Its layers are table_osm_roads\."):
+            _edit(wrapper, [{"op": "remove", "layer": "input_0", "ids": [1]}], key="building_id")
+
+    def test_the_only_layer_of_an_input_is_named_by_that_input_too_whatever_its_own_name(self):
+        """The node's map shows no name a table gives itself: the table is
+        called as its input is, which an edit made on the map writes. Where no
+        other input holds a layer, the node hands it on alone."""
+        walks = gpd.GeoDataFrame({"osm_id": [7, 8]}, geometry=[Point(0, 2), Point(1, 2)], crs=3395)
+        walks.__dict__["metadata"] = {"name": "walks"}
+        for name in ("input_0", "walks"):
+            assert list(_edit(walks, [{"op": "remove", "ids": [7]}], key="osm_id", layer=name)["osm_id"]) == [8]
+        remove = [{"op": "remove", "layer": "input_1", "ids": [7]}]
+        for first in (_roads(), None):
+            layers = [first and {"dataType": "geodataframe", "data": first, "layerName": "roads"}, walks]
+            out = _edit(layers, remove, keys={"input_1": "osm_id"}, by_input=True)
+            left = out["data"][-1] if first else out
+            assert (left["layerName"], [f["properties"]["osm_id"] for f in left["data"]["features"]]) == ("walks", [8])
+        with pytest.raises(ValueError, match=r"has no layer input_0\. Its layers are input_1\."):
+            _edit([None, walks], [{**remove[0], "layer": "input_0"}], key="osm_id", by_input=True)
 
     @pytest.mark.parametrize("edit", [
         {"op": "add", "id": "x", "geometry": {"type": "Circle"}},

@@ -88,6 +88,19 @@ def wrapper_refs(value):
     }
 
 
+#: The attribute of a frame that holds the name its envelope gives it
+#: (``layerName``). No store keeps it.
+_SHOWN_NAME = "_curio_shown_name"
+
+
+def shown_name(value):
+    """The name a map shows the layer *value* by, a frame: its envelope's
+    (:func:`keep_layer_identity`). None for a table a node stored, which a map
+    calls by its place, ``input_<k>``, whatever name the table gives itself
+    (``metadata``)."""
+    return getattr(value, "__dict__", {}).get(_SHOWN_NAME)
+
+
 def keep_layer_identity(value, envelope):
     """A layer an Autark node handed on keeps its name, its layer type and the
     workspace it is in, a table's and a raster's alike.
@@ -100,7 +113,8 @@ def keep_layer_identity(value, envelope):
     apart, as the Map Editor node does to edit one of them (#662) and a layer
     chip does to read one (``input_layers.curio_layer``), and a node it hands
     the frame to loads it in its workspace. A frame that already has a name
-    keeps it, and one read from a bundle keeps its part's label.
+    keeps it, and one read from a bundle keeps its part's label. The name its
+    envelope gives it is told by :func:`shown_name` in every case.
     """
     from utk_curio.sandbox.util.codec import is_geospatial_frame, part_label_only
     from utk_curio.sandbox.util.rasters import is_dataset
@@ -108,6 +122,7 @@ def keep_layer_identity(value, envelope):
     name = envelope.get("layerName")
     if not isinstance(name, str) or not name or not (is_geospatial_frame(value) or is_dataset(value)):
         return value
+    value.__dict__[_SHOWN_NAME] = name
     meta = getattr(value, "metadata", None)
     if isinstance(meta, dict) and meta.get("name"):
         return value

@@ -30,13 +30,17 @@ def part_of(node_id: str, answer: dict) -> dict:
             **answer["card"]}
 
 
+def by_kind(counts: dict) -> str:
+    """How many problems of each kind there are, as the agents read it."""
+    return ", ".join(f"{kind} {counts.get(kind, 0)}" for kind in KINDS)
+
+
 def said(part: dict) -> str:
     """The line a later turn's request holds in place of *part*: its call, so
     the turn can make it again, and its counts."""
-    counts = part.get("counts") or {}
     return agent_text.message(
         "network.checked-in-an-earlier-turn",
         call=json.dumps({key: part[key] for key in ("nodeId", *_CALL) if key in part}, ensure_ascii=False),
-        counts=", ".join(f"{kind} {counts.get(kind, 0)}" for kind in KINDS), in_problems=part.get("linesInProblems"),
+        counts=by_kind(part.get("counts") or {}), in_problems=part.get("linesInProblems"),
         lines=part.get("lines"), open_ends=part.get("openEnds"),
     )

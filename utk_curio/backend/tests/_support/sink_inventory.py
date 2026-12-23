@@ -82,8 +82,8 @@ REASONS = {
         "values used only to take saved keys out of the run the builders' check is handed",
     ('agents/application/dataflow_tries.py', '_tried', 'agents_askers.saved_key_values(person)'):
         "values used only to take saved keys out of what a try answers",
-    ('agents/application/networks.py', '_checked', 'askers.saved_key_values(askers.keys_account(user_key, who["asker"]))'):
-        "values used only to take saved keys out of a network check's answer and refusals",
+    ('agents/application/networks.py', 'find', 'askers.saved_key_values(askers.keys_account(user_key, who["asker"]))'):
+        "values used only to take saved keys out of the answers and refusals of a network's check and its fixes",
     ('agents/application/delegation.py', '_ask_child._ask', 'providers.run_chat_turn( child.config, [system_message, *turns], usage_out=usage_sink, **extra, )'):
         "sent through providers.run_chat_turn, a choke",
     ('agents/application/node_outputs.py', 'to_read', 'askers.saved_key_values(askers.keys_account(user_key, reader))'):
