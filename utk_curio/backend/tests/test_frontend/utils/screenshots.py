@@ -345,18 +345,16 @@ REMINT_MIN_RATIO = 0.0005
 #: Text a run writes fresh every time, so it differs from any baseline even
 #: when the screen is the same: artifact file names (epoch milliseconds and a
 #: random suffix), uuids, bare uuid hex and the 8-character short ids, a
-#: package id's random segment, an imported dataset's, dates and times of day,
-#: and the app version in the corner, which moves with every commit to main. A
-#: re-mint does not count differences inside it, or in the rest of its line,
-#: which a token of another width moves; ordinary comparisons still count
-#: everything.
+#: package id's random segment, dates and times of day, and the app version in
+#: the corner, which moves with every commit to main. A re-mint does not count
+#: differences inside it, or in the rest of its line, which a token of another
+#: width moves; ordinary comparisons still count everything.
 VOLATILE_TEXT = (
     r"\b\d{13}_[0-9a-f]{8}\b",
     r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
     r"\b[0-9a-f]{32}\b",
     r"\b(?=[0-9a-f]{0,7}\d)(?=[0-9a-f]{0,7}[a-f])[0-9a-f]{8}\b",
     r"(?<=\.)(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{8,10}(?=@\d)",
-    r"(?<=\.)x[0-9a-f]{12}(?=@\d)",
     r"\b\d{1,2}/\d{1,2}/\d{4}\b",
     r"\b\d{1,2}:\d{2}(?::\d{2})?\s?[AP]M\b",
     r"^\s*\d+\.\d+\.\d+[\w.+-]*\s*$",

@@ -153,8 +153,9 @@ def test_an_added_photo_draws_a_tile_and_counts_those_a_node_reads(
     page.goto(f"{app_frontend.base_url}/catalog/data/{quote(photo['id'], safe='')}")
     expect(here).to_have_text(HERE, timeout=60000)
     expect(tile).to_have_js_property("naturalWidth", 256, timeout=30000)
-    details.get_by_text("Tile size", exact=True).evaluate("(row) => row.scrollIntoView({ block: 'center' })")
-    save_workflow_test_screenshot(page, STEM, test_name="page-with-tiles-here", fit_reactflow=False, sweep_toasts=True)
+    # The section alone: beside it the page shows the dataset's random id.
+    save_workflow_test_screenshot(page, STEM, test_name="endpoint-section", fit_reactflow=False, sweep_toasts=True,
+                                  clip_selector='div:has(> p:text-is("Endpoint"))')
 
     # The tiles the view shows came from the server, and the photo's page asked
     # for no address but the one the server handed out.
