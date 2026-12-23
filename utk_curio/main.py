@@ -358,8 +358,9 @@ def main():
     parser.add_argument(
         "--media-cache-max-gb", type=float, default=None, metavar="GB",
         help=(
-            "How much each account may hold in cached bucket files and "
-            "downloaded street-level images, in gigabytes (sets "
+            "How much each account may hold in cached bucket files, "
+            "downloaded street-level images and the map tiles its aerial "
+            "photos keep for it, in gigabytes (sets "
             "CURIO_MEDIA_CACHE_MAX_GB, default 20)."
         ),
     )
