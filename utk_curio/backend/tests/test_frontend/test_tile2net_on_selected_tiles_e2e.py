@@ -527,11 +527,11 @@ def _says_at_once(page, backend: str, token: str, dataflow: str, words: str) -> 
 def test_extract_sidewalks_says_at_once_that_it_has_no_tile_and_downloads_no_weights(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    """Extract Sidewalks has the code it comes with, which loads the model too. A
-    person who runs it before selecting any tile is told what to do, at once and
-    with nothing downloaded. With the map's tag after ``tiles=`` and still nothing
-    selected, the node says so. The tiles then selected are in its tag, and still
-    are once the dataflow is saved, left and opened again."""
+    """Extract Sidewalks has the code it comes with, which loads the model too, with
+    the map's tag after ``tiles=``. The tiles a person selects are in the tag, and
+    still are once the dataflow is saved, left and opened again. Run once they are
+    all dropped, the node says so, at once and with nothing downloaded. With no tag
+    in its code, as it comes, it says how to name tiles."""
     backend, base, code = current_server, app_frontend.base_url, _shipped("extract-sidewalks")
     token = _sign_in(page, base, backend, "sidewalk_starter")
     with photo_service(page, COOK) as photo:
@@ -549,20 +549,15 @@ def test_extract_sidewalks_says_at_once_that_it_has_no_tile_and_downloads_no_wei
         _play_and_save(backend, token, dataflow, {"dataflow": {"nodes": [loader]}})
         _open_drawn(page, base, dataflow, "owner", whose="the owner's")
 
-        _says_at_once(page, backend, token, dataflow, NONE_NAMED)
         _add_the_tag(page)
         set_node_code(page, READER, code.replace("tiles=None", f"tiles=[!! selection {TAG} !!]"))
-        _says_at_once(page, backend, token, dataflow, NONE_SELECTED)
-
         frame_nodes(page, [MAP, READER])
         _double_click(page, WHOLE, zoom=17)
         _holds(page, _ids(TILES), "after a double-click from two zooms farther out")
-        # Opened again, the node no longer shows what it said while it had no tile.
         _open_again(page, base, dataflow)
         when = "in the dataflow opened again"
         _are_lit_on_the_photo(page, photo, TILES, when)
         _holds(page, _ids(TILES), when)
-        _asked_the_service_alone(photo, asked, backend, before)
 
         # The node shows one tab at a time, so its code and its tag are a frame each.
         _open_tab(page, READER, "code")
@@ -570,3 +565,12 @@ def test_extract_sidewalks_says_at_once_that_it_has_no_tile_and_downloads_no_wei
         _open_tab(page, READER, "widgets")
         _wait_for_tag_state(page, READER, TAG, "16 selected", when)
         save_node_closeup(page, STEM, READER, test_name="extract-sidewalks-widgets", still=True, sweep_toasts=True)
+
+        _open_tab(page, READER, "code")
+        frame_nodes(page, [MAP, READER])
+        _double_click(page, WHOLE, zoom=17)
+        _holds(page, [], "after another double-click on the 16 tiles")
+        _says_at_once(page, backend, token, dataflow, NONE_SELECTED)
+        set_node_code(page, READER, code)
+        _says_at_once(page, backend, token, dataflow, NONE_NAMED)
+        _asked_the_service_alone(photo, asked, backend, before)
