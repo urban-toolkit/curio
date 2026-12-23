@@ -318,6 +318,7 @@ def test_removing_a_package_says_what_leaves_with_it(
             f"Remove {UI_TEST_PACKAGE_NAME} ({UI_TEST_PACKAGE}) from this project?"
         )
         # THE POINT: the second paragraph, which did not exist.
+        expect(modal).to_contain_text("If no other dataflow uses it and no other package needs it")
         expect(modal).to_contain_text("deleted from your account")
         expect(modal).to_contain_text("may be uninstalled from your environment")
         expect(modal).to_contain_text("Libraries that were already installed")

@@ -468,6 +468,46 @@ def test_a_later_start_keeps_a_package_the_shipped_examples_need(catalog, start,
     assert tracker not in defaults
 
 
+def test_a_later_start_keeps_what_a_package_of_the_account_needs_for_as_long_as_it_does(
+    catalog, start, builtin, monkeypatch,
+):
+    """The shipped examples keep the tracker, and name nothing of what it
+    needs: main took that off, and the tracker's node lost its modules. The
+    flag gave it, so it goes at the first start nothing needs it."""
+    from utk_curio.backend.app.packages.application.store_install import uninstall_package
+
+    base = _publish(catalog, "ai.test.base", module="tracking_base")
+    tracker = _publish(catalog, "ai.test.tracker", needs={base: "*"}, module="tracker_helpers")
+    start(tracker)
+    assert _store() == {builtin, base, tracker}, "the start did not add the packages"
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "utk_curio.backend.app.packages.application.seeding.example_dep_package_ids", lambda: ("ai.test.tracker",),
+        )
+        for _ in range(2):
+            start()
+            store, defaults = _store(), defaults_io.load_defaults(GUEST_KEY)
+            assert (store, defaults) == ({builtin, base, tracker}, set())
+    uninstall_package(GUEST_KEY, tracker)
+
+    start()
+
+    assert _store() == {builtin}
+
+
+def test_a_later_start_takes_off_two_the_flag_gave_though_one_needs_the_other(catalog, start, builtin):
+    """In one start, whatever their names: what needs the other goes first."""
+    needed = _publish(catalog, "ai.test.a-base", module="tracking_base")
+    needer = _publish(catalog, "ai.test.b-tracker", needs={needed: "*"}, module="tracker_helpers")
+    start(needer)
+    assert _store() == {builtin, needed, needer}, "the start did not add the packages"
+
+    start()
+
+    assert _store() == {builtin}
+    assert not (user_packages_dir(GUEST_KEY) / RECORD).exists()
+
+
 # ---------------------------------------------------------------------------
 # A package a later start takes off gets what a removal gets
 # ---------------------------------------------------------------------------

@@ -914,6 +914,23 @@ class TestModelRefsCountAsInUse:
         resp = client.delete(f"/api/packages/{DDRNET_DIR}?unusedOnly=true", headers=_auth(token))
         assert resp.status_code == 204, resp.get_data(as_text=True)
 
+    def test_remove_from_account_is_refused_for_the_node_package_a_model_needs(self, client, user_and_token):
+        """The Node Catalog's page lists the node packages alone, and reads
+        what the account's models need all the same."""
+        user, token = user_and_token
+        user_key = _user_key_for(user)
+        store_install.install_from_catalog(user_key, DDRNET_DIR, replace=False)
+
+        listed = _store_rows(client, token, "?usage=true&kind=node")
+        assert DDRNET_DIR not in listed and listed[SEGMENTATION_DIR]["inUse"] is True
+        resp = client.delete(f"/api/packages/{SEGMENTATION_DIR}?unusedOnly=true", headers=_auth(token))
+        assert resp.status_code == 409, resp.get_data(as_text=True)
+        assert resp.get_json()["error"] == (
+            "DDRNet23-Slim (street scenes) needs Segmentation. "
+            "Remove DDRNet23-Slim (street scenes) from your account first."
+        )
+        assert (package_dir(user_key, SEGMENTATION_DIR) / "manifest.json").is_file()
+
 
 # ---------------------------------------------------------------------------
 # GET /api/packages/<dir>/usage: the dataflows that use a package

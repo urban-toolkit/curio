@@ -454,6 +454,21 @@ class TestPackageDeps:
         assert rows[0]["installedVersion"] == "1.0.0"
         assert findings == []
 
+    def test_one_named_with_its_major_is_that_major(self, tmp_curio, install_package, manifest_dict):
+        """``<packageId>@<major>`` is how the guide writes an entry and how a
+        save does: main found no such package installed, and the build was
+        blocked."""
+        install_package("guest")  # ai.test.demo@1 version 1.0.0
+        install_package("guest", manifest=manifest_dict(major=2, version="2.0.0"))
+        rows, findings = review_package_dependencies({"ai.test.demo@1": "*", "ai.test.demo@2": "^2.0"}, "guest")
+        assert [(row["status"], row.get("installedVersion")) for row in rows] == [
+            ("installed", "1.0.0"), ("installed", "2.0.0"),
+        ]
+        assert findings == []
+        rows, findings = review_package_dependencies({"ai.test.demo@3": "*"}, "guest")
+        assert rows[0]["status"] == "missing"
+        assert [finding.code for finding in findings] == ["package-dep-missing"]
+
     def test_missing_blocks(self, tmp_curio):
         rows, findings = review_package_dependencies({"ai.test.ghost": "^1.0.0"}, "guest")
         assert rows[0]["status"] == "missing"
