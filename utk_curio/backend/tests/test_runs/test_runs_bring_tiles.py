@@ -1,12 +1,11 @@
 """Each kind of run brings the map tiles its node's code asks for
 (``execution/run_tiles.py``): what the sandbox is sent of them, who is counted
-for the downloads, whose dataset keeps the tiles, and what its page is told of
-them.
+for the downloads, and what the photo's page is told of its tiles.
 
-An account's own run keeps them in its own photo. A run of anyone who may not
-delete the photo reads the server's files and leaves every account's cached
-bytes as they were: an editor the owner invited, a visitor at a dashboard, a
-hosted guest, and whoever runs a photo of the shared Data Catalog.
+Every run reads the server's own files and leaves every account's cached bytes
+as they were: the account's own, an editor's whom the owner invited, a
+visitor's at a dashboard, a hosted guest's, and any run of a photo of the shared
+Data Catalog.
 
 The sandbox and the service that gives the tiles are stand-ins
 (``_support/tile_runs.py``). Each rule is looked at on two photos, one with the
@@ -20,6 +19,7 @@ from __future__ import annotations
 import json
 import shutil
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -27,14 +27,14 @@ import pytest
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 from utk_curio.backend.app.datasets.service import DatasetCatalogService
-from utk_curio.backend.app.discovery.application import cache_collection, source_tiles
+from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.app.discovery.application.tile_rules import REFUSED, Answer
 from utk_curio.backend.app.discovery.infrastructure import storage, transport
 from utk_curio.backend.app.execution import node_exec, play_progress, tile_words
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
-from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, linked, names_of
-from utk_curio.backend.tests._support.tile_service import PICTURE, picture_of
+from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, names_of, stored
+from utk_curio.backend.tests._support.tile_service import KEPT_S, PICTURE, fetched_ago
 from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
@@ -64,8 +64,8 @@ from utk_curio.backend.tests.test_runs.test_who_started_a_run import (  # noqa: 
 )
 from utk_curio.common.tile_grid import tile_of_id
 
-#: The bytes of the four tiles each run here reads.
-FOUR = 4 * len(PICTURE.data)
+#: What a photo's page is told once the four tiles each run here reads are here.
+FOUR = {"count": 4, "bytes": 4 * len(PICTURE.data)}
 
 #: The photos the Data Catalog ships.
 COMMITTED = committed_photos()
@@ -179,7 +179,7 @@ def _ran(kind: str, client, token: str, *codes: str) -> list[tuple[str, dict]]:
 
 def _used(*users) -> list[int]:
     """How many bytes of cached files each of *users* has."""
-    return [cache_collection.used_bytes(tile_runs.key_of(user)) for user in users]
+    return [tile_runs.held_by(user) for user in users]
 
 
 def _account(user) -> Asker:
@@ -198,8 +198,8 @@ def _three_of_four(source: str) -> str:
 # ── a play ─────────────────────────────────────────────────────────────────
 
 
-def test_a_play_sends_its_tiles_and_the_accounts_photo_keeps_them(
-    client, alice, alices, photo, sandbox, service, calls,
+def test_a_play_sends_its_tiles_and_the_server_keeps_them(
+    client, alice, alices, source, photo, sandbox, service, calls,
 ):
     for _again in range(2):
         assert _play(client, alices, photo.code)["stderr"] == ""
@@ -207,12 +207,12 @@ def test_a_play_sends_its_tiles_and_the_accounts_photo_keeps_them(
     assert [body["tiles"] for body in sandbox.runs] == [photo.sent] * 2
     assert len(service.asked) == 4, "the second play downloaded them again"
     assert calls.askers == [_account(alice)] * 2
-    assert linked(alice, photo.id) == names_of(photo.tiles) and _used(alice) == [FOUR]
+    assert stored(tile_runs.digest_of(source)) == names_of(photo.tiles) and _used(alice) == [0]
 
 
 @pytest.mark.parametrize("several", [False, True], ids=["its one input", "one of several"])
 def test_a_play_finds_the_photo_that_comes_in_on_a_circle(
-    client, alice, alices, source, photo, sandbox, service, several,
+    client, alices, source, photo, sandbox, service, several,
 ):
     sandbox.rows["photo"] = tile_runs.row_of(photo.row)
     code = code_of("input_2" if several else "input_0", photo.tiles)
@@ -227,7 +227,6 @@ def test_a_play_finds_the_photo_that_comes_in_on_a_circle(
     [body] = sandbox.runs
     assert body["tiles"] == asked_for(code, photo.id, tile_runs.digest_of(source), photo.tiles)
     assert sandbox.read == ["photo"], "it read another input, or this one twice"
-    assert _used(alice) == [FOUR]
 
 
 def test_a_play_with_no_such_call_sends_what_it_always_did_and_reads_and_asks_nothing(
@@ -384,7 +383,7 @@ def test_without_sign_in_a_play_is_the_one_local_accounts(client, guest, source,
     _play(client, GUESTS_TOKEN, photo.code, address=ADDRESS)
 
     assert sandbox.runs[0]["tiles"] == photo.sent
-    assert calls.askers == [Asker("account:guest", False)] and _used(guest) == [FOUR]
+    assert calls.askers == [Asker("account:guest", False)] and _used(guest) == [0]
 
 
 @pytest.fixture()
@@ -398,9 +397,10 @@ def recorded(app, monkeypatch) -> str:
     source_tiles.forget()
 
 
-def test_a_play_keeps_the_pictures_a_service_sends_with_the_ending_of_each(client, alice, alices, recorded, sandbox):
+def test_a_play_brings_the_pictures_a_service_sends_with_the_ending_of_each(client, alice, alices, recorded, sandbox):
     photo = tile_runs.add_photo(alice, recorded)["id"]
     tiles = [tile_of_id(name) for name in ("19/134528/194864", "19/134529/194864", "19/133620/195659")]
+    endings = ("jpg", "jpg", "png")
 
     assert _play(client, alices, code_of(photo, tiles))["stderr"] == ""
 
@@ -408,22 +408,20 @@ def test_a_play_keeps_the_pictures_a_service_sends_with_the_ending_of_each(clien
     [body] = sandbox.runs
     [came] = body["tiles"][photo]["calls"].values()
     assert body["tiles"][photo]["store"] == digest
-    assert came == [[tile.tile_id, ext] for tile, ext in zip(tiles, ("jpg", "jpg", "png"))]
-    kept = [picture_of(digest, tile) for tile in tiles]
-    assert [ext for _data, ext in kept] == ["jpg", "jpg", "png"]
-    assert _used(alice) == [sum(len(data) for data, _ext in kept)]
+    assert came == [[tile.tile_id, ext] for tile, ext in zip(tiles, endings)]
+    assert stored(digest) == sorted(f"{tile.file_id}.{ext}" for tile, ext in zip(tiles, endings))
 
 
 # ── a run on the server, and on a dashboard ────────────────────────────────
 
 
-def test_a_run_on_the_server_sends_its_tiles_and_the_accounts_photo_keeps_them(
+def test_a_run_on_the_server_sends_its_tiles_and_is_counted_as_the_accounts(
     client, alice, alices, photo, sandbox, calls,
 ):
     _run_on_the_server(client, alices, _a_dataflow(client, alices, photo.code))
 
     assert [body["tiles"] for body in sandbox.runs] == [photo.sent]
-    assert calls.askers == [_account(alice)] and _used(alice) == [FOUR]
+    assert calls.askers == [_account(alice)] and _used(alice) == [0]
 
 
 @pytest.mark.parametrize("signed_in", [False, True], ids=["a visitor", "the owner, signed in"])
@@ -520,7 +518,7 @@ def test_a_run_whose_tiles_were_brought_ahead_of_its_turn_reads_those_and_asks_f
     assert sandbox.runs[0]["tiles"] == photo.sent and calls.made == []
 
 
-# ── a run of a photo its starter may not delete ────────────────────────────
+# ── a run of another's photo, or on another's dataflow ─────────────────────
 
 
 @pytest.fixture()
@@ -550,7 +548,7 @@ def test_an_editors_run_is_counted_as_theirs_and_adds_the_owners_tiles_to_nobody
     assert calls.askers == [_account(bob)] and _used(alice, bob) == [0, 0]
 
 
-def test_an_editors_own_photo_keeps_its_tiles_on_the_owners_dataflow(
+def test_an_editor_reads_a_photo_of_their_own_on_the_owners_dataflow(
     client, alice, alices, bob, source, sandbox, calls,
 ):
     from utk_curio.backend.app.projects import access
@@ -562,24 +560,26 @@ def test_an_editors_own_photo_keeps_its_tiles_on_the_owners_dataflow(
     _play(client, BOB_TOKEN, photo.code, dataflowId=dataflow)
 
     assert sandbox.runs[0]["tiles"] == photo.sent
-    assert calls.askers == [_account(bob)] and _used(alice, bob) == [0, FOUR]
+    assert calls.askers == [_account(bob)] and _used(alice, bob) == [0, 0]
 
 
-def test_an_editor_whose_photo_the_owner_added_reads_hers_and_adds_its_tiles_to_nobodys(
+def test_an_editor_whose_photo_the_owner_added_reads_hers_on_her_dataflow_and_his_elsewhere(
     client, alice, bob, invited, sandbox,
 ):
     """An owner who adds an editor's photo to her dataflow has a copy of it
-    under the id of the editor's own. His run on her dataflow reads hers, and
-    any other run of his reads his."""
+    under the id of the editor's own. Without the one row of his, a run that
+    reads his ends."""
     hers, his = (dataset_dir(tile_runs.key_of(user), f"{invited.id}@1") for user in (alice, bob))
     shutil.copytree(hers, his)
-    assert DatasetCatalogService(bob).may_delete(invited.id)
+    row = Path(DatasetCatalogService(bob).get_dataset(invited.id)["path"])
+    assert row.is_relative_to(his)
+    row.unlink()
 
-    _play(client, BOB_TOKEN, invited.code, dataflowId=invited.dataflow)
-    assert sandbox.runs[0]["tiles"] == invited.sent and _used(alice, bob) == [0, 0]
+    on_hers = _play(client, BOB_TOKEN, invited.code, dataflowId=invited.dataflow)
+    elsewhere = _play(client, BOB_TOKEN, invited.code)
 
-    _play(client, BOB_TOKEN, invited.code)
-    assert sandbox.runs[1]["tiles"] == invited.sent and _used(alice, bob) == [0, FOUR]
+    assert (on_hers["stderr"], elsewhere["stderr"]) == ("", tile_words.NOT_THERE)
+    assert [body["tiles"] for body in sandbox.runs] == [invited.sent] and _used(alice, bob) == [0, 0]
 
 
 @pytest.fixture()
@@ -760,36 +760,52 @@ def test_a_run_from_no_known_address_says_so_and_asks_for_nothing(client, guest,
 
 
 def _tiles_here(client, token: str, dataset_id: str, **asked) -> dict | None:
-    """The tiles the photo keeps, as its page is told under the sign-in *token*."""
+    """The photo's tiles the server has, as its page is told under the sign-in
+    *token*."""
     told = client.get(f"/api/discovery/collections/{dataset_id}", query_string=asked, headers=_auth(token))
     assert told.status_code == 200, told.get_data(as_text=True)
     return told.get_json()["tilesHere"]
 
 
-def test_a_photos_page_counts_the_tiles_its_accounts_runs_brought(client, alices, photo, sandbox, service):
+def test_a_photos_page_counts_its_tiles_that_are_here_whoever_downloaded_them(
+    client, alices, bob, source, photo, sandbox, service,
+):
     assert _tiles_here(client, alices, photo.id) == {"count": 0, "bytes": 0}
 
-    _play(client, alices, photo.code)
+    _play(client, BOB_TOKEN, _added_by(bob, source).code)
 
-    assert _tiles_here(client, alices, photo.id) == {"count": 4, "bytes": FOUR}
+    assert _tiles_here(client, alices, photo.id) == FOUR
+    fetched_ago(tile_runs.digest_of(source), photo.tiles[:1], KEPT_S + 60)
+    assert _tiles_here(client, alices, photo.id) == {"count": 3, "bytes": 3 * len(PICTURE.data)}
 
 
-def test_an_editors_page_of_the_owners_photo_counts_no_tiles(client, alices, invited, sandbox, service):
+def test_an_editors_page_of_the_owners_photo_counts_them_too(client, alices, invited, sandbox, service):
     _play(client, alices, invited.code)
 
-    owners, editors = (
-        _tiles_here(client, token, invited.id, dataflowId=invited.dataflow) for token in (alices, BOB_TOKEN)
-    )
-    assert owners == {"count": 4, "bytes": FOUR} and editors is None
+    told = [_tiles_here(client, token, invited.id, dataflowId=invited.dataflow) for token in (alices, BOB_TOKEN)]
+    assert told == [FOUR, FOUR]
 
 
-def test_the_page_of_an_examples_photo_counts_no_tiles(client, alices, examples, sandbox, service):
+def test_the_page_of_an_examples_photo_counts_them_too(client, alices, examples, sandbox, service):
     _play(client, alices, examples.code)
 
-    assert _tiles_here(client, alices, examples.id) is None
+    assert _tiles_here(client, alices, examples.id) == FOUR
 
 
-def test_a_hosted_guests_page_of_a_photo_counts_no_tiles(client, guests_photo, sandbox, service):
+def test_a_hosted_guests_page_of_a_photo_counts_them_too(client, guests_photo, sandbox, service):
     _play(client, GUESTS_TOKEN, guests_photo.code, address=ADDRESS)
 
-    assert _tiles_here(client, GUESTS_TOKEN, guests_photo.id) is None
+    assert _tiles_here(client, GUESTS_TOKEN, guests_photo.id) == FOUR
+
+
+def test_the_page_of_a_photo_its_source_let_go_tells_of_no_tiles(
+    client, alices, source, photo, sandbox, service, tmp_path, monkeypatch,
+):
+    _play(client, alices, photo.code)
+    manifest = next(each for each in tile_runs.PHOTOS.values() if source.startswith(each["id"]))
+    [resource] = manifest["resources"]
+    without = {**manifest, "resources": [{**resource, "id": "another-photo"}]}
+
+    tile_runs.a_catalog(monkeypatch, tmp_path / "its source without it", without)
+
+    assert _tiles_here(client, alices, photo.id) is None

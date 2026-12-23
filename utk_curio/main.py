@@ -364,9 +364,8 @@ def main():
     parser.add_argument(
         "--media-cache-max-gb", type=float, default=None, metavar="GB",
         help=(
-            "How much each account may hold in cached bucket files, "
-            "downloaded street-level images and the map tiles its aerial "
-            "photos keep for it, in gigabytes (sets "
+            "How much each account may hold in cached bucket files and "
+            "downloaded street-level images, in gigabytes (sets "
             "CURIO_MEDIA_CACHE_MAX_GB, default 20)."
         ),
     )
@@ -376,15 +375,6 @@ def main():
             "The largest file Cache files copies from a bucket, in gigabytes "
             "(sets CURIO_MEDIA_CACHE_MAX_FILE_GB, default 4). A collection "
             "holding a larger file is refused before any file is copied."
-        ),
-    )
-    parser.add_argument(
-        "--source-tiles-max-gb", type=float, default=None, metavar="GB",
-        help=(
-            "How much the map tiles fetched from sources may take, shared by "
-            "every account, in gigabytes (sets CURIO_SOURCE_TILES_MAX_GB, "
-            "default 2). Past it, the least recently used are removed. A tile "
-            "in an account's collection stays and does not count."
         ),
     )
     parser.add_argument(
@@ -637,7 +627,6 @@ def main():
         discovery_max_download_mb=args.discovery_max_download_mb,
         media_cache_max_gb=args.media_cache_max_gb,
         media_cache_max_file_gb=args.media_cache_max_file_gb,
-        source_tiles_max_gb=args.source_tiles_max_gb,
         map_tiles_max_gb=args.map_tiles_max_gb,
         db_pool_size=args.db_pool_size,
         db_pool_overflow=args.db_pool_overflow,

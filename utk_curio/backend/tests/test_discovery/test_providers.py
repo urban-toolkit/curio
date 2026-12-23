@@ -58,6 +58,12 @@ def _provider(dir_name: str):
     return build_provider(manifest, transport), transport, manifest
 
 
+#: A file of Camden's Socrata portal as data.gov.uk lists it, by the export
+#: Socrata switched off on 2026-12-22, and where the file is now.
+OLD_EXPORT = "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.csv?accessType=DOWNLOAD"
+FILE_NOW = "https://opendata.camden.gov.uk/resource/gc7n-mvxa.csv?$limit=2147483647"
+
+
 class _OneDocument:
     """A transport that answers every request with the same document."""
 
@@ -236,6 +242,18 @@ class TestCkan:
         with pytest.raises(ResourceNotFound, match="another host"):
             strict.download_url(row.resource_id, None)
 
+    def test_a_file_listed_by_the_export_socrata_switched_off_comes_from_where_it_is_now(self):
+        """Camden's air quality readings, as data.gov.uk lists them: that
+        address answers 410."""
+        package, file = "8c69f2f0-ba2a-44b7-9e3e-576d41cd553d", "800578de-dfaf-4655-9ea9-50f2c5baefc0"
+        manifest = load_source_manifest(SHIPPED_ROOT / "source.uk.data-gov@1")
+        provider = build_provider(manifest, _OneDocument(json.dumps({"success": True, "result": {
+            "id": package, "title": "London Air Quality Network Camden",
+            "resources": [{"id": file, "format": "CSV", "url": OLD_EXPORT}],
+        }})))
+        target = provider.download_url(f"{package}:{file}", None)
+        assert (target.url, target.declared_format) == (FILE_NOW, "csv")
+
 
 class TestArcgis:
     def test_it_reads_the_arcgis_hub_dataset_list(self):
@@ -272,66 +290,53 @@ class _Answer:
 
 
 class _ArcgisSearchPortal:
-    """hub.arcgis.com's ``/api/v3/datasets`` search, as it answered on 2026-10-17.
+    """hub.arcgis.com's ``/api/search/v1`` search, as it answered on 2026-12-23.
 
-    Every row carries every attribute, unless the request names some in a
-    JSON:API sparse fieldset (``fields[datasets]=name,owner``): then it carries
-    only those. Each row here is a census tract layer of 160 columns, which a
-    full answer carries four times over (``fields``, ``layer``, ``layers`` and
-    ``statistics``) along with the layer's metadata, as CDC's SVI 2020 layers
-    do. "SVI 2020 tract" at 20 rows answered 2,674,086 bytes that day.
+    A row carries its item's own words, whatever the request. Asked for the
+    layers (``fields=layers``), it carries the whole metadata of its service
+    too, up to 69 KB in one row of "SVI 2020 tract", which came to 959,713
+    bytes at 20 rows that day, and to 125,933 without. Every service here is
+    as heavy as that one.
     """
 
-    TOTAL = 645346
-    COLUMNS = 160
+    TOTAL = 821
+    #: What a row carries only when it is asked for the layers.
+    WITH_THE_LAYERS = ("layers", "server", "metadata")
 
     def __init__(self) -> None:
         self.asked: list[str] = []
 
     @classmethod
     def row(cls, n: int) -> dict:
-        columns = [
-            {
-                "name": f"EP_COLUMN_{c}", "alias": f"Percentage estimate {c}, 2016-2020 ACS",
-                "type": "esriFieldTypeDouble", "length": 8, "nullable": True, "editable": True,
-                "domain": None, "defaultValue": None, "sqlType": "sqlTypeOther",
-            }
-            for c in range(cls.COLUMNS)
-        ]
-        attributes = {
-            "name": f"SVI2020 tract layer {n}",
+        service = f"https://services.arcgis.com/abc/arcgis/rest/services/SVI2020_{n}/FeatureServer"
+        properties = {
+            "title": f"SVI2020 tract layer {n}",
+            "type": "Feature Service",
+            "typeKeywords": ["Data", "Feature Service", "Singlelayer"],
             "description": f"<p>CDC/ATSDR <b>Social Vulnerability Index</b> 2020, census tracts ({n}).</p>",
             "owner": f"publisher_{n}",
-            "orgName": f"Organization {n}",
+            "source": f"Organization {n}",
             "modified": 1700000000000 + n,
-            "fields": columns,
-            "layer": {"id": 2, "name": "SVI2020_US_tract", "geometryType": "esriGeometryPolygon",
-                      "fields": columns},
-            "layers": [{"id": 2, "name": "SVI2020_US_tract", "fields": columns}],
-            "statistics": {
-                column["name"]: {"min": 0.0, "max": 100.0, "mean": 28.4, "count": 84122, "nulls": 0}
-                for column in columns
-            },
-            "metadata": {"dataIdInfo": {"idAbs": "How vulnerable each census tract is. " * 300}},
+            # An item may be one layer of a service: its address names it.
+            "url": f"{service}/2" if n % 4 == 0 else service,
+            "layers": [{"id": 2, "name": "SVI2020_US_tract", "type": "Feature Layer"}],
+            "server": {"currentVersion": 12, "tables": []},
+            "metadata": {"dataIdInfo": {"idAbs": "How vulnerable each census tract is. " * 1800}},
         }
         if n % 5 == 0:
-            # A row whose publisher is its organization: it names no owner.
-            del attributes["owner"]
-        return {"id": f"{n:032x}_2", "type": "dataset", "attributes": attributes}
+            # A row whose publisher is its owner: it names no organization.
+            del properties["source"]
+        return {"id": f"{n:032x}", "type": "Feature", "properties": properties}
 
     def body_for(self, url: str) -> bytes:
         query = parse_qs(urlsplit(url).query)
-        size = int(query["page[size]"][0])
-        first = (int(query["page[number]"][0]) - 1) * size + 1
-        asked = query.get("fields[datasets]")
-        data = []
-        for n in range(first, first + size):
-            entry = self.row(n)
-            if asked:
-                kept = set(asked[0].split(","))
-                entry["attributes"] = {k: v for k, v in entry["attributes"].items() if k in kept}
-            data.append(entry)
-        return json.dumps({"data": data, "meta": {"stats": {"totalCount": self.TOTAL}}}).encode()
+        size, first = int(query["limit"][0]), int(query["startindex"][0])
+        rows = [self.row(n) for n in range(first, first + size)]
+        if "fields" not in query:
+            for row in rows:
+                for name in self.WITH_THE_LAYERS:
+                    del row["properties"][name]
+        return json.dumps({"type": "FeatureCollection", "features": rows, "numberMatched": self.TOTAL}).encode()
 
     def __call__(self, method, url, **_kwargs):
         self.asked.append(url)
@@ -358,7 +363,8 @@ class TestASearchWhoseFullAnswerPassesTheMetadataCap:
     flowline" and "National Hydrography Dataset" failed at the UI's 20 rows:
     the search across sources said "ArcGIS Hub Open Data did not answer", and
     the source's own page said "hub.arcgis.com returned more than 1048576
-    bytes of metadata". These drive the real transport, its cap included.
+    bytes of metadata". The full answer is now the one with the layers, which
+    a search does not ask for. These drive the real transport, its cap included.
     """
 
     QUERY = "SVI 2020 tract"
@@ -374,11 +380,14 @@ class TestASearchWhoseFullAnswerPassesTheMetadataCap:
     def _full_answer_is_over_the_cap(self, portal, manifest, limit):
         from utk_curio.backend.app.discovery.infrastructure.transport import MAX_METADATA_BYTES
 
-        full = portal.body_for(
-            f"{manifest.provider.base_url}/api/v3/datasets"
-            f"?page[size]={limit}&page[number]=1&q=SVI%202020%20tract"
-        )
-        assert len(full) > MAX_METADATA_BYTES, "the stand-in answers less than hub.arcgis.com did"
+        asked = f"{manifest.provider.base_url}/api/search/v1/collections/dataset/items?limit={limit}&startindex=1"
+        full = portal.body_for(f"{asked}&type=Feature%20Service&q=SVI%202020%20tract&fields=layers")
+        assert len(full) > MAX_METADATA_BYTES, "the stand-in's full answer is under the cap"
+
+    @staticmethod
+    def _ids(first: int, last: int) -> list[str]:
+        """The rows' ids: each item's, with the layer its address names."""
+        return [f"{n:032x}_2" if n % 4 == 0 else f"{n:032x}" for n in range(first, last + 1)]
 
     def test_a_search_across_sources_gets_every_row_with_what_its_card_shows(self, arcgis_portal):
         from utk_curio.backend.app.discovery.service import DEFAULT_SEARCH_LIMIT
@@ -392,12 +401,12 @@ class TestASearchWhoseFullAnswerPassesTheMetadataCap:
 
         assert legs == [{"sourceId": manifest.id, "status": "ok", "count": DEFAULT_SEARCH_LIMIT}]
         expected = [_ArcgisSearchPortal.row(n) for n in range(1, DEFAULT_SEARCH_LIMIT + 1)]
-        assert [r.resource_id for r in rows] == [e["id"] for e in expected]
+        assert [r.resource_id for r in rows] == self._ids(1, DEFAULT_SEARCH_LIMIT)
         for row, entry in zip(rows, expected):
-            attributes = entry["attributes"]
-            assert row.name == attributes["name"]
-            assert row.publisher == attributes.get("owner", attributes["orgName"])
-            assert row.updated_at == str(attributes["modified"])
+            said = entry["properties"]
+            assert row.name == said["title"]
+            assert row.publisher == said.get("source", said["owner"])
+            assert row.updated_at == "2023-11-14T22:13:20Z", said["modified"]
             assert row.description.startswith("CDC/ATSDR Social Vulnerability Index 2020, census tracts")
 
     def test_the_sources_own_page_keeps_the_count_and_shows_more(self, arcgis_portal):
@@ -410,15 +419,12 @@ class TestASearchWhoseFullAnswerPassesTheMetadataCap:
 
         assert len(page.resources) == DEFAULT_SEARCH_LIMIT
         assert page.total_hint == _ArcgisSearchPortal.TOTAL
-        assert page.next_cursor == "2"
+        assert page.next_cursor == str(DEFAULT_SEARCH_LIMIT + 1), "the cursor is the place of the next page's first"
         more = browse.search(
             manifest,
             SearchQuery(text=self.QUERY, limit=DEFAULT_SEARCH_LIMIT, cursor=page.next_cursor),
         )
-        assert [r.resource_id for r in more.resources] == [
-            _ArcgisSearchPortal.row(n)["id"]
-            for n in range(DEFAULT_SEARCH_LIMIT + 1, 2 * DEFAULT_SEARCH_LIMIT + 1)
-        ]
+        assert [r.resource_id for r in more.resources] == self._ids(DEFAULT_SEARCH_LIMIT + 1, 2 * DEFAULT_SEARCH_LIMIT)
 
 
 class TestWfs:
@@ -538,6 +544,33 @@ class TestDirect:
         provider, _, _ = _provider("source.curio.direct-url@1")
         target = provider.download_url("https://example.org/download?id=7", None)
         assert target.declared_format is None
+
+    @pytest.mark.parametrize("ext", ["csv", "geojson", "json"])
+    def test_a_link_to_the_export_socrata_switched_off_downloads_from_where_the_file_is_now(self, ext):
+        """The dataset is still known by the link it was given."""
+        provider, _, _ = _provider("source.curio.direct-url@1")
+        old, now = (link.replace(".csv", f".{ext}") for link in (OLD_EXPORT, FILE_NOW))
+        target = provider.download_url(old, None)
+        assert (target.url, target.declared_format) == (now, ext)
+        assert provider.download_url(old.partition("?")[0], None).url == now
+        assert provider.download_url(f"{old}&bom=true&format=true&delimiter=%3B", None).url == now
+        assert provider.describe(old).resource.resource_id == old
+
+    @pytest.mark.parametrize("link", [
+        "https://data.cityofchicago.org/resource/x8fc-8rcq.csv?$where=year=2025",
+        "https://data.cityofchicago.org/api/geospatial/hz9b-7nh8?method=export&format=GeoJSON",
+        "https://data.cityofchicago.org/api/views/x8fc-8rcq/files/3f0b?filename=rows.csv",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.rdf?accessType=DOWNLOAD",
+        "https://example.org/data/rows.csv?from=/api/views/gc7n-mvxa/rows.csv",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.csv?query=select%20*%20limit%2010&accessType=DOWNLOAD",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.json?$where=year=2025",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.csv?max_rows=10",
+    ])
+    def test_any_other_link_downloads_as_it_is(self, link):
+        """One that asks the switched-off export for a part of the dataset
+        too: the file of today is all of it, and nothing would say so."""
+        provider, _, _ = _provider("source.curio.direct-url@1")
+        assert provider.download_url(link, None).url == link
 
     @pytest.mark.parametrize(
         "bad",

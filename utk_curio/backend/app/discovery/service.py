@@ -45,13 +45,14 @@ from utk_curio.backend.app.discovery.domain.manifest import (
     AuthSpec,
     DiscoverySourceManifest,
 )
+from utk_curio.backend.app.discovery.domain.request_form import request_digest
 from utk_curio.backend.app.discovery.domain.resource import (
     DiscoveryField,
     DiscoveryResourceDetail,
     SearchPage,
     SearchQuery,
 )
-from utk_curio.backend.app.discovery.infrastructure import credentials, ratelimit
+from utk_curio.backend.app.discovery.infrastructure import credentials, ratelimit, tile_store
 from utk_curio.backend.app.discovery.infrastructure import transport as transport_mod
 from utk_curio.backend.app.discovery.providers.autark_osm import Cancelled as ServiceCancelled
 from utk_curio.backend.app.discovery.schemas.payloads import (
@@ -1012,18 +1013,6 @@ class DiscoveryService:
         listed = self._datasets().installed.listed_store(index_path) if index_path else None
         return listed or self.user_key
 
-    def keeps_tiles(self, item: dict[str, Any]) -> bool:
-        """Whether the photo of map tiles *item*, as :meth:`dataset` found it,
-        keeps the tiles of the runs this account starts: it is in the account's
-        own store (:meth:`collection_store`), and a delete by the account would
-        remove it (``DatasetCatalogService.may_delete``), so nobody fills an
-        account with files they cannot take out again.
-
-        Its id alone does not say: an editor whose photo the owner added to her
-        dataflow reads her copy there, which has the id of his own
-        (:meth:`_the_owners_copy`)."""
-        return self.collection_store(item) == self.user_key and self._datasets().may_delete(item["id"])
-
     def collection_status(self, dataset_id: str, *, samples: int = 12) -> dict[str, Any]:
         """Where a collection's files are, and a few of them to show.
 
@@ -1035,10 +1024,10 @@ class DiscoveryService:
 
         A photo of map tiles is one file, and always here. Only a photo has
         ``mapAddress``, the one address a map asks its service at for any tile
-        (``RequestService.map_address``), or None when its source has the
-        photo no more, and ``tilesHere``, how many tiles this account's runs
-        brought it and their bytes, or None where it keeps none
-        (:meth:`keeps_tiles`).
+        (``RequestService.map_address``), and ``tilesHere``, how many of its
+        tiles the server has, whoever's runs brought them, and their bytes
+        (``tile_store.count``), both None when its source has the photo no
+        more.
         """
         import pandas as pd
 
@@ -1090,11 +1079,10 @@ class DiscoveryService:
         }
         if is_photo_of_tiles(block):
             photo = manifest.resource(block.get("resource"))
-            offered = photo is not None and photo.request is not None
-            status["mapAddress"] = self._service_for(manifest).map_address(photo) if offered else None
-            status["tilesHere"] = None
-            if self.keeps_tiles(item):
-                count, size = cache_collection.cached_count(self.user_key, dataset_id)
+            status["mapAddress"] = status["tilesHere"] = None
+            if photo is not None and photo.request is not None:
+                status["mapAddress"] = self._service_for(manifest).map_address(photo)
+                count, size = tile_store.count(request_digest(manifest.provider.base_url, photo.request))
                 status["tilesHere"] = {"count": count, "bytes": size}
         return status
 

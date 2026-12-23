@@ -60,7 +60,7 @@ NO_TILES = (
 )
 OTHER_TILES = (
     "These are not the tiles this extraction read. Name the same tiles in this node's curio_load_tiles as in "
-    "Extract Sidewalks."
+    "Extract Sidewalks. If they are the same, run Extract Sidewalks again."
 )
 
 WHITE = np.full((256, 256, 3), 255, dtype=np.uint8)
@@ -741,12 +741,15 @@ def test_the_screen_of_tiles_is_the_screen_of_a_geotiff_of_the_same_pixels(t2n, 
     assert 10 < green < 86, "every tile looks the same"
 
 
-def test_the_screen_refuses_a_photo_the_extraction_did_not_read(t2n, six_windows):
-    """Tiles are told to be the same as Extract Sidewalks', a GeoTIFF is told
-    what it is told today, and a table with no tiles what Extract Sidewalks
-    tells of it."""
+def test_the_screen_refuses_a_photo_the_extraction_did_not_read(t2n, six_windows, tmp_path):
+    """Tiles are told to be the same as Extract Sidewalks', and what to do when
+    they are, one with a newer picture. A GeoTIFF is told what it is told today,
+    and a table with no tiles what Extract Sidewalks tells of it."""
+    since = shutil.copytree(six_windows.folder, tmp_path / "tiles")
+    keep(since, {(EAST, SOUTH): ground((EAST, SOUTH + 1))})
     refused = [
         (six_windows.tiles.iloc[1:], six_windows.of_tiles, OTHER_TILES),
+        (tiles_in(since), six_windows.of_tiles, OTHER_TILES),
         (six_windows.tiles, six_windows.of_geotiff, OTHER_TILES),
         (six_windows.geotiff, six_windows.of_tiles,
          "Check the aerial, class and confidence rasters against this extraction."),

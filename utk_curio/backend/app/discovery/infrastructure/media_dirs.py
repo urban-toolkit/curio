@@ -51,7 +51,6 @@ import os
 import stat
 from pathlib import Path
 
-from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
 from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
 
@@ -164,25 +163,6 @@ def room_files(user_key: str) -> tuple[Path, Path]:
     return folder / ".room.json", folder / ".room.lock"
 
 
-@contextlib.contextmanager
-def objects_held(user_key: str, dataset_id: str):
-    """Hold the folder of one dataset's cached files, ``objects/<dataset>``,
-    across threads and backend processes: a run holds it while it links a few
-    map tiles into it (``application/photo_links.py``), and
-    :func:`forget_media` while it removes it. So a removal meets no link on
-    its way in, and no run makes the folder again once its dataset is gone.
-    Whoever holds it asks nothing of anyone and waits for nothing else.
-
-    The lock's file is beside the collection's cache lock, for the same
-    reasons (:func:`cache_lock`), and not that one, which a cache holds until
-    it ends."""
-    folder = users_base() / user_key_segment(user_key) / "media-cache"
-    folder.mkdir(parents=True, exist_ok=True)
-    lock = folder / f".{_dataset_segment(dataset_id)}.objects.lock"
-    with exclusive_lock(lock, namespace="media-objects", key=f"{user_key}/{dataset_id}"):
-        yield
-
-
 def forget_media(user_key: str, dataset_id: str) -> None:
     """Remove what Curio made from one dataset's files: its thumbnails, its
     cached bucket files, and the files nodes derived from it, in the folder of
@@ -224,7 +204,7 @@ def forget_media(user_key: str, dataset_id: str) -> None:
             raise OSError(errno.ENOTEMPTY, f"the thumbnails of {segment} stay")
         if media is None:
             return
-        _remove_objects(media, user_key, segment)
+        _removed_in(media, ["objects"], [segment])
         for home in held.enter_context(contextlib.closing(_open_homes(media))):
             runs = _folder_of(media, [*home, KEPT_MEDIA])
             if runs is None:
@@ -259,24 +239,6 @@ def _folder_of(folder, names):
         return folder.reach(names)
     except (FileNotFoundError, exec_folders.LinkRefused):  # nothing to reach there
         return None
-
-
-def _remove_objects(media, user_key: str, segment: str) -> None:
-    """Remove the folder of the dataset *segment*'s cached files from
-    *user_key*'s media folder *media*, held while it goes
-    (:func:`objects_held`), for :func:`forget_media`. Nothing is made where
-    there are none, and where the lock's file cannot be made, as on a full
-    disk, they go all the same, which makes room."""
-    objects = _folder_of(media, ["objects"])
-    if objects is None:
-        return
-    with objects:
-        if objects.stat_entry(segment) is None:
-            return
-    with contextlib.ExitStack() as held:
-        with contextlib.suppress(OSError):
-            held.enter_context(objects_held(user_key, segment))
-        _removed_in(media, ["objects"], [segment])
 
 
 def _removed_in(folder, names, entries) -> None:

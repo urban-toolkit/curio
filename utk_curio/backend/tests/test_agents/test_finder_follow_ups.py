@@ -850,6 +850,30 @@ class TestAPicksDownloadIsNamedAndJoinsTheDataflow:
         assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_RESOLVED
         assert landed in _held_by_the_dataflow(h), _held_by_the_dataflow(h)
 
+    def test_a_download_that_lands_as_a_dataset_held_from_another_resource_joins_it(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The same bytes are one dataset, so a download can land as one the
+        account holds from another resource, as a layer of ArcGIS Hub under
+        its id from before. The pick was looked for by its own resource
+        alone, and its loader read "Downloading its source" at every Solve."""
+        user, token = user_and_token
+        _the_portals(monkeypatch)
+        _downloads(monkeypatch)
+        h = _a_libraries_card(client, user, token, monkeypatch)
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "external", "key": f"{CHICAGO}/{LIBRARIES}"}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert (picked.get_json().get("delegated") or {}).get("status") == "acquiring", picked.get_json()
+        held = _a_dataset(user, LIBRARIES_NAME)
+        _settle_as(h, user, monkeypatch)
+        assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_AWAITING_INSTALL, "it still runs"
+        monkeypatch.setattr(DiscoveryService, "get_job",
+                            lambda self, job_id: {"status": "completed", "datasetId": held, "alreadyPresent": True})
+        _settle_as(h, user, monkeypatch)
+        record = dr.source_record(h.spec(), h.load)
+        assert (record["status"], [pick.get("datasetId") for pick in record["picks"]]) == (dr.STATE_RESOLVED, [held]), record
+        assert held in _held_by_the_dataflow(h), _held_by_the_dataflow(h)
+
     def test_a_download_that_landed_but_could_not_join_the_dataflow_says_so(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
@@ -1144,6 +1168,9 @@ class TestACardSaysWhatTheDataflowHoldsNow:
 
 #: An ArcGIS Hub item with one layer, as the dev check's second row named it.
 HUB_ITEM = "9f031888499b4eee9b3713f238e22dcd_0"
+#: Where every ArcGIS Hub site describes an item, and what it answers there.
+HUB_METADATA = "/api/search/v1/collections/all/items/"
+HUB_ANSWER = {"id": HUB_ITEM.partition("_")[0], "type": "Feature", "properties": {"title": "Library Location"}}
 
 
 def _resolver(host: str):
@@ -1180,15 +1207,74 @@ class TestAPageLinkReadsWebPage:
 
     def test_a_hub_link_to_its_about_page_reads_web_page(self):
         url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}/about"
-        request_fn, asked = _a_portal_that_answers(
-            "/api/v3/datasets/", {"data": {"attributes": {"name": "Library Location", "fields": []}}},
-            "Library Location",
-        )
+        request_fn, asked = _a_portal_that_answers(HUB_METADATA, HUB_ANSWER, "Library Location | ArcGIS Hub")
         outcome = verify.verify_external_source(url, request_fn=request_fn, resolver=_resolver("hub.arcgis.com"))
         assert url in asked, asked
         assert (outcome.get("status"), outcome.get("webPage")) == ("verified", True), outcome
         assert (outcome.get("provider"), outcome.get("datasetId")) == ("arcgis", HUB_ITEM), outcome
+        assert outcome.get("datasetName") == "Library Location", outcome
         assert verify.classify_access(outcome, url)["access"] == verify.ACCESS_MANUAL, outcome
+
+    def test_an_items_page_on_arcgis_online_is_confirmed_by_arcgis_hub(self):
+        """www.arcgis.com has none of ArcGIS Hub's APIs: asked there, it
+        answered 404 (12-23), which made the row of a good item read as
+        broken. hub.arcgis.com describes every public item."""
+        url = f"https://www.arcgis.com/home/item.html?id={HUB_ANSWER['id']}"
+
+        def _fn(method, asked, headers=None):
+            if asked == f"https://hub.arcgis.com{HUB_METADATA}{HUB_ANSWER['id']}":
+                return 200, {"Content-Type": "application/geo+json"}, json.dumps(HUB_ANSWER).encode(), None
+            page = b"<html><title>ArcGIS Online</title></html>"
+            return (200 if asked == url else 404), {"Content-Type": "text/html"}, page, None
+
+        outcome = verify.verify_external_source(url, request_fn=_fn, resolver=lambda host: ["93.184.216.34"])
+        assert (outcome.get("status"), outcome.get("webPage")) == ("verified", True), outcome
+        assert outcome.get("datasetName") == "Library Location", outcome
+
+    def test_a_link_of_arcgis_hubs_older_api_is_no_link_code_can_fetch(self):
+        """Esri switched that API off: the item is still described, and the
+        link answers 410 (12-23), which its row says."""
+        url = f"https://hub.arcgis.com/api/v3/datasets/{HUB_ITEM}"
+
+        def _fn(method, asked, headers=None):
+            if HUB_METADATA in asked:
+                return 200, {"Content-Type": "application/geo+json"}, json.dumps(HUB_ANSWER).encode(), None
+            return 410, {"Content-Type": "application/json"}, b'{"errors": [{"status": "410"}]}', None
+
+        outcome = verify.verify_external_source(url, request_fn=_fn, resolver=_resolver("hub.arcgis.com"))
+        assert "410" in (outcome.get("linkUnchecked") or ""), outcome
+        access = verify.classify_access(outcome, url)
+        assert access["access"] == verify.ACCESS_UNKNOWN and "410" in access["why"], access
+
+    @pytest.mark.parametrize("host,path", [
+        ("opendata.arcgis.com", f"/api/v3/datasets/{HUB_ITEM}/downloads/data?format=csv&spatialRefId=4326"),
+        ("hub.arcgis.com", f"/api/download/v1/items/{HUB_ANSWER['id']}/csv?layers=0"),
+        ("opendata.dc.gov", f"/api/download/v1/items/{HUB_ANSWER['id']}/csv?layers=0"),
+    ], ids=["a-made-file", "a-download", "a-citys-download"])
+    def test_a_link_to_a_file_of_arcgis_hub_reads_as_the_file_it_is(self, host, path):
+        """These links still answer with a file (12-23), the first one's
+        address under the older API among them. The link is asked itself and
+        nothing else, so its row is a CSV code can fetch: it asks nothing of
+        the pages' allowance, spent here, and its item's metadata, which is
+        GeoJSON whatever the file is, does not speak for it."""
+        from utk_curio.backend.app.common.egress_policy import CallBudget
+
+        url, asked = f"https://{host}{path}", []
+
+        def _fn(method, link, headers=None):
+            asked.append(link)
+            if HUB_METADATA in link:
+                return 200, {"Content-Type": "application/geo+json"}, json.dumps(HUB_ANSWER).encode(), None
+            return 200, {"Content-Type": "text/csv"}, b"name\nHarold Washington\n", None
+
+        outcome = verify.verify_external_source(
+            url, request_fn=_fn, resolver=_resolver(host), budget=CallBudget(1), page_budget=CallBudget(0),
+        )
+        assert asked == [url], asked
+        assert (outcome.get("status"), outcome.get("contentType")) == ("verified", "text/csv"), outcome
+        assert not {"webPage", "linkUnchecked"} & set(outcome), outcome
+        assert verify.classify_access(outcome, url)["access"] == verify.ACCESS_FETCHABLE, outcome
+        assert acquire._acquire_format({"url": url, "resourceId": url, "verification": outcome}) == "csv", outcome
 
     def test_a_socrata_landing_page_link_reads_web_page(self):
         url = f"https://data.cityofchicago.org/d/{LIBRARIES}"
@@ -1211,11 +1297,10 @@ class TestAPageLinkReadsWebPage:
         is a page by its URL, so it reads Web page: Verified means the link
         answered with data, and it kept reading Verified."""
         url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}/about"
-        metadata = {"data": {"attributes": {"name": "Library Location", "fields": []}}}
 
         def _fn(method, url, headers=None):
-            if "/api/v3/datasets/" in url:
-                return 200, {"Content-Type": "application/json"}, json.dumps(metadata).encode(), None
+            if HUB_METADATA in url:
+                return 200, {"Content-Type": "application/json"}, json.dumps(HUB_ANSWER).encode(), None
             return 403, {"Content-Type": "text/html"}, b"<html><title>Forbidden</title></html>", None
 
         outcome = verify.verify_external_source(url, request_fn=_fn, resolver=_resolver("hub.arcgis.com"))
@@ -1230,11 +1315,10 @@ class TestAPageLinkReadsWebPage:
         metadata gave, Verified, with no `webPage`. Round 6 read every such
         link of the family as a page."""
         url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}.geojson"
-        metadata = {"data": {"attributes": {"name": "Library Location", "fields": []}}}
 
         def _fn(method, url, headers=None):
-            if "/api/v3/datasets/" in url:
-                return 200, {"Content-Type": "application/json"}, json.dumps(metadata).encode(), None
+            if HUB_METADATA in url:
+                return 200, {"Content-Type": "application/json"}, json.dumps(HUB_ANSWER).encode(), None
             return 403, {"Content-Type": "text/html"}, b"<html><title>Forbidden</title></html>", None
 
         outcome = verify.verify_external_source(url, request_fn=_fn, resolver=_resolver("hub.arcgis.com"))
@@ -1249,10 +1333,7 @@ class TestAPageLinkReadsWebPage:
         from utk_curio.backend.app.common.egress_policy import CallBudget
 
         url = f"https://hub.arcgis.com/datasets/{HUB_ITEM}/about"
-        request_fn, asked = _a_portal_that_answers(
-            "/api/v3/datasets/", {"data": {"attributes": {"name": "Library Location", "fields": []}}},
-            "Library Location",
-        )
+        request_fn, asked = _a_portal_that_answers(HUB_METADATA, HUB_ANSWER, "Library Location")
         budget = CallBudget(1)
         outcome = verify.verify_external_source(
             url, request_fn=request_fn, resolver=_resolver("hub.arcgis.com"), budget=budget,
@@ -1272,12 +1353,12 @@ class TestAPageLinkReadsWebPage:
         from utk_curio.backend.app.agents.application.turns import grounding
         from utk_curio.backend.app.agents.infrastructure import egress
 
-        metadata = json.dumps({"data": {"attributes": {"name": "Library Location", "fields": []}}}).encode()
+        metadata = json.dumps(HUB_ANSWER).encode()
         asked: list[str] = []
 
         def _request(method, url, **kw):
             asked.append(url)
-            if "/api/v3/datasets/" in url:
+            if HUB_METADATA in url:
                 return 200, {"Content-Type": "application/json"}, metadata, None
             if url.endswith("/final"):
                 return 200, {"Content-Type": "text/html"}, b"<html><title>Hub</title></html>", None
@@ -1300,7 +1381,7 @@ class TestAPageLinkReadsWebPage:
         url = f"https://hub.arcgis.com/datasets/{'0' * 32}_0/about"
 
         def _fn(method, url, headers=None):
-            if "/api/v3/datasets/" in url:
+            if HUB_METADATA in url:
                 return 404, {"Content-Type": "application/json"}, b"{}", None
             return 200, {"Content-Type": "text/html"}, b"<html><title>Hub</title></html>", None
 

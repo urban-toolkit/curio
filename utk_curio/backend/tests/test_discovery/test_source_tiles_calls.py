@@ -1,7 +1,7 @@
 """The calls for map tiles any backend process makes (``source_tiles.py``): the
 same answers in the home process and from another one, what they refuse, the
-signed route between the two, a recorded photo's tiles from the first call to
-the store, and the timer of the sweep.
+signed route between the two, and a recorded photo's tiles from the first call
+to the store.
 
 The process that is not home is the test's own thread, and home a server on
 127.0.0.1 with that one route. What the queue does with a call,
@@ -10,7 +10,6 @@ The process that is not home is the test's own thread, and home a server on
 
 from __future__ import annotations
 
-import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -18,7 +17,6 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 from flask import Flask
 
-from utk_curio.backend import config
 from utk_curio.backend.app.collaboration.owner_calls import TOKEN_HEADER, OwnerCallFailed
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import source_tiles, tile_home
@@ -31,7 +29,7 @@ from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
 from utk_curio.backend.tests._support import tile_sources
-from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, load, picture_of
+from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, fetched_ago, load, picture_of
 from utk_curio.backend.tests.test_collaboration._processes import as_process, as_the_one_process
 from utk_curio.backend.tests.test_discovery.conftest import write_source
 from utk_curio.common import backend_processes
@@ -250,15 +248,18 @@ class TestFromAnotherProcess:
         load(source_tiles, source_tiles.begin(PHOTO, ONE, row(1)))
         assert home_elsewhere.calls == [f"/internal/source-tiles/{call}" for call in ("begin", "ask", "end")]
 
-    def test_a_tile_that_is_here_is_read_with_no_call_and_is_used(self, home_elsewhere, example, service):
+    def test_a_tile_that_is_here_is_read_with_no_call_and_stays_as_old_as_it_is(
+        self, home_elsewhere, example, service,
+    ):
         begun = source_tiles.begin(PHOTO, ONE, row(1))
         load(source_tiles, begun)
+        fetched_ago(begun.digest, row(1), 86_400)
         (path,) = tile_store.root().rglob("*.jpg")
-        os.utime(path, (0, 0))
+        yesterday = path.stat().st_mtime
         home_elsewhere.calls.clear()
         assert picture_of(begun.digest, row(1)[0]) == (PICTURE.data, PICTURE.ext)
         assert home_elsewhere.calls == [] and service.asked == row(1)
-        assert path.stat().st_mtime > time.time() - 60
+        assert path.stat().st_mtime == yesterday, "a read made it younger"
 
     def test_a_home_that_is_not_there_is_one_clear_error(self, home_elsewhere, example, monkeypatch):
         monkeypatch.setenv("CURIO_BACKEND_PORTS", "1,2")  # nothing listens at the lowest ports
@@ -339,43 +340,3 @@ class TestARecordedPhoto:
             sent = bytearray()
             FixtureDiscoveryTransport(fixture_corpus).download(photo.address(tile), sent.extend, max_bytes=262_144)
             assert picture_of(begun.digest, tile) == (bytes(sent), held.ext) and held.size == len(sent)
-
-
-class TestTheSweepsTimer:
-    @pytest.fixture()
-    def timers(self, monkeypatch):
-        """The timers that were started: after how long, and what they do."""
-        started = []
-
-        class Timer:
-            def __init__(self, seconds, work):
-                self.asked = seconds, work
-
-            def start(self):
-                assert self.daemon, "it keeps the process from ending"
-                started.append(self.asked)
-
-        monkeypatch.setattr(threading, "Timer", Timer)
-        monkeypatch.setattr(source_tiles, "_sweep_timer", None)
-        return started
-
-    def test_it_sweeps_a_minute_after_the_start_then_every_hour_whatever_happens(self, timers, monkeypatch):
-        swept = []
-
-        def sweep():
-            swept.append(True)
-            raise OSError("the disk went away")
-
-        monkeypatch.setattr(config, "_is_testing", lambda: False)
-        monkeypatch.setattr(source_tiles, "sweep", sweep)
-        source_tiles.start_sweep()
-        source_tiles.start_sweep()
-        assert [seconds for seconds, _ in timers] == [60], "a second start began a second timer"
-        for _ in range(2):
-            timers[-1][1]()
-        assert [seconds for seconds, _ in timers] == [60, 3_600, 3_600] and len(swept) == 2
-
-    def test_there_is_none_on_a_test_rig(self, timers, monkeypatch):
-        monkeypatch.setattr(config, "_is_testing", lambda: True)
-        source_tiles.start_sweep()
-        assert timers == []
