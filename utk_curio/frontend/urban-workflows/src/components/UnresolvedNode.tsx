@@ -28,10 +28,10 @@ import { NodeHandles } from "./nodes/NodeHandles";
  * stuck on a spinner-less placeholder, indefinitely, for a package that was
  * never going to arrive (#233).
  *
- * The second case now says so and offers the install. Unless the package is
- * installed and only this type is gone from it, as a saved Compare Scenarios or
- * Merge Flow node is from Builtin (#1048): then there is nothing to install,
- * and the card says the package no longer has it.
+ * The second case now says so and offers the install. Unless there is nothing
+ * to install, since the type names no package (#349) or the account has its
+ * package, which has no such type (#1048): then the card says it is not a node
+ * type Curio knows.
  *
  * A node of a package an invited editor of the dataflow asked its owner to add
  * (`editorRequests.ts`) waits for her review instead: on her canvas, where her
@@ -198,13 +198,15 @@ export function UnresolvedNode({
     );
   }
 
-  if (!packageId) {
+  if (!packageId || packageRegistered) {
     // Terminal, not pending (#349). The registry has settled and this type
     // names no package: `packageIdFromNodeType` returns null for an empty or
     // non-string type and for a legacy plain-string one like "DATA_LOADING",
     // and no amount of waiting changes any of those. Showing "Loading node…"
     // for ever is the same dead end #233 fixed for installable packages, on a
-    // node-type shape that fix did not recognise.
+    // node-type shape that fix did not recognise. Or the account has the
+    // package the type names, since the registry holds nodes of it, and it has
+    // no such type (#1048).
     //
     // Reachable outside tests: `dataflowImport.ts` deliberately skips per-node
     // type validation so older files still load, and `useCode.ts`'s loadTrill
@@ -240,7 +242,7 @@ export function UnresolvedNode({
   }
 
   const name = packageDisplayName(packageId);
-  if (waiting && !packageRegistered) {
+  if (waiting) {
     // An editor's package, which the dataflow's owner has not reviewed yet:
     // amber, as a card one click helps, and that click opens her review.
     const owner = viewer === "owner";
@@ -285,33 +287,6 @@ export function UnresolvedNode({
             Review…
           </button>
         ) : null}
-      </div>
-    );
-  }
-  if (packageRegistered) {
-    // Terminal as well (#1048). The account has this package, since the
-    // registry holds nodes of it, but not this type: the package dropped it.
-    // Slate and no Install button, as above, since installing changes nothing.
-    return (
-      <div
-        style={{
-          ...shell,
-          border: "1px dashed #94a3b8",
-          background: "#f8fafc",
-          color: "#475569",
-        }}
-        data-tooltip={unresolvedNodeMessage(nodeType)}
-        data-testid="removed-node-type"
-      >
-        {handles}
-        <strong style={{ color: "#334155", fontSize: 12 }}>
-          Removed node type
-        </strong>
-        <div style={{ marginTop: 4 }}>
-          This dataflow asks for <strong>{nodeType}</strong>, which{" "}
-          <strong>{name}</strong> no longer has. It may come from an older
-          version of {name}.
-        </div>
       </div>
     );
   }

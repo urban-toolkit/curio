@@ -2,12 +2,12 @@
 
 * The Built-in palette has no Parameter tile.
 * A dataflow saved with a Parameter node opens with that node as a type no
-  installed package provides. Builtin is installed and only dropped the type,
-  so the node gets the "Removed node type" card, titled with the type, which
-  names Builtin and offers no Install button. Nothing aliases or migrates it,
-  and every other node opens as it was saved. A node whose code reads the
-  Parameter node's value, ``[!! @season !!]``, draws that reference as a
-  problem: ``@season`` names no widget.
+  installed package provides. Builtin is installed and has no such type, so
+  the node gets the "Unrecognized node type" card, titled with the type, which
+  offers no Install button. Nothing aliases or migrates it, and every other
+  node opens as it was saved. A node whose code reads the Parameter node's
+  value, ``[!! @season !!]``, draws that reference as a problem: ``@season``
+  names no widget.
 * Run All on it ends, as on any dataflow: the node that reads
   ``[!! @season !!]`` ends in an error that says it names no widget, the node
   that reads nothing of it ends done, and the Parameter node stays its card.
@@ -114,21 +114,21 @@ def test_the_built_in_palette_has_no_parameter_tile(
     expect(panel.get_by_label("Parameter", exact=True)).to_have_count(0)
 
 
-def test_a_dataflow_saved_with_a_parameter_node_opens_with_it_as_a_removed_type(
+def test_a_dataflow_saved_with_a_parameter_node_opens_with_it_as_an_unrecognized_type(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _enter(page, app_frontend, current_server, prefix="prm_gone_saved", spec=_spec())
     page.wait_for_selector(".react-flow__node", timeout=45000)
 
     opened = {node_id: _opened_as(page, node_id) for node_id in (PARAMETER, READER, OTHER)}
-    assert opened == {PARAMETER: "removed type", READER: "its own body", OTHER: "its own body"}, (
-        f"the saved Parameter node should open as a type its installed package no longer has: {opened}"
+    assert opened == {PARAMETER: "unrecognized type", READER: "its own body", OTHER: "its own body"}, (
+        f"the saved Parameter node should open as a type its installed package does not have: {opened}"
     )
 
-    card = node_locator(page, PARAMETER).get_by_test_id("removed-node-type")
+    card = node_locator(page, PARAMETER).get_by_test_id("unrecognized-node")
     expect(card).to_have_attribute("data-tooltip", f"No installed package provides {PARAMETER_TYPE}")
-    expect(card).to_contain_text("Removed node type")
-    expect(card).to_contain_text(f"This dataflow asks for {PARAMETER_TYPE}, which Builtin no longer has.")
+    expect(card).to_contain_text("Unrecognized node type")
+    expect(card).to_contain_text(f"This dataflow asks for {PARAMETER_TYPE}, which is not a node type Curio knows.")
     expect(card.get_by_role("button")).to_have_count(0)
     expect(node_locator(page, PARAMETER).locator("[data-parameter-panel]")).to_have_count(0)
 
@@ -161,4 +161,4 @@ def test_run_all_on_a_dataflow_saved_with_a_parameter_node_fails_the_node_that_r
     assert status == "error" and REFUSAL in said, (
         f"the node reading [!! @season !!] ended {status!r}, saying {said!r}, not {REFUSAL!r}"
     )
-    assert _opened_as(page, PARAMETER) == "removed type"
+    assert _opened_as(page, PARAMETER) == "unrecognized type"

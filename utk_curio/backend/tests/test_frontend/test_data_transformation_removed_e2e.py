@@ -4,10 +4,9 @@
   which runs the same code, is there.
 * A dataflow saved with a Data Transformation node, with or without ``@1``,
   opens with that node as a type no installed package provides. Builtin is
-  installed and only dropped the type, so the node gets the "Removed node
-  type" card, titled with the type, which names Builtin and offers no Install
-  button. Nothing aliases or migrates it, and every other node opens as it
-  was saved.
+  installed and has no such type, so the node gets the "Unrecognized node
+  type" card, titled with the type, which offers no Install button. Nothing
+  aliases or migrates it, and every other node opens as it was saved.
 * Run All on it ends, as on any dataflow: a Python Computation node holding
   the same code ends done, and the Data Transformation nodes stay their cards.
 
@@ -105,22 +104,22 @@ def test_the_built_in_palette_has_no_data_transformation_tile(
     expect(panel.get_by_label("Data Transformation", exact=True)).to_have_count(0)
 
 
-def test_a_dataflow_saved_with_a_data_transformation_node_opens_with_it_as_a_removed_type(
+def test_a_dataflow_saved_with_a_data_transformation_node_opens_with_it_as_an_unrecognized_type(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     _enter(page, app_frontend, current_server, prefix="dt_gone_saved", spec=_spec())
     page.wait_for_selector(".react-flow__node", timeout=45000)
 
     opened = {node_id: _opened_as(page, node_id) for node_id in (GONE, GONE_V1, KEPT)}
-    assert opened == {GONE: "removed type", GONE_V1: "removed type", KEPT: "its own body"}, (
-        f"a saved Data Transformation node should open as a type its installed package no longer has: {opened}"
+    assert opened == {GONE: "unrecognized type", GONE_V1: "unrecognized type", KEPT: "its own body"}, (
+        f"a saved Data Transformation node should open as a type its installed package does not have: {opened}"
     )
 
     for node_id, node_type in ((GONE, GONE_TYPES[0]), (GONE_V1, GONE_TYPES[1])):
-        card = node_locator(page, node_id).get_by_test_id("removed-node-type")
+        card = node_locator(page, node_id).get_by_test_id("unrecognized-node")
         expect(card).to_have_attribute("data-tooltip", f"No installed package provides {node_type}")
-        expect(card).to_contain_text("Removed node type")
-        expect(card).to_contain_text(f"This dataflow asks for {node_type}, which Builtin no longer has.")
+        expect(card).to_contain_text("Unrecognized node type")
+        expect(card).to_contain_text(f"This dataflow asks for {node_type}, which is not a node type Curio knows.")
         expect(card.get_by_role("button")).to_have_count(0)
         expect(node_locator(page, node_id).locator(".monaco-editor")).to_have_count(0)
 
@@ -139,4 +138,4 @@ def test_run_all_on_a_dataflow_saved_with_a_data_transformation_node_runs_the_py
     run_all_and_wait(page, timeout_ms=RUN_ALL_MS)
     status = wait_for_node_settled(page, KEPT, node_type=PYTHON_TYPE, timeout_ms=60000)
     assert status == "done", f"{KEPT} ended {status!r}: {read_node_error_text(node_locator(page, KEPT))}"
-    assert (_opened_as(page, GONE), _opened_as(page, GONE_V1)) == ("removed type", "removed type")
+    assert (_opened_as(page, GONE), _opened_as(page, GONE_V1)) == ("unrecognized type", "unrecognized type")
