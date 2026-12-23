@@ -7,9 +7,10 @@ as they were: the account's own, an editor's whom the owner invited, a
 visitor's at a dashboard, a hosted guest's, and any run of a photo of the shared
 Data Catalog.
 
-The sandbox and the service that gives the tiles are stand-ins
-(``_support/tile_runs.py``). Each rule is looked at on two photos, one with the
-numbers of a photo Curio ships and an invented one that shares none of them.
+The sandbox, the service that gives the tiles and the GitHub a pip install
+downloads from are stand-ins (``_support/tile_runs.py``). Each rule is looked at
+on two photos, one with the numbers of a photo Curio ships and an invented one
+that shares none of them.
 What a run brings, and what it says when it cannot, is
 ``test_execution/test_run_tiles.py``'s.
 """
@@ -372,6 +373,38 @@ def test_a_plays_page_hears_how_many_tiles_are_here(client, alices, source, phot
         "message": f"Downloading {name}: 0 of 4 tiles (0%)", "done": 0, "total": 4,
     }
     assert heard[-1] == ("end", {"message": f"Downloading {name}: 4 of 4 tiles (100%)", "done": 4, "total": 4})
+
+
+def test_a_play_on_a_pip_install_has_the_tiles_that_come_with_curio_from_github(
+    client, alices, source, photo, sandbox, service, calls, monkeypatch,
+):
+    """In one zip, whose download its page hears of by the photo's name. The next
+    play downloads nothing."""
+    github = tile_runs.a_pip_install(monkeypatch, source, photo.tiles)
+    heard = []
+    calls.after = lambda _name, _answer: heard.append(play_progress.said(alices, "a-play"))
+
+    for _again in range(2):
+        assert _play(client, alices, photo.code, progressId="a-play")["stderr"] == ""
+
+    sent = asked_for(photo.code, photo.id, tile_runs.digest_of(source), photo.tiles, ext="png")
+    assert [body["tiles"] for body in sandbox.runs] == [sent] * 2
+    assert len(github.urls) == 1 and service.asked == []
+    [size] = map(len, github.contents.values())
+    whole = f"Downloading {tile_runs.photo_of(source).name}: {size} of {size} B (100%)"
+    assert heard == [{"message": whole, "done": size, "total": size}, {"message": ""}]
+
+
+def test_a_play_on_a_pip_install_that_cannot_reach_github_does_not_fail(
+    client, alices, source, photo, sandbox, service, failures, monkeypatch,
+):
+    """The photo's service gives the tiles."""
+    tile_runs.a_pip_install(monkeypatch, source, photo.tiles).fail = OSError("Network is unreachable")
+
+    assert _play(client, alices, photo.code)["stderr"] == ""
+
+    assert [body["tiles"] for body in sandbox.runs] == [photo.sent] and len(service.asked) == 4
+    assert failures() == []
 
 
 def test_without_sign_in_a_play_is_the_one_local_accounts(client, guest, source, sandbox, calls, monkeypatch):

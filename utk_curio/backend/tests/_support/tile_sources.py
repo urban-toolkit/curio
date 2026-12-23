@@ -139,6 +139,8 @@ TAKEN = {
         limits={"tilesAtOnce": 4, "tilesPerMinute": 600, "tilesPerRun": 2000, "tilesPerDay": 20000},
     ),
     "empty lists of parameters": photo_source(resource={"parameters": []}, parameters=[]),
+    "its map tiles left out of the pip package": photo_source(downloadOnFirstUse=["tiles"]),
+    "one zip of them left out": photo_source(downloadOnFirstUse=[f"tiles/{'a' * 64}.zip"]),
 }
 
 _NO_TILE = "does not say which tile it asks for"
@@ -154,6 +156,7 @@ _ZOOMS = "tile must have whole zooms with 0 <= minZoom <= zoom <= maxZoom <= 24"
 _BOUNDS = "tile.bounds must say where the photo lies"
 _PUBLIC = "auth.mode must be public for a request source"
 _NO_PARAMETER = "a request source reads no parameter named"
+_ONLY_TILES = "a source names only what is in tiles, the map tiles of its photos"
 _TOKEN = {"secretId": "example.key", "headerName": "X-Key"}
 
 #: Manifests the check refuses, each with words of its refusal.
@@ -282,6 +285,17 @@ REFUSED = {
         )
         for number in (most + 1, 0, -1, 1.5, str(most), True)
     },
+    # What of its folder the pip package leaves out.
+    "its icon left out": (photo_source(downloadOnFirstUse=["icon.png"]), f"names 'icon.png': {_ONLY_TILES}"),
+    "another folder left out": (photo_source(downloadOnFirstUse=["tilesets"]), f"names 'tilesets': {_ONLY_TILES}"),
+    "its manifest left out": (photo_source(downloadOnFirstUse=["manifest.json"]), "manifest.json always ships"),
+    "a path out of the tiles left out": (
+        photo_source(downloadOnFirstUse=["tiles/../icon.png"]), "'tiles/../icon.png' is not a path inside the folder",
+    ),
+    "a text for what is left out": (
+        photo_source(downloadOnFirstUse="tiles"), "downloadOnFirstUse must be a list of paths in the folder",
+    ),
+    "its tiles left out twice": (photo_source(downloadOnFirstUse=["tiles", "tiles"]), "names tiles twice"),
 }
 
 #: Those of :data:`REFUSED` the schema takes: JSON Schema compares no two

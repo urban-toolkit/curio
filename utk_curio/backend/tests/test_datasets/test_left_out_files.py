@@ -2,19 +2,19 @@
 
 PyPI takes no file over 100 MiB, and the wheel and the sdist were over it. The
 repository keeps every catalog file; the pip package leaves out the big ones,
-each named in ``downloadOnFirstUse`` by the manifest of its dataset or model
-package, and a pip install downloads each from GitHub the first time Curio
-needs it: from the commit its package was built from, checked against the
-size and sha256 the release build recorded, through the egress policy, into
-Curio's state directory.
+each named in ``downloadOnFirstUse`` by the manifest of its dataset, Discovery
+source or model package, and a pip install downloads each from GitHub the
+first time Curio needs it: from the commit its package was built from, checked
+against the size and sha256 the release build recorded, through the egress
+policy, into Curio's state directory.
 
-- The packaging: the manifests name exactly the fourteen files ``EXPECTED``
+- The packaging: the manifests name exactly the fifteen files ``EXPECTED``
   lists; ``MANIFEST.in`` and ``setup.py``, applied as setuptools applies
   them, leave out exactly those and the frontend's source maps; the release
   script records each. A new dataset's manifest is all it takes to leave its
   file out, a folder a manifest names leaves out every file in it, and no
-  file of the release names a dataset or a package. The Data Catalog's size
-  budget counts only what ships.
+  file of the release names a dataset, a source or a package. The Data
+  Catalog's size budget counts only what ships.
 - The fetch: a missing listed file is fetched, verified and placed, then read
   where it was placed; a wrong sha256, a refused address, a dropped
   connection or a checkout without a record places nothing; a dropped
@@ -154,6 +154,20 @@ def _kept_by_the_build(root: Path, files: set[str]) -> set[str]:
     return set(kept.files)
 
 
+def _zips_of(source: Path) -> set[str]:
+    """The path, in the folder *source* of a Discovery source, of the zip that
+    a run reads the tiles of each of its photos from."""
+    from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest_from_dir
+    from utk_curio.backend.app.discovery.domain.request_form import request_digest
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+
+    manifest = load_source_manifest_from_dir(source)
+    return {
+        tile_store.shipped_zip(Path(), request_digest(manifest.provider.base_url, photo.request)).as_posix()
+        for photo in manifest.resources if photo.request is not None
+    }
+
+
 def _auth(token):
     return {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
@@ -169,17 +183,21 @@ def _only_locks(root: Path) -> bool:
 
 def test_the_list_names_catalog_files_the_repository_holds():
     """Each listed file is in the repository, and is the data file of a Data
-    Catalog dataset, or the weights a model package's ``model`` block names,
-    or the external data beside them that their graph names: the big files of
-    its folder, whose small files (manifest, sidecars, code) still ship. Deep
-    Umbra's weights are its model package's, and DDRNet23-Slim's graph and
-    external data are its own."""
+    Catalog dataset, or the zip of the map tiles that come with Curio of a
+    photo of a Discovery source, or the weights a model package's ``model``
+    block names, or the external data beside them that their graph names: the
+    big files of its folder, whose small files (manifest, sidecars, code) still
+    ship. Deep Umbra's weights are its model package's, and DDRNet23-Slim's
+    graph and external data are its own."""
     files = listed()
     assert files and len(files) == len(set(files)), files
     for repo_path in files:
         assert (REPO / repo_path).is_file(), repo_path
         kind, folder, *rest = repo_path.split("/")
-        assert kind in ("datasets", "packages") and rest, repo_path
+        assert kind in ("datasets", "discovery", "packages") and rest, repo_path
+        if kind == "discovery":
+            assert "/".join(rest) in _zips_of(REPO / kind / folder), repo_path
+            continue
         manifest = json.loads((REPO / kind / folder / "manifest.json").read_text(encoding="utf-8"))
         if kind == "datasets":
             named = manifest.get("dataFile")
@@ -204,18 +222,18 @@ def test_manifest_in_and_setup_py_leave_out_exactly_the_listed_files_and_the_fro
     ``MANIFEST.in``'s rules, applied as setuptools applies them, every line in
     order, then what ``setup.py``'s ``egg_info`` drops from that list (the
     files the manifests name in ``downloadOnFirstUse``), to every file under
-    ``datasets/``, ``models/`` and ``packages/``, the release's record, the
-    repository's ``package.json`` and ``package-lock.json`` (``setup.py``
-    copies them into the wheel), and a built frontend: the listed files and
-    the frontend's source maps stay out, and nothing else does. A package's
-    own source map ships, as ``npm run build:packages`` writes it beside the
-    package's bundle, which names it in its ``integrity.json``."""
+    ``datasets/``, ``discovery/``, ``models/`` and ``packages/``, the release's
+    record, the repository's ``package.json`` and ``package-lock.json``
+    (``setup.py`` copies them into the wheel), and a built frontend: the listed
+    files and the frontend's source maps stay out, and nothing else does. A
+    package's own source map ships, as ``npm run build:packages`` writes it
+    beside the package's bundle, which names it in its ``integrity.json``."""
     from setuptools._distutils.filelist import FileList
 
     monkeypatch.chdir(REPO)
     repository = sorted(
         path.relative_to(REPO).as_posix()
-        for folder in ("datasets", "models", "packages")
+        for folder in ("datasets", "discovery", "models", "packages")
         for path in (REPO / folder).rglob("*")
         if path.is_file()
     ) + PACKAGE_BUNDLE
@@ -280,15 +298,18 @@ def test_the_record_names_a_commit(tmp_path):
 
 
 def test_the_manifests_name_exactly_the_files_the_pip_package_leaves_out(monkeypatch):
-    """Each of the fourteen files (``EXPECTED``) is named in
-    ``downloadOnFirstUse`` by the manifest of its dataset or model package, by
-    its path in that folder, and no manifest names another. A running Curio
-    reads the same fourteen from the manifests."""
+    """Each of the fifteen files (``EXPECTED``) is named in
+    ``downloadOnFirstUse`` by the manifest of its dataset, Discovery source or
+    model package, by its path in that folder or by that of a folder it is in,
+    and no manifest names another. A running Curio reads the same fifteen from
+    the manifests."""
     named = set()
-    for catalog in ("datasets", "packages"):
+    for catalog in ("datasets", "discovery", "packages"):
         for manifest in sorted((REPO / catalog).glob("*/manifest.json")):
             for rel in json.loads(manifest.read_text(encoding="utf-8")).get("downloadOnFirstUse", []):
-                named.add(f"{catalog}/{manifest.parent.name}/{rel}")
+                path = manifest.parent / rel
+                files = [each for each in path.rglob("*") if each.is_file()] if path.is_dir() else [path]
+                named |= {each.relative_to(REPO).as_posix() for each in files}
     assert named == set(EXPECTED), (sorted(named - set(EXPECTED)), sorted(set(EXPECTED) - named))
 
     module = _module()
@@ -395,6 +416,27 @@ def test_a_folder_a_manifest_names_leaves_out_every_file_in_it(tmp_path, monkeyp
     assert module.left_out_paths() == tuple(inside)
 
 
+def test_a_source_that_names_its_tiles_ships_its_manifest_and_icon_without_them(tmp_path):
+    """A Discovery source names the folder of its photos' map tiles: each zip in
+    it is recorded and left out of the sdist, and the rest of its folder ships,
+    as every file of a source that names none does."""
+    folder, other = "discovery/source.test.photo@1", "discovery/source.test.other@1"
+    zips = {f"{folder}/tiles/{name * 64}.zip": name.encode() for name in "ab"}
+    root = _tree(tmp_path / "repo", {
+        f"{folder}/manifest.json": {"id": "source.test.photo", "icon": "icon.png", "downloadOnFirstUse": ["tiles"]},
+        f"{folder}/icon.png": b"an icon",
+        **zips,
+        f"{other}/manifest.json": {"id": "source.test.other"},
+        f"{other}/tiles/{'a' * 64}.zip": b"its tiles",
+    })
+
+    assert _record_script().build_record(root, COMMIT)["files"] == {
+        path: {"size": 1, "sha256": hashlib.sha256(data).hexdigest()} for path, data in zips.items()
+    }
+    everything = _files_under(root)
+    assert _kept_by_the_build(root, everything) == everything - set(zips)
+
+
 def test_a_manifest_that_names_a_path_outside_its_folder_stops_the_release(tmp_path, monkeypatch):
     """The record and the sdist's file list refuse it, so the release leaves
     out nothing but files of a catalog folder; a running Curio counts nothing
@@ -431,11 +473,11 @@ def test_the_release_stops_at_a_named_file_the_checkout_lacks(tmp_path):
 
 def test_no_release_file_names_a_dataset_or_a_package():
     """The manifests decide what the pip package leaves out: no file of the
-    release, nor the module that downloads the files, names a shipped dataset
-    or package, by id or by folder, and no list of the files is kept beside
-    the module."""
+    release, nor the module that downloads the files, names a shipped dataset,
+    source or package, by id or by folder, and no list of the files is kept
+    beside the module."""
     names = set()
-    for catalog in ("datasets", "packages"):
+    for catalog in ("datasets", "discovery", "packages"):
         for manifest in (REPO / catalog).glob("*/manifest.json"):
             names |= {manifest.parent.name, json.loads(manifest.read_text(encoding="utf-8"))["id"]}
     assert len(names) > 50, sorted(names)
@@ -516,6 +558,27 @@ def test_a_file_the_package_holds_is_never_fetched(pip_tree, monkeypatch):
 
     assert m.fetch(SIDEWALK, pip_tree.shipped) == pip_tree.shipped
     assert github.urls == []
+
+
+def test_a_file_that_is_here_is_found_and_one_that_is_not_is_not_fetched(pip_tree, monkeypatch, tmp_path):
+    """``placed`` gives the file ``fetch`` would, and asks nobody for one that
+    is not here, whether the release recorded it or left no record, or one that
+    cannot be read."""
+    m = pip_tree.module
+    github = FakeGitHub(contents={SIDEWALK: PAYLOAD}).serve(monkeypatch)
+    assert m.placed(SIDEWALK, pip_tree.shipped) is None and github.urls == []
+
+    fetched = m.fetch(SIDEWALK, pip_tree.shipped)
+
+    assert m.placed(SIDEWALK, pip_tree.shipped) == fetched
+    for name, text in (("unreadable.json", "not a record"), ("missing.json", None)):
+        if text is not None:
+            (tmp_path / name).write_text(text, encoding="utf-8")
+        monkeypatch.setattr(m, "RECORD_PATH", tmp_path / name)
+        assert m.placed(SIDEWALK, pip_tree.shipped) is None, name
+    pip_tree.shipped.write_bytes(b"shipped in the package")
+    assert m.placed(SIDEWALK, pip_tree.shipped) == pip_tree.shipped
+    assert len(github.urls) == 1
 
 
 def test_a_checkout_has_no_record_and_never_downloads(pip_tree, monkeypatch, tmp_path):
@@ -691,6 +754,21 @@ def test_a_download_says_how_far_it_has_come(pip_tree, monkeypatch):
     assert [progress.done for progress in seen] == sorted(progress.done for progress in seen)
     assert 3 <= len(seen) <= 101, len(seen)
     assert SIDEWALK in seen[-1].message and "100%" in seen[-1].message, seen[-1].message
+
+
+def test_a_download_is_told_by_the_name_its_reader_gives_it(pip_tree, monkeypatch):
+    """The words of a failure still name the file and where to save it."""
+    m = pip_tree.module
+    seen = []
+    FakeGitHub(contents={SIDEWALK: PAYLOAD}, cut=OSError("Connection reset by peer")).serve(monkeypatch)
+
+    with m.reporting(seen.append), pytest.raises(m.LeftOutFileUnavailable) as raised:
+        m.fetch(SIDEWALK, pip_tree.shipped, what="City photo")
+
+    size = f"{len(PAYLOAD) / 1000:.2f} kB"
+    assert seen[0].message == f"Downloading City photo: 0.00 of {size} (0%)"
+    assert {progress.what for progress in seen} == {"City photo"}
+    assert SIDEWALK in str(raised.value) and str(m.fetched_root(COMMIT) / SIDEWALK) in str(raised.value)
 
 
 def test_a_photos_map_tiles_say_how_many_are_here_and_not_how_many_bytes():
