@@ -231,8 +231,9 @@ def test_reopened_maps_draw_what_they_loaded_and_computed_and_ask_for_no_run(
     assert read, "the node below the compute step shows no result before the dataflow is left"
 
     asked: list[str] = []
-    page.on("request", lambda request: asked.append(request.url)
-            if request.method == "POST" and request.url.endswith(RUN_PATHS) else None)
+    # The history lists the linked view's draw at an address that ends in /runs too.
+    page.on("request", lambda request: asked.append(request.url) if request.method == "POST"
+            and request.url.endswith(RUN_PATHS) and "/history/" not in request.url else None)
     _reopen(page, app_frontend, session, MAP_ID)
     frame_nodes(page, [MAP_ID, OVER_ID])
     for node_id, tables in ((MAP_ID, [SCALED]), (OVER_ID, [UNDER, "input_0"])):
