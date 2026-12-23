@@ -3,7 +3,7 @@
 The contract these tests enforce is what makes a fixture worth trusting:
 
 *Completeness.* Every shipped example has a fixture and every fixture has an
-example -- 40 both ways, no silent omissions.
+example -- 41 both ways, no silent omissions.
 
 *Drift.* A fixture's ``source.sha256`` matches the example on disk and its
 ``expected`` block equals the recomputed canonical form. The expectation is
@@ -55,7 +55,7 @@ class TestCompleteness:
         fixtures = set(FIXTURE_IDS)
         assert not examples - fixtures, f"examples with no fixture: {sorted(examples - fixtures)}"
         assert not fixtures - examples, f"fixtures with no example: {sorted(fixtures - examples)}"
-        # The 40 numbered examples (24 from #662, 25 from #576, 26 from #819,
+        # The 41 numbered examples (24 from #662, 25 from #576, 26 from #819,
         # 27 to 30 PyTorch on the GPU, 31 SAM 3 along a SideSeeing walk,
         # 32 the SAGE-IDOT rail crossings, 33 SAM 3 on the same walk's frames
         # and its blocks, 34 an Autark heatmap of park access, 35 the sky seen
@@ -63,15 +63,16 @@ class TestCompleteness:
         # park area within reach against its summer heat, from a GeoTIFF, 38
         # Back Bay's and the Loop's solstice sun in one node of four views, 39
         # Project Sidewalk's problem labels in the Loop binned as an Autark
-        # data node's input, and 40 the Loop's tallest buildings in a chart
-        # and a map linked by their id)
+        # data node's input, 40 the Loop's tallest buildings in a chart and a
+        # map linked by their id, and 41 Tile2Net's sidewalks of the South
+        # Loop from an aerial photo)
         # and the 31 test dataflows (#662 added scenarios, quad-cities-flood-vulnerability,
         # chicago-loop-shadow-towers, chicago-rain-wind-routing and netcdf-hourly-rain, the plan for #914
         # lower-manhattan-park-shade, and komar41's #914 the scenario
         # comparison charts, chicago-loop-layers for the Map Editor node,
         # komar41's crown-heights-1550-bedford-shadow for the Date widget, and
         # filter-rows-with-widgets for rows a widget rule keeps).
-        assert len(fixtures) == 71
+        assert len(fixtures) == 72
 
     def test_fixture_ids_are_unique(self):
         assert len(FIXTURE_IDS) == len(set(FIXTURE_IDS))
@@ -79,7 +80,7 @@ class TestCompleteness:
     def test_the_curated_and_legacy_corpora_are_both_covered(self):
         curated = [f for f in FIXTURES if f.path.parent.name == "prompts"]
         legacy = [f for f in FIXTURES if f.path.parent.name == "dataflows"]
-        assert len(curated) == 40
+        assert len(curated) == 41
         assert len(legacy) == 31
 
     def test_every_split_is_populated_and_heldout_is_a_minority(self):
