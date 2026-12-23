@@ -13,8 +13,11 @@
  *
  * A type its installed package no longer has, such as a saved Compare
  * Scenarios or Merge Flow node of Builtin, is a third case (#1048): there is
- * nothing to install, so the card says the package no longer has it.
+ * nothing to install, so the card says the package no longer has it, then what
+ * the package's manifest says to use instead (its `removed`).
  */
+import fs from "fs";
+import path from "path";
 import React from "react";
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -314,6 +317,24 @@ describe("UnresolvedNode for a type its installed package no longer has (#1048)"
     expect(card).toHaveTextContent("Removed node type");
     expect(card).toHaveTextContent(`This dataflow asks for ${PARAMETER}, which Builtin no longer has.`);
     expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${PARAMETER}`);
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    "curio.media/mosaic-rasters@1",
+    "curio.media/mosaic-rasters",
+  ])("ends with what the package's manifest says to use instead: a saved %s, by Media's own", (nodeType) => {
+    const manifest = path.resolve(__dirname, "../../../../../../packages/curio.media@1/manifest.json");
+    const { removed } = JSON.parse(fs.readFileSync(manifest, "utf8"));
+    const kept = packageNode("curio.media/video-frames@1", "curio.media", 1);
+    registerNode({ ...kept, package: { ...kept.package!, removed } });
+
+    render(<UnresolvedNode nodeId="n1" nodeType={nodeType} registryReady />);
+    const card = screen.getByTestId("removed-node-type");
+    const [{ message }] = removed;
+    expect(card).toHaveTextContent(`This dataflow asks for ${nodeType}, which Media no longer has.`);
+    expect(screen.getByText(message)).toBe(card.lastElementChild);
+    expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${nodeType}. ${message}`);
     expect(screen.queryByRole("button")).toBeNull();
   });
 

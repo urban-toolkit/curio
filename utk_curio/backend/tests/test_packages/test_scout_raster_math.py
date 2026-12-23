@@ -9,18 +9,17 @@ codes=None, ...)``, which writes where ``output_file`` says, and
 ``absolute=True`` gives the size of a result, such as how much a depth
 changed. SCOUT's tile helpers, ``tile_bounds`` and ``mosaic_web_tiles``
 (``scout_rasters.web_tiles``), and the mosaic, ``mosaic_rasters`` on
-``mosaic_grid`` and ``mosaic_collection`` (``scout_rasters.mosaic``), are the
-package's too.
+``mosaic_grid`` (``scout_rasters.mosaic``), are the package's too.
 
 A node reaches them by importing them: the Raster Calculator's own code, or a
 node of a package that names Rasterization in ``dependencies.packages``, as Deep
-Umbra does for ``tile_bounds`` and ``mosaic_rasters``, and Media for
-``mosaic_collection``. A plain Python node no longer has them:
-``curio_raster_calculate`` and ``curio_raster_statistics`` refuse, naming the
-Raster Calculator. So the flood dataflow's two Average depth by period nodes,
-which choose each period's depth, are Raster Calculators, whose input circles
-take the layers they read beside rasters. Core keeps no raster math: what
-Compare Scenarios' raster Difference subtracted with went with it.
+Umbra does for ``tile_bounds`` and ``mosaic_rasters``. A plain Python node no
+longer has them: ``curio_raster_calculate`` and ``curio_raster_statistics``
+refuse, naming the Raster Calculator. So the flood dataflow's two Average depth
+by period nodes, which choose each period's depth, are Raster Calculators,
+whose input circles take the layers they read beside rasters. Core keeps no
+raster math: what Compare Scenarios' raster Difference subtracted with went
+with it.
 
 Package code is imported inside each test, through a run's staged copy of the
 package's modules, so a checkout without it fails each test on its own and no
@@ -248,9 +247,11 @@ def _app_modules():
 def test_no_core_module_defines_the_moved_functions():
     """None of the moved functions is defined in Curio's own code, the old
     module is gone, and the package defines each of them, in one of its
-    modules only. Nor does core keep the envelope subtraction and the grid
-    checks Compare Scenarios' raster Difference called: their module went with
-    it, and the package's raster algebra alone defines the grid checks."""
+    modules only, but the two old helpers and ``mosaic_collection``, which
+    went with the node that called it. Nor does core keep the envelope
+    subtraction and the grid checks Compare Scenarios' raster Difference
+    called: their module went with it, and the package's raster algebra alone
+    defines the grid checks."""
     found = []
     for path, relative in _app_modules():
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=relative)
@@ -271,5 +272,6 @@ def test_no_core_module_defines_the_moved_functions():
         twice += sorted(f"{module}: {name}" for name in here & defined & set(MOVED))
         defined |= here
     assert twice == [], twice
-    assert set(MOVED) - {"curio_raster_calculate", "curio_raster_statistics"} <= defined, defined
+    gone = {"curio_raster_calculate", "curio_raster_statistics", "mosaic_collection"}
+    assert set(MOVED) - gone <= defined and not gone & defined, defined
     assert {"RasterAlgebraError", "js_number", "grid_differences", "describe_grid"} <= defined, defined

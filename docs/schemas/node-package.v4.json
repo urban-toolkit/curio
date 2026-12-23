@@ -142,7 +142,7 @@
     },
     "removed": {
       "type": "array",
-      "description": "The templates this package no longer defines. A node of one, in a dataflow saved while the package had it, stays on the canvas as a card that says its type is no longer in this Curio, then says 'message'.",
+      "description": "The templates this package no longer defines. A node of one, in a dataflow saved while the package had it, opens as a Removed node type card, which ends with 'message'.",
       "items": {
         "type": "object",
         "required": ["id", "message"],

@@ -292,7 +292,7 @@ repository in the Discovery Catalog. The manifest format is in
   cached under `.curio/users/<key>/media-cache/`, and a storage row's sample
   thumbnails under `.curio/discovery-cache/`. Deleting a collection removes
   its caches, never the source's files. With isolation on, the cached files
-  and the frames, videos, clips, tables and mosaics nodes derive are in the
+  and the frames, videos, clips and tables nodes derive are in the
   account's media folder, which only the account's own runs list or write;
   the runs of the editors it invited read its cached files, and the files its
   saved outputs name, by name (see the [security checklist](#security-checklist)).

@@ -171,12 +171,10 @@ def test_deep_umbra_depends_on_it_and_finds_it_in_the_catalog():
 def test_a_shipped_dataflow_lists_rasterization_only_when_a_node_of_it_needs_it():
     """A dataflow lists Rasterization when it holds one of its nodes, or a node
     of a package that needs Rasterization, which adding that package adds too:
-    Deep Umbra's and Media's, which name it in ``dependencies.packages``, Media
-    as Mosaic Rasters calls Rasterization's mosaic, and SAM 3's, which names
-    Media, whose frame reader Track Objects calls. Example 06 and the charts
-    dataflow hold none of them, so neither lists it; example 24 holds Rasterize
-    Buildings, examples 18, 21 and 22 hold Media's nodes, and example 31 SAM
-    3's."""
+    Deep Umbra's, which names it in ``dependencies.packages``. Example 24 holds
+    Rasterize Buildings. Example 06, the charts dataflow, example 18, whose map
+    draws a raster collection, and those with nodes of Media's and SAM 3's (21,
+    22, 31 and 33) hold none of them, so none lists it."""
     names = {}
     for path in sorted((REPO / "packages").glob("*/manifest.json")):
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -185,7 +183,7 @@ def test_a_shipped_dataflow_lists_rasterization_only_when_a_node_of_it_needs_it(
     needing = {PACKAGE_ID}
     while more := {package for package, named in names.items() if named & needing} - needing:
         needing |= more
-    assert needing == {PACKAGE_ID, "model.scout.deep-umbra", "curio.media", "model.curio.sam3"}, needing
+    assert needing == {PACKAGE_ID, "model.scout.deep-umbra"}, needing
     listed, holding = set(), set()
     for path in sorted((REPO / "docs" / "examples").rglob("*.json")):
         if any(part in path.parts for part in ("prompts", "expected_outputs")):
@@ -200,15 +198,16 @@ def test_a_shipped_dataflow_lists_rasterization_only_when_a_node_of_it_needs_it(
         if any(str(node.get("type", "")).split("/")[0] in needing for node in dataflow.get("nodes") or []):
             holding.add(relative)
     assert listed == holding
-    assert {
+    assert "docs/examples/24-scout-shadow-model-chicago-loop.json" in holding, sorted(holding)
+    assert not listed & {
+        "docs/examples/06-back-bay-road-sunlight.json",
         "docs/examples/18-storage-orthorectified-imagery.json",
         "docs/examples/21-storage-photos-and-videos.json",
         "docs/examples/22-storage-audio-recordings.json",
-        "docs/examples/24-scout-shadow-model-chicago-loop.json",
         "docs/examples/31-sideseeing-objects-along-a-walk.json",
-    } <= holding, sorted(holding)
-    assert "docs/examples/06-back-bay-road-sunlight.json" not in listed
-    assert "docs/examples/dataflows/scenario-comparison-charts.json" not in listed
+        "docs/examples/33-sideseeing-frames-segments-blocks.json",
+        "docs/examples/dataflows/scenario-comparison-charts.json",
+    }, sorted(listed)
 
 
 def test_the_packages_it_replaced_are_gone():

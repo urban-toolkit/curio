@@ -3,12 +3,11 @@
 Each template's source is indented as ``PythonInterpreter.ts`` does and run as
 the sandbox runs it (``input_names.call_as_node``), fed the rows ``curio_load_collection`` returns
 for the example storage source's collections, so the input is what a Data
-Loading node would hand it. A starter is its settings and a call into a
-module: Media's ``media_collections``, or Rasterization's ``scout_rasters``,
-which Media names in ``dependencies.packages``. Both are staged for each run
-as the sandbox stages a node's modules (the ``package_modules`` fixture). Its
-settings are its template's widgets, whose chips a run writes in as their
-values (``resolve_references``): their defaults, or what a test sets.
+Loading node would hand it. A starter is its settings and a call into Media's
+module, ``media_collections``, which is staged for each run as the sandbox
+stages a node's modules (the ``package_modules`` fixture). Its settings are its
+template's widgets, whose chips a run writes in as their values
+(``resolve_references``): their defaults, or what a test sets.
 """
 
 from __future__ import annotations
@@ -24,16 +23,10 @@ import pytest
 REPO = Path(__file__).resolve().parents[4]
 PACKAGE = REPO / "packages" / "curio.media@1"
 EXAMPLE = REPO / "discovery" / "source.curio.example-storage@1"
-RASTERIZATION = REPO / "packages" / "curio.rasterization@1"
-#: Media's module, and Rasterization's, whose mosaic Mosaic Rasters calls.
+#: Media's module, and what a run of a Media node is handed of it
+#: (``python_modules.modules_for_node``).
 MODULE = "media_collections"
-RASTER_MODULE = "scout_rasters"
-#: The modules a run of a Media node is handed: its own package's first, then
-#: Rasterization's (``python_modules.modules_for_node``).
-MODULES = [
-    {"root": str(PACKAGE / "sources"), "names": [MODULE]},
-    {"root": str(RASTERIZATION / "sources"), "names": [RASTER_MODULE]},
-]
+MODULES = {"root": str(PACKAGE / "sources"), "names": [MODULE]}
 
 
 def another_run(tmp_path: Path, mark: str = "f") -> Path:
@@ -63,19 +56,10 @@ STARTERS = {
         "split_video(input_0, curio_derived_file, input_1, block_seconds=float([!! block_seconds !!]), "
         "width=int([!! width !!]), max_frames=int([!! max_frames !!]))",
     ),
-    "mosaic-rasters": (
-        "from scout_rasters.mosaic import mosaic_collection",
-        {},
-        "mosaic_collection(input_0, curio_output_file)",
-    ),
 }
-#: What each module the starters import offers node code: its ``__all__``.
-#: Media's ends with the reader its video nodes, and SAM 3's Track Objects,
-#: read their frames with.
-OFFERED = {
-    "media_collections": ["sample_video_frames", "split_audio", "split_video", "read_video_frames"],
-    "scout_rasters.mosaic": ["mosaic_rasters", "mosaic_collection"],
-}
+#: What the module offers node code: its ``__all__``. It ends with the reader
+#: Media's video nodes, and SAM 3's Track Objects, read their frames with.
+OFFERED = ["sample_video_frames", "split_audio", "split_video", "read_video_frames"]
 
 
 def template_code(name: str) -> str:
@@ -215,13 +199,14 @@ def folder_collection(tmp_path, package_modules):
     return rows_over
 
 
-def test_the_manifest_validates_and_names_four_nodes():
+def test_the_manifest_validates_and_names_three_nodes_and_the_one_it_no_longer_has():
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 
     manifest = load_package_manifest(PACKAGE)
     raw = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
-    assert [t["id"] for t in raw["templates"]] == ["video-frames", "split-audio", "split-video", "mosaic-rasters"]
-    assert manifest.python_deps["av"] and manifest.python_deps["rasterio"]
+    assert [t["id"] for t in raw["templates"]] == ["video-frames", "split-audio", "split-video"]
+    assert manifest.python_deps["av"] and "rasterio" not in manifest.python_deps
+    assert list(manifest.removed) == ["mosaic-rasters"]
 
 
 def test_split_video_has_a_top_circle_and_an_optional_bottom_one():
@@ -239,38 +224,31 @@ def test_split_video_has_a_top_circle_and_an_optional_bottom_one():
     assert capacity == 2
 
 
-def test_media_names_rasterization_and_ships_one_module():
-    """Mosaic Rasters calls Rasterization's mosaic, so Media's manifest names
-    Rasterization in ``dependencies.packages``, as Deep Umbra's does. Media's
-    own module, which Sample Video Frames and Split Audio call, is
-    ``media_collections``."""
+def test_media_names_no_other_package_and_ships_one_module():
+    """Every node of Media calls Media's own module, ``media_collections``, so
+    its manifest names no package for a dataflow to install with it."""
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
     from utk_curio.backend.app.packages.repositories.python_modules import module_names
 
     raw = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
-    assert raw["dependencies"]["packages"] == {"curio.rasterization@1": "*"}
+    assert raw["dependencies"]["packages"] == {}
     manifest = load_package_manifest(PACKAGE)
-    assert dict(manifest.package_deps) == {"curio.rasterization@1": "*"}
+    assert dict(manifest.package_deps) == {}
     assert module_names(PACKAGE, manifest) == frozenset({MODULE})
 
 
-def test_a_run_of_a_media_node_is_handed_its_module_then_rasterizations(tmp_curio, package_modules):
-    """A run of each Media node is handed Media's module, then Rasterization's,
-    its own first, as any node of a package that names another is
-    (``python_modules.modules_for_node``), and a run stages both."""
+def test_a_run_of_a_media_node_is_handed_its_module_alone(tmp_curio, package_modules):
+    """A run of each Media node is handed Media's module and no other package's
+    (``python_modules.modules_for_node``), and a run stages it."""
     from utk_curio.backend.app.packages.application.python_modules import modules_for_node
     from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
     from utk_curio.backend.app.packages.repositories.store import package_dir
 
-    for package in (RASTERIZATION, PACKAGE):
-        install_package_from_directory("guest", package)
-    handed = [
-        {"root": str(package_dir("guest", PACKAGE.name) / "sources"), "names": [MODULE]},
-        {"root": str(package_dir("guest", RASTERIZATION.name) / "sources"), "names": [RASTER_MODULE]},
-    ]
+    install_package_from_directory("guest", PACKAGE)
+    handed = {"root": str(package_dir("guest", PACKAGE.name) / "sources"), "names": [MODULE]}
     for template in STARTERS:
         assert modules_for_node("guest", f"curio.media/{template}") == handed, template
-    assert package_modules == {"root": "package_modules", "names": [MODULE, RASTER_MODULE]}, package_modules
+    assert package_modules == {"root": "package_modules", "names": [MODULE]}, package_modules
 
 
 @pytest.mark.parametrize("template", sorted(STARTERS))
@@ -293,24 +271,22 @@ def test_each_starter_is_its_settings_and_a_call_into_a_module(template):
     assert _chips_back(ast.unparse(body[-1].value), chips) == call
 
 
-def test_the_modules_offer_the_functions_their_all_names(package_modules):
-    """What node code calls is what each module's ``__all__`` names: Media's
-    ``media_collections`` and Rasterization's ``scout_rasters.mosaic``. Each
-    name is a function the module defines, whose docstring's first paragraph
-    says what it does, and each starter calls one of them."""
+def test_the_module_offers_the_functions_its_all_names(package_modules):
+    """What node code calls is what the module's ``__all__`` names. Each name
+    is a function the module defines, whose docstring's first paragraph says
+    what it does, and each starter calls one of them."""
     import importlib
     import inspect
 
-    for name, offered in OFFERED.items():
-        module = importlib.import_module(name)
-        assert list(module.__all__) == offered, (name, module.__all__)
-        for function in offered:
-            value = getattr(module, function)
-            assert inspect.isfunction(value) and value.__module__ == name, (name, function)
-            assert (inspect.getdoc(value) or "").split("\n\n")[0].strip(), (name, function)
+    module = importlib.import_module(MODULE)
+    assert list(module.__all__) == OFFERED, module.__all__
+    for function in OFFERED:
+        value = getattr(module, function)
+        assert inspect.isfunction(value) and value.__module__ == MODULE, function
+        assert (inspect.getdoc(value) or "").split("\n\n")[0].strip(), function
     for imported, _settings, call in STARTERS.values():
-        module, function = imported.removeprefix("from ").split(" import ")
-        assert function in OFFERED[module] and call.startswith(f"{function}("), imported
+        name, function = imported.removeprefix("from ").split(" import ")
+        assert name == MODULE and function in OFFERED and call.startswith(f"{function}("), imported
 
 
 #: Each Media node's code as a node saved before its settings were widgets
@@ -396,85 +372,6 @@ def test_split_audio_measures_each_window(collection):
     assert quiet["peak_dbfs"].iloc[0] == pytest.approx(20 * math.log10(0.2), abs=0.3)
     assert str(quiet["recorded_at"].iloc[1]) == "2024-05-01 06:00:00.250000"
     assert all(Path(p).stat().st_size > 44 for p in windows["path"])
-
-
-def test_mosaic_rasters_joins_adjacent_tiles(collection):
-    import numpy as np
-    import rasterio
-
-    tiles, helpers = collection("orthos")
-    one_year = tiles[tiles["year"] == 2024]
-    mosaic = run_node("mosaic-rasters", one_year, helpers)
-    assert mosaic.name.endswith(".vrt")
-    assert (mosaic.width, mosaic.height, mosaic.count) == (64, 32, 3)
-    assert mosaic.crs.to_epsg() == 32616
-    left = rasterio.open(one_year.sort_values("tile")["path"].iloc[0]).read(1)
-    assert np.array_equal(mosaic.read(1)[:, :32], left)
-
-
-def test_the_uhvi_zonal_node_reads_a_mosaic(collection, tmp_path):
-    """The mosaic is the RASTER a zonal-statistics node takes: UHVI Zonal
-    Stats averages it under a polygon, as it does any raster. Its code calls
-    UHVI's module ``uhvi_statistics``, staged for the run as the sandbox
-    stages a UHVI node's modules."""
-    import geopandas as gpd
-    import numpy as np
-    from rasterio.features import geometry_mask
-    from shapely.geometry import box
-
-    from utk_curio.sandbox.util.input_names import call_as_node
-    from utk_curio.sandbox.util.package_modules import importable
-    from utk_curio.sandbox.util.staging import stage_package_modules
-
-    tiles, helpers = collection("orthos")
-    mosaic = run_node("mosaic-rasters", tiles[tiles["year"] == 2024], helpers)
-    west, south, east, north = mosaic.bounds
-    # The mosaic's left half: one tile's footprint.
-    zone = box(west, south, (west + east) / 2, north)
-    zones = gpd.GeoDataFrame({"zone": ["left"]}, geometry=[zone], crs=mosaic.crs)
-    uhvi = REPO / "packages" / "ai.utk.uhvi@1"
-    code = (uhvi / "sources" / "uhvi-zonal.py").read_text(encoding="utf-8")
-    body = "\n".join("    " + line for line in code.splitlines())
-    run = tmp_path / "run-uhvi"
-    run.mkdir()
-    staged = stage_package_modules({"root": str(uhvi / "sources"), "names": ["uhvi_statistics"]}, str(run))
-    assert staged == {"root": "package_modules", "names": ["uhvi_statistics"]}, staged
-
-    # The raster on circle 0 and the zones on circle 1.
-    with importable(str(run / staged["root"]), staged["names"]):
-        out = call_as_node(body, {}, [mosaic, zones], [0, 1])
-    band = mosaic.read(1).astype(float)
-    inside = geometry_mask([zone], transform=mosaic.transform, invert=True, out_shape=band.shape)
-    assert out["uhvi_mean"].iloc[0] == pytest.approx(float(np.mean(band[inside])))
-
-
-def test_mosaic_rasters_names_what_differs(collection):
-    tiles, helpers = collection("orthos")
-    mixed = tiles.copy()
-    mixed.loc[mixed.index[0], "crs"] = "EPSG:4326"
-    with pytest.raises(ValueError, match="differ in crs"):
-        run_node("mosaic-rasters", mixed, helpers)
-
-
-def test_mosaic_rasters_refuses_a_rotated_tile(collection):
-    tiles, helpers = collection("orthos")
-    rotated = tiles[tiles["year"] == 2024].copy()
-    transform = json.loads(rotated["transform"].iloc[0])
-    transform[1] = 0.2
-    rotated.loc[rotated.index[0], "transform"] = json.dumps(transform)
-    with pytest.raises(ValueError, match="a tile is rotated; only north-up tiles make a mosaic"):
-        run_node("mosaic-rasters", rotated, helpers)
-
-
-def test_mosaic_rasters_code_is_a_short_call_into_rasterizations_mosaic():
-    """Mosaic Rasters' code is the call of ``mosaic_collection``, from
-    Rasterization's ``scout_rasters.mosaic``, which holds the mosaic, and
-    imports nothing of Curio's."""
-    code = node_source("mosaic-rasters")
-    assert "utk_curio" not in code
-    assert "\nfrom scout_rasters.mosaic import mosaic_collection\n" in code
-    assert code.rstrip("\n").endswith("\nreturn mosaic_collection(input_0, curio_output_file)")
-    assert "<VRTDataset" not in code
 
 
 def test_an_uncached_file_is_named_not_crashed_on(collection):
@@ -1012,71 +909,3 @@ def test_the_blocks_of_a_video_with_a_position_keep_it(folder_collection, tmp_pa
     blocks = run_split(placed, helpers, block_seconds=1.5)
     assert isinstance(blocks, gpd.GeoDataFrame) and blocks.crs == placed.crs
     assert list(blocks.geometry.x) == [-87.6475, -87.6475]
-
-
-def _tile(path: Path, x0: float, values, nodata=None) -> None:
-    """A 4x4 one-band tile, north-up at *x0*, 1 m pixels, in UTM 16N."""
-    import numpy as np
-    import rasterio
-    from rasterio.transform import from_origin
-
-    data = np.array(values, dtype=np.uint8).reshape(4, 4)
-    with rasterio.open(
-        path, "w", driver="GTiff", width=4, height=4, count=1, dtype="uint8",
-        crs="EPSG:32616", transform=from_origin(x0, 4641000.0, 1.0, 1.0), nodata=nodata,
-    ) as dst:
-        dst.write(data, 1)
-
-
-def test_mosaic_rasters_lets_a_tiles_empty_pixels_show_the_tile_below(folder_collection, tmp_path):
-    root = tmp_path / "tiles"
-    root.mkdir()
-    _tile(root / "a.tif", 447000.0, [7] * 16, nodata=0)
-    # Two columns over a's right half, the first of them empty.
-    _tile(root / "b.tif", 447002.0, [0, 9, 9, 9] * 4, nodata=0)
-    tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
-    mosaic = run_node("mosaic-rasters", tiles, helpers)
-    assert mosaic.read(1)[0].tolist() == [7, 7, 7, 9, 9, 9]
-
-
-def test_mosaic_rasters_lays_the_tiles_side_by_side_in_a_vrt_that_points_at_them(folder_collection, tmp_path):
-    """The mosaic is a VRT that names each tile's file, each tile where its
-    corner falls and the mosaic's corner the north-west tile's."""
-    import numpy as np
-
-    root = tmp_path / "tiles"
-    root.mkdir()
-    _tile(root / "a.tif", 447000.0, list(range(1, 17)), nodata=255)
-    _tile(root / "b.tif", 447004.0, list(range(17, 33)), nodata=255)
-    tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
-    mosaic = run_node("mosaic-rasters", tiles, helpers)
-    with open(mosaic.name, encoding="utf-8") as handle:
-        text = handle.read()
-    assert len(tiles) == 2 and all(str(path) in text for path in tiles["path"]), text
-    left, right = np.arange(1, 17).reshape(4, 4), np.arange(17, 33).reshape(4, 4)
-    assert mosaic.read(1).tolist() == np.hstack([left, right]).tolist()
-    assert tuple(mosaic.transform)[:6] == (1.0, 0.0, 447000.0, 0.0, -1.0, 4641000.0)
-
-
-def test_mosaic_rasters_refuses_tiles_whose_empty_value_differs(folder_collection, tmp_path):
-    root = tmp_path / "tiles"
-    root.mkdir()
-    _tile(root / "a.tif", 447000.0, [7] * 16, nodata=0)
-    _tile(root / "b.tif", 447004.0, [9] * 16, nodata=255)
-    tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
-    with pytest.raises(ValueError, match="differ in nodata"):
-        run_node("mosaic-rasters", tiles, helpers)
-
-
-def test_mosaic_rasters_names_a_tile_that_is_not_georeferenced(folder_collection, tmp_path):
-    import numpy as np
-    import rasterio
-
-    root = tmp_path / "tiles"
-    root.mkdir()
-    _tile(root / "a.tif", 447000.0, [7] * 16)
-    with rasterio.open(root / "plain.tif", "w", driver="GTiff", width=2, height=2, count=1, dtype="uint8") as dst:
-        dst.write(np.zeros((2, 2), dtype=np.uint8), 1)
-    tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
-    with pytest.raises(ValueError, match="plain.tif cannot be placed on a map: not georeferenced"):
-        run_node("mosaic-rasters", tiles, helpers)

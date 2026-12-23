@@ -63,8 +63,8 @@ def media_dir_for(user_key: str | None, *, kept: str | None = None) -> str | Non
     made for this run alone, when no name is given: never after the sign-in,
     since the URLs of the rows it derives name the folder. None with no key.
     Every node gets one, not only one that loads a collection: a node
-    downstream of a Data Loading node writes the frames or the mosaic, and
-    never names the collection itself. A run that serves a hosted guest, in
+    downstream of a Data Loading node writes the frames, and never names the
+    collection itself. A run that serves a hosted guest, in
     their request or on a thread of its own (``visitor_copies.media_visitor``),
     has its folder in that guest's own, which the media route reads for that
     guest alone: a step of their own copy's or own new dataflow's dashboard

@@ -22,7 +22,7 @@ Tile2Net, by VIDA-NYU, is a model of the Model Catalog that finds the sidewalks,
 
 ### What Extract Sidewalks needs
 
-- One input: an RGB GeoTIFF with 8-bit red, green and blue bands, a coordinate system and a georeferencing transform, at about 0.3 m a pixel. For an area in Cook County, Illinois, the photo comes from the Discovery Catalog's Cook County Aerial Imagery 2025 source (Aerial photo, 0.3 m a pixel by default), which the person downloads on that source's page, since no tool reaches it. It lands in the Data Catalog as a collection of one raster: a Data Loading node gives its row, and Media's Mosaic Rasters node (`curio.media/mosaic-rasters`), wired from that node, gives the raster wired into Extract Sidewalks. Elsewhere, the photo is a GeoTIFF uploaded to the Data Catalog, or fetched from its link by the Discovery Catalog's Direct URL source, and its Data Loading node is wired into Extract Sidewalks. A coarser photo runs, and the run prints a note: narrow sidewalks may be missed.
+- One input: an RGB GeoTIFF with 8-bit red, green and blue bands, a coordinate system and a georeferencing transform, at about 0.3 m a pixel. For an area in Cook County, Illinois, the photo comes from the Discovery Catalog's Cook County Aerial Imagery 2025 source (Aerial photo, 0.3 m a pixel by default), which the person downloads on that source's page, since no tool reaches it. It lands in the Data Catalog as a collection of one raster: a Data Loading node gives its row, and a Python Computation node after it returns `rasterio.open(input_0["path"].iloc[0])`, the raster wired into Extract Sidewalks. Elsewhere, the photo is a GeoTIFF uploaded to the Data Catalog, or fetched from its link by the Discovery Catalog's Direct URL source, and its Data Loading node is wired into Extract Sidewalks. A coarser photo runs, and the run prints a note: narrow sidewalks may be missed.
 - Its code is one call of `run_tile2net`, handed `curio_load_model("model.curio.tile2net")` and `curio_output_file`. Keep the call; change what it does through its widget.
 - `max_windows`, a number, 48 by default: the most windows one run reads. The photo is read on the zoom-19 map tiles, about 57 m a side at Chicago's latitude, 4 by 4 tiles a window, so an area needs about one window for each 230 by 230 m there. A window takes about ten seconds on a CPU and far less with a GPU, so 48 windows take eight minutes or more where Curio runs on a CPU.
 - `run_tile2net` reads at most `max_windows`. The package's `run_city_tile2net`, called with the same first three arguments, reads up to 16 batches of 48 windows in one run, for a city's photo where the run may take that long.
@@ -44,7 +44,7 @@ Each id comes from its feature's shape: `seg-`, `sw-` or `cw-` and 12 hexadecima
 
 ## Screen Tiles
 
-Wire the node that hands Extract Sidewalks its photo, its Data Loading node or Mosaic Rasters, to its first circle and Extract Sidewalks to its second: the photo must be the one Extract Sidewalks read. Its code is one call of `screen_tiles`, and its widgets:
+Wire the node that hands Extract Sidewalks its photo to its first circle and Extract Sidewalks to its second: the photo must be the one Extract Sidewalks read. Its code is one call of `screen_tiles`, and its widgets:
 
 - `seed`, a number, 709 by default: fixes every draw, so a rerun gives the same screen.
 - `excluded`, a text list, empty by default: tiles kept out of the screen with their neighbors, each by its `tile_id`, such as tiles already reviewed.

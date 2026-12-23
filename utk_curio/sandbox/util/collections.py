@@ -412,10 +412,10 @@ def make_collection_helpers(resolve_index, collections, media_dir, *, output_dir
         }
 
     def curio_output_file(name):
-        """A path to write a file this node returns, such as a mosaic's VRT."""
+        """A path to write a file this node returns, such as a raster."""
         name = str(name)
         if not _OUTPUT_NAME_RE.match(name):
-            raise ValueError("an output file name is one plain name, like mosaic.vrt")
+            raise ValueError("an output file name is one plain name, like heights.tif")
         folder = output_dir or (os.path.join(media_dir, "outputs") if media_dir else None)
         if not folder:
             raise RuntimeError("This node has nowhere to write an output file.")

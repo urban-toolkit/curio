@@ -7,16 +7,15 @@
   "createdAt": "2026-09-27T00:00:00Z",
   "dependencies": {
     "js": {},
-    "packages": {"curio.rasterization@1": "*"},
+    "packages": {},
     "python": {
       "av": ">=15.0",
       "geopandas": ">=1.1.3",
       "numpy": "",
-      "pandas": ">=3.0.2",
-      "rasterio": ">=1.4"
+      "pandas": ">=3.0.2"
     }
   },
-  "description": "Nodes for collections of images, video, audio and rasters added from the Discovery Catalog: sample a video's frames, split recordings into windows with their levels, cut videos into blocks, and mosaic raster tiles into one raster. Each takes the rows Data Loading returns for a collection and returns rows or a raster the other nodes already read.",
+  "description": "Nodes for collections of video and audio added from the Discovery Catalog: sample a video's frames, split recordings into windows with their levels, and cut videos into blocks. Each takes the rows Data Loading returns for a collection and returns rows the other nodes already read.",
   "id": "curio.media",
   "license": "MIT",
   "name": "Media",
@@ -25,6 +24,12 @@
   ],
   "publisher": "Curio",
   "readOnly": true,
+  "removed": [
+    {
+      "id": "mosaic-rasters",
+      "message": "Mosaic Rasters was removed. To see a raster collection, name its table as an Autark map's basemap; to analyze its files, open them in a Python node with rasterio."
+    }
+  ],
   "templates": [
     {
       "category": "computation",
@@ -177,36 +182,6 @@
           "options": {"step": 1}
         }
       ]
-    },
-    {
-      "category": "computation",
-      "dataflowCategories": {
-        "dataTypes": ["Rasters"]
-      },
-      "description": "Combine a raster collection's tiles, or a filtered set of them, into one virtual mosaic that any RASTER node reads. The tiles must share CRS, resolution, bands and data type.",
-      "editor": "code",
-      "engine": "python",
-      "hasCode": true,
-      "hasGrammar": false,
-      "hasWidgets": false,
-      "icon": null,
-      "iconRef": "fa-solid:border-all",
-      "id": "mosaic-rasters",
-      "inputPorts": [
-        {
-          "cardinality": "1",
-          "types": ["GEODATAFRAME", "DATAFRAME"]
-        }
-      ],
-      "label": "Mosaic Rasters",
-      "behavior": "code",
-      "outputPorts": [
-        {
-          "cardinality": "1",
-          "types": ["RASTER"]
-        }
-      ],
-      "source": "sources/mosaic-rasters.py"
     }
   ],
   "version": "1.0.0"

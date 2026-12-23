@@ -10,10 +10,6 @@ the folder of the node's run, named after its file and where it starts.
 every one, for Sample Video Frames and Split Video, and for SAM 3's Track
 Objects (``model.curio.sam3@1``, which names Media in
 ``dependencies.packages``).
-
-Mosaic Rasters calls Rasterization's ``scout_rasters.mosaic``
-(``curio.rasterization@1``, which the package names in
-``dependencies.packages``).
 """
 
 import contextlib

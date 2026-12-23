@@ -533,7 +533,7 @@ class TheRasterRouteTest(StoreTestCase):
             self.assertEqual(envelope["meta"], described)
 
     def test_a_virtual_raster_is_served_as_a_geotiff(self):
-        """geotiff.js reads no VRT, which is what Mosaic Rasters returns."""
+        """geotiff.js reads no VRT, which a node may return."""
         import rasterio
         from rasterio.io import MemoryFile
 
@@ -595,7 +595,7 @@ class ARasterOutputAfterAReopenTest(StoreTestCase):
     reads are refused there and read the saved output in place, from the file
     its owner's Data Catalog keeps, which the backend names
     (``projects/storage.saved_output_file``). For a raster that file is the
-    raster's own, a GeoTIFF or the VRT Mosaic Rasters writes, possibly with no
+    raster's own, a GeoTIFF or a VRT the node wrote, possibly with no
     extension. A reader of parquet and JSON only would answer 404 on
     ``/raster`` and fail a Python node downstream with "No artifact with id".
     """
@@ -672,7 +672,7 @@ class ARasterOutputAfterAReopenTest(StoreTestCase):
         self.assertEqual(response.status_code, 404, why(response))
 
     def test_the_raster_route_serves_a_saved_virtual_raster(self):
-        """Mosaic Rasters returns a VRT; its saved file is the VRT's XML."""
+        """The saved file of a node that returned a VRT is the VRT's XML."""
         from rasterio.io import MemoryFile
 
         vrt = (
