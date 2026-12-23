@@ -217,43 +217,32 @@ describe("the card of the fixes in a network of lines", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("while one Undo runs says so in its place and lets no other start, and drops what the fix was told before", async () => {
+  it("while one Undo runs says so in its place and lets no other start", async () => {
     let answered: (value: unknown) => void = () => undefined;
-    const onUndo = jest
-      .fn()
-      .mockRejectedValueOnce(new Error(BUILDS_ON))
-      .mockImplementationOnce(() => new Promise((resolve) => (answered = resolve)));
+    const onUndo = jest.fn(() => new Promise((resolve) => (answered = resolve)));
     render(card(SEVEN_FIXES, { onUndo }));
     await clicks(undoOf(2));
-    expect(within(rowOf(2)).getByRole("alert")).toHaveTextContent(BUILDS_ON);
 
-    await clicks(undoOf(2));
     const busy = within(rowOf(2)).getByRole("button", { name: `Undoing: ${titleOfFix(2)}` });
     expect(busy).toHaveTextContent(/^Undoing…$/);
-    expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getAllByRole("button")).toHaveLength(8);
     for (const button of screen.getAllByRole("button")) expect(button).toBeDisabled();
     fireEvent.click(undoOf(5));
     fireEvent.click(undoAll()!);
-    expect(onUndo).toHaveBeenCalledTimes(2);
+    expect(onUndo).toHaveBeenCalledTimes(1);
 
     await act(async () => answered(answerTo(UNDO_ONE)));
     for (const button of screen.getAllByRole("button")) expect(button).toBeEnabled();
   });
 
-  it("while Undo all runs says so in its place, and drops what each fix was told before", async () => {
+  it("while Undo all runs says so in its place", async () => {
     let answered: (value: unknown) => void = () => undefined;
-    const onUndo = jest
-      .fn()
-      .mockRejectedValueOnce(new Error(BUILDS_ON))
-      .mockImplementationOnce(() => new Promise((resolve) => (answered = resolve)));
+    const onUndo = jest.fn(() => new Promise((resolve) => (answered = resolve)));
     render(card(SEVEN_FIXES, { onUndo }));
-    await clicks(undoOf(2));
     await clicks(undoAll()!);
 
     expect(screen.getByRole("button", { name: "Undoing…" })).toBeDisabled();
     for (const n of [1, 2, 4, 5, 6, 7, 8]) expect(undoOf(n)).toBeDisabled();
-    expect(screen.queryByRole("alert")).toBeNull();
 
     await act(async () => answered(answerTo(UNDO_ALL)));
     expect(undoAll()).toBeEnabled();
@@ -261,61 +250,36 @@ describe("the card of the fixes in a network of lines", () => {
 });
 
 describe("why a fix was not undone", () => {
-  it("is under the fix's row once its own Undo is refused, and the fix keeps its Undo", async () => {
-    render(card(SEVEN_FIXES, { onUndo: jest.fn().mockRejectedValue(new Error(BUILDS_ON)) }));
-    await clicks(undoOf(2));
-
-    expect(within(rowOf(2)).getByRole("alert")).toHaveTextContent(BUILDS_ON);
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(undoOf(2)).toBeEnabled();
-    expect(undoAll()).toHaveTextContent("Undo all 7");
-  });
-
-  it("is under the row of the fix an Undo of all left, the others undone", async () => {
-    const onUndo = jest.fn().mockResolvedValue(answerTo(UNDO_ALL_BUT_ONE));
-    const { rerender } = render(card(SEVEN_FIXES, { onUndo }));
-    await clicks(undoAll()!);
-    // The chat is read again after the Undo, and hands the card as it left it.
-    rerender(card(cardAfter(UNDO_ALL_BUT_ONE), { onUndo }));
-
+  it("is what the chat keeps by the fix's number, under its row, while the fix stands", () => {
+    const refusalOfFix = jest.fn((n: number) => (n === KEPT.n ? KEPT.message : null));
+    const { rerender } = render(card(cardAfter(UNDO_ALL_BUT_ONE), { refusalOfFix }));
     expect(KEPT.n).toBe(2);
     expect(within(rowOf(2)).getByRole("alert")).toHaveTextContent(KEPT.message);
     expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(refusalOfFix).not.toHaveBeenCalledWith(3);
     expect(undoOf(2)).toBeEnabled();
     expect(screen.getAllByText("Undone")).toHaveLength(6);
     expect(undoAll()).toBeNull();
     expect(screen.getByText("4 edits in its list, each labelled Network Fixer.")).toBeInTheDocument();
 
     // Undone since, by whoever undid it, the fix has nothing more to say.
-    rerender(card(cardAfter(UNDO_ALL), { onUndo }));
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("is what the chat keeps, by the fix's number, on a card drawn anew", () => {
-    const refusalOfFix = jest.fn((n: number) => (n === 2 ? KEPT.message : null));
-    const { rerender } = render(card(cardAfter(UNDO_ALL_BUT_ONE), { refusalOfFix }));
-    expect(within(rowOf(2)).getByRole("alert")).toHaveTextContent(KEPT.message);
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(refusalOfFix).not.toHaveBeenCalledWith(3);
-
     rerender(card(cardAfter(UNDO_ALL), { refusalOfFix }));
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("is on the card itself, in no row, when the whole Undo is refused", async () => {
+  it("is on the card itself, in no row, when the whole Undo was refused", () => {
     const why = "The dataflow could not be written. Nothing was undone.";
-    const { unmount } = render(card(SEVEN_FIXES, { onUndo: jest.fn().mockRejectedValue(new Error(why)) }));
-    await clicks(undoAll()!);
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(screen.getByRole("alert")).toHaveTextContent(why);
-    expect(screen.getByRole("alert").closest("li")).toBeNull();
-    unmount();
-
-    // As the chat keeps it, on a card drawn anew.
     render(card(SEVEN_FIXES, { refusal: why }));
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(screen.getByRole("alert")).toHaveTextContent(why);
     expect(screen.getByRole("alert").closest("li")).toBeNull();
+  });
+
+  it("is the chat's to keep, and the card offers every Undo again", async () => {
+    render(card(SEVEN_FIXES, { onUndo: jest.fn().mockRejectedValue(new Error(BUILDS_ON)) }));
+    await clicks(undoOf(2));
+    for (const button of screen.getAllByRole("button")) expect(button).toBeEnabled();
+    expect(undoAll()).toHaveTextContent("Undo all 7");
   });
 });
 

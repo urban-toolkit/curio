@@ -181,8 +181,8 @@ export const AgentChangeCard: React.FC<{
       {busy ? "Undoing…" : "Undo"}
     </button>
   ) : null;
-  // A network's change: its fixes, whose rows hold their own Undos and what
-  // each was told, or its node's Save output.
+  // A network's change: its fixes, whose rows hold their own Undos, or its
+  // node's Save output.
   const network = part.kind === "network" ? part.network : undefined;
   const fixes = network && "fixes" in network ? network : null;
   const save = network && "save" in network ? network.save : null;
@@ -273,7 +273,6 @@ export const AgentChangeCard: React.FC<{
           network={fixes}
           undone={undone}
           onUndo={onUndo}
-          refusal={refusal}
           refusalOfFix={refusalOfFix}
         />
       ) : (
@@ -299,7 +298,7 @@ export const AgentChangeCard: React.FC<{
           {keptLine}
         </>
       )}
-      {said && !fixes ? (
+      {said ? (
         <div className={styles.error} role="alert">
           {said}
         </div>
