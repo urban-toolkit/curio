@@ -2,9 +2,9 @@
 
 A mutate tool that changes the dataflow lands as soon as its checks pass:
 ``dashboard.write``, ``node.content.write``, ``node.settings.write``,
-``node.create``, ``dataflow.plan.write``, ``scenario.duplicate`` and
-``view.select``, and the runtime's own writes of them (a delegated node's
-code, notes, a validated node's code). Each
+``node.create``, ``dataflow.plan.write``, ``scenario.duplicate``,
+``view.select`` and ``network.fix``, and the runtime's own writes of them (a
+delegated node's code, notes, a validated node's code). Each
 lands through the dataflow's doc (``dataflow_docs.write``), the agent the
 origin of its transaction, so every tab bound to the doc gets it at once and
 the history records it as the agent's (``collaboration/history.py``: "Node
@@ -89,6 +89,7 @@ from utk_curio.backend.app.agents.application import spec_reads as agents_spec_r
 from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
+from utk_curio.backend.app.agents.application.proposals import network_fixes as agents_network_fixes
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
 from utk_curio.backend.app.agents.domain import agent_text
@@ -106,6 +107,7 @@ from utk_curio.common import shared_constants
 CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
 DASHBOARD = "dashboard"
 SELECTION = "selection"
+NETWORK = "network"
 KIND_OF_TOOL = {
     "dashboard.write": DASHBOARD,
     "node.content.write": CONTENT,
@@ -114,6 +116,7 @@ KIND_OF_TOOL = {
     "dataflow.plan.write": PLAN,
     "scenario.duplicate": SCENARIO,
     "view.select": SELECTION,
+    "network.fix": NETWORK,
 }
 #: The tools whose work lands as the agent's change, as
 #: ``src/contracts/agentChanges.json`` names them, which the review card reads
@@ -155,9 +158,9 @@ def wait_for_people(project_id: str, node_ids: list, asker=None, *, sign_in: str
 def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
     """Land the change *proposal* holds, which its mint checked against
     *spec*, the dataflow it read; *part* is what its card shows. Waits first
-    while a person holds a node it changes. A node's content or settings, and
-    the dashboard's tiles, land held by the change's agent in the room
-    (:func:`_land_held`); a new node,
+    while a person holds a node it changes. A node's content or settings, the
+    fixes of a network in its Map Editor, and the dashboard's tiles, land held
+    by the change's agent in the room (:func:`_land_held`); a new node,
     a plan and a scenario's copy land as that agent's actions, one at a time,
     each new node dragged in (:func:`_land_played`). Returns the tool's ``(status, text
     for the model, the change's card)``: :data:`LANDED`, or ``refused`` with
@@ -171,6 +174,8 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_content)
     if kind == SETTINGS:
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_settings)
+    if kind == NETWORK:
+        return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_network_fixes.land)
     lander = {NODE: agents_apply.land_node, PLAN: agents_plans._land_dataflow_plan,
               SCENARIO: agents_duplicates.land}[kind]
     return _land_played(user_key, project_id, loop_ctx, spec, proposal, part, lander)
@@ -244,7 +249,7 @@ def _writes_of(spec: dict, proposal: dict) -> str:
     """What a held change writes on its nodes, as the agent's lock and state
     say it: a node's code or spec, its widgets' values or its settings, or the
     dashboard's pins and tiles."""
-    if proposal["tool"] == "node.content.write":
+    if proposal["tool"] == "node.content.write" or KIND_OF_TOOL[proposal["tool"]] == NETWORK:
         return agents_room.content_writes(spec, proposal["nodeId"])
     if KIND_OF_TOOL[proposal["tool"]] == DASHBOARD:
         return agent_peers.PINS
@@ -265,7 +270,7 @@ def _nodes_it_changes(proposal: dict) -> list:
     ones a plan removes."""
     if proposal["tool"] == "dashboard.write":
         return [tile["id"] for tile in proposal.get("tiles") or []]
-    if proposal["tool"] in ("node.content.write", "node.settings.write"):
+    if proposal["tool"] in ("node.content.write", "node.settings.write", "network.fix"):
         return [proposal["nodeId"]]
     if proposal["tool"] == "dataflow.plan.write":
         return list((proposal.get("plan") or {}).get("removeNodes") or [])

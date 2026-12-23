@@ -466,6 +466,51 @@ class TestChecksBudget:
             max_bytes=content.PLAN_TAIL_MAX_BYTES)]
 
 
+class TestFixesBudget:
+    """network.fix's fixes, and the places it leaves, name lines by their ids,
+    and get the budget a selection's values get: a call of one fix more than
+    the tool makes, its ids as long as a line's may be, reaches the tool,
+    whose refusal names the count. The params beside them keep the classic cap."""
+
+    LISTS = "params.fixes and params.left"
+    LINE = "w" * 256
+
+    def _request(self, fixes, **params):
+        return {"tool": "network.fix", "params": {
+            "nodeId": "walks-map", "fixes": [{"fix": "snap", "line": self.LINE, "to": self.LINE}] * fixes,
+            "left": [{"lines": [self.LINE, self.LINE], "why": "cross on a bridge"}] * 20, **params}}
+
+    def test_fifty_one_fixes_reach_the_tool_whose_own_cap_refuses_them(self):
+        request = self._request(51)
+        body = json.dumps({"toolRequest": request})
+        assert content.TAIL_MAX_BYTES < len(body.encode()) <= content.PLAN_TAIL_MAX_BYTES
+        (part,) = content.parse_parts(body)
+        assert part == {"type": "toolRequest", **request}
+
+    def test_fixes_past_the_budget_are_refused_by_their_bytes(self):
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        request = self._request(500)
+        assert content.parse_parts(json.dumps({"toolRequest": request})) is None
+        _, errors = content.parse_tool_request_verbose(request)
+        lists = [request["params"][name] for name in ("fixes", "left")]
+        assert errors == [agent_text.message(
+            "request.fixes-too-big", lists=self.LISTS, values_bytes=sum(len(json.dumps(one).encode()) for one in lists),
+            max_bytes=content.PLAN_TAIL_MAX_BYTES)]
+
+    def test_a_layer_beside_them_keeps_the_classic_cap(self):
+        from utk_curio.backend.app.agents.domain import agent_text
+
+        layer = "x" * 2000
+        request = self._request(1, layer=layer)
+        assert content.parse_parts(json.dumps({"toolRequest": request})) is None
+        _, errors = content.parse_tool_request_verbose(request)
+        rest = {"nodeId": "walks-map", "layer": layer}
+        assert errors == [agent_text.message(
+            "request.params-beside-fixes-too-big", lists=self.LISTS, rest_bytes=len(json.dumps(rest).encode()),
+            max_bytes=1024)]
+
+
 class TestTailInstruction:
     def test_grantless_instruction_is_byte_identical(self):
         # Regression pin (dev/41): runs without grants are unchanged from T2.

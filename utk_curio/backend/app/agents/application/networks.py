@@ -1,14 +1,15 @@
-"""The lines an Autark map draws, as ``network.check`` checks them, and the
-features of a map a Map Editor feeds, as ``view.select`` picks them.
+"""The lines an Autark map draws, as ``network.check`` checks them and
+``network.fix`` mends them (``proposals/network_fixes.py``), and the features
+of a map a Map Editor feeds, as ``view.select`` picks them.
 
 A map shows a Map Editor's edits before any run (``editFeedsOf`` in
-``utils/editFeatures/mapEditsPreview.ts``), so both tools read the Map
+``utils/editFeatures/mapEditsPreview.ts``), so each tool reads the Map
 Editor's stored input with the edits its code holds now, never its stored
 output, which every edit leaves behind. A map no Map Editor feeds is read from
 its own stored input. Which of them bring the layer a call names is
 :func:`map_of` and :meth:`DrawnMap.feeds_of`; whose results they are is
 ``node_outputs.for_everyone``, since everyone in the dataflow sees what comes
-of either tool. The sandbox's read ``map.network`` makes each read
+of each tool. The sandbox's read ``map.network`` makes each read
 (:func:`ask`), the geometry among it: this process opens no node data.
 
 What ``network.check`` answers holds ids, numbers, the kinds of the problems
@@ -38,13 +39,15 @@ LEAST_TOLERANCE, MOST_TOLERANCE = 0.5, 10
 
 
 class Refused(Exception):
-    """Nothing is read: *text* says why, a refusal of the call's parameters
-    when *params*."""
+    """Nothing is read, or written: *text* says why, a refusal of the call's
+    parameters when *params*, and *card* is what the chat shows of it, None
+    for nothing."""
 
-    def __init__(self, text: str, *, params: bool = False):
+    def __init__(self, text: str, *, params: bool = False, card: Optional[dict] = None):
         super().__init__(text)
         self.text = text
         self.params = params
+        self.card = card
 
 
 # ── what a document draws ────────────────────────────────────────────────────

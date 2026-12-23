@@ -680,8 +680,8 @@ def script(monkeypatch):
     return replies
 
 
-def _signed_in(flow) -> dict:
-    return {"Authorization": f"Bearer {flow.tokens['alice']}"}
+def _signed_in(flow, who="alice") -> dict:
+    return {"Authorization": f"Bearer {flow.tokens[who]}"}
 
 
 def _attached(client, flow) -> str:
@@ -693,13 +693,13 @@ def _attached(client, flow) -> str:
     return made.get_json()["attachmentId"]
 
 
-def _turn(client, flow, script, attachment_id, *replies) -> dict:
-    """A turn of the Network Fixer alice asks, whose model answers *replies*:
+def _turn(client, flow, script, attachment_id, *replies, who="alice") -> dict:
+    """A turn of the Network Fixer *who* asks, whose model answers *replies*:
     text, or a call as ``(tool, params)``."""
     script.calls.clear()
     script.replies[:] = [reply if isinstance(reply, str) else "```curio.v1\n" + json.dumps(
         {"toolRequest": {"tool": reply[0], "params": reply[1]}}) + "\n```" for reply in replies]
-    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run", headers=_signed_in(flow),
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run", headers=_signed_in(flow, who),
                       json={"message": "Check the walks."})
     assert ran.status_code == 200, ran.get_data(as_text=True)
     return ran.get_json()
