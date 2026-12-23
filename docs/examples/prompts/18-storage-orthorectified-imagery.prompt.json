@@ -4,23 +4,27 @@
   "version": 1,
   "source": {
     "path": "docs/examples/18-storage-orthorectified-imagery.json",
-    "sha256": "0647cdde016ebd023eab2f4660807eb9adae91e70e2af681522f63bfdd075f6c",
+    "sha256": "2fe523c75fa1990a837fc7a8ce92c99d71cce5c89fdb63d3b27905f6d1c0555b",
     "walkthrough": "docs/examples/18-storage-orthorectified-imagery.md"
   },
-  "prompt": "Load the Example drone orthoimagery collection from the Data Catalog: drone GeoTIFF tiles over the Chicago Loop, organized by year. Map every tile's footprint coloured by year with Vega-Lite. Then keep only the 2024 tiles, mosaic them into one raster, compute the mean of each band of that mosaic, and show the summary as a table.",
+  "prompt": "Load the Example drone orthoimagery collection from the Data Catalog: drone GeoTIFF tiles over the Chicago Loop, organized by year. Map every tile's footprint coloured by year with Vega-Lite. Then keep only the 2024 tiles, draw their photos on an Autark map with their footprints over them, compute the mean of each band over all the pixels of those tiles, and show the means as a table.",
   "context": null,
   "required": {
     "datasets": [
       "data.curio.storage-orthos"
     ],
-    "packages": [
-      "curio.media@1",
-      "curio.rasterization@1"
-    ],
+    "packages": [],
     "paths": []
   },
   "expected": {
     "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
       {
         "ref": "loader1",
         "type": "curio.builtin/data-loading",
@@ -43,24 +47,17 @@
         "hasContent": true
       },
       {
-        "ref": "visualization1",
+        "ref": "visualization2",
         "type": "curio.builtin/vis-simple",
         "role": "visualization",
         "executable": false,
         "hasContent": false
       },
       {
-        "ref": "visualization2",
+        "ref": "visualization3",
         "type": "curio.builtin/vis-vega",
         "role": "visualization",
         "executable": false,
-        "hasContent": true
-      },
-      {
-        "ref": "analysis3",
-        "type": "curio.media/mosaic-rasters",
-        "role": "analysis",
-        "executable": true,
         "hasContent": true
       }
     ],
@@ -72,22 +69,22 @@
       },
       {
         "from": "loader1",
-        "to": "visualization2",
+        "to": "visualization3",
         "kind": "data"
       },
       {
         "from": "analysis1",
-        "to": "analysis3",
-        "kind": "data"
-      },
-      {
-        "from": "analysis2",
         "to": "visualization1",
         "kind": "data"
       },
       {
-        "from": "analysis3",
+        "from": "analysis1",
         "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization2",
         "kind": "data"
       }
     ],
@@ -103,17 +100,24 @@
   "execution": {
     "mode": "sandbox",
     "browserOnlyKinds": [
+      "curio.builtin/autk-grammar",
       "curio.builtin/vis-simple",
       "curio.builtin/vis-vega"
     ],
     "notes": null
   },
   "capability": {
-    "tier": "T1",
+    "tier": "T3",
     "needs": [
-      "package-enlist:templates"
+      "gpu"
     ],
-    "skip": []
+    "skip": [
+      {
+        "when": "gpu",
+        "reason": "The Autark map needs hardware WebGPU; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      }
+    ]
   },
   "thresholds": {
     "pass": 0.9,
@@ -124,7 +128,7 @@
   "split": "train",
   "review": {
     "status": "pending-owner-review",
-    "draftedBy": "claude-opus-5-5 from the example JSON and its walkthrough, 2026-09-28",
+    "draftedBy": "claude-opus-5-5 from the example JSON and its walkthrough, 2026-09-28; its photos on an Autark map and its band means file by file, 2026-12-22",
     "reviewedBy": null,
     "reviewedAt": null
   },
@@ -139,5 +143,5 @@
       }
     ]
   },
-  "notes": "A rasters collection read in place: footprints on a map, then one year mosaicked by a package node."
+  "notes": "A rasters collection read in place: footprints on a map, then one year's files drawn as one image on an Autark map and averaged file by file."
 }

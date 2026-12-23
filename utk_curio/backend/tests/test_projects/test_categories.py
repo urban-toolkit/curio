@@ -33,7 +33,8 @@ placed by the same rules (2026-11-18): its render pass is a GPU compute,
 and so is example 38, Back Bay's and the Loop's solstice sun (2026-11-18).
 Example 39, the sidewalk problems in the Loop, is placed by the same rules
 (2026-11-19), and so is example 40, the Loop's tallest buildings in two linked
-views (2026-12-19).
+views (2026-12-19). Example 18 gained ``Autark`` and ``Geometries`` with the
+Autark map that draws its photos (2026-12-22).
 The automatic sections must reproduce it from the files alone, and the
 hand-set ones live in the files themselves.
 """
