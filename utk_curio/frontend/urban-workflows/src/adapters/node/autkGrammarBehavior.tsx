@@ -117,7 +117,7 @@ import {
     type HandedFeature, type MapDrawing, type MapLayerState, type MapTableState,
 } from './autkMapState';
 import {
-    agentTilesOn, emptiedSelect, selectsAfterDraw, tagsHoldOthers, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit,
+    agentTilesOn, emptiedSelect, selectsAfterDraw, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit,
     tilesPutBack, tilesTold, type AgentTiles, type TileMap,
 } from './autkTileSelection';
 import {
@@ -1007,21 +1007,19 @@ export const useAutkGrammarBehavior = (
         return agentTilesOn(map, entry);
     };
     /**
-     * On each map *grammar* drew of *spec* in *panes*, the tiles its tags hold
-     * take the place of an agent's selection that this tab has yet to show
-     * there, when they are others, as a person's pick in this tab would: a
-     * page opened again shows what the next run reads. Not while this tab
-     * waits to write that selection into the tags (`awaitAgentSelection`),
-     * which hold an older one until then.
+     * On each map *grammar* drew of *spec* in *panes*, a person's tiles that
+     * the tags on the node put back (`tilesPutBack`) take the place of an
+     * agent's selection that this tab has yet to show there, as a person's
+     * pick in this tab would: a page opened again shows what the next run
+     * reads. Not while this tab waits to write that selection into the tags
+     * (`awaitAgentSelection`), which hold an older one until then.
      */
     const letTaggedTilesStay = (grammar: unknown, spec: any, panes: ViewPanes) => {
-        const tags = tagsOnView(flowNodesRef.current ?? [], data.nodeId);
-        for (const map of tileMapsOf(grammar, spec, panes)) {
+        for (const { map, change } of tilesBackOn(grammar, spec, panes).putBack.back) {
             const key = agentKeyOfView({ kind: 'map', index: map.index }, panes);
             const agents = agentTilesFor(map, panes);
-            if (key === null || !agents || agentShownRef.current.get(key) === agents.change) continue;
-            if (agentSelectionAwaited(data.nodeId, key, agents.change)) continue;
-            if (tagsHoldOthers(tags, map, agents, panes.length <= 1)) agentDismissedRef.current.set(key, agents.change);
+            if (change !== null || key === null || !agents || agentShownRef.current.get(key) === agents.change) continue;
+            if (!agentSelectionAwaited(data.nodeId, key, agents.change)) agentDismissedRef.current.set(key, agents.change);
         }
     };
     /**

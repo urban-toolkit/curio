@@ -114,17 +114,6 @@ const tagsOfMap = (tags: readonly SelectionTag[], map: TileMap, ofOneView: boole
 const numbersIn = (tags: readonly SelectionTag[], map: TileMap): number[] =>
     tilesAt(tags.flatMap((tag) => tag.ids ?? []), map.zoom).numbers ?? [];
 
-/**
- * Whether the tags on *map* hold other tiles than the agent's selection
- * *agents*, which a draw can put back: what a person selected there instead,
- * and what the next run reads. Tags that hold no tile, as one just added does,
- * say nothing of the kind.
- */
-export function tagsHoldOthers(tags: readonly SelectionTag[], map: TileMap, agents: AgentTiles, ofOneView: boolean): boolean {
-    const numbers = numbersIn(tagsOfMap(tags, map, ofOneView), map);
-    return map.hasClick && numbers.length > 0 && !sameNumbers(agents.numbers, numbers);
-}
-
 /** The tiles a draw shows again on a map: a person's, or, by its change, those of an agent's selection the map shows. */
 export type TilesBack = { map: TileMap; numbers: number[]; change: string | null };
 
