@@ -8,6 +8,8 @@
   and its module names, for the sandbox to make importable.
 - Save into a package and an agent's package draft do not declare the
   package's own modules as PyPI dependencies.
+- A node saved into another package keeps the functions its code calls: the
+  package it is saved into depends on its own.
 
 New code is imported inside each test, so a checkout without it fails each
 test on its own instead of the whole module at collection.
@@ -523,6 +525,271 @@ def test_saving_into_a_package_does_not_declare_its_modules_as_libraries(tmp_cur
     assert "building_height" not in built.manifest.python_deps
     with zipfile.ZipFile(io.BytesIO(built.archive)) as zf:
         assert "sources/building_height/convert_to_raster.py" in zf.namelist()
+
+
+def test_a_node_named_like_a_module_of_the_package_leaves_the_module_there(tmp_curio):
+    """The package's nodes import it. Saved again, the node keeps the file it got."""
+    from utk_curio.backend.app.packages.application.factory_install import install_draft
+    from utk_curio.backend.app.packages.service import modules_for_node
+
+    module = "def labels():\n    return ['oak']\n"
+    install_package_from_archive("guest", _archive("ai.test.trees", modules={"labels.py": module}))
+    for code in ("from labels import labels\nreturn len(labels())\n", "return 2\n"):
+        built, _ = install_draft("guest", {
+            "manifest": _manifest("ai.test.trees", templates=("caller", "labels")),
+            "sources": {
+                "caller": {"filename": "caller.py", "code": ""},
+                "labels": {"filename": "labels.py", "code": code},
+            },
+            "saved": "labels",
+        }, replace=True)
+        sources = package_dir("guest", "ai.test.trees@1") / "sources"
+        assert {path.name: path.read_text(encoding="utf-8") for path in sources.iterdir()} == {
+            "caller.py": "return 1\n", "labels.py": module, "labels-2.py": code,
+        }
+        assert {t.template_id: t.source for t in built.manifest.templates} == {
+            "caller": "sources/caller.py", "labels": "sources/labels-2.py",
+        }
+        assert built.manifest.python_deps == {}
+        assert modules_for_node("guest", "ai.test.trees/caller") == _sources_of("ai.test.trees@1", "labels")
+
+
+# ---------------------------------------------------------------------------
+# Save as package node: a copy keeps the functions its code calls
+# ---------------------------------------------------------------------------
+
+#: The package the copies of these tests are saved into.
+COPIES = "ai.test.copies"
+
+
+def _add_shipped(*dir_names: str) -> None:
+    from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
+
+    for dir_name in dir_names:
+        install_package_from_directory("guest", BUILTIN_PACKAGE.parent / dir_name)
+
+
+def _copy_of(dir_name: str, template_id: str, *, needs=None) -> dict:
+    """What the page sends for a node of the shipped package *dir_name* saved
+    into ``COPIES`` (the frontend's ``buildSaveAsInstallDraft``): its template,
+    its code, and the package it is of. ``COPIES`` depends on *needs*
+    already."""
+    package = BUILTIN_PACKAGE.parent / dir_name
+    shipped = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+    template = next(t for t in shipped["templates"] if t["id"] == template_id)
+    source = package / template["source"]
+    return {
+        "manifest": {
+            **_manifest(COPIES), "templates": [template],
+            "dependencies": {"packages": needs or {}, "python": {}, "js": {}},
+        },
+        "sources": {template_id: {"filename": source.name, "code": source.read_text(encoding="utf-8")}},
+        "savedFrom": dir_name,
+    }
+
+
+def _saved_into(package_id: str, code: str, saved_from: str) -> dict:
+    """The draft of a node of *saved_from* whose code is *code*, saved into
+    the installed *package_id* over its one node."""
+    return {
+        "manifest": _manifest(package_id),
+        "sources": {"caller": {"filename": "caller.py", "code": code}},
+        "savedFrom": saved_from,
+    }
+
+
+class TestACopyKeepsTheFunctionsItsCodeCalls:
+    def test_a_spatial_join_depends_on_its_package_and_is_handed_its_function(self, tmp_curio):
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.service import modules_for_node
+
+        _add_shipped("curio.builtin@1")
+        built, _ = install_draft("guest", _copy_of("curio.builtin@1", "spatial-join"), replace=False)
+        assert built.manifest.package_deps == {"curio.builtin@1": "*"}
+        # Its function's module is that package's, not a library to install.
+        assert built.manifest.python_deps == {}
+        assert modules_for_node("guest", f"{COPIES}/spatial-join") == _sources_of("curio.builtin@1", "spatial_join")
+
+    def test_and_it_runs(self, tmp_curio, monkeypatch):
+        from utk_curio.backend.app.execution import runner
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.sandbox.app.worker import _worker_init, execute_code
+        from utk_curio.sandbox.util.db import init_db, release_connection
+        from utk_curio.sandbox.util.package_modules import shape
+        from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+        monkeypatch.setenv("CURIO_SHARED_DATA", str(tmp_curio / ".curio" / "data"))
+        release_connection()
+        init_db()
+        try:
+            _add_shipped("curio.builtin@1")
+            draft = _copy_of("curio.builtin@1", "spatial-join")
+            install_draft("guest", draft, replace=False)
+            _worker_init()
+
+            def exec_fn(endpoint, payload):
+                assert endpoint == "/exec"
+                return execute_code(
+                    payload["code"], payload["file_path"], payload["nodeType"], payload["dataType"],
+                    save_dataset=False, package_modules=shape(payload.get("package_modules")),
+                    input_slots=payload.get("input_slots"),
+                )
+
+            (template,), node_type = draft["manifest"]["templates"], f"{COPIES}/spatial-join"
+            values = {"operation": "within", "output": "counts"}
+            python = "curio.builtin/python-computation"
+            frame = "import geopandas as gpd\nfrom shapely.geometry import Point, box\nreturn gpd.GeoDataFrame({}, crs='EPSG:3857')\n"
+            spec = {"dataflow": {
+                "nodes": [
+                    {"id": "stops", "type": python, "content": frame.format(
+                        "{'stop': [1, 2, 3]}, geometry=[Point(1, 1), Point(2, 2), Point(9, 9)]")},
+                    {"id": "zones", "type": python, "content": frame.format(
+                        "{'zone': ['near', 'far']}, geometry=[box(0, 0, 5, 5), box(20, 20, 25, 25)]")},
+                    {"id": "join", "type": node_type, "content": draft["sources"]["spatial-join"]["code"],
+                     "metadata": {"widgets": [{**w, "value": values[w["name"]]} for w in template["widgets"]]}},
+                ],
+                "edges": [
+                    {"id": "e0", "source": "stops", "target": "join", "sourceHandle": "out", "targetHandle": "in"},
+                    {"id": "e1", "source": "zones", "target": "join", "sourceHandle": "out", "targetHandle": "in_1"},
+                ],
+            }}
+            roster = {
+                python: {"executable": True, "engine": "python"},
+                node_type: {"executable": True, "engine": "python", "hasWidgets": True},
+            }
+            report = runner.run_through_node("guest", "p-copy", spec, "join", exec_fn=exec_fn, templates=roster)
+            assert report["ok"] is True, report
+            joined = load_from_duckdb(report["nodes"]["join"]["output"]["path"])
+            assert dict(zip(joined["zone"], joined["point_count"])) == {"near": 2, "far": 0}
+        finally:
+            release_connection()
+
+    def test_a_node_that_calls_no_function_of_its_package_depends_on_none(self, tmp_curio):
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+
+        _add_shipped("curio.builtin@1")
+        built, _ = install_draft("guest", _copy_of("curio.builtin@1", "data-summary"), replace=False)
+        assert built.manifest.package_deps == {}
+
+    def test_a_function_its_package_has_from_another_comes_from_that_one(self, tmp_curio):
+        """Mosaic Rasters calls ``scout_rasters``, which Media has from
+        Rasterization: the copy needs nothing of Media."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.service import modules_for_node
+
+        _add_shipped("curio.rasterization@1", "curio.media@1")
+        built, _ = install_draft("guest", _copy_of("curio.media@1", "mosaic-rasters"), replace=False)
+        assert built.manifest.package_deps == {"curio.rasterization@1": "*"}
+        assert built.manifest.python_deps == {}
+        assert modules_for_node("guest", f"{COPIES}/mosaic-rasters", direct_only=True) == _sources_of(
+            "curio.rasterization@1", "scout_rasters",
+        )
+
+    def test_a_package_that_has_the_function_already_gains_no_other(self, tmp_curio):
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+
+        _add_shipped("curio.rasterization@1", "curio.media@1")
+        needs = {"curio.rasterization@1": "*"}
+        built, _ = install_draft("guest", _copy_of("curio.media@1", "mosaic-rasters", needs=needs), replace=False)
+        assert built.manifest.package_deps == needs
+
+    def test_a_node_saved_again_brings_its_packages_declarations_up_to_date(self, tmp_curio):
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+        _add_shipped("curio.builtin@1")
+        install_draft("guest", _copy_of("curio.builtin@1", "spatial-join"), replace=False)
+        copies = package_dir("guest", f"{COPIES}@1")
+        manifest = json.loads((copies / "manifest.json").read_text(encoding="utf-8"))
+        manifest["dependencies"] = {"packages": {}, "python": {"numpy": "*", "spatial_join": "*"}, "js": {}}
+        (copies / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        assert load_package_manifest(copies).python_deps == {"numpy": "*", "spatial_join": "*"}
+
+        built, _ = install_draft("guest", _copy_of("curio.builtin@1", "spatial-join"), replace=True)
+        assert built.manifest.python_deps == {"numpy": "*"}
+        assert built.manifest.package_deps == {"curio.builtin@1": "*"}
+
+    def test_a_package_its_own_needs_is_refused_and_stays_as_it_was(self, tmp_curio):
+        """Neither package could be added before the other."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+        from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+
+        install_package_from_archive("guest", _archive("ai.test.heights", modules=HEIGHTS))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.heights@1": "*"}, modules=LABELS,
+        ))
+        draft = _saved_into("ai.test.heights", "from height_labels import label\nreturn label(1)\n", "ai.test.labels@1")
+        with pytest.raises(PackageServiceError) as refused:
+            install_draft("guest", draft, replace=True)
+        assert str(refused.value) == (
+            "This node calls functions of ai.test.labels, which needs ai.test.heights, so it cannot be "
+            "saved into ai.test.heights. Save it into a new package."
+        )
+        kept = package_dir("guest", "ai.test.heights@1")
+        assert (kept / "sources" / "caller.py").read_text(encoding="utf-8") == "return 1\n"
+        assert load_package_manifest(kept).package_deps == {}
+
+    def test_but_takes_a_node_that_calls_only_its_functions(self, tmp_curio):
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+
+        install_package_from_archive("guest", _archive("ai.test.heights", modules=HEIGHTS))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.heights@1": "*"}, modules=LABELS,
+        ))
+        code = "from building_height.convert_to_raster import convert_raster\nreturn convert_raster(1)\n"
+        built, _ = install_draft("guest", _saved_into("ai.test.heights", code, "ai.test.labels@1"), replace=True)
+        assert (built.manifest.package_deps, built.manifest.python_deps) == ({}, {})
+
+    def test_and_one_that_calls_only_a_third_packages(self, tmp_curio):
+        """What the node's own package needs beside it does not count."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+
+        install_package_from_archive("guest", _archive("ai.test.heights", modules=HEIGHTS))
+        install_package_from_archive("guest", _archive("ai.test.plain"))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.heights@1": "*", "ai.test.plain@1": "*"}, modules=LABELS,
+        ))
+        code = "from building_height.convert_to_raster import convert_raster\nreturn convert_raster(1)\n"
+        built, _ = install_draft("guest", _saved_into("ai.test.plain", code, "ai.test.labels@1"), replace=True)
+        assert built.manifest.package_deps == {"ai.test.heights@1": "*"}
+
+    def test_a_copy_of_a_models_node_finds_them_without_that_model(self, tmp_curio):
+        """Image Segmentation calls ``semantic_segmentation``, which each of its
+        models has from the Segmentation package: the copy, a model package of
+        its own, needs that package and not the model it came from."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.application.store_install import remove_package
+        from utk_curio.backend.app.packages.service import modules_for_node
+
+        _add_shipped("curio.segmentation@1", "model.curio.ddrnet23-slim@1")
+        built, _ = install_draft("guest", _copy_of("model.curio.ddrnet23-slim@1", "image-segmentation"), replace=False)
+        assert (built.manifest.kind, built.manifest.package_deps) == ("model", {"curio.segmentation@1": "*"})
+        remove_package("guest", "model.curio.ddrnet23-slim@1")
+        assert modules_for_node("guest", f"{COPIES}/image-segmentation") == _sources_of(
+            "curio.segmentation@1", "semantic_segmentation",
+        )
+
+    @pytest.mark.parametrize("saved_from", ["ai.test.absent@1", "curio.builtin@7", "no package", ["curio.builtin@1"], None])
+    def test_a_package_the_account_does_not_hold_is_not_named(self, tmp_curio, saved_from):
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+
+        _add_shipped("curio.builtin@1")
+        draft = {**_copy_of("curio.builtin@1", "spatial-join"), "savedFrom": saved_from}
+        built, _ = install_draft("guest", draft, replace=False)
+        assert built.manifest.package_deps == {}
+
+    def test_an_exported_copy_names_its_package_too(self, tmp_curio):
+        from utk_curio.backend.app.packages.application.factory_install import build_draft_for_download
+
+        _add_shipped("curio.builtin@1")
+        built, cleanup = build_draft_for_download("guest", _copy_of("curio.builtin@1", "spatial-join"))
+        try:
+            with zipfile.ZipFile(built.path) as zf:
+                exported = json.loads(zf.read("manifest.json"))
+        finally:
+            cleanup()
+        assert exported["dependencies"] == {"packages": {"curio.builtin@1": "*"}, "python": {}, "js": {}}
 
 
 class TestAPackageDraftLeavesTheOwnModulesOut:

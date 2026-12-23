@@ -9,9 +9,9 @@
  * input with the edits its code holds (`mapEditsPreview`), so an edit shows
  * at once, and hands on what it was fed: the edits the last Commit ran.
  */
-import { EdgeType, NodeType } from "../../constants";
+import { EdgeType } from "../../constants";
 import { isInteractionEdge as followsInteractionRule } from "../../contracts/interactionEdges";
-import { isAutarkNodeType } from "../../registry/declaredNodes";
+import { isAutarkNodeType, isMapEditorNodeType } from "../../registry/declaredNodes";
 import { getUnversionedFlowNodeType } from "../flowNodeCanonicalType";
 import { readEditFeaturesCode, type EditFeaturesSettings } from "./editFeatures";
 
@@ -23,8 +23,8 @@ export function circleOf(handle: unknown): number {
 
 /** Whether *node* is an Autark node, a package's too (registry/declaredNodes). */
 export const isAutkMap = (node: any) => !!node && isAutarkNodeType(getUnversionedFlowNodeType(node));
-/** Whether *node* is a Map Editor node (its type id is still Edit Features'). */
-export const isInteraction = (node: any) => !!node && getUnversionedFlowNodeType(node) === NodeType.EDIT_FEATURES;
+/** Whether *node* is a Map Editor node (its type id is still Edit Features'), a package's too. */
+export const isInteraction = (node: any) => !!node && isMapEditorNodeType(getUnversionedFlowNodeType(node));
 
 /**
  * Whether *edge* is an interaction edge, not a data edge: the canvas's
