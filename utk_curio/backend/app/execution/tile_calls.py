@@ -26,9 +26,11 @@ The code is anyone's and this runs in the backend, so what a read costs has
 bounds of its own:
 
 - code longer than ``tile_files.MOST_CODE`` characters is not parsed;
-- code with more than :data:`MOST_CALLS` calls has none of them read;
+- code with more than ``tile_files.MOST_CALLS`` calls has none of them read;
 - a list holds numbers and texts, never another list, so no name can double
   the one above it, line after line;
+- the texts of a list have no more characters in all than a code may, however
+  often it names one of them;
 - a whole number ends at :data:`LARGEST`, which each product is held to;
 - names are worked out in the order the code gives them, each once, so a chain
   of them may have any length, and one value nests at most :data:`DEEPEST`
@@ -50,9 +52,6 @@ from utk_curio.common import shared_constants, tile_files, tile_grid
 #: The function whose calls are read, and its arguments in their order.
 FUNCTION = "curio_load_tiles"
 ARGUMENTS = ("photo", "tiles", "bounds", "zoom", "most")
-
-#: The most calls of the function that one code is read for.
-MOST_CALLS = 20
 
 #: The largest whole number that is read.
 LARGEST = 10**12
@@ -116,7 +115,7 @@ class Call:
     unread: str | None = None
 
 
-def calls_in(code: str) -> tuple[Call, ...]:
+def calls_in(code: str) -> list[Call]:
     """Every call of ``curio_load_tiles`` in *code*, in its order.
 
     *code* is a node's as its run sends it, its lines indented as the body of a
@@ -126,10 +125,10 @@ def calls_in(code: str) -> tuple[Call, ...]:
     does not parse, whose run then says what is wrong with it.
     """
     if not isinstance(code, str) or len(code) > tile_files.MOST_CODE or FUNCTION not in code:
-        return ()
+        return []
     parsed = _parsed(code)
     if parsed is None:
-        return ()
+        return []
     tree, body = parsed
     given, found = Counter(), []
     for node in ast.walk(tree):
@@ -137,11 +136,11 @@ def calls_in(code: str) -> tuple[Call, ...]:
             given[name] += 1
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == FUNCTION:
             found.append(node)
-    if given[FUNCTION] or len(found) > MOST_CALLS:
-        return ()
+    if given[FUNCTION] or len(found) > tile_files.MOST_CALLS:
+        return []
     names = _Names(given, body)
     # The walk goes level by level, and a code is read line by line.
-    return tuple(names.call(node) for node in sorted(found, key=lambda node: (node.lineno, node.col_offset)))
+    return [names.call(node) for node in sorted(found, key=lambda node: (node.lineno, node.col_offset))]
 
 
 class _Names:
@@ -198,10 +197,11 @@ class _Names:
         if isinstance(node, ast.Name):
             return self._named(node.id, line)
         if isinstance(node, (ast.List, ast.Tuple)):
-            items = []
+            items, characters = [], 0
             for item in node.elts:
                 value = self._value(item, line, depth + 1)
-                if not isinstance(value, (int, float, str)):
+                characters += len(value) if isinstance(value, str) else 0
+                if not isinstance(value, (int, float, str)) or characters > tile_files.MOST_CODE:
                     return _UNREAD
                 items.append(value)
             return tuple(items)

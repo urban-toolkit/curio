@@ -265,10 +265,13 @@ def _vega_view(spec: dict, name: str) -> _View:
     raise _Refused(agent_text.message("view-select.no-point-selection", view=name))
 
 
-def _autark_view(workflow, node: dict, name: str, params: dict) -> _View:
+def _autark_view(workflow, node: dict, name: str, params: dict, one_tables: Optional[list]) -> _View:
     """An Autark node's view: its one, else the one ``view`` names by its id;
-    a plot's ``selectFields``, or those of the map's layer, the one ``layer``
-    names when several can be selected."""
+    a plot's ``selectFields``, or those of the map's layer, the only one
+    ``layer`` may mean when several can be selected (``layers_meant``), each
+    table as it is written, or with *one_tables* as a tab reads it."""
+    from utk_curio.sandbox.reads.networks import layers_meant
+
     views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node["id"]))
     if views is None:
         raise _Refused(agent_text.message("view-select.spec-unreadable", node=name))
@@ -294,11 +297,14 @@ def _autark_view(workflow, node: dict, name: str, params: dict) -> _View:
         raise _Refused(agent_text.message("view-select.no-select-fields", view=view_name))
     table = tables[0]
     if len(tables) > 1:
-        wanted = params.get("layer")
-        table = next((one for one in tables if wanted in one.names), None)
-        if table is None:
-            raise _Refused(agent_text.message("view-select.which-layer", view=view_name, layers=", ".join(
-                repr(one.title or one.name) for one in tables)), params=True)
+        def called(one):
+            return one.written if one_tables is None else one.settled(one_tables)
+
+        meant, names = layers_meant(tables, params.get("layer"), called)
+        if len(set(map(called, meant))) != 1:
+            raise _Refused(agent_text.message("view-select.which-layer", view=view_name,
+                                              layers=", ".join(map(repr, names))), params=True)
+        table = meant[0]
     return _View(key, view_name, table.fields[0], networks.part_of(table.name),
                  table.name if view.kind == "map" else None, table=table)
 
@@ -315,13 +321,14 @@ def _declared_view(spec: dict, name: str, paths: tuple[str, ...]) -> _View:
     return _View(shared_selections.NODE_VIEW, name, found[0][0], 0, given=True)
 
 
-def _view(user_key: str, workflow, node: dict, name: str, params: dict) -> _View:
+def _view(user_key: str, workflow, node: dict, name: str, params: dict, one_tables: Optional[list] = None) -> _View:
     """The view of *node*, one of the dataflow *workflow*
     (``workflow_spec.parse_workflow_dict``), the call selects in: one its
     template declares (``view``), a Vega-Lite chart's and an Autark node's
     read as their grammars name their selections, any other's at the paths
     its declaration names. A declaration that names no key fields takes no
-    selection."""
+    selection. The layer a selection was kept under is found with the node's
+    *one_tables* (``networks.one_tables``)."""
     from utk_curio.backend.app.projects import dashboard_payload
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars, draws_with_vega_lite
 
@@ -334,7 +341,7 @@ def _view(user_key: str, workflow, node: dict, name: str, params: dict) -> _View
     if draws_with_vega_lite(node.get("type"), packages):
         return _vega_view(_spec_of(node, name), name)
     if dashboard_payload._is_autark_node(node, packages):
-        return _autark_view(workflow, node, name, params)
+        return _autark_view(workflow, node, name, params, one_tables)
     return _declared_view(_spec_of(node, name), name, declared)
 
 

@@ -517,6 +517,125 @@
   margin-top: 8px;
 }
 
+/* The fixes of a network of lines (board 3): how many edits they are in the
+   node, a row for each with its own Undo, and what the agent left. */
+.networkLine {
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--curio-text-body);
+  overflow-wrap: anywhere;
+}
+
+.networkFixes {
+  margin: 8px 0 0;
+  padding: 2px 10px;
+  list-style: none;
+  background: var(--curio-card-bg);
+  border-radius: 8px;
+}
+
+.networkFix {
+  padding: 1px 0;
+}
+
+.networkFix + .networkFix {
+  border-top: 1px solid var(--curio-border);
+}
+
+.networkFixRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.networkFixTitle {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.networkFixUndo {
+  flex: none;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid var(--curio-border);
+  border-radius: 6px;
+  background: var(--curio-card-bg);
+  color: var(--curio-text-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.networkFixUndo:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.networkFixUndone {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 20px;
+  color: var(--curio-text-secondary);
+}
+
+/* Why a fix is still there, under its row. */
+.networkFixWhy {
+  margin: 1px 0 4px;
+  overflow-wrap: anywhere;
+}
+
+/* A node's Save output turned on (board 4a): whose Data Catalog keeps what
+   it returns, by what name and when, then what to do with it next. */
+.networkSave {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 6px 10px;
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  background: var(--curio-card-bg);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.networkSaveName {
+  font-weight: 400;
+  color: var(--curio-text-secondary);
+}
+
+.networkSaveText {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.networkNextHead {
+  margin-top: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--curio-text-secondary);
+}
+
+.networkNext {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 10px 0 0;
+  padding: 8px 12px;
+  list-style: none;
+  background: var(--curio-card-bg);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .validationDetails pre {
   margin: 6px 0 0;
   max-height: 160px;

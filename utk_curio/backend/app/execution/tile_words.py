@@ -16,7 +16,7 @@ from utk_curio.backend.app.discovery.application import tile_rules
 from utk_curio.backend.app.discovery.application.tile_rules import Why
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.domain.request_form import TileSpec
-from utk_curio.common.tile_grid import TileError
+from utk_curio.common.tile_grid import Tile, TileError, tile_at
 
 
 @dataclass(frozen=True)
@@ -40,6 +40,17 @@ class Photo:
         if spec is None or spec.request is None or manifest.tile_limits is None:
             return None
         return cls(manifest.dir_name, spec.id, manifest.name, spec.request.tile, manifest.tile_limits.per_run)
+
+    @property
+    def middle(self) -> Tile:
+        """The tile under the middle of the photo, at the zoom nodes read it at."""
+        west, south, east, north = self.tile.bounds
+        return tile_at((west + east) / 2, (south + north) / 2, self.tile.zoom)
+
+    @property
+    def middle_box(self) -> tuple[float, ...]:
+        """That tile's box, in degrees as a person writes them."""
+        return tuple(round(side, 4) for side in self.middle.degrees)
 
 
 # -- which photo, and who asks ------------------------------------------------

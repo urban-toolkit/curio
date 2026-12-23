@@ -1,0 +1,37 @@
+{
+  "dataflow": {
+    "name": "Walks of a park",
+    "task": "",
+    "timestamp": 1797000000000,
+    "provenance_id": "park-walks-no-editor",
+    "nodes": [
+      {
+        "id": "walks",
+        "type": "curio.builtin/data-loading",
+        "title": "Walks",
+        "x": 0,
+        "y": 0,
+        "content": "import geopandas as gpd\nfrom shapely.affinity import translate\nfrom shapely.geometry import LineString\n\n# The walks of a small park, in metres east and north of its southwest corner.\nwalks = [\n    (\"w01\", \"paved\", \"\", [(0, 100), (100, 100), (200, 100)]),\n    (\"w02\", \"paved\", \"\", [(0, 0), (100, 0), (150, 0), (200, 0)]),\n    (\"w03\", \"paved\", \"\", [(0, 0), (0, 100)]),\n    (\"w04\", \"paved\", \"\", [(200, 0), (200, 50), (200, 100)]),\n    (\"w05\", \"gravel\", \"\", [(100, 0), (100, 98)]),\n    (\"w06\", \"gravel\", \"\", [(0, 50), (60, 50), (200, 50)]),\n    (\"w07\", \"paved\", \"\", [(10, -1), (190, -1)]),\n    (\"w08\", \"gravel\", \"\", [(140, 70), (150, 70)]),\n    (\"w09\", \"gravel\", \"\", [(150, 70), (150, 80)]),\n    (\"w10\", \"wood\", \"footbridge over w01\", [(60, 50), (60, 130)]),\n    (\"w11\", \"paved\", \"ends at the school's wall\", [(150, 0), (150, 48)]),\n]\nids, surfaces, notes, corners = zip(*walks)\n\nreturn gpd.GeoDataFrame(\n    {\"walk_id\": ids, \"surface\": surfaces, \"note\": notes},\n    geometry=[translate(LineString(line), 447800, 4636600) for line in corners],\n    crs=\"EPSG:26916\",\n).to_crs(4326)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "",
+        "metadata": {"keywords": []}
+      },
+      {
+        "id": "walks-map",
+        "type": "curio.builtin/autk-grammar",
+        "title": "Walks map",
+        "x": 800,
+        "y": 0,
+        "content": "{\n  \"map\": {\n    \"id\": \"walks\",\n    \"layerRefs\": [{\"dataRef\": \"[!! input_0:input_0 !!]\", \"title\": \"Walks\", \"isPick\": true, \"selectFields\": [\"walk_id\"]}]\n  }\n}\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "",
+        "metadata": {"keywords": []}
+      }
+    ],
+    "edges": [
+      {"id": "reactflow__edge-walksout-walks-mapin", "source": "walks", "sourceHandle": "out", "target": "walks-map", "targetHandle": "in"}
+    ]
+  }
+}

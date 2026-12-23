@@ -188,11 +188,12 @@ def _view_of(user_key: str, spec: dict, node: dict, view: Optional[str], layer: 
 
     name = str(node.get("title") or node.get("id") or "")
     workflow = parse_workflow_dict(spec)
+    ones = networks.one_tables(workflow, node["id"], ref)
     try:
-        found = view_selects._view(user_key, workflow, node, name, {"view": view, "layer": layer})
+        found = view_selects._view(user_key, workflow, node, name, {"view": view, "layer": layer}, ones)
     except view_selects._Refused as refused:
         return None, str(refused)
-    return found.on(networks.one_tables(workflow, node["id"], ref)), None
+    return found.on(ones), None
 
 
 def _view_part(found, ref) -> tuple[str, str]:

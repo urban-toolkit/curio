@@ -88,7 +88,9 @@ def _named_by(photo: Photo, call: Call) -> Tiles:
     if not call.tiles and not call.bounds:
         raise _wrong(tile_words.NONE_NAMED) if call.tiles is None else Refused(tile_words.NONE_SELECTED, in_code=False)
     try:
-        return tiles_of_ids(call.tiles, zoom) if call.tiles else tiles_of_box(call.bounds, zoom)
+        if call.tiles:
+            return tiles_of_ids(call.tiles, zoom, such_as=photo.middle.tile_id)
+        return tiles_of_box(call.bounds, zoom, such_as=photo.middle_box)
     except TileError as wrong:
         raise _wrong(tile_words.names_no_tile(wrong)) from None
 

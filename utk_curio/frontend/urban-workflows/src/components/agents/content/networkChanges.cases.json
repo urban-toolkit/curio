@@ -1,0 +1,227 @@
+{
+  "about": "The cards of network.fix, in the server's words and in the shape the page draws. The fixes are those a network of eight lines gets, a1 to h1. Each side's tests hold its half to this file: the server's titles, labels, cards and Undo answers, and the page's cards. A fix's n is its place in the call, and a fix that one before it had done already is no fix of the card, so its number is missing: here the third. The page draws a card from its network alone, never from its lines, which are for the agents.",
+  "node": { "id": "edit-1", "name": "Sidewalk network, fixed" },
+  "titles": [
+    {
+      "fix": { "n": 1, "fix": "snap", "line": "b1", "to": "a1", "kind": "snap-end", "metres": 1.8, "on": ["a1"], "lines": [], "redrew": ["b1"], "cornered": ["a1"], "added": [], "removed": [] },
+      "title": "Snapped the end of b1 onto a1",
+      "label": "Network Fixer, snap end"
+    },
+    {
+      "fix": { "n": 2, "fix": "split", "line": "c1", "to": "a1", "kind": "split", "on": [], "lines": [], "redrew": ["c1", "a1"], "cornered": [], "added": [{ "id": "new-11", "of": "c1" }, { "id": "new-12", "of": "a1" }], "removed": [] },
+      "title": "Split c1 and a1 where they cross",
+      "label": "Network Fixer, split at a crossing"
+    },
+    {
+      "fix": { "n": 4, "fix": "snap", "to": "a1", "kind": "corner", "on": ["new-12"], "lines": ["d1"], "redrew": [], "cornered": ["new-12"], "added": [], "removed": [] },
+      "title": "a1: a corner where 1 line ends on it",
+      "label": "Network Fixer, corner"
+    },
+    {
+      "fix": { "n": 5, "fix": "join", "line": "f1", "to": "a1", "kind": "join", "metres": 9.0, "on": ["new-12"], "lines": [], "redrew": ["f1"], "cornered": [], "added": [], "removed": [] },
+      "title": "Joined f1 to a1, 9 m away",
+      "label": "Network Fixer, join ends"
+    },
+    {
+      "fix": { "n": 6, "fix": "remove", "line": "e1", "to": "a1", "kind": "near-duplicate", "metres": 60.0, "on": [], "lines": [], "redrew": [], "cornered": [], "added": [], "removed": ["e1"] },
+      "title": "Removed e1, drawn twice with a1",
+      "label": "Network Fixer, drawn twice"
+    },
+    {
+      "fix": { "n": 7, "fix": "remove", "line": "g1", "shorterThan": 50, "kind": "cut-off-part", "metres": 40.0, "on": [], "lines": [], "redrew": [], "cornered": [], "added": [], "removed": ["g1"] },
+      "title": "Removed g1, cut off from the rest (40 m)",
+      "label": "Network Fixer, cut off from the rest"
+    },
+    {
+      "fix": { "n": 8, "fix": "remove", "line": "h1", "shorterThan": 20, "kind": "dead-end", "metres": 12.0, "on": [], "lines": [], "redrew": [], "cornered": [], "added": [], "removed": ["h1"] },
+      "title": "Removed the dead end h1 (12 m)",
+      "label": "Network Fixer, dead end"
+    },
+    {
+      "about": "Several lines end on one",
+      "fix": { "n": 1, "fix": "snap", "to": "1034", "kind": "corner", "on": ["1034"], "lines": ["1033", "1077"], "redrew": [], "cornered": ["1034"], "added": [], "removed": [] },
+      "title": "1034: a corner where 2 lines end on it",
+      "label": "Network Fixer, corner"
+    },
+    {
+      "about": "A cut-off part of several lines, and a length under 10 m, to a tenth",
+      "fix": { "n": 1, "fix": "remove", "line": "1389", "shorterThan": 100, "kind": "cut-off-part", "metres": 8.64, "on": [], "lines": [], "redrew": [], "cornered": [], "added": [], "removed": ["1388", "1389", "1390"] },
+      "title": "Removed 1388, 1389 and 1390, cut off from the rest (8.6 m)",
+      "label": "Network Fixer, cut off from the rest"
+    },
+    {
+      "about": "A cut-off part of more than four lines, and a length of 10 m or more, in whole metres",
+      "fix": { "n": 1, "fix": "remove", "line": "1401", "shorterThan": 100, "kind": "cut-off-part", "metres": 84.2, "on": [], "lines": [], "redrew": [], "cornered": [], "added": [], "removed": ["1401", "1402", "1403", "1404", "1405"] },
+      "title": "Removed 1401, 1402, 1403 and 2 more, cut off from the rest (84 m)",
+      "label": "Network Fixer, cut off from the rest"
+    },
+    {
+      "about": "A line drawn twice on which another ended, whose end moved to the one that stays",
+      "fix": { "n": 1, "fix": "remove", "line": "1212", "to": "1034", "kind": "near-duplicate", "metres": 60.0, "on": ["1034"], "lines": [], "redrew": ["1077"], "cornered": ["1034"], "added": [], "removed": ["1212"] },
+      "title": "Removed 1212, drawn twice with 1034, and snapped the end of 1077 onto 1034",
+      "label": "Network Fixer, drawn twice"
+    },
+    {
+      "about": "A line drawn twice on which several ended",
+      "fix": { "n": 1, "fix": "remove", "line": "1212", "to": "1034", "kind": "near-duplicate", "metres": 60.0, "on": ["1034"], "lines": [], "redrew": ["1077", "1078"], "cornered": ["1034"], "added": [], "removed": ["1212"] },
+      "title": "Removed 1212, drawn twice with 1034, and snapped the ends of 1077 and 1078 onto 1034",
+      "label": "Network Fixer, drawn twice"
+    }
+  ],
+  "fixed": {
+    "type": "change",
+    "changeId": "change-1",
+    "tool": "network.fix",
+    "kind": "network",
+    "status": "applied",
+    "summary": "7 fixes in Sidewalk network, fixed",
+    "nodeId": "edit-1",
+    "network": {
+      "by": "Network Fixer",
+      "edits": 11,
+      "fixes": [
+        { "n": 1, "title": "Snapped the end of b1 onto a1", "status": "applied" },
+        { "n": 2, "title": "Split c1 and a1 where they cross", "status": "applied" },
+        { "n": 4, "title": "a1: a corner where 1 line ends on it", "status": "applied" },
+        { "n": 5, "title": "Joined f1 to a1, 9 m away", "status": "applied" },
+        { "n": 6, "title": "Removed e1, drawn twice with a1", "status": "applied" },
+        { "n": 7, "title": "Removed g1, cut off from the rest (40 m)", "status": "applied" },
+        { "n": 8, "title": "Removed the dead end h1 (12 m)", "status": "applied" }
+      ],
+      "left": [
+        { "lines": ["d1"], "why": "ends at a wall" },
+        { "lines": ["b1", "c1"], "why": "cross on a bridge" }
+      ]
+    }
+  },
+  "undos": {
+    "about": "Each case starts from the card above as it stands, with none of its fixes undone. personEdits come after the fixes in the node's list. edits, undone and kept say what the answer's network and kept hold. A refused Undo changes nothing.",
+    "cases": [
+      {
+        "about": "One fix",
+        "asks": { "fix": 5 },
+        "status": "applied",
+        "edits": 10,
+        "undone": [5],
+        "kept": []
+      },
+      {
+        "about": "One fix that gave a1 a corner, which a later fix redrew with that corner in it",
+        "asks": { "fix": 1 },
+        "status": "applied",
+        "edits": 9,
+        "undone": [1],
+        "kept": []
+      },
+      {
+        "about": "A fix that made the line a later one ends on",
+        "asks": { "fix": 2 },
+        "refused": {
+          "status": 409,
+          "message": "\"Split c1 and a1 where they cross\" was not undone: \"Joined f1 to a1, 9 m away\" came after it and builds on it. Undo that one first."
+        }
+      },
+      {
+        "about": "A fix that only gave a line a corner, where a later one ends on that line and no edit of its own holds the corner",
+        "asks": { "fix": 4 },
+        "refused": {
+          "status": 409,
+          "message": "\"a1: a corner where 1 line ends on it\" was not undone: \"Joined f1 to a1, 9 m away\" came after it and builds on it. Undo that one first."
+        }
+      },
+      {
+        "about": "A fix that made a line a person's edit changed after",
+        "personEdits": [{ "op": "set", "ids": ["new-12"], "column": "width", "value": 3 }],
+        "asks": { "fix": 2 },
+        "refused": {
+          "status": 409,
+          "message": "\"Split c1 and a1 where they cross\" was not undone: a later edit in the list changes new-12. Take that edit out first."
+        }
+      },
+      {
+        "about": "All of them, after that same edit. The split stays, and the rest go",
+        "personEdits": [{ "op": "set", "ids": ["new-12"], "column": "width", "value": 3 }],
+        "asks": {},
+        "status": "applied",
+        "edits": 4,
+        "undone": [1, 4, 5, 6, 7, 8],
+        "kept": [
+          {
+            "n": 2,
+            "message": "\"Split c1 and a1 where they cross\" was not undone: a later edit in the list changes new-12. Take that edit out first."
+          }
+        ]
+      },
+      {
+        "about": "All of them",
+        "asks": {},
+        "status": "undone",
+        "edits": 0,
+        "undone": [1, 2, 4, 5, 6, 7, 8],
+        "kept": []
+      }
+    ]
+  },
+  "undoAnswer": {
+    "about": "The sixth Undo's answer, whole, but for the node's code. The answer to an Undo of fixes always holds network and kept, kept empty when nothing stayed.",
+    "answer": {
+      "attachmentId": "attachment-1",
+      "changeId": "change-1",
+      "status": "applied",
+      "canvas": [{ "kind": "node-content-applied", "nodeId": "edit-1", "content": "the node's code", "agent": "Undid Network Fixer's change" }],
+      "network": {
+        "by": "Network Fixer",
+        "edits": 4,
+        "fixes": [
+          { "n": 1, "title": "Snapped the end of b1 onto a1", "status": "undone" },
+          { "n": 2, "title": "Split c1 and a1 where they cross", "status": "applied" },
+          { "n": 4, "title": "a1: a corner where 1 line ends on it", "status": "undone" },
+          { "n": 5, "title": "Joined f1 to a1, 9 m away", "status": "undone" },
+          { "n": 6, "title": "Removed e1, drawn twice with a1", "status": "undone" },
+          { "n": 7, "title": "Removed g1, cut off from the rest (40 m)", "status": "undone" },
+          { "n": 8, "title": "Removed the dead end h1 (12 m)", "status": "undone" }
+        ],
+        "left": [
+          { "lines": ["d1"], "why": "ends at a wall" },
+          { "lines": ["b1", "c1"], "why": "cross on a bridge" }
+        ]
+      },
+      "kept": [
+        {
+          "n": 2,
+          "message": "\"Split c1 and a1 where they cross\" was not undone: a later edit in the list changes new-12. Take that edit out first."
+        }
+      ]
+    }
+  },
+  "saved": {
+    "about": "name is the node's name when the agent turned the toggle on, for a card whose node is gone. owner is the dataflow's owner, whoever asked: the network is kept in their Data Catalog alone, so the card names them to everyone else who reads it. exports are the names of the Data Export nodes the node feeds. The Undo of a save answers no network and no kept.",
+    "owner": {
+      "type": "change",
+      "changeId": "change-2",
+      "tool": "network.fix",
+      "kind": "network",
+      "status": "applied",
+      "summary": "Turned on Save output of Sidewalk network, fixed",
+      "nodeId": "edit-1",
+      "network": { "save": { "name": "Sidewalk network, fixed", "owner": { "account": "7", "name": "Ana" }, "exports": ["Fixed network file"] } }
+    },
+    "editor": {
+      "type": "change",
+      "changeId": "change-3",
+      "tool": "network.fix",
+      "kind": "network",
+      "status": "applied",
+      "summary": "Turned on Save output of Sidewalk network, fixed",
+      "nodeId": "edit-1",
+      "network": { "save": { "name": "Sidewalk network, fixed", "owner": { "account": "7", "name": "Ana" }, "exports": [] } }
+    },
+    "canvas": { "kind": "node-save-output-applied", "nodeId": "edit-1", "saveOutputDataset": true },
+    "undoAnswer": {
+      "attachmentId": "attachment-1",
+      "changeId": "change-2",
+      "status": "undone",
+      "canvas": [{ "kind": "node-save-output-applied", "nodeId": "edit-1", "saveOutputDataset": false }]
+    }
+  }
+}

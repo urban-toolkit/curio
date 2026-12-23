@@ -12,6 +12,7 @@ sandbox is ``test_runs/test_runs_bring_tiles.py``'s.
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -407,6 +408,14 @@ def test_a_photo_that_was_deleted_or_is_anothers_is_not_in_the_data_catalog(alic
 
     assert said(brought) == tile_words.NOT_THERE
     assert calls.made == [] and brought.refused.in_code, "the code may name another dataset"
+
+
+def test_a_photo_whose_one_row_is_gone_from_the_disk_is_not_in_the_data_catalog(alice, photo, tiles, calls):
+    """Its manifest is still there, as it is for a moment while it is deleted."""
+    Path(DatasetCatalogService(alice).get_dataset(photo)["path"]).unlink()
+
+    assert said(bring(alice, code_of(photo, tiles))) == tile_words.NOT_THERE
+    assert calls.made == []
 
 
 def test_a_photo_its_source_let_go_is_said_to_be_gone(alice, source, photo, tiles, calls, tmp_path, monkeypatch):

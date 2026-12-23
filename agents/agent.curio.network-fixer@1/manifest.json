@@ -3,7 +3,7 @@
   "name": "Network Fixer",
   "category": "view",
   "version": "1.0.0",
-  "purpose": "Check a network of lines on a map, such as sidewalks, streets or trails: find where its lines do not join up, select them for everyone, and say how to mend each.",
+  "purpose": "Check, mend and save a network of lines on a map, such as sidewalks, streets or trails: find where its lines do not join up, select them for everyone, and fix them when asked.",
   "catalog": {
     "listed": true,
     "order": 9
@@ -80,6 +80,9 @@
     },
     {
       "id": "network.check"
+    },
+    {
+      "id": "network.fix"
     }
   ],
   "runtime": {

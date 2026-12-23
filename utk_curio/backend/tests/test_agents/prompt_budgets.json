@@ -46,8 +46,8 @@
   "agent.curio.view-analyst@1 chat, native tools": 38600,
   "agent.curio.view-analyst@1 chat, native tool definitions": 15300,
   "agent.curio.view-analyst@1 view.analyze": 83800,
-  "agent.curio.network-fixer@1 chat": 50200,
-  "agent.curio.network-fixer@1 chat, native tools": 43200,
-  "agent.curio.network-fixer@1 chat, native tool definitions": 11200,
+  "agent.curio.network-fixer@1 chat": 55400,
+  "agent.curio.network-fixer@1 chat, native tools": 46200,
+  "agent.curio.network-fixer@1 chat, native tool definitions": 13900,
   "agent.curio.network-fixer@1 network.mend": 76300
 }

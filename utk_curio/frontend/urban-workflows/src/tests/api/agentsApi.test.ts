@@ -524,6 +524,14 @@ describe("agentsApi", () => {
     );
   });
 
+  it("undoChange() of one fix of a network of lines names it by its number in its body", () => {
+    agentsApi.undoChange("p1", "att 1", "c/1", false, 4);
+    expect(mockFetch).toHaveBeenCalledWith(
+      "/api/agents/projects/p1/attachments/att%201/changes/c%2F1/undo",
+      { method: "POST", body: JSON.stringify({ fix: 4 }) },
+    );
+  });
+
   it("answerPicture() posts the PNG a tab drew as image/png to the turn's picture route", () => {
     const png = new Blob([new Uint8Array([137, 80, 78, 71])], { type: "image/png" });
     agentsApi.answerPicture("p1", "att 1", "k/1", "r 1", png);

@@ -38,6 +38,11 @@ MAX_LATITUDE = 85.0511287798066
 #: of a tile, written in degrees and read back, land closer than this.
 ON_AN_EDGE = 1e-6
 
+#: The id and the box a refusal shows as right ones, for a caller that has none
+#: of its photo's own.
+AN_ID = "19/134528/194864"
+A_BOX = (-87.64, 41.87, -87.62, 41.88)
+
 _TILE_ID_RE = re.compile(
     r"(0|[1-9][0-9]?)/(0|[1-9][0-9]{0,7})/(0|[1-9][0-9]{0,7})"
 )
@@ -173,12 +178,13 @@ class Tiles:
         )
 
 
-def tile_of_id(text: Any) -> Tile:
+def tile_of_id(text: Any, such_as: str = AN_ID) -> Tile:
     """The tile a ``tile_id`` names. Anything else is refused, a leading zero
-    or a space too: a tile has one id, so that tables join on it."""
+    or a space too: a tile has one id, so that tables join on it. The refusal
+    shows the id *such_as*."""
     return _read(
         text, _TILE_ID_RE, 10,
-        "a map tile's id, which is its zoom/column/row, such as 19/134528/194864",
+        f"a map tile's id, which is its zoom/column/row, such as {such_as}",
     )
 
 
@@ -197,28 +203,30 @@ def tile_at(longitude: float, latitude: float, zoom: int) -> Tile:
     return Tile(tiles.zoom, tiles.blocks[0].first_x, tiles.blocks[0].first_y)
 
 
-def tiles_of_box(box: Any, zoom: int) -> Tiles:
+def tiles_of_box(box: Any, zoom: int, such_as: tuple[float, ...] = A_BOX) -> Tiles:
     """The tiles of *zoom* a *box* touches, given as its west, south, east and
     north in degrees: one block. A tile it only shares an edge with is not
     taken, and a box as small as one place takes one. What lies past the
-    latitude where Web Mercator ends counts as at that end."""
+    latitude where Web Mercator ends counts as at that end. The refusal of what
+    is no box shows the box *such_as*."""
     zoom = _zoom(zoom)
-    west, south, east, north = _box(box)
+    west, south, east, north = _box(box, such_as)
     first_x, last_x = _span(_column(west, zoom), _column(east, zoom), zoom)
     first_y, last_y = _span(_row(north, zoom), _row(south, zoom), zoom)
     return Tiles(zoom, (Block(first_x, first_y, last_x, last_y),))
 
 
-def tiles_of_ids(ids: list[str] | tuple[str, ...], zoom: int) -> Tiles:
+def tiles_of_ids(ids: list[str] | tuple[str, ...], zoom: int, such_as: str = AN_ID) -> Tiles:
     """The tiles of *zoom* a list of ``tile_id`` stands for: all those a
     coarser id holds, and for a finer id the one that holds it. An id inside
-    another, or named twice, counts once."""
+    another, or named twice, counts once. The refusal of what is no id shows
+    the id *such_as*."""
     zoom = _zoom(zoom)
     if not isinstance(ids, (list, tuple)):
-        raise TileError(f'tiles are a list of ids, such as ["19/134528/194864"], not {_shown(ids)}')
+        raise TileError(f'tiles are a list of ids, such as ["{such_as}"], not {_shown(ids)}')
     named = set()
     for each in ids:
-        tile = tile_of_id(each)
+        tile = tile_of_id(each, such_as)
         finer = max(0, tile.z - zoom)
         named.add((tile.z - finer, tile.x >> finer, tile.y >> finer))
     blocks = []
@@ -282,8 +290,8 @@ def _zoom(value: Any) -> int:
     return whole
 
 
-def _box(box: Any) -> tuple[float, float, float, float]:
-    """*box* as its four numbers, or a refusal that shows a right one."""
+def _box(box: Any, such_as: tuple[float, ...]) -> tuple[float, float, float, float]:
+    """*box* as its four numbers, or a refusal that shows the box *such_as*."""
     numbers = tuple(box) if isinstance(box, (list, tuple)) else ()
     if len(numbers) == 4 and all(
         isinstance(number, (int, float)) and not isinstance(number, bool) for number in numbers
@@ -292,10 +300,7 @@ def _box(box: Any) -> tuple[float, float, float, float]:
         # A NaN fails every comparison, so it is refused here too.
         if -180 <= west <= east <= 180 and -90 <= south <= north <= 90:
             return west, south, east, north
-    raise TileError(
-        "a box is its west, south, east and north in degrees, such as "
-        f"(-87.64, 41.87, -87.62, 41.88), not {_shown(box)}"
-    )
+    raise TileError(f"a box is its west, south, east and north in degrees, such as {such_as}, not {_shown(box)}")
 
 
 def _span(start: float, end: float, zoom: int) -> tuple[int, int]:

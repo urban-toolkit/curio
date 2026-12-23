@@ -50,6 +50,7 @@ class TestRegistry:
             "node.check",  # checks from a fixed list on all of what a node made, for the Evaluator
             "node.output.picture",  # an image a node made, drawn on the server
             "network.check",  # where the lines a map draws do not join, for the Network Fixer
+            "network.fix",  # those lines mended, as edits in the Map Editor that feeds the map
         }
         assert tools.REGISTRY["dataflow.read"].effect == "read"
         assert tools.REGISTRY["node.read"].effect == "read"
@@ -92,8 +93,10 @@ class TestRegistry:
         # A check reads what a node shows its asker and changes nothing.
         assert tools.REGISTRY["node.check"].effect == "read"
         assert tools.REGISTRY["node.output.picture"].effect == "read"
-        # A check of a network names the lines to mend and mends none.
+        # A check of a network names the lines to mend and mends none. A fix
+        # lands at once as the agent's change, with Undo.
         assert tools.REGISTRY["network.check"].effect == "read"
+        assert tools.REGISTRY["network.fix"].effect == "mutate"
 
     def test_contract_validates_effect(self):
         with pytest.raises(ValueError):

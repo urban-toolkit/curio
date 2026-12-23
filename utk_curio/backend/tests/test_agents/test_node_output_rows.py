@@ -31,8 +31,10 @@ from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401
     _a_map,
     _alices_result,
     _bobs_result,
+    _held,
     _message,
     _saved,
+    _two_chips,
     flow,
     sandbox,
     script,
@@ -142,6 +144,21 @@ def test_a_map_whose_layer_is_a_chip_reads_the_rows_the_layer_draws(client, flow
     keyed = _rows(client, flow, flow.token, script, {"nodeId": "map", "values": [12]})
     assert (keyed["count"], _positions(keyed)) == (1, [11])
     assert {match["name"] for match in flow.sandbox["matches"]} == {mine}
+
+
+def test_a_selection_in_one_of_two_chips_of_one_table_is_read_back(client, flow, script):
+    """While the input is one table a tab reads both chips by the input's
+    name, so the selection is kept under it. As a name a call gives, it fits
+    either chip as they are written; as the one the selection was kept under,
+    it is the table they both are."""
+    _alices_result(client, flow)
+    _a_map(flow, _two_chips())
+    _select(client, flow, flow.token, script, {"nodeId": "map", "layer": "Towers", "values": [10, 11]})
+    assert _held(flow, "map")["*"]["layer"] == "input_0"
+
+    selected = _rows(client, flow, flow.token, script, {"nodeId": "map", "selected": True})
+
+    assert (selected["count"], _positions(selected), _column(selected, "building_id")) == (2, [9, 10], [10, 11])
 
 
 def test_a_top_whose_cut_falls_in_a_tie_says_how_many_rows_past_it_tie_and_where(client, flow, script):

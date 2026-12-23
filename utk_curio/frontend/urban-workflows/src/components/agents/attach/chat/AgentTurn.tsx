@@ -6,6 +6,7 @@ import {
   DATASET_SELECT_CAPABILITY,
   declaresCapability,
   doneRunWords,
+  fixCardId,
   installsIntoAccount,
   NODE_BUILD_CAPABILITY,
   SKILL_USE_WORDS,
@@ -109,13 +110,15 @@ export interface AgentTurnActions {
   beginPackageReview: (proposalId: string, dirName: string) => Promise<unknown>;
   onDismissProposal?: (proposalId: string) => Promise<void>;
   /** Undo a change this attachment's agent made; with *anyway*, a plan
-   * people typed into is undone all the same. */
-  onUndoChange?: (changeId: string, anyway?: boolean) => Promise<unknown>;
+   * people typed into is undone all the same; with *fix*, one fix of a
+   * network of lines goes, by its number. */
+  onUndoChange?: (changeId: string, anyway?: boolean, fix?: number) => Promise<unknown>;
   /** The viewer's account: a plan's card names the viewer "you" among who
    * typed into its nodes. */
   viewerAccount?: string | null;
   /** Why the server refused the last Undo, Apply or Dismiss of the card of
-   * a change or a proposal, by its id, as the chat keeps it. */
+   * a change or a proposal, by its id, or that of one fix of a change
+   * (`fixCardId`), as the chat keeps it. */
   refusalOf?: (cardId: string) => string | null;
   onSolvePlanNode?: (ref: string, onLine?: (line: string) => void) => Promise<void>;
   onRunPlanNode?: (ref: string, onLine?: (line: string) => void) => Promise<void>;
@@ -392,6 +395,7 @@ export const AgentTurn: React.FC<{
                 onUndo={actions.onUndoChange}
                 viewerAccount={actions.viewerAccount ?? null}
                 refusal={actions.refusalOf?.(part.changeId) ?? null}
+                refusalOfFix={(n) => actions.refusalOf?.(fixCardId(part.changeId, n)) ?? null}
                 planNodeState={planNodeStateFor(attachment, part, Boolean(actions.buildRunning), actions.planLive)}
                 onSolvePlanNode={actions.onSolvePlanNode}
                 onRunPlanNode={actions.onRunPlanNode}

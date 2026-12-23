@@ -16,3 +16,14 @@ export const AGENT_CHANGE_TOOLS: ReadonlySet<string> = new Set(agentChanges.tool
 export function landsAsAChange(tool: string | null | undefined): boolean {
   return typeof tool === "string" && AGENT_CHANGE_TOOLS.has(tool);
 }
+
+/** The id the fix *n* of the change *changeId* goes by where a chat keeps
+ * what the server said of a card: a row of its card, with an Undo of its own. */
+export function fixCardId(changeId: string, n: number): string {
+  return `${changeId}#${n}`;
+}
+
+/** Whether *cardId* is that of a fix of the change *changeId*. */
+export function isFixOf(cardId: string, changeId: string): boolean {
+  return cardId.startsWith(`${changeId}#`);
+}

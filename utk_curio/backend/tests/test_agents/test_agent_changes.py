@@ -1983,6 +1983,7 @@ SAVED_REVIEWS = {
                                      "nodes": [{"ref": "a", "nodeType": CA, "title": "API Fetch"}]}},
     "scenario.duplicate": {"scenario": "Scenario 1"},
     "view.select": {"nodeId": "sum", "view": "*", "entry": {"field": "id", "values": [1]}},
+    "network.fix": {"nodeId": "sum", "fixes": [{"fix": "remove", "line": "s1", "to": "s2"}]},
 }
 
 
