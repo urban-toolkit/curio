@@ -426,6 +426,13 @@ def _with_no_tile(folder):
     return tiles_in(keep(folder, {(X, Y): ground((X, Y))})).iloc[:0]
 
 
+def _another_node_named(folder):
+    """Tiles whose files went when the run that asked for them ended."""
+    photo = tiles_in(keep(folder, {(X, Y): ground((X, Y))}))
+    shutil.rmtree(folder)
+    return photo
+
+
 NOT_READ = f"Tile 19/{X}/{Y} is no 8-bit picture with red, green and blue, which Tile2Net reads."
 
 
@@ -438,7 +445,10 @@ NOT_READ = f"Tile 19/{X}/{Y} is no 8-bit picture with red, green and blue, which
     (_of_16_bits, NOT_READ),
     (_with_no_picture, NO_COVERAGE),
     (_with_no_tile, NO_COVERAGE),
-], ids=["another-zoom", "the-photo-itself", "gray", "16-bits", "no-picture", "no-tile"])
+    (_another_node_named,
+     "The pictures of these tiles are gone: they are there only while the node that named them runs. Give this node "
+     "the photo itself, and name the tiles in its own curio_load_tiles."),
+], ids=["another-zoom", "the-photo-itself", "gray", "16-bits", "no-picture", "no-tile", "another-node-named"])
 def test_a_run_stops_first_at_what_it_cannot_read(t2n, words_of_a_stop, tmp_path, function, photo_in, words):
     assert words_of_a_stop(getattr(t2n, function), photo_in(tmp_path / "tiles")) == words
 

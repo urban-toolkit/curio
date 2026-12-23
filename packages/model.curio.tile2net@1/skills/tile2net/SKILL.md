@@ -269,7 +269,7 @@ A Simple View wired from it shows those photos.
 - *The selected tiles fall in N Tile2Net windows of 4 by 4 tiles, and this run reads at most M*: name tiles that lie closer together, so that they fill fewer windows, or set `max_windows` to N or more where the run's time allows.
 - *The selected tiles lie in a box of N Tile2Net windows, and this node reads a box of at most 768*: name tiles that lie closer together, and read the others with a second Extract Sidewalks node.
 - *Tile 19/x/y is no 8-bit picture with red, green and blue*: the photo has no color pictures Tile2Net can read; use another photo of the place.
-- *No such file or directory*, of a tile's picture: the input holds tiles another node read, whose pictures are there only while that node runs. Wire in the photo's Data Loading node, and name the tiles in this node's own line.
+- *The pictures of these tiles are gone*: the input holds tiles another node read, whose pictures are there only while that node runs. Wire in the photo's Data Loading node, and name the tiles in this node's own line.
 - *Tile2Net note: 2 of the 5 windows draw no polygon and no line*, which a run prints and does not stop at: those windows have too few tiles with a picture. Name each window that matters whole, by its id of zoom 17. For a box, it counts the windows at its edge.
 - *The orthophoto window is too large to resample for a single tile*: the photo is far finer than 0.3 m a pixel; load it resampled to about 0.3 m.
 - *max_windows is a whole number of windows, 1 or more*: set the widget to such a number.
