@@ -74,20 +74,22 @@ from utk_curio.backend.app.discovery.providers.base import BaseProvider
 #: of one of the item's layers (``<itemId>_<n>``).
 RESOURCE_ID_RE = re.compile(r"^[0-9a-f]{32}(?:_\d{1,4})?$")
 
-#: The links ``recognize`` takes: hub.arcgis.com's, those of the APIs of any
-#: ArcGIS Hub site, and an item's page on ArcGIS Online.
-_URL_RE = re.compile(
-    r"(?:hub\.arcgis\.com|/api/(?:v3/datasets|search/v1/collections|download/v1/items)|arcgis\.com/home/item)", re.I
-)
+#: The links ``recognize`` takes: hub.arcgis.com's, those of the search API and
+#: of the older API of any ArcGIS Hub site, and an item's page on ArcGIS
+#: Online; but none to a file (``_FILE_RE``).
+_URL_RE = re.compile(r"(?:hub\.arcgis\.com|/api/(?:v3/datasets|search/v1/collections)|arcgis\.com/home/item)", re.I)
+#: A link to a file ArcGIS Hub makes: its Download API's, or the address that
+#: API gives the file. It is read as a link to any file is, probed itself: its
+#: item's metadata does not say what kind of file it is, nor that it is there.
+_FILE_RE = re.compile(r"/api/(?:download|v3/datasets/[^/?#]+/downloads)/", re.I)
 _ITEM_PAGE_RE = re.compile(r"arcgis\.com/home/item", re.I)
 _ITEM_RE = re.compile(r"\b([0-9a-f]{32})(?:_(\d{1,4}))?\b")
-#: Of the links ``recognize`` takes, the ones that answer with the item's
-#: metadata or its file, which the item's metadata stands for in ``verify.py``:
-#: ArcGIS Hub's search and download APIs, and the address a file it made has
-#: under the older ``/api/v3``. Any other is probed itself: a page, such as a
-#: dataset's ``/about`` or an item's ``home/item.html``, and any other link of
-#: the older API, which answers 410 however well its item is.
-DATA_LINK_RE = re.compile(r"/api/(?:search|download|v3/datasets/[^/?#]+/downloads)/", re.I)
+#: Of the links ``recognize`` takes, those the item's metadata stands for in
+#: ``verify.py``: the search API's, which answer with it. Any other is probed
+#: itself: a page, such as a dataset's ``/about`` or an item's
+#: ``home/item.html``, and a link of the older API, which answers 410 however
+#: well its item is.
+DATA_LINK_RE = re.compile(r"/api/search/", re.I)
 
 #: Where the search API is on every ArcGIS Hub site.
 _COLLECTIONS = "/api/search/v1/collections"
@@ -137,7 +139,7 @@ metadata_document = json.loads
 
 
 def recognize(url: str) -> str | None:
-    if not isinstance(url, str) or not _URL_RE.search(url):
+    if not isinstance(url, str) or not _URL_RE.search(url) or _FILE_RE.search(url):
         return None
     match = _ITEM_RE.search(url)
     if not match:

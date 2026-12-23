@@ -227,16 +227,24 @@ class TestALinkPeoplePasteIsDescribedOnItsOwnSite:
     @pytest.mark.parametrize("link,named,site", [
         (f"https://hub.arcgis.com/datasets/{ITEM}_3/about", f"{ITEM}_3", SITE),
         (f"https://opendata.dc.gov/api/search/v1/collections/all/items/{ITEM}", ITEM, "https://opendata.dc.gov"),
-        (f"https://data.detroitmi.gov/api/download/v1/items/{ITEM}/csv?redirect=false&layers=0", ITEM,
-         "https://data.detroitmi.gov"),
-        (f"https://opendata.dc.gov/api/v3/datasets/{ITEM}_3/downloads/data?format=csv", f"{ITEM}_3",
-         "https://opendata.dc.gov"),
+        (f"https://data.detroitmi.gov/api/v3/datasets/{ITEM}_3", f"{ITEM}_3", "https://data.detroitmi.gov"),
         (f"https://www.arcgis.com/home/item.html?id={ITEM}", ITEM, SITE),
         (f"https://dcgis.maps.arcgis.com/home/item.html?id={ITEM}#overview", ITEM, SITE),
-    ], ids=["a-page", "a-citys-search", "a-citys-download", "the-older-api", "arcgis-online", "an-organizations-page"])
+    ], ids=["a-page", "a-citys-search", "the-older-api", "arcgis-online", "an-organizations-page"])
     def test_a_link_names_its_item_and_where_it_is_described(self, link, named, site):
         assert arcgis.recognize(link) == named
         assert arcgis.metadata_url(link, named) == f"{site}{ITEMS}/{ITEM}"
+
+    @pytest.mark.parametrize("link", [
+        f"{SITE}/api/download/v1/items/{ITEM}/csv?layers=3",
+        f"https://data.detroitmi.gov/api/download/v1/items/{ITEM}/csv?layers=3",
+        f"{SITE}/api/v3/datasets/{ITEM}_3/downloads/data?format=csv",
+        f"https://opendata.dc.gov/api/v3/datasets/{ITEM}_3/downloads/data?format=csv",
+    ], ids=["a-download", "a-citys-download", "a-file", "a-citys-file"])
+    def test_a_link_to_a_file_is_read_as_any_link_to_a_file(self, link):
+        """What kind of file it is, and whether it is there, the file's own
+        answer says, not its item's metadata."""
+        assert arcgis.recognize(link) is None
 
     @pytest.mark.parametrize("link", [
         f"https://example.org/files/{ITEM}.csv", "https://hub.arcgis.com/search?q=bike%20lanes", "", None,

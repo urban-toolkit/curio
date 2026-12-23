@@ -1222,23 +1222,35 @@ class TestAPageLinkReadsWebPage:
         access = verify.classify_access(outcome, url)
         assert access["access"] == verify.ACCESS_UNKNOWN and "410" in access["why"], access
 
-    @pytest.mark.parametrize("host", ["hub.arcgis.com", "opendata.arcgis.com"])
-    def test_the_address_of_a_file_arcgis_hub_made_is_a_link_code_can_fetch(self, host):
-        """Such a file keeps its address under the older API, on every ArcGIS
-        Hub site, and that address still answers with it (12-23). The item's
-        metadata stands for it, as for any data link: it asks nothing of the
-        pages' allowance, spent here, and reads as no page."""
+    @pytest.mark.parametrize("host,path", [
+        ("opendata.arcgis.com", f"/api/v3/datasets/{HUB_ITEM}/downloads/data?format=csv&spatialRefId=4326"),
+        ("hub.arcgis.com", f"/api/download/v1/items/{HUB_ANSWER['id']}/csv?layers=0"),
+        ("opendata.dc.gov", f"/api/download/v1/items/{HUB_ANSWER['id']}/csv?layers=0"),
+    ], ids=["a-made-file", "a-download", "a-citys-download"])
+    def test_a_link_to_a_file_of_arcgis_hub_reads_as_the_file_it_is(self, host, path):
+        """These links still answer with a file (12-23), the first one's
+        address under the older API among them. The link is asked itself and
+        nothing else, so its row is a CSV code can fetch: it asks nothing of
+        the pages' allowance, spent here, and its item's metadata, which is
+        GeoJSON whatever the file is, does not speak for it."""
         from utk_curio.backend.app.common.egress_policy import CallBudget
 
-        url = f"https://{host}/api/v3/datasets/{HUB_ITEM}/downloads/data?format=geojson&spatialRefId=4326"
-        request_fn, asked = _a_portal_that_answers(HUB_METADATA, HUB_ANSWER, "Library Location")
+        url, asked = f"https://{host}{path}", []
+
+        def _fn(method, link, headers=None):
+            asked.append(link)
+            if HUB_METADATA in link:
+                return 200, {"Content-Type": "application/geo+json"}, json.dumps(HUB_ANSWER).encode(), None
+            return 200, {"Content-Type": "text/csv"}, b"name\nHarold Washington\n", None
+
         outcome = verify.verify_external_source(
-            url, request_fn=request_fn, resolver=_resolver(host), budget=CallBudget(1), page_budget=CallBudget(0),
+            url, request_fn=_fn, resolver=_resolver(host), budget=CallBudget(1), page_budget=CallBudget(0),
         )
-        assert asked == [f"https://{host}{HUB_METADATA}{HUB_ANSWER['id']}"], asked
-        assert (outcome.get("status"), outcome.get("datasetName")) == ("verified", "Library Location"), outcome
+        assert asked == [url], asked
+        assert (outcome.get("status"), outcome.get("contentType")) == ("verified", "text/csv"), outcome
         assert not {"webPage", "linkUnchecked"} & set(outcome), outcome
         assert verify.classify_access(outcome, url)["access"] == verify.ACCESS_FETCHABLE, outcome
+        assert acquire._acquire_format({"url": url, "resourceId": url, "verification": outcome}) == "csv", outcome
 
     def test_a_socrata_landing_page_link_reads_web_page(self):
         url = f"https://data.cityofchicago.org/d/{LIBRARIES}"
