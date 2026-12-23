@@ -233,19 +233,21 @@ class TestThePromptFacts:
         assert chip == reference_text(STACKED_DATASET) == "[!! inputs !!]"
         assert f'"data": {{"name": "{chip}"}}' in prompt_text("scenarios/SKILL.md")
 
-    def test_the_orchestration_rule_links_two_views_directly_and_names_the_two_pool_cases(self):
+    def test_the_orchestration_rule_links_two_views_directly_and_a_pool_merges_selections(self):
         """An interaction edge carries selections, never data. Two views link
         directly, and so do every two of three or more views that share one
         selection, since a selection goes one hop (owner, 12-22, issue #1329
         case 4), charts that filter their rows by it among them
-        (``test_filtering_charts_linked_in_pairs_e2e.py``). A Data Pool goes
-        between views only when selections are merged, or when a Vega-Lite
-        chart colors its own selection through ``interacted`` (owner, 10-21).
-        A Simple View lights the rows a view linked to it selects, so it links
-        directly too and needs no pool to show a selection (issue #1329 case
-        1). The node names are the manifest's labels. The interaction-edges
-        skill, which other agents read, says the same of three or more
-        views."""
+        (``test_filtering_charts_linked_in_pairs_e2e.py``), and charts that
+        color their own selection through ``interacted``, which a direct link
+        gives them back (owner, 12-22;
+        ``test_keyed_selection_between_charts_e2e.py``). A Data Pool goes
+        between views when selections are merged. A Simple View lights the
+        rows a view linked to it selects, so it links directly too and needs
+        no pool to show a selection (issue #1329 case 1). The node names are
+        the manifest's labels. The interaction-edges skill, which other agents
+        read, says the same, and the skills and the Node Builder's prompt say
+        whose selection a chart's ``interacted`` marks."""
         def label(template_id: str) -> str:
             return contracts.render_template("{{template.label:curio.builtin/" + template_id + "}}")
 
@@ -257,19 +259,26 @@ class TestThePromptFacts:
         ) in rule
         assert "When three or more views share one selection, link every two of them." in rule
         assert (
-            f"Put a {label('data-pool')} between views only when selections are merged (AND or OR), "
-            f"or when a {label('vis-vega')} chart colors its own selection through \"interacted\": "
-            "then link each view to the pool"
+            f"Put a {label('data-pool')} between views only when selections are merged (AND or OR): "
+            "then link each view to the pool and feed the views from it."
         ) in rule
         assert "or when three or more" not in rule
         assert f"a {label('vis-simple')} must show the selection" not in rule
+        assert "colors its own selection" not in rule
         skill = prompt_text("interaction-edges/SKILL.md")
         assert "when three or more share one selection, link every two of them." in skill
         assert (
-            f"A {label('data-pool')} goes between visualizations only when selections are merged (AND or OR), "
-            f"or when a {label('vis-vega')} chart colors its own selection through \"interacted\"."
+            f"A {label('data-pool')} goes between visualizations only when selections are merged (AND or OR). "
+            f"Each visualization is then linked to the {label('data-pool')}"
         ) in skill
         assert "or when three or more" not in skill
+        assert "colors its own selection" not in skill
+        assert "highlights the rows of the newest selection, made in it or in the other one" in skill
+        assert 'shows the newest selection, its own included, through the column "interacted"' in skill
+        chart = prompt_text("vega-lite-views/SKILL.md")
+        assert "shows the rows of the newest selection, made in it or in another view, in its column \"interacted\"" in chart
+        content = prompt_text("new_content_prompt.md")
+        assert "in a chart an Interaction edge links to another visualization, once a selection is made in either" in content
         assert "never valid into a transformation or analysis node" in rule
         assert "ONE legitimate feedback link" not in rule
         assert "feed back into the pool" not in rule

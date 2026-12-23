@@ -3,16 +3,32 @@ import React, { useCallback, useEffect, useRef } from "react";
 import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
+import { isSimpleViewNodeType } from "../../registry/declaredNodes";
+import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
-import { holdsSelection, isToldByItself } from "../../utils/references/selectionTags";
+import { holdsSelection, isForOthers, isToldByItself } from "../../utils/references/selectionTags";
 import type { IInteraction, IPropagation } from "./flowTypes";
 import {
-    byNewestHeld, deliveriesOver, interactionRoutes, received, routesOfEdge, sameDelivery, type InteractionRoute,
+    byNewestHeld, deliveriesOver, interactionRoutes, ownRoutes, received, routesOfEdge, sameDelivery, type InteractionRoute,
 } from "./interactionRoutes";
 
 /** The routes among *routes* out of *sender* into *receiver*. */
 function routesBetween(routes: Iterable<InteractionRoute>, sender: string, receiver: string): InteractionRoute[] {
     return [...routes].filter((route) => route.from === sender && route.to === receiver);
+}
+
+/**
+ * The routes over which *nodes* joined by *edges* get their own selections back
+ * (`ownRoutes`): a Vega-Lite chart's and a Simple View's, which light rows only
+ * by the selections they receive. An Autark node lights its own as it is made.
+ */
+function ownRoutesAmong(nodes: Node[], edges: Edge[]): Map<string, InteractionRoute> {
+    const kinds = new Map(nodes.map((node) => [node.id, getUnversionedFlowNodeType(node)]));
+    return ownRoutes(
+        edges,
+        (id) => kinds.get(id) === NodeType.DATA_POOL,
+        (id) => isVegaLiteNodeType(kinds.get(id)) || isSimpleViewNodeType(kinds.get(id)),
+    );
 }
 
 export function useInteractions({
@@ -132,9 +148,12 @@ export function useInteractions({
             }
         }
 
+        // A view linked directly gets its own back too.
+        for (const route of ownRoutesAmong(nodes, edges).values()) send(route);
+
         // Each receiver's by the view they came from, the one told last at the
         // end, and its newest selection last. A pool takes them all; a view
-        // holds one view's, the newest (`received`).
+        // holds one view's, the newest, its own among them (`received`).
         setNodes((nds: any) =>
             nds.map((node: any) => {
                 const given = toSend[node.id];
@@ -146,7 +165,8 @@ export function useInteractions({
                 const order = byNewestHeld(held);
                 const next = poolsIds.includes(node.id)
                     ? byView.flat()
-                    : byView.sort((a, b) => order(a[a.length - 1], b[b.length - 1])).reduce(received, held);
+                    : byView.sort((a, b) => order(a[a.length - 1], b[b.length - 1]))
+                        .reduce((now, deliveries) => received(now, deliveries, node.id), held);
                 return next === held ? node : { ...node, data: { ...node.data, interactions: next } };
             })
         );
@@ -218,14 +238,19 @@ export function useInteractions({
     // by the routing rules above: a pool takes a chart's selection, two views
     // take each other's, and two pools exchange none. A new route that gives
     // nothing selected, or nothing the receiver does not hold already, hands
-    // nothing over.
-    const routesRef = useRef(new Map<string, InteractionRoute>());
+    // nothing over. A view's route to itself (`ownRoutesAmong`) comes with its
+    // first link and goes with its last, or when a Data Pool that marks rows
+    // starts to feed it, and what another new route gives the view goes before
+    // its own. The routes there were are read off the edges as they were, by
+    // what each node is known to be now: a package's chart can reach the canvas
+    // before its template is registered.
+    const edgesRef = useRef<Edge[]>([]);
     const interactionsRef = useRef(interactions);
     interactionsRef.current = interactions;
     useEffect(() => {
-        const routes = interactionRoutes(edges);
-        const before = routesRef.current;
-        routesRef.current = routes;
+        const [routes, before] = [edges, edgesRef.current]
+            .map((these) => new Map([...ownRoutesAmong(nodes, these), ...interactionRoutes(these)]));
+        edgesRef.current = edges;
         const removed = [...before].filter(([key]) => !routes.has(key)).map(([, route]) => route);
         const added = [...routes].filter(([key]) => !before.has(key)).map(([, route]) => route);
         if (removed.length === 0 && added.length === 0) return;
@@ -249,7 +274,7 @@ export function useInteractions({
         };
         const deliver = new Map<string, IInteraction[]>();
         for (const { from, to } of added) {
-            if (isPool(from)) continue;
+            if (isPool(from) || (from === to && isForOthers(latest.get(from)?.details))) continue;
             const given = carried(from, to);
             if (given.some(({ details }) => holdsSelection(details))) deliver.set(to, given);
         }

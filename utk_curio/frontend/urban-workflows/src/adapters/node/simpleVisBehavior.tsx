@@ -6,6 +6,7 @@ import { hasIncomingEdge, isTabularPayload, resolveNodeEmptyReason } from '../..
 import { useGrammarInputState } from '../../hook/useGrammarInputState';
 import { NodeType, VisInteractionType } from '../../constants';
 import { useProvenanceContext } from '../../providers/ProvenanceProvider';
+import type { IInteraction } from '../../providers/flow/flowTypes';
 import { useFlowContext } from '../../providers/FlowProvider';
 import { useAgentsDataflowId } from '../../providers/agents/useAgentsDataflowId';
 import { useToastContext } from '../../providers/ToastProvider';
@@ -166,17 +167,19 @@ function outcomeOf(input: any, reads: InputRead[]): any {
 }
 
 /** What a view holds of the selections it receives before one reaches it. */
-const NONE_RECEIVED: IncomingSelection[] = [];
+const NONE_RECEIVED: IInteraction[] = [];
 
 /**
- * The selections a view receives from the views linked to it
- * (`data.interactions`), which its body reads as they change. The body itself
+ * The selections a view receives (`data.interactions`), from the views linked
+ * to it and its own back, which its body reads as they change. The body itself
  * stays as it was: NodeEditor opens a node's output whenever its body changes,
  * and a selection made in another view leaves the node on the tab it shows.
  */
 interface Received {
-  get: () => IncomingSelection[];
+  get: () => IInteraction[];
   subscribe: (listener: () => void) => () => void;
+  /** Whether *selection* can light rows of the tab at *open*: the view's own, a clicked card, is a row of the tab it was clicked on. */
+  reaches: (selection: IInteraction, open: number) => boolean;
 }
 
 /** A tab's selections: the view's, and the tab at *open* of its *tabs*. */
@@ -194,12 +197,16 @@ const rowsOfTab = (tab: any) => (tab.dataType === 'geodataframe' ? featureRows(t
 
 /**
  * The selections *received* holds, read again whenever they change, as the
- * open tab matches them: a pick by row on another tab's table lights none of
- * its rows, unless it holds the same ones (utils/autkSelects `selectionsForTable`).
+ * open tab matches them: a card clicked on another tab lights none of its
+ * rows, nor does a pick by row on another tab's table, unless it holds the same
+ * ones (utils/autkSelects `selectionsForTable`).
  */
 function useReceived({ received, tabs, open }: TabReceived): IncomingSelection[] {
   const held = useSyncExternalStore(received.subscribe, received.get);
-  return useMemo(() => selectionsForTable(held, tablesOf(tabs), open, rowsOfTab), [held, tabs, open]);
+  return useMemo(
+    () => selectionsForTable(held.filter((selection) => received.reaches(selection, open)), tablesOf(tabs), open, rowsOfTab),
+    [held, tabs, open],
+  );
 }
 
 /**
@@ -290,8 +297,11 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
 
   // The selections the view receives, which its body lights (`Received`): it
   // hands them on to no view, writes them on none of its rows, and tells the
-  // flow nothing of them.
-  const receivedRef = useRef<IncomingSelection[]>(Array.isArray(data.interactions) ? data.interactions : NONE_RECEIVED);
+  // flow nothing of them. Its own among them, which the flow hands back
+  // (providers/flow/interactionRoutes), is the card clicked last, a row of the
+  // tab that was open.
+  const receivedRef = useRef<IInteraction[]>(Array.isArray(data.interactions) ? data.interactions : NONE_RECEIVED);
+  const clickedTabRef = useRef<number>(0);
   const receiversRef = useRef(new Set<() => void>());
   const received = useMemo<Received>(() => ({
     get: () => receivedRef.current,
@@ -301,6 +311,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
         receiversRef.current.delete(listener);
       };
     },
+    reaches: ({ nodeId }, open) => nodeId !== dataRef.current.nodeId || open === clickedTabRef.current,
   }), []);
   useEffect(() => {
     const next = Array.isArray(data.interactions) ? data.interactions : NONE_RECEIVED;
@@ -419,6 +430,7 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   // be the position in a flattened image list, which only matched when every
   // cell held exactly one image.
   const clickRow = useCallback((rowIndex: number) => {
+    clickedTabRef.current = openTabRef.current;
     tellSelect(CARD_SELECT, {
       type: VisInteractionType.POINT,
       data: [rowIndex],
