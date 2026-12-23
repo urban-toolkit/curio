@@ -1,5 +1,7 @@
 """The pictures of a photo's map tiles, as a page and an agent get them
-(``discovery/application/media.py``, ``media_routes.py``).
+(``discovery/application/media.py``, ``media_routes.py``), and as another
+account does that has a copy of an output whose rows name them
+(``datasets/install/carry.py``).
 
 The server asks no service for a tile to show it. One a run brought is served as
 its service sent it; for any other a page is told the address its service gives
@@ -11,16 +13,19 @@ what it is asked for.
 from __future__ import annotations
 
 import functools
+import json
 import shutil
 from dataclasses import replace
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 from utk_curio.backend.app.agents.application import cell_files
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.common.user_storage import users_base
 from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
+from utk_curio.backend.app.datasets.install import carry
 from utk_curio.backend.app.discovery.application import media, source_tiles
 from utk_curio.backend.app.discovery.application.exec_collections import resolve_exec_collections
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
@@ -31,11 +36,12 @@ from utk_curio.backend.app.discovery.providers.request import check_tile
 from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.tile_service import load
+from utk_curio.backend.tests.test_datasets.test_carry_published_copy import ENTRY, _from_catalog, _into
 from utk_curio.backend.tests.test_discovery.test_media_pictures import STORAGE
 from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT, SOURCE, TILE, recorded
-from utk_curio.backend.tests.test_discovery.test_storage_media import a_runs_folder
+from utk_curio.backend.tests.test_discovery.test_storage_media import a_runs_folder, kept_of
 from utk_curio.common.tile_grid import tile_of_id
-from utk_curio.sandbox.util.collections import make_collection_helpers
+from utk_curio.sandbox.util.collections import make_collection_helpers, media_url
 
 #: A tile of the county's photo that lies off the county, which its service
 #: sends as a blank PNG. Its others are JPEGs.
@@ -97,15 +103,20 @@ def signed_in(user_and_token) -> dict:
     return {"Authorization": f"Bearer {user_and_token[1]}"}
 
 
+def by_a_link(client, user, dataset: str, file_id: str, variant: str = "thumb", **more):
+    """The answer to a link of *user*'s to a file of a dataset, such as a
+    dashboard's page has: it needs no sign-in."""
+    link = media.sign(user.id, tile_runs.key_of(user), dataset, file_id, **more)
+    return client.get(f"/api/media/{link}", query_string={"variant": variant})
+
+
 @pytest.fixture(params=["signed in", "by a link"])
 def page(request, client, alice, signed_in):
-    """What a page of alice's is answered that asks for a file of a dataset:
-    with her sign-in, or by a link a dashboard was given, which needs none."""
+    """What a page of alice's is answered that asks for a file of a dataset."""
     def ask(dataset: str, file_id: str, variant: str = "thumb"):
-        path, headers = f"/api/datasets/{dataset}/media/{file_id}", signed_in
         if request.param == "by a link":
-            path, headers = f"/api/media/{media.sign(alice.id, tile_runs.key_of(alice), dataset, file_id)}", {}
-        return client.get(path, query_string={"variant": variant}, headers=headers)
+            return by_a_link(client, alice, dataset, file_id, variant)
+        return client.get(f"/api/datasets/{dataset}/media/{file_id}?variant={variant}", headers=signed_in)
 
     return ask
 
@@ -114,6 +125,17 @@ def bring(user, tile_id: str, source: str = SOURCE) -> None:
     """A run of *user*'s brings the tile, which is then on this machine."""
     asker = Asker(f"account:{tile_runs.key_of(user)}", False)
     load(source_tiles, source_tiles.begin(PhotoId(source, "photo"), asker, [tile_of_id(tile_id)]))
+
+
+def drawn_over(user, photo: str, tile_id: str) -> dict:
+    """The row of the picture a node of *user*'s drew over the tile, which is
+    in the folder of its run."""
+    from PIL import Image
+
+    derived = make_collection_helpers(None, {}, a_runs_folder(user))["curio_derived_file"]
+    row = derived(photo, file_of(tile_id), 0, "jpg", kind="image", tag="0123abcd")
+    Image.new("RGB", (256, 256), (30, 200, 30)).save(row["path"], "JPEG")
+    return row
 
 
 # -- a tile that is here ------------------------------------------------------
@@ -182,7 +204,7 @@ def test_a_photo_of_another_account_gives_neither_a_tile_nor_an_address(bob, ser
 
 
 def test_an_agent_sees_a_tile_that_is_here_and_is_refused_one_that_is_not(alice, photo, service):
-    link = f"/api/datasets/{photo}/media/{file_of(TILE)}?variant=original"
+    link = media_url(photo, file_of(TILE), "original")
 
     refused = cell_files.file_of_cell(alice, None, link)
     assert (refused.status, refused.text) == (415, f"no file: {TILE} is not on this machine")
@@ -198,11 +220,7 @@ def test_an_agent_sees_a_tile_that_is_here_and_is_refused_one_that_is_not(alice,
 
 def test_a_picture_a_node_drew_over_a_tile_comes_from_its_runs_folder(client, alice, signed_in, photo, service):
     """The tile itself is not on this machine."""
-    from PIL import Image
-
-    derived = make_collection_helpers(None, {}, a_runs_folder(alice))["curio_derived_file"]
-    row = derived(photo, file_of(TILE), 0, "jpg", kind="image", tag="0123abcd")
-    Image.new("RGB", (256, 256), (30, 200, 30)).save(row["path"], "JPEG")
+    row = drawn_over(alice, photo, TILE)
     assert row["file_id"] == f"{file_of(TILE)}@0-0123abcd.jpg"
 
     itself, thumbnail = (client.get(row[url], headers=signed_in) for url in ("image_url", "thumbnail"))
@@ -210,6 +228,52 @@ def test_a_picture_a_node_drew_over_a_tile_comes_from_its_runs_folder(client, al
     assert itself.status_code == 200 and itself.data == Path(row["path"]).read_bytes()
     assert (thumbnail.status_code, thumbnail.mimetype) == (200, "image/jpeg")
     assert service.asked == []
+
+
+# -- a copy of an output that names tiles -------------------------------------
+
+
+def an_output(parent: Path, *urls: str) -> Path:
+    """The folder of a saved output in *parent*: a row for each picture."""
+    folder = parent / ENTRY
+    (folder / "data").mkdir(parents=True)
+    (folder / "data" / "rows.json").write_text(json.dumps([{"image_url": url} for url in urls]), encoding="utf-8")
+    (folder / "manifest.json").write_text(json.dumps({
+        "id": ENTRY.split("@")[0], "name": "Sidewalks", "version": "1.0.0", "format": "json",
+        "dataFile": "data/rows.json", "compatibility": {"major": 1},
+    }), encoding="utf-8")
+    return folder
+
+
+@pytest.mark.parametrize("published", [False, True], ids=["copied into another account", "published and added"])
+def test_an_output_that_names_tiles_brings_the_whole_photo_with_it(
+    client, alice, bob, photo, service, tmp_path, published,
+):
+    """The photo's one row names none of those tiles."""
+    row = drawn_over(alice, photo, TILE)
+    pictures = [media_url(photo, file_of(TILE), "original"), row["image_url"]]
+    bring(alice, TILE)
+    alices, bobs = tile_runs.key_of(alice), tile_runs.key_of(bob)
+    copy = an_output(tmp_path / "datasets" / "copy", *pictures)
+
+    if published:
+        carry.publish(alices, an_output(tmp_path / "datasets" / "catalog", *pictures))
+        _from_catalog(ENTRY, bobs, copy)
+    else:
+        _into(carry.Account(alices), bobs, [copy])
+
+    manifests, indexes = [], []
+    for store in (alices, bobs):
+        folder = carry.held(store, photo)
+        manifests.append(json.loads((folder / "manifest.json").read_text(encoding="utf-8")))
+        indexes.append(pd.read_parquet(folder / manifests[-1]["dataFile"]))
+    assert manifests[0] == manifests[1] and len(indexes[1]) == 1
+    pd.testing.assert_frame_equal(*indexes)
+    assert tile_runs.add_photo(bob, SOURCE)["id"] == photo, "the copy was not taken for the photo"
+
+    itself = by_a_link(client, bob, photo, file_of(TILE))
+    drawn = by_a_link(client, bob, photo, row["file_id"], "original", kept=kept_of(row))
+    assert itself.data == sent(TILE, SOURCE).data and drawn.data == Path(row["path"]).read_bytes()
 
 
 # -- a photo added before its source gave tiles -------------------------------
