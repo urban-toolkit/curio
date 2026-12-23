@@ -935,6 +935,8 @@ in its reply says so, and **Undo** there turns the toggle off again.
   in the Data Catalog.
 - An invited editor can ask too. The network then goes to the owner's Data Catalog,
   at the owner's next run of the node.
+- A guest on a Curio started with `--deploy` saves nothing in the Data Catalog, so
+  the agent leaves the toggle as it is and says how to get the GeoJSON file.
 
 ## Several inputs
 
