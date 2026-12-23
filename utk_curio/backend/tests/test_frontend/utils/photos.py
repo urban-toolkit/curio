@@ -159,6 +159,21 @@ class PhotoService:
                               "photo's tiles (TILE_PLAN in scripts/record_discovery_fixtures.py) and record it") from exc
         return bytes(taken), sent.content_type
 
+    def enlarged(self, tile: Tile) -> bytes:
+        """A picture of *tile*, as a JPEG, for a run that reads tiles finer than
+        those recorded: its piece of the recorded tile two zooms out, which
+        covers 4 by 4 such tiles, enlarged to a tile's size. A
+        :class:`LookupError` names that one when it was not recorded."""
+        from PIL import Image
+
+        picture, _kind = self.picture(Tile(tile.z - 2, tile.x // 4, tile.y // 4))
+        whole = Image.open(BytesIO(picture)).convert("RGB")
+        side = whole.width // 4
+        left, top = tile.x % 4 * side, tile.y % 4 * side
+        piece = whole.crop((left, top, left + side, top + side)).resize(whole.size, Image.BICUBIC)
+        piece.save(held := BytesIO(), "JPEG", quality=85)
+        return held.getvalue()
+
     def answer(self, route) -> None:
         """Answer *route*, a request of the page to a host outside the stack.
 

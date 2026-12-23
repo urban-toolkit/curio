@@ -10,6 +10,8 @@ So what it does is held here:
 - what it answers: the recorded tile as the service sent it, and nothing for one
   that was not recorded, for another host or while the service is down, with
   what no recorded tile answers named as the block ends;
+- the picture of a tile finer than those recorded, cut from the recorded tile two
+  zooms out;
 - that a page with no photo may ask the stack's host alone;
 - what a map should show, and that a canvas that shows something else is told.
 """
@@ -37,7 +39,7 @@ from utk_curio.backend.tests.test_frontend.utils import (
 )
 from utk_curio.backend.tests.test_frontend.utils.node_drawings import zoom_distance
 from utk_curio.backend.tests.test_frontend.utils.photos import CORPUS, PhotoService, _outside_the_stack
-from utk_curio.common.tile_grid import Tile, TileError, tile_at, tile_of_file, tile_of_id
+from utk_curio.common.tile_grid import Tile, TileError, tile_at, tile_of_file, tile_of_id, tiles_of_ids
 
 COOK_COUNTY, USGS = "source.cookcounty.aerial-imagery-2025@1", "source.usgs.imagery@1"
 #: Every shipped photo but the USGS's is asked for by a tile's edges.
@@ -181,6 +183,24 @@ def test_every_recorded_tile_comes_back_as_its_service_sent_it():
             assert (answer.status, answer.kind, answer.body) == (200, kind, sent), tile_id
             assert answer.headers == {"access-control-allow-origin": "*"}, "the page may not read the answer"
         assert photo.tiles == list(recorded(COOK_COUNTY)) and photo.hosts == {"gis.cookcountyil.gov"}
+
+
+def test_a_finer_tile_is_cut_from_the_one_recorded_two_zooms_out():
+    """The sixteen tiles of zoom 19 on one of zoom 17, each shrunk into its
+    place, make that one again. The finer tiles recorded of the same ground,
+    whose colors differ, are not read."""
+    service, window = PhotoService(COOK_COUNTY), "17/33632/48716"
+    assert {window, "18/67264/97432", RECORDED} <= set(recorded(COOK_COUNTY))
+    again = Image.new("RGB", (256, 256))
+    for tile in tiles_of_ids([window], 19).listed(16):
+        piece = Image.open(BytesIO(service.enlarged(tile)))
+        assert (piece.format, piece.size) == ("JPEG", (256, 256))
+        again.paste(piece.resize((64, 64), Image.BOX), (tile.x % 4 * 64, tile.y % 4 * 64))
+    sent = Image.open(BytesIO(service.picture(tile_of_id(window))[0])).convert("RGB")
+    assert np.abs(np.asarray(again, float) - np.asarray(sent, float)).mean() < 3
+
+    with pytest.raises(LookupError, match=f"the tile 17/33634/48716 of {COOK_COUNTY} was not recorded"):
+        service.enlarged(tile_of_id(NOT_RECORDED))
 
 
 def test_a_tile_that_was_not_recorded_is_answered_for_good_and_named_as_the_block_ends():
