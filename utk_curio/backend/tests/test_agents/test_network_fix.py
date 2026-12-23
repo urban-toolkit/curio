@@ -796,7 +796,7 @@ def test_an_edit_a_person_makes_as_the_undo_is_written_stays(app, client, flow, 
     held, kept, compose = _edits(flow), _changes(flow), feature_edits_code.edit_features_code
 
     def meanwhile(*args):
-        monkeypatch.undo()
+        monkeypatch.setattr(feature_edits_code, "edit_features_code", compose)
         history.write_code(flow.key, flow.pid, changes._by(flow.bob), "edit-1", expect=_node(flow)["content"],
                            code=_written(flow, [*held, WIDENED]), label="Edited it")
         return compose(*args)
