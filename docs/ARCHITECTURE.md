@@ -877,7 +877,9 @@ whose code is its only state: one call of `curio_edit_features`
   would show another, and whether the table is a new layer (`curioMapEditor` in
   the table's `metadata` on the wire, kept apart from it in Python), so a
   document below, on a dashboard too, reads the table by that name as well
-  (`autkSourcesFrom`).
+  (`autkSourcesFrom`). It also marks the single table it had, when that goes on
+  beside a new layer, so the map below loads it in the same order as with none:
+  Autark cuts the tables of a map to the first one.
 - Rules (`where`) and `expr` edits are one expression language written twice,
   `edit_expr.py` for runs and `editExpr.ts` for the body, neither through
   `eval`; both read `editExpr.cases.json`.

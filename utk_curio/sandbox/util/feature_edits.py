@@ -1379,9 +1379,10 @@ def _noted(value, shown, said=None, note=None):
     return noted
 
 
-def _envelope(layer: _Layer, edited: bool, shown=None):
+def _envelope(layer: _Layer, edited: bool, shown=None, note=None):
     """A layer as the envelope an Autark node hands it on in: the one it came
-    in when it was not edited. *shown* is the name the node's map shows it by."""
+    in when it was not edited. *shown* is the name the node's map shows it by,
+    and *note* what else the run says of a table (:func:`_noted`)."""
     envelope = layer.envelope
     if (
         layer.name
@@ -1408,7 +1409,7 @@ def _envelope(layer: _Layer, edited: bool, shown=None):
         from utk_curio.sandbox.util.codec import is_geospatial_frame, named_levels_as_columns
         from utk_curio.sandbox.util.parsers import parseOutput
 
-        frame = _noted(layer.frame, shown, layer.name)
+        frame = _noted(layer.frame, shown, layer.name, note)
         if is_geospatial_frame(frame):
             # GeoJSON keeps no row labels but by the names the node shows them by.
             frame, _ = named_levels_as_columns(frame)
@@ -1520,8 +1521,11 @@ def _handed_on(value, done: EditedLayers, by_input):
         return layers[0].frame
     keyed = not by_input and input_layers._keyed_layers(value) is not None
     if not keyed and not any(layer.loose for layer in layers):
+        # A single table goes on under a name only here, beside new layers: a
+        # map after the node, told so, keeps it in the place it has alone.
+        note = {**layers[0].note, "single": True} if done.single_table and layers[0].name else None
         envelopes = [
-            _envelope(layer, id(layer) in edited or layer in made, layer.names[0] if by_input else layer.shown)
+            _envelope(layer, id(layer) in edited or layer in made, layer.names[0] if by_input else layer.shown, note)
             for layer in [*layers, *made]
         ]
         return envelopes[0] if len(envelopes) == 1 and (edited or made) else {"dataType": "outputs", "data": envelopes}
@@ -1540,8 +1544,9 @@ def _handed_on(value, done: EditedLayers, by_input):
 
 
 def _as_shown(value):
-    """*value*, what the node hands on, with each table in it that has no name
-    there under the one the node's map shows it by (:func:`_noted`)."""
+    """*value*, what the node hands on, with the name the node's map shows each
+    of its tables by beside the table, where it goes on under none or another
+    (:func:`_noted`)."""
     if isinstance(value, dict) and input_layers._keyed_layers(value) is not None:
         return {key: _noted(one, stored_inputs.shown_name(one), str(key)) for key, one in value.items()}
     if not isinstance(value, (list, tuple)):

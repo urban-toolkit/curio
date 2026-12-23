@@ -310,9 +310,27 @@ describe("autkSourcesFrom", () => {
       const on = ran.map((one, index) => ({ ...one, name: `input_${index}`, circle: 1 }));
       expect(loaded([frame({ fromBundle: true }), ...on], "input_0"))
         .toEqual(["table_osm_surface", "input_0", "table_osm_roads", "table_osm_buildings"]);
-      // Handed on under the names they give themselves, which no map shows.
+      // Handed on under the names they give themselves, which no map shows: each is its input's, and the last input's goes first.
       const own = ["input_0", "input_1"].map((name, index) => shown(name, { index, circle: index, name: `own_${index}` }));
-      expect(loaded(own, "input_0", "input_1")).toEqual(["input_0", "input_1"]);
+      expect(loaded(own, "input_0", "input_1")).toEqual(["input_1", "input_0"]);
+    });
+
+    test("a layer drawn in a Map Editor moves no table beside it, a single one that goes on under a name for it among them", () => {
+      const on = (circle: number, over: Partial<GrammarFrame> = {}) => frame({ fromBundle: true, index: circle, circle, ...over });
+      const loaded = (...brought: GrammarFrame[]) => {
+        const spec = MAP_ON("input_0", "input_1", "findings");
+        return tablesToLoad(autkSourcesFrom(read(on(0), ...brought), spec).sources, spec).map((table) => table.outputTableName);
+      };
+      const findings = on(1, { name: "findings", mapEditor: { made: true } });
+      const single = on(1, { name: "roads", mapEditor: { single: true } });
+      expect(loaded(on(1))).toEqual(["input_0", "input_1"]);
+      expect(loaded(single, findings)).toEqual(["input_0", "input_1", "findings"]);
+      // An Autark node's layer has its name with none drawn too, and goes first either way.
+      const layer = on(1, { name: "roads" });
+      expect(loaded(layer)).toEqual(["input_1", "input_0"]);
+      expect(loaded(layer, findings)).toEqual(["input_1", "input_0", "findings"]);
+      // So does a single one that a node after the Map Editor hands on alone.
+      expect(loaded(single)).toEqual(["input_1", "input_0"]);
     });
   });
 

@@ -593,6 +593,22 @@ class TestTheNameItsMapShowsALayerBy:
         below, _told = _through_the_store(_edit(self._layers(self.BOTH), []))
         assert _through_the_store(_edit(below, edits, key="building_id"))[1] == [{"name": name} for name in self.BOTH]
 
+    @pytest.mark.parametrize("kind, said", [("a-layer", {"single": True}), ("names-itself", {"single": True}), ("plain", None)])
+    def test_a_single_table_that_a_new_layer_gives_a_name_is_said_to_be_one(self, workspace, kind, said):
+        """So that a map after the node loads it in the place it has with no
+        new layer. A second Map Editor says it too, and node code reads the
+        table as it was. A plain table goes on by its place, and none is said."""
+        from utk_curio.sandbox.util.stored_inputs import read_stored
+
+        plain = gpd.GeoDataFrame({"osm_id": [7]}, geometry=[Point(0, 2)], crs=3395)
+        table = {"a-layer": self._layers(self.BOTH[1:]), "names-itself": _names_itself("walks", 7), "plain": plain}[kind]
+        own = vars(table).get("metadata")
+
+        below, told = _through_the_store(_edit(table, [], new_layers=[{"name": "findings", "geometry": "Point"}]))
+        assert told == [said, {"made": True}]
+        assert _through_the_store(_edit(below, []))[1] == told
+        assert vars(read_stored(below)[0]).get("metadata") == own
+
     def test_a_table_that_goes_on_under_its_own_name_is_said_to_be_shown_by_its_place(self, workspace):
         """On one of several circles, where no map shows the name it gives itself."""
         out = _edit([_names_itself("lanes", 7), [_names_itself("walks", 7), _names_itself("trees", 7)]], [], by_input=True)

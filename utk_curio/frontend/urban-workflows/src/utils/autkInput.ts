@@ -1099,17 +1099,19 @@ export function autkSourcesFrom(
   // The alias is added only when the document reads it, as the Vega-Lite node
   // attaches geometry only when the spec draws it: in a map, a plot or a pass,
   // or in a heatmap or a join of its data section. The first table autk-db
-  // loads bounds the others (`tablesToLoad`), so a table under the name a Map
-  // Editor's map shows it by goes where it does on that map, and an OSM load's
-  // surface, which is known by its name, goes there whether the document reads
-  // it or not.
+  // loads bounds the others (`tablesToLoad`). An input's name goes first, but
+  // that of a single table beside layers drawn in a Map Editor, which keeps the
+  // place it had with none drawn. A table under the name a Map Editor's map
+  // shows it by goes where it does on that map, and an OSM load's surface,
+  // which is known by its name, goes there whether the document reads it or not.
   const refs = new Set([...documentTableRefs(spec), ...sectionInputRefs(spec)]);
-  for (const { frame, also } of [
-    ...read.frames.map((frame) => ({ frame, also: inputOf(frame) })),
-    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name })),
+  const goesFirst = (frame: GrammarFrame) =>
+    !frame.mapEditor?.single || read.frames.every((other) => other === frame || other.circle !== frame.circle);
+  for (const { frame, also, shown } of [
+    ...read.frames.map((frame) => ({ frame, also: inputOf(frame), shown: false })),
+    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name, shown: true })),
   ]) {
     const alias = aliasOf(frame, also);
-    const shown = also === frame.mapEditor?.name;
     const key = alias === null ? null : autkTableKey(frame.workspace, alias);
     const kept = became.get(frame);
     if (!alias || !key || !kept || !(refs.has(key) || (shown && frame.layerType === OSM_SURFACE))) continue;
@@ -1117,7 +1119,7 @@ export function autkSourcesFrom(
     if ("source" in table) {
       const source = { ...table.source, outputTableName: alias };
       sources.push(source);
-      places.set(source, shown ? read.frames.indexOf(frame) : -1 - frame.circle);
+      places.set(source, !shown && goesFirst(frame) ? -1 - frame.circle : read.frames.indexOf(frame));
       if (taken) rowsIn += table.rows;
     } else if ("raster" in table) {
       rasters.unshift({ ...table.raster, outputTableName: alias });

@@ -58,8 +58,8 @@ export type GrammarFrame = {
   /** What the Map Editor node that handed the table on says of it beside its
    * name (`curioMapEditor` in its GeoJSON's `metadata`): the name its map shows
    * the table by, which a document can read the table by too, and whether it
-   * is a layer drawn there. */
-  mapEditor?: { name?: string; made?: boolean };
+   * is a layer drawn there, or the single table the node had, beside one. */
+  mapEditor?: { name?: string; made?: boolean; single?: boolean };
   /** Came out of a bundle, so it is named by position when it has no name. */
   fromBundle: boolean;
   /** Its position in the bundle. */
