@@ -136,7 +136,7 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 
 **I want to search one portal only.** Click **Browse datasets** on its card. The source's page searches that portal alone and lists 20 results at a time; **Show more** below them adds the next 20.
 
-**I want one layer of an ArcGIS Hub dataset.** ArcGIS Hub lists a dataset as one row, and a download is one layer. The row of a dataset with several layers says so: search for the id its description gives, or for a link that holds that id, and each layer is a row with its own **Download**.
+**I want one layer of an ArcGIS Hub dataset.** ArcGIS Hub lists a dataset as one row, and a download is one layer. The row of a dataset with several layers says so, or, where ArcGIS Hub does not tell, its **Download** does. Search the source's own page for the id either gives, or for a link that holds that id, and each layer is a row with its own **Download**.
 
 **I want only the rows inside an area.** On a Chicago Data Portal or GeoSampa row, click **Narrow…**, set the **Area**, and click **Download**. A dataset with no location column offers no **Narrow…**.
 
