@@ -12,7 +12,9 @@ values (``resolve_references``): their defaults, or what a test sets.
 
 Mosaic Map holds no code: its source is an Autark document, checked here as
 the agents check one, and drawn by a browser in
-``test_frontend/test_map_tiles_e2e.py``.
+``test_frontend/test_map_tiles_e2e.py``. Each test that runs Mosaic Rasters
+also opens the same files as the map tiles Mosaic Map draws (``on_a_map``),
+but the one whose raster a zonal node reads, since a map hands on the rows.
 """
 
 from __future__ import annotations
@@ -24,6 +26,9 @@ import re
 from pathlib import Path
 
 import pytest
+
+from utk_curio.sandbox.tests.test_map_tile_collections import _opened_files
+from utk_curio.sandbox.tests.test_map_tiles import Drawn, _refusal
 
 REPO = Path(__file__).resolve().parents[4]
 PACKAGE = REPO / "packages" / "curio.media@1"
@@ -219,6 +224,53 @@ def folder_collection(tmp_path, package_modules):
     return rows_over
 
 
+@pytest.fixture()
+def on_a_map(tmp_path, monkeypatch):
+    """``on_a_map(rows)``: the map tiles Mosaic Map draws of a raster
+    collection's *rows*, made by the sandbox's own reads. A row says which
+    file it is, and the collection's index what that file is: a column given
+    by name is changed there first, for the file of the first of *rows*."""
+    from utk_curio.sandbox.app import api
+
+    monkeypatch.setattr(api, "_isolation_state", False)
+
+    def opened(rows, **changed):
+        import pandas as pd
+
+        first = rows.iloc[0]
+        index = tmp_path / f"{first['dataset_id'].removeprefix('imported.x')}.parquet"
+        if changed:
+            files = pd.read_parquet(index).drop(columns="geometry")
+            files.loc[files["file_id"] == first["file_id"], list(changed)] = list(changed.values())
+            files.to_parquet(index)
+        entry = {"root": first["path"].removesuffix(first["relpath"])}
+        return Drawn(_opened_files(rows, {first["dataset_id"]: (index, entry)}, tmp_path), tmp_path)
+
+    return opened
+
+
+def most_apart(shown, raster) -> int:
+    """How far, at most, a color the map tiles *shown* have at the center of a
+    cell of the open *raster* is from that cell's own, one band's a gray. They
+    are solid where the raster has data, and see-through elsewhere."""
+    import numpy as np
+    from rasterio.warp import transform
+
+    from utk_curio.common.map_tiles import HALF_SIDE, pixel_side
+
+    # Deep enough that a WebP, which blurs a color where it ends, keeps a
+    # cell's own at its center: 36 pixels to a cell of half a meter.
+    zoom = 23
+    rows, columns = (places.ravel() for places in np.indices((raster.height, raster.width)))
+    xs, ys = (np.array(places) for places in transform(raster.crs, "EPSG:3857", *raster.xy(rows, columns)))
+    across, down = ((places / pixel_side(zoom)).astype(int) for places in (HALF_SIDE + xs, HALF_SIDE - ys))
+    x, y = across.min() // 256, down.min() // 256
+    pixels = shown.block(zoom, x, y, across.max() // 256 - x + 1, down.max() // 256 - y + 1)
+    seen = pixels[down - y * 256, across - x * 256].reshape(raster.height, raster.width, 4).astype(int)
+    assert np.array_equal(seen[..., 3], raster.dataset_mask())
+    return int(np.abs(seen[..., :3] - np.moveaxis(raster.read(), 0, -1)).max())
+
+
 def test_the_manifest_validates_and_names_five_nodes():
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 
@@ -404,7 +456,9 @@ def test_split_audio_measures_each_window(collection):
     assert all(Path(p).stat().st_size > 44 for p in windows["path"])
 
 
-def test_mosaic_rasters_joins_adjacent_tiles(collection):
+def test_mosaic_rasters_joins_adjacent_tiles(collection, on_a_map):
+    """Mosaic Rasters makes one raster of them, and Mosaic Map draws them as
+    that raster has them."""
     import numpy as np
     import rasterio
 
@@ -416,6 +470,11 @@ def test_mosaic_rasters_joins_adjacent_tiles(collection):
     assert mosaic.crs.to_epsg() == 32616
     left = rasterio.open(one_year.sort_values("tile")["path"].iloc[0]).read(1)
     assert np.array_equal(mosaic.read(1)[:, :32], left)
+
+    shown = on_a_map(one_year)
+    assert [file["path"] for file in shown.source["files"]] == list(one_year["path"])
+    assert (shown.source["width"], shown.source["height"], shown.source["crs"]) == (64, 32, "EPSG:32616")
+    assert most_apart(shown, mosaic) <= 12
 
 
 def test_the_uhvi_zonal_node_reads_a_mosaic(collection, tmp_path):
@@ -454,15 +513,17 @@ def test_the_uhvi_zonal_node_reads_a_mosaic(collection, tmp_path):
     assert out["uhvi_mean"].iloc[0] == pytest.approx(float(np.mean(band[inside])))
 
 
-def test_mosaic_rasters_names_what_differs(collection):
+def test_mosaic_rasters_names_what_differs(collection, on_a_map):
     tiles, helpers = collection("orthos")
     mixed = tiles.copy()
     mixed.loc[mixed.index[0], "crs"] = "EPSG:4326"
     with pytest.raises(ValueError, match="differ in crs"):
         run_node("mosaic-rasters", mixed, helpers)
+    assert _refusal(lambda: on_a_map(tiles, crs="EPSG:4326")) == (
+        422, "files-differ", "its files differ in crs: EPSG:4326, EPSG:32616")
 
 
-def test_mosaic_rasters_refuses_a_rotated_tile(collection):
+def test_mosaic_rasters_refuses_a_rotated_tile(collection, on_a_map):
     tiles, helpers = collection("orthos")
     rotated = tiles[tiles["year"] == 2024].copy()
     transform = json.loads(rotated["transform"].iloc[0])
@@ -470,6 +531,8 @@ def test_mosaic_rasters_refuses_a_rotated_tile(collection):
     rotated.loc[rotated.index[0], "transform"] = json.dumps(transform)
     with pytest.raises(ValueError, match="a tile is rotated; only north-up tiles make a mosaic"):
         run_node("mosaic-rasters", rotated, helpers)
+    assert _refusal(lambda: on_a_map(rotated, transform=json.dumps(transform))) == (
+        422, "rotated", "a file of it is rotated, and only north-up files are drawn side by side")
 
 
 def test_mosaic_rasters_code_is_a_short_call_into_rasterizations_mosaic():
@@ -1034,7 +1097,7 @@ def _tile(path: Path, x0: float, values, nodata=None) -> None:
         dst.write(data, 1)
 
 
-def test_mosaic_rasters_lets_a_tiles_empty_pixels_show_the_tile_below(folder_collection, tmp_path):
+def test_mosaic_rasters_lets_a_tiles_empty_pixels_show_the_tile_below(folder_collection, tmp_path, on_a_map):
     root = tmp_path / "tiles"
     root.mkdir()
     _tile(root / "a.tif", 447000.0, [7] * 16, nodata=0)
@@ -1043,11 +1106,16 @@ def test_mosaic_rasters_lets_a_tiles_empty_pixels_show_the_tile_below(folder_col
     tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
     mosaic = run_node("mosaic-rasters", tiles, helpers)
     assert mosaic.read(1)[0].tolist() == [7, 7, 7, 9, 9, 9]
+    # Under 2 apart, so a 7 is no 9 on the map either.
+    assert most_apart(on_a_map(tiles), mosaic) <= 1
 
 
-def test_mosaic_rasters_lays_the_tiles_side_by_side_in_a_vrt_that_points_at_them(folder_collection, tmp_path):
+def test_mosaic_rasters_lays_the_tiles_side_by_side_in_a_vrt_that_points_at_them(
+    folder_collection, tmp_path, on_a_map,
+):
     """The mosaic is a VRT that names each tile's file, each tile where its
-    corner falls and the mosaic's corner the north-west tile's."""
+    corner falls and the mosaic's corner the north-west tile's. The map's
+    source names the same files, in the same places."""
     import numpy as np
 
     root = tmp_path / "tiles"
@@ -1063,8 +1131,15 @@ def test_mosaic_rasters_lays_the_tiles_side_by_side_in_a_vrt_that_points_at_them
     assert mosaic.read(1).tolist() == np.hstack([left, right]).tolist()
     assert tuple(mosaic.transform)[:6] == (1.0, 0.0, 447000.0, 0.0, -1.0, 4641000.0)
 
+    shown = on_a_map(tiles)
+    assert (shown.source["width"], shown.source["height"]) == (mosaic.width, mosaic.height) == (8, 4)
+    assert tuple(shown.source["transform"]) == tuple(mosaic.transform)[:6]
+    a, b = tiles["path"]
+    assert [(file["path"], file["x"], file["y"]) for file in shown.source["files"]] == [(a, 0, 0), (b, 4, 0)]
+    assert most_apart(shown, mosaic) <= 3
 
-def test_mosaic_rasters_refuses_tiles_whose_empty_value_differs(folder_collection, tmp_path):
+
+def test_mosaic_rasters_refuses_tiles_whose_empty_value_differs(folder_collection, tmp_path, on_a_map):
     root = tmp_path / "tiles"
     root.mkdir()
     _tile(root / "a.tif", 447000.0, [7] * 16, nodata=0)
@@ -1072,9 +1147,10 @@ def test_mosaic_rasters_refuses_tiles_whose_empty_value_differs(folder_collectio
     tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
     with pytest.raises(ValueError, match="differ in nodata"):
         run_node("mosaic-rasters", tiles, helpers)
+    assert _refusal(lambda: on_a_map(tiles)) == (422, "files-differ", "its files differ in nodata: 0.0, 255.0")
 
 
-def test_mosaic_rasters_names_a_tile_that_is_not_georeferenced(folder_collection, tmp_path):
+def test_mosaic_rasters_names_a_tile_that_is_not_georeferenced(folder_collection, tmp_path, on_a_map):
     import numpy as np
     import rasterio
 
@@ -1084,8 +1160,10 @@ def test_mosaic_rasters_names_a_tile_that_is_not_georeferenced(folder_collection
     with rasterio.open(root / "plain.tif", "w", driver="GTiff", width=2, height=2, count=1, dtype="uint8") as dst:
         dst.write(np.zeros((2, 2), dtype=np.uint8), 1)
     tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
-    with pytest.raises(ValueError, match="plain.tif cannot be placed on a map: not georeferenced"):
+    says = "plain.tif cannot be placed on a map: not georeferenced"
+    with pytest.raises(ValueError, match=says):
         run_node("mosaic-rasters", tiles, helpers)
+    assert _refusal(lambda: on_a_map(tiles)) == (422, "not-placed", says)
 
 
 # ---------------------------------------------------------------------------
