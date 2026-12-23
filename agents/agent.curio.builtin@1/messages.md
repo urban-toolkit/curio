@@ -2973,7 +2973,7 @@ What you can do
 
 ## network-fix.card-line
 
-Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add it for you.
+Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add the node, and you connect it.
 
 ## network-fix.misfits
 
@@ -3053,7 +3053,7 @@ nothing changed: that would remove {percent}% of the network, counting what you 
 
 ## network-fix.other-key
 
-nothing changed: the edits {editor} holds of this layer name its lines by {editor_key}, not by {key}. Check the network again with key {editor_key}, then give the ids it answers.
+nothing changed: the edits {editor} holds of this layer name its lines by {editor_key}, not by {key}. Check the network again with key {editor_key}, then give the ids it answers. When that check does not take {editor_key} as the key, tell the user that those edits have to leave the list before you can write here.
 
 ## network-fix.not-applied
 
@@ -3069,7 +3069,7 @@ nothing changed: the code of {editor} would be {count} characters long, and the 
 
 ## network-fix.holds-a-key
 
-nothing changed: a key saved in Curio stands in an edit {editor} holds already, or in the id of a line, and what you write there cannot hold it. Tell the user to take it out, in the node's list or in the data.
+nothing changed: a key saved in Curio stands in an edit {editor} holds already, in a comment of its code, or in the id of a line, and what you write there cannot hold it. Tell the user to take it out, in the node's code or in the data.
 
 ## network-fix.changed-meanwhile
 
@@ -3154,6 +3154,14 @@ Joined {line} to {to}, {metres} m away
 ## network-fix.near-duplicate
 
 Removed {line}, drawn twice with {to}
+
+## network-fix.near-duplicate-end
+
+Removed {line}, drawn twice with {to}, and snapped the end of {ended} onto {to}
+
+## network-fix.near-duplicate-ends
+
+Removed {line}, drawn twice with {to}, and snapped the ends of {ended} onto {to}
 
 ## network-fix.near-duplicate-label
 

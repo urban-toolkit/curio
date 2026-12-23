@@ -47,6 +47,7 @@ import type {
 import { declaredValue } from "../_support/cssRules";
 import {
   NODE,
+  OWNER,
   SAVED,
   SAVED_BY_AN_EDITOR,
   SAVE_UNDONE,
@@ -302,7 +303,7 @@ const next = () => {
 describe("the card of a network's Save output, turned on", () => {
   it("says to the dataflow's owner where the network is kept, by what name and when, and what to do with it", async () => {
     const onUndo = jest.fn().mockResolvedValue(SAVE_UNDONE);
-    render(card(SAVED, { onUndo }));
+    render(card(SAVED, { onUndo, viewerAccount: OWNER }));
 
     expect(title()).toBe("Turned on Save output of Sidewalk network, fixed");
     expect(saveRows()).toEqual([
@@ -318,8 +319,19 @@ describe("the card of a network's Save output, turned on", () => {
     expect(onUndo.mock.calls).toEqual([["change-2"]]);
   });
 
-  it("says that an editor's save is the owner's, from the owner's runs", () => {
-    render(card(SAVED_BY_AN_EDITOR));
+  it.each([
+    [
+      "an editor asked",
+      SAVED_BY_AN_EDITOR,
+      "Connect a Data Export node below the node: it writes one at each run, and its Download saves it.",
+    ],
+    [
+      "the owner asked",
+      SAVED,
+      "Fixed network file, the Data Export node below, writes one at each run; its Download saves it.",
+    ],
+  ])("names the owner, whose copy it is from her own runs, to everyone else when %s", (_who, part, file) => {
+    render(card(part, { viewerAccount: "9" }));
 
     expect(title()).toBe("Turned on Save output of Sidewalk network, fixed");
     expect(saveRows()).toEqual([
@@ -329,9 +341,19 @@ describe("the card of a network's Save output, turned on", () => {
     ]);
     expect(next()).toEqual([
       "Use it in another dataflow of Ana's. There, Ana finds it by its name with Browse Data Catalog + in the Datasets palette, adds it, then drags it onto the canvas.",
-      "Get a GeoJSON file. Connect a Data Export node below the node: it writes one at each run, and its Download saves it.",
+      `Get a GeoJSON file. ${file}`,
     ]);
     expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
+  });
+
+  it("says to the owner that what an editor saved is in her own Data Catalog", () => {
+    render(card(SAVED_BY_AN_EDITOR, { viewerAccount: OWNER }));
+
+    expect(saveRows()[0]).toEqual(["Kept in", "the Data Catalog, under Saved outputs"]);
+    expect(next()).toEqual([
+      "Use it in another dataflow. There, Browse Data Catalog + in the Datasets palette finds it by its name; add it, then drag it onto the canvas.",
+      "Get a GeoJSON file. Connect a Data Export node below the node: it writes one at each run, and its Download saves it. The Data Catalog's Export gives one too.",
+    ]);
   });
 
   it.each([
@@ -346,7 +368,7 @@ describe("the card of a network's Save output, turned on", () => {
       "Connect a Data Export node below the node: it writes one at each run, and its Download saves it.",
     ],
   ])("%s", (_what, exports, words) => {
-    render(card(saved({ exports })));
+    render(card(saved({ exports }), { viewerAccount: OWNER }));
     expect(next()[1]).toBe(`Get a GeoJSON file. ${words} The Data Catalog's Export gives one too.`);
   });
 
@@ -402,7 +424,7 @@ describe("the words of a network's cards", () => {
     ).toBeInTheDocument();
     unmount();
 
-    render(card(saved({ owner: `<b>Ana</b>`, exports: [IMAGE] }), { nodeName: IMAGE }));
+    render(card(saved({ owner: { account: OWNER, name: "<b>Ana</b>" }, exports: [IMAGE] }), { nodeName: IMAGE }));
     expect(document.querySelector("img")).toBeNull();
     // Each of the two leads is bold, and nothing a person named is.
     expect(Array.from(document.querySelectorAll("b"), (b) => b.textContent)).toEqual([

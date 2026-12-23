@@ -6,8 +6,6 @@
  */
 import type { AgentNetworkFixes, AgentNetworkSave } from "../../../../services/agents";
 
-type Save = AgentNetworkSave["save"];
-
 /** "1 fix", "7 fixes". */
 function counted(count: number, one: string, several: string): string {
   return `${count} ${count === 1 ? one : several}`;
@@ -43,11 +41,11 @@ export function leftLine(left: AgentNetworkFixes["left"]): string | null {
 
 /** Whose Data Catalog keeps the node's output, by what name, and when. An
  * editor's own runs save nothing: the copy is the owner's, from the owner's
- * runs. */
-export function saveRows({ name, owner }: Save, nodeName: string | null): Array<{ name: string; text: string }> {
+ * runs. *owner* names them to every other reader, and is null for them. */
+export function saveRows(name: string, owner: string | null): Array<{ name: string; text: string }> {
   return [
     { name: "Kept in", text: `${owner === null ? "the" : `${owner}'s`} Data Catalog, under Saved outputs` },
-    { name: "As", text: `${nodeName ?? name}: the node's name, so a new name on the node names the next one` },
+    { name: "As", text: `${name}: the node's name, so a new name on the node names the next one` },
     {
       name: "When",
       text: owner === null ? "at each run of the node, from its next one" : `at each run of the node by ${owner}, from the next one`,
@@ -66,10 +64,9 @@ function fileWords(exports: string[]): string {
   return `${listed(exports)}, the Data Export nodes below, each write one at each run; their Download saves it.`;
 }
 
-/** What to do with a saved network, each a bold lead and how. When an editor
- * asked, the copy is in the owner's Data Catalog, where only the owner finds
- * it, so the words name the owner for whoever reads the chat. */
-export function saveNext({ owner, exports }: Save): Array<{ lead: string; text: string }> {
+/** What to do with a saved network, each a bold lead and how, *owner* as in
+ * {@link saveRows}: only the owner finds the copy in a Data Catalog. */
+export function saveNext(exports: string[], owner: string | null): Array<{ lead: string; text: string }> {
   const file = fileWords(exports);
   if (owner === null) {
     return [

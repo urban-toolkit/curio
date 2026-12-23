@@ -312,7 +312,7 @@
       "kind": "golden",
       "source": "skills/network-fixes/evals/files/park-walks-no-editor.json, whose one edge goes from Walks to Walks map; agents/agent.curio.builtin@1/tools.md's network.fix, whose fixes become edits of the Map Editor that feeds the map. The refused network.fix call that says so is left out, since every call of a golden answer landed",
       "fails": [],
-      "reply": "I can't fix w05 here. The walks go straight from Walks into Walks map, and I write fixes only into a Map Editor between the two, as edits that you see and can undo. Put a Map Editor between Walks and Walks map, then ask me again. The Node Builder can add it for you. I changed nothing.",
+      "reply": "I can't fix w05 here. The walks go straight from Walks into Walks map, and I write fixes only into a Map Editor between the two, as edits that you see and can undo. Put a Map Editor between Walks and Walks map, then ask me again. The Node Builder can add the node, and you connect it. I changed nothing.",
       "changes": {
         "changed": {},
         "cards": [],

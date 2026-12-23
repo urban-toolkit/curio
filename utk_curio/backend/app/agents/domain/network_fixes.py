@@ -61,7 +61,13 @@ def title(fix: dict) -> str:
     if kind == "join":
         return agent_text.message("network-fix.join", line=line, to=to, metres=_length(fix["metres"]))
     if kind == "near-duplicate":
-        return agent_text.message("network-fix.near-duplicate", line=line, to=to)
+        # The lines that ended on the one that goes end on the other now.
+        ended = [named(one) for one in fix["redrew"]]
+        if not ended:
+            return agent_text.message("network-fix.near-duplicate", line=line, to=to)
+        if len(ended) == 1:
+            return agent_text.message("network-fix.near-duplicate-end", line=line, to=to, ended=ended[0])
+        return agent_text.message("network-fix.near-duplicate-ends", line=line, to=to, ended=_shortened(ended))
     # What went, by its own ids: a fix before this one may have cut the line.
     gone = _shortened([named(one) for one in fix["removed"]])
     if kind == "cut-off-part":

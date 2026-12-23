@@ -25,10 +25,12 @@ export interface NetworkUndo {
 /** The Map Editor the cards are of, by the name its header shows. */
 export const NODE = cases.node;
 export const SEVEN_FIXES = cases.fixed as unknown as FixesCard;
-/** The card of a save the dataflow's owner asked for, whose node feeds one
- * Data Export, and of one an editor asked for, whose node feeds none. */
+/** The card of a save the dataflow's owner, Ana, asked for, whose node feeds
+ * one Data Export, and of one an editor asked for, whose node feeds none. */
 export const SAVED = cases.saved.owner as unknown as AgentChangePart;
 export const SAVED_BY_AN_EDITOR = cases.saved.editor as unknown as AgentChangePart;
+/** Ana's account, by which the page knows that she reads the card. */
+export const OWNER = cases.saved.owner.network.save.owner.account;
 /** The canvas change of a save, and the answer to its Undo. */
 export const SAVE_ON = cases.saved.canvas as { kind: "node-save-output-applied"; nodeId: string; saveOutputDataset: boolean };
 export const SAVE_UNDONE = cases.saved.undoAnswer as unknown as AgentUndoResult;

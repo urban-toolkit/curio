@@ -54,6 +54,18 @@
       "fix": { "n": 1, "fix": "remove", "line": "1401", "shorterThan": 100, "kind": "cut-off-part", "metres": 84.2, "on": [], "lines": [], "redrew": [], "cornered": [], "added": [], "removed": ["1401", "1402", "1403", "1404", "1405"] },
       "title": "Removed 1401, 1402, 1403 and 2 more, cut off from the rest (84 m)",
       "label": "Network Fixer, cut off from the rest"
+    },
+    {
+      "about": "A line drawn twice on which another ended, whose end moved to the one that stays",
+      "fix": { "n": 1, "fix": "remove", "line": "1212", "to": "1034", "kind": "near-duplicate", "metres": 60.0, "on": ["1034"], "lines": [], "redrew": ["1077"], "cornered": ["1034"], "added": [], "removed": ["1212"] },
+      "title": "Removed 1212, drawn twice with 1034, and snapped the end of 1077 onto 1034",
+      "label": "Network Fixer, drawn twice"
+    },
+    {
+      "about": "A line drawn twice on which several ended",
+      "fix": { "n": 1, "fix": "remove", "line": "1212", "to": "1034", "kind": "near-duplicate", "metres": 60.0, "on": ["1034"], "lines": [], "redrew": ["1077", "1078"], "cornered": ["1034"], "added": [], "removed": ["1212"] },
+      "title": "Removed 1212, drawn twice with 1034, and snapped the ends of 1077 and 1078 onto 1034",
+      "label": "Network Fixer, drawn twice"
     }
   ],
   "fixed": {
@@ -183,7 +195,7 @@
     }
   },
   "saved": {
-    "about": "name is the node's name when the agent turned the toggle on, for a card whose node is gone. owner is null when the person who asked owns the dataflow, else the owner's name. exports are the names of the Data Export nodes the node feeds. The Undo of a save answers no network and no kept.",
+    "about": "name is the node's name when the agent turned the toggle on, for a card whose node is gone. owner is the dataflow's owner, whoever asked: the network is kept in their Data Catalog alone, so the card names them to everyone else who reads it. exports are the names of the Data Export nodes the node feeds. The Undo of a save answers no network and no kept.",
     "owner": {
       "type": "change",
       "changeId": "change-2",
@@ -192,7 +204,7 @@
       "status": "applied",
       "summary": "Turned on Save output of Sidewalk network, fixed",
       "nodeId": "edit-1",
-      "network": { "save": { "name": "Sidewalk network, fixed", "owner": null, "exports": ["Fixed network file"] } }
+      "network": { "save": { "name": "Sidewalk network, fixed", "owner": { "account": "7", "name": "Ana" }, "exports": ["Fixed network file"] } }
     },
     "editor": {
       "type": "change",
@@ -202,7 +214,7 @@
       "status": "applied",
       "summary": "Turned on Save output of Sidewalk network, fixed",
       "nodeId": "edit-1",
-      "network": { "save": { "name": "Sidewalk network, fixed", "owner": "Ana", "exports": [] } }
+      "network": { "save": { "name": "Sidewalk network, fixed", "owner": { "account": "7", "name": "Ana" }, "exports": [] } }
     },
     "canvas": { "kind": "node-save-output-applied", "nodeId": "edit-1", "saveOutputDataset": true },
     "undoAnswer": {

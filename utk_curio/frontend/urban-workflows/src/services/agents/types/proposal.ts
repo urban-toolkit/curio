@@ -413,8 +413,9 @@ export interface AgentNetworkSave {
   save: {
     /** The node's name as the agent turned it on, for a card whose node is gone. */
     name: string;
-    /** The name of the dataflow's owner when an editor asked, else null. */
-    owner: string | null;
+    /** The dataflow's owner, in whose Data Catalog the network is kept,
+     *  whoever asked. */
+    owner: { account: string; name: string };
     /** The names of the Data Export nodes the node feeds. */
     exports: string[];
   };

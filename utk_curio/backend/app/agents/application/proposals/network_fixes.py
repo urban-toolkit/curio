@@ -349,7 +349,8 @@ def _save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: net
         "tool": TOOL, "nodeId": node_id, "summary": summary,
         "answer": agent_text.message("change.network-saved", summary=summary, saves=saves),
     }, {"tool": TOOL, "summary": summary, "network": {
-        "save": {"name": editor, "owner": None if who["owns"] else who["owner_name"], "exports": exports}}})
+        # Whoever asked: the card names the owner to everyone else who reads it.
+        "save": {"name": editor, "owner": {"account": str(who["owner"].id), "name": who["owner_name"]}, "exports": exports}}})
 
 
 def _once_a_turn(loop_ctx: dict, card: dict | None) -> dict | None:

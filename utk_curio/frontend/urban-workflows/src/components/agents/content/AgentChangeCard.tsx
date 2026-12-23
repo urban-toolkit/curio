@@ -84,7 +84,8 @@ export const AgentChangeCard: React.FC<{
    * asks first (`AgentUndoResult`'s `typed`). With *fix*, one fix of a
    * network of lines goes, by its number. */
   onUndo?: (changeId: string, anyway?: boolean, fix?: number) => Promise<unknown>;
-  /** The viewer's account: among who typed into a plan's nodes, "you". */
+  /** The viewer's account: among who typed into a plan's nodes, "you", and
+   * the owner or not of the Data Catalog that keeps a network. */
   viewerAccount?: string | null;
   /** Why the server refused the card's last Undo, as the chat keeps it
    * until the user acts on the card again: said in place of the card's own
@@ -277,7 +278,7 @@ export const AgentChangeCard: React.FC<{
         />
       ) : (
         <>
-          {save && !undone ? <NetworkSave save={save} nodeName={nodeName} /> : null}
+          {save && !undone ? <NetworkSave save={save} nodeName={nodeName} viewerAccount={viewerAccount} /> : null}
           {part.source && typeof part.source === "object" ? <SourceLine source={part.source} /> : null}
           {lines.map((line, i) => (
             <div key={`line-${i}`} className={styles.meta}>

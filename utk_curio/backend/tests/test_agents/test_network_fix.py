@@ -377,7 +377,7 @@ def test_with_no_map_editor_before_the_map_the_card_says_what_to_do_once_a_turn(
     text = _message("network-fix.no-editor", above="Extract Sidewalks", node="Plain map")
     card = {"type": "card", "kind": "result", "title": "What you can do", "lines": [
         "Put a Map Editor between Extract Sidewalks and Plain map, then ask me again. "
-        "The Node Builder can add it for you."]}
+        "The Node Builder can add the node, and you connect it."]}
 
     assert _fix(app, flow, {**CALL, "nodeId": "plain"}, turn=turn) == ("refused", text, [card])
     for params in ({**CALL, "nodeId": "plain"}, {"nodeId": "plain", "fixes": [{"fix": "snap"}]}, {"nodeId": "plain"}):
@@ -1019,6 +1019,14 @@ def _saves(who="alice", run=PLAY, file=None) -> str:
         "network-fix.file", node=file or _message("network-fix.file-to-connect", editor=NAME)))
 
 
+def _saved_card(flow, card, asked) -> dict:
+    """The shared file's card of a save that *asked* asked for, the ``owner``
+    or an ``editor``, as *card* of alice's dataflow: it names her either way,
+    for everyone who reads the chat."""
+    save = {**SAVED[asked]["network"]["save"], "owner": {"account": str(flow.alice.id), "name": "Alice"}}
+    return {**SAVED[asked], "changeId": card["changeId"], "lines": [], "network": {"save": save}}
+
+
 def _saving(app, flow, says, who="alice") -> dict:
     """The card of a save *who* asks, which lands and answers *says*."""
     status, text, [card] = _fix(app, flow, SAVE, who)
@@ -1034,7 +1042,7 @@ def test_a_save_turns_the_toggle_on_and_its_undo_off_again(app, client, flow):
 
     card = _saving(app, flow, _saves())
 
-    assert card == {**SAVED["owner"], "changeId": card["changeId"], "lines": []}
+    assert card == _saved_card(flow, card, "owner")
     assert _node(flow) == {**held, "saveOutputDataset": True}
     assert flow.sandbox["asked"] == []
     assert _undo(client, flow, card).get_json() == {
@@ -1049,8 +1057,7 @@ def test_an_editors_save_is_kept_by_the_owners_runs_and_says_so(app, flow):
 
     card = _saving(app, flow, _saves("bob"), who="bob")
 
-    assert card == {**SAVED["editor"], "changeId": card["changeId"], "lines": [],
-                    "network": {"save": {**SAVED["editor"]["network"]["save"], "owner": "Alice"}}}
+    assert card == _saved_card(flow, card, "editor")
     _toggled(flow, False)
     _join(flow, EXPORT, edges=[("edit-1", "file")])
     assert _saving(app, flow, _saves("bob", file=EXPORT["title"]), who="bob")["network"]["save"]["exports"] == [EXPORT["title"]]
