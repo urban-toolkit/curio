@@ -298,8 +298,9 @@ repository in the Discovery Catalog. The manifest format is in
   saved outputs name, by name (see the [security checklist](#security-checklist)).
   The frames, videos, clips and overlays a run derives are in a folder of the
   run's own, `media/kept/<name>/`, which goes with the run's kept output: after
-  7 days, a node's last result only once the node ran again. When a saved
-  output names it, it goes once that output is deleted from the Data Catalog.
+  7 days, but a node's last result only once the node ran again, or the node or
+  its dataflow is deleted. When a saved output names it, it goes once that
+  output is deleted from the Data Catalog.
   Size the disk for a week of runs and each node's last. Curio writes no
   `frames`, `overlays`, `videos` or `clips` folder at the top of an account's
   media folder, and no row names a file in one. From the stack's folder, this

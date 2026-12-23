@@ -1598,6 +1598,16 @@ def _node_input(file_path, data_type):
     return str(file_path)
 
 
+def _output_session():
+    """``{"output_session": <a kept session>}`` when the request names the
+    kept session its output is tagged with, apart from the session it reads
+    its input in (``node_exec._kept_run``), else nothing."""
+    from utk_curio.common.kept_sessions import is_kept_session
+
+    named = request.json.get('output_session')
+    return {'output_session': named} if is_kept_session(named) else {}
+
+
 @app.route('/exec', methods=['POST'])
 @require_sandbox_token
 def exec():
@@ -1617,6 +1627,7 @@ def exec():
     imports_session = request.json.get('imports_session')
     if not isinstance(imports_session, str) or not imports_session:
         imports_session = session_id
+    output_session = _output_session()
     # The wired circles, in circle order: which input_k each value is.
     input_slots = parse_slots(request.json.get('input_slots'))
     save_dataset = request.json.get('save_dataset', True)
@@ -1717,6 +1728,7 @@ def exec():
                 secrets=secrets, collections=collections, media_dir=media_dir, models=models,
                 dataset_formats=dataset_formats, package_modules=package_modules,
                 input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
+                **output_session,
                 **({"library_keys": library_keys} if library_keys else {}),
                 **({"model_weights": model_weights} if model_weights else {}),
                 **({"visitor": True} if visitor else {}),
@@ -1727,6 +1739,7 @@ def exec():
             dataset_paths=dataset_paths, secrets=secrets, collections=collections, media_dir=media_dir,
             models=models, dataset_formats=dataset_formats, package_modules=package_modules,
             input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
+            **output_session,
             **({"model_weights": model_weights} if model_weights else {}),
         )
 
@@ -1751,8 +1764,9 @@ def exec_js():
     if isinstance(save_dataset, str):
         save_dataset = save_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
     # As /exec takes them: the inputs that are saved or kept outputs of the
-    # run's dataflow.
+    # run's dataflow, and the session of what it makes.
     saved_paths = shape_saved_paths(request.json.get('saved_paths'))
+    output_session = _output_session()
     # As /exec takes them too: the account the run is for, by its storage
     # key, and those whose files it reads for it, the dataflow owner's for
     # a run of an editor she invited. Where each account runs as a system
@@ -1780,7 +1794,7 @@ def exec_js():
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,
             saved_paths=saved_paths, read_isolation=_read_isolation,
-            user_key=user_key, library_keys=library_keys, visitor=visitor,
+            user_key=user_key, library_keys=library_keys, visitor=visitor, **output_session,
         )
 
     return _reply_when_run('/execJs', node_type, run, key=stop_key)

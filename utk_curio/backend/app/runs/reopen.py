@@ -177,7 +177,7 @@ def last_results(
                 entry = by_key.get(key) or by_made.get(now[0])
             if entry is None and ref is not None and not (
                 all(kept.changed(made.get(ref.filename), by) for by in now)
-                or _ran_since(last.get(node_id), ref, by_name)
+                or (step.role == "run" and _ran_since(last.get(node_id), ref, by_name))
             ):
                 if stale or step.role == "run":
                     outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}

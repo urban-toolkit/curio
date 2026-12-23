@@ -433,11 +433,11 @@ def _own_kept_entry(maker: str, dataflow_id: str, user, name: str):
 def resolve_kept_inputs(
     user, names: list[str], dataflow_id: str | None, saved_inputs: dict, *, kept_on: str | None,
 ) -> dict:
-    """``{name: {"session"}}`` for each of *names*, the outputs a run that is
-    not kept (:func:`_kept_run`) reads, that the runs of its dataflow's owner
-    kept, when the caller is that owner, or that the caller's own runs kept,
-    when the caller is an editor she invited: the kept session that made it,
-    which the caller's own session cannot read. They are kept on *kept_on*:
+    """``{name: {"session"}}`` for each of *names*, the outputs read by a run
+    in the caller's own session (:func:`_kept_run`), that the runs of its
+    dataflow's owner kept, when the caller is that owner, or that the caller's
+    own runs kept, when the caller is an editor she invited: the kept session
+    that made it, which the caller's own session cannot read. They are kept on *kept_on*:
     the dataflow, or a hosted guest's own copy of it (:func:`_hosted_guests_play`).
     A tab's run below a step only the browser makes is such a run, its input
     from that step being the tab's own, and it may read what the caller's run
@@ -727,15 +727,17 @@ class _KeptRun:
     (*made_by*: its owner's, or an invited editor's, whose outputs are his
     alone), whether what an owner's run reads is hers alone
     (``kept.OWNER_ONLY``), the dataflow its output is kept on: the run's,
-    or a hosted guest's own copy of it (:func:`_hosted_guests_play`), and what
+    or a hosted guest's own copy of it (:func:`_hosted_guests_play`), what
     made each output it reads that a kept run made, by name
-    (``kept.made_from``)."""
+    (``kept.made_from``), and whether it reads its inputs in the caller's own
+    session, only its output going to the kept one."""
 
     session_id: str
     private: bool
     made_by: str = "owner"
     kept_on: str = ""
     made: dict = field(default_factory=dict)
+    reads_as_caller: bool = False
 
 
 @dataclass(frozen=True)
@@ -817,8 +819,11 @@ def _kept_run(
     reach one. A saved output is read from the store first, so a name its
     manifest records that a kept run made, and the caller's runs did not
     keep, is not one: the sandbox would read that run's artifact, whoever's
-    it is. One the owner's runs of the dataflow kept is, for an editor's run,
-    which reads the dataflow's saved outputs anyway.
+    it is. A copy of a dataflow records the names of the original's outputs
+    so. A run that reads one reads in the caller's own session, that output
+    from its saved file (``reads_as_caller``). One the owner's runs of the
+    dataflow kept is, for an editor's run, which reads the dataflow's saved
+    outputs anyway.
 
     The caller's kept outputs are those kept on *kept_on*: the dataflow, or a
     hosted guest's own copy of it (:func:`_hosted_guests_play`). None, for a
@@ -838,7 +843,7 @@ def _kept_run(
         return None
     if len(names) > MAX_SAVED_INPUTS:
         return None
-    private, made = maker == kept.MADE_BY_EDITOR, {}
+    private, made, as_caller = maker == kept.MADE_BY_EDITOR, {}, False
     for name in names:
         entry = _own_kept_entry(maker, kept_on, user, name)
         if entry is not None:
@@ -848,10 +853,10 @@ def _kept_run(
         else:
             if maker == kept.MADE_BY_EDITOR:
                 entry = kept.owner_entry(run.dataflow_id, name)
-            if entry is None and made_by_a_kept_run(name):
-                return None
+            as_caller = as_caller or (entry is None and made_by_a_kept_run(name))
         made[name] = entry.made_from if entry is not None else None
-    return _KeptRun(session_id=new_session_id(), private=private, made_by=maker, kept_on=kept_on, made=made)
+    return _KeptRun(session_id=new_session_id(), private=private, made_by=maker, kept_on=kept_on, made=made,
+                    reads_as_caller=as_caller)
 
 
 def _writes_dataflow_id(user, run: NodeRun) -> str | None:
@@ -1013,6 +1018,12 @@ class _InputAccess:
     wrapped: list | None
     kept_run: _KeptRun | None
 
+    def session(self, session_token):
+        """The session the run reads its inputs in: its kept one, or the
+        caller's, *session_token*."""
+        kept_run = self.kept_run
+        return session_token if kept_run is None or kept_run.reads_as_caller else kept_run.session_id
+
 
 def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputAccess:
     """How *run*, as *user* signed in as *session_token*, reads its inputs:
@@ -1044,7 +1055,7 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
         None if wrapped is None or kept.holds_inline(run.input)
         else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
     )
-    if kept_run is None:
+    if kept_run is None or kept_run.reads_as_caller:
         saved_inputs = {
             **saved_inputs,
             **resolve_kept_inputs(user, names, run.dataflow_id, saved_inputs, kept_on=kept_on),
@@ -1158,7 +1169,7 @@ def input_value(user, session_token: str | None, run: NodeRun, slot: int):
     if _reads_a_foreign_wrapper(session_token, access):
         raise InputReadError(FOREIGN_WRAPPER_MESSAGE)
     entry = access.saved_inputs.get(name) or {}
-    session = entry.get("session") or (access.kept_run.session_id if access.kept_run else session_token)
+    session = entry.get("session") or access.session(session_token)
     owners = library_keys_of(owners_packages_for(user, run.dataflow_id)).get("library_keys", [])
     # A hosted guest's run reads for the hosted guests' account, as it runs.
     account = read_account(exec_user_key(user), **_visitors_terms(run))
@@ -1329,7 +1340,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         "file_path": input_ref['path'],
         "nodeType": run.node_type,
         "dataType": input_ref['dataType'],
-        "session_id": kept_run.session_id if kept_run else session_token,
+        "session_id": access.session(session_token),
         # The imports a node's code ran stay the caller's, so an upstream
         # node's `import numpy as np` reaches a downstream one (#158), kept
         # session or not.
@@ -1338,6 +1349,8 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     }
     if run.input_slots:
         body["input_slots"] = list(run.input_slots)
+    if kept_run is not None and kept_run.reads_as_caller:
+        body["output_session"] = kept_run.session_id
     if saved_inputs:
         body["saved_paths"] = saved_inputs
     dataset_paths = None
