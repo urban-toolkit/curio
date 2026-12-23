@@ -136,6 +136,8 @@ EXAMPLE_VALUES = {
     ("33-sideseeing-frames-segments-blocks.json", "walk-blocks"): {
         "block_seconds": 60.0, "width": 960, "max_frames": 30000,
     },
+    # Example 41's Tile2Net, made with its template's widget, at its default.
+    ("41-tile2net-south-loop-sidewalks.json", "sidewalks"): {"max_windows": 48},
 }
 
 

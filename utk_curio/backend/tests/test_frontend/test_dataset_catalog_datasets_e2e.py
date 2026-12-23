@@ -15,7 +15,8 @@ node, a Vega-Lite chart of a per-feature measure derived from the parsed
 geometry, so the coordinates are proven to survive all the way to a rendered
 mark rather than merely to a row count. A collection whose files are in a
 bucket has them cached from its details before it loads, from the recorded
-corpus, since no e2e stack mounts a bucket.
+corpus, since no e2e stack mounts a bucket. A photo of map tiles has no file:
+its consumer reads one tile, from that corpus too.
 
 WHY THIS IS NOT COVERED BY THE EXISTING SUITE
 ---------------------------------------------

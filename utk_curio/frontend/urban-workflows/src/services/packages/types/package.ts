@@ -5,6 +5,7 @@
  * and `services/agents`. Components render; this layer owns transport, the hooks over it
  * (F2–F3) and pure logic.
  */
+import type { TemplateView } from "../../../registry/types";
 
 export interface PortPayload {
   types: string[];
@@ -58,6 +59,10 @@ export interface PackageTemplatePayload {
   /** Whether a node of this template shows only its controls on its Widgets
    *  tab, and opens there. */
   opensOnControls?: boolean;
+  /** Whether the starter is a node's whole content. */
+  starterIsContent?: boolean;
+  /** The view a node of this template draws for the agents, or null. */
+  view?: TemplateView | null;
 }
 
 
@@ -183,8 +188,9 @@ export interface PackagePayload {
    *  which its nodes import (`deep_umbra`). */
   modules?: string[];
   /** The store listing asked with `usage` only: whether one of the account's
-   *  dataflows uses the package (its lockfile names it). A catalog page offers
-   *  Remove from account only when this is `false`. */
+   *  dataflows uses the package (its lockfile names it), or another package of
+   *  the account needs it. A catalog page offers Remove from account only when
+   *  this is `false`. */
   inUse?: boolean;
   /**
    * Catalog endpoint only - whether THIS user published it, and may therefore

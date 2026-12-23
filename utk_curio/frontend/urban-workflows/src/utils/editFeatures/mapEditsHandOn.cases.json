@@ -1,0 +1,66 @@
+{
+  "description": "What a Map Editor node hands on of an input of several layers, rasters and values, read by Jest (tests/utils/mapEditsHandOn.test.ts, through editedOutput in mapEditsPreview.ts, which the map the node feeds draws before Commit edits) and by pytest (utk_curio/sandbox/tests/test_feature_edits_cases.py, through curio_edit_features), so the map and a run hand on the same layers in the same places. `inputs`: what each circle of the node brings, a dict, a tuple or a list a Python node returns, or one thing by itself: `table` (two lines whose id is 1 and 2), `table in east` (the same, in Autark's workspace `east`), `rows` (a table with no shapes), `raster` or a number. `edits` and `newLayers`: the node's, on the id column `id`. `handsOn`: what the node hands on, in order: each layer's `kind`, its `name` when it goes on under one, its `workspace` when it is not the default one, and the ids a table is left with; null for the place of a number.",
+  "cases": [
+    {
+      "name": "a table of a dict is edited by its key, and the number and the raster after it stay in their places",
+      "inputs": [{ "dict": { "roads": "table", "count": 3, "dem": "raster" } }],
+      "edits": [{ "op": "remove", "layer": "roads", "ids": [1] }],
+      "handsOn": [{ "name": "roads", "kind": "table", "ids": [2] }, null, { "name": "dem", "kind": "raster" }]
+    },
+    {
+      "name": "a table with no name after a raster stays in its place, which the map calls it by",
+      "inputs": [{ "tuple": ["raster", "table"] }],
+      "edits": [{ "op": "remove", "layer": "input_1", "ids": [1] }],
+      "handsOn": [{ "kind": "raster" }, { "kind": "table", "ids": [2] }]
+    },
+    {
+      "name": "a table with no name after a number and a raster of a list stays in its place too",
+      "inputs": [{ "list": [3, "raster", "table"] }],
+      "edits": [{ "op": "remove", "layer": "input_2", "ids": [1] }],
+      "handsOn": [null, { "kind": "raster" }, { "kind": "table", "ids": [2] }]
+    },
+    {
+      "name": "an edit that names no layer goes to the only table the map draws, not to the rows before it",
+      "inputs": [{ "tuple": ["rows", "table"] }],
+      "edits": [{ "op": "remove", "ids": [1] }],
+      "handsOn": [{ "kind": "rows" }, { "kind": "table", "ids": [2] }]
+    },
+    {
+      "name": "of two layers of one name, in two workspaces, an edit changes the first alone",
+      "inputs": [{ "dict": { "roads": "table" } }, { "dict": { "roads": "table in east" } }],
+      "edits": [{ "op": "remove", "layer": "roads", "ids": [1] }],
+      "handsOn": [
+        { "name": "roads", "kind": "table", "ids": [2] },
+        { "name": "roads", "workspace": "east", "kind": "table", "ids": [1, 2] }
+      ]
+    },
+    {
+      "name": "a new layer goes last, whatever its name, in the workspace the tables the map draws share",
+      "inputs": [{ "dict": { "roads": "table in east", "dem": "raster" } }],
+      "newLayers": [{ "name": "findings", "geometry": "Point" }],
+      "edits": [{ "op": "add", "layer": "findings", "id": "n1", "geometry": { "type": "Point", "coordinates": [0, 0] } }],
+      "handsOn": [
+        { "name": "roads", "workspace": "east", "kind": "table", "ids": [1, 2] },
+        { "name": "dem", "kind": "raster" },
+        { "name": "findings", "workspace": "east", "kind": "table", "ids": ["n1"] }
+      ]
+    },
+    {
+      "name": "a raster by itself takes a new layer after it",
+      "inputs": ["raster"],
+      "newLayers": [{ "name": "sketch", "geometry": "Point" }],
+      "edits": [{ "op": "add", "layer": "sketch", "id": "n1", "geometry": { "type": "Point", "coordinates": [0, 0] } }],
+      "handsOn": [{ "kind": "raster" }, { "name": "sketch", "kind": "table", "ids": ["n1"] }]
+    },
+    {
+      "name": "of several circles, each layer and raster goes on under the name the map gives it by its circle",
+      "inputs": [{ "tuple": ["raster", "table"] }, "raster"],
+      "edits": [{ "op": "remove", "layer": "input_0_1", "ids": [1] }],
+      "handsOn": [
+        { "name": "input_0", "kind": "raster" },
+        { "name": "input_0_1", "kind": "table", "ids": [2] },
+        { "name": "input_1", "kind": "raster" }
+      ]
+    }
+  ]
+}

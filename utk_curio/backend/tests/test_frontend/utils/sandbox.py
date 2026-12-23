@@ -545,12 +545,15 @@ def _catalog_dataset_paths(code: str) -> dict[str, str]:
     return _catalog_resolution(code)["paths"]
 
 
-def _catalog_resolution(code: str, username: str | None = None, node_type: str | None = None) -> dict:
+def _catalog_resolution(code: str, username: str | None = None, node_type: str | None = None, **on_circles) -> dict:
     """``{"paths", "formats", "collections", "mediaDir", "models", "modelWeights",
-    "packageModules"}`` for *code*, as the backend resolves them for
+    "packageModules", "tiles"}`` for *code*, as the backend resolves them for
     ``/processPythonCode``, as *username* when given; see ``_catalog_dataset_paths``.
-    ``modelWeights`` are the fetched weights a model reads in place, and
-    ``packageModules`` what the node of *node_type* may import from its package.
+    ``modelWeights`` are the fetched weights a model reads in place,
+    ``packageModules`` what the node of *node_type* may import from its package,
+    and ``tiles`` the map tiles its ``curio_load_tiles`` calls ask for, of a
+    photo that comes in *on_circles* too: the node's input, its ``filePath``,
+    ``dataType`` and ``inputSlots``.
 
     Asked for every node, not only one that names a dataset: ``mediaDir`` is
     where a node downstream of a collection writes the files it derives.
@@ -560,6 +563,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         "code": code,
         **({"username": username} if username else {}),
         **({"nodeType": node_type} if node_type else {}),
+        **on_circles,
     }
     payload = json.dumps(body).encode("utf-8")
     req = Request(
@@ -591,6 +595,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         f"catalog could not resolve (it resolved: {sorted(resolved)}). Note the "
         f"call takes the bare manifest id with no '@major'."
     )
+    assert not answer.get("tilesRefused"), f"a run of the node gets no map tiles: {answer['tilesRefused']}"
     return {
         "paths": resolved,
         "formats": answer.get("formats") or {},
@@ -599,6 +604,7 @@ def _catalog_resolution(code: str, username: str | None = None, node_type: str |
         "models": answer.get("models") or {},
         "modelWeights": answer.get("modelWeights") or {},
         "packageModules": answer.get("packageModules"),
+        "tiles": answer.get("tiles") or {},
     }
 
 
@@ -708,7 +714,10 @@ def execute_workflow_programmatically(
         resolved = spec.node_code(node, "python", picked=_picked_values(spec, node, outputs))
         seeded = seed_node_code(resolved, seed)
         indented_code = textwrap.indent(seeded, "    ")
-        resolution = _catalog_resolution(indented_code, username, node.raw_type)
+        slots = spec.input_slots(node.id)
+        resolution = _catalog_resolution(
+            indented_code, username, node.raw_type, filePath=file_path, dataType=data_type, inputSlots=slots,
+        )
 
         resp = _req.post(
             f'{sandbox_url}/exec',
@@ -731,10 +740,10 @@ def execute_workflow_programmatically(
                    if resolution.get("modelWeights") else {}),
                 **({"package_modules": resolution["packageModules"]}
                    if resolution["packageModules"] else {}),
+                **({"tiles": resolution["tiles"]} if resolution.get("tiles") else {}),
                 # The wired circles, as the backend's runner sends them: each
                 # circle k is the code's input_k.
-                **({"input_slots": spec.input_slots(node.id)}
-                   if spec.input_slots(node.id) else {}),
+                **({"input_slots": slots} if slots else {}),
             },
             headers=sandbox_auth_header(),
             # The sandbox sends nothing while a node runs and ends it at its

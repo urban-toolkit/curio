@@ -46,15 +46,27 @@ jest.mock("../../providers/packages/NodeCatalogDrawerProvider", () => ({
     isNodeCatalogDrawerOpen: false,
   }),
 }));
+jest.mock("../../providers/modelCatalog", () => ({
+  useModelCatalogDrawer: () => ({
+    openModelCatalogDrawer: jest.fn(),
+    closeModelCatalogDrawer: jest.fn(),
+    isModelCatalogDrawerOpen: false,
+  }),
+}));
+// Nor does any newer version of one in the shared catalog.
+jest.mock("../../services/packages/packagesApi", () => ({
+  packagesApi: { catalog: async () => ({ packages: [] }) },
+}));
 // No installed package provides any type here. Builtin is installed, as it
 // always is.
+const mockBuiltin = { packageId: "curio.builtin", major: 1, version: "1.0.0" };
 jest.mock("../../registry/nodeRegistry", () => ({
   getNodeDescriptor: (nodeType: string) => {
     throw new Error(`no descriptor for ${nodeType}`);
   },
   tryGetNodeDescriptor: () => undefined,
   subscribeToRegistry: () => () => {},
-  isPackageRegistered: (packageId: string) => packageId === "curio.builtin",
+  registeredPackage: (packageId: string) => (packageId === mockBuiltin.packageId ? mockBuiltin : undefined),
 }));
 jest.mock("../../registry/registryReadiness", () => ({
   isRegistryReady: () => mockRegistryReady,

@@ -1092,7 +1092,7 @@ def persist_output(descriptor, *, node_id=None, session_id=None, exec_uid=None, 
     file the process may write, raises ``codec.TableNotWritten``.
     """
     with parsers.ArtifactKeep(session_id) as keep:
-        return _persist(keep, descriptor, node_id=node_id, exec_uid=exec_uid, art_id=art_id)
+        return _persist(keep, descriptor, {}, node_id=node_id, exec_uid=exec_uid, art_id=art_id)
 
 
 #: A file a child wrote, once the store holds it: the sandbox's own, readable
@@ -1165,15 +1165,17 @@ def _copy_in_place(handle, path) -> None:
             Path(partial).unlink(missing_ok=True)
 
 
-def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
+def _persist(keep, descriptor, rasters, *, node_id, exec_uid=None, art_id=None):
     """Keep *descriptor*'s output as *art_id*, or a new id, in *keep*
     (``parsers.ArtifactKeep``), each part of a bundle as an artifact of its
-    own: its id."""
+    own: its id. *rasters* holds the file each raster moved so far is kept
+    in, by the path the child named it at: one the output names again gets a
+    second name of that file, as a raster handed on as it was staged does."""
     kind = descriptor["kind"]
     art_id = art_id or _make_id()
 
     if kind == "outputs":
-        child_ids = [_persist(keep, item, node_id=node_id, exec_uid=exec_uid) for item in descriptor["items"]]
+        child_ids = [_persist(keep, item, rasters, node_id=node_id, exec_uid=exec_uid) for item in descriptor["items"]]
         keep.row(art_id, "outputs", node_id=node_id, value_json=json.dumps(child_ids))
         return art_id
 
@@ -1182,9 +1184,11 @@ def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
         # its own, as save_to_duckdb stores one in process.
         items = descriptor["items"]
         if kind == "list":
-            stored = [_persist(keep, item, node_id=node_id, exec_uid=exec_uid) for item in items]
+            stored = [_persist(keep, item, rasters, node_id=node_id, exec_uid=exec_uid) for item in items]
         else:
-            stored = {key: _persist(keep, item, node_id=node_id, exec_uid=exec_uid) for key, item in items.items()}
+            stored = {
+                key: _persist(keep, item, rasters, node_id=node_id, exec_uid=exec_uid) for key, item in items.items()
+            }
         keep.row(art_id, f"{kind}_of_ids", node_id=node_id, value_json=json.dumps(stored))
         return art_id
 
@@ -1205,6 +1209,8 @@ def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
         return art_id
 
     source = descriptor.get("path")
+    kept = rasters.get(source) if kind == "raster" else None
+    source = kept or source
     if not source or not os.path.lexists(source):
         raise StagingError(f"child named an output file that is not there: {source!r}")
     not_regular = f"child named an output that is not a regular file: {source!r}"
@@ -1245,9 +1251,13 @@ def _persist(keep, descriptor, *, node_id, exec_uid=None, art_id=None):
     if kind == "raster":
         suffix = Path(source).suffix or ".tif"
         _rel_path, target = keep.file(art_id, suffix)
-        shutil.move(source, target)
-        if exec_uid is not None:
-            _take_from_child(target, copy_shared=True)
+        if kept:
+            _link_or_copy(kept, target)
+        else:
+            shutil.move(source, target)
+            if exec_uid is not None:
+                _take_from_child(target, copy_shared=True)
+            rasters[source] = target
         # Rasters are stored by path rather than by payload, and load_from_duckdb
         # reopens that path with rasterio. Store it absolute: the in-process path
         # stores whatever the user opened (often relative to the launch dir),

@@ -58,3 +58,19 @@ def test_the_autark_skill_says_a_heatmap_or_a_join_reads_the_nodes_input():
     assert said in region
     assert said in skill
     assert "never an input" not in region
+
+
+def test_the_autark_skill_says_which_table_sets_the_maps_area():
+    """Autark cuts the later tables without a word (``utils/autkInput.ts``
+    ``tablesToLoad``), so the skill has to say it, and the document check has to
+    take the layer it asks for: one that is loaded and not drawn."""
+    from utk_curio.backend.app.agents.domain import document_validation as dv
+    from utk_curio.backend.tests._support.prompt_files import prompt_text
+
+    said = (
+        "The first of these tables the document names, in the order of the circles, sets the area: "
+        "Autark cuts every later table to the box around it, and to the outline of the first that holds areas"
+    )
+    assert said in prompt_text("autark/SKILL.md")
+    covered = {"map": {"layerRefs": [{"dataRef": "input_0", "isSkip": True}, {"dataRef": "input_1"}]}}
+    assert dv.validate(AUTK, json.dumps(covered), inputs=["input_0", "input_1"]) == {"status": dv.STATUS_VALID}

@@ -196,6 +196,17 @@ class TheEnvelopeTest(unittest.TestCase):
             self.assertEqual(listed[1].height, 3)
             listed[1].close()
 
+    def test_of_several_inputs_the_raster_in_ones_own_list_becomes_a_dataset(self):
+        envelope, plain = cases()[0]["envelope"], {"a": 1}
+        with TemporaryDirectory() as folder:
+            layers, other = rasters().rasters_for_python([[plain, envelope], plain], folder, several=True)
+            self.assertEqual((layers[1].width, layers[1].metadata), (4, {"name": "heat"}))
+            layers[1].close()
+            self.assertIs(layers[0], plain)
+            self.assertIs(other, plain)
+            unchanged = [[plain], plain]
+            self.assertIs(rasters().rasters_for_python(unchanged, folder, several=True), unchanged)
+
     def test_no_folder_is_asked_for_when_there_is_no_raster(self):
         asked = unittest.mock.Mock(side_effect=AssertionError("asked for a folder"))
         value = [{"a": 1}, 2]

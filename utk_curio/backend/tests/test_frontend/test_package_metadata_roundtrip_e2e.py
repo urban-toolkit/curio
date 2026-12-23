@@ -43,17 +43,17 @@ them; ``test_save_as_package.py`` owns the modal's own Export button;
 ``test_packages/test_routes.py`` owns the PATCH allowlist and the same
 PATCH -> export -> re-upload join at the route layer, without a browser.
 
-Two fields are deliberately **not** round-tripped, both because the product does
-not carry them rather than because they were forgotten:
+Two fields are deliberately **not** checked after the round trip, both because
+of what the product does with them rather than because they were forgotten:
 
 * ``#pkg-meta-runtime`` (``compatibility.curioRuntime``) is write-only in the UI.
   ``PackageMetadataModal`` initialises it blank on every open and never reads it
   back out of the payload, so a reopened modal cannot show it.
-* The ``Provenance button`` / ``Explanation tab`` checkboxes never reach the wire.
-  ``applyCanvasTemplateConfigToTemplateDraft`` does not copy ``hasProvenance`` /
-  ``hasExplanation`` into the template draft, and ``toApiPayload`` emits no such
-  manifest field. They are canvas-local, and
-  ``nodeTemplateConfigModal.test.tsx`` covers their in-modal behaviour instead.
+* The ``Provenance button`` checkbox stays on the canvas node it is set on: a
+  saved node's template declares its own (``palettePackageFactoryDraft.ts``,
+  ``behaviorOfTheCopy``), whatever the box says.
+  ``nodeTemplateConfigModal.test.tsx`` covers the box, and
+  ``saveAsDrawsItsDocument.test.ts`` what a saved node declares.
 
 Run::
 

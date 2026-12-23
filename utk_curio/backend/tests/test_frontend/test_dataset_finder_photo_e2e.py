@@ -77,6 +77,8 @@ CANDIDATES = {"datasetCandidates": {"lanes": {
     "external": [{
         "name": PHOTO, "sourceType": "discovery", "provider": "Cook County", "coverage": "Cook County, 2025",
         "sourceId": SOURCE, "resourceId": RESOURCE,
+        # The photo needs nothing, and the prompt asks for an empty requirement then.
+        "requirement": "",
         "fit": {"score": 96, "rationale": "the whole county from the air, its streets and sidewalks in sight"},
     }],
     "catalog": [],

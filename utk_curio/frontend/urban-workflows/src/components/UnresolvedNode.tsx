@@ -1,11 +1,12 @@
-import React, { useMemo, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Position, useEdges, useNodes, type Edge } from "reactflow";
 
 import { useNotebookViewContext } from "../providers/flow/notebookViewContext";
+import { useModelCatalogDrawer } from "../providers/modelCatalog";
 import { useNodeCatalogDrawer } from "../providers/packages/NodeCatalogDrawerProvider";
-import { isPackageRegistered, subscribeToRegistry } from "../registry/nodeRegistry";
-import { splitCanonicalNodeType } from "../registry/packageKeys";
-import type { HandleDef } from "../registry/types";
+import { registeredPackage, subscribeToRegistry } from "../registry/nodeRegistry";
+import { BUILTIN_PACKAGE_ID, splitCanonicalNodeType } from "../registry/packageKeys";
+import type { HandleDef, NodePackageMeta } from "../registry/types";
 import {
   isPackageRequest,
   openRequestsReview,
@@ -14,6 +15,9 @@ import {
   useHeldEditorRequests,
   type EditorRequest,
 } from "../services/editorRequests";
+import { isModelPackage, isNewerPackageVersion, packagesApi } from "../services/packages";
+import type { PackagePayload } from "../services/packages";
+import { isStandaloneDashboard } from "../standalone/dashboardPayload";
 import { notebookCellBox } from "../utils/notebookLayout";
 import { NodeHandles } from "./nodes/NodeHandles";
 
@@ -28,10 +32,11 @@ import { NodeHandles } from "./nodes/NodeHandles";
  * stuck on a spinner-less placeholder, indefinitely, for a package that was
  * never going to arrive (#233).
  *
- * The second case now says so and offers the install. Unless there is nothing
- * to install, since the type names no package (#349) or the account has its
- * package, which has no such type (#1048): then the card says it is not a node
- * type Curio knows.
+ * The second case now says so and offers the install, or the update when the
+ * account's copy of the package is too old for the type and the shared catalog
+ * has a version that holds it. Unless there is nothing to install, since the
+ * type names no package (#349) or the account has its package, which has no
+ * such type (#1048): then the card says so, and offers nothing.
  *
  * A node of a package an invited editor of the dataflow asked its owner to add
  * (`editorRequests.ts`) waits for her review instead: on her canvas, where her
@@ -108,6 +113,43 @@ function waitedOn(
   });
 }
 
+/** The shared catalog's packages, read once for the cards that ask together. A
+ *  read that fails lists none, and a card then offers no update. */
+let catalogRead: Promise<PackagePayload[]> | null = null;
+function sharedCatalog(): Promise<PackagePayload[]> {
+  catalogRead ??= packagesApi.catalog()
+    .then(({ packages }) => packages ?? [], () => [])
+    .finally(() => { catalogRead = null; });
+  return catalogRead;
+}
+
+/**
+ * *held*, the account's own copy of a package that lacks *nodeType*, as the
+ * shared catalog lists it at a higher version that has the type: its catalog
+ * offers that update. Null when there is none, and until the listing answers. A
+ * dashboard served alone asks no server.
+ */
+function useUpdateWithType(nodeType: string, held: NodePackageMeta | undefined): PackagePayload | null {
+  const [update, setUpdate] = useState<PackagePayload | null>(null);
+  // What the answer rests on: a registry refresh that leaves the copy's version
+  // as it was asks nothing.
+  const version = held?.ownersCopy ? undefined : held?.version;
+  useEffect(() => {
+    setUpdate(null);
+    if (version === undefined || isStandaloneDashboard()) return undefined;
+    let left = false;
+    void sharedCatalog().then((packages) => {
+      if (left) return;
+      setUpdate(packages.find((pkg) =>
+        isNewerPackageVersion(pkg.version, version)
+        && pkg.templates.some(({ id }) =>
+          id === nodeType || splitCanonicalNodeType(id)?.unversioned === nodeType)) ?? null);
+    });
+    return () => { left = true; };
+  }, [nodeType, version]);
+  return update;
+}
+
 /** Each id as a handle on one side of the card, spread evenly down it. */
 function handleColumn(ids: string[], type: "source" | "target", position: Position): HandleDef[] {
   // The exact geometry does not matter - what matters is that each handle
@@ -151,17 +193,22 @@ export function UnresolvedNode({
   const derived = useMemo(() => derivedHandles(nodeId, edges), [edges, nodeId]);
   const notebook = useNotebookViewContext();
   const { openNodeCatalogDrawer } = useNodeCatalogDrawer();
+  const { openModelCatalogDrawer } = useModelCatalogDrawer();
   const packageId = packageIdFromNodeType(nodeType);
-  // Whether the account has this type's package (at the type's major, when it
+  const major = splitCanonicalNodeType(nodeType)?.major;
+  // This type's package as the account has it (at the type's major, when it
   // names one), followed as the registry refreshes.
-  const packageRegistered = useSyncExternalStore(
+  const held = useSyncExternalStore(
     subscribeToRegistry,
-    () => packageId !== null
-      && isPackageRegistered(packageId, splitCanonicalNodeType(nodeType)?.major),
-    () => false,
+    () => (packageId === null ? undefined : registeredPackage(packageId, major)),
+    () => undefined,
   );
+  const update = useUpdateWithType(nodeType, registryReady ? held : undefined);
+  // From the click on Install until the shared catalog says which drawer lists
+  // the package.
+  const [opening, setOpening] = useState(false);
   const { requests, viewer } = useHeldEditorRequests();
-  const waiting = waitedOn(requests, nodeId, packageId, splitCanonicalNodeType(nodeType)?.major);
+  const waiting = waitedOn(requests, nodeId, packageId, major);
 
   const handles = (
     <NodeHandles
@@ -178,6 +225,62 @@ export function UnresolvedNode({
   const shell: React.CSSProperties = notebook.on
     ? { ...SHELL, ...notebookCellBox(derived, notebook.cellWidth), boxSizing: "border-box" }
     : SHELL;
+
+  /** A card one click helps, amber: what it says, and that click. */
+  const amberCard = (
+    title: string,
+    text: React.ReactNode,
+    help: { label: string; onClick: () => void } | null,
+    marks: Record<`data-${string}`, string>,
+  ) => (
+    <div
+      style={{
+        ...shell,
+        border: "1px dashed #d0a215",
+        background: "#fffbeb",
+        color: "#7a5c00",
+      }}
+      // The full coordinate, for anyone reading a bug report rather than the
+      // screen.
+      data-tooltip={unresolvedNodeMessage(nodeType)}
+      {...marks}
+    >
+      {handles}
+      <strong style={{ color: "#7a5c00", fontSize: 12 }}>{title}</strong>
+      <div style={{ marginTop: 4 }}>{text}</div>
+      {help ? (
+        <button
+          type="button"
+          className="nodrag"
+          disabled={opening}
+          onClick={(event) => {
+            event.stopPropagation();
+            help.onClick();
+          }}
+          style={{
+            marginTop: 8,
+            border: "1px solid #d0a215",
+            borderRadius: 6,
+            background: "#fff",
+            color: "#7a5c00",
+            fontFamily: "inherit",
+            fontSize: 11,
+            fontWeight: 700,
+            padding: "4px 10px",
+            cursor: opening ? "default" : "pointer",
+          }}
+        >
+          {help.label}
+        </button>
+      ) : null}
+    </div>
+  );
+  // Land on the package rather than the whole catalog: the Model Catalog, for a
+  // model's. The install or the update is deliberately the user's click there:
+  // a package whose model runs on Transformers pulls ~3 GB of torch, which is
+  // not something opening a dataflow should start on its own.
+  const openCatalogOn = (search: string, listed: PackagePayload | undefined) =>
+    (listed && isModelPackage(listed) ? openModelCatalogDrawer : openNodeCatalogDrawer)({ search });
 
   if (!registryReady) {
     // Still genuinely loading: the registry may yet name a package to blame.
@@ -198,7 +301,17 @@ export function UnresolvedNode({
     );
   }
 
-  if (!packageId || packageRegistered) {
+  if (update) {
+    return amberCard(
+      "Outdated node package",
+      <>This node needs a newer version of <strong>{update.name}</strong> than
+        the one in your account.</>,
+      { label: `Update ${update.name}…`, onClick: () => openCatalogOn(update.packageId, update) },
+      { "data-testid": "unresolved-node" },
+    );
+  }
+
+  if (!packageId || held) {
     // Terminal, not pending (#349). The registry has settled and this type
     // names no package: `packageIdFromNodeType` returns null for an empty or
     // non-string type and for a legacy plain-string one like "DATA_LOADING",
@@ -206,15 +319,20 @@ export function UnresolvedNode({
     // for ever is the same dead end #233 fixed for installable packages, on a
     // node-type shape that fix did not recognise. Or the account has the
     // package the type names, since the registry holds nodes of it, and it has
-    // no such type (#1048).
+    // no such type (#1048), nor does a newer version in the shared catalog. The
+    // dataflow may come from a Curio whose catalog has one, so the card names
+    // the version there is.
     //
     // Reachable outside tests: `dataflowImport.ts` deliberately skips per-node
     // type validation so older files still load, and `useCode.ts`'s loadTrill
     // pushes `node.type` straight onto the canvas unvalidated.
     //
-    // Slate rather than the amber below, and no Install button: amber means
-    // "one click fixes this", and here there is nothing to install - the type
-    // itself is the problem.
+    // Slate rather than the amber, and no Install button: amber means "one
+    // click fixes this", and here there is nothing to install - the type itself
+    // is the problem.
+    const lacking = held && held.packageId !== BUILTIN_PACKAGE_ID
+      ? `${held.name || packageDisplayName(held.packageId)} ${held.version}`
+      : null;
     return (
       <div
         style={{
@@ -231,114 +349,45 @@ export function UnresolvedNode({
           Unrecognized node type
         </strong>
         <div style={{ marginTop: 4 }}>
-          {nodeType
-            ? <>This dataflow asks for <strong>{nodeType}</strong>, which is not a
-              node type Curio knows. It may come from an older or hand-edited file.</>
-            : <>A node in this dataflow has no type. It may come from an older or
-              hand-edited file.</>}
+          {!nodeType
+            ? <>A node in this dataflow has no type. It may come from an older or
+              hand-edited file.</>
+            : lacking
+              ? <>This dataflow asks for <strong>{nodeType}</strong>, which {lacking} does
+                not have. It may come from a newer version of the package, or from
+                an older or hand-edited file.</>
+              : <>This dataflow asks for <strong>{nodeType}</strong>, which is not a
+                node type Curio knows. It may come from an older or hand-edited file.</>}
         </div>
       </div>
     );
   }
 
-  const name = packageDisplayName(packageId);
   if (waiting) {
     // An editor's package, which the dataflow's owner has not reviewed yet:
-    // amber, as a card one click helps, and that click opens her review.
+    // the click opens her review.
     const owner = viewer === "owner";
-    return (
-      <div
-        style={{
-          ...shell,
-          border: "1px dashed #d0a215",
-          background: "#fffbeb",
-          color: "#7a5c00",
-        }}
-        data-tooltip={unresolvedNodeMessage(nodeType)}
-        data-testid="waiting-node"
-        data-curio-waits-for-owner="true"
-      >
-        {handles}
-        <strong style={{ color: "#7a5c00", fontSize: 12 }}>
-          {owner ? "Waiting for your review" : "Waiting for the owner"}
-        </strong>
-        <div style={{ marginTop: 4 }}>{requestWaitText(waiting, viewer)}</div>
-        {owner ? (
-          <button
-            type="button"
-            className="nodrag"
-            onClick={(event) => {
-              event.stopPropagation();
-              openRequestsReview(requestCatalog(waiting));
-            }}
-            style={{
-              marginTop: 8,
-              border: "1px solid #d0a215",
-              borderRadius: 6,
-              background: "#fff",
-              color: "#7a5c00",
-              fontFamily: "inherit",
-              fontSize: 11,
-              fontWeight: 700,
-              padding: "4px 10px",
-              cursor: "pointer",
-            }}
-          >
-            Review…
-          </button>
-        ) : null}
-      </div>
+    return amberCard(
+      owner ? "Waiting for your review" : "Waiting for the owner",
+      requestWaitText(waiting, viewer),
+      owner ? { label: "Review…", onClick: () => openRequestsReview(requestCatalog(waiting)) } : null,
+      { "data-testid": "waiting-node", "data-curio-waits-for-owner": "true" },
     );
   }
 
-  return (
-    <div
-      style={{
-        ...shell,
-        border: "1px dashed #d0a215",
-        background: "#fffbeb",
-        color: "#7a5c00",
-      }}
-      // The full coordinate, for anyone reading a bug report rather than the
-      // screen.
-      data-tooltip={unresolvedNodeMessage(nodeType)}
-      data-testid="unresolved-node"
-    >
-      {handles}
-      <strong style={{ color: "#7a5c00", fontSize: 12 }}>
-        Missing node package
-      </strong>
-      <div style={{ marginTop: 4 }}>
-        This node needs <strong>{name}</strong>, which is not available in this
-        dataflow.
-      </div>
-      <button
-        type="button"
-        className="nodrag"
-        onClick={(event) => {
-          event.stopPropagation();
-          // Land on the package rather than the whole catalog. Install is
-          // deliberately the user's click: a package whose model runs on
-          // Transformers pulls ~3 GB of torch, which is not something opening
-          // a dataflow should start on its own.
-          openNodeCatalogDrawer({ search: packageId });
-        }}
-        style={{
-          marginTop: 8,
-          border: "1px solid #d0a215",
-          borderRadius: 6,
-          background: "#fff",
-          color: "#7a5c00",
-          fontFamily: "inherit",
-          fontSize: 11,
-          fontWeight: 700,
-          padding: "4px 10px",
-          cursor: "pointer",
-        }}
-      >
-        Install {name}…
-      </button>
-    </div>
+  const name = packageDisplayName(packageId);
+  const openItsCatalog = async () => {
+    setOpening(true);
+    const packages = await sharedCatalog();
+    setOpening(false);
+    openCatalogOn(packageId, packages.find((pkg) => pkg.packageId === packageId));
+  };
+  return amberCard(
+    "Missing node package",
+    <>This node needs <strong>{name}</strong>, which is not available in this
+      dataflow.</>,
+    { label: opening ? "Opening the catalog…" : `Install ${name}…`, onClick: () => void openItsCatalog() },
+    { "data-testid": "unresolved-node" },
   );
 }
 

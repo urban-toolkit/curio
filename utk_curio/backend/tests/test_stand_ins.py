@@ -1,0 +1,243 @@
+"""What a shipped dataflow's e2e runs on where CI lacks the real thing
+(``test_frontend/utils/stand_ins.py``), with the app's test client in place of
+the stack.
+
+A test that opens such a dataflow enters one block, ``stand_ins_in_place``.
+Inside it the model's stand-in, the map tiles the dataflow's nodes read and the
+photo's service are there; after it, whatever happened inside, none of them is.
+The tiles are those the nodes' code asks for, however it names them, and the
+comparison run hands them to the sandbox. Browser-free, so it lives in the unit
+sweep, as ``test_photos_in_a_page.py`` does.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import shutil
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError
+
+import pytest
+import requests
+
+from utk_curio.backend.app.discovery.domain.request_form import request_digest
+from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
+from utk_curio.backend.tests._support import tile2net_answers
+from utk_curio.backend.tests._support.tile_service import picture_of
+from utk_curio.backend.tests._support.tile_sources import autark_asks
+from utk_curio.backend.tests._unit_fixtures import app, client, db, tmp_curio, user_and_token  # noqa: F401 - fixtures
+from utk_curio.backend.tests.test_frontend.utils import declared_photo, sandbox, stand_ins, tiles_read, tiles_under
+from utk_curio.backend.tests.test_frontend.utils.photos import PhotoService
+from utk_curio.backend.tests.test_frontend.workflow_spec import parse_workflow_dict
+from utk_curio.backend.tests.test_photos_in_a_page import Page
+from utk_curio.common.tile_grid import Tile, tile_of_id, tiles_of_ids
+
+REPO = Path(__file__).resolve().parents[3]
+PHOTO, MODEL = "data.cookcounty.aerial-photo-2025", "model.curio.tile2net@1"
+
+#: A recorded tile of the photo, the sixteen two zooms finer on the same ground,
+#: and their box.
+WINDOW = "17/33632/48718"
+SIXTEEN = [tile.tile_id for tile in tiles_of_ids([WINDOW], 19).listed(16)]
+BOX = tile_of_id(WINDOW).degrees
+#: What a node of the tests is given: a tag that holds the sixteen, and a widget.
+METADATA = {
+    "widgets": [{"name": "windows", "type": "number", "label": "Windows", "default": 1}],
+    "selections": [{"name": "blocks", "node": "picker", "column": "tile_id", "ids": SIXTEEN}],
+}
+#: The ways a call names the sixteen, by what it names them with.
+NAMED = {
+    "a tag": "input_0, tiles=[!! selection blocks !!], zoom=19, most=16 * [!! windows !!]",
+    "the coarser tile's id": f'input_0, tiles=["{WINDOW}"], zoom=19',
+    "a box": f"input_0, bounds={BOX}, zoom=19, most=16",
+    "a box of the photo the code loads": f'curio_load_collection("{PHOTO}"), bounds={BOX}, zoom=19',
+}
+
+
+def _dataflow(*calls: str, packages=()) -> dict:
+    """The JSON of a dataflow that declares the photo and *packages*: a node
+    that loads the photo, and below it a node for each of *calls*, the arguments
+    its code gives ``curio_load_tiles``."""
+    loads = {"id": "loads", "type": "curio.builtin/data-loading", "content": f'return curio_load_collection("{PHOTO}")'}
+    reads = [{"id": f"reads-{at}", "type": "curio.builtin/python-computation", "metadata": METADATA,
+              "content": f"tiles = curio_load_tiles({call})\nreturn len(tiles)"} for at, call in enumerate(calls)]
+    edges = [{"id": f"to-{node['id']}", "source": "loads", "sourceHandle": "out", "target": node["id"],
+              "targetHandle": "in"} for node in reads]
+    return {"dataflow": {"nodes": [loads, *reads], "edges": edges, "packages": list(packages),
+                         "datasets": [{"datasetId": PHOTO, "dirName": f"{PHOTO}@1"}]}}
+
+
+# ---------------------------------------------------------------------------
+# The tiles a dataflow's nodes read
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("named", NAMED)
+def test_the_tiles_read_are_those_a_nodes_code_names(named):
+    assert sorted(tile.tile_id for tile in tiles_read(_dataflow(NAMED[named]))) == sorted(SIXTEEN)
+
+
+def test_a_tile_that_several_nodes_read_is_planted_once():
+    read = tiles_read(_dataflow(*NAMED.values(), 'input_0, tiles=["19/134512/194864"], zoom=19'))
+    assert sorted(tile.tile_id for tile in read) == sorted([*SIXTEEN, "19/134512/194864"])
+
+
+def test_the_tiles_under_a_map_are_those_read_of_the_photo_its_basemap_draws():
+    spec = _dataflow(NAMED["a tag"])
+    over_the_photo = {"basemap": {"source": {"urlTemplate": "[!! input_0 !!]", "attribution": ""}}, "layerRefs": []}
+    assert sorted(tile.tile_id for tile in tiles_under(spec, over_the_photo)) == sorted(SIXTEEN)
+    assert tiles_under(spec, {"layerRefs": []}) == []
+    spec["dataflow"]["datasets"] = []
+    assert tiles_under(spec, over_the_photo) == []
+
+
+def test_a_node_whose_run_gets_no_tiles_is_named_before_a_page_opens():
+    with pytest.raises(AssertionError, match="a run of the node reads-1 gets no map tiles: .*16.*3"):
+        tiles_read(_dataflow(NAMED["a tag"], f"input_0, bounds={BOX}, zoom=19, most=3"))
+
+
+#: The shipped dataflows that declare a photo.
+EXAMPLES = {
+    path.name: spec for path in sorted((REPO / "docs" / "examples").glob("*.json"))
+    if declared_photo(spec := json.loads(path.read_text(encoding="utf-8"))) is not None
+}
+
+
+@pytest.mark.parametrize("example", EXAMPLES)
+def test_every_tile_a_shipped_dataflow_reads_is_cut_from_a_recorded_one(example):
+    """Which is what a new example's own tile sets add."""
+    _dataset, source, photo = declared_photo(EXAMPLES[example])
+    service = PhotoService(source.dir_name, photo.id)
+    for z, x, y in {(tile.z - 2, tile.x // 4, tile.y // 4) for tile in tiles_read(EXAMPLES[example])}:
+        assert service.picture(Tile(z, x, y))
+
+
+# ---------------------------------------------------------------------------
+# The block
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def stack(client, user_and_token, tmp_path, monkeypatch) -> SimpleNamespace:  # noqa: F811
+    """The app where the stand-ins call a stack: the *entered* block of a
+    dataflow that lacks everything, on the *page* it is given, the folder of the
+    *package* in the stack's catalog, and the pictures *there* of the sixteen
+    tiles."""
+    catalog = tmp_path / "packages"
+    shutil.copytree(REPO / "packages" / MODEL, catalog / MODEL, ignore=shutil.ignore_patterns("models", "__pycache__"))
+    monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(catalog))
+    monkeypatch.delenv("CURIO_MODEL_WEIGHTS_DIR", raising=False)
+    monkeypatch.setenv(storage.ENV_ROOT, str(REPO / "discovery"))
+
+    def api_json(url, token, *, method="GET", payload=None, **_more):
+        answer = client.open(url.removeprefix("http://stack"), method=method, json=payload,
+                             headers={"Authorization": f"Bearer {token}"})
+        if answer.status_code >= 400:
+            raise HTTPError(url, answer.status_code, answer.status, {}, io.BytesIO(answer.data))
+        return answer.get_json()
+
+    monkeypatch.setattr(stand_ins, "api_json", api_json)
+    spec = _dataflow(NAMED["a tag"], packages=[MODEL])
+    _dataset, source, photo = declared_photo(spec)
+    digest = request_digest(source.provider.base_url, photo.request)
+    return SimpleNamespace(
+        package=catalog / MODEL, page=Page(), photo=PhotoService(source.dir_name, photo.id),
+        entered=lambda page: stand_ins.stand_ins_in_place(page, "http://stack", user_and_token[1], spec),
+        there=lambda: [held[0] for tile in SIXTEEN if (held := picture_of(digest, tile_of_id(tile)))],
+    )
+
+
+def _files(folder: Path) -> dict[str, bytes]:
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def test_what_ci_lacks_is_in_place_inside_the_block_and_gone_after_it(stack):
+    shipped = _files(stack.package)
+
+    with stack.entered(stack.page):
+        assert stack.there() == [stack.photo.enlarged(tile_of_id(tile)) for tile in SIXTEEN]
+        assert stack.page.ask(autark_asks(stack.photo.address, WINDOW)).body == stack.photo.picture(tile_of_id(WINDOW))[0]
+        planted = _files(stack.package)
+        assert {rel: planted[rel].decode("utf-8") for rel in tile2net_answers.sources()} == tile2net_answers.sources()
+        assert set(tile2net_answers.files().values()) <= set(planted.values())
+
+    assert stack.there() == [] and _files(stack.package) == shipped
+
+
+def test_a_test_that_fails_leaves_nothing_in_place_and_fails_with_its_own_words(stack):
+    shipped = _files(stack.package)
+
+    with pytest.raises(KeyError, match="the test's own"):
+        with stack.entered(stack.page):
+            raise KeyError("the test's own")
+
+    assert stack.there() == [] and _files(stack.package) == shipped
+
+
+def test_a_page_that_asks_for_a_tile_that_was_not_recorded_fails_by_name_and_leaves_nothing_in_place(stack):
+    shipped = _files(stack.package)
+
+    with pytest.raises(AssertionError, match="19/134536/194864 of .* was not recorded"):
+        with stack.entered(stack.page):
+            stack.page.ask(autark_asks(stack.photo.address, "19/134536/194864"))
+
+    assert stack.there() == [] and _files(stack.package) == shipped
+
+
+def test_a_tile_that_a_removal_leaves_is_told(stack, monkeypatch):
+    with pytest.raises(AssertionError, match="16 map tiles of .* are still there"):
+        with stack.entered(stack.page):
+            monkeypatch.setattr(tile_store, "file_of", lambda *_: None)
+
+
+def test_a_package_that_a_removal_leaves_changed_is_told(stack):
+    with pytest.raises(AssertionError, match=f"{MODEL} is not the package it was"):
+        with stack.entered(stack.page):
+            source = stack.package / tile2net_answers.SEGMENTATION
+            source.write_text(source.read_text(encoding="utf-8") + "# changed\n", encoding="utf-8")
+
+
+def test_a_dataflow_that_lacks_nothing_asks_no_stack_and_leaves_its_page_alone(monkeypatch):
+    monkeypatch.setattr(stand_ins, "api_json", None)
+    with stand_ins.stand_ins_in_place(None, "http://stack", "a-token", {"dataflow": {"nodes": [], "edges": []}}):
+        pass
+
+
+# ---------------------------------------------------------------------------
+# The comparison run
+# ---------------------------------------------------------------------------
+
+#: What ``/api/testing/dataset-paths`` answers for code that names nothing.
+NOTHING = {"paths": {}, "formats": {}, "collections": {}, "mediaDir": None, "models": {}, "packageModules": None}
+
+
+def test_the_comparison_run_hands_the_sandbox_the_tiles_of_each_node(monkeypatch):
+    """The input of a node goes with the question: the photo may come in there."""
+    tiles = {PHOTO: {"store": "ab" * 32, "calls": {"a call": [[SIXTEEN[0], "jpg"]]}}}
+    asked, sent = [], []
+
+    def resolved(code, _username, _node_type, **on_circles):
+        asked.append(on_circles)
+        return {**NOTHING, "tiles": tiles if "curio_load_tiles" in code else {}}
+
+    def post(_url, **request):
+        sent.append(request["json"])
+        output = {"path": f"made-{len(sent)}", "dataType": "dataframe"}
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"output": output})
+
+    monkeypatch.setattr(sandbox, "_catalog_resolution", resolved)
+    monkeypatch.setattr(sandbox, "snapshot_artifact", lambda path: {"path": path})
+    monkeypatch.setattr(requests, "post", post)
+
+    sandbox.execute_workflow_programmatically(parse_workflow_dict(_dataflow(NAMED["a tag"])), username="alice")
+
+    assert [body.get("tiles") for body in sent] == [None, tiles]
+    assert asked == [{"filePath": "", "dataType": "", "inputSlots": []},
+                     {"filePath": "made-1", "dataType": "dataframe", "inputSlots": [0]}]
+
+
+def test_the_comparison_run_fails_with_the_words_a_node_would_say_when_it_gets_no_tiles(monkeypatch):
+    answer = json.dumps({**NOTHING, "tiles": None, "tilesRefused": "This node loads 3 tiles at most."}).encode()
+    monkeypatch.setattr(sandbox, "urlopen", lambda *_args, **_kwargs: io.BytesIO(answer))
+    with pytest.raises(AssertionError, match="gets no map tiles: This node loads 3 tiles at most."):
+        sandbox._catalog_resolution("return 1")

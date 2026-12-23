@@ -18,10 +18,13 @@ read ``map.network``, through its route ``/network``, which ``network.check``,
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import math
 
 import pytest
+
+from .conftest import _raster
 
 X0, Y0, TURN = 447_000.0, 4_636_000.0, math.radians(20)
 UTM = "EPSG:32616"
@@ -1241,6 +1244,25 @@ def test_a_fix_is_written_under_the_name_the_nodes_own_map_shows(tmp_path, table
     for asked in (tables[-1], "trails"):
         answer, settings, _out = _mended(tmp_path, value, _snap("s1", "s2"), ask={"layer": asked}, **how)
         assert (answer["layer"], answer["editor"]["layer"], settings["layer"]) == (tables[-1], written, written)
+
+
+@pytest.mark.parametrize("brought, table, slots", [
+    pytest.param(lambda dem: {"count": 3, "walks": _table(), "dem": dem}, "walks", (0,), id="in-a-dict"),
+    pytest.param(lambda dem: (dem, _table()), "input_1", (0,), id="after-a-raster"),
+    pytest.param(lambda dem: [(dem, _table()), dem], "input_0_1", (0, 1), id="on-one-of-two-circles"),
+])
+def test_a_network_beside_a_raster_or_a_number_is_checked_and_mended_as_the_nodes_run_reads_it(tmp_path, brought, table, slots):
+    """By the name the node's own map gives it: a dict's key, or its place
+    after the raster it came with."""
+    how = {"slots": slots, "one_table": (False,) * len(slots), "layers": [{"table": table, "selects": "segment_id"}]}
+    removed = {"op": "remove", "layer": table, "ids": ["s3"]}
+
+    with contextlib.closing(_raster(tmp_path, "dem.tif", 2)) as dem:
+        value, circles = brought(dem), len(slots)
+        left = _checked(tmp_path, value, editor=_editor(removed, circles=circles), **how)
+        assert (left["layer"], left["lines"], left["counts"]["end"]) == (table, 3, 1)
+        answer, settings, _out = _mended(tmp_path, value, _snap("s1", "s2"), editor=_editor(circles=circles), **how)
+        assert (answer["layer"], answer["editor"]["layer"], settings["layer"]) == (table, table, table)
 
 
 @pytest.mark.parametrize("fix", [

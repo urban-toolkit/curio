@@ -21,7 +21,7 @@ from typing import IO, Callable, Iterator
 
 from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.common.safe_paths import is_within
-from utk_curio.backend.app.packages.domain.manifest import ManifestError
+from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest
 from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID, PACKAGE_DIR_RE, PackageIdError
 from utk_curio.backend.app.packages.repositories import (
     catalog_dir as packages_catalog_dir,
@@ -50,7 +50,7 @@ from utk_curio.backend.app.packages.infrastructure import backend_runtime as pac
 from utk_curio.backend.app.packages.infrastructure import pip_runner as packages_pip_runner
 from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
-from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError
+from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError, PipSpecError
 from utk_curio.backend.app.packages.application import (
     libraries as packages_libraries,
     model_packages as packages_model_packages,
@@ -195,6 +195,7 @@ def install_package_from_archive(
     from_catalog: bool = False,
     take_back: bool = True,
     putting_back: bool = False,
+    check_needs: bool = False,
 ) -> InstallResult:
     """Install (or replace) a ``.curio.zip`` archive for *user_key*.
 
@@ -239,6 +240,9 @@ def install_package_from_archive(
     putting_back:
         ``True`` for a rollback's backup, the copy the store held: it goes
         back with a backend part even where this Curio refuses new ones.
+    check_needs:
+        ``True`` for Import package: a package it needs that neither the store nor the catalog has
+        refuses it (409) before anything lands (``package_dependencies.packages_to_add``).
 
     Returns
     -------
@@ -270,12 +274,7 @@ def install_package_from_archive(
         # Claim our own staging dir BEFORE sweeping, then exclude it: the sweep
         # is indiscriminate, and a concurrent install must not delete a tree that
         # is still being extracted.
-        staging_root = Path(
-            tempfile.mkdtemp(prefix=_STAGING_PREFIX, dir=str(staging_base))
-        )
-        # Best-effort sweep of any orphaned staging dirs from a previous
-        # crashed install. ``tempfile.mkdtemp`` does not clean up after
-        # a SIGKILL / power loss, and the orphans accumulate every cycle.
+        staging_root = Path(tempfile.mkdtemp(prefix=_STAGING_PREFIX, dir=str(staging_base)))
         _purge_stale_staging(user_key, keep=staging_root)
         try:
             _extract_into(zf, staging_root)
@@ -283,9 +282,9 @@ def install_package_from_archive(
 
             dir_name = manifest.dir_name
             if not PACKAGE_DIR_RE.match(dir_name):
-                raise InstallerError(
-                    f"manifest derives malformed package dir name {dir_name!r}"
-                )
+                raise InstallerError(f"manifest derives malformed package dir name {dir_name!r}")
+            if check_needs:
+                packages_dependencies.packages_to_add(user_key, dir_name, manifest=manifest)
 
             final_dest = package_dir(user_key, dir_name)
             merge_missing_manifest_created_at(staging_root)
@@ -755,8 +754,8 @@ def _copy_from_catalog(user_key: str, dir_names: list[str], *, libraries: bool =
 
 def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = True) -> InstallOutcome:
     """Copy *dir_name* from the shared catalog and install the python deps its
-    manifest declares, unless *libraries* is false; when pip fails, the copy
-    is taken back."""
+    manifest declares, unless *libraries* is false; when pip fails, or one is
+    declared in a way it does not read, the copy is taken back."""
     src = _catalog_copy(dir_name)
     try:
         result = install_package_from_directory(user_key, src, replace=False)
@@ -767,7 +766,7 @@ def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = Tr
         return InstallOutcome()
     try:
         return packages_provisioning.provision_python_deps(user_key, dir_name, result.manifest)
-    except (PipInstallError, packages_backend_runtime.BackendRuntimeError) as exc:
+    except (PipInstallError, PipSpecError, packages_backend_runtime.BackendRuntimeError) as exc:
         # Roll the just-installed files back so the user-store doesn't show a
         # package that's unusable. Best-effort: log + continue on cleanup
         # failure (the original error is the one we surface).
@@ -879,10 +878,11 @@ def bring_needed_packages(user_key: str, dir_name: str, *, its_catalog_copy: boo
     """Copy from the shared catalog each package *dir_name*, which the store
     holds, needs (``dependencies.packages``, and theirs in turn) that the
     store lacks, with the python deps each declares, those it needs first, as
-    ``install_to_store`` brings them: what a model downloaded from the
-    Discovery Catalog needs, its node's code importing their modules. With
-    *its_catalog_copy*, what the catalog's copy of *dir_name* needs, which the
-    store need not hold and which is not copied itself. A package neither the
+    ``install_to_store`` brings them: what an imported package or a model
+    downloaded from the Discovery Catalog needs, its node's code importing
+    their modules (:func:`install_what_it_needs`). With *its_catalog_copy*,
+    what the catalog's copy of *dir_name* needs, which the store need not
+    hold and which is not copied itself. A package neither the
     store nor the catalog holds at a version its entry allows refuses the
     whole step (a ``PackageServiceError``, 409); when one copy fails, every
     copy this call made is taken back. ``packages`` is *dir_name* with every
@@ -896,6 +896,24 @@ def bring_needed_packages(user_key: str, dir_name: str, *, its_catalog_copy: boo
         import_errors=brought.import_errors,
         packages=tuple(needed),
     )
+
+
+def install_what_it_needs(user_key: str, manifest: PackageManifest) -> dict:
+    """Install what the package *manifest*, whose files an install just put
+    in the store, needs: each package it names in ``dependencies.packages``
+    that the store lacks, from the shared catalog, with that package's
+    libraries (:func:`bring_needed_packages`), then the libraries it declares.
+    Reported, not raised, since its files are in
+    (``provisioning.provision_declared_deps``): a package that cannot be had
+    is the report's ``dependencyError``."""
+    dir_name = manifest.dir_name
+    try:
+        brought = bring_needed_packages(user_key, dir_name)
+    except PackageServiceError as exc:
+        report = packages_provisioning.provision_declared_deps(user_key, dir_name, manifest)
+        return {**report, "dependencyError": str(exc)}
+    report = packages_provisioning.provision_declared_deps(user_key, dir_name, manifest)
+    return packages_provisioning.with_brought(report, brought)
 
 
 def install_from_catalog(user_key: str, dir_name: str, *, replace: bool) -> tuple[InstallResult, InstallOutcome]:

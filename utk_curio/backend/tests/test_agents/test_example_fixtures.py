@@ -316,7 +316,7 @@ class TestFixturesAreNotMistakenForDataflows:
         corpus by glob; the fixture directory must stay outside both."""
         curated = list((REPO_ROOT / "docs" / "examples").glob("[0-9][0-9]-*.json"))
         legacy = list((REPO_ROOT / "docs" / "examples" / "dataflows").glob("*.json"))
-        assert len(curated) == 40
+        assert len(curated) == 41
         assert len(legacy) == 31
         assert not any(".prompt.json" in p.name for p in curated + legacy)
 

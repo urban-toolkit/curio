@@ -271,7 +271,8 @@ The DB stub is strictly additive - Strategy A still works against the same test 
 | Helper | What it does |
 |---|---|
 | `api_json(url, token, *, method="GET", payload=None, timeout=HTTP_TIMEOUT_S, raw=False, dataflow=None)` | Authenticated JSON request, stdlib only. The escape hatch for asserting backend state from a browser test: a seeding or persistence problem then fails in about a second with the offending payload, instead of as a 15-second locator timeout that says nothing about which side broke. An answer that is only late is waited for up to `HTTP_TIMEOUT_S` (60 s), as the stub helpers wait: a CI host whose disk stalls answers a synced write that late. `raw=True` returns bytes, for binary endpoints such as a `.curio.zip`. The call names its dataflow in the `X-Curio-Dataflow` header, by which nginx reaches the backend process that owns it: `dataflow` for a route whose path holds no dataflow's id (`/api/runs/<id>`, `/processPythonCode`), else the id after `/projects/` or `/dataflows/` in its path. |
-| `photo_service(page, source, *, resource="photo", answers=True)` | A context manager around whatever draws an aerial photo of the Discovery Catalog on a map: it answers the photo's service inside the page with the tiles recorded of it, so no request of the page leaves the stack, and yields what the page asked for (`tiles`, `hosts`). Enter it before the page opens. A tile that was not recorded, or a request to any other host, fails the test as the block ends, naming it; record a tile by adding it to `TILE_PLAN` in `scripts/record_discovery_fixtures.py`. With `answers=False` the service is down. `MapView`, `seen` and `unlike_the_photo` compare a map's canvas with those tiles, and `asked_by_the_backend` is what the backend asked that service for itself. |
+| `photo_service(page, source, *, resource="photo", answers=True)` | A context manager around whatever draws an aerial photo of the Discovery Catalog on a map: it answers the photo's service inside the page with the tiles recorded of it, so no request of the page leaves the stack, and yields what the page asked for (`tiles`, `hosts`). Enter it before the page opens. A tile that was not recorded, or a request to any other host, fails the test as the block ends, naming it; record a tile by adding it to a set of the photo's tiles (`TILE_PLAN` in `scripts/record_discovery_fixtures.py`, or a list of ids in `test_discovery/fixtures/<service>/<set>.json`) and running that script with `--only <service>`. With `answers=False` the service is down. `MapView`, `seen` and `unlike_the_photo` compare a map's canvas with those tiles, and `asked_by_the_backend` is what the backend asked that service for itself. |
+| `stand_ins_in_place(page, backend_url, token, spec)` | A context manager around a page that opens a shipped dataflow, whose JSON is `spec`: it puts in place what the dataflow declares and CI lacks, and takes it out as the block ends. For a model package whose weights download on first use, its stand-in (`STAND_INS` in `utils/stand_ins.py`); for an aerial photo, the map tiles its nodes read, each cut from the tile recorded two zooms out, and `photo_service` in the page. Enter it before the page opens the dataflow. `loaded_workflow` enters it for each example of the matrix. |
 | `no_host_but_the_stacks(page)` | A context manager around a test whose maps need no network, such as a map of a raster a Python node makes: it refuses every request of the page to a host outside the test stack, and fails the test as the block ends when there was one, naming each address. Enter it before the page opens. |
 | `require_owner_view(page, *, timeout=4000)` | **Fails** unless the tab is the dataflow's owner's: a watcher's canvas shows the read-only banner, and an invited editor's has no save status. Only the owner sees the dataflow's installed packages, datasets and agents, so on anyone else's tab every catalog fetch comes back empty and the test asserts nothing. The usual cause is a stack without user auth, where the browser lands as the shared guest: boot it with `--deploy`. |
 | `open_tools_palette(page, kind)` | Opens one left-rail palette, `"builtin"`, `"packages"`, `"datasets"`, `"agents"` or `"models"`, and returns its panel locator. Re-callable: it matches either the `Open …` or the `Close …` tooltip (`data-tooltip`) and clicks only when the panel is not already showing, so a test that needs two palettes can come back to the first one. They are mutually exclusive (`ToolsMenu` keeps a single `activePalette`), so opening one closes the other. `close_tools_palette(page, kind)` closes one, and `tools_palette_is_open(page, kind)` says whether it shows. |
@@ -661,7 +662,8 @@ test_frontend/
     run_all.py                # Run All state, holding a run open
     node_drawings.py          # assert_vega_canvas_rendered and the other drawing checks
     offline_install.py        # a test package in the catalog, its library in a wheelhouse
-    stand_ins.py              # a tiny model planted as fetched, a bucket collection cached
+    stand_ins.py              # a model's stand-in planted as fetched, a photo's map tiles planted,
+                              # a bucket collection cached
     page.py                   # FrontendPage
     scripted_llm.py           # scripted agent turns
   packages/                   # test packages, planted in a backend's catalog for one test
@@ -707,6 +709,9 @@ test_frontend/
                                    # writes nothing to the shared catalog)
   test_package_roundtrip_e2e.py    # canvas node -> package -> archive -> import -> run it
   test_package_metadata_roundtrip_e2e.py  # Node settings + package metadata survive the archive
+  test_saved_package_nodes_e2e.py  # a saved copy of each kind of node works as the node, for an
+                                   # agent and a shared dataflow's reader too; a node its package is
+                                   # too old for says to update it
   test_workflow_deps_e2e.py   # loading a dataflow auto-installs its declared packages
   test_package_libraries_offline_e2e.py  # a package's library installs on every path that adds
                                    # it: a drawer card drop (and its menu of a package's
@@ -850,10 +855,9 @@ Other things that surprise people here:
   `#pkg-meta-runtime` (`compatibility.curioRuntime`) is not carried on
   `PackagePayload`, so `PackageMetadataModal` opens it blank every time and a
   reopened modal can never show what was saved. The Node settings modal's
-  `Provenance button` checkbox is canvas-local:
-  `applyCanvasTemplateConfigToTemplateDraft` does not copy `hasProvenance` into
-  the template draft and `toApiPayload` emits no such manifest field. Asserting
-  it through an archive fails for reasons that have nothing to do with the
+  `Provenance button` checkbox is canvas-local: a saved node declares its
+  template's own `hasProvenance`, whatever the box says. Asserting the box
+  through an archive fails for reasons that have nothing to do with the
   archive.
 - **Node settings port rows have no label, id or test id**, and their class
   names are hashed CSS modules. Locate the section by its heading text and step

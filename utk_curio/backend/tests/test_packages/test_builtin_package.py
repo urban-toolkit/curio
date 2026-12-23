@@ -90,6 +90,15 @@ def test_the_edit_features_template_is_the_map_edits_node(builtin_package_dir: P
     assert not any(t.label in ("Edit Features", "Interaction") for t in manifest.templates)
 
 
+def test_a_map_editor_takes_every_type_its_map_takes(builtin_package_dir: Path):
+    """The canvas wires into a Map Editor every node it wires into the Autark
+    map it edits, one that hands on a raster alone, as Mosaic Rasters, too."""
+    manifest = load_package_manifest(builtin_package_dir)
+    takes = {t.template_id: {kind for port in t.input_ports for kind in port.types} for t in manifest.templates}
+    assert "RASTER" in takes["autk-grammar"]
+    assert takes["edit-features"] == takes["autk-grammar"]
+
+
 def test_the_note_holds_text_and_runs_nothing(builtin_package_dir: Path):
     """The Note: a title and simple markdown on a color. It has no port, so no
     edge reaches it, and no code, so a run has nothing to execute; its text is

@@ -12,7 +12,7 @@ import { OutputIcon } from './edges/OutputIcon';
 import { InputIcon } from './edges/InputIcon';
 import { getNodeDescriptor, tryGetNodeDescriptor, subscribeToRegistry } from '../registry/nodeRegistry';
 import { isRegistryReady, subscribeToRegistryReady } from '../registry/registryReadiness';
-import { isAutarkNodeType } from '../registry/declaredNodes';
+import { isAutarkNodeType, runsWithoutItsPackage } from '../registry/declaredNodes';
 import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { UnresolvedNode, unresolvedNodeMessage } from './UnresolvedNode';
 import { NodeHandles } from './nodes/NodeHandles';
@@ -226,9 +226,13 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const collab = useCollab();
   // A node drawn from the dataflow owner's copy of a package she holds and
   // this account does not (`ownersCopy`) has no Play on a watcher's canvas: a
-  // watcher's runs read none of her packages. An invited editor's runs do.
+  // watcher's runs read none of her packages. An invited editor's runs do. One
+  // that runs without its package keeps its Play, and draws from its input as
+  // the built-in node does: a chart, a map, a Simple View, a Data Pool.
   const disablePlay = playDisabledByTemplate
-    || (descriptor.package?.ownersCopy === true && canvasRole(viewerMode, collab) === "watcher");
+    || (descriptor.package?.ownersCopy === true
+      && canvasRole(viewerMode, collab) === "watcher"
+      && !runsWithoutItsPackage(data.nodeType));
   const lastTriggerExecRef = useRef<number>(data.triggerExec ?? 0);
   // The input this node's content was last compiled against, by a run or by the
   // restore path below, so neither repeats the other's work.

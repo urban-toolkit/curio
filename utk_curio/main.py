@@ -10,7 +10,7 @@ import signal
 import sys
 import threading
 
-from utk_curio.cli import backend_group, lifecycle, logs
+from utk_curio.cli import backend_group, dataflow, lifecycle, logs
 from utk_curio.cli.arguments import backend_url_arg, base_path_arg, get_command_prefix
 from utk_curio.cli.dependencies import (
     _skip_dep_install,
@@ -52,6 +52,10 @@ def _start_backends(args) -> list:
 
 
 def main():
+    # Before the launcher's signal handlers: Ctrl+C is the command's own.
+    if sys.argv[1:2] == ["dataflow"]:
+        sys.exit(dataflow.main(sys.argv[2:], get_command_prefix()))
+
     # Local, like every backend and sandbox import in the launcher: it must
     # stay importable without the sandbox stack. Needed here so --help can
     # quote the floor rather than restate it.
@@ -76,6 +80,7 @@ def main():
         {command_prefix} start backend               # Start only the backend (localhost:5002)
         {command_prefix} start sandbox               # Start only the sandbox (localhost:2000)
         {command_prefix} test                        # Run the test suite ('test --help' for suites)
+        {command_prefix} dataflow                    # Build and run dataflows ('dataflow --help' for commands)
         {command_prefix} --verbose                   # Verbosity level (e.g., 0=silent, 1=normal, 2=debug)
         {command_prefix} --force-rebuild             # Rebuild the frontend, then exit
         {command_prefix} --force-db-init             # Apply the backend database's pending migrations, then exit
@@ -85,13 +90,14 @@ def main():
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["start", "setup", "test"],
+        choices=["start", "setup", "test", "dataflow"],
         help=(
             "Command to execute "
             "(start: launch the servers, automatically running setup first; "
             "setup: install framework + manifest python deps for this "
             "interpreter and exit, no servers; "
-            "test: run the test suite, see 'test --help')"
+            "test: run the test suite, see 'test --help'; "
+            "dataflow: build and run dataflows, see 'dataflow --help')"
         ),
     )
     parser.add_argument(
@@ -358,9 +364,8 @@ def main():
     parser.add_argument(
         "--media-cache-max-gb", type=float, default=None, metavar="GB",
         help=(
-            "How much each account may hold in cached bucket files, "
-            "downloaded street-level images and the map tiles its aerial "
-            "photos keep for it, in gigabytes (sets "
+            "How much each account may hold in cached bucket files and "
+            "downloaded street-level images, in gigabytes (sets "
             "CURIO_MEDIA_CACHE_MAX_GB, default 20)."
         ),
     )
@@ -370,15 +375,6 @@ def main():
             "The largest file Cache files copies from a bucket, in gigabytes "
             "(sets CURIO_MEDIA_CACHE_MAX_FILE_GB, default 4). A collection "
             "holding a larger file is refused before any file is copied."
-        ),
-    )
-    parser.add_argument(
-        "--source-tiles-max-gb", type=float, default=None, metavar="GB",
-        help=(
-            "How much the map tiles fetched from sources may take, shared by "
-            "every account, in gigabytes (sets CURIO_SOURCE_TILES_MAX_GB, "
-            "default 2). Past it, the least recently used are removed. A tile "
-            "in an account's collection stays and does not count."
         ),
     )
     parser.add_argument(
@@ -631,7 +627,6 @@ def main():
         discovery_max_download_mb=args.discovery_max_download_mb,
         media_cache_max_gb=args.media_cache_max_gb,
         media_cache_max_file_gb=args.media_cache_max_file_gb,
-        source_tiles_max_gb=args.source_tiles_max_gb,
         map_tiles_max_gb=args.map_tiles_max_gb,
         db_pool_size=args.db_pool_size,
         db_pool_overflow=args.db_pool_overflow,

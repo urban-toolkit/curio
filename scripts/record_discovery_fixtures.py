@@ -80,6 +80,14 @@ EXPORT_PLAN = {
     ],
 }
 
+#: The resources described after those, for shapes the search's first row does
+#: not have: on ArcGIS Hub, an item that is no layer (a Document Link), and a
+#: service of several layers, whose description's answer is also the one a
+#: search for the item's id lists its layers from.
+DESCRIBE_PLAN = {
+    "source.esri.hub-opendata@1": ["a971ab89a5ca4da2ae44b5f55b06edfd", "6e5c9e97df7c4077b0f85aabea610896"],
+}
+
 
 def idot_example_files() -> dict[str, str]:
     """Each file of the SAGE-IDOT collections the Data Catalog commits, by
@@ -753,6 +761,10 @@ def record_places(slug_filter: str | None, index: dict) -> None:
 #: nothing was photographed, which its service answers with a JPEG of one color.
 #: The USGS answers 404 there, so its photo has none.
 #: Whose each photo is and what its license asks stand in its source's manifest.
+#: More of a photo's tiles, such as those an example's maps draw and its nodes
+#: read, are a set of their own: a list of their ids, zoom, column and row, in
+#: ``fixtures/<slug>/<set>.json``, and beside it the zip they are kept in. A
+#: tile is in one set alone.
 TILE_PLAN = {
     "source.cookcounty.aerial-imagery-2025@1": {
         "slug": "cookcounty",
@@ -835,22 +847,31 @@ TILE_PLAN = {
 TILE_WAIT_S = 1
 
 
-def tile_urls(dir_name: str) -> dict:
-    """Each planned tile of the photo of the source *dir_name*, by its URL,
-    built as the app builds it."""
+def tile_sets(dir_name: str) -> dict[str, list[str]]:
+    """The planned tiles of the photo of the source *dir_name*, by the set they
+    are in: ``tiles``, which ``TILE_PLAN`` lists, then each that a file lists."""
+    plan = TILE_PLAN[dir_name]
+    listed = sorted((FIXTURES / plan["slug"]).glob("*.json"))
+    return {"tiles": plan["tiles"], **{path.stem: json.loads(path.read_text(encoding="utf-8")) for path in listed}}
+
+
+def tile_urls(dir_name: str, name: str | None = None) -> dict:
+    """Each planned tile of the photo of the source *dir_name*, or of its set
+    *name* alone, by its URL, built as the app builds it."""
     from utk_curio.backend.app.discovery.providers import build_service
     from utk_curio.common.tile_grid import tile_of_id
 
-    plan = TILE_PLAN[dir_name]
+    sets = tile_sets(dir_name)
     manifest = load_source_manifest(REPO / "discovery" / dir_name)
-    photo = manifest.resource(plan["resource"])
+    photo = manifest.resource(TILE_PLAN[dir_name]["resource"])
     service = build_service(manifest, HttpDiscoveryTransport())
-    return {service.tile_address(photo, tile): tile for tile in map(tile_of_id, plan["tiles"])}
+    planned = [tile for each in ([name] if name else sets) for tile in sets[each]]
+    return {service.tile_address(photo, tile): tile for tile in map(tile_of_id, planned)}
 
 
 def record_tiles(slug_filter: str | None, index: dict) -> None:
-    """Keep the planned tiles of each photo, a source's in one zip, by the ids
-    their files have.
+    """Keep the planned tiles of each photo, a set in one zip, by the ids their
+    files have.
 
     A tile the zip holds is never asked for again, by a run that records every
     source either: take it out of the zip to record it anew. The others are
@@ -869,39 +890,43 @@ def record_tiles(slug_filter: str | None, index: dict) -> None:
         size = manifest.resource(plan["resource"]).request.tile.size
         print(f"\n==  {manifest.name}  ({plan['slug']})")
         transport = HttpDiscoveryTransport()
-        name = f"{plan['slug']}/tiles.zip"
-        (FIXTURES / name).parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(FIXTURES / name, "a") as kept:
-            held = {member.partition(".")[0]: member for member in kept.namelist()}
-            asked = 0
-            for url, tile in tile_urls(dir_name).items():
-                if tile.file_id not in held:
-                    if asked:
-                        time.sleep(TILE_WAIT_S)
-                    asked += 1
-                    chunks: list[bytes] = []
-                    try:
-                        transport.download(url, chunks.append, max_bytes=MAX_BYTES_A_PIXEL * size * size)
-                        answer = b"".join(chunks)
-                        extension = check_tile(answer, size=size, source=manifest.name)
-                    except DiscoveryError as exc:
-                        print(f"!!  {tile.tile_id} not recorded, and no tile asked for after it: {exc}")
-                        break
-                    held[tile.file_id] = f"{tile.file_id}.{extension}"
-                    # Dated 1980 and not compressed: the zip holds the answers and nothing of the run.
-                    kept.writestr(zipfile.ZipInfo(held[tile.file_id]), answer)
-                    print(f"    {len(answer):>8}B  {held[tile.file_id]}  <- {tile.tile_id}")
-                member = held[tile.file_id]
-                index[url] = {
-                    "file": name,
-                    "member": member,
-                    "status": 200,
-                    "headers": {
-                        "Content-Type": "image/jpeg" if member.endswith(".jpg") else "image/png",
-                        "Content-Length": str(kept.getinfo(member).file_size),
-                    },
-                }
-        print(f"    {asked} asked for, {len(held)} held, {(FIXTURES / name).stat().st_size:,}B  {name}")
+        asked, over = 0, False
+        for each in tile_sets(dir_name):
+            name = f"{plan['slug']}/{each}.zip"
+            (FIXTURES / name).parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(FIXTURES / name, "a") as kept:
+                held = {member.partition(".")[0]: member for member in kept.namelist()}
+                for url, tile in tile_urls(dir_name, each).items():
+                    if tile.file_id not in held:
+                        if asked:
+                            time.sleep(TILE_WAIT_S)
+                        asked += 1
+                        chunks: list[bytes] = []
+                        try:
+                            transport.download(url, chunks.append, max_bytes=MAX_BYTES_A_PIXEL * size * size)
+                            answer = b"".join(chunks)
+                            extension = check_tile(answer, size=size, source=manifest.name)
+                        except DiscoveryError as exc:
+                            print(f"!!  {tile.tile_id} not recorded, and no tile asked for after it: {exc}")
+                            over = True
+                            break
+                        held[tile.file_id] = f"{tile.file_id}.{extension}"
+                        # Dated 1980 and not compressed: the zip holds the answers and nothing of the run.
+                        kept.writestr(zipfile.ZipInfo(held[tile.file_id]), answer)
+                        print(f"    {len(answer):>8}B  {held[tile.file_id]}  <- {tile.tile_id}")
+                    member = held[tile.file_id]
+                    index[url] = {
+                        "file": name,
+                        "member": member,
+                        "status": 200,
+                        "headers": {
+                            "Content-Type": "image/jpeg" if member.endswith(".jpg") else "image/png",
+                            "Content-Length": str(kept.getinfo(member).file_size),
+                        },
+                    }
+            print(f"    {asked} asked for, {len(held)} held, {(FIXTURES / name).stat().st_size:,}B  {name}")
+            if over:
+                break
 
 
 #: The answers ``test_provider_contracts.py`` reads, with an index of their
@@ -1076,6 +1101,12 @@ def record(slug_filter: str | None) -> int:
                       f"then {target.made(True) or 'still being made'}")
             except Exception as exc:  # noqa: BLE001 - a portal being down is not a crash
                 print(f"    export of {resource_id} failed: {type(exc).__name__}: {exc}")
+        for resource_id in DESCRIBE_PLAN.get(dir_name, ()):
+            try:
+                detail = provider.describe(resource_id)
+                print(f"    described {resource_id}: {detail.unavailable_reason or 'it downloads'}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"    describe of {resource_id} failed: {type(exc).__name__}: {exc}")
 
     record_storage(slug_filter, index)
     record_services(slug_filter, index)

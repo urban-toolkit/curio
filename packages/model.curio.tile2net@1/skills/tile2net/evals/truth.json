@@ -36,7 +36,7 @@
     },
     {
       "case": 2,
-      "why": "No shipped example or test dataflow holds a node that reads Extract Sidewalks' pedestrian_network, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
+      "why": "Example 41's nodes that read Extract Sidewalks' pedestrian_network were written by hand, and no run of the tools on this case's dataflow is recorded, so no answer's node.create, connection and change card can be written from a source."
     },
     {
       "case": 3,

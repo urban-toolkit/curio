@@ -582,7 +582,7 @@ describe("usePackageCatalog — update (#434)", () => {
     await act(() => h.result.current.confirmInstall());
     expect(h.result.current.restartNoticeText).toMatch(/numpy/);
     expect(h.showToast).toHaveBeenCalledTimes(1);
-    expect(h.showToast.mock.calls[0][0]).toMatch(/^Updated ai\.test\.alpha to 1\.1\.0, but its libraries could not be installed: index unreachable/);
+    expect(h.showToast.mock.calls[0][0]).toMatch(/^Updated ai\.test\.alpha to 1\.1\.0, but something it needs could not be installed: index unreachable/);
     expect(h.showToast.mock.calls[0][1]).toBe("error");
   });
 

@@ -51,7 +51,7 @@ If installed from Git:
 python curio.py --help
 ```
 
-There are three commands. `start` launches the servers (running `setup` first automatically); `setup` installs the framework and every installed package's Python dependencies for the current interpreter, then exits without starting anything, which is useful for warming a container image or a CI job; `test` runs the test suite (`test --help` lists the suites).
+There are four commands. `start` launches the servers (running `setup` first automatically); `setup` installs the framework and every installed package's Python dependencies for the current interpreter, then exits without starting anything, which is useful for warming a container image or a CI job; `test` runs the test suite (`test --help` lists the suites); `dataflow` builds and runs dataflows from the terminal (see [CLI.md](CLI.md)).
 
 ```bash
 curio start                  # all three servers
@@ -88,9 +88,8 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--catalog-root PATH` | `<repo_root>/datasets/` | Where the shared Data Catalog is read from and published to |
 | `--discovery-root PATH` | `<repo_root>/discovery/` | Where the shipped Discovery Catalog sources are read from. Your own sources stay in `.curio/discovery/` |
 | `--discovery-max-download-mb MB` | `1024` | The largest file the Discovery Catalog downloads, or adds from a bucket. A source's manifest may set a lower limit for itself |
-| `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files, downloaded street-level images and the map tiles its aerial photos keep for it |
+| `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files and downloaded street-level images |
 | `--media-cache-max-file-gb GB` | `4` | The largest file **Cache files** copies from a bucket. A collection holding a larger file is refused before any file is copied |
-| `--source-tiles-max-gb GB` | `2` | How much the map tiles of aerial photos, which nodes download, may take in `.curio/source-tiles/`, for every account together. Past it, the least recently used are removed, and downloaded again when a node reads them. A tile an account's photo keeps stays and does not count |
 | `--packages-root PATH` | `<repo_root>/packages/` | Where the shared Node Catalog is read from and published to. Start it from a copy of `packages/`: the built-in nodes are installed from it |
 | `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output dataset** toggle starts on. Users can still flip it on each node |
 | `--allow-publish` / `--no-allow-publish` | on | Whether the node, model, data, agent and skill catalogs allow Publish/Unpublish |
@@ -1230,6 +1229,11 @@ properties and layers.
    as `height > 100`.
 4. The map shows each edit at once, and **Commit edits** runs the nodes below
    with them.
+
+Map Editor takes every input its map draws, such as a dict of tables, or a raster
+beside the layers. A raster stays on the map while you edit, and the nodes below
+get it as it came. Below a Map Editor fed a dict, a Python node reads
+`input_0["roads"]` with your edits and `input_0["elevation"]` as it was.
 
 Each edit is an entry in the node's list and in its Provenance drawer: switch it
 off, delete it, or **Undo** and **Redo** it (Ctrl+Z and Shift+Ctrl+Z, Cmd on a

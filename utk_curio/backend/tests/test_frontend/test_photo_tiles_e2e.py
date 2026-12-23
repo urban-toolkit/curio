@@ -138,8 +138,9 @@ def test_an_added_photo_draws_a_tile_and_counts_those_a_node_reads(
     expect(for_maps).to_be_visible()
     assert for_maps.evaluate("(box) => box.scrollWidth <= box.clientWidth"), "the address for maps is cut"
 
-    # The photo is the one endpoint of the account's Data Catalog.
-    [photo] = api_json(f"{current_server}/api/datasets/catalog?format=endpoint", token)["items"]
+    # The photo is the one endpoint the account added to its Data Catalog.
+    endpoints = api_json(f"{current_server}/api/datasets/catalog?format=endpoint", token)["items"]
+    [photo] = [item for item in endpoints if item["origin"] == "imported"]
     dataflow = api_json(f"{current_server}/api/projects", token, method="POST",
                         payload={"name": "Photo tiles", "spec": {"dataflow": _dataflow(photo["id"])}})["id"]
     api_json(f"{current_server}/api/dataflows/{dataflow}/datasets/install", token, method="POST",

@@ -46,6 +46,25 @@ export function getBehavior(name: string): NodeBehaviorHook | undefined {
   return behaviorRegistry.get(name);
 }
 
+/** The hooks Curio's own bundle registered, by name. */
+let curiosHooks: ReadonlyMap<string, NodeBehaviorHook> = new Map();
+
+/** Takes what is registered by now as Curio's own: `builtinBehaviors.ts` ends
+ * with this, before any package's bundle registers. */
+export function sealCuriosBehaviors(): void {
+  curiosHooks = new Map(behaviorRegistry);
+}
+
+/**
+ * Whether *name* is a behavior Curio ships, which every page has whatever
+ * packages its account holds. A package's own is not, nor is one of Curio's
+ * names its bundle registered a hook of its own under.
+ */
+export function isCuriosBehavior(name: string | null | undefined): boolean {
+  const own = name ? curiosHooks.get(name) : undefined;
+  return own !== undefined && own === behaviorRegistry.get(name as string);
+}
+
 /** How the behavior *name* draws a picture of a view in this tab, or null
  * when it registers none, or none is named. */
 export function behaviorPicture(name: string | null | undefined): BehaviorPicture | null {

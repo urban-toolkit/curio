@@ -129,9 +129,11 @@ jest.mock("../../../utils/palettePackageFactoryDraft", () => ({
 
 import CodeEditor from "../../../components/editing/CodeEditor";
 import { SCROLLBAR_PX } from "../../../components/editing/nodeEditorScrolling";
+import { clearPackageNodes } from "../../../registry/nodeRegistry";
 import { forgetNodeFunctions } from "../../../services/packages/nodeFunctions";
 import { packagesApi } from "../../../services/packages/packagesApi";
 import { clearToken, setToken } from "../../../utils/authApi";
+import { registerSavedNode } from "../../_support/savedNode";
 
 const { __editors, __setModelMarkers, __monacoStub } = jest.requireMock("@monaco-editor/react");
 const lastEditor = () => __editors[__editors.length - 1];
@@ -162,6 +164,45 @@ function renderCodeEditor(defaultValue: string | undefined, opts: { readOnly?: b
         rerenderSame: () => view.rerender(<CodeEditor {...props(defaultValue)} />),
     };
 }
+
+describe("the language a node's code is written and runs in", () => {
+    afterEach(() => clearPackageNodes());
+
+    /** Plays a node of *nodeType*: its editor's language, and the interpreter its code went to. */
+    function played(nodeType: string) {
+        const ranOn: string[] = [];
+        const interpreter = (language: string) => ({ interpretCode: () => { ranOn.push(language); } });
+        const props = (dirty: number): any => ({
+            setOutputCallback: jest.fn(),
+            data: {
+                nodeId: "n1", nodeType, input: "", inputTypes: [], outputCallback: jest.fn(),
+                pythonInterpreter: interpreter("python"), jsInterpreter: interpreter("javascript"),
+            },
+            output: { code: "exec", content: "" },
+            nodeType,
+            replacedCode: "return 1",
+            sendCodeToWidgets: jest.fn(),
+            replacedCodeDirty: dirty,
+            readOnly: false,
+            defaultValue: "return 1",
+            floatCode: jest.fn(),
+        });
+        const view = render(<CodeEditor {...props(0)} />);
+        act(() => { view.rerender(<CodeEditor {...props(1)} />); });
+        const written = lastEditor().props.language;
+        view.unmount();
+        return { written, ranOn };
+    }
+
+    test("is JavaScript for a JavaScript node, one saved as a package's too, and Python for any other", () => {
+        const javascript = { written: "javascript", ranOn: ["javascript"] };
+        const python = { written: "python", ranOn: ["python"] };
+        expect(played("curio.builtin/js-computation@1")).toEqual(javascript);
+        expect(played(registerSavedNode("steps", { engine: "javascript" }))).toEqual(javascript);
+        expect(played("curio.builtin/python-computation@1")).toEqual(python);
+        expect(played(registerSavedNode("clean", {}))).toEqual(python);
+    });
+});
 
 describe("CodeEditor content sync (dev/70)", () => {
     beforeEach(() => {

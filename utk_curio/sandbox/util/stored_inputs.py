@@ -101,6 +101,18 @@ def shown_name(value):
     return getattr(value, "__dict__", {}).get(_SHOWN_NAME)
 
 
+#: The attribute of a frame that says a wrapper held it. No store keeps it.
+_OF_A_WRAPPER = "_curio_of_a_wrapper"
+
+
+def of_a_wrapper(value) -> bool:
+    """Whether *value*, a frame, was read from an ``outputs`` wrapper, which
+    reads as a list (:func:`read_stored`): a map gives each table a wrapper
+    holds a place, and in a list a Python node returned none to a table
+    without shapes."""
+    return _OF_A_WRAPPER in getattr(value, "__dict__", {})
+
+
 def keep_layer_identity(value, envelope):
     """A layer an Autark node handed on keeps its name, its layer type and the
     workspace it is in, a table's and a raster's alike.
@@ -234,10 +246,14 @@ def read_stored(value, read_ref=None):
     if read_ref is None and names_outputs(value):
         return value
     refuse_rasters_by_name(value["data"])
-    return [
+    held = [
         read_ref(index, item) if is_ref(item) else read_element(item)
         for index, item in enumerate(value["data"])
     ]
+    for one in held:
+        if hasattr(one, "__dict__"):
+            one.__dict__[_OF_A_WRAPPER] = True
+    return held
 
 
 #: What a node whose bundled input is not a literal fails with, on every path.

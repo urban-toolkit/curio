@@ -82,22 +82,32 @@ What the input may be, and what the step hands on:
 
 - the layers an Autark node hands on (its ``outputs`` envelope of
   ``{dataType, data, layerName, layerType}`` layers, one such layer, or the
-  ``[{name, type, geojson}]`` records its data section loads): the features
-  are edited as GeoJSON, every other feature, property and layer is handed on
-  as it came, and the result is the envelope ``persistLayersToBackend`` stores
-  for an Autark node (``adapters/node/autkLayerMaterialize.ts``);
+  ``[{name, type, geojson}]`` records its data section loads), or GeoJSON: the
+  features are edited as GeoJSON, every other feature, property and layer is
+  handed on as it came, and the result is the envelope
+  ``persistLayersToBackend`` stores for an Autark node
+  (``adapters/node/autkLayerMaterialize.ts``);
 - a table (a DataFrame or a GeoDataFrame): the edited table;
 - several tables: the same envelope, one layer per table, named by its
   ``metadata``, as the Autark node that handed it on names it or as the table
   names itself. A map shows no name a table gives itself: an edit may call
   such a table by its place too, as the map does (``input_<k>``), and is then
   handed on without that name, so the map the node feeds reads it as before;
+- a dict of tables, which may hold rasters and values too: a dict, each item
+  under its key and the new layers after them;
+- a raster by its file (a rasterio dataset), alone or in a list or a tuple
+  with the layers, or a value in one of those: a dict too when the map shows a
+  name of each item, else a list, every item in its place and the new layers
+  after them as records (a tuple stays one with no new layer);
 - with ``by_input``, the node's inputs, one per circle (``[input_0, input_1,
   ...]``), each any of the above: a layer with no name of its own is named
   after its circle, ``input_<k>``, then ``input_<k>_<n>`` for the n-th more of
   that name, as an Autark map names the layers it reads. The result is
-  always the envelope, every layer under its name, edited or not, so the map
-  the node feeds reads each layer by the name its document and the log use.
+  the envelope, every layer under its name, edited or not, so the map
+  the node feeds reads each layer by the name its document and the log use;
+  or a dict by those names with a raster by its file or a value among them.
+
+No edit changes a raster or a value: each is handed on as it came.
 """
 from __future__ import annotations
 
@@ -106,7 +116,7 @@ import math
 import re
 from typing import NamedTuple
 
-from utk_curio.sandbox.util import area_check, edit_expr, js_values
+from utk_curio.sandbox.util import area_check, edit_expr, input_layers, js_values, rasters, stored_inputs
 
 REMOVE = "remove"
 SET = "set"
@@ -143,7 +153,15 @@ _INPUT_PLACE = re.compile(r"input_(\d+)(?:_(\d+))?")
 class _Layer:
     """One layer of the input: its name and type, its GeoJSON or its table, and
     the workspace it is in when an Autark node handed it on from another than
-    autk-db's default one."""
+    autk-db's default one. Or a raster or a value beside the layers, which no
+    edit changes."""
+
+    #: What came, and whether no Autark envelope can hold it: a raster by its
+    #: file, or a value.
+    item, loose = None, False
+    #: Whether the map the node feeds gives it a place and a name, and whether
+    #: that map draws it as a table (``_call_by_place``).
+    placed, drawn = True, False
 
     def __init__(self, name=None, layer_type=None, fc=None, frame=None, envelope=None, workspace=None):
         self.name = name
@@ -160,6 +178,8 @@ class _Layer:
         #: What the map the node feeds calls it when it shows no name of it, and
         #: the input it is the only layer of (``_call_by_place``).
         self.place = self.alone_on = None
+        #: Its place among all that its circle brings (``_layers_by_input``).
+        self.turn = None
 
     @property
     def names(self) -> tuple:
@@ -178,8 +198,28 @@ def _is_frame(value) -> bool:
     return isinstance(value, pd.DataFrame)
 
 
-def _is_fc(value) -> bool:
-    return isinstance(value, dict) and value.get("type") == "FeatureCollection" and isinstance(value.get("features"), list)
+def _fc_of(value):
+    """The FeatureCollection *value* is, else None. One of a layer an Autark
+    node's load found empty has no list of features."""
+    if not isinstance(value, dict) or value.get("type") != "FeatureCollection":
+        return None
+    if value.get("features") is None:
+        return {**value, "features": []}
+    return value if isinstance(value["features"], list) else None
+
+
+def _sort_of(item, within=None):
+    """What a map reads *item* as, *within* a ``list`` or a ``tuple``, or the
+    whole input: a ``table``; a ``raster`` by its file; but in a tuple, an
+    Autark node's ``envelope``, or ``geojson``, an Autark node's record of it
+    or by itself. None for a value, which a map passes by."""
+    if _is_frame(item):
+        return "table"
+    if not isinstance(item, dict):
+        return "raster" if rasters.is_dataset(item) else None
+    if within is tuple:
+        return None
+    return "envelope" if item.get("dataType") else "geojson" if _fc_of(item.get("geojson")) or _fc_of(item) else None
 
 
 def _frame_name(frame):
@@ -198,48 +238,70 @@ def _frame_workspace(frame):
 def _layer_of_frame(frame):
     """A table as a layer, under the name in its ``metadata``: that of the
     layer an Autark node handed on, or one the table gives itself."""
-    from utk_curio.sandbox.util.stored_inputs import shown_name
-
     name, layer_type = _frame_name(frame)
     layer = _Layer(name=name, layer_type=layer_type, frame=frame, workspace=_frame_workspace(frame))
-    layer.shown = shown_name(frame)
+    layer.shown = stored_inputs.shown_name(frame)
     layer.own = None if name == layer.shown else name
     return layer
 
 
 def _layer_of_envelope(item):
-    """The layer an Autark envelope holds, or None for one this step cannot edit."""
-    if not isinstance(item, dict) or item.get("dataType") != "geodataframe" or not _is_fc(item.get("data")):
-        return None
-    name = item.get("layerName") if isinstance(item.get("layerName"), str) and item.get("layerName") else None
-    return _Layer(name=name, layer_type=item.get("layerType"), fc=item["data"], envelope=item,
-                  workspace=item.get("workspace"))
+    """The layer an Autark envelope holds, with nothing to edit in one that
+    holds no GeoJSON: a raster, rows, or the name of another output."""
+    held = item if isinstance(item, dict) else {}
+    kind, name = held.get("dataType"), held.get("layerName")
+    layer = _Layer(name=name if isinstance(name, str) and name else None, layer_type=held.get("layerType"),
+                   fc=_fc_of(held.get("data")) if kind == "geodataframe" else None, envelope=item,
+                   workspace=held.get("workspace"))
+    layer.item, layer.placed = item, kind in ("geodataframe", "dataframe", "raster") and "data" in held
+    return layer
+
+
+def _layer_of(item, within=None):
+    """An *item* of the input as a layer, *within* a ``list`` or a ``tuple``,
+    or the whole input. In a list a map gives a table without shapes no place,
+    but one a wrapper held, and it reads no name of a record or of GeoJSON that
+    is the whole input."""
+    from utk_curio.sandbox.util.codec import is_geospatial_frame
+
+    sort = _sort_of(item, within)
+    if sort == "table":
+        layer = _layer_of_frame(item)
+        layer.placed = within is not list or is_geospatial_frame(item) or stored_inputs.of_a_wrapper(item)
+    elif sort == "envelope":
+        layer = _layer_of_envelope(item)
+    elif sort == "geojson":
+        held = _fc_of(item.get("geojson"))
+        layer = _Layer(name=(within and item.get("name")) or None, layer_type=item.get("type") if held else None,
+                       fc=held or _fc_of(item), workspace=item.get("workspace") if held else None)
+    else:
+        layer = _Layer(name=stored_inputs.shown_name(item), workspace=_frame_workspace(item))
+        layer.loose, layer.placed = True, sort == "raster"
+    layer.item = item
+    return layer
 
 
 def _layers_of(value):
-    """``(layers, single_table)``: the layers of *value*, and whether it is one
-    table, which is handed on as a table."""
+    """``(layers, single_table)``: what *value* holds, in the order a map
+    counts it, and whether it is one table, which is handed on as a table. A
+    dict of frames holds each under its key, whatever a table calls itself."""
     if _is_frame(value):
         return [_layer_of_frame(value)], True
     if isinstance(value, dict) and value.get("dataType") == "outputs" and isinstance(value.get("data"), list):
-        return [_layer_of_envelope(item) or _Layer(envelope=item) for item in value["data"]], False
-    if isinstance(value, dict) and value.get("dataType") == "geodataframe":
-        layer = _layer_of_envelope(value)
-        if layer is not None:
-            return [layer], False
-    if isinstance(value, (list, tuple)) and value:
-        if all(isinstance(item, dict) and _is_fc(item.get("geojson")) for item in value):
-            return [
-                _Layer(
-                    name=item.get("name") or None, layer_type=item.get("type"), fc=item["geojson"],
-                    workspace=item.get("workspace"),
-                )
-                for item in value
-            ], False
-        if all(_is_frame(item) for item in value):
-            return [_layer_of_frame(item) for item in value], False
-        if all(isinstance(item, dict) and item.get("dataType") for item in value):
-            return [_layer_of_envelope(item) or _Layer(envelope=item) for item in value], False
+        return [_layer_of_envelope(item) for item in value["data"]], False
+    if input_layers._keyed_layers(value) is not None:
+        keys = rasters.page_order(value)
+        layers = [_layer_of(value[key], tuple) for key in keys]
+        for key, layer in zip(keys, layers):
+            layer.name, layer.shown, layer.own = str(key), str(key), None
+        return layers, False
+    items, within = [value], None
+    if isinstance(value, (list, tuple)):
+        # In a tuple a map reads tables and rasters alone. One of an Autark node's layers is taken as their list.
+        listed = isinstance(value, list) or all(isinstance(item, dict) for item in value)
+        items, within = value, list if listed else tuple
+    if any(_sort_of(item, within) for item in items):
+        return [_layer_of(item, within) for item in items], False
     if value is None:
         raise ValueError(
             f"{_NAME} has no input. Run the node that feeds it, and check that its code returns its result."
@@ -258,29 +320,74 @@ def _layers_by_input(values):
             f"{_NAME} has no input. Run the nodes that feed it, and check that their code returns their result."
         )
     inputs = {circle: _layers_of(value)[0] for circle, value in enumerate(values) if value is not None}
-    _call_by_place(inputs, by_input=True)
     layers = list(itertools.chain(*inputs.values()))
-    for layer in layers:
-        layer.name = layer.name or layer.place
+    alike = all(_alike(value) for value in values if value is not None)
+    if alike:
+        _call_by_place(inputs, by_input=True, every=True)
+        for layer in layers:
+            layer.turn = layer.place
+            layer.name = layer.name or layer.place
+    _call_by_place(inputs, by_input=True)
+    if not alike:
+        layers.sort(key=lambda layer: not layer.placed)
+        for layer in layers:
+            layer.name = layer.names[0]
     return layers
 
 
-def _call_by_place(inputs, by_input=False) -> None:
+def _alike(value) -> bool:
+    """Whether *value* holds tables alone, or an Autark node's layers alone,
+    which are always handed on each under the name it gives itself, else its
+    place among all of them."""
+    items = value if isinstance(value, (list, tuple)) else [value]
+    sorts = {_sort_of(item) for item in items}
+    return sorts == {"table"} or sorts <= {"envelope", "geojson"}
+
+
+def _call_by_place(inputs, by_input=False, every=False) -> None:
     """Lets an edit call the layers of *inputs*, those each circle brings, as
     the map the node feeds does (``autkSourcesFrom``): one it shows no name of
     by its place, ``input_<k>`` for the k-th of the one input or *by_input*
     for any of circle k, then ``_1``, ``_2`` after a name an earlier one has;
-    and the only layer of an input by that input's name too."""
+    and the only layer of an input by that input's name too. What the map gives
+    no place is called after the others, or with *every* in its turn. Says of
+    each whether the map draws it."""
     taken = set()
     for circle, layers in inputs.items():
-        for k, layer in enumerate(layers):
+        counted = sorted(enumerate(layers), key=lambda one: not (every or one[1].placed))
+        for k, layer in counted:
             if not layer.shown:
                 first = f"input_{circle if by_input else k}"
                 places = itertools.chain([first], (f"{first}_{n}" for n in itertools.count(1)))
                 layer.place = next(place for place in places if (layer.workspace, place) not in taken)
-            taken.add((layer.workspace, layer.names[0]))
-        if len(layers) == 1:
-            layers[0].alone_on = f"input_{circle}"
+            called = (layer.workspace, layer.names[0])
+            layer.drawn = layer.placed and called not in taken and _has_shapes(layer)
+            if every or layer.placed or not layer.shown:
+                taken.add(called)
+        placed = [layer for layer in layers if layer.placed] or layers
+        if len(placed) == 1 and (placed[0].shown or len(layers) == 1):
+            placed[0].alone_on = f"input_{circle}"
+
+
+def _has_shapes(layer: _Layer) -> bool:
+    """Whether a map draws *layer* as a table (``featuresOf`` in
+    ``utils/autkInput.ts``): GeoJSON or a geo table with no rows or with a
+    shape, or a table whose first row holds shapes in one column."""
+    from utk_curio.sandbox.util.codec import is_geospatial_frame
+
+    if layer.fc is not None:
+        features = layer.fc["features"]
+        return not features or any(isinstance(one, dict) and one.get("geometry") is not None for one in features)
+    if layer.frame is None:
+        return False
+    if is_geospatial_frame(layer.frame):
+        shapes = getattr(layer.frame, "geometry", ())
+        return not len(shapes) or any(not getattr(shape, "is_empty", True) for shape in shapes)
+    cells = layer.frame.iloc[:1].to_numpy().ravel().tolist()
+    return 1 == sum(
+        _is_geometry(cell.get("geometry") if isinstance(cell, dict) and cell.get("type") == "Feature" else cell)
+        for cell in cells
+    )
 
 
 def _editable(layer: _Layer) -> bool:
@@ -288,14 +395,19 @@ def _editable(layer: _Layer) -> bool:
 
 
 def _pick_layer(layers, layer_name):
-    """The layer the edits apply to: *layer_name*, or the only one there is."""
+    """The layer the edits apply to: of those called *layer_name*, the first
+    the node's map draws, else the first; or the only one there is. A name the
+    map has for none is read as the one the node hands a layer on under, then
+    as its place among all that its circle brings."""
     editable = [layer for layer in layers if _editable(layer)]
+    drawn = [layer for layer in editable if layer.drawn]
     named = [layer.names[0] for layer in editable if layer.shown or layer.own]
     if layer_name not in (None, ""):
-        for names in zip(*(layer.names for layer in editable)):
+        first = [*drawn, *editable]
+        for names in zip(*((layer.placed and layer.names[0], *layer.names[1:], layer.name, layer.turn) for layer in first)):
             if layer_name in names:
-                return editable[names.index(layer_name)]
-        if len(editable) == 1 and not editable[0].name:
+                return first[names.index(layer_name)]
+        if len(editable) == 1 and not editable[0].name and not any(layer_name in layer.names for layer in layers):
             # One layer that lost its name on the way (a table saved without
             # it): the one the node's map showed.
             return editable[0]
@@ -310,8 +422,9 @@ def _pick_layer(layers, layer_name):
                 return layers[index]
         listed = ", ".join(named) if named else "none with a name"
         raise ValueError(f"{_NAME}: the input has no layer {layer_name}. Its layers are {listed}.")
-    if len(editable) == 1:
-        return editable[0]
+    only = drawn if len(drawn) == 1 else editable
+    if len(only) == 1:
+        return only[0]
     if not editable:
         raise ValueError(f"{_NAME}: the input carries no layer it can edit.")
     if len(named) < len(editable):
@@ -1223,7 +1336,7 @@ def _envelope(layer: _Layer, edited: bool):
     if (
         layer.name
         and isinstance(envelope, dict)
-        and envelope.get("dataType") in ("geodataframe", "dataframe")
+        and envelope.get("dataType") in ("geodataframe", "dataframe", "raster")
         and not envelope.get("layerName")
     ):
         # A layer named after its circle (``by_input``) carries that name on.
@@ -1261,6 +1374,21 @@ def _envelope(layer: _Layer, edited: bool):
     return envelope
 
 
+def _record(layer: _Layer) -> dict:
+    """A layer of GeoJSON as the record an Autark data node hands it on in."""
+    record = {"name": layer.name, "type": layer.layer_type, "geojson": layer.fc, "workspace": layer.workspace}
+    return {key: held for key, held in record.items() if held}
+
+
+def _in_its_place(layer: _Layer):
+    """An edited layer in the form it came in, for the list it came in."""
+    if layer.frame is not None:
+        return layer.frame
+    if layer.envelope is not None:
+        return _envelope(layer, True)
+    return {**layer.item, "geojson": layer.fc} if "geojson" in layer.item else layer.fc
+
+
 class EditedLayers(NamedTuple):
     """What the node's edits make of its input (:func:`edited_layers`): the
     input's *layers*, the edits in them, the new layers the node *made*, which
@@ -1289,7 +1417,8 @@ def edited_layers(
     layers, single_table = (_layers_by_input(value), False) if by_input else _layers_of(value)
     if not by_input:
         _call_by_place({0: layers})
-    made = _new_layers(new_layers, _drawn_crs(layers, crs), _shared_workspace(layers))
+    drawn = [item for item in layers if item.drawn]
+    made = _new_layers(new_layers, _drawn_crs(drawn, crs), _shared_workspace(drawn))
     made_names = {item.name for item in made}
     # A table is handed on under the name it gives itself, but where a new layer has that name, and where the edits
     # call the layers of the one input as only the map does, which then goes on reading them so.
@@ -1298,7 +1427,7 @@ def edited_layers(
     on_the_map = not by_input and any(item.names[0] in called and item.names[0] != item.name for item in layers)
     for item in tables:
         if item.own in made_names or on_the_map and not any(table.own in called for table in tables):
-            item.name = item.shown or (item.place if by_input else None)
+            item.name = item.shown or (item.turn or item.place if by_input else None)
     taken = {item.name for item in layers if item.name}
     clash = sorted(made_names & taken)
     if clash:
@@ -1330,6 +1459,33 @@ def edited_layers(
     return EditedLayers(layers, made, edited, single_table)
 
 
+def _handed_on(value, done: EditedLayers, by_input):
+    """What the node hands on: its one table, or its layers in the envelope an
+    Autark node hands on. A dict of frames, and an input with an item no
+    envelope holds (``loose``), is handed on as Python code returns it: a dict,
+    each item under the name the map shows it by, when each has one, else a
+    list, each item in its place and the new layers after them, as records."""
+    layers, made, edited, _single_table = done
+    if done.one_table:
+        return layers[0].frame
+    keyed = not by_input and input_layers._keyed_layers(value) is not None
+    if not keyed and not any(layer.loose for layer in layers):
+        envelopes = [_envelope(layer, id(layer) in edited or layer in made) for layer in [*layers, *made]]
+        return envelopes[0] if len(envelopes) == 1 and (edited or made) else {"dataType": "outputs", "data": envelopes}
+    if keyed or by_input or all(layer.shown for layer in layers):
+        named: dict = {}
+        for layer in [*layers, *made]:
+            again = (f"{layer.names[0]}_{n}" for n in itertools.count(1))
+            name = next(each for each in itertools.chain(layer.names[:2], again) if each and each not in named)
+            if layer.fc is not None:
+                named[name] = input_layers._read(_record(layer), layer.name)
+            else:
+                named[name] = layer.item if layer.frame is None else layer.frame
+        return named
+    items = [_in_its_place(layer) if id(layer) in edited else layer.item for layer in layers]
+    return (tuple if isinstance(value, tuple) and not made else list)([*items, *map(_record, made)])
+
+
 def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None, crs=None, by_input=False):
     """The input with *edits* applied to the features of the layer each edit
     names (else *layer*), by that layer's id column (*keys*, else *key*; ``id``
@@ -1341,23 +1497,12 @@ def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None
         raise ValueError(
             f"{_NAME} has no input. Run the node that feeds it, and check that its code returns its result."
         )
-    if not edits and not new_layers:
-        # An input with no value is refused before the line is printed.
-        layers = _layers_by_input(value) if by_input else []
-        print(f"{_NAME}: no edits yet; the input is handed on as it came.")
-        if by_input:
-            return {"dataType": "outputs", "data": [_envelope(item, False) for item in layers]}
-        return value
-    done = edited_layers(value, edits, key=key, layer=layer, keys=keys, new_layers=new_layers, crs=crs, by_input=by_input)
-    layers, made, edited, _single_table = done
-    if not edited and not made:
-        print(f"{_NAME}: every edit is switched off; the input is handed on as it came.")
-        if by_input:
-            return {"dataType": "outputs", "data": [_envelope(item, False) for item in layers]}
-        return value
-    if done.one_table:
-        return layers[0].frame
-    envelopes = [_envelope(item, id(item) in edited or item in made) for item in layers + made]
-    if len(envelopes) == 1:
-        return envelopes[0]
-    return {"dataType": "outputs", "data": envelopes}
+    asked = bool(edits or new_layers)
+    if asked or by_input:
+        # An input with no value is refused before a line is printed.
+        done = edited_layers(
+            value, edits, key=key, layer=layer, keys=keys, new_layers=new_layers, crs=crs, by_input=by_input)
+        if done.edited or done.made:
+            return _handed_on(value, done, by_input)
+    print(f"{_NAME}: {'every edit is switched off' if asked else 'no edits yet'}; the input is handed on as it came.")
+    return _handed_on(value, done, True) if by_input else value

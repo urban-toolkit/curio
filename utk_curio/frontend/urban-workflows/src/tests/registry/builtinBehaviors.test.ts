@@ -12,7 +12,13 @@ jest.mock('vega-lite', () => ({}), { virtual: true });
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { behaviorPicture, behaviorSelection, getBehavior } from '../../registry/behaviorRegistry';
+import {
+  behaviorPicture,
+  behaviorSelection,
+  getBehavior,
+  isCuriosBehavior,
+  registerBehavior,
+} from '../../registry/behaviorRegistry';
 import '../../registry/builtinBehaviors';
 import { selectionInTheMountedView } from '../../utils/references/agentSelections';
 import { pictureOfTheMountedView } from '../../utils/viewPictures';
@@ -83,5 +89,21 @@ describe('the behaviors Curio registers', () => {
         template.id === 'compare-scenarios' || template.behavior === 'compare-scenarios',
     );
     expect(named).toEqual([]);
+  });
+
+  test("are Curio's own; one a package brings is not, nor one of Curio's names a package's hook takes", () => {
+    for (const key of registeredKeys()) expect(isCuriosBehavior(key)).toBe(true);
+    for (const none of ['acme-dial', '', null, undefined]) expect(isCuriosBehavior(none)).toBe(false);
+
+    registerBehavior('acme-dial', () => ({}) as never);
+    expect(isCuriosBehavior('acme-dial')).toBe(false);
+
+    const warned = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const curios = getBehavior('vega')!;
+    registerBehavior('vega', () => ({}) as never);
+    expect(isCuriosBehavior('vega')).toBe(false);
+    registerBehavior('vega', curios, { picture: pictureOfTheMountedView, select: selectionInTheMountedView });
+    expect(isCuriosBehavior('vega')).toBe(true);
+    warned.mockRestore();
   });
 });

@@ -266,15 +266,11 @@ def test_an_editors_own_collection_comes_to_her_store_with_its_files_once_she_ap
 
 
 def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(client, flow, tmp_path, monkeypatch):
-    """bob's photo keeps the tile his runs used, a link to the server's one
-    file of it. The request names an endpoint. alice's Apply copies the
-    photo's row into her store, where it is hers to delete, and no tile: her
-    runs link those they use. Both photos have one id, so which keeps the
-    tiles of bob's runs is told by the one he reads: on her dataflow hers,
-    which keeps none of his."""
-    from utk_curio.backend.app.datasets.service import DatasetCatalogService
-    from utk_curio.backend.app.discovery.application import cache_collection
-    from utk_curio.backend.app.discovery.application.photo_links import Links
+    """The server has a tile of bob's photo, one file for every account. The
+    request names an endpoint. alice's Apply copies the photo's row into her
+    store and puts no tile in her cached files. Both photos have one id, and
+    bob reads hers on her dataflow. It is hers to delete, and the server's
+    tile stays."""
     from utk_curio.backend.app.discovery.infrastructure import tile_store
     from utk_curio.backend.app.discovery.service import DiscoveryService
     from utk_curio.backend.tests._support import tile_runs, tile_sources
@@ -283,10 +279,7 @@ def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(clien
     [source] = tile_runs.a_catalog(monkeypatch, tmp_path / "discovery", tile_sources.photo_source())
     photo = tile_runs.add_photo(flow.bob, source)
     digest, tile = tile_runs.digest_of(source), tile_of_id("18/67264/97432")
-    links = Links(_key(flow.bob), photo["id"], photo["path"])
-    links.add(digest, {tile: tile_store.keep(digest, tile, b"a picture", "jpg")})
-    links.close()
-    assert tile_runs.linked(flow.bob, photo["id"]) == [f"{tile.file_id}.jpg"]
+    tile_store.keep(digest, tile, b"a picture", "jpg")
 
     request = _asked(client, flow, "bob", photo["id"], add=True)
     title = photo["title"]
@@ -297,16 +290,18 @@ def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(clien
 
     assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
     assert photo["id"] in _listed(flow)
-    assert tile_runs.linked(flow.alice, photo["id"]) == []
-    assert cache_collection.used_bytes(_key(flow.alice)) == 0
-    assert DatasetCatalogService(flow.alice).may_delete(photo["id"])
+    assert tile_runs.held_by(flow.alice) == 0
 
-    def keeps_tiles_of(user, dataflow_id=None) -> bool:
+    def read_in(user, dataflow_id=None) -> str:
+        """The store of the photo *user* reads."""
         discovery = DiscoveryService(_key(user), user=user, dataflow_id=dataflow_id)
-        return discovery.keeps_tiles(discovery.dataset(photo["id"]))
+        return discovery.collection_store(discovery.dataset(photo["id"]))
 
-    assert keeps_tiles_of(flow.alice, flow.pid) and keeps_tiles_of(flow.bob)
-    assert not keeps_tiles_of(flow.bob, flow.pid)
+    assert read_in(flow.alice, flow.pid) == read_in(flow.bob, flow.pid) == _key(flow.alice)
+    assert read_in(flow.bob) == _key(flow.bob)
+    deleted = client.delete(f"/api/datasets/{photo['id']}", headers=auth_headers(flow.tokens["alice"]))
+    assert deleted.status_code == 200, deleted.get_data(as_text=True)[:300]
+    assert tile_runs.stored(digest) == [f"{tile.file_id}.jpg"]
 
 
 def _index_rows(user) -> list:

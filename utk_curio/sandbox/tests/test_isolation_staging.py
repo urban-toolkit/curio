@@ -18,6 +18,7 @@ another session's artifacts.
 import functools
 import json
 import os
+import shutil
 from pathlib import Path
 
 import geopandas as gpd
@@ -1118,6 +1119,74 @@ def test_a_raster_whose_file_is_directly_in_its_runs_folder_is_named_as_it_is(wo
     assert (manifest["ok"], manifest["output"]) == (True, {"kind": "raster", "file": "in_0.tif"}), manifest["stderr"]
     assert sorted(path.name for path in scratch.glob("out*")) == [], "the raster was copied"
     assert (os.lstat(staged).st_ino, staged.read_bytes()) == before
+
+
+def test_a_map_editors_run_keeps_the_raster_beside_the_layer_it_edits(workspace, scratch):
+    """A dict of a table and a raster a node returned, staged for a Map Editor
+    and edited there: the store keeps the table as the edit leaves it, and a
+    raster that reads as before once the run's folder and the file the node
+    above made are gone."""
+    dem = _raster(workspace, "dem.tif", 4)
+    roads = gpd.GeoDataFrame({"id": [1, 2]}, geometry=[Point(0, 0), Point(1, 1)], crs="EPSG:3395")
+    above = _stored_with_rasters({"roads": roads, "dem": dem}, "mine", dem)
+
+    art_id = _run_and_persist(_body("""
+        from utk_curio.sandbox.util.feature_edits import edit_features
+
+        return edit_features(input_0, [{"op": "remove", "layer": "roads", "ids": [1]}], key="id")
+    """), scratch, input_spec=staging.stage_input(above, scratch, session_id="mine", slot="in_0"))
+    shutil.rmtree(scratch)
+    (workspace / "dem.tif").unlink()
+
+    kept = load_from_duckdb(art_id)
+    try:
+        assert list(kept) == ["roads", "dem"] and kept["roads"]["id"].tolist() == [2]
+        assert kept["dem"].read().tolist() == [[[4.0] * 4] * 2]
+    finally:
+        kept["dem"].close()
+
+
+@pytest.mark.parametrize("exec_uid", [None, 1000], ids=["no-account", "an-execution-account"])
+def test_a_raster_a_node_returns_twice_is_stored_twice(workspace, scratch, monkeypatch, exec_uid):
+    """As a Map Editor returns an Autark node's raster that two of its circles
+    bring: each is an output of its own, with a file of its own that reads
+    once the run's folder is gone, the sandbox's own with an execution
+    account."""
+    import stat
+
+    from utk_curio.sandbox.isolation import supervisor
+
+    manifest = _node_run(_body("""
+        import rasterio
+        from rasterio.transform import from_origin
+
+        path = curio_output_file("out.tif")
+        with rasterio.open(path, "w", driver="GTiff", width=2, height=1, count=1, dtype="uint8",
+                           crs="EPSG:32632", transform=from_origin(514000, 5035000, 30, 30)) as made:
+            made.write(np.full((1, 1, 2), 7, dtype="uint8"))
+        dem = rasterio.open(path)
+        return {"before": dem, "after": dem}
+    """), scratch)
+    assert manifest["ok"], manifest["stderr"]
+    child.write_result(manifest, scratch)
+    taken = []
+    with monkeypatch.context() as as_root:
+        as_root.setattr(staging.os, "geteuid", lambda: 0)
+        as_root.setattr(staging.os, "fchown", lambda fd, uid, gid: taken.append((uid, gid)))
+        art_id = staging.persist_output(supervisor.read_child_manifest(scratch)["output"], exec_uid=exec_uid)
+    shutil.rmtree(scratch)
+
+    kept = load_from_duckdb(art_id)
+    try:
+        assert {name: dem.read().tolist() for name, dem in kept.items()} == {"before": [[[7, 7]]], "after": [[[7, 7]]]}
+        assert sorted(os.path.realpath(dem.name) for dem in kept.values()) == [
+            os.path.realpath(path) for path in _stored_files(workspace)]
+    finally:
+        for dem in kept.values():
+            dem.close()
+    if exec_uid:
+        assert taken == [(0, os.getegid())]
+        assert {stat.S_IMODE(path.stat().st_mode) for path in _stored_files(workspace)} == {staging.STORED_FILE_MODE}
 
 
 def _raster_copies_cut_short(monkeypatch, number):

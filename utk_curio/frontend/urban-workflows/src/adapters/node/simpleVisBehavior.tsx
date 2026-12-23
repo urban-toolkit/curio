@@ -438,19 +438,28 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
     } as SelectDetail);
   }, [tellSelect]);
 
-  // The column the player's range names in the views linked to this one: its
-  // Time column, t_s until set (utils/playerSelection).
-  const timeColumn = timeColumnOf((data as any).widgets);
+  // The Time column's widget: the node's own, else its template's, for a node
+  // that holds none yet. The built-in Simple View's template names t_s, and a
+  // saved copy's the column of the node it was saved from.
+  const timeWidget: WidgetDef | undefined = [
+    ...normalizeWidgets((data as any).widgets),
+    ...(tryGetNodeDescriptor((data as any).nodeType)?.widgets ?? []),
+  ].find((widget) => widget.name === TIME_COLUMN_WIDGET);
+  const timeWidgetRef = useRef(timeWidget);
+  timeWidgetRef.current = timeWidget;
+
+  // The column the player's range names in the views linked to this one: the
+  // one its Time column's field shows (utils/playerSelection).
+  const timeColumn = timeColumnOf(timeWidget);
 
   // What a card's player has played, from its file's start to where it
   // stands, as an interval on the Time column; one that holds nothing once it
   // closes. A selection this view receives moves no player. The column is
-  // read from the node's data as it tells, so a new value changes no
-  // callback the view's body holds: NodeEditor would take a new body for a
-  // new run and leave the Widgets tab the value was set on.
+  // read as it tells, so a new value changes no callback the view's body
+  // holds: NodeEditor would take a new body for a new run and leave the
+  // Widgets tab the value was set on.
   const played = useCallback((row: Record<string, unknown>, at: number | null) => {
-    const column = timeColumnOf((dataRef.current as any).widgets);
-    tellSelect(PLAYER_SELECT, playerSelect(at === null ? null : playedRange(row, at), column));
+    tellSelect(PLAYER_SELECT, playerSelect(at === null ? null : playedRange(row, at), timeColumnOf(timeWidgetRef.current)));
   }, [tellSelect]);
 
   // A Time column set while a player holds a range moves the range to it at
@@ -494,14 +503,6 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
     },
     [updateDataNode],
   );
-
-  // The Time column's widget: the node's own, else its template's, for a node
-  // that holds none yet (one saved before it had the setting), which names t_s.
-  const heldTimeWidget = normalizeWidgets((data as any).widgets).find((widget) => widget.name === TIME_COLUMN_WIDGET);
-  const timeWidget: WidgetDef | undefined = heldTimeWidget
-    ?? (tryGetNodeDescriptor((data as any).nodeType)?.widgets ?? []).find((widget) => widget.name === TIME_COLUMN_WIDGET);
-  const timeWidgetRef = useRef(timeWidget);
-  timeWidgetRef.current = timeWidget;
 
   // A Time column set on the Widgets tab is the node's, as a pick of its image
   // column is: kept in its widgets, saved with it, and run by nothing, since

@@ -762,6 +762,43 @@ def test_factory_build_preserves_unedited_sources(client, user_and_token, tmp_cu
     )
 
 
+@pytest.mark.parametrize("route, answers", [("build", 200), ("install", 201)])
+def test_a_node_saved_over_another_leaves_nothing_of_it(client, user_and_token, tmp_curio, route, answers):
+    """The draft names the template that is the saved node (``saved``), for an
+    export as for a save: a Data Pool saved over a code node holds neither its
+    code nor its file, and the package's other node keeps its code."""
+    from utk_curio.backend.app.packages.repositories.store import package_dir
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, token = user_and_token
+    original = _two_template_draft()
+    assert client.post(
+        "/api/packages/factory/install", data=json.dumps(original), headers=_auth(token),
+    ).status_code == 201
+
+    save_as = _two_template_draft()
+    pool, _other = save_as["manifest"]["templates"]
+    pool.update(editor="none", hasCode=False, behavior="data-pool")
+    del pool["source"]
+    save_as["sources"] = {"bar-kind": {"filename": "bar-kind.py", "code": _STARTER_CODE_SENTINEL}}
+    resp = client.post(
+        f"/api/packages/factory/{route}",
+        data=json.dumps({**save_as, "saved": "foo-kind", "replace": True}),
+        headers=_auth(token),
+    )
+    assert resp.status_code == answers, resp.get_data()[:300]
+
+    if route == "build":
+        with zipfile.ZipFile(io.BytesIO(resp.data), "r") as zf:
+            files = {name: zf.read(name).decode("utf-8") for name in zf.namelist()}
+    else:
+        root = package_dir(_user_dir_key(user), "ai.test.factory@1")
+        files = {path.relative_to(root).as_posix(): path.read_text() for path in root.rglob("*") if path.is_file()}
+    assert json.loads(files["manifest.json"])["templates"] == save_as["manifest"]["templates"]
+    assert "sources/foo-kind.py" not in files
+    assert files["sources/bar-kind.py"] == original["sources"]["bar-kind"]["code"]
+
+
 def test_save_as_into_an_installed_package_keeps_everything_it_does_not_change(
     client, user_and_token, tmp_curio, monkeypatch,
 ):

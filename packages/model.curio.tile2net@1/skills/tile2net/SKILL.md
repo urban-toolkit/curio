@@ -90,7 +90,7 @@ A tile disagrees when its `unsupported_pixels` are more than a fifth of its `str
 
 ### A review, with nodes Curio has
 
-A Map Editor edits layers or tables, not a node's dict, so each table it takes comes through a Python Computation node: one wired from Extract Sidewalks, `return [!! input_0:pedestrian_network_map !!]`, and one wired from Screen Tiles, `return [!! input_0:tiles !!]`. Wire both into a Map Editor, the network on its first circle, whose call keeps the judgments in a new layer, `findings`, in these words:
+A Map Editor hands on all its input holds, so give it each table alone, through a Python Computation node: one wired from Extract Sidewalks, `return [!! input_0:pedestrian_network_map !!]`, and one wired from Screen Tiles, `return [!! input_0:tiles !!]`. Wire both into a Map Editor, the network on its first circle, whose call keeps the judgments in a new layer, `findings`, in these words:
 
 ```python
 return curio_edit_features([input_0, input_1], [], key="segment_id", layer="input_0", keys={"input_1": "tile_id"}, new_layers=[{"name": "findings", "geometry": "Polygon", "properties": [{"name": "verdict", "type": "choice", "required": True, "choices": ["Looks right", "Unclear", "Mapping issue"]}, {"name": "discrepancy", "type": "choice", "choices": ["Missing or broken", "Extra mapping", "Misaligned", "Wrong connection", "Other issue"]}, {"name": "condition", "type": "choice", "choices": ["Driveway apron", "Open paving", "Tree canopy", "Shadows", "Raised curb", "Crossing", "Unpaved edge", "Other", "Condition unclear"]}, {"name": "observation", "type": "text"}, {"name": "tile_id", "type": "text"}]}], by_input=True)
@@ -204,18 +204,21 @@ return gpd.GeoDataFrame(
 ).to_crs(4326)
 ```
 
-A comparison with OpenStreetMap: wire, as the second input, a Data Loading node of OpenStreetMap's mapped sidewalks and crossings, `footway=sidewalk` and `footway=crossing` from the Discovery Catalog's OpenStreetMap source (Features by tag). A line is found by the other source when at least half of it lies within 5 m of the other's lines:
+A comparison with OpenStreetMap: wire, as the second input, a Data Loading node of OpenStreetMap's mapped sidewalks and crossings, `footway=sidewalk` and `footway=crossing` from the Discovery Catalog's OpenStreetMap source (Features by tag). A line is found by the other source when at least half of it lies within 5 m of the other's lines. OpenStreetMap's lines reach past the photo: cut to the tiles the model drew lines from, none beyond them counts as missed:
 
 ```python
 import pandas as pd
 
 lines = [!! input_0:pedestrian_network !!]
+tiles = [!! input_0:coverage !!]
 osm = input_1[input_1.geom_type.isin(["LineString", "MultiLineString"])]
-# In meters, in the area's UTM zone: a line is found by the other when at
-# least half of it lies within 5 m of the other's lines.
+# In meters, in the area's UTM zone, OpenStreetMap's lines cut to the tiles the
+# model drew lines from. A line is found by the other when at least half of it
+# lies within 5 m of the other's lines.
 utm = lines.estimate_utm_crs()
-ours, theirs = lines.to_crs(utm), osm.to_crs(utm)
-ours_near = ours.intersection(theirs.buffer(5).union_all()).length / ours.length
+ours, osm = lines.to_crs(utm), osm.to_crs(utm)
+theirs = osm.clip(tiles[tiles["vectorized_context"]].to_crs(utm).union_all())
+ours_near = ours.intersection(osm.buffer(5).union_all()).length / ours.length
 theirs_near = theirs.intersection(ours.buffer(5).union_all()).length / theirs.length
 only_ours = ours.loc[ours_near < 0.5, ["segment_id", "f_type", "length_m", "geometry"]]
 only_theirs = theirs.loc[theirs_near < 0.5, ["geometry"]]
@@ -225,16 +228,18 @@ return pd.concat([
 ], ignore_index=True).to_crs(4326)
 ```
 
-Project Sidewalk's labels per line: wire, as the second input, a Data Loading node of a city's labels, such as Chicago's, `data.projectsidewalk.chicago-labels`: points with `label_type` (`CurbRamp`, `NoCurbRamp`, `Obstacle`, `SurfaceProblem` and others), `severity`, and `agree_count` and `disagree_count`, its validators' votes. Each label counts on the line nearest it, within 10 m, and each line gets a column per label type and their sum, `labels`:
+Project Sidewalk's labels per line: wire, as the second input, a Data Loading node of a city's labels, such as Chicago's, `data.projectsidewalk.chicago-labels`: points with `label_type` (`CurbRamp`, `NoCurbRamp`, `Obstacle`, `SurfaceProblem` and others), `severity`, and `agree_count` and `disagree_count`, its validators' votes. Each label counts on the line nearest it, within 10 m, on one line alone where two are as near, as at a corner, and each line gets a column per label type and their sum, `labels`:
 
 ```python
 import geopandas as gpd
 import pandas as pd
 
 lines = [!! input_0:pedestrian_network !!]
-# Each label counts on the line nearest it, within 10 m.
+# Each label counts on the line nearest it, within 10 m, and on one line alone
+# where two are as near, as at a corner.
 utm = lines.estimate_utm_crs()
 near = gpd.sjoin_nearest(input_1.to_crs(utm), lines.to_crs(utm)[["segment_id", "geometry"]], max_distance=10)
+near = near[~near.index.duplicated()]
 counts = pd.crosstab(near["segment_id"], near["label_type"])
 counts["labels"] = counts.sum(axis=1)
 out = lines.join(counts, on="segment_id")
@@ -283,5 +288,5 @@ A Simple View wired from it shows those photos.
 - *max_windows is a whole number of windows, 1 or more*: set the widget to such a number.
 - *Screen Tiles needs at least 7 whole blocks of 3 by 3 tiles with sidewalks*: name a larger area in both nodes, since 7 blocks take 63 tiles, or keep fewer tiles out.
 - *Use a JSON array of excluded z19 x_y strings*: an entry of `excluded` names no tile; write each as its `tile_id`, such as `19/134493/194847`.
-- Screen Tiles' *These are not the tiles this extraction read*: its line of `curio_load_tiles` names other tiles than Extract Sidewalks' did when it last ran. Copy the `tiles` or the `bounds` from there; when both read one map's selection, run Extract Sidewalks again first.
+- Screen Tiles' *These are not the tiles this extraction read*: its line of `curio_load_tiles` names other tiles than Extract Sidewalks' did when it last ran. Copy the `tiles` or the `bounds` from there. When both name the same already, run Extract Sidewalks again first: the map's selection, or the photo its service gives, has changed since.
 - *Check the aerial, class and confidence rasters against this extraction*, *Tile counts do not match the supplied class and confidence rasters*, or *Check duplicate or out-of-grid Tile2Net coverage*: Screen Tiles' circles do not hold one photo and the extraction made from it; wire the photo Extract Sidewalks read and Extract Sidewalks itself.

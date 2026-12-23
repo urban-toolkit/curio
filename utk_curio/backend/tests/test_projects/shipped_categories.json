@@ -446,6 +446,19 @@
       "Geometries"
     ]
   },
+  "41-tile2net-south-loop-sidewalks": {
+    "tags": [
+      "Autark",
+      "PyTorch",
+      "Computer vision",
+      "Sidewalks"
+    ],
+    "data_type": [
+      "Geometries",
+      "Imagery",
+      "Rasters"
+    ]
+  },
   "dataflows/autk-map": {
     "tags": [
       "Autark",

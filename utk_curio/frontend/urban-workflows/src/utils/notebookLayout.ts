@@ -4,7 +4,7 @@
 // its tests share one set of numbers.
 import { NodeType } from "../constants";
 import { interactionHandleView, isInteractionHandle } from "../contracts/interactionEdges";
-import { isAutarkNodeType } from "../registry/declaredNodes";
+import { declaresBehavior, isAutarkNodeType } from "../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../registry/vegaLiteNodes";
 import { unversionedNodeType } from "./flowNodeCanonicalType";
 import { inputSlotOf } from "./inputSlots";
@@ -185,6 +185,7 @@ export function notebookCellBox(
 const CHART_HEIGHT = 320;
 const MAP_HEIGHT = 400;
 const OUTPUT_CAP = 360;
+const NATURAL_HEIGHT_BEHAVIORS: ReadonlySet<string> = new Set(["data-pool", "simple-vis", "data-summary", "note"]);
 // Built-ins NodeType does not list are named here as the registry ids they are.
 const NATURAL_HEIGHT_KINDS: ReadonlySet<string> = new Set([
   NodeType.DATA_POOL,
@@ -203,15 +204,18 @@ export interface NotebookOutputBox {
  * The box a cell's output goes in, by the node's kind: a Vega-Lite chart's
  * mount is 320px, an Autark map or plot 400px for each row of panes its views
  * are arranged in (*viewRows*, one when unknown).
- * Kinds whose body has a height of its own take it, up to 360px. Anything
- * else, a package's body made to fill a node, is 360px.
+ * Kinds whose body has a height of its own take it, up to 360px, a package's
+ * that behaves as one of them too. Anything else, a package's body made to
+ * fill a node, is 360px.
  */
 export function notebookOutputBox(nodeType: string, viewRows = 1): NotebookOutputBox {
   const kind = unversionedNodeType(nodeType);
   // A package's chart or map too (registry/vegaLiteNodes, registry/declaredNodes).
   if (isVegaLiteNodeType(kind)) return { height: CHART_HEIGHT, overflow: "auto" };
   if (isAutarkNodeType(kind)) return { height: MAP_HEIGHT * Math.max(1, Math.floor(viewRows) || 1) };
-  if (NATURAL_HEIGHT_KINDS.has(kind)) return { maxHeight: OUTPUT_CAP, overflow: "auto" };
+  if (declaresBehavior(kind, NATURAL_HEIGHT_BEHAVIORS, NATURAL_HEIGHT_KINDS)) {
+    return { maxHeight: OUTPUT_CAP, overflow: "auto" };
+  }
   return { height: OUTPUT_CAP, overflow: "auto" };
 }
 

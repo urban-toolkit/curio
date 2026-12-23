@@ -17,7 +17,7 @@ import json
 import pytest
 
 from utk_curio.backend.app.discovery.infrastructure import transport as T
-from utk_curio.backend.app.discovery.providers.arcgis import SEARCH_FIELDS
+from utk_curio.backend.app.discovery.providers.arcgis import layers_url, search_url
 from utk_curio.backend.tests.test_discovery import test_provider_contracts as contracts
 
 #: The URLs the checks below ask, as they ask them: the transport looks a
@@ -27,10 +27,8 @@ SOCRATA_SEARCH = (
     "?search_context=data.cityofchicago.org&only=dataset&limit=1&q=crimes"
 )
 CKAN_SEARCH = "https://ckan.publishing.service.gov.uk/api/3/action/package_search?rows=1&q=cycling"
-ARCGIS_SEARCH = (
-    "https://hub.arcgis.com/api/v3/datasets?page[size]=1&q=bike"
-    f"&fields[datasets]={','.join(SEARCH_FIELDS)}"
-)
+ARCGIS_SEARCH = search_url("https://hub.arcgis.com", 1, 1, "bike")
+ARCGIS_LAYERS = layers_url("https://hub.arcgis.com", "855a63a958ec4eb9b39b89c11edb1b8a")
 GEOSAMPA_CAPABILITIES = (
     "https://wms.geosampa.prefeitura.sp.gov.br/geoserver/ows"
     "?service=WFS&request=GetCapabilities&version=2.0.0"
@@ -116,17 +114,38 @@ class TestTheShapeAssertionsStillBite:
         with pytest.raises(AssertionError, match="resources"):
             contracts.test_ckan_package_search_still_nests_results_under_result()
 
-    def test_arcgis_fails_when_attributes_disappears(self, recordings):
-        recordings(ARCGIS_SEARCH, '{"data": [{"id": "x"}]}')
-        with pytest.raises(AssertionError, match="attributes"):
-            contracts.test_arcgis_hub_still_answers_json_api()
+    #: What a row of an ArcGIS Hub search reads of its item.
+    ARCGIS_ROW = {
+        "title": "Bike lanes", "type": "Feature Service", "typeKeywords": [], "url": "https://p.example/FeatureServer",
+        "owner": "o", "modified": 1700000000000,
+    }
 
-    def test_arcgis_fails_when_a_search_carries_every_attribute_again(self, recordings):
-        """The search asks for only the attributes it reads (#967). An answer
-        that ignores that is a contract change."""
-        recordings(ARCGIS_SEARCH, '{"data": [{"id": "x", "attributes": {"name": "n", "fields": []}}]}')
-        with pytest.raises(AssertionError, match=r"fields\[datasets\]"):
-            contracts.test_arcgis_hub_still_answers_json_api()
+    def test_arcgis_fails_when_properties_disappears(self, recordings):
+        recordings(ARCGIS_SEARCH, '{"numberMatched": 1, "features": [{"id": "x"}]}')
+        with pytest.raises(AssertionError, match="properties"):
+            contracts.test_arcgis_hub_search_still_lists_items_with_what_a_row_reads()
+
+    @pytest.mark.parametrize("name", sorted(ARCGIS_ROW))
+    def test_arcgis_fails_when_a_row_loses_a_word_of_its_item(self, recordings, name):
+        said = {key: value for key, value in self.ARCGIS_ROW.items() if key != name}
+        recordings(ARCGIS_SEARCH, json.dumps({"numberMatched": 1, "features": [{"id": "x", "properties": said}]}))
+        with pytest.raises(AssertionError, match=f"properties.{name} is gone"):
+            contracts.test_arcgis_hub_search_still_lists_items_with_what_a_row_reads()
+
+    def test_arcgis_fails_when_a_search_carries_the_services_metadata_unasked(self, recordings):
+        """The search asks for no layer, whose answer holds the metadata of
+        each service (#967). An answer that sends it all the same is a
+        contract change."""
+        said = {**self.ARCGIS_ROW, "metadata": {}, "layers": []}
+        recordings(ARCGIS_SEARCH, json.dumps({"numberMatched": 1, "features": [{"id": "x", "properties": said}]}))
+        with pytest.raises(AssertionError, match=r"did not ask for: \['layers', 'metadata'\]"):
+            contracts.test_arcgis_hub_search_still_lists_items_with_what_a_row_reads()
+
+    def test_arcgis_fails_when_a_layer_loses_its_number(self, recordings):
+        said = {"layers": [{"name": "Lanes", "type": "Feature Layer"}], "server": {"tables": []}}
+        recordings(ARCGIS_LAYERS, json.dumps({"numberMatched": 1, "features": [{"id": "x", "properties": said}]}))
+        with pytest.raises(AssertionError, match=r"layers\[\].id is gone"):
+            contracts.test_arcgis_hub_still_lists_the_layers_of_an_item()
 
     def test_wfs_fails_when_the_document_is_over_the_metadata_bound(self, recordings):
         """The real transport refuses a capabilities document past its

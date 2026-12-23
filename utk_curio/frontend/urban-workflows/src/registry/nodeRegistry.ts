@@ -1,4 +1,4 @@
-import { NodeTemplateId, NodeDescriptor } from './types';
+import { NodeTemplateId, NodeDescriptor, NodePackageMeta } from './types';
 import { BUILTIN_PACKAGE_ID, splitCanonicalNodeType } from './packageKeys';
 import {
   getCurrentProjectPackages,
@@ -209,19 +209,20 @@ export function modelTypeOfPackage(modelId: string): string | undefined {
 }
 
 /**
- * Does the registry hold a node of package *packageId*, at *major* when one is
- * given? The registry holds every package the account has installed, Builtin
- * always, so this is whether the account has the package (#1048). A package
- * left with no node types registers none, so it reads as absent.
+ * The package *packageId*, at *major* when one is given, as a node of it the
+ * registry holds names it. The registry holds every package the account has
+ * installed, Builtin always, so `undefined` is a package it does not have
+ * (#1048). A package left with no node types registers none, so it reads as
+ * absent.
  */
-export function isPackageRegistered(packageId: string, major?: number): boolean {
+export function registeredPackage(packageId: string, major?: number): NodePackageMeta | undefined {
   for (const d of registry.values()) {
     const pkg = d.package;
     if (pkg?.packageId !== packageId) continue;
     if (major !== undefined && pkg.major !== major) continue;
-    return true;
+    return pkg;
   }
-  return false;
+  return undefined;
 }
 
 /**

@@ -40,7 +40,8 @@ function listingQuery(kind?: PackageKind, usage = false): string {
 export const packagesApi = {
   /** Installed packages for the current user; only *kind*'s when given. With
    *  `usage`, each row says `inUse`: whether one of the account's dataflows
-   *  uses it, which costs the backend a read of every project. */
+   *  uses it, which costs the backend a read of every project, or another
+   *  package of the account needs it. */
   listInstalled(
     kind?: PackageKind,
     opts: { usage?: boolean } = {},
@@ -105,7 +106,8 @@ export const packagesApi = {
 
   /** Delete a package from the account's store and from every lockfile. With
    *  `unusedOnly` (a catalog page's Remove from account) the backend refuses,
-   *  409, while a dataflow uses it, and drops its defaults entry too. */
+   *  409, while a dataflow uses it or another package needs it, and drops its
+   *  defaults entry too. */
   uninstall(dirName: string, opts: { unusedOnly?: boolean } = {}): Promise<void> {
     const query = opts.unusedOnly ? "?unusedOnly=true" : "";
     return apiFetch(`/api/packages/${dirName}${query}`, { method: "DELETE" });

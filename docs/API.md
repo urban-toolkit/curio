@@ -1,6 +1,6 @@
 # Building dataflows from a program
 
-A script, a notebook or a coding agent can build a dataflow: make it, add nodes and their code, connect them, run them and read what they return. A canvas that has the dataflow open shows each change as it is made.
+A script, a notebook or a coding agent can build a dataflow: make it, add nodes and their code, connect them, run them and read what they return. A canvas that has the dataflow open shows each change as it is made. [`curio dataflow`](CLI.md) does the same from the terminal, over the same calls.
 
 Run this guide's code on the computer Curio runs on, your own or a server. It is Python and needs nothing installed. Run the parts in order.
 

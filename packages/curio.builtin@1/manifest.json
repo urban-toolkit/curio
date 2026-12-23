@@ -495,7 +495,7 @@
       "inputPorts": [
         {
           "cardinality": "[1,n]",
-          "types": ["GEODATAFRAME", "DATAFRAME", "LIST", "JSON"]
+          "types": ["GEODATAFRAME", "DATAFRAME", "RASTER", "LIST", "JSON"]
         }
       ],
       "label": "Map Editor",

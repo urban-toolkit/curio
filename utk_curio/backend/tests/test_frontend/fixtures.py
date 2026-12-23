@@ -33,8 +33,8 @@ from .utils import (
     stub_login_and_enter_workflow,
     cache_bucket_collections,
     declared_bucket_collections,
-    declared_stand_ins,
-    fetched_weights_planted,
+    end_routes,
+    stand_ins_in_place,
 )
 from .workflow_spec import PY_CODE_TYPES, normalize_type
 
@@ -754,9 +754,11 @@ def loaded_workflow(
 
     What the dataflow reads that CI lacks is put in place first, for the
     class (``utils/stand_ins.py``): the files of a committed bucket
-    collection it declares, cached for the user, and a tiny model for a
-    model package it declares whose weights download on first use, planted
-    as fetched and taken out after the class.
+    collection it declares, cached for the user; a stand-in for a model
+    package it declares whose weights download on first use, planted as
+    fetched and taken out after the class; and of a photo it declares, the map
+    tiles its nodes read, planted and taken out as well, and the photo's
+    service, answered in the page.
     """
     from .workflow_spec import parse_workflow
 
@@ -817,7 +819,10 @@ def loaded_workflow(
         "H3,H4",
     )
     token = stub_result["token"]
-    with fetched_weights_planted(current_server, token, declared_stand_ins(wf_data)):
+    # The class's last workflow is off this page now, and with it goes what stays
+    # answered there for its maps, a photo's service (``photo_service``).
+    end_routes(workflow_page)
+    with stand_ins_in_place(workflow_page, current_server, token, wf_data):
         upload_workflow(
             workflow_page, workflow_frontend, seeded_tmp.name, spec.nodes_count,
         )

@@ -85,6 +85,11 @@ def package_payload(manifest: PackageManifest, *, package_mtime_path: Path | Non
                 # Whether a node of this template shows only its controls on
                 # its Widgets tab, and opens there (NodeEditor reads it).
                 "opensOnControls": tpl.opens_on_controls,
+                # Whether the starter is a node's whole content, and the view
+                # the node draws for the agents: Save as package node keeps
+                # both in the copy.
+                "starterIsContent": tpl.starter_is_content,
+                "view": None if tpl.view is None else {"keyFields": list(tpl.view)},
             }
         )
     payload = {

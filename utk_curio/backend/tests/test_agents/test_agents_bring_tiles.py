@@ -1,13 +1,13 @@
 """The map tiles an agent's runs bring: Run node, Solve this node and a plan's Solve.
 
-Each runs the dataflow through a node for whoever asked the agent. An account's
-own photo keeps the tiles; an editor the owner invited and a hosted guest add
-them to nobody's, and a hosted guest is counted by the address their request
-came from. A Solve hands the agent the words of a call that other code would put
-right, and stops at a service that does not give the tiles, or with no tile
-selected. How such a run brings them is ``test_execution/test_runner_tiles.py``'s.
-An agent's tries of a dataflow and of a dashboard are in ``test_dataflow_try.py``
-and ``test_dashboard_try.py``, and the stop of one in
+Each runs the dataflow through a node for whoever asked the agent: the account,
+an editor the owner invited, or a hosted guest, who is counted by the address
+their request came from. None of them adds the tiles to any account. A Solve
+hands the agent the words of a call that other code would put right, and stops at
+a service that does not give the tiles, or with no tile selected. How such a run
+brings them is ``test_execution/test_runner_tiles.py``'s. An agent's tries of a
+dataflow and of a dashboard are in ``test_dataflow_try.py`` and
+``test_dashboard_try.py``, and the stop of one in
 ``test_stop_ends_a_trys_node.py``.
 """
 
@@ -20,12 +20,11 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.app.common.asker import Asker
-from utk_curio.backend.app.discovery.application import cache_collection
 from utk_curio.backend.app.discovery.application.tile_rules import REFUSED, Answer
 from utk_curio.backend.app.execution import run_tiles, tile_words
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
-from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, linked, names_of, photo_of
+from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, names_of, photo_of, stored
 from utk_curio.backend.tests.test_agents.test_dataflow_try import (  # noqa: F401 - app and people are fixtures
     CODE,
     _auth,
@@ -122,26 +121,28 @@ def _asked(client, token: str, project: str, how: str, *, address: str = "127.0.
 
 def _used(*users) -> list[int]:
     """How many bytes of cached files each of *users* has."""
-    return [cache_collection.used_bytes(tile_runs.key_of(user)) for user in users]
+    return [tile_runs.held_by(user) for user in users]
 
 
-# ── whose tiles they are ───────────────────────────────────────────────────
+# ── who is counted for them ────────────────────────────────────────────────
 
 
 @pytest.mark.parametrize("how", list(RUNS))
-def test_an_accounts_own_run_is_counted_as_hers_and_her_photo_keeps_its_tiles(
+def test_an_accounts_own_run_is_counted_as_hers_and_downloads_each_tile_once(
     client, people, source, sandbox, service, calls, builder, how,
 ):
     alice, token = people.alice, people.tokens["alice"]
     photo, tiles = tile_runs.add_photo(alice, source)["id"], tile_runs.tiles_of(source)
-    code = code_of(photo, tiles)
+    code, digest = code_of(photo, tiles), tile_runs.digest_of(source)
+    project = _under_an_agent(client, alice, token, code)
+    before = _used(alice)
 
-    said = _asked(client, token, _under_an_agent(client, alice, token, code), how)
+    said = _asked(client, token, project, how)
 
-    sent = asked_for(code, photo, tile_runs.digest_of(source), tiles)
-    assert [body["tiles"] for body in sandbox.runs] == [sent], said[-1]
+    assert [body["tiles"] for body in sandbox.runs] == [asked_for(code, photo, digest, tiles)], said[-1]
     assert calls.askers == [Asker(f"account:{people.alice_key}", False)]
-    assert linked(alice, photo) == names_of(tiles) and len(service.asked) == len(tiles)
+    assert stored(digest) == names_of(tiles) and len(service.asked) == len(tiles)
+    assert _used(alice) == before
 
 
 @pytest.mark.parametrize("how", list(RUNS))
@@ -326,7 +327,7 @@ def test_each_node_of_a_plan_gets_its_tiles_and_looks_its_photo_up_in_its_turn(
     ]
     assert free and not any(free), "a photo was looked up while another node could read the database"
     assert set(calls.askers) == {Asker(f"account:{people.alice_key}", False)}
-    assert linked(people.alice, photo) == names_of(tiles) and len(service.asked) == len(tiles)
+    assert stored(digest) == names_of(tiles) and len(service.asked) == len(tiles)
 
 
 def test_a_plans_node_whose_tiles_do_not_come_asks_for_them_once(

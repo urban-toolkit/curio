@@ -6,6 +6,8 @@ export interface ModelCatalogDrawerProps {
   presented: boolean;
   onRequestClose: () => void;
   onExitComplete: () => void;
+  /** Seeds the search box on open. */
+  initialSearch?: string;
 }
 
 /**

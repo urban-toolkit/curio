@@ -1101,7 +1101,7 @@ def run_node(request, namespace_factory):
             # is collected from too.
             from utk_curio.sandbox.util.rasters import rasters_for_python
 
-            argument = rasters_for_python(argument, scratch_dir)
+            argument = rasters_for_python(argument, scratch_dir, several=request.get("data_type") == "outputs")
 
             # Each wired circle k is the code's input_k, as in process, and
             # code that reads an input none arrived on is told which circle,

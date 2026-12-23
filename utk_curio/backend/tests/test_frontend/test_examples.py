@@ -188,6 +188,11 @@ EXAMPLE_INVARIANTS = [
     ("40-loop-tallest-buildings-linked-views.json", 3, 3,
      {"curio.builtin/python-computation": 1, "curio.builtin/vis-vega": 1,
       "curio.builtin/autk-grammar": 1}, True),
+    # The South Loop's sidewalks: an aerial photo's row feeds a map whose tiles
+    # people select, and Tile2Net runs on those selected.
+    ("41-tile2net-south-loop-sidewalks.json", 4, 3,
+     {"curio.builtin/data-loading": 1, "curio.builtin/autk-grammar": 1,
+      "model.curio.tile2net/extract-sidewalks": 1, "curio.builtin/python-computation": 1}, False),
 ]
 
 

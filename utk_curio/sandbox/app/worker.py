@@ -740,7 +740,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # A raster an Autark node handed on arrives as a rasterio
                 # dataset, as a Python node's raster does.
                 from utk_curio.sandbox.util.rasters import python_raster_dir, rasters_for_python
-                input_data = rasters_for_python(input_data, python_raster_dir)
+                input_data = rasters_for_python(input_data, python_raster_dir, several=data_type == 'outputs')
                 t_load = time.perf_counter()
 
                 # Each wired circle k is the code's input_k. dev/120: no

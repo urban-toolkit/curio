@@ -1,6 +1,6 @@
 import { v4 as uuid } from "uuid";
 import { NodeType } from "./constants";
-import { isAutarkNodeType } from "./registry/declaredNodes";
+import { isAutarkNodeType, isDataPoolNodeType, runsJavaScript } from "./registry/declaredNodes";
 import { isVegaLiteNodeType } from "./registry/vegaLiteNodes";
 import { dataflowOrder } from "./utils/dataflowOrder";
 import { unversionedNodeType } from "./utils/flowNodeCanonicalType";
@@ -506,7 +506,7 @@ function generateCells(
   // input labelled by the box its node is in.
   const language = vegaChart || autarkNode
     ? "json"
-    : nodeType === NodeType.JS_COMPUTATION ? "javascript" : "python";
+    : runsJavaScript(nodeType) ? "javascript" : "python";
   const content = resolveReferences(
     node.content ?? "",
     {
@@ -541,7 +541,7 @@ function generateCells(
     ];
   }
 
-  if (nodeType === NodeType.DATA_POOL) {
+  if (isDataPoolNodeType(nodeType)) {
     // A pool passes its input through untouched.
     const source = inputNodes.length
       ? `${outVar} = ${outputVarName(inputNodes[0])}`

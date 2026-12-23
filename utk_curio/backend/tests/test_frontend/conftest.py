@@ -193,6 +193,11 @@ WORKFLOW_FILES = [
     # minimum height, in a Vega-Lite chart and an Autark map linked by their
     # id, all three pinned to the dashboard.
     "docs/examples/40-loop-tallest-buildings-linked-views.json",
+    # The South Loop's sidewalks, which Tile2Net finds on the tiles of the
+    # county's aerial photo selected on an Autark map: test-gpu runs it, on the
+    # model's recorded answers and the photo's recorded tiles
+    # (utils/stand_ins.py).
+    "docs/examples/41-tile2net-south-loop-sidewalks.json",
 ]
 
 

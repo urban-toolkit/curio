@@ -15,6 +15,7 @@
 - [Model catalog](MODEL-CATALOG.md): the trained models your nodes run, and how a node runs one
 - [Bringing your own model](BRINGING-MODELS.md): export a PyTorch or TensorFlow model to ONNX, make a model package with the node that runs it and the widgets its user sets, and add it to your Model Catalog
 - [Scenario catalog](SCENARIO-CATALOG.md): the scenarios in all your projects, in their scenario sets, with their shared context, scenario-specific nodes, shared outcomes and saved results
+- [Building dataflows from the terminal](CLI.md): write nodes' code in your own editor, or with a coding agent, and run the dataflow with `curio dataflow`
 - [Building dataflows from a program](API.md): make, change and run a dataflow from a script, a notebook or a coding agent
 - [Real-time collaboration](COLLABORATION.md)
 - [Deployment](DEPLOYMENT.md)

@@ -49,8 +49,8 @@ Package state lives in four places. Knowing which one an action writes is the ke
 | Layer | On disk | Written by |
 |---|---|---|
 | **Shared catalog**, what every user browses | `<repo_root>/packages/<packageId>@<major>/` | **Publish**, when the operator allows it (see [Operator notes](#operator-notes)). Read-only otherwise. |
-| **Per-user package store**, your installed copies | `.curio/users/<user-key>/packages/<packageId>@<major>/` | Managed for you. Adding copies a package in; removing it from the last project that uses it deletes the copy. |
-| **Per-user defaults**, what new projects start with | `.curio/users/<user-key>/default-packages.json` | **Add to all projects** adds an entry. Removing the package from the last project that uses it drops the entry. |
+| **Per-user package store**, your installed copies | `.curio/users/<user-key>/packages/<packageId>@<major>/` | Managed for you. Adding copies a package in; removing it from the last project that uses it deletes the copy, unless another package in your store needs it. |
+| **Per-user defaults**, what new projects start with | `.curio/users/<user-key>/default-packages.json` | **Add to all projects** adds an entry. Removing the package from the last project that uses it drops the entry, unless a package with an entry needs it. |
 | **Per-project lockfile**, what one project needs | `dataflow.packages` in the project's `spec.trill.json` | **Add to project** and **Remove from project** in the drawer. **Add to all projects** also patches every existing project. |
 
 The palette reads the open project's lockfile, so two projects open in different tabs can show different palettes even though they share one package store.
@@ -72,8 +72,8 @@ There are two places you manage node packages:
 | **Drag a card onto the canvas** | Drawer | What **Add to project** changes, when the project does not have the package yet | The package's node appears where you drop it. For a package with several nodes, a menu of them opens there first, and the node you pick appears. |
 | **Add to all projects** | `/catalog/nodes` | Your defaults and every project's lockfile, plus your package store | The package appears in every project's palette, and new projects start with it. |
 | **Update** (drawer), **Update all projects** (`/catalog/nodes`) | Shown when the shared catalog has a higher version than your copy | Your store copy, replaced by the catalog's version; Python libraries Curio installed for the old version alone may be uninstalled from your environment | Every project that uses the package gets the new version. A package with its own interface runs the new one after you reload the page. |
-| **Remove from project** | Drawer | This project's lockfile; also your store copy and defaults entry, when no other project uses the package, and Python libraries Curio installed for it alone may be uninstalled from your environment | The package leaves this project's palette. |
-| **Remove from account** | The `/catalog/nodes` details drawer, for a package of your own that no project uses | Your store copy and defaults entry; Python libraries Curio installed for it alone may be uninstalled from your environment | A confirmation first, then the package leaves your account. |
+| **Remove from project** | Drawer | This project's lockfile. When no other project uses the package, also your store copy, unless another package needs it, and your defaults entry, unless a package with an entry needs it. With the store copy, Python libraries Curio installed for it alone may be uninstalled from your environment | A confirmation first, then the package leaves this project's palette. Refused while another package in the project needs it: the message names the one to remove first. |
+| **Remove from account** | The `/catalog/nodes` details drawer, for a package of your own that no project uses and no other package needs | Your store copy and defaults entry; Python libraries Curio installed for it alone may be uninstalled from your environment | A confirmation first, then the package leaves your account. |
 | **New node from a Python function** | Drawer | A new package, or one of yours, and this project's lockfile | A node that calls the function appears in this project's palette ([part 4](#new-node-from-a-python-function)). |
 | **Publish** | The Tools panel's **Node Catalog** dropdown, or the `/catalog/nodes` details drawer | The shared catalog | Every user on this install can browse the package. The button is hidden when the operator turns publishing off. |
 
@@ -83,7 +83,7 @@ There are two places you manage node packages:
 
 **I want a package in all my projects, present and future.** On `/catalog/nodes`, find the package and click **Add to all projects**. It appears in every existing project's palette at once, and every project you create from then on starts with it.
 
-**I want to remove a package.** Open each project that has the package and use **Remove from project** in the drawer. When you remove it from the last one, Curio deletes your installed copy and drops the package from your defaults, so new projects stop getting it.
+**I want to remove a package.** Open each project that has the package and use **Remove from project** in the drawer. When you remove it from the last one, Curio deletes your installed copy and drops the package from your defaults, so new projects stop getting it. A package that another one needs stays while that one does ([part 6](#6-the-manifest)): remove that one first.
 
 **I want other users on this install to be able to add a package I built.** Build it with **Save as package node** ([part 4](#4-creating-a-package-from-a-canvas-node)), then click **Publish** on it in the Tools panel's **Node Catalog** dropdown or in the `/catalog/nodes` details drawer.
 
@@ -97,6 +97,12 @@ Once a package is in the open project, its nodes are in the palette: the built-i
 
 A package can also be dragged onto the canvas by its card in the drawer. For a package with one node, its node appears where you drop it. For a package with several nodes, a menu of its nodes opens where you drop it: pick one and it appears there, or press Escape or click outside the menu to make none. If the project does not have the package yet, picking a node, or dropping a package with one node, first opens the same review as **Add to project**, and the node appears once the package and its Python libraries are installed. On a hosted deployment, a guest's drop of a package neither the project nor the guest account has is refused.
 
+A node your account cannot draw shows a card that says why:
+
+- **Missing node package**: your account does not have the node's package. **Install**, with the package's name, opens its catalog on it.
+- **Outdated node package**: your copy of the package is too old to have the node, and the shared catalog has a version that does. **Update**, with the package's name, opens its catalog on it, and the node draws once you update the package there.
+- **Unrecognized node type**: there is nothing to install or to update. The card names the type the dataflow asks for, and your version of its package when you have one.
+
 When a Python node's run stops at `ModuleNotFoundError`, a notice under the traceback says what the node could not import:
 
 - A library: **Install** with the library's name installs it.
@@ -108,7 +114,7 @@ A Python node that calls a key-gated API reads the key by name, never as a liter
 
 On a dataflow you edit at its owner's invitation ([COLLABORATION.md](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a run of yours of a node of a package the owner added to the dataflow, a play, a run on the server or one its agents make, takes the package's Python modules from the owner's copy, as the owner's runs do. A node of any other package runs with your own copy. Nothing is added to your account, and the owner's packages stay the owner's to publish, export and remove.
 
-Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy, and so does the canvas of anyone who watches it, where those nodes have no play button. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish). A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
+Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy, and so does the canvas of anyone who watches it. A watcher's node of such a package has no play button, unless it is a chart, a map, a Simple View or a Data Pool, which draws its input there as the built-in one does. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish). A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
 
 ### Functions a node can call
 
@@ -128,7 +134,7 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 4. Choose **New package…** (a fresh package containing this kind) or an installed package as the target. Read-only packages, including `curio.builtin@1`, are not offered; the way to change a read-only package is to fork it into a new one.
 5. After the save, the canvas node is rebound to the new package's kind.
 
-A Vega-Lite chart or an Autark map saved this way still draws its document, and a new node of the saved kind opens with it.
+The copy is a node of the kind you saved: a chart or a map draws its document, and a copy of a Simple View, a Data Pool, a Map Editor, a Data Summary, a Note or a JavaScript node works as that node does. A new node of the saved kind opens with the code, the document or the words the node held, and with its widgets' values as defaults, a Simple View's Time column among them. A Note's color, the image column picked in a Simple View and the two **Conflict** choices of a Data Pool are not saved with it.
 
 A new package from a node whose code loads one of your models (`curio_load_model("<id>")`) is a model package: it holds a copy of that model's weights and its `model` block, it is in the [Model Catalog](MODEL-CATALOG.md) rather than the Node Catalog, and its node names the new package's id.
 
@@ -166,7 +172,7 @@ from deep_umbra import season_factor
 return season_factor(season=[!! season !!])
 ```
 
-The function's parameters are read from the module's source; the module is not imported or run until the node runs. A node saved into another package than the function's names the function's package in `dependencies.packages`, which lets its code import that package's modules.
+The function's parameters are read from the module's source; the module is not imported or run until the node runs. A node saved into another package than the function's names the function's package in `dependencies.packages`, which lets its code import that package's modules. When the function's package itself depends on the package you save into, the save is refused, and the message says to save the node into a new package.
 
 ### Dependencies are detected from the source
 
@@ -175,7 +181,8 @@ The function's parameters are read from the module's source; the module is not i
 - Each top-level `import` or `from … import` in a `.py` source is collected, leaving out the standard library, Curio's own modules, and the modules the package and the packages in its `dependencies.packages` ship. A source that reads its inputs, widgets or tags through `[!! … !!]` references is read with each reference as a plain name. The common cases where the import name differs from the install name are mapped (`cv2` → `opencv-python`, `sklearn` → `scikit-learn`, `PIL` → `pillow`, `yaml` → `pyyaml`, `bs4` → `beautifulsoup4`, `skimage` → `scikit-image`); anything else passes through unchanged.
 - In `.js`, `.mjs` and `.cjs` sources, `import … from "X"`, dynamic `import("X")` and `require("X")` are collected. Relative paths are skipped, subpaths collapse to the package (`lodash/fp` → `lodash`), and scoped packages keep their scope (`@scope/pkg`).
 - Detected names are written with `*` as the version range. The UI does not offer version pins.
-- Saving into an existing package keeps every dependency it already declares, with its range, and adds newly detected names.
+- Saving into an existing package keeps every dependency it already declares, with its range, and adds newly detected names. It drops a library named like a module the package, or one in its `dependencies.packages`, ships.
+- A node whose code imports a module its package ships, as a Spatial Join's does, or one its package has from another, as a Mosaic Rasters' does, adds the package that ships the module to `dependencies.packages` of the package you save it into, and the copy imports the module from there. When that package itself depends on the package you save into, the save is refused, and the message says to save the node into a new package.
 - Imported archives and catalog installs are not re-scanned: their dependencies are what the package author declared.
 
 ### Editing package metadata
@@ -212,6 +219,8 @@ Files sit at the **root of the zip**, not inside a `<packageId>@<major>/` folder
 The `/catalog/nodes` page has the same **Import package** button in its header.
 
 The manifest is validated before the package is installed, and so is each of its skills. An archive whose `<packageId>@<major>` you already have is refused, and so is one that ships a Python module another installed package ships ([Modules beside your template](AUTHORING-NODES.md#modules-beside-your-template)) or a skill that breaks the [Agent Skills format](https://agentskills.io/specification); the message names the file and what is wrong with it. **Publish** checks the same.
+
+The packages the archive's package needs ([`dependencies.packages`](#6-the-manifest)) that your account lacks come with it from the shared catalog. When one is in neither your account nor the catalog, the archive is refused and the message names it: import that one first.
 
 ### Publishing
 
@@ -259,7 +268,9 @@ A package can name the packages it needs in `dependencies.packages`, each as `<p
 "dependencies": { "packages": { "ai.example.shared@1": "^1.2" }, "python": {}, "js": {} }
 ```
 
-A node of the package can import the Python modules those packages ship in their `sources/`. Adding the package adds them too, and the packages they name in turn: **Add to project**, **Add to all projects**, a card dropped on the canvas, and opening a dataflow whose lockfile names the package. **Update** brings the ones the catalog's new version names that your account lacks. Each one comes from the shared catalog at the highest version its entry allows, unless your account holds a copy the entry allows, which stays as it is. They go in the dataflow's lockfile beside the package, and the review before an add lists them under **Dependencies**. When a package it needs is in neither your account nor the catalog at a version its entry allows, the add is refused and nothing is added: the message names the missing package and the package that needs it. A copy in your account that the entry does not allow is not replaced: when the catalog's copy is one it allows, the message says to update it first.
+A node of the package can import the Python modules those packages ship in their `sources/`. Adding the package adds them too, and the packages they name in turn: **Add to project**, **Add to all projects**, a card dropped on the canvas, **Import package**, and opening a dataflow whose lockfile names the package. **Update** brings the ones the catalog's new version names that your account lacks. Each one comes from the shared catalog at the highest version its entry allows, unless your account holds a copy the entry allows, which stays as it is. They go in the dataflow's lockfile beside the package, and the review before an add lists them under **Dependencies**. When a package it needs is in neither your account nor the catalog at a version its entry allows, the add is refused and nothing is added: the message names the missing package and the package that needs it. A copy in your account that the entry does not allow is not replaced: when the catalog's copy is one it allows, the message says to update it first.
+
+A package stays while another one needs it. **Remove from project** refuses it while the package that needs it is in the project, and **Remove from account** is not offered for it while your account holds that package. Of two packages that need each other, you can remove either one.
 
 A package needed this way may be modules alone, with no node of its own (`"templates": []`) and at least one Python module in `sources/`, as the Segmentation package is for the segmentation models' Image Segmentation nodes: its card lists no node, and dragging it onto the canvas makes none. Curio refuses a package with neither a node nor a module, and a model package always defines the node that runs its model.
 

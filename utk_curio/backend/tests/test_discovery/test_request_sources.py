@@ -492,23 +492,30 @@ class TestTheRecordedTiles:
     @pytest.mark.parametrize("source", HELD)
     def test_each_comes_back_by_its_address_and_is_a_tile(self, recorder, source):
         index = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
-        planned = recorder.tile_urls(source)
         how_many, _whole = HELD[source]
-        assert len(planned) == how_many
-        for url, tile in planned.items():
+        assert len(recorder.tile_urls(source, "tiles")) == how_many
+        for url, tile in recorder.tile_urls(source).items():
             extension = R.check_tile(recorded(tile.tile_id, source), size=256, source="Example")
             assert index[url]["member"] == f"{tile.file_id}.{extension}"
 
     @pytest.mark.parametrize("source", HELD)
     def test_the_corpus_holds_those_and_no_other(self, recorder, source):
-        base, folder = shipped(source).provider.base_url, recorder.TILE_PLAN[source]["slug"]
+        """Each in the one set that names it, whose zip holds no other and has a
+        limit of its own."""
+        base, folder = shipped(source).provider.base_url, FIXTURES / recorder.TILE_PLAN[source]["slug"]
         index = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
         its_own = {url: entry for url, entry in index.items() if url.startswith(base)}
-        assert set(its_own) == set(recorder.tile_urls(source))
-        assert {entry["file"] for entry in its_own.values()} == {f"{folder}/tiles.zip"}
-        with zipfile.ZipFile(FIXTURES / folder / "tiles.zip") as kept:
-            assert sorted(kept.namelist()) == sorted(entry["member"] for entry in its_own.values())
-        assert (FIXTURES / folder / "tiles.zip").stat().st_size < 1_000_000
+        sets = {name: recorder.tile_urls(source, name) for name in recorder.tile_sets(source)}
+        assert {name: len(urls) for name, urls in sets.items()} == {
+            name: len(tiles) for name, tiles in recorder.tile_sets(source).items()}
+        assert sum(map(len, sets.values())) == len(its_own), "a tile is in two sets, or in none"
+        assert {url: entry["file"] for url, entry in its_own.items()} == {
+            url: f"{folder.name}/{name}.zip" for name, urls in sets.items() for url in urls}
+        assert sorted(path.stem for path in folder.glob("*.zip")) == sorted(sets)
+        for name, urls in sets.items():
+            with zipfile.ZipFile(folder / f"{name}.zip") as kept:
+                assert sorted(kept.namelist()) == sorted(its_own[url]["member"] for url in urls)
+            assert (folder / f"{name}.zip").stat().st_size < 1_000_000
 
     def test_one_that_was_not_recorded_is_a_loud_miss(self):
         with pytest.raises(T.FixtureMissing, match="no recorded response for"):
@@ -628,11 +635,34 @@ class TestTheRecorder:
         recorder.record_tiles("cookcounty", index)
         assert service.done == []
 
+    def test_a_set_that_a_file_lists_is_kept_in_a_zip_of_its_own(self, recorder, service, tmp_path):
+        """After the others, at their pace, and not at all once one is refused."""
+        folder = tmp_path / "cookcounty"
+        folder.mkdir()
+        (folder / "harbor.json").write_text('["15/8409/12178", "15/8409/12179"]', encoding="utf-8")
+        first, harbor = (list(recorder.tile_urls(SOURCE, name)) for name in ("tiles", "harbor"))
+        assert list(recorder.tile_urls(SOURCE)) == first + harbor
+        service.errors = 2 * len(first) - 1  # the last ask of the first set
+        recorder.record_tiles("cookcounty", {})
+        assert service.done[-1] == first[-1]
+        assert not (folder / "harbor.zip").exists()
+
+        service.done.clear()
+        service.errors = 0
+        index = {}
+        recorder.record_tiles("cookcounty", index)
+        assert service.done == [first[-1], 1, harbor[0], 1, harbor[1]]
+        assert [index[url]["file"] for url in harbor] == ["cookcounty/harbor.zip"] * 2
+        with zipfile.ZipFile(folder / "harbor.zip") as kept:
+            assert kept.namelist() == [index[url]["member"] for url in harbor]
+
     def test_it_never_asks_for_a_tile_the_corpus_holds(self, recorder, service, tmp_path):
-        """By a run that records every source either: each photo's are kept."""
-        names = [f"{plan['slug']}/tiles.zip" for plan in recorder.TILE_PLAN.values()]
+        """By a run that records every source either: each photo's are kept, in
+        every set of them."""
+        names = [f"{plan['slug']}/{path.name}" for plan in recorder.TILE_PLAN.values()
+                 for path in (FIXTURES / plan["slug"]).iterdir()]
         for name in names:
-            (tmp_path / name).parent.mkdir()
+            (tmp_path / name).parent.mkdir(exist_ok=True)
             (tmp_path / name).write_bytes((FIXTURES / name).read_bytes())
         index = {}
         recorder.record_tiles(None, index)
@@ -792,10 +822,11 @@ def added(client, auth, source: str = SOURCE, **body) -> dict:
 
 
 def of_the_county(client, auth) -> list[str]:
-    """The ids of this account's datasets that come from Cook County's source."""
+    """The ids of the datasets this account added from Cook County's source,
+    whose photo of 2025 the Data Catalog ships as well."""
     return [
         item["id"] for item in catalog_items(client, auth)
-        if (item.get("discoverySource") or {}).get("sourceId") == SOURCE
+        if (item.get("discoverySource") or {}).get("sourceId") == SOURCE and item["origin"] == "imported"
     ]
 
 

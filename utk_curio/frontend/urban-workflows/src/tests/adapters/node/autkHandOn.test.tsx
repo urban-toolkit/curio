@@ -109,6 +109,7 @@ jest.mock(
 import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
 import { rasterEnvelope } from '../../../adapters/node/autkDataCompile';
 import { askPage, forgetPageSteps } from '../../../services/runs/dashboardRunSteps';
+import { autkSourcesFrom, readAutkInput } from '../../../utils/autkInput';
 import { markSelectionEcho } from '../../../utils/selectionEcho';
 import {
   drawnExports,
@@ -395,6 +396,27 @@ describe('a raster of the input goes on as it came', () => {
     const [handed] = node.handedOn();
     expect(tablesOf(handed).map((table) => table.layerName)).toEqual(['lanes', 'density', 'streets']);
     expect(tableNamed(handed, 'density')).toEqual(DENSITY);
+  });
+
+  test("guard: a Python node's raster a compute step hands on takes no name of the next node's other inputs", async () => {
+    // It goes on by its artifact alone, which the next node reads no raster
+    // from: the table on that node's second input is its `input_1`.
+    const node = mountNode('compute-beside-a-raster', {
+      input: { dataType: 'outputs', data: [ONE_LAYER, { path: 'art-dem', dataType: 'raster' }] },
+    });
+
+    await node.run({ compute: [pass('lanes', 'twice')] });
+
+    expect(node.lastOutput()).toEqual(expect.objectContaining({ code: 'success' }));
+    const [handed] = node.handedOn();
+    expect(tablesOf(handed).map((table) => table.layerName)).toEqual(['lanes', 'input_1']);
+    inputsByPath.current['art-handed'] = handed;
+    inputsByPath.current['art-streets'] = { dataType: 'geodataframe', data: streets() };
+    const next = await readAutkInput({
+      dataType: 'outputs',
+      data: [{ path: 'art-handed', dataType: 'outputs' }, { path: 'art-streets', dataType: 'geodataframe' }],
+    });
+    expect(autkSourcesFrom(next, {}).tables).toEqual(['lanes', 'input_1']);
   });
 
   test("guard: a compute step hands on a raster its own data section makes, read back from the sandbox's load", async () => {

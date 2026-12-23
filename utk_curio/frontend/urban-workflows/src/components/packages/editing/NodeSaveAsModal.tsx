@@ -21,7 +21,6 @@ import {
   buildSaveAsInstallDraft,
   canvasTemplateLabelFromNode,
   normalizeTemplateLabel,
-  runtimeCodeFromRfNode,
   saveAsWouldReplaceByLabel,
 } from "../../../utils/palettePackageFactoryDraft";
 import { getFlowNodeCanonicalType } from "../../../utils/flowNodeCanonicalType";
@@ -208,21 +207,22 @@ export function NodeSaveAsModal({
       // copy of the nodes, a commit behind the canvas, the canvas's whole list
       // (`selectOnly` in utils/focusDatasetNodes.ts).
       const matchNorm = normalizeTemplateLabel(nodeLabel);
-      const newKind = result.package.templates.find((k) => normalizeTemplateLabel(k.label) === matchNorm);
+      const isSaved = (k: { label: string }) => normalizeTemplateLabel(k.label) === matchNorm;
+      const newKind = result.package.templates.find(isSaved);
       const now = newKind ? getNode(nodeId) : undefined;
       if (newKind && now) {
+        // "" for a node saved with no source, such as a Simple View, which
+        // keeps what it holds.
+        const source = draft.templates.find(isSaved)?.sourceCode;
         // A node that loads a model was saved as a model package of its own,
         // a copy of that model: the node runs the copy, named by the new id,
         // as the package's node does.
         const copied = result.copiedModel;
-        const savedBody = copied
-          ? renameModelCalls(runtimeCodeFromRfNode(canvasNode), copied, result.package.packageId)
-          : runtimeCodeFromRfNode(canvasNode);
+        const savedBody = source && copied ? renameModelCalls(source, copied, result.package.packageId) : source;
         updateDataNode(nodeId, {
           ...now.data,
           nodeType: newKind.id,
-          code: savedBody,
-          defaultCode: savedBody,
+          ...(savedBody ? { code: savedBody, defaultCode: savedBody } : {}),
           ...(copied ? { modelRefs: [{ id: result.package.packageId, name: result.package.name }] } : {}),
         });
       }
@@ -254,7 +254,7 @@ export function NodeSaveAsModal({
   // the modal open - an export is not a commit.
   //
   // Deliberately sends the *same* envelope Save would: `/factory/build` reads
-  // only manifest/sources/readme/license and ignores `replace`. Both endpoints
+  // the draft and ignores `replace`. Both endpoints
   // run preserve_unedited_sources, so the downloaded zip carries the same
   // template bodies Save would have installed - including the real source of
   // siblings this draft only has placeholders for. Not literally byte-identical:
