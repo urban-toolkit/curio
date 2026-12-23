@@ -209,8 +209,7 @@ def test_the_name_the_installs_the_agents_and_their_selections_stay(kept):
     now = dataflow_docs.read(kept.owner_key, kept.project_id)["dataflow"]
     assert (now["agents"], _node(now, "chart")["metadata"]) == (["agent.curio.node-builder@1"],
                                                                 {"sharedSelections": picked})
-    assert now.pop("description") == "New"
-    assert now == was
+    assert now == {**was, "description": "New"}
 
 
 def test_an_invited_editor_may_change_it_and_no_one_else(kept):
