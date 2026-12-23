@@ -170,10 +170,11 @@ def _blocks_are_selected(page, when: str) -> None:
 
 
 def _nothing_asks_for_a_run(page, when: str) -> None:
-    """Every node says *when* that it ran as it is now."""
+    """Every node says *when* that it ran as it is now, a view once it has
+    drawn: the two rasters of ``model-view`` take longest."""
     for node in FLOW["nodes"]:
         done = node_locator(page, node["id"]).locator(EXECUTED)
-        expect(done, f"{node['id']} asks for a run {when}").to_have_count(1, timeout=30000)
+        expect(done, f"{node['id']} asks for a run {when}").to_have_count(1, timeout=120000)
 
 
 def _the_network_shows(page, table: str, holds, what: str) -> None:
