@@ -61,7 +61,7 @@ def sandbox(monkeypatch):
         body = json.loads(kwargs["data"])
         node = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
         state["runs"][node] = body
-        state["made"][body["session_id"]] = f"art-{node}"
+        state["made"][body.get("output_session") or body["session_id"]] = f"art-{node}"
         return _Reply({"stdout": [], "stderr": "", "output": {"path": f"art-{node}", "dataType": "dataframe"}})
 
     def sessions(method, path, **kwargs):

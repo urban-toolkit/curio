@@ -100,6 +100,7 @@ def test_the_six_hour_sweep_sweeps_the_store_after_the_kept_outputs(app, monkeyp
             pass
 
     monkeypatch.setattr(kept, "prune_quietly", lambda: done.append("kept outputs"))
+    monkeypatch.setattr(kept, "forget_gone_nodes_quietly", lambda: done.append("nodes that are gone"))
     monkeypatch.setattr(kept, "sweep_store_quietly", lambda: done.append("store"))
     monkeypatch.setattr(kept, "sweep_kept_media_quietly", lambda: done.append("runs' folders"))
     monkeypatch.setattr(media_grants, "open_saved_outputs_quietly", lambda: done.append("saved outputs"))
@@ -116,7 +117,7 @@ def test_the_six_hour_sweep_sweeps_the_store_after_the_kept_outputs(app, monkeyp
     sweep()
 
     assert first_after == 60
-    assert done == ["kept outputs", "store", "runs' folders", "saved outputs"]
+    assert done == ["kept outputs", "nodes that are gone", "store", "runs' folders", "saved outputs"]
     assert timers[1][0] == kept.PRUNE_INTERVAL_HOURS * 3600
 
 

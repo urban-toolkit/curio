@@ -483,15 +483,15 @@ def owner_entry(project_id: str, name: str) -> Optional[KeptStepOutput]:
 
 
 def project_entry(project_id: str, name: str) -> Optional[KeptStepOutput]:
-    """The output a run of *project_id* kept, its owner's or a viewer's,
-    that holds the artifact *name*, the newest within its time, or None:
-    whether *name* is one of the kept outputs that dataflow's dashboard reads.
-    An editor's are his own, so none of them is one."""
+    """The live output a run of *project_id* kept, its owner's or a
+    viewer's, that holds the artifact *name*, the newest, or None: whether
+    *name* is one of that dataflow's kept outputs. An editor's are his own,
+    so none of them is one."""
     if not name:
         return None
     return _newest_holding(
         KeptStepOutput.query.filter(
-            KeptStepOutput.project_id == project_id, KeptStepOutput.made_by != MADE_BY_EDITOR, _alive(naive_utc_now()),
+            KeptStepOutput.project_id == project_id, KeptStepOutput.made_by != MADE_BY_EDITOR,
         ),
         name, made_by=None,
     )

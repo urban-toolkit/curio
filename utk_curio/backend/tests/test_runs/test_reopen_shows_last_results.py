@@ -31,6 +31,8 @@ from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
+#: A step only a browser makes.
+SHADER = {"id": "gpu", "type": "curio.builtin/autk-grammar", "content": json.dumps({"compute": [{"shader": "x"}]})}
 
 
 class _Reply:
@@ -73,7 +75,7 @@ def sandbox(monkeypatch):
             if path == "/execJs":
                 made.append(f"{made[0]}-table")
                 output = {"path": made[0], "dataType": "list", "dataset": made[1]}
-            state["made"][body["session_id"]] = made
+            state["made"][body.get("output_session") or body["session_id"]] = made
         return _Reply({"stdout": [], "stderr": "", "output": output})
 
     def sessions(method, path, **kwargs):
@@ -422,14 +424,13 @@ def test_a_node_below_a_saved_step_only_a_browser_makes_shows_its_result(client,
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     user, token = user_and_token
-    shader = {"id": "gpu", "type": "curio.builtin/autk-grammar", "content": json.dumps({"compute": [{"shader": "x"}]})}
-    project_id = _create(client, token, [shader, _node("b")], [_edge("gpu", "b")])
+    project_id = _create(client, token, [SHADER, _node("b")], [_edge("gpu", "b")])
     from_the_tab = save_to_duckdb(pd.DataFrame({"n": [1]}), node_id="gpu", session_id=token)
     _record_as_saved(user, project_id, "gpu", from_the_tab)
     made = {"gpu": from_the_tab, "b": _play(client, token, project_id, "b", inputs=[from_the_tab])}
 
     assert _opens(client, token, project_id) == (made, [])
-    assert _given(user, project_id, [shader, _node("b")], [_edge("gpu", "b")]) == {}
+    assert _given(user, project_id, [SHADER, _node("b")], [_edge("gpu", "b")]) == {}
 
 
 def test_a_result_kept_before_outputs_told_what_made_them_shows_by_its_key(client, user_and_token, sandbox):
@@ -496,6 +497,18 @@ def test_a_saved_output_older_than_the_last_result_gives_way_to_it(client, user_
 
     _record_as_saved(user, project_id, "a", "9900000000000_5a7ed000")
     assert _opens(client, token, project_id) == ({"a": "9900000000000_5a7ed000"}, [])
+
+
+def test_a_step_only_a_browser_makes_shows_its_saved_output_whatever_ran_since(client, user_and_token, sandbox):
+    """A run of the node, from before its document took a shader, made
+    nothing the browser now makes."""
+    user, token = user_and_token
+    project_id = _create(client, token, [_node("gpu")])
+    _record_as_saved(user, project_id, "gpu", "1700000000000_5a7ed000")
+    _play(client, token, project_id, "gpu")
+    _resave(client, token, project_id, [SHADER])
+
+    assert _opens(client, token, project_id) == ({"gpu": "1700000000000_5a7ed000"}, [])
 
 
 def test_each_nodes_last_result_shows_and_feeds_a_play_long_after_its_days(
