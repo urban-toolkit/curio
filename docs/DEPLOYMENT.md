@@ -158,8 +158,8 @@ limit. GeoSampa's capabilities document is up to about 0.4 MB; the other
 answers are smaller. A start sends none of these until `/api/monitor` is
 first asked, as the monitor page does when opened.
 
-Rate limiting is per user and per source, one budget for every backend
-process; requests to buckets and repositories are not counted, an
+Rate limiting is per user and per source, each budget shared by all backend
+processes; requests to buckets and repositories are not counted, an
 OpenStreetMap download counts once, and a photo's map tiles have the limits
 above instead. It is a politeness mechanism toward portals you do not own and a
 brake on accidental loops, not a guarantee you can make to a third party.
@@ -840,8 +840,9 @@ It has two tabs. **Status**, `/monitor`, shows:
 - **Status** - whether each outside service Curio relies on answers, in two
   cards: **Curio's services** (Language models, Web search, OpenStreetMap
   Overpass, OpenStreetMap Nominatim, Hugging Face) and **Discovery sources**,
-  one item for each host of the Discovery sources Curio ships, named by its
-  source, or by its host when it serves several. Each item reads **Online**;
+  one item for each host of the Discovery sources Curio ships, but those that
+  need a key and the aerial photos, named by its source, or by its host when
+  it serves several. Each item reads **Online**;
   **Offline**, with when it was last online; **Query issue**, when the site
   answers but Curio cannot read the answer or it sends no results, with when
   it last worked; **Waiting for the first check**; or **Not set up**
