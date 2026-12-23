@@ -1222,6 +1222,24 @@ class TestAPageLinkReadsWebPage:
         access = verify.classify_access(outcome, url)
         assert access["access"] == verify.ACCESS_UNKNOWN and "410" in access["why"], access
 
+    @pytest.mark.parametrize("host", ["hub.arcgis.com", "opendata.arcgis.com"])
+    def test_the_address_of_a_file_arcgis_hub_made_is_a_link_code_can_fetch(self, host):
+        """Such a file keeps its address under the older API, on every ArcGIS
+        Hub site, and that address still answers with it (12-23). The item's
+        metadata stands for it, as for any data link: it asks nothing of the
+        pages' allowance, spent here, and reads as no page."""
+        from utk_curio.backend.app.common.egress_policy import CallBudget
+
+        url = f"https://{host}/api/v3/datasets/{HUB_ITEM}/downloads/data?format=geojson&spatialRefId=4326"
+        request_fn, asked = _a_portal_that_answers(HUB_METADATA, HUB_ANSWER, "Library Location")
+        outcome = verify.verify_external_source(
+            url, request_fn=request_fn, resolver=_resolver(host), budget=CallBudget(1), page_budget=CallBudget(0),
+        )
+        assert asked == [f"https://{host}{HUB_METADATA}{HUB_ANSWER['id']}"], asked
+        assert (outcome.get("status"), outcome.get("datasetName")) == ("verified", "Library Location"), outcome
+        assert not {"webPage", "linkUnchecked"} & set(outcome), outcome
+        assert verify.classify_access(outcome, url)["access"] == verify.ACCESS_FETCHABLE, outcome
+
     def test_a_socrata_landing_page_link_reads_web_page(self):
         url = f"https://data.cityofchicago.org/d/{LIBRARIES}"
         request_fn, asked = _a_portal_that_answers(

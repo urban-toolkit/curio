@@ -82,11 +82,12 @@ _URL_RE = re.compile(
 _ITEM_PAGE_RE = re.compile(r"arcgis\.com/home/item", re.I)
 _ITEM_RE = re.compile(r"\b([0-9a-f]{32})(?:_(\d{1,4}))?\b")
 #: Of the links ``recognize`` takes, the ones that answer with the item's
-#: metadata or its file (ArcGIS Hub's search and download APIs), which the
-#: item's metadata stands for in ``verify.py``. Any other is probed itself: a
-#: page, such as a dataset's ``/about`` or an item's ``home/item.html``, and a
-#: link of the older ``/api/v3``, which answers 410 however well its item is.
-DATA_LINK_RE = re.compile(r"/api/(?:search|download)/", re.I)
+#: metadata or its file, which the item's metadata stands for in ``verify.py``:
+#: ArcGIS Hub's search and download APIs, and the address a file it made has
+#: under the older ``/api/v3``. Any other is probed itself: a page, such as a
+#: dataset's ``/about`` or an item's ``home/item.html``, and any other link of
+#: the older API, which answers 410 however well its item is.
+DATA_LINK_RE = re.compile(r"/api/(?:search|download|v3/datasets/[^/?#]+/downloads)/", re.I)
 
 #: Where the search API is on every ArcGIS Hub site.
 _COLLECTIONS = "/api/search/v1/collections"
