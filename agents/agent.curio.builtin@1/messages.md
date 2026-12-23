@@ -3171,6 +3171,10 @@ Removed the dead end {line} ({metres} m)
 
 {by}, dead end
 
+## network-fix.line-undone
+
+{title} (undone)
+
 ## network-fix.line-left
 
 left as they are: {lines} {why}

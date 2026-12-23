@@ -23,6 +23,9 @@ call rewrites a node a person made, for everyone in the dataflow, so:
 
 The sandbox holds each fix to its reach, and the agent's removals to what they
 may take, on every call.
+
+A person undoes one fix or all of them from the call's card: its edits leave
+the list as it is by then (:func:`undo`).
 """
 
 from __future__ import annotations
@@ -33,11 +36,15 @@ from utk_curio.backend.app.agents.application import askers
 from utk_curio.backend.app.agents.application import attachments
 from utk_curio.backend.app.agents.application import networks
 from utk_curio.backend.app.agents.application import node_outputs
+from utk_curio.backend.app.agents.application import spec_reads as agents_spec_reads
 from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_rounds
+from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.domain import agent_text, content, map_edits, network_edits, network_fixes
 from utk_curio.backend.app.agents.domain.networks import by_kind
+from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
+from utk_curio.backend.app.collaboration import history
 from utk_curio.backend.app.common import sink_keys
 
 TOOL = network_fixes.TOOL
@@ -285,7 +292,7 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     summary = network_fixes.summary(len(titles), found.editor)
     return {
         "tool": TOOL, "nodeId": found.feed.node_id, "editor": found.editor, "summary": summary, "by": by, "code": code,
-        "layer": held["layer"], "fixes": list(zip(answer["fixes"], titles, map(len, edits))), "left": left,
+        "fixes": list(zip(answer["fixes"], titles, map(len, edits))), "left": left,
         "answer": _answer(summary, found.editor, titles, said), "found": found,
     }
 
@@ -376,7 +383,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     if fixes is None or keys(fixes) != fixes:
         return "refused", agent_text.message("network-fix.holds-a-key", editor=editor), None
     change = agents_changes.new_change(TOOL, proposal["summary"], nodeId=node_id, by=proposal["by"],
-                                       layer=proposal["layer"], fixes=fixes, left=proposal["left"])
+                                       fixes=fixes, left=proposal["left"])
     agents_changes._node(spec, node_id)["content"] = code
     put_back = agents_changes.keep(spec, loop_ctx.get("attachment_id"), change)
     written = dataflow_docs.write(user_key, project_id, spec, actor, on_refused=lambda _refused: put_back(), tied=(node_id,))
@@ -390,3 +397,73 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     })
     shown = {**part, "network": network_fixes.block(change, sum(len(fix["edits"]) for fix in change["fixes"]))}
     return agents_changes.LANDED, proposal["answer"], agents_changes.card(shown, change, network_fixes.lines(change))
+
+
+# ── the undo ─────────────────────────────────────────────────────────────────
+
+def _taken_out(user_key: str, project_id: str, spec: dict, change: dict, fixes: list, by: dict, label: str) -> tuple:
+    """Take the edits of *fixes*, some of *change*'s, out of the list its
+    node holds in *spec*, in one write of the node's code as *by*'s own
+    change. Everyone's other edits stay as they are, and so does a fix that
+    something after it builds on (``network_edits.without``). Returns the
+    list as it is then, the fixes that stayed, with why, and what a canvas no
+    doc binds takes. Refused, with nothing changed, when all of them stay,
+    and when the node is gone or its code is not one the node reads."""
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code, normalize_edit_features
+
+    node_id = change["nodeId"]
+    node = agents_changes._node(spec, node_id)
+    if node is None:
+        raise AgentServiceError("the node of these fixes is not on the canvas any more; nothing was undone.", 409)
+    reading = map_edits.read(node.get("content"))
+    if reading.get("problem"):
+        raise agents_changes._refused(agents_changes._last_by(user_key, project_id, node_id))
+    settings = reading["settings"] or {}
+    calls = [one for record in attachments.list_attachments(spec) for one in record.get("changes") or []
+             if isinstance(one, dict) and one.get("nodeId") == node_id and one.get("fixes")]
+    held = network_edits.held(settings, calls)
+    left, kept = network_edits.without(held, fixes)
+    if len(left) == len(held):
+        if kept:
+            raise AgentServiceError(" ".join(one["message"] for one in kept), 409)
+        return left, kept, []
+    settings = normalize_edit_features({**settings, "edits": [one.edit for one in left]})
+    code = edit_features_code(settings, reading["circles"], reading["comments"])
+    try:
+        history.write_code(user_key, project_id, by, node_id, expect=node["content"], code=code, label=label)
+    except history.HistoryError as exc:
+        raise AgentServiceError(str(exc), exc.status) from exc
+    return left, kept, [{"kind": "node-content-applied", "nodeId": node_id, "content": code, "agent": label}]
+
+
+def undo(user_key: str, project_id: str, spec: dict, attachment_id: str, change: dict, by: dict, label: str,
+         number: int | None) -> dict:
+    """Undo the fix *number* of *change*, one of *spec*'s, or every fix left
+    of it when None (:func:`_taken_out`). The change keeps which fixes are
+    undone, one whose edits a person took out of the list among them, and is
+    undone itself once all are; its card in the chat says the same. Answers
+    as ``changes.undo`` does, with the card's ``network`` as it is now and
+    ``kept``, the fixes that stayed."""
+    fixes = [fix for fix in change["fixes"] if number in (None, fix["n"])]
+    if not fixes:
+        raise AgentServiceError(f"fix {number} not found", 404)
+    fixes = [fix for fix in fixes if fix["status"] == agents_changes.APPLIED]
+    if not fixes:
+        raise AgentServiceError("this fix was undone already", 409)
+    left, kept, canvas = _taken_out(user_key, project_id, spec, change, fixes, by, label)
+    edits = {fix["n"]: sum(one.fix is fix for one in left) for fix in change["fixes"]}
+    fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
+    record = agents_spec_reads._record_or_404(fresh, attachment_id)
+    change = agents_changes._change_or_404(record, change["changeId"])
+    for fix in change["fixes"]:
+        if not edits[fix["n"]]:
+            fix["status"] = agents_changes.UNDONE
+    if not any(edits.values()):
+        change["status"] = agents_changes.UNDONE
+    dataflow_docs.write(user_key, project_id, fresh, agents_spec_reads._person(user_key, "undo"))
+    network = network_fixes.block(change, sum(edits.values()))
+    if isinstance(record.get("sessionId"), str):
+        sessions.update_change_status(user_key, project_id, record["sessionId"], change["changeId"], change["status"],
+                                      also={"network": network, "lines": network_fixes.lines(change)})
+    return {"attachmentId": attachment_id, "changeId": change["changeId"], "status": change["status"],
+            "canvas": canvas, "network": network, "kept": kept}

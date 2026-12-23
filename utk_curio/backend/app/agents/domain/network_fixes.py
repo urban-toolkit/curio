@@ -148,8 +148,12 @@ def block(change: dict, edits: int) -> dict:
 
 
 def lines(change: dict) -> list[str]:
-    """What a later turn reads of *change*: each fix, and each place left."""
-    return [fix["title"] for fix in change["fixes"]] + [
+    """What a later turn reads of *change*: each fix, and whether it was
+    undone, and each place left."""
+    return [
+        fix["title"] if fix["status"] == "applied" else agent_text.message("network-fix.line-undone", title=fix["title"])
+        for fix in change["fixes"]
+    ] + [
         agent_text.message("network-fix.line-left", lines=joined(place["lines"]), why=place["why"])
         for place in change["left"]
     ]

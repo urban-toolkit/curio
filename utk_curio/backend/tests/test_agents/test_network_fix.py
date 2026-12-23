@@ -12,6 +12,8 @@ The call rewrites a node a person made, for everyone in the dataflow, so most
 of these tests hold it to who may ask it, where it may write, what, and when.
 Refused, it leaves the node as it was, keeps no change and shows no card, but
 for the one that says what a person can do about a map no Map Editor feeds.
+The card's Undo, of one fix or of all, takes the fixes' own edits out of the
+list again and no other.
 
 The agent is one of alice's own, named as Curio's is, that holds the two tools.
 The sandbox is the fake of ``test_network_check.py``, whose answers the
@@ -411,7 +413,7 @@ def test_code_the_node_does_not_read_is_never_written_over(app, client, flow):
 
 @pytest.mark.parametrize("fix", [
     {**SNAP, "geometry": {"type": "Point", "coordinates": [0, 0]}}, {**SNAP, "at": [-87.6, 41.8]},
-    {"fix": "remove", "where": "[width] < 2"}, {"fix": "set", "line": "a1", "column": "width", "value": 3},
+    {"fix": "remove", "where": "width < 2"}, {"fix": "set", "line": "a1", "column": "width", "value": 3},
     {"fix": "snap", "line": "b1"}, {"fix": "remove", "line": "g1"}, {"fix": "remove", "line": "g1", "shorterThan": 0},
     {"fix": "remove", "line": "g1", "shorterThan": 201}, {"fix": "remove", "line": "g1", "shorterThan": True},
     {"fix": "remove", "line": "g1", "to": "a1", "shorterThan": 50}, {"fix": "snap", "line": ["b1", "c1"], "to": "a1"},
@@ -446,7 +448,7 @@ def test_a_call_the_model_can_put_right_says_how_and_reads_nothing(app, client, 
 
 
 @pytest.mark.parametrize("spoil", [
-    lambda edit: {"op": "remove", "where": "[width] < 9"},
+    lambda edit: {"op": "remove", "where": "width < 9"},
     lambda edit: {"op": "set", "ids": edit["ids"], "column": "width", "value": 3},
     lambda edit: {**edit, "enabled": False},
     lambda edit: {**edit, "geometry": {"type": "LineString"}},
@@ -563,17 +565,19 @@ def test_a_run_of_what_feeds_the_node_meanwhile_sends_the_agent_back_to_the_chec
     _refused(app, flow, CALL, _message("network-fix.input-changed", editor=NAME))
 
 
-def test_a_node_removed_meanwhile_takes_nothing(app, client, flow, monkeypatch):
+def _removed(flow) -> None:
+    """The Map Editor leaves the canvas, with its connections."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
-    def removed():
-        spec = dataflow_docs.live(flow.key, flow.pid)
-        spec["dataflow"]["nodes"] = [node for node in spec["dataflow"]["nodes"] if node["id"] != "edit-1"]
-        spec["dataflow"]["edges"] = [edge for edge in spec["dataflow"]["edges"] if edge["id"] == "walks-plain"]
-        dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    spec["dataflow"]["nodes"] = [node for node in spec["dataflow"]["nodes"] if node["id"] != "edit-1"]
+    spec["dataflow"]["edges"] = [edge for edge in spec["dataflow"]["edges"] if edge["id"] == "walks-plain"]
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
 
+
+def test_a_node_removed_meanwhile_takes_nothing(app, client, flow, monkeypatch):
     _played(client, flow, _network())
-    _while_it_waits(monkeypatch, removed)
+    _while_it_waits(monkeypatch, lambda: _removed(flow))
 
     assert _fix(app, flow, CALL) == ("refused", _message("change.node-removed-meanwhile", node_id="'edit-1'"), [])
     assert _changes(flow) == []
@@ -611,7 +615,7 @@ def test_a_split_a_person_made_at_the_same_moment_keeps_its_line_beside_the_agen
            {"op": "add", "id": "new-1", "geometry": _shape([(420, 300), (440, 300)]), "crs": "EPSG:4326",
             "values": {"width": 1.2}}]
     held = tab.hold(lambda doc: doc_mapping._replace_text(
-        doc.get("nodes", type=Map)["edit-1"]["content"], _written(flow, *his)))
+        doc.get("nodes", type=Map)["edit-1"]["content"], _written(flow, [*_edits(flow), *his])))
     try:
         _landed(app, flow, FIXES[1])
         assert tab.release(held)["ok"] is True
@@ -624,14 +628,261 @@ def test_a_split_a_person_made_at_the_same_moment_keeps_its_line_beside_the_agen
     assert len(_edits(flow)) == 2 + 2 + 4, "an edit of the snap, of bob's split or of the agent's is gone"
 
 
-def _written(flow, *edits) -> str:
-    """The Map Editor's code with a person's *edits* after those of its list,
-    as the page writes it."""
+def _written(flow, edits) -> str:
+    """The Map Editor's code once a person made its list *edits*, as the page
+    writes it."""
     from utk_curio.backend.app.agents.domain import map_edits
     from utk_curio.sandbox.util.feature_edits_code import edit_features_code, normalize_edit_features
 
     settings = map_edits.read(_node(flow)["content"])["settings"]
-    return edit_features_code(normalize_edit_features({**settings, "edits": [*(settings.get("edits") or []), *edits]}), 1)
+    return edit_features_code(normalize_edit_features({**settings, "edits": edits}), 1)
+
+
+# ── undone ───────────────────────────────────────────────────────────────────
+
+#: A person's edit of a line the split of the shared file made, and why it holds that fix.
+WIDENED = {"op": "set", "ids": ["new-12"], "column": "width", "value": 3}
+WIDENED_HOLDS = ('"Split c1 and a1 where they cross" was not undone: a later edit in the list changes new-12. '
+                 "Take that edit out first.")
+
+
+def _undo(client, flow, card, who="alice", **asks):
+    """What the card's Undo answers *who*, or with *fix* the Undo of a row."""
+    return client.post(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/changes/{card['changeId']}/undo",
+                       json=asks, headers=_signed_in(flow, who))
+
+
+def _not_undone(client, flow, card, message, who="alice", status=409, **asks) -> None:
+    """The Undo is refused with *message* and changes nothing."""
+    held, kept = _node(flow)["content"], _changes(flow)
+
+    refused = _undo(client, flow, card, who, **asks)
+
+    assert (refused.status_code, refused.get_json()["error"]) == (status, message)
+    assert (_node(flow)["content"], _changes(flow)) == (held, kept)
+
+
+def _all_seven(app, client, flow, edits=()) -> dict:
+    """The card of the shared file, landed, and a person's *edits* made after it."""
+    _played(client, flow, _network())
+    card = _landed(app, flow, *FIXES, left=CALL["left"])
+    _join(flow, content={"edit-1": _written(flow, [*_edits(flow), *edits])})
+    return card
+
+
+@pytest.mark.parametrize("case", [case for case in CASES["undos"]["cases"] if "refused" not in case],
+                         ids=["a-row", "a-row-that-gave-a-corner", "all-but-the-one-held", "all"])
+def test_an_undo_takes_out_the_edits_of_its_fixes_and_nothing_else(app, client, flow, case):
+    """Every other edit of the list stays as it was, in its order, and the
+    answer is the shared file's."""
+    card = _all_seven(app, client, flow, case.get("personEdits") or [])
+    held = _edits(flow)
+
+    answer = _undo(client, flow, card, **case["asks"]).get_json()
+
+    assert answer == {
+        "attachmentId": flow.att, "changeId": card["changeId"], "status": case["status"],
+        "canvas": [{"kind": "node-content-applied", "nodeId": "edit-1", "content": _node(flow)["content"],
+                    "agent": "Undid Network Fixer's change"}],
+        "network": {**card["network"], "edits": case["edits"], "fixes": [
+            {**fix, "status": "undone" if fix["n"] in case["undone"] else "applied"} for fix in card["network"]["fixes"]]},
+        "kept": case["kept"]}
+    gone = [one["label"] for one in CASES["titles"][:7] if one["fix"]["n"] in case["undone"]]
+    assert _edits(flow) == [edit for edit in held if edit.get("label") not in gone]
+    if case is CASES["undos"]["cases"][5]:
+        shared = CASES["undoAnswer"]["answer"]
+        assert answer == {**shared, "attachmentId": flow.att, "changeId": card["changeId"],
+                          "canvas": [{**shared["canvas"][0], "content": _node(flow)["content"]}]}
+
+
+@pytest.mark.parametrize("case", [case for case in CASES["undos"]["cases"] if "refused" in case],
+                         ids=["a-line-it-made", "a-corner-it-gave", "a-persons-edit"])
+def test_a_fix_stays_while_something_after_it_builds_on_it(app, client, flow, case):
+    card = _all_seven(app, client, flow, case.get("personEdits") or [])
+
+    _not_undone(client, flow, card, case["refused"]["message"], status=case["refused"]["status"], **case["asks"])
+
+
+def test_an_undo_of_all_that_leaves_every_fix_is_refused_with_each_reason(app, client, flow):
+    boxed = {"op": "remove", "ids": ["b1"], "label": "In a box"}
+    _played(client, flow, _network())
+    card = _landed(app, flow, SNAP, FIXES[1])
+    _join(flow, content={"edit-1": _written(flow, [*_edits(flow), boxed, WIDENED])})
+
+    _not_undone(client, flow, card, '"Snapped the end of b1 onto a1" was not undone: a later edit in the list changes b1. '
+                f"Take that edit out first. {WIDENED_HOLDS}")
+
+    _join(flow, content={"edit-1": _written(flow, _edits(flow)[:-2])})
+    assert _undo(client, flow, card).get_json()["status"] == "undone"
+    assert _edits(flow) == []
+
+
+@pytest.mark.parametrize("hers", [
+    {**WIDENED, "layer": "crossings"}, {"op": "set", "where": "width > 2", "column": "width", "value": 3},
+    {**WIDENED, "ids": ["d1"]},
+], ids=["that-id-on-another-layer", "lines-by-a-condition", "another-line"])
+def test_a_persons_edit_of_other_lines_holds_no_fix(app, client, flow, hers):
+    _played(client, flow, _network())
+    card = _landed(app, flow, FIXES[1])
+    _join(flow, content={"edit-1": _written(flow, [*_edits(flow), hers])})
+
+    assert _undo(client, flow, card, fix=1).get_json()["status"] == "undone"
+    assert _edits(flow) == [hers]
+
+
+def test_the_second_of_two_snaps_onto_one_line_stays_joined_without_the_first(app, client, flow):
+    """Each gave the line a corner of its own, and the second's shape of the
+    line holds both. The first can be made again, onto its old corner."""
+    second = {"fix": "snap", "line": "k1", "to": "a1"}
+    _played(client, flow, _network({**LINES, "k1": [(20, 2), (20, 40)]}))
+    card = _landed(app, flow, SNAP, second)
+
+    assert _undo(client, flow, card, fix=1).get_json()["network"]["edits"] == 2
+
+    _refused(app, flow, {"nodeId": "map", "fixes": [second]}, _misfits(_message("network-fix.already", line="k1", to="a1")))
+    _landed(app, flow, SNAP)
+    assert [edit["ids"] for edit in _edits(flow)] == [["a1"], ["k1"], ["b1"]]
+
+
+def test_a_fix_of_a_later_call_holds_the_one_it_builds_on_until_it_is_undone(app, client, flow):
+    _played(client, flow, _network())
+    split = _landed(app, flow, FIXES[1])
+    joined = _landed(app, flow, {"fix": "join", "line": "f1", "to": "new-12"})
+
+    _not_undone(client, flow, split, '"Split c1 and a1 where they cross" was not undone: "Joined f1 to new-12, 9 m away" '
+                "came after it and builds on it. Undo that one first.", fix=1)
+
+    assert [_undo(client, flow, card).get_json()["status"] for card in (joined, split)] == ["undone", "undone"]
+    assert _edits(flow) == []
+
+
+def test_a_fix_whose_edits_a_person_took_out_is_undone_with_nothing_to_write(app, client, flow):
+    """Undone with the first Undo asked of its card, whichever fix that is of."""
+    _played(client, flow, _network())
+    card = _landed(app, flow, SNAP, FIXES[4], FIXES[5])
+    _join(flow, content={"edit-1": _written(flow, _edits(flow)[2:])})
+    held = _node(flow)["content"]
+
+    first = _undo(client, flow, card, fix=1).get_json()
+
+    assert (first["status"], first["canvas"], first["network"]["edits"], first["kept"]) == ("applied", [], 2, [])
+    assert [fix["status"] for fix in first["network"]["fixes"]] == ["undone", "applied", "applied"]
+    assert _node(flow)["content"] == held
+    _join(flow, content={"edit-1": _written(flow, _edits(flow)[1:])})
+    assert _undo(client, flow, card, fix=3).get_json()["status"] == "undone"
+
+
+def test_an_edit_of_a_fix_that_a_person_changed_is_theirs_to_take_out(app, client, flow):
+    """One they switched off is the fix's still."""
+    _played(client, flow, _network())
+    card = _landed(app, flow, SNAP, FIXES[4], FIXES[5])
+    corner, snapped, joined, removed = _edits(flow)
+    snapped = {**snapped, "geometry": _shape([(51, 0), (50, 40)])}
+    _join(flow, content={"edit-1": _written(flow, [corner, snapped, {**joined, "enabled": False}, removed])})
+
+    _not_undone(client, flow, card, '"Snapped the end of b1 onto a1" was not undone: its edit of b1 in the list was '
+                "changed after. Take that edit out first.", fix=1)
+
+    assert _undo(client, flow, card, fix=2).status_code == 200
+    assert _edits(flow) == [corner, snapped, removed]
+
+
+def test_an_edit_a_person_makes_as_the_undo_is_written_stays(app, client, flow, monkeypatch):
+    from utk_curio.backend.app.agents.application.proposals import changes
+    from utk_curio.backend.app.collaboration import history
+    from utk_curio.sandbox.util import feature_edits_code
+
+    card = _all_seven(app, client, flow)
+    held, kept, compose = _edits(flow), _changes(flow), feature_edits_code.edit_features_code
+
+    def meanwhile(*args):
+        monkeypatch.undo()
+        history.write_code(flow.key, flow.pid, changes._by(flow.bob), "edit-1", expect=_node(flow)["content"],
+                           code=_written(flow, [*held, WIDENED]), label="Edited it")
+        return compose(*args)
+
+    monkeypatch.setattr(feature_edits_code, "edit_features_code", meanwhile)
+    refused = _undo(client, flow, card, fix=5)
+
+    assert (refused.status_code, refused.get_json()["error"]) == (409, "Bob changed this node after; nothing was undone.")
+    assert (_edits(flow), _changes(flow)) == ([*held, WIDENED], kept)
+
+
+def test_an_undo_writes_over_no_code_the_node_does_not_read(app, client, flow):
+    card = _all_seven(app, client, flow)
+    _join(flow, content={"edit-1": "return curio_edit_features(input_0, drawn_here())\n"})
+
+    _not_undone(client, flow, card, "Someone changed this node after; nothing was undone.", fix=5)
+
+
+def test_an_undo_of_fixes_whose_node_is_gone_says_so(app, client, flow):
+    card = _all_seven(app, client, flow)
+    _removed(flow)
+    kept = _changes(flow)
+
+    refused = _undo(client, flow, card, fix=5)
+
+    assert (refused.status_code, refused.get_json()["error"]) == (
+        409, "the node of these fixes is not on the canvas any more; nothing was undone.")
+    assert _changes(flow) == kept
+
+
+def test_the_chats_card_the_history_and_the_next_turn_say_which_fix_was_undone(client, flow, script):  # noqa: F811
+    """bob asked for the fixes, and alice undoes one. The card kept in the
+    chat, which the page draws again, holds what the answer says."""
+    _saved_for_everyone(flow)
+    body = _turn(client, flow, script, flow.att, ("network.fix", CALL), "Seven places are mended.", who="bob")
+    [card] = [part for part in body["content"] if part["type"] == "change"]
+
+    answer = _undo(client, flow, card, fix=5).get_json()
+
+    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/session", headers=_signed_in(flow))
+    [kept] = [part for turn in session.get_json()["turns"] for part in turn.get("content") or [] if part["type"] == "change"]
+    title = "Joined f1 to a1, 9 m away"
+    lines = [_message("network-fix.line-undone", title=line) if line == title else line for line in card["lines"]]
+    assert (kept["status"], answer["network"]["edits"]) == ("applied", 10)
+    assert kept == {**card, "network": answer["network"], "lines": lines}
+    versions = client.get(f"/api/projects/{flow.pid}/history", headers=_signed_in(flow)).get_json()["versions"]
+    assert (versions[-1]["what"], versions[-1]["by"]["name"]) == ("Undid Network Fixer's change", "Alice")
+
+    _turn(client, flow, script, flow.att, "Six are left.")
+    _config, messages = script.calls[-1]
+    line = f"[{card['summary']}: {'; '.join(lines)}]"
+    assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
+
+
+def test_an_undo_is_for_the_owner_and_her_editors(app, client, flow):
+    """bob, who asked for the fixes, is an editor no more by then."""
+    from utk_curio.backend.app.projects import access
+
+    _saved_for_everyone(flow)
+    card = _landed(app, flow, SNAP, who="bob")
+    access.remove_editor(flow.alice, flow.pid, flow.bob.id)
+
+    for who in ("bob", "carol"):
+        _not_undone(client, flow, card, access.AGENTS_WATCHER_REFUSAL, who=who, status=403)
+
+
+def test_an_undo_names_a_fix_by_its_number_and_each_goes_once(app, client, flow):
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    card = _all_seven(app, client, flow)
+
+    for fix in (None, "5", True, 5.5, [5]):
+        _not_undone(client, flow, card, "fix is the number of one of the change's fixes", status=400, fix=fix)
+    _not_undone(client, flow, card, "fix 3 not found", status=404, fix=3)
+    assert _undo(client, flow, card, fix=5).status_code == 200
+    _not_undone(client, flow, card, "this fix was undone already", fix=5)
+    assert _undo(client, flow, card).get_json()["status"] == "undone"
+    _not_undone(client, flow, card, "this change was undone already")
+
+    # A change of another kind has no fix to name.
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    [record] = spec["dataflow"]["agentAttachments"]
+    record["changes"].append({"changeId": "settings-1", "tool": "node.settings.write", "kind": "settings",
+                              "summary": "Set it", "status": "applied", "nodeId": "edit-1", "settings": {}, "undo": []})
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+    _not_undone(client, flow, {"changeId": "settings-1"}, "this change has no fixes to undo one at a time", status=400, fix=1)
 
 
 # ── whose lines, and what is said of them ────────────────────────────────────
@@ -713,17 +964,22 @@ def _opened(client, example, who, node_id="edit-1") -> dict:
 
 
 def test_a_hosted_guest_mends_the_network_of_their_own_copy_alone(client, db, example, script):  # noqa: F811
-    """The fixes land in the guest's copy. The example, and what another
-    guest opens, stay as they were. An account's dataflow refuses the guest."""
+    """The fixes land in the guest's copy, and the guest alone undoes them.
+    The example, and what another guest opens, stay as they were. An
+    account's dataflow refuses the guest."""
     from utk_curio.backend.app.projects import access, storage
 
     _played(client, example, _network(), who="guest")
     body = _turn(client, example, script, example.att, ("network.fix", CALL), "They are mended.", who="guest")
 
-    assert [part["network"] for part in body["content"] if part["type"] == "change"] == [CASES["fixed"]["network"]]
+    [card] = [part for part in body["content"] if part["type"] == "change"]
+    assert card["network"] == CASES["fixed"]["network"]
     assert "Network Fixer, snap end" in _opened(client, example, "guest")["content"]
     shipped = next(node for node in storage.read_spec(example.key, example.pid)["dataflow"]["nodes"] if node["id"] == "edit-1")
     assert _opened(client, example, "other")["content"] == shipped["content"] == editor_code(key="segment_id")
+    assert _undo(client, example, card, who="other").status_code == 404
+    assert _undo(client, example, card, who="guest").get_json()["status"] == "undone"
+    assert "Network Fixer" not in _opened(client, example, "guest")["content"]
 
     _account(db, "carol", "Carol", CAROL_TOKEN)
     hers = _dataflow(client, CAROL_TOKEN, _nodes(), EDGES)
