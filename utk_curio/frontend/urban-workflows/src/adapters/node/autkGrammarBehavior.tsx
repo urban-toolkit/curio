@@ -2317,6 +2317,10 @@ export const useAutkGrammarBehavior = (
                 // the person (reportMapProblem).
                 attachSpecCameras(grammar, spec, applyCamera, playCameraMotion);
                 if (!preview) letTaggedTilesStay(grammar, spec, panes);
+                // The tiles the tags put back, while each map has the click its
+                // document gives it: a Map Editor node at work takes it below,
+                // and those tiles light once the node gives it back.
+                const { tags, putBack, shown } = tilesBackOn(grammar, spec, panes);
                 try {
                     // The node's resize may have come while the run loaded,
                     // when it saw only the last run's maps: each map of this
@@ -2324,7 +2328,7 @@ export const useAutkGrammarBehavior = (
                     // a map in terrain mode whose fit may be for another size
                     // is marked to be fit again (autkMapView).
                     sizeMapsToCanvas(grammar, resizedWhileLoading);
-                    for (const { map, numbers } of core ? tilesBackOn(grammar, spec, panes).shown : []) {
+                    for (const { map, numbers } of core ? shown : []) {
                         const drawn = grammarMaps(grammar)[map.index];
                         showsTilesIn(drawn, core!.reprojectBounds(tilesBounds(numbers, map.zoom), 'EPSG:4326', drawn.workspaceCrs));
                     }
@@ -2484,7 +2488,6 @@ export const useAutkGrammarBehavior = (
                 // was sent under, marked as the draw's (DRAWN_AGAIN).
                 // An agent's selection one held is told so marked, as no
                 // person's: the draw puts it back below (settleAgentSelections).
-                const { tags, putBack } = tilesBackOn(grammar, spec, panes);
                 const keys = panes.map((pane) => selectionKeyOf(panes, pane));
                 const after = preview ? null : selectsAfterDraw(
                     heldSelectsRef.current, putBack, keys, ({ index }) => selectionKeyOf(panes, { kind: 'map', index }),
