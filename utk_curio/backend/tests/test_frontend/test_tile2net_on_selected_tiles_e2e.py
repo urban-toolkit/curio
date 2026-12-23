@@ -206,6 +206,14 @@ def _sidewalks_of_a_photo(backend: str, token: str, name: str, **settings) -> st
     return dataflow
 
 
+def _open_again(page, base: str, dataflow: str) -> None:
+    """Save *dataflow*, which *page* shows, leave it, and open it until its map is drawn."""
+    save_dataflow(page)
+    page.goto(f"{base}/projects")
+    page.wait_for_load_state("domcontentloaded")
+    _open_drawn(page, base, dataflow, "owner", whose="the owner's, in the dataflow opened again,")
+
+
 # ---------------------------------------------------------------------------
 # The photo, its map and Extract Sidewalks
 # ---------------------------------------------------------------------------
@@ -265,10 +273,7 @@ def test_extract_sidewalks_runs_on_the_tiles_a_person_selects_and_needs_a_run_ag
         others = {photo.tile_asked(address).tile_id for address in since} - set(_ids(TILES))
         assert not others, f"Curio's server downloaded {sorted(others)}, which nobody selected"
 
-        save_dataflow(page)
-        page.goto(f"{base}/projects")
-        page.wait_for_load_state("domcontentloaded")
-        _open_drawn(page, base, dataflow, "owner", whose="the owner's, in the dataflow opened again,")
+        _open_again(page, base, dataflow)
         when = "in the dataflow opened again"
         _opens_on(page, WHOLE, when)
         _are_lit_on_the_photo(page, photo, KEPT, when)
@@ -525,7 +530,8 @@ def test_extract_sidewalks_says_at_once_that_it_has_no_tile_and_downloads_no_wei
     """Extract Sidewalks has the code it comes with, which loads the model too. A
     person who runs it before selecting any tile is told what to do, at once and
     with nothing downloaded. With the map's tag after ``tiles=`` and still nothing
-    selected, the node says so. The tiles then selected are in its tag."""
+    selected, the node says so. The tiles then selected are in its tag, and still
+    are once the dataflow is saved, left and opened again."""
     backend, base, code = current_server, app_frontend.base_url, _shipped("extract-sidewalks")
     token = _sign_in(page, base, backend, "sidewalk_starter")
     with photo_service(page, COOK) as photo:
@@ -536,8 +542,8 @@ def test_extract_sidewalks_says_at_once_that_it_has_no_tile_and_downloads_no_wei
         document = json.dumps({"map": {"basemap": STARTS_WITH, "layerRefs": [], "camera": camera}}, indent=2)
         # The checks of a node with the map's tag are of the node READER.
         spec = _spec("Extract Sidewalks with no tile", [
-            loader, _node(MAP, AUTARK, 700, document, width=700, height=560),
-            _tile2net(READER, "extract-sidewalks", 1480, code, height=560),
+            loader, _node(MAP, AUTARK, 700, document, width=500, height=400),
+            _tile2net(READER, "extract-sidewalks", 1250, code, height=560),
         ], [(LOADER, MAP, "in"), (MAP, READER, "in")])
         dataflow = _with_tile2net(backend, token, spec, added)
         _play_and_save(backend, token, dataflow, {"dataflow": {"nodes": [loader]}})
@@ -550,7 +556,10 @@ def test_extract_sidewalks_says_at_once_that_it_has_no_tile_and_downloads_no_wei
 
         frame_nodes(page, [MAP, READER])
         _double_click(page, WHOLE, zoom=17)
-        when = "after a double-click from two zooms farther out"
+        _holds(page, _ids(TILES), "after a double-click from two zooms farther out")
+        # Opened again, the node no longer shows what it said while it had no tile.
+        _open_again(page, base, dataflow)
+        when = "in the dataflow opened again"
         _are_lit_on_the_photo(page, photo, TILES, when)
         _holds(page, _ids(TILES), when)
         _asked_the_service_alone(photo, asked, backend, before)
