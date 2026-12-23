@@ -161,6 +161,7 @@ import type {
   ScenarioCopyResult,
   ScenarioDragPayload,
 } from '../../services/scenarioCatalog';
+import { runKeyOf } from '../../utils/references/runKeys';
 import { scenarioCanvasView } from '../../utils/scenarios/scenarioCanvasView';
 
 /** The empty dataflow the scenarios are dropped into. */
@@ -563,6 +564,56 @@ describe("a dropped scenario's nodes show the results its project saved, not Sta
     expect(copy.get(LEVER_POOL)?.data?.output).toBeUndefined();
     expect(summary?.data?.output).toEqual({ code: 'success', content: `Saved to file: ${fileOf(SUMMARY)}` });
     expect(boxCard(scenario, summary.id)).toEqual(done('Summary'));
+  });
+});
+
+/** The nodes a play of *target* starts at once. */
+function startedBy(target: string): string[] {
+  const before = new Map(api.nodes.map((node) => [node.id, node.data?.triggerExec]));
+  act(() => {
+    api.playNodesUpTo(target);
+  });
+  const started = api.nodes.filter((node) => node.data?.triggerExec !== before.get(node.id));
+  // Its end stops the walk's watchdog, which would outlive the test.
+  act(() => {
+    api.cancelRun();
+  });
+  return started.map((node) => node.id);
+}
+
+/** The loader standing in for the Data Pool runs with *code*, its own unless given: every run hands on a new output. */
+async function runLoader(output: string, code?: string) {
+  const { id, data } = copies().get(DATA);
+  if (code !== undefined) Object.assign(data, { code, executedCode: runKeyOf(code, data.widgets, data.selections) });
+  act(() => {
+    api.applyNewOutput({ nodeId: id, output: { path: output, dataType: 'outputs' } });
+  });
+  await wait(50);
+}
+
+describe("a play in a dropped scenario reuses the results its project saved", () => {
+  test("example 06's Twice as tall: its Roads node runs alone, also once the loader above it ran again with nothing changed", async () => {
+    await openTheEmptyDataflow();
+    await dropScenario(TWICE_AS_TALL);
+    await runLoader('art_layers-again');
+
+    const roads = copies().get(ROADS).id;
+    expect(startedBy(roads)).toEqual([roads]);
+  });
+
+  test("example 06's Twice as tall beside Baseline: its Roads node runs alone, until the loader both read runs with other code", async () => {
+    await openTheEmptyDataflow();
+    await dropScenario(BASELINE);
+    await dropScenario(TWICE_AS_TALL, true);
+    const copy = copies();
+    const [shadow, roads] = [copy.get(COMPUTE).id, copy.get(ROADS).id];
+
+    await runLoader('art_layers-again');
+    expect(startedBy(roads)).toEqual([roads]);
+
+    await runLoader('art_other-layers', 'return curio_load_data("other-layers")\n');
+    // The shadow step leads the play, and the Roads node waits for it.
+    expect(startedBy(roads)).toEqual([shadow]);
   });
 });
 
