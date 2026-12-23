@@ -134,14 +134,6 @@ SERVICE_EXCEPTION = (
     b'xmlns="http://www.opengis.net/ogc"><ServiceException code="InvalidDimensionValue">'
     b"Image size out of range</ServiceException></ServiceExceptionReport>"
 )
-#: What the refusal of the form a request had before says, to the letter.
-FORM_CHANGED = (
-    "manifest.resources[0].request holds largestImage, {area.west}, {area.south}, {area.east}, {area.north}, "
-    "{width}, {height}, returns geotiff: the form of a request changed, and it asks for one map tile now, not for "
-    'one image of an area. Write "returns": "tiles", a tile with its size, zoom, minZoom, maxZoom and bounds, and '
-    "{tile.west},{tile.south},{tile.east},{tile.north}, or {tile.z}, {tile.x} and {tile.y}, where the area "
-    "was. docs/DISCOVERY-CATALOG.md shows one"
-)
 #: When the photo is added in these tests.
 ADDED = 1_766_397_600  # 2025-12-22T10:00:00Z
 
@@ -587,10 +579,6 @@ class TestTheManifestsCheck:
         raw, words = S.REFUSED[name]
         assert words in refused(tmp_path, raw)
 
-    def test_the_form_a_request_had_before_is_refused_and_told_what_takes_its_place(self, tmp_path):
-        raw, _words = S.REFUSED["the form it had before"]
-        assert refused(tmp_path, raw) == FORM_CHANGED
-
     def test_a_request_on_another_providers_resource_is_refused(self, tmp_path):
         raw = json.loads((SHIPPED_ROOT / "source.google.street-view@1" / "manifest.json").read_text(encoding="utf-8"))
         raw["resources"][0]["request"] = S.a_request()
@@ -640,7 +628,10 @@ class TestTheRoster:
         operators = {row["dirName"] for row in listed if row["dirName"].startswith("source.example.")}
         assert operators == {"source.example.wms@1"}
         said = [record.getMessage() for record in caplog.records if "source.example." in record.getMessage()]
-        assert said == [f"Discovery Catalog source {path} is not listed: {FORM_CHANGED}"]
+        assert said == [
+            f"Discovery Catalog source {path} is not listed: manifest.resources[0].request has no field largestImage; "
+            "it takes path, query, returns, tile"
+        ]
 
 
 # ── an add, through the app ────────────────────────────────────────────────
