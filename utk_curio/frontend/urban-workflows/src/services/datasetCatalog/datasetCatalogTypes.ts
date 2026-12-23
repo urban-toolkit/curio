@@ -812,7 +812,7 @@ export const DATASET_FORMAT_LABEL: Record<DatasetShownFormat, string> = {
 };
 
 /** Mirrors `KIND_LABEL` in the Discovery Catalog's `application/scan.py`. */
-export const DATASET_COLLECTION_KIND_LABEL: Record<DatasetCollectionKind, string> = {
+const DATASET_COLLECTION_KIND_LABEL: Record<DatasetCollectionKind, string> = {
   rasters: "Rasters",
   frames: "Frames",
   images: "Images",
@@ -821,3 +821,8 @@ export const DATASET_COLLECTION_KIND_LABEL: Record<DatasetCollectionKind, string
   audio: "Audio",
   files: "Files",
 };
+
+/** What a collection holds, as people read it. */
+export function collectionKindLabel(block: DatasetCollection): string {
+  return isPhotoOfTiles(block) ? "Map tiles" : DATASET_COLLECTION_KIND_LABEL[block.kind] ?? block.kind;
+}

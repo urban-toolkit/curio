@@ -509,6 +509,9 @@ export interface DiscoveryCollectionStatus {
   /** Why a bucket read in place cannot be read now. */
   mountProblem?: string | null;
   samples: { fileId: string; name: string; kind: string }[];
+  /** A photo of map tiles alone: how many of its tiles your nodes' runs
+   *  brought here, and their bytes. Null where none is kept. */
+  tilesHere?: { count: number; bytes: number } | null;
   /** Your Cache files job for it while one runs: a panel opened or reloaded
    *  meanwhile follows it. One runs at a time for a collection. */
   cacheJob?: DiscoveryAcquireJob | null;

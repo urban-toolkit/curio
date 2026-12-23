@@ -63,7 +63,8 @@
   color: var(--curio-text-meta);
 }
 
-/* Where the Cache files row would be, for a bucket read in place. */
+/* Where the Cache files row would be, for a bucket read in place or a photo of
+   map tiles. */
 .inPlaceNote {
   margin: 12px 0 0;
   font-size: var(--curio-font-size-xs);

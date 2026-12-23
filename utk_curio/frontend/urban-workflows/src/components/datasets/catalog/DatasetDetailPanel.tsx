@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
-  DATASET_COLLECTION_KIND_LABEL,
+  collectionKindLabel,
   DATASET_FORMAT_LABEL,
   DatasetCatalogItem,
   datasetCatalogApi,
@@ -475,9 +475,7 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
               {DATASET_FORMAT_LABEL[format]}
             </span>
             {dataset.collection ? (
-              <span className={styles.installedBadge}>
-                {DATASET_COLLECTION_KIND_LABEL[dataset.collection.kind] ?? dataset.collection.kind}
-              </span>
+              <span className={styles.installedBadge}>{collectionKindLabel(dataset.collection)}</span>
             ) : null}
             {countLabel ? <span>{countLabel}</span> : null}
             {fields.length > 0 ? (
@@ -530,7 +528,9 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
             />
           ) : (
             <div className={styles.previewSection}>
-              {dataset.collection ? <CollectionStrip status={collection.status} dataflowId={dataflowId} /> : null}
+              {dataset.collection ? (
+                <CollectionStrip block={dataset.collection} status={collection.status} dataflowId={dataflowId} />
+              ) : null}
               <div className={styles.previewSubtab}>
                 <span className={styles.previewSubtabActive}>Table Preview</span>
               </div>
