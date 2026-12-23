@@ -905,8 +905,8 @@ between it and the node that loads the lines.
 - Of a line drawn twice, one copy goes, and the lines that ended on it end on the
   other.
 - A part cut off from the rest is joined to it over a gap of at most 15 m (five
-  times the check's distance, never more than 25 m), or removed when it is at most
-  200 m long. A dead end that short can be removed too.
+  times the check's distance, never more than 25 m), or removed when it is shorter
+  than 200 m. A dead end that short can be removed too.
 
 In all, it removes at most a tenth of the network's length, or 3 lines when those
 are more. Remove others yourself, in the Map Editor.
