@@ -168,6 +168,30 @@ def test_each_kind_of_problem_is_found_the_same_in_each_coordinate_system(crs):
         [[(0, 0), (50, 0), (90, 0)], [(50, 0), (50, 2.5)], [(0, 4), (90, 4)], [(0, 0), (0, 4)]],
         [("end", 1, 2)], 0, id="a-spur-short-of-another-line"),
     pytest.param(
+        [[(0, 0), (50, 0), (52.2, 0)], [(50, 0), (50, 0.5)], [(50, 0.5), (90, 0.5)]],
+        [], 1, id="a-tip-past-the-connection-to-the-line-beside-it"),
+    pytest.param(
+        [[(0, 0), (50, 0), (52, 0)], [(50, 0), (50, 0.5)], [(50.02, 0.52), (50, 1)], [(50, 1), (90, 1)]],
+        [("touch", 1, [2])], 1, id="a-tip-past-a-connection-of-two-lines-3-cm-apart"),
+    pytest.param(
+        [[(0, 0), (50, 0), (52.2, 0)], [(50, 0), (50, 0.5)], [(50, 0.5), (90, 0.5)], [(30, 0.4), (52.2, 0)]],
+        [("duplicate", 3, 0)], 0, id="a-tip-that-ends-on-its-lines-double"),
+    pytest.param(
+        [[(0, 0), (50, 0), (51, 0.3)], [(52, 0.3), (53, 0), (90, 0)], [(50, 0), (53, 0)]],
+        [], 2, id="two-tips-a-metre-apart-with-a-connection-between-their-lines"),
+    pytest.param(
+        [[(0, 0), (50, 0), (90, 0)], [(50, 0), (53.8, 2.4)]],
+        [], 1, id="a-stub-of-4.5-m-at-a-sharp-angle"),
+    pytest.param(
+        [[(0, 0), (50, 0), (90, 0)], [(50, 0), (53.8, 1.2), (57.6, 2.4)], [(53.8, 1.2), (53.8, 3.2)]],
+        [("end", 1, 0)], 1, id="a-stub-of-8-m-short-of-the-line-it-leaves"),
+    pytest.param(
+        [[(0, 0), (50, 0), (90, 0)], [(50, 0), (20, 40), (80, 40), (53.5, 2)]],
+        [("end", 1, 0)], 0, id="a-line-round-a-block-short-of-the-street-it-starts-on"),
+    pytest.param(
+        [[(0, 0), (50, 0), (90, 0), (90, 5.5), (0, 5.5)], [(50, 0), (50, 4)]],
+        [("end", 1, 0)], 0, id="a-stub-short-of-the-second-pass-of-the-line-it-leaves"),
+    pytest.param(
         [[(0, 0), (50, 0)], [(0, 0.5), (49, 0.5)], [(0, -0.5), (48, -0.5)], [(50, 0), (50, 40)]],
         [("duplicate", 1, 0), ("duplicate", 2, 0)], 0, id="of-three-alike-the-longest-stays"),
     pytest.param(
@@ -178,9 +202,10 @@ def test_each_kind_of_problem_is_found_the_same_in_each_coordinate_system(crs):
         [("touch", 0, [1])], 0, id="an-end-written-twice-lies-on-another"),
 ])
 def test_lines_that_meet_in_an_odd_way(lines, told, open_ends):
-    """What is one place on the ground is one problem, and a short line that
-    comes from another, or goes past it, is not short of it. An open end at
-    the edge of these small areas is not counted."""
+    """What is one place on the ground is one problem, and an end is not short
+    of a line it is joined to within 6 m of it: the line it comes from, one it
+    goes past, or one beside it that a connection near by leads to. An open
+    end at the edge of these small areas is not counted."""
     found = _found([_line(*points) for points in lines])
 
     assert _told(found) == told
@@ -208,6 +233,15 @@ def test_the_tolerance_says_how_near_an_end_and_a_double_are():
     assert ("duplicate", 6, 2) in _told(_found(lines, tolerance=1.5))
     assert ("duplicate", 6, 2) not in _told(_found(lines, tolerance=1))
     assert ("end", 1, 2) in _told(_found(lines, tolerance=10))
+
+
+def test_the_tolerance_says_how_near_its_end_a_line_is_joined():
+    """At 1 m, a check looks 2 m around the end: a line joined to the one
+    beside it 2.2 m back is short of it there, and is not at 3 m."""
+    lines = [_line((0, 0), (50, 0), (52.2, 0)), _line((50, 0), (50, 0.5)), _line((50, 0.5), (90, 0.5))]
+
+    assert _told(_found(lines, tolerance=1)) == [("end", 0, 2)]
+    assert _told(_found(lines)) == []
 
 
 def test_a_part_and_an_end_at_the_edge_of_the_area_are_told_from_those_inside():
@@ -980,6 +1014,20 @@ def test_an_end_that_went_past_a_line_comes_back_onto_it(tmp_path):
     assert _corners(out, "s1")[0] == _corners(out, "s0")[1]
 
 
+def test_the_snaps_a_check_asks_for_draw_no_line_twice(tmp_path):
+    """The first line goes 2.2 m past the connection that joins it to the one
+    beside it, and a snap of its end would lay it over the connection: a check
+    names the third line's end alone, 1.8 m short of the fourth's."""
+    table = _lines(
+        [(0, 0), (50, 0), (52.2, 0)], [(50, 0), (50, 0.5)], [(50, 0.5), (90, 0.5), (90, 40)], [(0, 0), (0, 40), (88.2, 40)])
+    ends = [one for one in _checked(tmp_path, table)["problems"] if one["kind"] == "end"]
+    answer, _settings, _out = _mended(tmp_path, table, *[_snap(one["line"], one["to"]) for one in ends])
+
+    assert answer["before"]["counts"]["duplicate"] == answer["after"]["counts"]["duplicate"] == 0
+    assert set(answer["after"]["counts"].values()) == {0}
+    assert [made["redrew"] for made in answer["fixes"]] == [["s2"]]
+
+
 def test_each_fix_is_made_on_the_lines_as_the_one_before_leaves_them(tmp_path):
     """A line cut before is found by its part nearest the place, what a fix
     before did is left out, and a line one removed is named with it."""
@@ -1415,18 +1463,21 @@ def test_the_largest_network_is_checked_in_a_process_of_its_own(read_children):
 
 def test_50_fixes_of_the_largest_network_are_made_in_a_process_of_its_own(read_children):
     """Within a read's memory and the time a start gives it, as an agent asks
-    them of a page of a check. It names two pairs of lines twice, an end that
-    went past the other line by less than the tolerance and a crossing there:
-    the snap mends both, so the split is left out."""
+    them of a page of a check, with two snaps the check does not name: of ends
+    that went past the line of a crossing by less than the tolerance. The snap
+    mends the crossing too, so its split is left out."""
     from utk_curio.sandbox.isolation import supervisor
     from utk_curio.sandbox.reads import networks
 
     read_children.config.wall_timeout = supervisor.DEFAULT_WALL_TIMEOUT_SECONDS
     table, edits = _largest()
     name, editor = _stored(table), _editor(*edits)
-    status, told = _post(name, {**NETWORK, "editor": editor, "check": {"from": 206}})
+    status, told = _post(name, {**NETWORK, "editor": editor, "check": {"from": 198}})
     assert status == 200, told
-    fixes = [(_snap if one["kind"] == "end" else _split)(one["line"], one["to"]) for one in told["problems"][:networks.MOST_FIXES]]
+    asked = told["problems"][:networks.MOST_FIXES - 2]
+    fixes = [(_snap if one["kind"] == "end" else _split)(one["line"], one["to"]) for one in asked]
+    # The lines that end just past the first crossing and past the fourth.
+    fixes[23:23] = [_snap(asked[at]["to"], asked[at]["line"]) for at in (23, 26)]
 
     status, answer = _post(name, _mending(*fixes, editor=editor))
 
@@ -1434,7 +1485,7 @@ def test_50_fixes_of_the_largest_network_are_made_in_a_process_of_its_own(read_c
     assert read_children.reads() == ["map.network", "map.network"], "no child made the fixes"
     assert [made["kind"] for made in answer["fixes"]] == ["snap-end"] * 25 + ["split"] * 23
     assert [left["fix"] for left in answer["leftOut"]] == ["split"] * 2
-    assert answer["after"]["counts"]["end"] == told["counts"]["end"] - 25
+    assert answer["after"]["counts"]["end"] == told["counts"]["end"] - 23
     assert answer["after"]["lines"] == networks.MOST_LINES + 2 * 23
 
 
