@@ -1101,7 +1101,8 @@ export function autkSourcesFrom(
   // or in a heatmap or a join of its data section. The first table autk-db
   // loads bounds the others (`tablesToLoad`), so a table under the name a Map
   // Editor's map shows it by goes where it does on that map, and an OSM load's
-  // surface, which is known by its name, has that name read or not.
+  // surface, which is known by its name, goes there whether the document reads
+  // it or not.
   const refs = new Set([...documentTableRefs(spec), ...sectionInputRefs(spec)]);
   for (const { frame, also } of [
     ...read.frames.map((frame) => ({ frame, also: inputOf(frame) })),
