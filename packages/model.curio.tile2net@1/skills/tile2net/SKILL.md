@@ -281,7 +281,7 @@ A Simple View wired from it shows those photos.
 - *Tile2Net note: 2 of the 5 windows draw no polygon and no line*, which a run prints and does not stop at: those windows have too few tiles with a picture. Name at least 12 of the 16 tiles of each window that matters, or its id of zoom 17. For a box, it counts the windows at its edge.
 - *The orthophoto window is too large to resample for a single tile*: the photo is far finer than 0.3 m a pixel; load it resampled to about 0.3 m.
 - *max_windows is a whole number of windows, 1 or more*: set the widget to such a number.
-- Screen Tiles' *Need six fresh check blocks and at least one discovery block*: the area holds fewer than seven full blocks of 3 by 3 tiles the screen may use; screen a larger area, or keep fewer tiles out.
+- *Screen Tiles needs at least 7 whole blocks of 3 by 3 tiles with sidewalks*: name a larger area in both nodes, since 7 blocks take 63 tiles, or keep fewer tiles out.
 - *Use a JSON array of excluded z19 x_y strings*: an entry of `excluded` names no tile; write each as its `tile_id`, such as `19/134493/194847`.
 - Screen Tiles' *These are not the tiles this extraction read*: its line of `curio_load_tiles` names other tiles than Extract Sidewalks' did when it last ran. Copy the `tiles` or the `bounds` from there; when both read one map's selection, run Extract Sidewalks again first.
 - *Check the aerial, class and confidence rasters against this extraction*, *Tile counts do not match the supplied class and confidence rasters*, or *Check duplicate or out-of-grid Tile2Net coverage*: Screen Tiles' circles do not hold one photo and the extraction made from it; wire the photo Extract Sidewalks read and Extract Sidewalks itself.
