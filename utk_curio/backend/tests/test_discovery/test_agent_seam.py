@@ -130,6 +130,16 @@ def propose(app, monkeypatch):
     return ask
 
 
+@pytest.fixture()
+def alice(app, user_and_token, shipped_root, monkeypatch):
+    """The account the request is of. A job ends before the request that
+    starts it goes on."""
+    user, _token = user_and_token
+    workers_finish_first(monkeypatch)
+    g.user = user
+    return user
+
+
 class TestTheContracts:
     def test_the_roster_and_search_are_reads(self):
         assert tools.REGISTRY["discovery.sources"].effect == "read"
@@ -748,15 +758,6 @@ class TestAnEndpointIsAdded:
     it: the photo is in the Data Catalog, and no service was asked for
     anything."""
 
-    @pytest.fixture()
-    def alice(self, app, user_and_token, shipped_root, monkeypatch):
-        """The account the request is of. A job ends before the request that
-        starts it goes on."""
-        user, _token = user_and_token
-        workers_finish_first(monkeypatch)
-        g.user = user
-        return user
-
     def test_by_the_row_a_person_confirms(self, alice, asked):
         source_id, resource_id = ENDPOINTS[0]
         said, roster = _said_of(source_id, resource_id), _LazyRoster()
@@ -794,6 +795,68 @@ class TestAnEndpointIsAdded:
         assert asked == []
 
 
+class TestALinkLandsAsTheFileItServes:
+    """A person confirms a row whose link is a portal's file. Such a link has
+    a query, so it is downloaded as it is, through Direct URL. On main it
+    landed as the type its check read, which for these is JSON: a Socrata
+    portal's metadata stands for a link to its data, and so did ArcGIS Hub's,
+    which also sends its GeoJSON files as JSON. A CSV was then a JSON dataset
+    nothing can load, and a map plain JSON. The first four links send the
+    type and the file name here that they sent on 12-23. The last two are an
+    API's, which answers JSON, whatever file its address names."""
+
+    CSV = b"name,city\nHarold Washington,Chicago\n"
+    GEOJSON = json.dumps({"type": "FeatureCollection", "features": [{
+        "type": "Feature", "properties": {"name": "Harold Washington"},
+        "geometry": {"type": "Point", "coordinates": [-87.628, 41.876]},
+    }]}).encode()
+    FILES = "https://hub.arcgis.com/api/v3/datasets"
+
+    @pytest.mark.parametrize("link,sent_as,named,body,kind", [
+        ("https://data.cityofchicago.org/resource/x8fc-8rcq.csv?$limit=50000", "text/csv; charset=UTF-8", None,
+         CSV, "csv"),
+        ("https://data.cityofchicago.org/resource/x8fc-8rcq.geojson?$limit=50000", "application/vnd.geo+json", None,
+         GEOJSON, "geojson"),
+        (f"{FILES}/119af23daa9f4bd18d5f81d79bc269fd_0/downloads/data?format=csv&spatialRefId=6923", "text/csv",
+         "Bike_Lanes_in_Larger_Kansas_Cities.csv", CSV, "csv"),
+        (f"{FILES}/855a63a958ec4eb9b39b89c11edb1b8a_0/downloads/data?format=geojson&spatialRefId=4326",
+         "application/json", "Chicago_zip_code_boundary.geojson", GEOJSON, "geojson"),
+        ("https://data.example.org/branches?limit=10", "application/json", None, b'[{"name": "Harold"}]', "json"),
+        ("https://data.example.org/contents/branches.csv?ref=main", "application/json", None,
+         b'[{"name": "branches.csv", "size": 20}]', "json"),
+    ], ids=["socrata-csv", "socrata-geojson", "arcgis-hub-csv", "arcgis-hub-geojson", "an-api", "an-api-of-files"])
+    def test_a_confirmed_row_lands_as_its_links_file(
+        self, alice, tmp_path, monkeypatch, link, sent_as, named, body, kind,
+    ):
+        sent = {"Content-Type": sent_as}
+        if named:
+            sent["Content-Disposition"] = f'attachment; filename="{named}"'
+
+        def _portal(method, url, headers=None):
+            if url == link:
+                return 200, sent, body, None
+            return 200, {"Content-Type": "application/json"}, b'{"name": "What the portal says of it"}', None
+
+        checked = verify.verify_external_source(link, request_fn=_portal, resolver=lambda host: ["93.184.216.34"])
+        row = {"lane": "external", "name": "What the model calls it", "sourceType": "portal", "url": link,
+               "verification": checked, "access": verify.classify_access(checked, link)["access"]}
+        roster = _LazyRoster()
+        _mint_row_acquirable(row, roster)
+        direct = "source.curio.direct-url@1"
+        assert (row.get("sourceId"), row.get("resourceId"), row.get("acquirable")) == (direct, link, True), row
+
+        answers = tmp_path / "answers"
+        answers.mkdir()
+        (answers / "file").write_bytes(body)
+        (answers / "index.json").write_text(json.dumps({link: {"file": "file", "headers": sent}}), encoding="utf-8")
+        monkeypatch.setenv(transport.ENV_FIXTURES, str(answers))
+        [landed] = acquire._acquire_confirmed_picks([row], roster=roster)
+        assert landed["status"] == "acquired", landed
+        assert UserDatasetRepository(alice).discovery_resource_formats() == {
+            (direct, link): {kind: landed["datasetId"]},
+        }
+
+
 class TestAPortalWhoseHostTheCheckRefuses:
     """A proposal to add a resource of a portal whose host the address check
     refuses is refused, as one the portal could not describe is: its words
@@ -824,4 +887,36 @@ class TestAPortalWhoseHostTheCheckRefuses:
         assert "street-trees:trees-csv" in text, text
         assert f"'{host}'" in text and "non-public address" in text, text
         assert address not in text, text
+
+
+class TestAServiceOfSeveralLayers:
+    """The ArcGIS Hub Open Data source lists a service as one row and has a
+    download of each of its layers alone. So no download of the service is
+    offered, and an agent that proposes one reads how to list its layers; a
+    layer it finds so is offered as any resource is."""
+
+    HUB = "source.esri.hub-opendata@1"
+    #: A recorded service of five layers, the City of Centennial's.
+    SERVICE = "6e5c9e97df7c4077b0f85aabea610896"
+
+    def test_its_proposal_is_refused_with_how_to_list_its_layers(self, shipped_root, fixture_corpus, propose):
+        status, text, card, kept = propose(self.HUB, self.SERVICE, format="csv")
+        assert (status, card, kept) == ("refused", None, None)
+        assert f"{SHIPPED[self.HUB]['name']} has no download of '{self.SERVICE}'" in text, text
+        assert "holds 5 layers" in text and f"search for {self.SERVICE} to list them" in text, text
+
+    def test_a_layer_found_by_that_search_is_proposed(self, shipped_root, fixture_corpus, propose):
+        rows, unavailable = tools._discovery_search_rows({"sourceId": self.HUB, "q": self.SERVICE})
+        assert [row["resourceId"] for row in rows] == [f"{self.SERVICE}_{number}" for number in range(1, 6)]
+        assert ({row["sourceId"] for row in rows}, unavailable) == ({self.HUB}, [])
+        status, text, card, kept = propose(self.HUB, rows[2]["resourceId"], format="csv")
+        assert status == "proposed", text
+        assert card["summary"] == "Download dataset · Bike Lanes & Routes"
+        assert (kept["resourceId"], kept["format"]) == (f"{self.SERVICE}_3", "csv")
+
+    def test_its_row_on_a_card_offers_no_download_and_a_layers_row_does(self, app, shipped_root, fixture_corpus):
+        for resource_id, offered in ((self.SERVICE, None), (f"{self.SERVICE}_3", True)):
+            row = {"name": "Bike lanes", "sourceType": "discovery", "sourceId": self.HUB, "resourceId": resource_id}
+            _mint_row_acquirable(row, _LazyRoster())
+            assert (row.get("acquirable"), row.get("resourceId")) == (offered, resource_id if offered else None)
 

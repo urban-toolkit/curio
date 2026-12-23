@@ -364,8 +364,8 @@ class TestARecordWhoseOnlyPickFailedWaitsForAnotherPick:
 # ── 3. A row its source has no download of ──────────────────────────────────
 
 HUB = "source.esri.hub-opendata@1"
-#: The item the ArcGIS Hub Open Data source's recorded search answers first:
-#: a Document Link, which no export of ArcGIS Hub serves.
+#: An item the ArcGIS Hub Open Data source's recordings describe: a Document
+#: Link, which no export of ArcGIS Hub serves.
 DOCUMENT = "a971ab89a5ca4da2ae44b5f55b06edfd"
 
 

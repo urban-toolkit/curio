@@ -13096,31 +13096,45 @@
     },
     "status": 200
   },
-  "https://hub.arcgis.com/api/v3/datasets/855a63a958ec4eb9b39b89c11edb1b8a_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1": {
-    "file": "download/chicago-zip-boundary.geojson",
-    "headers": {
-      "Content-Type": "application/geo+json"
-    },
-    "status": 200
-  },
-  "https://hub.arcgis.com/api/v3/datasets/a971ab89a5ca4da2ae44b5f55b06edfd": {
-    "file": "arcgis/02.json",
-    "headers": {
-      "Content-Type": "application/json"
-    },
-    "status": 200
-  },
-  "https://hub.arcgis.com/api/v3/datasets/bbb26b7d1870430e8d8c3011435fbd9c_0?fields[datasets]=url": {
+  "https://hub.arcgis.com/api/search/v1/collections/all/items/bbb26b7d1870430e8d8c3011435fbd9c": {
     "file": "arcgis/06.json",
     "headers": {
       "Content-Type": "application/json"
     },
     "status": 200
   },
-  "https://hub.arcgis.com/api/v3/datasets?page[size]=20&page[number]=1&q=bike%20lanes&fields[datasets]=name,description,owner,orgName,modified": {
+  "https://hub.arcgis.com/api/search/v1/collections/all/items?recordId=6e5c9e97df7c4077b0f85aabea610896&fields=layers": {
+    "file": "arcgis/08.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/search/v1/collections/all/items?recordId=a971ab89a5ca4da2ae44b5f55b06edfd&fields=layers": {
+    "file": "arcgis/07.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/search/v1/collections/all/items?recordId=d7d5ac5213cd44669d0046dc0f2601c7&fields=layers": {
+    "file": "arcgis/02.json",
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/search/v1/collections/dataset/items?limit=20&startindex=1&type=Feature%20Service&q=bike%20lanes": {
     "file": "arcgis/01.json",
     "headers": {
       "Content-Type": "application/json"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/v3/datasets/855a63a958ec4eb9b39b89c11edb1b8a_0/downloads/data?format=geojson&spatialRefId=4326&where=1%3D1": {
+    "file": "download/chicago-zip-boundary.geojson",
+    "headers": {
+      "Content-Type": "application/geo+json"
     },
     "status": 200
   },

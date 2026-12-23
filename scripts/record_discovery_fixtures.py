@@ -80,6 +80,14 @@ EXPORT_PLAN = {
     ],
 }
 
+#: The resources described after those, for shapes the search's first row does
+#: not have: on ArcGIS Hub, an item that is no layer (a Document Link), and a
+#: service of several layers, whose description's answer is also the one a
+#: search for the item's id lists its layers from.
+DESCRIBE_PLAN = {
+    "source.esri.hub-opendata@1": ["a971ab89a5ca4da2ae44b5f55b06edfd", "6e5c9e97df7c4077b0f85aabea610896"],
+}
+
 
 def idot_example_files() -> dict[str, str]:
     """Each file of the SAGE-IDOT collections the Data Catalog commits, by
@@ -1076,6 +1084,12 @@ def record(slug_filter: str | None) -> int:
                       f"then {target.made(True) or 'still being made'}")
             except Exception as exc:  # noqa: BLE001 - a portal being down is not a crash
                 print(f"    export of {resource_id} failed: {type(exc).__name__}: {exc}")
+        for resource_id in DESCRIBE_PLAN.get(dir_name, ()):
+            try:
+                detail = provider.describe(resource_id)
+                print(f"    described {resource_id}: {detail.unavailable_reason or 'it downloads'}")
+            except Exception as exc:  # noqa: BLE001
+                print(f"    describe of {resource_id} failed: {type(exc).__name__}: {exc}")
 
     record_storage(slug_filter, index)
     record_services(slug_filter, index)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.parse import parse_qsl
 
 from utk_curio.backend.app.discovery.domain.errors import NoResults, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.parameters import ParameterError
@@ -45,6 +46,17 @@ _EXT = {"csv": "csv", "geojson": "geojson", "json": "json"}
 #: endpoints included, so every export names one. Version 2.1 endpoints take
 #: any limit; the byte cap is what bounds the download.
 EXPORT_LIMIT = 2_147_483_647
+
+#: A link to the older export of a portal's views API, which Socrata switched
+#: off on every portal (it answers 410 since 2026-12-22): the portal, the
+#: dataset, the file's extension and what the link asks.
+_OLD_EXPORT_RE = re.compile(
+    r"^(https://[^/?#]+)/api/views/([a-z0-9]{4}-[a-z0-9]{4})/rows\.(csv|geojson|json)(?:\?([^#]*))?(?:#|$)"
+)
+#: What such a link asks when it is for the whole dataset: how its file is
+#: written, as the portals' own pages ask it. Anything else, such as a
+#: ``query``, may ask for a part.
+_OLD_EXPORT_ASKS = frozenset({"accessType", "bom", "cacheBust", "date", "delimiter", "format", "fourfour"})
 
 #: Column types an area applies to: a point is tested with ``within_box``, a
 #: shape with ``intersects``.
@@ -92,6 +104,24 @@ def metadata_evidence(payload: dict) -> dict:
         if isinstance(c, dict)
     ]
     return out
+
+
+def export_url(site: str, resource_id: str, ext: str) -> str:
+    """Where the portal *site* gives all of the dataset *resource_id* as a file."""
+    return f"{site}/resource/{resource_id}.{ext}?$limit={EXPORT_LIMIT}"
+
+
+def current_link(url: str) -> str:
+    """*url*, or, when it names the export Socrata switched off, where the same
+    dataset's file is now. Other portals' catalogs still list such links, as
+    data.gov.uk does, and so do the pages people copy them from. A link that
+    may ask for a part of the dataset stays as it is: the file is all of it."""
+    old = _OLD_EXPORT_RE.match(url)
+    if old is None:
+        return url
+    site, resource_id, ext, query = old.groups()
+    asked = {name for name, _value in parse_qsl(query or "", keep_blank_values=True)}
+    return url if asked - _OLD_EXPORT_ASKS else export_url(site, resource_id, ext)
 
 
 class SocrataProvider(BaseProvider):
@@ -213,13 +243,12 @@ class SocrataProvider(BaseProvider):
         ext = _EXT.get(chosen)
         if ext is None:
             raise self.unsupported(f"{chosen} export")
-        query = f"$limit={EXPORT_LIMIT}"
+        url = export_url(self.base, resource_id, ext)
         area = (values or {}).get("area")
         if area:
-            query += f"&$where={self.q(self._area_clause(resource_id, area['box']))}"
-        url = self.assert_on_base(f"{self.base}/resource/{resource_id}.{ext}?{query}")
+            url += f"&$where={self.q(self._area_clause(resource_id, area['box']))}"
         return DownloadTarget(
-            url=url,
+            url=self.assert_on_base(url),
             declared_format=chosen,
             filename_hint=f"{resource_id}.{ext}",
         )

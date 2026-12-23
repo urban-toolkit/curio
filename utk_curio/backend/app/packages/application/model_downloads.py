@@ -14,8 +14,8 @@ DDRNet23-Slim's Image Segmentation, whose code calls the Segmentation
 package's ``segment_images``, its type and its Computer vision. It is
 installed through the store's archive install, weights and all, so it is
 checked, hashed and capped as every package is; the packages it names come
-from the shared catalog, and its libraries install by the packages' own path
-(:func:`install_downloaded_model_deps`).
+from the shared catalog, and its libraries install by the packages' own path,
+as an imported package's do (``store_install.install_what_it_needs``).
 
 Its id is ``imported.x<hex>``. A refresh installs over the package it
 replaces, under the same id, so a node naming it runs the new files. A package
@@ -37,7 +37,6 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from utk_curio.backend.app.packages.application import model_packages as packages_model_packages
-from utk_curio.backend.app.packages.application import provisioning as packages_provisioning
 from utk_curio.backend.app.packages.application import store_install as packages_store_install
 from utk_curio.backend.app.packages.builder.factory import rename_model_calls
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
@@ -158,23 +157,6 @@ def install_downloaded_model(
         with open(zipped, "rb") as stream:
             result = packages_store_install.install_package_from_archive(user_key, stream, replace=replace)
     return result.manifest
-
-
-def install_downloaded_model_deps(user_key: str, manifest: PackageManifest) -> dict:
-    """Install what the downloaded model package *manifest* needs: each
-    package it names in ``dependencies.packages`` that the store lacks, from
-    the shared catalog, with that package's libraries (the Segmentation
-    package, whose module its node's code imports), then the libraries it
-    declares, as a sideloaded package's install: reported, not raised
-    (``provisioning.provision_declared_deps``). A package that cannot be had
-    is the report's ``dependencyError``."""
-    try:
-        brought = packages_store_install.bring_needed_packages(user_key, manifest.dir_name)
-    except PackageServiceError as exc:
-        report = packages_provisioning.provision_declared_deps(user_key, manifest.dir_name, manifest)
-        return {**report, "dependencyError": str(exc)}
-    report = packages_provisioning.provision_declared_deps(user_key, manifest.dir_name, manifest)
-    return packages_provisioning.with_brought(report, brought)
 
 
 def upgrade_downloaded_models(user_key: str) -> list[str]:

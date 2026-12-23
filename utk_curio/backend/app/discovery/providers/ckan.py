@@ -29,6 +29,7 @@ from utk_curio.backend.app.discovery.domain.resource import (
     SearchQuery,
 )
 from utk_curio.backend.app.discovery.providers.base import BaseProvider
+from utk_curio.backend.app.discovery.providers.socrata import current_link
 
 #: ``<packageId>:<resourceId>``. CKAN ids are UUIDs, but older instances and
 #: some mirrors use slugs, so this is permissive about the segments while
@@ -246,7 +247,7 @@ class CkanProvider(BaseProvider):
 
     def download_url(self, resource_id: str, fmt: str | None, *, values: dict | None = None) -> DownloadTarget:
         package, match = self._package_and_file(resource_id)
-        url = str(match.get("url") or "")
+        url = current_link(str(match.get("url") or ""))
         if not url:
             raise ResourceNotFound(f"{resource_id} has no download URL")
         chosen = self.pick_format(fmt or _format_of(match))
