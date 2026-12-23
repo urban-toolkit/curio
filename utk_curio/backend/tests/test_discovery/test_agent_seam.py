@@ -825,3 +825,35 @@ class TestAPortalWhoseHostTheCheckRefuses:
         assert f"'{host}'" in text and "non-public address" in text, text
         assert address not in text, text
 
+
+class TestAServiceOfSeveralLayers:
+    """The ArcGIS Hub Open Data source lists a service as one row and has a
+    download of each of its layers alone. So no download of the service is
+    offered, and an agent that proposes one reads how to list its layers; a
+    layer it finds so is offered as any resource is."""
+
+    HUB = "source.esri.hub-opendata@1"
+    #: A recorded service of five layers, the City of Centennial's.
+    SERVICE = "6e5c9e97df7c4077b0f85aabea610896"
+
+    def test_its_proposal_is_refused_with_how_to_list_its_layers(self, shipped_root, fixture_corpus, propose):
+        status, text, card, kept = propose(self.HUB, self.SERVICE, format="csv")
+        assert (status, card, kept) == ("refused", None, None)
+        assert f"{SHIPPED[self.HUB]['name']} has no download of '{self.SERVICE}'" in text, text
+        assert "holds 5 layers" in text and f"search for {self.SERVICE} to list them" in text, text
+
+    def test_a_layer_found_by_that_search_is_proposed(self, shipped_root, fixture_corpus, propose):
+        rows, unavailable = tools._discovery_search_rows({"sourceId": self.HUB, "q": self.SERVICE})
+        assert [row["resourceId"] for row in rows] == [f"{self.SERVICE}_{number}" for number in range(1, 6)]
+        assert ({row["sourceId"] for row in rows}, unavailable) == ({self.HUB}, [])
+        status, text, card, kept = propose(self.HUB, rows[2]["resourceId"], format="csv")
+        assert status == "proposed", text
+        assert card["summary"] == "Download dataset · Bike Lanes & Routes"
+        assert (kept["resourceId"], kept["format"]) == (f"{self.SERVICE}_3", "csv")
+
+    def test_its_row_on_a_card_offers_no_download_and_a_layers_row_does(self, app, shipped_root, fixture_corpus):
+        for resource_id, offered in ((self.SERVICE, None), (f"{self.SERVICE}_3", True)):
+            row = {"name": "Bike lanes", "sourceType": "discovery", "sourceId": self.HUB, "resourceId": resource_id}
+            _mint_row_acquirable(row, _LazyRoster())
+            assert (row.get("acquirable"), row.get("resourceId")) == (offered, resource_id if offered else None)
+

@@ -624,6 +624,13 @@ def _mint_discovery_acquire(
         return "refused", agent_text.message(
             "acquire.describe-failed", name=manifest.name, resource_id=repr(resource_id), exc=exc,
         ), None
+    if detail.get("unavailableReason"):
+        # Described, with no download of its own, as an ArcGIS Hub service of
+        # several layers is: its reason says how to list what does download.
+        return "refused", agent_text.message(
+            "acquire.no-download", name=manifest.name, resource_id=repr(resource_id),
+            reason=detail["unavailableReason"],
+        ), None
 
     offered = [str(f) for f in (detail.get("formats") or [])]
     if fmt and fmt not in offered:
