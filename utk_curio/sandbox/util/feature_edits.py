@@ -178,6 +178,8 @@ class _Layer:
         #: What the map the node feeds calls it when it shows no name of it, and
         #: the input it is the only layer of (``_call_by_place``).
         self.place = self.alone_on = None
+        #: Its place among all that its circle brings (``_layers_by_input``).
+        self.turn = None
 
     @property
     def names(self) -> tuple:
@@ -323,6 +325,7 @@ def _layers_by_input(values):
     if alike:
         _call_by_place(inputs, by_input=True, every=True)
         for layer in layers:
+            layer.turn = layer.place
             layer.name = layer.name or layer.place
     _call_by_place(inputs, by_input=True)
     if not alike:
@@ -393,13 +396,14 @@ def _editable(layer: _Layer) -> bool:
 def _pick_layer(layers, layer_name):
     """The layer the edits apply to: of those called *layer_name*, the first
     the node's map draws, else the first; or the only one there is. A name the
-    map has for none is read as the one the node hands a layer on under."""
+    map has for none is read as the one the node hands a layer on under, then
+    as its place among all that its circle brings."""
     editable = [layer for layer in layers if _editable(layer)]
     drawn = [layer for layer in editable if layer.drawn]
     named = [layer.names[0] for layer in editable if layer.shown or layer.own]
     if layer_name not in (None, ""):
         first = [*drawn, *editable]
-        for names in zip(*((layer.placed and layer.names[0], *layer.names[1:], layer.name) for layer in first)):
+        for names in zip(*((layer.placed and layer.names[0], *layer.names[1:], layer.name, layer.turn) for layer in first)):
             if layer_name in names:
                 return first[names.index(layer_name)]
         if len(editable) == 1 and not editable[0].name and not any(layer_name in layer.names for layer in layers):
@@ -1422,7 +1426,7 @@ def edited_layers(
     on_the_map = not by_input and any(item.names[0] in called and item.names[0] != item.name for item in layers)
     for item in tables:
         if item.own in made_names or on_the_map and not any(table.own in called for table in tables):
-            item.name = item.shown or (item.place if by_input else None)
+            item.name = item.shown or (item.turn or item.place if by_input else None)
     taken = {item.name for item in layers if item.name}
     clash = sorted(made_names & taken)
     if clash:

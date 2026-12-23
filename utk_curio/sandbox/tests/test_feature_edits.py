@@ -608,6 +608,25 @@ class TestByInput:
         out = _edit([roads, value], [{"op": "remove", "layer": called, "ids": [1]}], key="building_id", by_input=True)
         assert [_ids(layer["data"]) for layer in out["data"][-2:]] == left
 
+    def _rows_and_a_table_that_names_itself(self):
+        roads, _ = self._tables()
+        return [roads, [pd.DataFrame({"count": [1, 2]}), _names_itself("walks", 7, 8)]]
+
+    def test_a_table_after_rows_that_names_itself_is_edited_by_its_place_among_them_too(self):
+        """As the edits of a dataflow made before call it, whatever name it
+        gives itself."""
+        out = _edit(self._rows_and_a_table_that_names_itself(), [{"op": "remove", "layer": "input_1_1", "ids": [7]}],
+                    key="osm_id", by_input=True)
+        assert [ids for *_, ids in _handed_on({"data": out["data"][-1:]})] == [[8]]
+
+    def test_a_new_layer_of_the_name_that_table_gives_itself_leaves_each_of_them_a_name(self):
+        """The rows and the table go on by their places, no two alike."""
+        drawn = {"op": "add", "layer": "walks", "id": "w1", "geometry": {"type": "Point", "coordinates": [3, 3]}}
+
+        out = _edit(self._rows_and_a_table_that_names_itself(), [drawn], new_layers=[{"name": "walks", "geometry": "Point"}],
+                    key="osm_id", crs="EPSG:3395", by_input=True)
+        assert [layer["layerName"] for layer in out["data"]] == ["input_0", "input_1", "input_1_1", "walks"]
+
     def test_a_circle_with_nothing_yet_is_left_out_and_none_at_all_says_so(self):
         roads, _ = self._tables()
         out = _edit([None, roads], [], by_input=True)

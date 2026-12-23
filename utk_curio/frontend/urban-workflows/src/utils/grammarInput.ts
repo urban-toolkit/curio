@@ -266,8 +266,7 @@ function rasterFrameOf(
  * for a Python raster (its data is the file's path), the artifact `source`
  * that holds it, with `part` its place in a tuple or a list, and what the
  * sandbox read of it. A raster a Data Pool took out of an artifact names that
- * artifact and its part there itself (`artifact`, `part`; hook/useTableData),
- * and so does one handed on by them alone, with no data (`rasterAsItCame`).
+ * artifact and its part there itself (`artifact`, `part`; hook/useTableData).
  * Null when rasters are not read or there is nothing to say where it is.
  */
 function rasterFrame(
@@ -282,7 +281,7 @@ function rasterFrame(
   }
   const named = typeof item.artifact === "string" && item.artifact !== "";
   const artifact = named ? item.artifact : opts.source;
-  if ((named || typeof item.data === "string") && artifact) {
+  if (typeof item.data === "string" && artifact) {
     const part = named ? (isCount(item.part) ? item.part : undefined) : place.part;
     const payload: RasterPayload = part == null ? { artifact } : { artifact, part };
     rasterElements.set(payload, { ...item, artifact, ...(part == null ? {} : { part }) });

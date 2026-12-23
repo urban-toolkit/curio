@@ -398,7 +398,9 @@ describe('a raster of the input goes on as it came', () => {
     expect(tableNamed(handed, 'density')).toEqual(DENSITY);
   });
 
-  test("from a compute step, a Python node's raster that is all one input brings, which the next node reads", async () => {
+  test("guard: a Python node's raster a compute step hands on takes no name of the next node's other inputs", async () => {
+    // It goes on by its artifact alone, which the next node reads no raster
+    // from: the table on that node's second input is its `input_1`.
     const node = mountNode('compute-beside-a-raster', {
       input: { dataType: 'outputs', data: [ONE_LAYER, { path: 'art-dem', dataType: 'raster' }] },
     });
@@ -408,9 +410,13 @@ describe('a raster of the input goes on as it came', () => {
     expect(node.lastOutput()).toEqual(expect.objectContaining({ code: 'success' }));
     const [handed] = node.handedOn();
     expect(tablesOf(handed).map((table) => table.layerName)).toEqual(['lanes', 'input_1']);
-    expect(autkSourcesFrom(await readAutkInput(handed), {}).rasters).toEqual([
-      { outputTableName: 'input_1', payload: { artifact: 'art-dem' } },
-    ]);
+    inputsByPath.current['art-handed'] = handed;
+    inputsByPath.current['art-streets'] = { dataType: 'geodataframe', data: streets() };
+    const next = await readAutkInput({
+      dataType: 'outputs',
+      data: [{ path: 'art-handed', dataType: 'outputs' }, { path: 'art-streets', dataType: 'geodataframe' }],
+    });
+    expect(autkSourcesFrom(next, {}).tables).toEqual(['lanes', 'input_1']);
   });
 
   test("guard: a compute step hands on a raster its own data section makes, read back from the sandbox's load", async () => {

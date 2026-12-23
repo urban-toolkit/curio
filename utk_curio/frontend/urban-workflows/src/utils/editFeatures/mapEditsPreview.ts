@@ -156,7 +156,8 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
     const mine = source && !edited.has(name) ? edits.filter((edit) => targetOf(edit, settings, only) === name) : [];
     if (source) edited.add(name);
     const key = settings.keys?.[name] ?? settings.key;
-    const held = frame.dataType === "raster" ? rasterAsItCame(frame.payload) : {
+    // A Python raster is read by a text in `data`, its file's, which one that came by its artifact alone lacks.
+    const held = frame.dataType === "raster" ? { data: "", ...rasterAsItCame(frame.payload) } : {
       dataType: source ? "geodataframe" : frame.dataType,
       data: source && mine.length > 0 && key
         ? editedCollection(source.geojsonObject, mine, key)
