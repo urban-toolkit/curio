@@ -1418,9 +1418,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
                 exec_models = resolve_models(run.code, user, run.dataflow_id)
                 if exec_models:
                     exec_model_weights = resolve_fetched_weights(run.code, user, run.dataflow_id)
-                if looked is None:
-                    run_tiles.mark_used(map_tiles.tiles)
-                elif not unavailable:
+                if looked is not None and not unavailable:
                     map_tiles = looked.bring(lambda: _stopped(run))
         words = list(unavailable.values())
         if map_tiles.refused is not None:
