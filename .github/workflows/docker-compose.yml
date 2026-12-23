@@ -1837,7 +1837,7 @@ jobs:
           if [ "$limit" != "cgroup" ]; then
             echo "::error::the stack's nodes get no cgroup at their budget (/version reported memory_limit '${limit:-nothing}')" >&2
             docker run --rm -v "$PWD:/w" -w /w alpine sh -c \
-              'grep -i "node memory" .curio/messages.log 2>/dev/null | tail -5' >&2 || true
+              'grep -i cgroup .curio/messages.log 2>/dev/null | tail -5' >&2 || true
             exit 1
           fi
           echo "OK: the sandbox reports each node's memory limit = cgroup"
