@@ -180,6 +180,11 @@ def preserve_unedited_sources(
     return out
 
 
+# What a template says of the document its nodes draw, a chart's or a map's: a
+# node of another editor saved in its place takes none of it over.
+_OF_A_DOCUMENT = frozenset({"behavior", "grammarId", "bidirectional", "view"})
+
+
 @dataclass(frozen=True)
 class _InstalledBase:
     """What a Save As draft is laid over: the target package as installed."""
@@ -217,9 +222,15 @@ def _onto_installed_package(
             if isinstance(t, dict) and isinstance(t.get("id"), str)
         }
 
+    def onto_its_namesake(template: dict) -> dict:
+        installed = base_templates.get(template["id"], {})
+        if installed.get("editor") == "grammar" and template.get("editor", "grammar") != "grammar":
+            installed = {key: value for key, value in installed.items() if key not in _OF_A_DOCUMENT}
+        return {**installed, **template}
+
     base_templates = by_id(base.get("templates") or base.get("kinds"))
     draft_templates = by_id(manifest.get("templates") or manifest.get("kinds"))
-    templates = [{**base_templates.get(tid, {}), **t} for tid, t in draft_templates.items()]
+    templates = [onto_its_namesake(t) for t in draft_templates.values()]
     templates += [t for tid, t in base_templates.items() if tid not in draft_templates]
     merged = {**base, **manifest, "templates": templates}
     merged.pop("kinds", None)
