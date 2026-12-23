@@ -102,22 +102,11 @@ def held(digest: str, tiles: Iterable[Tile], *, now: float | None = None) -> dic
     return found
 
 
-def read(digest: str, tile: Tile, *, now: float | None = None) -> tuple[bytes, str] | None:
-    """A tile's picture and its ending, marked as used now, or None when it is
-    not here."""
-    now = time.time() if now is None else now
-    for ext in EXTS:
-        path = _place(digest, tile) / file_name(tile, ext)
-        try:
-            with open(path, "rb") as handle:
-                data = handle.read()
-                status = os.fstat(handle.fileno())
-        except OSError:
-            continue  # not here under this ending, or not to be read
-        if data:
-            _mark_used(path, status, now)
-            return data, ext
-    return None
+def file_of(digest: str, tile: Tile, *, now: float | None = None) -> Path | None:
+    """The path of a tile's file, marked as used now, or None when it is not
+    here."""
+    here = held(digest, [tile], now=now).get(tile)
+    return None if here is None else _place(digest, tile) / file_name(tile, here.ext)
 
 
 def folder(digest: str, tile: Tile) -> exec_folders.Folder:
@@ -245,5 +234,5 @@ def _entries(path) -> Iterator[os.DirEntry]:
 
 __all__ = [
     "DEFAULT_CAP_GB", "ENV_CAP", "EXTS", "FOLDER", "Held", "IN_HAND_S", "LEFT_BEHIND_S", "TileNotKept",
-    "USED_EVERY_S", "cap_bytes", "file_name", "folder", "held", "keep", "read", "root", "sweep",
+    "USED_EVERY_S", "cap_bytes", "file_name", "file_of", "folder", "held", "keep", "root", "sweep",
 ]

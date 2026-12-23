@@ -10,6 +10,12 @@ source's root), and only then is anything read. What is served:
 - ``poster``: a video's frame;
 - ``original``: the file itself, when a browser can show or play its format.
 
+A photo its service gives as map tiles names none of them in its index: every
+tile it offers is a file of it (:func:`_locate_tile`), whose ``thumb`` is the
+tile itself. The server asks no service for a tile to show it: a page gets the
+address of one that is not here (:attr:`Located.address`), and asks for it
+itself.
+
 Every type is decided from the file's own first bytes against an allowlist, so
 a file named ``.jpg`` that holds HTML is refused rather than served. A file is
 opened once: the open file whose first bytes were read is the one served or
@@ -49,7 +55,9 @@ from utk_curio.backend.app.discovery.domain.errors import (
     FolderBeingHandedOver,
     ResourceNotFound,
 )
-from utk_curio.backend.app.discovery.infrastructure import media_dirs
+from utk_curio.backend.app.discovery.domain.request_form import request_digest
+from utk_curio.backend.app.discovery.infrastructure import media_dirs, tile_store
+from utk_curio.common.tile_grid import TileError, tile_of_file
 from utk_curio.sandbox.reads.media import sniff  # noqa: F401 - sniff is media's API too
 
 logger = logging.getLogger(__name__)
@@ -141,13 +149,15 @@ index_cache = _IndexCache()
 class Located:
     dataset_id: str
     row: IndexRow
-    #: A readable path on this machine of a source's file, read in place;
-    #: None for a file in a media folder (:attr:`held`) and for a bucket file
-    #: that is not on this machine.
+    #: A readable path on this machine of a source's file, read in place, or
+    #: of a photo's map tile in the server's store; None for a file in a media
+    #: folder (:attr:`held`) and for a bucket file or a map tile that is not
+    #: on this machine.
     local: Path | None
     provider: Any
     #: Why a file of a bucket read in place is not readable: the bucket's
-    #: mount is down, or the file is not in the bucket. None otherwise.
+    #: mount is down, or the file is not in the bucket; or that a map tile is
+    #: not on this machine. None otherwise.
     problem: str | None = None
     #: For a file a run derived: the store whose media folder holds the
     #: run's folder, and that folder's name (:func:`_locate_derived`).
@@ -163,6 +173,8 @@ class Located:
     #: again. A file it refuses for it answers 503
     #: (:class:`DrawingUnavailable`), not 415.
     mount_down: bool = False
+    #: For a photo's map tile, here or not: where its service gives it.
+    address: str | None = None
 
 
 def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, to_draw: bool = False) -> Located:
@@ -194,7 +206,10 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, t
     look-up there that cannot be made now answers 503, in words that say the
     file cannot be drawn now, with *to_draw*, for its thumbnail or its
     poster, or opened now, for the file itself (:func:`_looked_up_now`).
+    A map tile of a photo, and the source of a file derived from one, is
+    found by what its id says, not in the index (:func:`_locate_tile`).
     """
+    from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
     from utk_curio.backend.app.discovery.application import bucket_mount_sources
     from utk_curio.sandbox.util.collections import DERIVED_ID_RE
 
@@ -202,8 +217,14 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, t
     path = item.get("path")
     if not path or not os.path.isfile(path):
         raise ResourceNotFound(f"{dataset_id!r} has no index on disk")
-    rows = index_cache.rows(path)
     derived = DERIVED_ID_RE.match(file_id)
+    if is_photo_of_tiles(item.get("collection")):
+        found = _locate_tile(service, dataset_id, item["collection"], manifest, derived[1] if derived else file_id)
+        if not derived:
+            return found
+        rows = {found.row.file_id: found.row}
+    else:
+        rows = index_cache.rows(path)
     if derived:
         return _locate_derived(service, dataset_id, rows, file_id, *derived.groups(), kept=kept, to_draw=to_draw)
     row = rows.get(file_id)
@@ -226,6 +247,27 @@ def locate(service, dataset_id: str, file_id: str, *, kept: str | None = None, t
         return Located(dataset_id=dataset_id, row=row, local=None, provider=provider, problem=problem,
                        mount_down=mount.state == "down")
     return _cached(service.collection_store(item), dataset_id, row, provider, to_draw=to_draw)
+
+
+def _locate_tile(service, dataset_id: str, block: dict, manifest, file_id: str) -> Located:
+    """The map tile *file_id* names, when the photo whose ``collection`` is
+    *block* offers it (``TileSpec.offers``), as its source, *manifest*, has it
+    now; anything else is not found. A tile a run brought is read where the
+    server keeps it, and marked as used (``tile_store.file_of``). Nothing is
+    asked for one that is not here: its address is all there is of it."""
+    photo = manifest.resource(block.get("resource") or block.get("resourceId"))
+    try:
+        tile = tile_of_file(file_id)
+    except TileError:
+        tile = None
+    if tile is None or photo is None or photo.request is None or not photo.request.tile.offers(tile):
+        raise ResourceNotFound(f"{file_id!r} is not a file of {dataset_id!r}")
+    local = tile_store.file_of(request_digest(manifest.provider.base_url, photo.request), tile)
+    return Located(
+        dataset_id=dataset_id, row=IndexRow(file_id, tile.tile_id, "", "image", 0, ""), local=local, provider=None,
+        problem=None if local else f"{tile.tile_id} is not on this machine",
+        address=service._service_for(manifest).tile_address(photo, tile),
+    )
 
 
 def _cached(store: str, dataset_id: str, row: IndexRow, provider, *, to_draw: bool = False) -> Located:
@@ -500,8 +542,8 @@ def original(found: Located):
 def on_this_machine(found: Located) -> Located:
     """*found*, when its file is on this machine: in a media folder
     (:attr:`Located.held`), or a source's file read in place, a mounted
-    bucket's among them. A bucket's file that is not is refused, and nothing
-    is fetched: 503 while its bucket's mount is down
+    bucket's among them. A bucket's file or a map tile that is not is
+    refused, and nothing is fetched: 503 while its bucket's mount is down
     (:attr:`Located.mount_down`), else 415, saying why, or to cache the
     collection's files first."""
     if found.held is None and found.local is None:

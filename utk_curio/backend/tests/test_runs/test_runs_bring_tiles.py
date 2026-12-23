@@ -28,12 +28,12 @@ from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
 from utk_curio.backend.app.datasets.service import DatasetCatalogService
 from utk_curio.backend.app.discovery.application import cache_collection, source_tiles
 from utk_curio.backend.app.discovery.application.tile_rules import REFUSED, Answer
-from utk_curio.backend.app.discovery.infrastructure import storage, tile_store, transport
+from utk_curio.backend.app.discovery.infrastructure import storage, transport
 from utk_curio.backend.app.execution import node_exec, play_progress, tile_words
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, linked, names_of
-from utk_curio.backend.tests._support.tile_service import PICTURE
+from utk_curio.backend.tests._support.tile_service import PICTURE, picture_of
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
     alice,
@@ -404,7 +404,7 @@ def test_a_play_keeps_the_pictures_a_service_sends_with_the_ending_of_each(clien
     [came] = body["tiles"][photo]["calls"].values()
     assert body["tiles"][photo]["store"] == digest
     assert came == [[tile.tile_id, ext] for tile, ext in zip(tiles, ("jpg", "jpg", "png"))]
-    kept = [tile_store.read(digest, tile) for tile in tiles]
+    kept = [picture_of(digest, tile) for tile in tiles]
     assert [ext for _data, ext in kept] == ["jpg", "jpg", "png"]
     assert _used(alice) == [sum(len(data) for data, _ext in kept)]
 
