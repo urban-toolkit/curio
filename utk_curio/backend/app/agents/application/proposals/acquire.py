@@ -29,12 +29,18 @@ log = logging.getLogger(__name__)
 
 def _acquire_format(row: dict) -> str | None:
     """The format to download a confirmed row as, when it can be named: a
-    ``direct`` row's from the content type the probe saw, a connector row's
-    from its own ``format`` when that is one the Discovery Catalog accepts,
-    else from its link's extension when the link names the row's resource,
-    as a portal's coordinate minted from a link has it: Chicago's
-    ``/resource/x8fc-8rcq.geojson`` downloads as GeoJSON, where the portal's
-    first format is CSV."""
+    ``direct`` row's from the content type the probe saw, unless that is
+    JSON, a connector row's from its own ``format`` when that is one the
+    Discovery Catalog accepts, else from its link's extension when the link
+    names the row's resource, as a portal's coordinate minted from a link has
+    it: Chicago's ``/resource/x8fc-8rcq.geojson`` downloads as GeoJSON, where
+    the portal's first format is CSV.
+
+    JSON does not say what a link's file is: a portal's metadata, which
+    stands for a link to its data (``verify._refine_with``), is JSON whatever
+    the file is, and many a server sends GeoJSON as JSON. Such a ``direct``
+    row names no format, and its download reads one from the link's
+    extension, else from the file's own name, content type and first bytes."""
     from utk_curio.backend.app.discovery.domain import formats
     from utk_curio.backend.app.discovery.domain.manifest import DISCOVERY_ACQUIRABLE_FORMATS
 
@@ -42,7 +48,7 @@ def _acquire_format(row: dict) -> str | None:
         {"Content-Type": str((row.get("verification") or {}).get("contentType") or "")}
     ))
     if probed and row.get("resourceId") == row.get("url"):
-        return probed
+        return None if probed == "json" else probed
     named = str(row.get("format") or "").strip().lower()
     if named in DISCOVERY_ACQUIRABLE_FORMATS:
         return named
