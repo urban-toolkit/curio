@@ -220,8 +220,9 @@ def test_what_no_picture_covers_is_no_data_and_never_black_ground(seg, network, 
     [window] = network.windows
     assert not window[:, ~covered].any(), "the network was given what a picture hides"
     fractions = made.coverage["coverage_fraction"].to_dict()
-    assert fractions.pop(f"19/{half[0]}/{half[1]}") == 0.5
-    assert fractions.pop(f"19/{missing[0]}/{missing[1]}") == 0
+    of_half, of_missing = [fractions.pop(f"19/{column}/{row}") for column, row in (half, missing)]
+    assert of_half == 0.5
+    assert of_missing == 0
     assert f"19/{unnamed[0]}/{unnamed[1]}" not in fractions
     assert list(fractions.values()) == [1] * 13
 
@@ -658,7 +659,8 @@ def test_the_same_tiles_of_two_accounts_make_the_same_run(six_windows):
     assert ours["segmentation_id"] == anothers["segmentation_id"]
     run_ids = [made["provenance"].run_id[0] for made in (six_windows.of_tiles, six_windows.of_anothers)]
     assert run_ids[0] == run_ids[1]
-    assert [recipe["imagery"].pop("source") for recipe in (ours, anothers)] == [PHOTO, ANOTHER]
+    photos = [recipe["imagery"].pop("source") for recipe in (ours, anothers)]
+    assert photos == [PHOTO, ANOTHER]
     assert ours == anothers and ours["imagery"]["tiles"] == 96
     assert "each after the id of its zoom-17 tile" in ours["imagery"]["hash_recipe"]
     said = six_windows.of_tiles["provenance"].recipe[0]
