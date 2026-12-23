@@ -16,7 +16,8 @@ the network and the walk's two places are pinned to the dataflow's dashboard.
 Tile2Net itself runs on the server, on its GPU when there is one. The first run on a Curio downloads the
 model's weights, 578 MB, and the 256 tiles of the photo that the blocks of this example hold, which the
 county's service sends in half a minute on a good day and in ten minutes or more on a slow one. With both
-there, those blocks take the model about three minutes on a CPU and far less on a GPU: on dev.urbantk.org's, the whole dataflow takes about 25 s.
+there, those blocks take the model about three minutes on a CPU and far less on a GPU:
+on dev.urbantk.org's, the whole dataflow takes about 25 s.
 
 ## Pipeline overview
 
