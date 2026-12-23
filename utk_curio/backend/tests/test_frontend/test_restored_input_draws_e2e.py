@@ -134,7 +134,7 @@ def _play_save_and_reopen(page, app_frontend, session: dict, producer_id: str) -
 def _is_saved_with_no_document(current_server: str, session: dict, node_id: str, when: str) -> None:
     """Nobody has written *node_id*, and the dataflow says so *when*."""
     saved = api_json(f"{current_server}/api/projects/{session['project']['id']}", session["token"])
-    content = next(n["content"] for n in saved["spec"]["dataflow"]["nodes"] if n["id"] == node_id)
+    content = next(n.get("content") or "" for n in saved["spec"]["dataflow"]["nodes"] if n["id"] == node_id)
     assert content.strip() in ("", "{}"), f"{when}, {node_id} holds a document that nobody wrote: {content}"
 
 
