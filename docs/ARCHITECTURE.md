@@ -887,11 +887,11 @@ whose code is its only state: one call of `curio_edit_features`
 - `edit_features` matches features by their id column, never by position, edits
   an Autark node's GeoJSON layers in place and a table as a table, and hands on
   every other feature, property and layer as it came. It takes any input the map
-  draws. With a raster by its file or a value among the layers, which no
-  envelope holds, it hands on a dict by the names the map shows, or a list where
-  an item has none, and a dict of tables stays a dict (`_handed_on`). Jest and
-  pytest compare what the map draws and what a run hands on, by
-  `mapEditsHandOn.cases.json`. A date or a time an `add`, a
+  draws (`_handed_on`): a dict of tables stays a dict, and a raster by its file or
+  a value among the layers goes on in a dict by the names the map shows, or in a
+  list when an item has none. `mapEditsHandOn.cases.json` holds what the map
+  draws of an input's edits and what the run hands on, and Jest and pytest each
+  check their side. A date or a time an `add`, a
   `set` or an `add_column` writes into a table is read as its column holds it
   (`_time_cell`), so the column keeps its type; a text that reads as none is
   written as it is, and a duration is cut to a whole count of its column's unit,
