@@ -623,10 +623,9 @@ class _SettlingPage(_StubPage):
 
 
 class TestWhatACaptureWaitsFor:
-    def test_a_data_pool_reading_its_preview(self, expected_dir, monkeypatch):
-        # Until the server's preview of its input comes, a Data Pool shows its
-        # own table, with its interacted column, under "Loading preview...",
-        # and its body says data-curio-preview="loading": not the pool's frame.
+    @pytest.fixture()
+    def waited_before(self, expected_dir, monkeypatch) -> list[list[str]]:
+        """What each capture of one frame had waited for by then."""
         monkeypatch.setattr(e2e_utils, "MINT_BASELINES", True)
         monkeypatch.setattr(e2e_utils, "_wait_for_webfont", lambda page: True)
         page = _SettlingPage()
@@ -646,6 +645,19 @@ class TestWhatACaptureWaitsFor:
             allow_running=True,
         )
         assert waited_before, "nothing was captured"
+        return waited_before
+
+    def test_a_data_pool_reading_its_preview(self, waited_before):
+        # Until the server's preview of its input comes, a Data Pool shows its
+        # own table, with its interacted column, under "Loading preview...",
+        # and its body says data-curio-preview="loading": not the pool's frame.
         assert any('[data-curio-preview="loading"]' in script for script in waited_before[0]), (
             f"the capture did not wait for a Data Pool's preview: it waited for {waited_before[0]!r}"
+        )
+
+    def test_an_autark_map_getting_its_map_tiles(self, waited_before):
+        # A map draws its map tiles as they come, after its node says Done: a
+        # capture before the last of them shows part of its image.
+        assert any("__curio_mapDrawing" in script for script in waited_before[0]), (
+            f"the capture did not wait for a map's tiles: it waited for {waited_before[0]!r}"
         )

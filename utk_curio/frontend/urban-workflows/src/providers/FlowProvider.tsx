@@ -23,6 +23,7 @@ import { useGraphEdits, type AppliedCodeDoc } from "./flow/useGraphEdits";
 import { useDashboardPins, useDashboardPinSave } from "./flow/useDashboardPins";
 import { usePlayAll } from "./flow/usePlayAll";
 import type { PlayAllState } from "./flow/usePlayAll";
+import type { Emitted } from "./flow/runLevels";
 import { useApplyOutput } from "./flow/useApplyOutput";
 import { useInteractions } from "./flow/useInteractions";
 import { useSelectionTags, type SelectionTagRoom } from "./flow/useSelectionTags";
@@ -52,6 +53,7 @@ import type { DataflowDocProvider } from "./collab/docProvider";
 import { canvasRole } from "./collab/participants";
 import { numberedName } from "./collab/presence";
 import { agentsDataflowId } from "../services/agents/agentEditors";
+import { RUN_STARTED_EVENT } from "../services/runs/runsApi";
 import { getCurrentProjectId, subscribe as onOpenedDataflow } from "../registry/projectPackagesStore";
 import { useProvenanceContext } from "./ProvenanceProvider";
 import { useUserContext } from "./UserProvider";
@@ -248,7 +250,9 @@ const FlowProvider = ({
     // Data Pool never records a success on node.data.output, so this is how
     // playNodesUpTo tells it is current (#479): its input is
     // still the object it emitted for. Every delivery builds a new one.
-    const emittedForInputRef = useRef(new Map<string, unknown>());
+    // Beside it, what made the results the node read then (runLevels.madeFrom),
+    // which a load sets too for each result it restores.
+    const emittedForInputRef = useRef(new Map<string, Emitted>());
     const markNodeExecutedRef = useRef<(nodeId: string) => void>(() => {});
     const markNodeStaleRef = useRef<(nodeId: string) => void>(() => {});
     const markNodeErroredRef = useRef<(nodeId: string) => void>(() => {});
@@ -460,6 +464,7 @@ const FlowProvider = ({
         docBridgeRef,
         flushOutputsRef: flushInstallSyncRef,
         recordSourcesRef: savePinChangeRef,
+        emittedForInputRef,
     });
 
     markNodeExecutedRef.current = workflowOps.markNodeExecuted;
@@ -574,12 +579,12 @@ const FlowProvider = ({
     // canvas's runs and a dashboard viewer's.
     const stepOutcomes = useStepOutcomes({
         reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-        markNodeErroredRef, workflowNameRef, nodeExecProv,
+        markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
     });
     const serverRun = useServerRun({
         reactFlow, setNodes, showToast,
         keepDataflow: keepRunDataflow,
-        applyNewOutput, setOutputs, hydrateRestoredOutputs, markNodeErroredRef,
+        applyNewOutput, setOutputs, hydrateRestoredOutputs, markNodeExecutedRef, markNodeErroredRef,
         playNodes, playAllStateRef, emittedForInputRef, outputsRef, workflowNameRef,
         nodeExecProv, flushInstallSyncRef,
         surfaceInstallWarnings: workflowOps.surfaceInstallWarnings,
@@ -627,19 +632,28 @@ const FlowProvider = ({
     const stopRuns = () => { autoRunner.dropWaiting(); cancelRun(); serverRun.stopRun(); };
     // Opening another dataflow leaves a run on the server going.
     const leaveRuns = () => { autoRunner.dropWaiting(); cancelRun(); serverRun.detachRun(); };
+    // The dataflow whose runs on the server show here.
+    const runsOf = runsOnServer ? agentsDataflowId(role, workflowOps.projectId, opened) : null;
     // An invited editor's canvas follows the editor's last run of the
     // dataflow once its room says it edits it, as the owner's load does
     // (ProjectLoader): a run still going is followed, and one waiting for a
     // tab offers to finish it. Once for each dataflow.
-    const editorRunsOf = runsOnServer && role === "editor"
-        ? agentsDataflowId(role, workflowOps.projectId, opened)
-        : null;
+    const editorRunsOf = role === "editor" ? runsOf : null;
     const attachedRunsOfRef = useRef<string | null>(null);
     useEffect(() => {
         if (!editorRunsOf || attachedRunsOfRef.current === editorRunsOf) return;
         attachedRunsOfRef.current = editorRunsOf;
         void serverRun.attachLatestRun(editorRunsOf);
     }, [editorRunsOf]);
+    // A run one of this account's programs starts shows here as it goes.
+    const followStartedRef = useRef(serverRun.followStarted);
+    followStartedRef.current = serverRun.followStarted;
+    useEffect(() => {
+        if (!runsOf || typeof collab.onRemote !== "function") return;
+        return collab.onRemote(RUN_STARTED_EVENT, (told: any) => {
+            if (told?.projectId === runsOf && told.userId === user?.id) void followStartedRef.current(told.runId);
+        });
+    }, [collab.onRemote, runsOf, user?.id]);
 
     const nodeActionsValue = useMemo<NodeActionsContextProps>(() => ({
         workflowNameRef,

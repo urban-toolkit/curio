@@ -37,7 +37,6 @@ from __future__ import annotations
 import json
 
 from utk_curio.backend.app.agents.domain import agent_text
-from utk_curio.backend.app.agents.domain.contracts import AUTK_TEMPLATE
 from utk_curio.backend.app.execution import code_references, run_plan
 
 #: The type a saved dataflow gives an interaction edge, as the rule names it.
@@ -327,14 +326,16 @@ def document_views(content: object) -> list[dict] | None:
     return views
 
 
-def interaction_view_errors(plan: dict, type_of_endpoint, document_of_endpoint) -> list[str]:
+def interaction_view_errors(plan: dict, type_of_endpoint, templates: dict, document_of_endpoint) -> list[str]:
     """Corrective errors for the views the plan's interaction edges name
     (``fromView`` at the ``from`` node, ``toView`` at the ``to`` node): each
     must be, by its ``id``, a map or a plot of the Autark node at that end, a
-    node of several views, whose dot the edge then joins (``in/out@<id>``). A
-    node the plan adds has no document yet: a view named on one is what the
-    plan asks of it, so its intent names that id. ``type_of_endpoint(endpoint)``
-    gives a plan ref's or an existing node's (possibly versioned) template id,
+    node of several views, whose dot the edge then joins (``in/out@<id>``).
+    Its row of the *templates* roster makes it an Autark node, by the behavior
+    it names, a package's own as much as the built-in one. A node the plan
+    adds has no document yet: a view named on one is what the plan asks of it,
+    so its intent names that id. ``type_of_endpoint(endpoint)`` gives a plan
+    ref's or an existing node's (possibly versioned) template id,
     ``document_of_endpoint(endpoint)`` an existing node's document."""
     errors: list[str] = []
     for i, edge in enumerate(plan.get("edges", []) or []):
@@ -346,7 +347,7 @@ def interaction_view_errors(plan: dict, type_of_endpoint, document_of_endpoint) 
                 continue
             endpoint = edge[end]
             node_type = strip_type_version(type_of_endpoint(endpoint))
-            if node_type != AUTK_TEMPLATE:
+            if template_behavior(templates, node_type) != MAP_BEHAVIOR:
                 errors.append(agent_text.message(
                     "topology.view-not-on-views", i=i, field=field, view=repr(view), endpoint=repr(endpoint),
                     node_type=template_suffix(node_type) or "untyped",

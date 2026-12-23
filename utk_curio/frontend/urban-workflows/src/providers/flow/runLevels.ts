@@ -2,7 +2,8 @@
 // nodes it runs one after another, and the nodes a play runs.
 import type { Edge, Node } from "reactflow";
 import { isInteractionEdge, type EdgeLike } from "../../contracts/interactionEdges";
-import { runKeyOf } from "../../utils/references/runKeys";
+import { isPassThroughNode } from "../../utils/dashboardLayout";
+import { resultKeysOf, runKeyOf } from "../../utils/references/runKeys";
 
 /** The edges a run orders nodes by: every edge but a two-way interaction link (contracts/interactionEdges). */
 export function directedEdgesOf<E extends EdgeLike>(edges: E[]): E[] {
@@ -51,6 +52,35 @@ export function computeTopologicalLevels(nodes: Node[], edges: Edge[]): string[]
     return levels;
 }
 
+/** What a node's last output came from. */
+export interface Emitted {
+    /** The input the node held when it handed its output on; not set for a restored result. */
+    input?: unknown;
+    /** What made the results it read, when known. */
+    madeFrom?: Map<string, string>;
+}
+
+/**
+ * What made the results *nodeId* reads: each node above it with its run key
+ * (*keys*), and each connection that brings a result down to it.
+ */
+export function madeFrom(nodeId: string, edges: Edge[], keys: Map<string, string>): Map<string, string> {
+    const directedEdges = directedEdgesOf(edges);
+    const made = new Map<string, string>();
+    const reached = new Set([nodeId]);
+    // The set grows as it is walked, up to the sources.
+    for (const id of reached) {
+        for (const { source, target } of directedEdges) {
+            const key = keys.get(source);
+            if (target !== id || key === undefined) continue;
+            reached.add(source);
+            made.set(source, key);
+            made.set(`${source}->${id}`, "");
+        }
+    }
+    return made;
+}
+
 /**
  * The nodes playing *target* runs: the node, or every node of a list (a
  * scenario's levers, #662), and each ancestor whose output cannot be reused.
@@ -61,7 +91,7 @@ export function nodesToRunUpTo(
     target: string | readonly string[],
     currentNodes: Node[],
     currentEdges: Edge[],
-    emittedForInput: Map<string, unknown>,
+    emittedForInput: Map<string, Emitted>,
 ): { ancestorIds: Set<string>; willRun: Set<string> } {
     const targets = typeof target === "string" ? [target] : [...target];
     const directedEdges = directedEdgesOf(currentEdges);
@@ -93,9 +123,19 @@ export function nodesToRunUpTo(
     // data. `executedCode` (mirrored in useNodeState) is the source that
     // produced the current output, so a mismatch means re-run.
     //
+    // Nor is its own code enough: a node above it can have run alone with other
+    // code since, or another node feeds it now. What made the results it read
+    // is compared, never the outputs themselves, which every run names anew: a
+    // node that ran again with nothing changed leaves the results below it in
+    // use.
+    //
     // The last clause is what makes invalidation transitive - a node feeding
     // off a re-running ancestor must re-run too, or it would pass the old
     // artifact down while its parent computed a new one.
+    const resultKeys = resultKeysOf(currentNodes);
+    // A chart, a pool or a map of its input hands the data on as it came, so
+    // its own code changes no result below it.
+    const handsOn = new Set(currentNodes.filter(isPassThroughNode).map(n => n.id));
     const ancestorNodes = currentNodes.filter(n => ancestorIds.has(n.id));
     const ancestorEdges = currentEdges.filter(
         e => ancestorIds.has(e.source) && ancestorIds.has(e.target)
@@ -118,8 +158,8 @@ export function nodesToRunUpTo(
             // write one there, an emission for the input the node still
             // has. A node whose last run failed always runs again.
             const outputCode = node.data.output?.code;
-            const emittedCurrent =
-                emittedForInput.has(nodeId) && emittedForInput.get(nodeId) === node.data.input;
+            const emitted: Emitted = emittedForInput.get(nodeId) ?? {};
+            const emittedCurrent = "input" in emitted && emitted.input === node.data.input;
             const neverSucceeded =
                 outputCode !== "success" && !(outputCode !== "error" && emittedCurrent);
             // #662: the key covers the node's widget values and its selection
@@ -128,6 +168,12 @@ export function nodesToRunUpTo(
             const codeChanged =
                 node.data.executedCode !== undefined &&
                 node.data.executedCode !== runKeyOf(node.data.code, node.data.widgets, node.data.selections);
+            const made = handsOn.has(nodeId) ? undefined : emitted.madeFrom;
+            const madeNow = madeFrom(nodeId, currentEdges, resultKeys);
+            const aboveChanged = made !== undefined && (
+                made.size !== madeNow.size ||
+                [...madeNow].some(([what, key]) => made.get(what) !== key && !handsOn.has(what))
+            );
             const upstreamRerunning = ancestorEdges.some(
                 e => e.target === nodeId && willRun.has(e.source)
             );
@@ -135,6 +181,7 @@ export function nodesToRunUpTo(
                 targets.includes(nodeId) ||
                 neverSucceeded ||
                 codeChanged ||
+                aboveChanged ||
                 upstreamRerunning
             ) {
                 willRun.add(nodeId);

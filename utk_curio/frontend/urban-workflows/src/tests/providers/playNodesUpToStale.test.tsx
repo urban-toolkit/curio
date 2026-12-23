@@ -78,6 +78,7 @@ import FlowProvider, { useFlowContext } from '../../providers/FlowProvider';
 import { NodeType, SupportedType } from '../../constants';
 import { registerNode } from '../../registry/nodeRegistry';
 import type { NodeDescriptor } from '../../registry/types';
+import { runKeyOf } from '../../utils/references/runKeys';
 
 // The Data Pool as the shipped manifest declares its input (`[1,n]`), so it
 // holds a value per circle and reads several as one bundle.
@@ -367,5 +368,132 @@ describe('playNodesUpTo: Data Pool, alone and fed through several circles (#479)
     await play('B');
 
     expect(triggerExecOf('M')).toBe(1);
+  });
+});
+
+/**
+ * The rule these keep: a result above the played node is reused until what made
+ * it changes, whatever ran again above it. A run names its output anew every
+ * time, so a new output is no change.
+ */
+describe('playNodesUpTo: what a play reuses above its node', () => {
+  const LOADER = 'curio.builtin/data-loading';
+  const CHART = 'curio.builtin/vis-vega';
+  const widgets = (value: number) => [{ name: 'size', type: 'number', default: 1, value }];
+  const selections = (id: number) => [{ name: 'picked', node: 'chart', column: 'id', ids: [id] }];
+  let runs = 0;
+
+  const dataOf = (id: string): any => api.nodes.find((n: any) => n.id === id)!.data;
+
+  /** *id* runs with *changes* made to it: its result is stamped with what it
+   *  ran, as useNodeState stamps it. A chart hands its input on. */
+  async function run(id: string, changes: Record<string, unknown> = {}) {
+    const data = Object.assign(dataOf(id), changes);
+    data.executedCode = runKeyOf(data.code, data.widgets, data.selections);
+    const output = data.nodeType === CHART ? data.input : { path: `${id}-${++runs}`, dataType: 'dataframe' };
+    await act(async () => {
+      api.applyNewOutput({ nodeId: id, output } as any);
+    });
+    await flush();
+  }
+
+  /** Plays *target*, each node the play starts running to its end: those nodes, in order. */
+  async function play(target: string): Promise<string[]> {
+    const before = new Map(api.nodes.map((n: any) => [n.id, triggerExecOf(n.id)]));
+    const ran: string[] = [];
+    const started = () =>
+      api.nodes.find((n: any) => !ran.includes(n.id) && triggerExecOf(n.id) !== before.get(n.id))?.id;
+    await act(async () => {
+      api.playNodesUpTo(target);
+    });
+    await flush();
+    for (let id = started(); id !== undefined; id = started()) {
+      ran.push(id);
+      await run(id);
+    }
+    return ran;
+  }
+
+  async function disconnect(source: string, target: string) {
+    const edge = api.edges.find((e: any) => e.source === source && e.target === target)!;
+    await act(async () => {
+      api.onEdgesDelete([edge]);
+      api.onEdgesChange([{ type: 'remove', id: edge.id }]);
+    });
+    await flush();
+  }
+
+  async function connect(source: string, target: string) {
+    await act(async () => {
+      api.onConnect(
+        { source, target, sourceHandle: 'out', targetHandle: 'in' }, undefined, undefined, undefined, undefined, true,
+      );
+    });
+    await flush();
+  }
+
+  /** A feeds B, B feeds C and C feeds D, with X beside them, and every node has run. */
+  async function ranChain(typeOfB = LOADER) {
+    renderFlow();
+    await flush();
+    const node = (id: string, type = LOADER) => {
+      const made = ranNode(id, 'return [!! selection picked !!]');
+      return { ...made, type, data: { ...made.data, nodeType: type, widgets: widgets(1), selections: selections(1) } };
+    };
+    await seed(
+      [node('A'), node('B', typeOfB), node('C'), node('D'), node('X')],
+      [['A', 'B'], ['B', 'C'], ['C', 'D']],
+    );
+    for (const id of ['A', 'B', 'C', 'D', 'X']) await run(id);
+    expect(await play('D')).toEqual(['D']);
+  }
+
+  test.each<[string, () => Promise<unknown>]>([
+    ['the node above it is played again', () => play('B')],
+    ['the first node is played again', () => play('A')],
+    ['the code above it changes, runs, is set back and runs', async () => {
+      await run('B', { code: 'return 2' });
+      await run('B', { code: 'return [!! selection picked !!]' });
+    }],
+    ['a connection above it is removed and drawn again', async () => {
+      await disconnect('B', 'C');
+      await connect('B', 'C');
+    }],
+  ])('a result is reused when %s', async (_label, change) => {
+    await ranChain();
+
+    await change();
+
+    expect(await play('D')).toEqual(['D']);
+  });
+
+  test('a result is reused when a chart above it is drawn another way', async () => {
+    await ranChain(CHART);
+
+    await run('B', { code: '{"mark": "bar"}' });
+
+    expect(await play('D')).toEqual(['D']);
+  });
+
+  test.each<[string, () => Promise<unknown>]>([
+    ['the code above it', () => run('B', { code: 'return 2' })],
+    ['a widget value above it', () => run('B', { widgets: widgets(2) })],
+    ['a selection above it', () => run('B', { selections: selections(2) })],
+    ['the code two nodes above it', async () => {
+      await run('A', { code: 'return 2' });
+      await run('B');
+    }],
+    ['the node it reads', async () => {
+      await disconnect('B', 'C');
+      await connect('X', 'C');
+    }],
+  ])('a result is made again, once, when %s changed', async (_label, change) => {
+    await ranChain();
+
+    await change();
+
+    // C's result comes from what was there before: D read it, and reported a success.
+    expect(await play('D')).toEqual(['C', 'D']);
+    expect(await play('D')).toEqual(['D']);
   });
 });

@@ -6,7 +6,7 @@ import type { Edge, Node } from "reactflow";
 import type { NodeOutput } from "../../hook/useNodeState";
 import type { RunEvent, RunStatus, RunStep, StepRole, StepStatus } from "../../services/runs/runsApi";
 import type { IOutput } from "./flowTypes";
-import { directedEdgesOf, nodesToRunUpTo } from "./runLevels";
+import { directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
 
 /** What a node shows when Stop ended the run while it was executing. */
 export const STOPPED_MESSAGE = "Stopped before this node finished, so its result was not kept.";
@@ -186,7 +186,7 @@ export function reuseFor(
   target: string | readonly string[],
   nodes: Node[],
   edges: Edge[],
-  emittedForInput: Map<string, unknown>,
+  emittedForInput: Map<string, Emitted>,
   outputs: IOutput[],
 ): Record<string, unknown> {
   const { ancestorIds, willRun } = nodesToRunUpTo(target, nodes, edges, emittedForInput);

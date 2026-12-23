@@ -1780,7 +1780,7 @@ def _plan_topology_refusal(plan: dict, existing_nodes: dict, existing_edges: lis
     # A view an interaction edge names is a view, by its id, of the Autark
     # node at that end: the edge joins that view's dot.
     view_errors = plan_topology.interaction_view_errors(
-        plan, _type_of_endpoint, lambda endpoint: (existing_nodes.get(endpoint) or {}).get("content"),
+        plan, _type_of_endpoint, available, lambda endpoint: (existing_nodes.get(endpoint) or {}).get("content"),
     )
     if view_errors:
         return "\n- ".join([agent_text.message("plan.interaction-views-invalid")] + view_errors)

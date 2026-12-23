@@ -10,21 +10,21 @@
  * The rules are narrow on purpose, and each case below is one of them:
  *
  *  - A Vega chart, a package chart that draws with the Vega-Lite grammar (a
- *    chart of the Vega-Lite package), and an Autark map (a document that draws a map
- *    or a plot) follow one rule, and the table below runs every case for each: draw
- *    whenever an input and a document are there, on either route, once per
- *    input. A selection, coming back through a Data Pool or across a direct
- *    interaction edge, is not a new input: the node highlights the matched
- *    rows in the view it has.
+ *    chart of the Vega-Lite package), an Autark map (a document that draws a map
+ *    or a plot) and a package's Autark map (Media's Mosaic Map) follow one rule,
+ *    and the table below runs every case for each: draw whenever an input and a
+ *    document are there, on either route, once per input. A selection, coming
+ *    back through a Data Pool or across a direct interaction edge, is not a new
+ *    input: the node highlights the matched rows in the view it has.
  *  - On a dashboard a tile also draws again with new values of its own
  *    widgets, a viewer's controls (#1117): once per new set of values, never
  *    twice in one tick, and a value set while it draws or while a run goes is
  *    drawn after.
  *  - An input or a value that lands while a draw only waits for the server,
  *    which prepares a map's tiles, is drawn at once, in that draw's place.
- *  - Only an Autark node: it needs WebGPU; a data or compute step never draws
- *    on its own (on the dashboard their layers come from the Data Catalog);
- *    a pinned tile with no input draws once on the dashboard.
+ *  - Only an Autark node, a package's too: it needs WebGPU; a data or compute
+ *    step never draws on its own (on the dashboard their layers come from the
+ *    Data Catalog); a pinned tile with no input draws once on the dashboard.
  *  - Code nodes: never. Their pane shows a run's stdout, which nothing restores,
  *    and running one would execute the user's code because a page was opened.
  */
@@ -72,12 +72,12 @@ jest.mock("../../components/edges/InputIcon", () => ({ InputIcon: () => null }))
 jest.mock("../../components/UnresolvedNode", () => ({ UnresolvedNode: () => null }));
 jest.mock("../../components/agents/attach/NodeAgentBadges", () => ({ NodeAgentBadges: () => null }));
 jest.mock("../../registry/nodeRegistry", () => {
-  const descriptor = (id: string, grammar: boolean, grammarId?: string) => ({
+  const descriptor = (id: string, grammar: boolean, ofAPackage: { grammarId?: string; behavior?: string } = {}) => ({
     id,
     hasCode: !grammar,
     hasGrammar: grammar,
     hasWidgets: true,
-    ...(grammarId ? { grammarId, source: "package" } : {}),
+    ...(ofAPackage.grammarId ? { ...ofAPackage, source: "package" } : {}),
     adapter: {
       handles: [],
       editor: {},
@@ -91,7 +91,9 @@ jest.mock("../../registry/nodeRegistry", () => {
     "curio.builtin/python-computation": descriptor("curio.builtin/python-computation", false),
     // A package template that draws with the Vega-Lite grammar, as SCOUT
     // Comparison's charts do.
-    "curio.vega-lite/lines-with-band": descriptor("curio.vega-lite/lines-with-band", true, "vega-lite"),
+    "curio.vega-lite/lines-with-band": descriptor("curio.vega-lite/lines-with-band", true, { grammarId: "vega-lite" }),
+    // A package template that behaves as the Autark node, as Media's Mosaic Map does.
+    "curio.media/mosaic-map": descriptor("curio.media/mosaic-map", true, { grammarId: "autk-grammar", behavior: "autk-grammar" }),
   };
   return {
     getNodeDescriptor: (type: string) => byType[type],
@@ -148,6 +150,8 @@ const AUTARK = "curio.builtin/autk-grammar";
 const PYTHON = "curio.builtin/python-computation";
 /** A chart that draws with the Vega-Lite node's behavior from a package. */
 const VEGA_TEMPLATE = "curio.vega-lite/lines-with-band";
+/** A map that draws with the Autark node's behavior from a package. */
+const AUTARK_TEMPLATE = "curio.media/mosaic-map";
 const VEGA_SPEC = JSON.stringify({ mark: "bar" });
 const MAP_SPEC = JSON.stringify({ map: { layerRefs: [] } });
 const DATA_SPEC = JSON.stringify({ data: [{ type: "osm" }] });
@@ -186,12 +190,14 @@ beforeEach(() => {
 });
 
 // The redraw rule, one table: every case runs for a Vega chart, for a package
-// chart that draws with the Vega-Lite grammar (a chart of the Vega-Lite package), and
-// for an Autark map. What only an Autark node does follows the table.
+// chart that draws with the Vega-Lite grammar (a chart of the Vega-Lite package),
+// for an Autark map and for a package's. What only an Autark node does follows
+// the table.
 describe.each([
   ["a Vega chart", VEGA, VEGA_SPEC, "spec"],
   ["a package chart that draws with Vega-Lite", VEGA_TEMPLATE, VEGA_SPEC, "spec"],
   ["an Autark map", AUTARK, MAP_SPEC, "document"],
+  ["a package's Autark map", AUTARK_TEMPLATE, MAP_SPEC, "document"],
 ])("%s", (_name, type, spec, docWord) => {
   const node = (extra: Record<string, unknown> = {}) => data(type, { code: spec, ...extra });
   // An Autark draw waits for its WebGPU probe, which answers asynchronously.
@@ -573,13 +579,16 @@ describe.each([
   });
 });
 
-describe("only an Autark node", () => {
+describe.each([
+  ["an Autark node", AUTARK],
+  ["a package's Autark node", AUTARK_TEMPLATE],
+])("only %s", (_name, type) => {
   const settle = () => act(async () => {});
 
   test("needs WebGPU: without it nothing is drawn on its own", async () => {
     mockWebGpuSupported = false;
 
-    await mount(data(AUTARK, { code: MAP_SPEC, input: INPUT_A }));
+    await mount(data(type, { code: MAP_SPEC, input: INPUT_A }));
     await settle();
 
     expect(mockSendCode).not.toHaveBeenCalled();
@@ -592,7 +601,7 @@ describe("only an Autark node", () => {
     mockDashboardOn = true;
     mockFlowEdges = [{ id: "e", source: "up", target: "n1" }];
 
-    await mount(data(AUTARK, { code: MAP_SPEC, input: INPUT_A, dashboardPinned: true }));
+    await mount(data(type, { code: MAP_SPEC, input: INPUT_A, dashboardPinned: true }));
     await settle();
 
     expect(mockSendCode).toHaveBeenCalledTimes(1);
@@ -604,7 +613,7 @@ describe("only an Autark node", () => {
     mockDashboardStopped = '"Cast sun rays on the GPU" could not run in this browser.';
     mockFlowEdges = [{ id: "e", source: "up", target: "n1" }];
 
-    await mount(data(AUTARK, { code: MAP_SPEC, input: INPUT_A, dashboardPinned: true }));
+    await mount(data(type, { code: MAP_SPEC, input: INPUT_A, dashboardPinned: true }));
     await settle();
 
     expect(mockSendCode).not.toHaveBeenCalled();
@@ -620,8 +629,8 @@ describe("only an Autark node", () => {
     // dashboard tile on the arcade runners). Drawn once, it draws the newest.
     let answer!: (support: { supported: boolean }) => void;
     mockWebGpuAnswer = new Promise((resolve) => { answer = resolve; });
-    const utils = await mount(data(AUTARK, { code: MAP_SPEC, input: INPUT_A }));
-    await rerenderWith(utils, data(AUTARK, { code: MAP_SPEC, input: INPUT_B }));
+    const utils = await mount(data(type, { code: MAP_SPEC, input: INPUT_A }));
+    await rerenderWith(utils, data(type, { code: MAP_SPEC, input: INPUT_B }));
     expect(mockSendCode).not.toHaveBeenCalled();
 
     await act(async () => { answer({ supported: true }); });
@@ -637,14 +646,14 @@ describe("only an Autark node", () => {
     // the end of the run drew nothing, and the map kept what it showed.
     let answer!: (support: { supported: boolean }) => void;
     mockWebGpuAnswer = new Promise((resolve) => { answer = resolve; });
-    const utils = await mount(data(AUTARK, { code: MAP_SPEC, input: INPUT_A }));
+    const utils = await mount(data(type, { code: MAP_SPEC, input: INPUT_A }));
     mockServerRunActive = true;
-    await rerenderWith(utils, data(AUTARK, { code: MAP_SPEC, input: INPUT_A }));
+    await rerenderWith(utils, data(type, { code: MAP_SPEC, input: INPUT_A }));
     await act(async () => { answer({ supported: true }); });
     expect(mockSendCode).not.toHaveBeenCalled();
 
     mockServerRunActive = false;
-    await rerenderWith(utils, data(AUTARK, { code: MAP_SPEC, input: INPUT_A }));
+    await rerenderWith(utils, data(type, { code: MAP_SPEC, input: INPUT_A }));
     await settle();
 
     expect(mockSendCode).toHaveBeenCalledTimes(1);
@@ -655,8 +664,8 @@ describe("only an Autark node", () => {
     // A Play's click shows the map running before its run is seen here.
     let answer!: (support: { supported: boolean }) => void;
     mockWebGpuAnswer = new Promise((resolve) => { answer = resolve; });
-    const utils = await mount(data(AUTARK, { code: MAP_SPEC, input: INPUT_A }));
-    await rerenderWith(utils, data(AUTARK, { code: MAP_SPEC, input: INPUT_A, output: { code: "exec", content: "" } }));
+    const utils = await mount(data(type, { code: MAP_SPEC, input: INPUT_A }));
+    await rerenderWith(utils, data(type, { code: MAP_SPEC, input: INPUT_A, output: { code: "exec", content: "" } }));
     await act(async () => { answer({ supported: true }); });
 
     expect(mockSendCode).not.toHaveBeenCalled();
@@ -665,9 +674,9 @@ describe("only an Autark node", () => {
   test("a data or compute step is never run by an input or a page", async () => {
     // Those make layers. On the dashboard the layers come from the Data Catalog,
     // so running this would re-execute the data load for no reason.
-    await mount(data(AUTARK, { code: DATA_SPEC, input: INPUT_A }));
+    await mount(data(type, { code: DATA_SPEC, input: INPUT_A }));
     mockDashboardOn = true;
-    await mount(data(AUTARK, { code: DATA_SPEC, dashboardPinned: true }));
+    await mount(data(type, { code: DATA_SPEC, dashboardPinned: true }));
     await settle();
 
     expect(mockSendCode).not.toHaveBeenCalled();
@@ -677,7 +686,7 @@ describe("only an Autark node", () => {
     // Its document loads everything it draws, so no input will ever arrive.
     mockDashboardOn = true;
 
-    await mount(data(AUTARK, { code: MAP_SPEC, dashboardPinned: true }));
+    await mount(data(type, { code: MAP_SPEC, dashboardPinned: true }));
     await settle();
 
     expect(mockSendCode).toHaveBeenCalledTimes(1);
@@ -688,7 +697,7 @@ describe("only an Autark node", () => {
     mockDashboardOn = true;
     mockIsRunActive = true;
 
-    await mount(data(AUTARK, { code: MAP_SPEC, dashboardPinned: true }));
+    await mount(data(type, { code: MAP_SPEC, dashboardPinned: true }));
 
     expect(mockSendCode).not.toHaveBeenCalled();
   });
@@ -696,7 +705,7 @@ describe("only an Autark node", () => {
   test("an unwired pinned tile draws again with its own widget's new value (#1117)", async () => {
     mockDashboardOn = true;
     const tile = (value: number) =>
-      data(AUTARK, { code: MAP_SPEC, dashboardPinned: true, widgets: [{ ...OPACITY, value }] });
+      data(type, { code: MAP_SPEC, dashboardPinned: true, widgets: [{ ...OPACITY, value }] });
     const utils = await mount(tile(1));
     await settle();
     expect(mockSendCode).toHaveBeenCalledTimes(1);
@@ -715,7 +724,7 @@ describe("only an Autark node", () => {
     mockDashboardOn = true;
     mockFlowEdges = [{ id: "e", source: "up", target: "n1" }];
     const tile = (value: number) =>
-      data(AUTARK, { code: MAP_SPEC, input: INPUT_A, dashboardPinned: true, widgets: [{ ...OPACITY, value }] });
+      data(type, { code: MAP_SPEC, input: INPUT_A, dashboardPinned: true, widgets: [{ ...OPACITY, value }] });
     const utils = await mount(tile(1));
     await settle();
     expect(mockSendCode).toHaveBeenCalledTimes(1);

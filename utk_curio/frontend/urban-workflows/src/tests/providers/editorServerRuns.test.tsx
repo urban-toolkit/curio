@@ -34,8 +34,15 @@ const mockRecordOutputs = jest.fn();
 const mockStartRun = jest.fn();
 const mockFollowRun = jest.fn();
 const mockListRuns = jest.fn();
+const mockGetRun = jest.fn();
 /** The role the dataflow's room gives this tab once its join answered. */
 let mockRole: 'owner' | 'editor' | 'watcher' | null = null;
+/** What the canvas hears of the room's events, by event. */
+const mockHeard = new Map<string, (payload: any) => void>();
+const mockOnRemote = (event: string, handler: (payload: any) => void) => {
+  mockHeard.set(event, handler);
+  return () => { mockHeard.delete(event); };
+};
 
 jest.mock('../../api/projectsApi', () => {
   const actual = jest.requireActual('../../api/projectsApi');
@@ -60,6 +67,7 @@ jest.mock('../../services/runs/runsApi', () => {
       start: (...args: any[]) => mockStartRun(...args),
       follow: (...args: any[]) => mockFollowRun(...args),
       listForProject: (...args: any[]) => mockListRuns(...args),
+      get: (...args: any[]) => mockGetRun(...args),
     },
   };
 });
@@ -73,7 +81,7 @@ jest.mock('../../providers/CollaborationProvider', () => ({
     lockedNodes: {},
     lockNode: jest.fn(),
     unlockNode: jest.fn(),
-    onRemote: jest.fn(),
+    onRemote: mockOnRemote,
     connected: true,
     role: mockRole,
   }),
@@ -286,6 +294,31 @@ describe("the owner's canvas", () => {
     expect(api.isRunActive).toBe(false);
     expect(api.autoRunAvailable).toBe(true);
     expect(mockCreateProject).not.toHaveBeenCalled();
+  });
+
+  it("shows each run a program of the account starts, one that goes well after one that failed", async () => {
+    await openAs('owner');
+    mockGetRun.mockImplementation(async (runId: string) => aRun(runId, null));
+    const started = (runId: string, userId: number) =>
+      act(async () => mockHeard.get('run_started')!({ projectId: OWNERS_FLOW, runId, userId }));
+    const ends = (event: RunEvent) => act(async () => mockFollowRun.mock.calls.at(-1)![1](event));
+
+    // An editor's program: its outputs are the editor's.
+    await started('editors-run', SIGNED_IN_USER.id + 1);
+    expect(mockFollowRun).not.toHaveBeenCalled();
+
+    await started('first', SIGNED_IN_USER.id);
+    expect(api.serverRunActive).toBe(true);
+    await ends({ kind: 'step_finished', nodeId: 'A', status: 'error', stderrTail: 'Traceback: boom' });
+    expect(api.serverRunActive).toBe(false);
+    expect(api.nodeExecStatus.A).toBe('errored');
+
+    await started('second', SIGNED_IN_USER.id);
+    await ends({ kind: 'step_finished', nodeId: 'A', status: 'ok', reply: { output: { path: 'art-A', dataType: 'int' } } });
+    expect(mockFollowRun.mock.calls.map(([runId]) => runId)).toEqual(['first', 'second']);
+    expect(api.nodes[0].data.output.code).toBe('success');
+    expect(api.nodeExecStatus.A).toBe('executed');
+    expect(mockStartRun).not.toHaveBeenCalled();
   });
 });
 

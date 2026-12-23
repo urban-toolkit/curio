@@ -1,5 +1,6 @@
 import { v4 as uuid } from "uuid";
 import { NodeType } from "./constants";
+import { isAutarkNodeType } from "./registry/declaredNodes";
 import { isVegaLiteNodeType } from "./registry/vegaLiteNodes";
 import { dataflowOrder } from "./utils/dataflowOrder";
 import { unversionedNodeType } from "./utils/flowNodeCanonicalType";
@@ -496,12 +497,14 @@ function generateCells(
   // dispatch always ends in a default branch rather than an enumeration.
   const nodeType = unversionedNodeType(node.type);
   // A package's chart that draws with the Vega-Lite grammar is a Vega-Lite
-  // chart here too (registry/vegaLiteNodes).
+  // chart here too (registry/vegaLiteNodes), and a package's Autark node an
+  // Autark node (registry/declaredNodes).
   const vegaChart = isVegaLiteNodeType(nodeType);
+  const autarkNode = isAutarkNodeType(nodeType);
   // The code the canvas runs: its widget, input, column, selection and scenario
   // references resolved, as the browser does before posting it (#662), each
   // input labelled by the box its node is in.
-  const language = vegaChart || nodeType === NodeType.AUTK_GRAMMAR
+  const language = vegaChart || autarkNode
     ? "json"
     : nodeType === NodeType.JS_COMPUTATION ? "javascript" : "python";
   const content = resolveReferences(
@@ -623,7 +626,7 @@ function generateCells(
   // computation, and the presentational templates that carry no content.
   // Recorded, never silently dropped.
   const why =
-    nodeType === NodeType.AUTK_GRAMMAR
+    autarkNode
       ? "An Autark grammar specification. It renders through Curio's WebGPU pipeline, not a Python kernel."
       : nodeType === NodeType.JS_COMPUTATION
         ? "A JavaScript computation. Its source is preserved below; it cannot run in this notebook's Python kernel."

@@ -307,6 +307,8 @@ REASONS = {
         "a kept output's row: ids, its artifact's path and type, sizes",
     ('runs/repositories.py', 'create_run._apply', 'db.session.add(run)'):
         "a new run's row and its steps': ids, the trigger, node labels and types; no run's text",
+    ('runs/routes.py', 'start_run', 'roles.tell_editors(project_id, "run_started", { "projectId": project_id, "runId": run.id, "userId": g.user.id, })'):
+        "tells the editors' tabs a dataflow id, a run id and an account's id only",
     ('runs/routes.py', 'stream_run', 'Response( stream_with_context(_sse()), mimetype="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}, )'):
         "a run's events from JobRegistry.publish or its rows, written by chokes or as fixed words",
     ('runs/routes.py', 'stream_run', 'stream_with_context(_sse())'):
@@ -381,7 +383,7 @@ REASONS = {
     ('collaboration/roles.py', 'set_user_role', 'sio.emit("roles_changed", {"users": room_state.users_in(room)}, to=room, namespace=COLLAB_NAMESPACE)'):
         "the room's people: names, roles and ids",
     ('collaboration/roles.py', 'tell_editors', 'sio.emit(event, payload, to=sid, namespace=COLLAB_NAMESPACE)'):
-        "fed by turn_jobs._publish, a choke, and PacedWord._say, which tells ids only",
+        "fed by turn_jobs._publish, a choke, and by PacedWord._say and a run's start, which tell ids only",
     ('collaboration/roles.py', 'PacedWord._say', 'tell_editors(project_id, self.event, payload, app=app)'):
         "tells a dataflow id and the ids of what changed",
     # common/

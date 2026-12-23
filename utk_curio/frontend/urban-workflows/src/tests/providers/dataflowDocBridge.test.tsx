@@ -75,7 +75,7 @@ const TYPE = "curio.builtin/python-computation@1";
 
 /** Each node field's value in another tab's change, and a second one. */
 const NODE_SAMPLES: Record<string, [unknown, unknown]> = {
-    type: ["curio.builtin/python-computation@1", TYPE],
+    type: ["curio.builtin/js-computation@1", TYPE],
     x: [111, 222],
     y: [333, 444],
     width: [640, 700],
@@ -331,12 +331,14 @@ describe("another tab's change to a node's field reaches this canvas", () => {
         expect(trillNodeOf(canvasNode()).metadata?.[setting]).toEqual(value);
     });
 
-    test("type: the node is the other type's", async () => {
+    test.each(["n", "m"])("type: the node %s is the other type's, and its connection stays", async (id) => {
         await open(serverDoc(spec().dataflow));
         await fromAnotherTab((df) => {
-            df.nodes[0].type = NODE_SAMPLES.type[0];
+            df.nodes.find((n: any) => n.id === id).type = NODE_SAMPLES.type[0];
         });
-        expect(canvasNode().data.nodeType).toBe(NODE_SAMPLES.type[0]);
+        expect(canvasNode(id).data.nodeType).toBe(NODE_SAMPLES.type[0]);
+        expect(api.edges.map((e: any) => e.id)).toEqual(["n-m"]);
+        expect(docToDataflow(provider.doc).edges).toEqual(spec().dataflow.edges);
     });
 });
 

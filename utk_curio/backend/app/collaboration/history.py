@@ -752,7 +752,8 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
     if point is not None:
         made = dict(point)
         made.setdefault("by", by)
-        _add(entry, {**made, **_place(entry, change.start, change.end)})
+        notes = _edit_notes(entry, state, touched, before, made.get("what") or "") if made.get("kind") == EDIT else []
+        _add(entry, {**made, **_place(entry, change.start, change.end), **({"notes": notes} if notes else {})})
         return
     if isinstance(change.origin, Tab):
         if touched.graph():
@@ -764,21 +765,26 @@ def _record_change(entry, change: Change, point: Optional[dict], touched: Touche
     if isinstance(change.origin, dataflow_docs.Actor) and change.origin.kind == dataflow_docs.AGENT:
         if not (touched.graph() or touched.typed()):
             return
-        notes = []
-        for node in sorted(touched.typed()):
-            code = _code_in(entry.doc, node)
-            sha = _sha(code)
-            notes.append({
-                "id": state.next_note(), "node": node, "kind": _NOTE_EDIT,
-                "parentId": state.current(node, before.get(node)), "label": "", "inputs": [], "outputs": [],
-                "startTime": _now_text(), "endTime": _now_text(), "sha": sha, "chars": len(code or ""),
-            })
+        notes = _edit_notes(entry, state, touched, before, "")
         _add(entry, {"kind": AGENT, "what": "", "by": by, **_place(entry, change.start, change.end),
                      **({"notes": notes} if notes else {})})
         return
     if touched.graph():
         _add(entry, {"kind": GRAPH, "what": _graph_label(touched), "by": by,
                      **_place(entry, change.start, change.end)})
+
+
+def _edit_notes(entry, state: _State, touched: Touched, before: dict[str, Optional[str]], label: str) -> list[dict]:
+    """An edit entry named *label* for each node whose code a change changed."""
+    notes = []
+    for node in sorted(touched.typed()):
+        code = _code_in(entry.doc, node)
+        notes.append({
+            "id": state.next_note(), "node": node, "kind": _NOTE_EDIT,
+            "parentId": state.current(node, before.get(node)), "label": label, "inputs": [], "outputs": [],
+            "startTime": _now_text(), "endTime": _now_text(), "sha": _sha(code), "chars": len(code or ""),
+        })
+    return notes
 
 
 def _close_each_before(entry) -> None:

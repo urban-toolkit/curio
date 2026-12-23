@@ -16,7 +16,7 @@
       "rasterio": ">=1.4"
     }
   },
-  "description": "Nodes for collections of images, video, audio and rasters added from the Discovery Catalog: sample a video's frames, split recordings into windows with their levels, cut videos into blocks, and mosaic raster tiles into one raster. Each takes the rows Data Loading returns for a collection and returns rows or a raster the other nodes already read.",
+  "description": "Nodes for collections of images, video, audio and rasters added from the Discovery Catalog: sample a video's frames, split recordings into windows with their levels, cut videos into blocks, mosaic raster tiles into one raster, and draw them as one image on a map. Each takes the rows Data Loading returns for a collection and returns rows or a raster the other nodes already read.",
   "id": "curio.media",
   "license": "MIT",
   "name": "Media",
@@ -183,7 +183,7 @@
       "dataflowCategories": {
         "dataTypes": ["Rasters"]
       },
-      "description": "Combine a raster collection's tiles, or a filtered set of them, into one virtual mosaic that any RASTER node reads. The tiles must share CRS, resolution, bands and data type.",
+      "description": "Combine a raster collection's tiles, or a filtered set of them, into one virtual mosaic that any RASTER node reads. The tiles must share CRS, resolution, bands, data type and no-data value. To see them on a map, use Mosaic Map.",
       "editor": "code",
       "engine": "python",
       "hasCode": true,
@@ -207,6 +207,46 @@
         }
       ],
       "source": "sources/mosaic-rasters.py"
+    },
+    {
+      "badge": "AUTK",
+      "bidirectional": true,
+      "category": "vis_grammar",
+      "dataflowCategories": {
+        "dataTypes": ["Rasters"]
+      },
+      "description": "Draw a raster collection's files, or a filtered set of them, as one image on an Autark map. The map loads the part in view as you move it, so a collection too large to open whole draws too. One raster from a node draws the same way. The files must share CRS, resolution, bands, data type and no-data value.",
+      "editor": "grammar",
+      "engine": "python",
+      "grammarId": "autk-grammar",
+      "hasCode": false,
+      "hasGrammar": true,
+      "hasWidgets": true,
+      "icon": null,
+      "iconRef": "fa-solid:map",
+      "id": "mosaic-map",
+      "inputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "DATAFRAME", "RASTER"]
+        }
+      ],
+      "label": "Mosaic Map",
+      "behavior": "autk-grammar",
+      "outputPorts": [
+        {
+          "cardinality": "1",
+          "types": ["GEODATAFRAME", "DATAFRAME", "RASTER"]
+        }
+      ],
+      "source": "sources/mosaic-map.json",
+      "starterIsContent": true,
+      "view": {
+        "keyFields": [
+          "/map/*/layerRefs/*/selectFields",
+          "/plot/*/selectFields"
+        ]
+      }
     }
   ],
   "version": "1.0.0"

@@ -1,10 +1,9 @@
 """How long the system prompt of each run of Curio's agents is.
 
 Every run an agent Curio ships makes is composed here on one dataflow,
-``docs/examples/26-several-inputs.json`` (Data Loading, Python, Data
-Transformation, JavaScript, Vega-Lite and Autark nodes and a Data Pool, over
-three datasets of the Data Catalog), by the code that composes it for the
-model:
+``docs/examples/26-several-inputs.json`` (Data Loading, Python, JavaScript,
+Vega-Lite and Autark nodes and a Data Pool, over three datasets of the Data
+Catalog), by the code that composes it for the model:
 
 - the chat of each agent that has one (``catalog.listed``), attached to the
   canvas of a dataflow that holds only that agent and the agents it requires,

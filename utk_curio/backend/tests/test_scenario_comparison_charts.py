@@ -3,8 +3,8 @@ charted a different way to compare its scenarios (re-made from komar41's
 ScenarioCharts in #914 on main's nodes).
 
 ``docs/examples/dataflows/scenario-comparison-charts.json`` loads each example
-table from the Data Catalog and keeps each scenario's rows in a Data
-Transformation node whose Case widget picks them. A chart of the Vega-Lite package
+table from the Data Catalog and keeps each scenario's rows in a Python
+node whose Case widget picks them. A chart of the Vega-Lite package
 (``curio.vega-lite@1``) takes each scenario's node on an input of its own, in the
 order of the scenarios' boxes (the plan answering komar41's review, step
 6.2): a Vega-Lite chart whose spec is its template's, unchanged, which reads

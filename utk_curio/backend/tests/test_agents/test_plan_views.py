@@ -15,13 +15,24 @@ import json
 
 VEGA = "curio.builtin/vis-vega@1"
 AUTARK = "curio.builtin/autk-grammar@1"
+#: A package's own Autark node, named for what it draws.
+STREETS = "acme.maps/street-map@2"
+#: The rows of the roster the plan's check reads, as available_templates gives them.
+ROSTER = {
+    "curio.builtin/vis-vega": {"category": "vis_grammar", "bidirectional": True},
+    "curio.builtin/autk-grammar": {"category": "vis_grammar", "bidirectional": True, "behavior": "autk-grammar"},
+    "acme.maps/street-map": {"category": "vis_grammar", "bidirectional": True, "behavior": "autk-grammar"},
+}
 LAYER = {"dataRef": "input_0", "isPick": True}
-#: The dataflow's nodes: a node of a map `city` and a plot `heights`, a node of one map, and a chart.
+#: A document of a map `city` and a plot `heights`.
+TWO_VIEWS = json.dumps({
+    "map": {"id": "city", "layerRefs": [LAYER]},
+    "plot": {"id": "heights", "dataRef": "input_0", "mark": "bar", "axis": ["height", "@transform"]},
+})
+#: The dataflow's nodes: a node of two views, a package's node of two, a node of one map, and a chart.
 EXISTING = {
-    "views": {"id": "views", "type": AUTARK, "goal": "Two views", "content": json.dumps({
-        "map": {"id": "city", "layerRefs": [LAYER]},
-        "plot": {"id": "heights", "dataRef": "input_0", "mark": "bar", "axis": ["height", "@transform"]},
-    })},
+    "views": {"id": "views", "type": AUTARK, "goal": "Two views", "content": TWO_VIEWS},
+    "streets": {"id": "streets", "type": STREETS, "goal": "Streets", "content": TWO_VIEWS},
     "one": {"id": "one", "type": AUTARK, "goal": "One map", "content": json.dumps({"map": {"id": "city", "layerRefs": [LAYER]}})},
     "chart": {"id": "chart", "type": VEGA, "goal": "Heights chart", "content": "{}"},
 }
@@ -90,6 +101,7 @@ class TestTheCheck:
         return plan_topology.interaction_view_errors(
             {"nodes": list(plan_nodes), "edges": edges},
             lambda end: types.get(end) or (EXISTING.get(end) or {}).get("type"),
+            ROSTER,
             lambda end: (EXISTING.get(end) or {}).get("content"),
         )
 
@@ -103,6 +115,15 @@ class TestTheCheck:
         errors = self._errors([{"from": "chart", "to": "views", "kind": "interaction", "toView": "parks"}])
         assert len(errors) == 1 and "edges[0].toView 'parks'" in errors[0], errors
         assert "'city', 'heights'" in errors[0], errors
+
+    def test_a_package_s_autark_node_has_its_views_by_its_behavior_never_its_id(self):
+        # The canvas gives it a dot per view as it does the built-in node.
+        assert self._errors([{"from": "chart", "to": "streets", "kind": "interaction", "toView": "heights"}]) == []
+        errors = self._errors([{"from": "streets", "to": "chart", "kind": "interaction", "fromView": "parks"}])
+        assert len(errors) == 1 and "edges[0].fromView 'parks'" in errors[0], errors
+        assert "'city', 'heights'" in errors[0], errors
+        node = {"ref": "n1", "nodeType": "acme.maps/street-map", "title": "Streets", "intent": "a map and a plot `heights`"}
+        assert self._errors([{"from": "chart", "to": "n1", "kind": "interaction", "toView": "heights"}], (node,)) == []
 
     def test_a_view_on_a_node_of_one_view_is_refused(self):
         errors = self._errors([{"from": "chart", "to": "one", "kind": "interaction", "toView": "city"}])
