@@ -26,11 +26,12 @@ that exactly the picked units' readings light up:
 Three views share one selection, with no Data Pool, when every two of them are
 linked (issue #1329, case 4): the units chart, a second view and the readings
 chart. Each test selects in the units chart, then in the second view, and each
-selection must show in both other views, in place of the one before:
+selection must show in all three views, the one it was made in too, in place of
+the one before:
 
-* the second view a Vega-Lite chart of the readings (guard): a click on unit
+* the second view a Vega-Lite chart of the readings (repro): a click on unit
   103's bar, then one on a reading of unit 104.
-* the second view a keyed Autark bar plot of the units (guard): a click on
+* the second view a keyed Autark bar plot of the units (repro): a click on
   unit 104's bar, then a brush across the bars of units 103 and 105.
 
 The Autark tests fail without a WebGPU adapter.
@@ -470,8 +471,9 @@ def test_a_brush_on_a_keyed_autark_plot_lights_the_readings_of_an_autark_plot(
 def test_three_charts_linked_two_by_two_each_show_a_click_made_in_another(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    """Guard: a click in the units chart lights both charts of the readings,
-    and a click in one of those lights the units chart and the other one."""
+    """Repro: a click in the units chart lights both charts of the readings,
+    and a click in one of those lights the units chart and the other one, but
+    the chart clicked in showed no selection of its own."""
     _assert_positions_name_other_units(103)
     _assert_positions_name_other_units(104)
     spec = _three_views_spec("Keyed selection among three charts", (VEGA, VEGA_READINGS_PICKED), READINGS_ID)
@@ -490,12 +492,14 @@ def test_three_charts_linked_two_by_two_each_show_a_click_made_in_another(
     _click_unit_bar(page, 103)
 
     clicked = "After a click on unit 103's bar in the units chart"
+    _wait_for_lit(page, _units_lit, ["103"], clicked, view="the units chart")
     _wait_for_lit(page, second_lit, _readings_of(103), clicked, view="the second chart")
     _wait_for_lit(page, _vega_lit, _readings_of(103), clicked)
 
     _click_unit_bar(page, 104, SECOND_ID)
 
     clicked = "After a click on a reading of unit 104 in the second chart"
+    _wait_for_lit(page, second_lit, _readings_of(104), clicked, view="the second chart")
     _wait_for_lit(page, _units_lit, ["104"], clicked, view="the units chart")
     _wait_for_lit(page, _vega_lit, _readings_of(104), clicked)
 
@@ -503,8 +507,9 @@ def test_three_charts_linked_two_by_two_each_show_a_click_made_in_another(
 def test_an_autark_plot_and_two_charts_linked_two_by_two_each_show_a_selection_made_in_another(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    """Guard: a click in the units chart lights the plot and the readings
-    chart, and a brush in the plot lights both charts."""
+    """Repro: a click in the units chart lights the plot and the readings
+    chart, and a brush in the plot lights both charts, but the units chart
+    showed no selection of its own."""
     _assert_positions_name_other_units(104)
     _assert_positions_name_other_units(103, 105)
     spec = _three_views_spec("Keyed selection among a plot and two charts", (AUTARK, AUTARK_UNITS_PLOT), UNITS_ID)
@@ -524,6 +529,7 @@ def test_an_autark_plot_and_two_charts_linked_two_by_two_each_show_a_selection_m
     _click_unit_bar(page, 104)
 
     clicked = "After a click on unit 104's bar in the units chart"
+    _wait_for_lit(page, _units_lit, ["104"], clicked, view="the units chart")
     _wait_for_lit(page, plot_lit, ["104"], clicked, view="the units plot")
     _wait_for_lit(page, _vega_lit, _readings_of(104), clicked)
 

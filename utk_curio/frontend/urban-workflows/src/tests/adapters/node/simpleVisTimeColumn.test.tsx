@@ -124,6 +124,7 @@ describe("Simple View's Time column", () => {
       data: { walked_s: [0, 4] },
       priority: 1,
       source: NodeType.VIS_SIMPLE,
+      forOthers: true,
     });
   });
 
@@ -166,6 +167,7 @@ describe("Simple View's Time column", () => {
       data: { walked_s: [50, 54] },
       priority: 1,
       source: NodeType.VIS_SIMPLE,
+      forOthers: true,
     });
     expect(lit(told)).toEqual(['early', 'late']);
   });

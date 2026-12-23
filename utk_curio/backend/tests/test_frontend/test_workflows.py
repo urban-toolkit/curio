@@ -623,6 +623,31 @@ _VEGA_BAR_MIDDLE_JS = """([id, key, value]) => {
     return middle;
 }"""
 
+# How many points a scatter draws under its brush, the interval select *select*,
+# how many of those are red, and how many red points it draws beyond the brush.
+# No point is under a brush that is not drawn.
+_BRUSHED_AND_RED_POINTS_JS = """([id, select]) => {
+    const view = (window.__curioVegaViews || {})["vega" + id];
+    if (!view) return null;
+    const ranges = Object.entries(view.signal(select) || {});
+    const isUnder = (row) => ranges.length > 0 && ranges.every(
+        ([field, ends]) => row[field] >= Math.min(...ends) && row[field] <= Math.max(...ends));
+    const seen = { under: 0, red_under: 0, red_beyond: 0 };
+    const visit = (mark) => {
+        if (mark.marktype === "group") {
+            for (const group of mark.items || []) (group.items || []).forEach(visit);
+        } else if (mark.marktype === "symbol" && mark.role === "mark") {
+            for (const point of mark.items || []) {
+                const under = isUnder(point.datum), red = point.stroke === "red";
+                if (under) seen.under += 1;
+                if (red) seen[under ? "red_under" : "red_beyond"] += 1;
+            }
+        }
+    };
+    visit(view.scenegraph().root);
+    return seen;
+}"""
+
 # Whether the element at a point of the window is the one *selector* names,
 # so a click there reaches it.
 _ON_TOP_JS = "([selector, x, y]) => document.elementFromPoint(x, y) === document.querySelector(selector)"
@@ -1921,6 +1946,85 @@ class TestWorkflowCanvas:
                f"the wait gave up {hold_end['elapsed']} ms into the {MAP_DRAWING_HELD_MS} ms hold, "
                f"before the map drew again ({hold_end['refused']} of its frames refused)"))
 
+    @pytest.mark.only_workflows("09-heterogeneous-data-linked-views.json")
+    def test_the_scatter_shows_the_newest_selection_made_in_it_or_on_the_map(self, loaded_workflow):
+        """Example 09's scatter, linked straight to the map of the same tracts,
+        shows the selection made last in either.
+
+        A brush turns the points under it red, and no other. A pick on the map
+        adds the picked tract's point to them. Another brush shows its own
+        points in place of all of those, and once it is cleared no point is
+        red. The points the map had told stayed red beside the new brush, and
+        once it was cleared.
+        """
+        page = self.page
+        pair = [EXAMPLE_09_SCATTER, EXAMPLE_09_MAP]
+        scatter = f"#vega{EXAMPLE_09_SCATTER} canvas"
+        self._execute_all_playable_nodes()
+
+        def wait_for(shown, what: str) -> None:
+            """Read the scatter's points until *shown* holds of them, or fail naming *what*."""
+            deadline = time.monotonic() + 30
+            while True:
+                points = page.evaluate(_BRUSHED_AND_RED_POINTS_JS, [EXAMPLE_09_SCATTER, "clickSelect"])
+                if points and shown(points):
+                    return
+                assert time.monotonic() < deadline, f"{what}, the scatter shows {points!r}"
+                page.wait_for_timeout(200)
+
+        def none_red(points: dict) -> bool:
+            return points["red_under"] == points["red_beyond"] == 0
+
+        def all_red_under_the_brush(points: dict) -> bool:
+            return points["red_under"] == points["under"] > 0
+
+        def only_the_brushed(points: dict) -> bool:
+            return all_red_under_the_brush(points) and points["red_beyond"] == 0
+
+        def brush(start: tuple, end: tuple) -> None:
+            frame_nodes(page, pair)
+            area = brush_area(page, scatter)
+            assert area, "the scatter has no points to brush across"
+            page.mouse.move(*at_fraction(area, start))
+            page.mouse.down()
+            page.mouse.move(*at_fraction(area, end), steps=8)
+            page.mouse.up()
+
+        viewport = page.viewport_size
+        page.set_viewport_size(INTERACTION_VIEWPORT)
+        try:
+            with canvas_painted_at_shown_zoom(page):
+                dismiss_toasts(page)
+                frame_nodes(page, pair)
+                _wait_for_no_node_running(page)
+                for node_id in pair:
+                    self._assert_drawn(node_id)
+                wait_for(none_red, "Before any selection")
+
+                brush((0.03, 0.3), (0.16, 0.7))
+                wait_for(only_the_brushed, "After a brush")
+
+                # The tract test_node_interaction picks, whose point is alone.
+                frame_nodes(page, pair)
+                tract = mark_point(page, f"#autk-grammar-map-{EXAMPLE_09_MAP}", (0.76, 0.22))
+                assert tract, "the map shows no tract to pick"
+                page.mouse.dblclick(tract["x"], tract["y"])
+                wait_for(lambda points: all_red_under_the_brush(points) and points["red_beyond"] > 0,
+                         "After a pick on the map")
+
+                brush((0.28, 0.3), (0.42, 0.7))
+                wait_for(only_the_brushed, "After another brush")
+
+                # Vega-Lite clears a brush on a double-click in its view.
+                frame_nodes(page, pair)
+                box = page.locator(scatter).first.bounding_box()
+                page.mouse.dblclick(*assert_in_view(
+                    page, box["x"] + box["width"] - 2, box["y"] + 2, "the corner of the scatter"))
+                wait_for(lambda points: points["under"] == 0 and none_red(points), "Once the brush is cleared")
+        finally:
+            if viewport:
+                page.set_viewport_size(viewport)
+
     @pytest.mark.only_workflows("interaction-autark.json")
     def test_plot_brush_started_between_bars(self, loaded_workflow):
         """A second brush on the histogram, pressed in the gap between two bars,
@@ -2266,10 +2370,10 @@ class TestWorkflowCanvas:
         The chart draws them, and the map draws them in 3D under its legend,
         titled as its layer, over its fixed range. The two views are linked
         both ways by the buildings' id: a click on the tallest building's bar
-        lights that building alone on the map, and a pick on a building of the
-        map lights its bar alone in the chart; each is taken back after. The
-        buildings kept are recorded as the run's properties, which the
-        walkthrough states, as soon as they are read."""
+        lights that building alone, in the chart and on the map, and so does a
+        pick on a building of the map; each is taken back after. The buildings
+        kept are recorded as the run's properties, which the walkthrough
+        states, as soon as they are read."""
         from utk_curio.backend.app.execution.code_references import effective_value
 
         from .utils import REPO_ROOT
@@ -2312,8 +2416,8 @@ class TestWorkflowCanvas:
         _wait_until(page, map_lit, [], "the map lights before any click")
         _wait_until(page, bars_lit, [], "the chart lights before any pick")
 
-        # A click on the tallest building's bar lights that building alone on
-        # the map.
+        # A click on the tallest building's bar lights that building alone, in
+        # the chart it was made in too.
         tallest = kept[0][0]
         chart = f"#vega{EXAMPLE_40_CHART} canvas"
         frame_node(page, EXAMPLE_40_CHART)
@@ -2324,11 +2428,13 @@ class TestWorkflowCanvas:
         assert page.evaluate(_ON_TOP_JS, [chart, x, y]), f"something covers building {tallest}'s bar"
         page.mouse.click(x, y)
         _wait_until(page, map_lit, [tallest], f"the map lights, after a click on building {tallest}'s bar")
+        _wait_until(page, bars_lit, [tallest], f"the chart lights, after a click on building {tallest}'s bar")
         # Vega-Lite clears a point selection on a double-click in its view.
         box = page.locator(chart).first.bounding_box()
         page.mouse.dblclick(*assert_in_view(
             page, box["x"] + box["width"] - 2, box["y"] + 2, "the corner of the chart"))
         _wait_until(page, map_lit, [], "the map lights, once the click is taken back")
+        _wait_until(page, bars_lit, [], "the chart lights, once the click is taken back")
 
         # A pick on a building of the map lights its bar alone in the chart.
         canvas = f"#autk-grammar-map-{EXAMPLE_40_MAP}"

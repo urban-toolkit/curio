@@ -17,6 +17,7 @@
  * the range from 50 s to 50 s plus where it stands.
  */
 import { NodeType, VisInteractionType } from "../constants";
+import { FOR_OTHERS } from "./references/selectionTags";
 import type { SelectDetail } from "./selectionMatch";
 
 /** The time in a video or a recording, in seconds, as Curio's media nodes
@@ -107,17 +108,20 @@ export function playedRange(row: Record<string, unknown> | null | undefined, at:
 /**
  * The player's select: an interval over *column*, the view's Time column,
  * that holds *range*, or, when the player closed, one that holds nothing,
- * which every view reads as a selection taken away. Its priority is the
- * caller's (`latestSelect`).
+ * which every view reads as a selection taken away. It is for the views linked
+ * to the player's (`FOR_OTHERS`), which marks no card of its own by it and
+ * keeps the rows another view selected lit. Its priority is the caller's
+ * (`latestSelect`).
  */
 export function playerSelect(
   range: [number, number] | null,
   column: string = PLAYED_TIME_COLUMN,
-): SelectDetail & { source: string } {
+): SelectDetail & { source: string; [FOR_OTHERS]: true } {
   return {
     type: VisInteractionType.INTERVAL,
     data: range ? { [column]: range } : {},
     source: NodeType.VIS_SIMPLE,
+    [FOR_OTHERS]: true,
   };
 }
 

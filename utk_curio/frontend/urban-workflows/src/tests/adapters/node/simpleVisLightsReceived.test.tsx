@@ -118,6 +118,12 @@ function drawPictures() {
 const card = (index: number) => document.getElementById(`imageBox_content_sv-1_${index}`);
 /** What a card lit wears. */
 const RED = { border: '3px solid rgb(255, 0, 0)' };
+/** *rows*, each with a picture of its own, as a frame. */
+const pictured = (rows: Record<string, unknown>[]) =>
+  frame(rows.map((row) => ({ ...row, image_url: `https://example.test/${row.reading}.png` })));
+/** The places of the cards lit among the first *count*. */
+const cardsLit = (count: number) =>
+  Array.from({ length: count }, (_, index) => index).filter((index) => getComputedStyle(card(index)!).border === RED.border);
 
 describe('Simple View lights the rows a linked view picks', () => {
   beforeEach(() => jest.clearAllMocks());
@@ -231,8 +237,6 @@ describe('Simple View lights the rows a linked view picks', () => {
 
   test("a map's pick by row lights the card of the table it was made on, and no card at its place in another tab", async () => {
     drawPictures();
-    const pictured = (rows: Record<string, unknown>[]) =>
-      frame(rows.map((row) => ({ ...row, image_url: `https://example.test/${row.reading}.png` })));
     const { receive, open } = await openView({ dataType: 'dict', data: { north: pictured(NORTH), south: pictured(SOUTH) } });
 
     await receive([onMap('south', 1)]);
@@ -241,6 +245,41 @@ describe('Simple View lights the rows a linked view picks', () => {
     expect(card(0)).not.toHaveStyle(RED);
     expect(card(1)).toHaveStyle(RED);
     expect(card(2)).not.toHaveStyle(RED);
+  });
+
+  // The flow hands a view linked straight to another its own selection back
+  // (providers/flow/interactionRoutes `ownRoutes`). A click names a row, and no
+  // table: the view knows the tab it was made on.
+  test('a card clicked in the view lights on the tab it was clicked on, and no card at its place in another tab', async () => {
+    drawPictures();
+    const { data, receive, open } = await openView({ dataType: 'dict', data: { north: pictured(NORTH), south: pictured(SOUTH) } });
+    /** A click on the card at *index*, which the view tells the flow, and gets back. */
+    const click = async (index: number) => {
+      await act(async () => { fireEvent.click(card(index)!); });
+      const [details, told] = data.interactionsCallback.mock.calls.slice(-1)[0];
+      expect([details, told]).toEqual([{ images_click: { ...point([index]), source: NodeType.VIS_SIMPLE } }, 'sv-1']);
+      await receive([from('sv-1', details)]);
+    };
+    await open('south');
+    await click(1);
+    expect(cardsLit(3)).toEqual([1]);
+    await open('north');
+    expect(cardsLit(3)).toEqual([]);
+    await open('south');
+    expect(cardsLit(3)).toEqual([1]);
+
+    // The card at the same place on the other tab: a click of its own.
+    await open('north');
+    await click(1);
+    expect(cardsLit(3)).toEqual([1]);
+    await open('south');
+    expect(cardsLit(3)).toEqual([]);
+
+    // Another view's click by row names no table either: it lights the row at that place, as before.
+    await receive([from('chart', { pick: point([2]) })]);
+    expect(cardsLit(3)).toEqual([2]);
+    await open('north');
+    expect(cardsLit(3)).toEqual([2]);
   });
 
   test("cards light the rows a received selection picks, and the rows a Data Pool flagged", async () => {

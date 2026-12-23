@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from flask import Blueprint, g, jsonify, request
 
 from utk_curio.backend.config import (
     ALLOW_GUEST_LOGIN,
+    BACKEND_URL,
+    COLLAB_CORS_ORIGINS,
     COLLAB_NAMESPACE,
     CURIO_NO_AUTH,
     CURIO_NO_PROJECT,
@@ -49,6 +53,20 @@ def _ip() -> str:
 
 def _auth_disabled_response():
     return jsonify({"error": "User auth is disabled."}), 403
+
+
+def _own_page(origin: str | None) -> bool:
+    """Whether *origin*, a request's ``Origin`` header, is Curio's own page's.
+    A program sends none, and passes too."""
+    if origin is None:
+        return True
+    host = urlsplit(origin).hostname
+    if not host:  # "null", from a page whose browser names no address
+        return False
+    return (
+        host in ("localhost", "127.0.0.1", "::1", "0.0.0.0", urlsplit(BACKEND_URL).hostname)
+        or origin in [listed.strip() for listed in COLLAB_CORS_ORIGINS.split(",")]
+    )
 
 
 @auth_bp.route("/signup", methods=["POST"])
@@ -108,7 +126,7 @@ def signin_guest_route():
 
 @auth_bp.route("/signin/auto-guest", methods=["POST"])
 def signin_auto_guest_route():
-    if not CURIO_NO_AUTH:
+    if not CURIO_NO_AUTH or not _own_page(request.headers.get("Origin")):
         return jsonify({"error": "Auto guest signin is unavailable."}), 403
     try:
         result = signin_shared_guest(existing_token=get_current_token())

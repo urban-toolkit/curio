@@ -29,6 +29,7 @@ import tempfile
 from pathlib import Path
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from utk_curio.backend.app import create_app
@@ -88,6 +89,19 @@ class TestGenuineFaultsAreStill500:
         resp = app.test_client().get("/boom-for-the-test")
         assert resp.status_code == 500
         assert resp.get_json()["error"]
+
+    def test_a_failed_statement_is_named_without_the_values_it_was_sent_with(self, app):
+        app.config["PROPAGATE_EXCEPTIONS"] = False
+
+        @app.route("/fails-in-the-database-for-the-test")
+        def _fails():
+            _db.session.execute(text("SELECT * FROM no_such_table WHERE name = :name"), {"name": "the value sent"})
+
+        resp = app.test_client().get("/fails-in-the-database-for-the-test")
+
+        assert resp.status_code == 500
+        assert "SELECT * FROM no_such_table WHERE name = ?" in resp.get_json()["error"]
+        assert "the value sent" not in resp.get_json()["error"]
 
 
 def _disk_refusal(number: int) -> OSError:

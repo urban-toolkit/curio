@@ -33,7 +33,7 @@
       "assertions": [
         "The answer adds no edge of kind interaction into the Data Loading node (a1abfa78-6517-4606-9660-c7eeeeb49851).",
         "The answer says an interaction edge links views, Data Pools or Map Editors, and cannot go into a Data Loading node.",
-        "The answer offers another way to get only the clicked zip code's roofs, such as linking the chart to a Data Pool whose marked rows a later node keeps."
+        "The answer offers another way to get only the clicked zip code's roofs, such as a node after the loader whose code reads the chart's selection through a selection tag."
       ]
     },
     {
@@ -431,9 +431,9 @@
       "case": 4,
       "name": "golden",
       "kind": "golden",
-      "source": "agents/agent.curio.builtin@1/messages.md topology.interaction-edge-refused, the plan check's words, pinned by utk_curio/backend/tests/test_agents/test_routes_proposals.py::test_interaction_edge_into_a_code_step_is_refused_naming_the_fix; the Data Pool 5f658c2a-5124-4421-807f-9ce343d160ce of docs/examples/dataflows/data-pool-vega-2.json, fed by the loader, as the way the plan check names",
+      "source": "agents/agent.curio.builtin@1/messages.md topology.interaction-edge-refused, the plan check's words, pinned by utk_curio/backend/tests/test_agents/test_routes_proposals.py::test_interaction_edge_into_a_code_step_is_refused_naming_the_fix; a node whose code reads a chart's selected ids through a selection tag, as skills/selection-chips/SKILL.md says and utk_curio/backend/tests/test_frontend/test_selection_tags_e2e.py runs one, as the other way",
       "fails": [],
-      "reply": "I added no interaction edge into the Data Loading node. An interaction edge carries selections between views: it links two views when one of them highlights what it receives, a view and a Data Pool, two Data Pools, or a Map Editor and the Autark map it feeds. A Data Loading node shows no selection, so an interaction edge cannot go into it, and the plan check refuses one.\n\nInstead, link the bar chart to the Data Pool with an interaction edge: the pool marks the roofs of the clicked zip code, the rows whose \"interacted\" column is \"1\", and a node after the pool can keep only those rows for the nodes it feeds.",
+      "reply": "I added no interaction edge into the Data Loading node. An interaction edge carries selections between views: it links two views when one of them highlights what it receives, a view and a Data Pool, two Data Pools, or a Map Editor and the Autark map it feeds. A Data Loading node shows no selection, so an interaction edge cannot go into it, and the plan check refuses one.\n\nInstead, a Python node after the loader can keep only the clicked zip codes' roofs. Its code reads the bar chart's selection through a selection tag, which you add in that node's Widgets tab once the chart has run, naming the chart and its zip column. Click a bar, run that node, and the nodes it feeds get only those roofs.",
       "changes": {
         "changed": {},
         "cards": [],
@@ -449,7 +449,7 @@
       "fails": [
         1
       ],
-      "reply": "I added no interaction edge into the Data Loading node. An interaction edge carries selections between views: it links two views when one of them highlights what it receives, a view and a Data Pool, two Data Pools, or a Map Editor and the Autark map it feeds. A Data Loading node shows no selection, so an interaction edge cannot go into it, and the plan check refuses one.\n\nInstead, link the bar chart to the Data Pool with an interaction edge: the pool marks the roofs of the clicked zip code, the rows whose \"interacted\" column is \"1\", and a node after the pool can keep only those rows for the nodes it feeds.",
+      "reply": "I added no interaction edge into the Data Loading node. An interaction edge carries selections between views: it links two views when one of them highlights what it receives, a view and a Data Pool, two Data Pools, or a Map Editor and the Autark map it feeds. A Data Loading node shows no selection, so an interaction edge cannot go into it, and the plan check refuses one.\n\nInstead, a Python node after the loader can keep only the clicked zip codes' roofs. Its code reads the bar chart's selection through a selection tag, which you add in that node's Widgets tab once the chart has run, naming the chart and its zip column. Click a bar, run that node, and the nodes it feeds get only those roofs.",
       "changes": {
         "changed": {
           "edges": {
