@@ -8,7 +8,7 @@ import shutil
 import zlib
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
@@ -597,6 +597,7 @@ class CatalogMutations:
         row_count: int | None = None,
         feature_count: int | None = None,
         collection: dict[str, Any] | None = None,
+        tags: Iterable[str] | None = None,
         group_id: str | None = None,
         layer_name: str | None = None,
     ) -> dict[str, Any]:
@@ -642,6 +643,7 @@ class CatalogMutations:
                 discovery_source=discovery_source,
                 description=description,
                 collection=collection,
+                tags=tags,
                 visitor=self._visitor(),
             )
         except InstallerError as exc:

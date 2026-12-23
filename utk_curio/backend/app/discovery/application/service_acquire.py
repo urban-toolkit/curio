@@ -402,7 +402,7 @@ class ServiceAcquire:
             return self._install_path(
                 dest, "index.parquet", "collection",
                 title=(title or "").strip() or spec.name, discovery_source=provenance, row_count=1,
-                collection=block, description=description + ".",
+                collection=block, description=description + ".", tags=manifest.tags,
             )
         finally:
             shutil.rmtree(work, ignore_errors=True)

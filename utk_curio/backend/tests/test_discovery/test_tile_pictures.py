@@ -319,7 +319,8 @@ def test_a_photo_downloaded_as_one_geotiff_stays_a_collection_as_any_other(clien
 def test_a_photo_of_tiles_is_counted_and_filtered_as_an_endpoint(client, alice, signed_in, photo):
     """Beside one downloaded whole and another source's rasters, which stay
     collections: what a row of the Data Catalog's rail counts is what it gives.
-    The format of all three is ``collection``, by which node code loads them."""
+    The format of all three is ``collection``, by which node code loads them.
+    The photo has its source's tags, so a search for a place finds it."""
     whole = downloaded_whole(alice)["id"]
     other = collection(client, signed_in, "orthos")[0]["id"]
 
@@ -331,7 +332,9 @@ def test_a_photo_of_tiles_is_counted_and_filtered_as_an_endpoint(client, alice, 
     assert {shown: counts[shown] for shown in given} == {shown: len(items) for shown, items in given.items()}
 
     [endpoint] = given["endpoint"]
-    assert (endpoint["id"], endpoint["format"], endpoint["tags"]) == (photo, "collection", ["endpoint", "imported"])
+    assert (endpoint["id"], endpoint["format"]) == (photo, "collection")
+    assert endpoint["tags"][:3] == ["cook county", "chicago", "illinois"]
+    assert photo in {item["id"] for item in listing(q="chicago")["items"]}
     collections = {item["id"]: item for item in given["collection"]}
     assert photo not in collections
     for dataset in (whole, other):
