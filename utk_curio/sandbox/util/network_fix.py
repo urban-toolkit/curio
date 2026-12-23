@@ -367,7 +367,7 @@ class Mending:
 
     def _comes_from(self, end, on) -> bool:
         """Whether the line of *end* meets the line *on* within the tolerance
-        of that end, as the check tells, and does not only go past it there."""
+        of that end, and does not only go past it there."""
         import shapely
 
         near = shapely.buffer(shapely.Point(end.xy), self.tolerance)
