@@ -253,7 +253,7 @@ def _layer_of_envelope(item):
     layer = _Layer(name=name if isinstance(name, str) and name else None, layer_type=held.get("layerType"),
                    fc=_fc_of(held.get("data")) if kind == "geodataframe" else None, envelope=item,
                    workspace=held.get("workspace"))
-    layer.item, layer.placed = item, kind in ("geodataframe", "dataframe", "raster") and "path" not in held
+    layer.item, layer.placed = item, kind in ("geodataframe", "dataframe", "raster") and "data" in held
     return layer
 
 
@@ -362,7 +362,8 @@ def _call_by_place(inputs, by_input=False, every=False) -> None:
                 layer.place = next(place for place in places if (layer.workspace, place) not in taken)
             called = (layer.workspace, layer.names[0])
             layer.drawn = layer.placed and called not in taken and _has_shapes(layer)
-            taken.add(called)
+            if every or layer.placed or not layer.shown:
+                taken.add(called)
         placed = [layer for layer in layers if layer.placed] or layers
         if len(placed) == 1 and (placed[0].shown or len(layers) == 1):
             placed[0].alone_on = f"input_{circle}"

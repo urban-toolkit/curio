@@ -627,6 +627,19 @@ class TestByInput:
                     key="osm_id", crs="EPSG:3395", by_input=True)
         assert [layer["layerName"] for layer in out["data"]] == ["input_0", "input_1", "input_1_1", "walks"]
 
+    def test_a_raster_the_map_cannot_read_takes_no_name_from_a_table(self):
+        """An Autark node hands on a Python node's raster by its artifact
+        alone when it is all one of its inputs held. The node's map reads none
+        there, so the table on the next circle is its ``input_1``."""
+        from utk_curio.sandbox.util import stored_inputs
+
+        roads, _ = self._tables()
+        layers = {"dataType": "outputs", "data": [_wrapper()["data"][0], {"dataType": "raster", "artifact": "a1", "layerName": "input_1"}]}
+        out = _edit([stored_inputs.read_stored(layers), roads], [{"op": "remove", "layer": "input_1", "ids": [7]}], key="osm_id", by_input=True)
+        assert [(layer["layerName"], layer["dataType"]) for layer in out["data"]] == [
+            ("table_osm_roads", "geodataframe"), ("input_1", "geodataframe"), ("input_1", "raster")]
+        assert [ids for *_, ids in _handed_on({"data": out["data"][1:2]})] == [[8]]
+
     def test_a_circle_with_nothing_yet_is_left_out_and_none_at_all_says_so(self):
         roads, _ = self._tables()
         out = _edit([None, roads], [], by_input=True)
