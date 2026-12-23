@@ -18,8 +18,8 @@ finds a straight sidewalk through the middle of each row of tiles, whatever the
 photo shows. Curio's server downloads the weights before any run whose code loads
 the model, so only the last test has that line, and its runs end before it.
 
-No test reaches the photo's service: the page and Curio's server both get the
-tiles recorded of it. How tiles are selected is in
+No test reaches the photo's service: the page gets the tiles recorded of it, and
+those that Extract Sidewalks runs on come with Curio. How tiles are selected is in
 ``test_autark_tile_selection_e2e.py`` and ``test_photo_tiles_select_e2e.py``,
 whose checks this module uses. The maps need WebGPU, so these run on a GPU runner
 (``runner_split.py``).
@@ -97,6 +97,7 @@ from .utils import (
     no_host_but_the_stacks,
     node_locator,
     photo_service,
+    photo_tiles_planted,
     play_node,
     play_node_and_wait_for_its_run,
     read_node_error_text,
@@ -206,6 +207,14 @@ def _sidewalks_of_a_photo(backend: str, token: str, name: str, **settings) -> st
     return dataflow
 
 
+def _tiles_here(backend: str, token: str) -> int:
+    """How many tiles of the photo that the one signed in as *token* added Curio
+    has, as the photo's page says."""
+    endpoints = api_json(f"{backend}/api/datasets/catalog?format=endpoint", token)["items"]
+    [photo] = [item["id"] for item in endpoints if item["origin"] == "imported"]
+    return api_json(f"{backend}/api/discovery/collections/{photo}", token)["tilesHere"]["count"]
+
+
 def _open_again(page, base: str, dataflow: str) -> None:
     """Save *dataflow*, which *page* shows, leave it, and open it until its map is drawn."""
     save_dataflow(page)
@@ -250,9 +259,10 @@ def test_extract_sidewalks_runs_on_the_tiles_a_person_selects_and_needs_a_run_ag
     backend, base = current_server, app_frontend.base_url
     token = _sign_in(page, base, backend, "sidewalk_finder")
     up_to_date = node_locator(page, EXTRACT).locator(EXECUTED)
-    with photo_service(page, COOK) as photo:
+    with photo_tiles_planted(backend, COOK, "photo", TILES), photo_service(page, COOK) as photo:
         before = photo.asked_by_the_backend(backend)
         dataflow = _sidewalks_of_a_photo(backend, token, "Sidewalks on selected tiles", autoRun=True)
+        here = _tiles_here(backend, token)
         _open_drawn(page, base, dataflow, "owner", whose="the owner's")
         _double_click(page, DROPPED, zoom=17)
         when = "after a double-click from two zooms farther out"
@@ -270,8 +280,9 @@ def test_extract_sidewalks_runs_on_the_tiles_a_person_selects_and_needs_a_run_ag
         more = len(_runs(backend, token, dataflow)) - runs
         assert more == 2, f"since the tile was dropped, {more} runs started, not the 2 that the person asked for"
         since = Counter(photo.asked_by_the_backend(backend)) - Counter(before)
-        others = {photo.tile_asked(address).tile_id for address in since} - set(_ids(TILES))
-        assert not others, f"Curio's server downloaded {sorted(others)}, which nobody selected"
+        assert not since, f"Curio's server downloaded {sorted(since)}, though the tiles selected come with Curio"
+        brought = _tiles_here(backend, token) - here
+        assert brought == len(TILES), f"the runs brought {brought} tiles of the photo, not the {len(TILES)} selected"
 
         _open_again(page, base, dataflow)
         when = "in the dataflow opened again"

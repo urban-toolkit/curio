@@ -16,8 +16,9 @@ one on a page of its own does as well (:func:`stand_ins_in_place`):
 - the map tiles of an aerial photo, which its service gives: those its nodes
   read (:func:`tiles_read`), each cut from a recorded one, put where a run finds
   those Curio has downloaded through ``/api/testing/source-tiles``
-  (:func:`photo_tiles_planted`) and taken out after, and those its maps draw,
-  answered in the page with the recorded ones (``photos.photo_service``);
+  (:func:`photo_tiles_planted`) and taken out after, but for those that come
+  with Curio, which a run finds by itself; and those its maps draw, answered in
+  the page with the recorded ones (``photos.photo_service``);
 - a committed collection whose files are in a bucket, which no CI stack
   mounts: its files cached for the account first, as the Data Catalog's
   **Cache files** caches them, from the recorded corpus the stack reads
@@ -194,27 +195,36 @@ def tiles_under(spec: dict, view: dict) -> list[Tile]:
     return tiles_read(spec) if autk_map_tiles_input(view) and declared_photo(spec) is not None else []
 
 
+def take_out_photo_tiles(backend_url: str, source: str, resource: str, tiles: Iterable[Tile]) -> None:
+    """Take *tiles* of the photo *resource* of the source in the folder *source*
+    out of where a run finds those Curio has downloaded. None may be left, so no
+    later test finds one."""
+    asked = {"action": "remove", "source": source, "resource": resource, "tiles": [tile.tile_id for tile in tiles]}
+    left = _testing_post(backend_url, "source-tiles", asked, timeout=PLANT_TIMEOUT_S)["there"]
+    assert not left, f"{left} map tiles of {source} are still there once taken out"
+
+
 @contextlib.contextmanager
 def photo_tiles_planted(backend_url: str, source: str, resource: str, tiles: Iterable[Tile]) -> Iterator[None]:
     """*tiles* of the photo *resource* of the source in the folder *source*,
-    where a run finds those Curio has downloaded, each cut from the recorded
-    tile two zooms out (``PhotoService.enlarged``), and taken out afterwards
-    whatever happened. After the removal none may be there, so no later test
-    finds one."""
-    service = PhotoService(source, resource)
-    pictures = {tile.tile_id: base64.b64encode(service.enlarged(tile)).decode("ascii") for tile in tiles}
+    ready for the runs that read them: each is put where a run finds those Curio
+    has downloaded, cut from the recorded tile two zooms out
+    (``PhotoService.of_a_run``), but for those that come with Curio, which a run
+    finds by itself. All of them are taken out before that, and again
+    afterwards, whatever happened (:func:`take_out_photo_tiles`)."""
+    service, tiles = PhotoService(source, resource), list(tiles)
+    pictures = {tile.tile_id: base64.b64encode(service.of_a_run(tile)[0]).decode("ascii")
+                for tile in tiles if tile.file_id not in service.shipped}
 
-    def there_after(action: str, sent) -> int:
-        asked = {"action": action, "source": source, "resource": resource, "tiles": sent}
-        return _testing_post(backend_url, "source-tiles", asked, timeout=PLANT_TIMEOUT_S)["there"]
-
+    take_out_photo_tiles(backend_url, source, resource, tiles)
     try:
-        there = there_after("plant", pictures)
-        assert there == len(pictures), f"{there} of {len(pictures)} map tiles of {source} are there once planted"
+        if pictures:
+            asked = {"action": "plant", "source": source, "resource": resource, "tiles": pictures}
+            there = _testing_post(backend_url, "source-tiles", asked, timeout=PLANT_TIMEOUT_S)["there"]
+            assert there == len(pictures), f"{there} of {len(pictures)} map tiles of {source} are there once planted"
         yield
     finally:
-        left = there_after("remove", list(pictures))
-        assert not left, f"{left} map tiles of {source} are still there once they are out"
+        take_out_photo_tiles(backend_url, source, resource, tiles)
 
 
 @contextlib.contextmanager

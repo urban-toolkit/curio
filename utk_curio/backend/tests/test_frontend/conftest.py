@@ -195,7 +195,7 @@ WORKFLOW_FILES = [
     "docs/examples/40-loop-tallest-buildings-linked-views.json",
     # The South Loop's sidewalks, which Tile2Net finds on the tiles of the
     # county's aerial photo selected on an Autark map: test-gpu runs it, on the
-    # model's recorded answers and the photo's recorded tiles
+    # model's recorded answers and the tiles of the photo that come with Curio
     # (utils/stand_ins.py).
     "docs/examples/41-tile2net-south-loop-sidewalks.json",
 ]
