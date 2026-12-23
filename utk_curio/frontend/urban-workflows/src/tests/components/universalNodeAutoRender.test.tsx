@@ -49,8 +49,6 @@ let mockBehavior: Record<string, unknown> = {};
 // A probe a test holds open, as a GPU that is slow to answer does. Every node
 // asks the same memoised probe, so they all wait on this one answer.
 let mockWebGpuAnswer: Promise<{ supported: boolean }> | null = null;
-// What every node's behavior hands on: nothing, or the starter it chose.
-let mockBehavior: Record<string, unknown> = {};
 jest.mock("../../utils/webgpuSupport", () => ({
   detectWebGpuSupport: () => mockWebGpuAnswer ?? Promise.resolve({ supported: mockWebGpuSupported }),
 }));
