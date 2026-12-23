@@ -25,7 +25,7 @@ import { isInteractionHandle } from "../../contracts/interactionEdges";
 import { getBehavior } from "../../registry/behaviorRegistry";
 import { clearPackageNodes, getNodeDescriptor } from "../../registry/nodeRegistry";
 import { registerPackageTemplates } from "../../registry/packagesClient";
-import { toApiPayload } from "../../services/packages";
+import { toApiPayload, type PackagePayload } from "../../services/packages";
 import { buildSaveAsInstallDraft } from "../../utils/palettePackageFactoryDraft";
 
 const PACKAGES = path.resolve(__dirname, "../../../../../../packages");
@@ -71,8 +71,13 @@ function listed(manifest: any): Parameters<typeof registerPackageTemplates>[0][n
   };
 }
 
-/** The manifest Save as package node sends for a node of *nodeType*, saved into a new package. */
-function saved(nodeType: string, data: Record<string, unknown> = {}): any {
+/** *manifest*'s package as the picker offers it for a node to be saved into. */
+function asInstalled(manifest: any): PackagePayload {
+  return { ...listed(manifest), dependencies: manifest.dependencies } as unknown as PackagePayload;
+}
+
+/** The manifest Save as package node sends for a node of *nodeType*, saved into a new package or into *installed*. */
+function saved(nodeType: string, data: Record<string, unknown> = {}, installed?: any): any {
   const draft = buildSaveAsInstallDraft({
     canvasNode: {
       id: "n1",
@@ -80,7 +85,7 @@ function saved(nodeType: string, data: Record<string, unknown> = {}): any {
       position: { x: 0, y: 0 },
       data: { nodeId: "n1", nodeType, code: "{}", ...data },
     },
-    target: { kind: "new" },
+    target: installed ? { kind: "installed", package: asInstalled(installed) } : { kind: "new" },
   });
   expect(draft).not.toBeNull();
   return toApiPayload(draft!).manifest;
@@ -117,6 +122,17 @@ test("a copy of a node that runs its code says nothing of a document", () => {
   const [template] = saved("curio.builtin/python-computation@1", { code: "return input_0" }).templates;
   expect(template.editor).toBe("code");
   for (const key of OF_A_DOCUMENT) expect(template).not.toHaveProperty(key);
+});
+
+test("a chart stays a chart when a code node joins its package", () => {
+  // The server keeps what a draft leaves out of a chart it still calls a chart
+  // (`_onto_installed_package` in packages/builder/factory.py).
+  const chart = saved("curio.builtin/vis-vega@1");
+  const { templates } = saved("curio.builtin/python-computation@1", { code: "return input_0" }, chart);
+  expect(templates.map((template: any) => [template.id, template.editor, template.behavior])).toEqual([
+    [chart.templates[0].id, "grammar", "vega"],
+    ["python-computation", "code", undefined],
+  ]);
 });
 
 test("a chart whose settings give it a code editor is saved as a node that runs its code", () => {
