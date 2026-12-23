@@ -59,6 +59,7 @@ from .utils import (
     _wait_for_no_node_running,
     activate_header_icon,
     api_json,
+    assert_autark_map_drawn,
     assert_vega_canvas_rendered,
     close_after_routes,
     dismiss_toasts,
@@ -69,6 +70,7 @@ from .utils import (
     read_node_code,
     require_owner_view,
     require_webgpu,
+    run_all_and_wait,
     save_workflow_test_screenshot,
     serve_built_frontend,
     stub_db_login,
@@ -2194,7 +2196,6 @@ _WEBGPU_ANSWERS_LATE_JS = """(() => {
 def _autark_tile_pinned_and_saved(page, app_frontend: "FrontendPage", current_server) -> str:
     """Example 07 run once on the canvas, its map pinned and saved; its project id."""
     from .walkthroughs import load_example_spec
-    from .utils import run_all_and_wait
 
     session = stub_login_and_enter_workflow(
         page,
@@ -2273,3 +2274,66 @@ def test_an_autark_map_tile_draws_when_webgpu_answers_after_its_rows(
     assert page.evaluate("() => window.__curioTestWebGpuHeld === true"), (
         "the dashboard never asked for WebGPU, so no answer came late"
     )
+
+
+CELLS = "dash-cells"
+CELLS_MAP = "dash-cells-map"
+
+#: A 10 x 10 grid of cells, each with its own value, as two tables put together
+#: with the row labels each had: every label names two cells.
+CELLS_CODE = (
+    "import geopandas as gpd\n"
+    "import pandas as pd\n"
+    "from shapely.geometry import box\n"
+    "\n"
+    "\n"
+    "def half(columns):\n"
+    "    places = [(i, j) for i in columns for j in range(10)]\n"
+    "    return gpd.GeoDataFrame(\n"
+    "        {'pop': [10 * i + j for i, j in places]},\n"
+    "        geometry=[box(-87.70 + 0.006 * i, 41.86 + 0.006 * j, -87.695 + 0.006 * i, 41.865 + 0.006 * j)\n"
+    "                  for i, j in places],\n"
+    "        crs=4326,\n"
+    "    )\n"
+    "\n"
+    "\n"
+    "return pd.concat([half(range(5)), half(range(5, 10))])\n"
+)
+CELLS_MAP_SPEC = json.dumps({"map": {"layerRefs": [{
+    "dataRef": "input_0",
+    "getFnv": "pop",
+    "getFnvType": "quantitative",
+    "colorMapInterpolator": "interpolateViridis",
+}]}}, indent=2)
+
+
+@pytest.mark.accounts
+def test_a_visitor_sees_the_map_of_a_table_whose_row_labels_repeat(
+    app_frontend: "FrontendPage", current_server, browser, page,
+):
+    """A node hands on a ``pd.concat`` whose row labels repeat, and a map on
+    the canvas draws it. The dashboard of that map draws it too, opened by its
+    link in a browser with no cookie, where the table comes as JSON, each row's
+    label its feature's id."""
+    spec = _spec()
+    spec["dataflow"].update(
+        nodes=[
+            _node(CELLS, "curio.builtin/python-computation", 0, CELLS_CODE),
+            _node(CELLS_MAP, "curio.builtin/autk-grammar", 700, CELLS_MAP_SPEC),
+        ],
+        edges=[{"id": f"reactflow__edge-{CELLS}out-{CELLS_MAP}in", "source": CELLS, "target": CELLS_MAP}],
+    )
+    session = _enter(page, app_frontend, current_server, prefix="dash_labels", spec=spec)
+    require_webgpu(page)
+    run_all_and_wait(page, timeout_ms=180000)
+    assert_autark_map_drawn(page, CELLS_MAP)
+    _pin(page, CELLS_MAP)
+    _save(page)
+
+    visitor_ctx = browser.new_context()
+    try:
+        visitor = visitor_ctx.new_page()
+        _open_dashboard(visitor, app_frontend.base_url, session["project"]["id"])
+        assert_autark_map_drawn(visitor, CELLS_MAP, timeout=90000)
+    finally:
+        visitor_ctx.close()
