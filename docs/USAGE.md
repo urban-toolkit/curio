@@ -623,20 +623,19 @@ saved is saved under its title by its first run.
   starts; a node already running finishes, and its result is not kept.
 
 A dataflow opened while it runs shows the run going on. Opened afterwards, in
-any browser and after signing in again, each code node of your own dataflow
-shows the last result you ran it to, for 7 days, and nothing runs; charts and
-maps below it draw from it. A node whose code, inputs, packages or datasets
-changed since it ran shows that result without the check mark beside its title,
-and the next run that needs it makes it again. A node with no such result shows
-its saved output, if its **Save output dataset** toggle is on. An Autark
-compute node, and an Autark map or plot that also loads data or runs a pass,
-waits for a run, unless its output is saved. A dashboard shows its saved
-outputs.
+any browser and after signing in again, your own dataflow shows what you left:
+each node the last result you ran it to, for 7 days, and the charts and maps
+drawn from those results. An Autark map or plot that also loads data or runs a
+pass draws its own last result. No node runs. One whose code, inputs, packages
+or datasets changed since it ran shows its last result without the check mark
+beside its title, and the next run that needs it makes it again. A node with no
+such result shows its saved output, if its **Save output dataset** toggle is on,
+and otherwise waits for a run. A dashboard shows its saved outputs.
 
 An invited editor's runs are the editor's own: their results show on the
 editor's canvas, not the owner's, and the dataflow's saved outputs stay those of
 the owner's runs. Opened afterwards, the dataflow shows the editor the last
-result he ran each code node to, for 7 days, as it shows the owner hers.
+result he ran each node to, for 7 days, as it shows the owner hers.
 
 Guests, anyone who watches another account's dataflow, and a Curio started with
 `--no-project` run dataflows in the browser, and a run stops when its tab
@@ -818,7 +817,8 @@ view and its tags agree:
   or that has a brush beside a point selection, empties its tags, and so does
   a chart none of whose rows holds the ids.
 - An Autark map shows the tiles its tags hold as selected again. An Autark node
-  empties its other tags each time it draws.
+  empties its other tags each time it draws, except as the dataflow opens with
+  the node's own last result: its tags then stay as they are.
 
 A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
@@ -1905,8 +1905,9 @@ the map gives it that view again.
 
 A map or a plot redraws on its own when new data reaches it, as a `Vega-Lite`
 chart does: when a project opens with its input restored, and when the node
-feeding it runs again. It does not redraw while it is being wired up or while
-a run is going, and a selection only highlights it (see
+feeding it runs again. As a project opens, one that also loads data or runs a
+pass draws its own last result. It does not redraw while it is being wired up or
+while a run is going, and a selection only highlights it (see
 [Linking charts](#linking-charts)). A data or compute step runs only when you
 press play or run the dataflow. Without WebGPU nothing is drawn on its own;
 pressing play says why.

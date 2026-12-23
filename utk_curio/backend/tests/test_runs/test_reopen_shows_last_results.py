@@ -9,6 +9,10 @@ output; else its last result, marked out of date (``stale``). Without
 ``results=last`` a load shows the saved outputs only, as a dashboard opens
 with.
 
+An Autark step only a browser runs, on its GPU, shows the last result its
+canvas stored of it (``node_exec.NodeRun.result_of``) in the same way, told by
+its document and its input.
+
 The sandbox is a fake: each run answers an artifact named after its node and
 its turn, and a JavaScript node's, as one that saves its output does, its
 table's too. A play is posted as the canvas posts it: its code indented as
@@ -30,6 +34,9 @@ from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
+GRAMMAR = "curio.builtin/autk-grammar"
+#: A document only a browser runs, on its GPU.
+PASSES = {"compute": [{"type": "gpgpu", "shader": "x"}], "map": {"zoom": 3}}
 
 
 class _Reply:
@@ -59,13 +66,14 @@ def sandbox(monkeypatch):
 
     monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
     jobs.REGISTRY.reset()
-    state = {"runs": [], "made": {}}
+    state = {"runs": [], "sent": [], "made": {}}
     lock = threading.Lock()
 
     def run(method, path, **kwargs):
         body = json.loads(kwargs["data"])
         node = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
         with lock:
+            state["sent"].append(body)
             state["runs"].append(node)
             made = [f"art-{node}-{len(state['runs'])}"]
             output = {"path": made[0], "dataType": "dataframe"}
@@ -171,6 +179,41 @@ def _chain(client, token, *nodes: str) -> tuple[str, dict]:
     made: dict = {}
     for node in nodes:
         made[node] = _play(client, token, project_id, node, inputs=list(made.values())[-1:])
+    return project_id, made
+
+
+def _gpu(document=PASSES, **layout) -> dict:
+    return {"id": "gpu", "type": GRAMMAR, "content": json.dumps(document, **layout)}
+
+
+def _drew(client, token, project_id, reads, *, document=PASSES, rows="[1, 2]", own_input="", **step) -> str:
+    """The canvas stores what the browser made of the node ``gpu``, *document*
+    run on the output *reads* (``persistLayersToBackend``,
+    ``autkLayerMaterialize.ts``): the name of the output that holds it. The
+    first line is the fake's, which reads the node's name in it."""
+    resp = client.post("/processJavaScriptCode", data=json.dumps({
+        "code": f"// # node gpu\nconst __wrapper = {rows};\nreturn __wrapper;", "nodeType": "AUTK_GRAMMAR",
+        "nodeId": "gpu", "dataflowId": project_id, "input": own_input, "inputTypes": [], "saveOutputDataset": False,
+        "resultOf": {
+            "nodeType": f"{GRAMMAR}@1", "code": json.dumps(document),
+            "input": {"path": reads, "dataType": "dataframe"}, "inputSlots": [0], **step,
+        },
+    }), headers=auth_headers(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_json()["output"]["path"]
+
+
+#: ``gpu``, which only a browser runs, between two nodes the server runs.
+AROUND = [_edge("a", "gpu"), _edge("gpu", "b")]
+
+
+def _around_the_gpu(client, token) -> tuple[str, dict]:
+    """A dataflow of ``a``, ``gpu`` and ``b``, each run once, the document of
+    ``gpu`` laid out otherwise than it ran: its id and ``{node: its output}``."""
+    project_id = _create(client, token, [_node("a"), _gpu(indent=2), _node("b")], AROUND)
+    made = {"a": _play(client, token, project_id, "a")}
+    made["gpu"] = _drew(client, token, project_id, made["a"])
+    made["b"] = _play(client, token, project_id, "b", inputs=[made["gpu"]])
     return project_id, made
 
 
@@ -421,6 +464,84 @@ def test_a_node_below_a_saved_step_only_a_browser_makes_shows_its_result(client,
 
     assert _opens(client, token, project_id) == (made, [])
     assert _given(user, project_id, [shader, _node("b")], [_edge("gpu", "b")]) == {}
+
+
+def test_what_a_browser_made_of_a_step_shows_with_the_results_around_it(client, user_and_token, sandbox):
+    """On a canvas: an agent is given what it was before, nothing of the step
+    or of what is below it."""
+    user, token = user_and_token
+    project_id, made = _around_the_gpu(client, token)
+
+    assert _opens(client, token, project_id) == (made, [])
+    assert _open(client, token, project_id, last=False) == {}
+    assert _given(user, project_id, [_node("a"), _gpu(), _node("b")], AROUND) == {"a": made["a"]}
+
+
+def test_what_a_browser_made_is_out_of_date_once_its_document_or_its_input_changes(client, user_and_token, sandbox):
+    user, token = user_and_token
+    project_id, made = _around_the_gpu(client, token)
+
+    nearer = _gpu({**PASSES, "map": {"zoom": 4}})
+    _resave(client, token, project_id, [_node("a"), nearer, _node("b")], AROUND)
+    assert _opens(client, token, project_id) == (made, ["gpu"])
+
+    _resave(client, token, project_id, [_edited("a"), _gpu(), _node("b")], AROUND)
+    again = _play(client, token, project_id, "a", content=_edited("a")["content"])
+    assert _opens(client, token, project_id) == ({**made, "a": again}, ["gpu"])
+
+    drawn = _drew(client, token, project_id, again, rows="[3]")
+    assert _opens(client, token, project_id) == ({**made, "a": again, "gpu": drawn}, ["b"])
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["sent again", "named"])
+def test_the_rows_a_browser_makes_again_are_stored_once_and_up_to_date(client, user_and_token, sandbox, named):
+    """A map's color edited: its passes make the rows they made. The canvas
+    sends them again, or, while it knows where they are, that alone
+    (``storedAs``)."""
+    user, token = user_and_token
+    project_id, made = _around_the_gpu(client, token)
+    colored = {**PASSES, "map": {"zoom": 4}}
+    _resave(client, token, project_id, [_node("a"), _gpu(colored), _node("b")], AROUND)
+    ran = list(sandbox["runs"])
+
+    step = {"rows": "", "storedAs": made["gpu"]} if named else {}
+    assert _drew(client, token, project_id, made["a"], document=colored, **step) == made["gpu"]
+
+    assert sandbox["runs"] == ran
+    assert _opens(client, token, project_id) == (made, [])
+
+
+def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(client, user_and_token, sandbox):
+    """One that is gone, and another node's: nothing runs, and nothing is
+    kept or told anew."""
+    user, token = user_and_token
+    project_id, made = _around_the_gpu(client, token)
+    colored = {**PASSES, "map": {"zoom": 4}}
+    _resave(client, token, project_id, [_node("a"), _gpu(colored), _node("b")], AROUND)
+    before = (list(sandbox["runs"]), KeptStepOutput.query.count())
+
+    for name in ("gone", made["b"]):
+        assert _drew(client, token, project_id, made["a"], document=colored, rows="", storedAs=name) == ""
+
+    assert (sandbox["runs"], KeptStepOutput.query.count()) == before
+    assert _opens(client, token, project_id) == (made, ["gpu"])
+
+
+def test_storing_what_a_browser_made_reads_no_input_and_is_no_run_of_the_node(client, user_and_token, sandbox):
+    """Its code is the rows: the node's journal, which its agents read, never
+    says the node ran that."""
+    from utk_curio.backend.app.execution import runtime_journal
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, token = user_and_token
+    project_id, made = _around_the_gpu(client, token)
+
+    _drew(client, token, project_id, made["a"], rows="[3]", own_input={"path": made["b"], "dataType": "dataframe"})
+
+    stored = sandbox["sent"][-1]
+    assert (stored["file_path"], stored.get("saved_paths")) == ("", None)
+    assert runtime_journal.read_record(_user_dir_key(user), project_id, "a") is not None
+    assert runtime_journal.read_record(_user_dir_key(user), project_id, "gpu") is None
 
 
 def test_a_result_kept_before_outputs_told_what_made_them_shows_by_its_key(client, user_and_token, sandbox):

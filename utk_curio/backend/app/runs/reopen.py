@@ -18,11 +18,11 @@ else, the last result it was run to, marked out of date (``OutputRef.stale``).
 Past the kept outputs' days every node shows its saved output.
 
 The nodes are walked in a run's order (``run_engine.plan_run``), so a node's
-input is what the nodes above it show: one a run forwards hands its input on,
-and one only the browser makes (an Autark compute node, or an Autark map or
-plot that also loads data or runs a pass) hands on its saved output, if it has
-one, to a canvas alone: what made that one is not known. Nothing runs and
-nothing is written.
+input is what the nodes above it show: one a run forwards hands its input on.
+One only the browser makes (an Autark compute node, or an Autark map or plot
+that also loads data or runs a pass) shows, on a canvas alone, the last result
+a browser stored of it (``node_exec.NodeRun.result_of``), told as any other,
+or its saved output. Nothing runs and nothing is written.
 """
 from __future__ import annotations
 
@@ -107,8 +107,10 @@ def last_results(
         return list(saved)
 
     sent, codes = {}, {}
+    # What only a browser makes shows on a canvas alone.
+    kinds = ("run", "browser") if stale else ("run",)
     for node_id, step in plan.steps.items():
-        if step.role != "run":
+        if step.role not in kinds:
             continue
         try:
             sent[node_id] = sent_code(plan, step)
@@ -166,7 +168,7 @@ def last_results(
                     outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
                 continue
             old = entry is None
-            if old and stale and step.role == "run":
+            if old and stale and step.role in kinds:
                 entry = last.get(node_id) or (ref and by_name[ref.filename])
             if entry is None:
                 # It shows nothing: the nodes below it are told by what a run of it now would make.

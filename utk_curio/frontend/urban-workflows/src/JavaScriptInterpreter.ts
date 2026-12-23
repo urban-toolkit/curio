@@ -3,6 +3,14 @@ import { recordExecProvenance } from "./utils/executionResult";
 import { executionInputRef } from "./utils/flowOutputRef";
 import { runNodeOnBackend } from "./utils/nodeRunRequest";
 
+/**
+ * The step a browser ran, an Autark node's on its GPU, whose rows a run stores
+ * (`NodeRun.result_of`, backend execution/node_exec.py): the node's type, its
+ * document as it ran, its input as references, and its wired circles. With
+ * `storedAs`, the output that holds the same rows already, none are sent.
+ */
+export type BrowserStep = { nodeType: string; code: string; input: unknown; inputSlots: number[]; storedAs?: string };
+
 export class JavaScriptInterpreter {
     public interpretCode(
         unresolvedUserCode: string,
@@ -18,6 +26,7 @@ export class JavaScriptInterpreter {
         saveOutputDataset = false,
         nodeName?: string,
         inputSlots?: number[],
+        resultOf?: BrowserStep,
     ) {
         const callbackError = (message: string) => {
             callback({
@@ -41,6 +50,7 @@ export class JavaScriptInterpreter {
                 ...(nodeName ? { nodeName } : {}),
                 // The wired circles: the value on circle k is the code's input_k.
                 ...(inputSlots && inputSlots.length > 0 ? { inputSlots } : {}),
+                ...(resultOf ? { resultOf } : {}),
                 saveOutputDataset,
             },
             nodeId,

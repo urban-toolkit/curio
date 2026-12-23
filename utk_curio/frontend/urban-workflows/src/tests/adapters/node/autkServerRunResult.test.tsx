@@ -4,7 +4,8 @@
  * `setOutputCallbackOverride`. A document that only loads data runs in the
  * sandbox there, as the node's own run posts it, so its body then says what it
  * loaded, in the line its own run shows (`describeAutkRun('Loaded', 'table',
- * requestedLayerTables(...))`), and not that it has not run yet.
+ * requestedLayerTables(...))`), and not that it has not run yet. Nor does a
+ * step that loads or computes, once its dataflow opens with its last result.
  */
 import React from 'react';
 import { act, render } from '@testing-library/react';
@@ -33,7 +34,7 @@ import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavi
 import { requestedLayerTables } from '../../../adapters/node/autkDataCompile';
 import { describeAutkRun } from '../../../adapters/node/autkRunDescriptions';
 import type { NodeOutput } from '../../../hook/useNodeState';
-import { resetAutkNodeMocks } from '../../_support/autkNodeMocks';
+import { flowDashboard, resetAutkNodeMocks } from '../../_support/autkNodeMocks';
 
 /** Example 06's data node: Back Bay's five layers from its extract. */
 const BACK_BAY = {
@@ -53,15 +54,18 @@ const SERVER_RESULT: NodeOutput = { code: 'success', content: 'Saved to file: ar
  *  its own, as a run resolves it: no JSON until the chip is resolved. */
 const BACK_BAY_WITH_A_CHIP = JSON.stringify(BACK_BAY).replace('["Back Bay"]', '[!! areas !!]');
 
-/** Mount an Autark node holding *spec* (or its text); `show` sets its status from outside its own run. */
-function mountNode(spec: object | string) {
+/**
+ * Mount an Autark node holding *spec* (or its text), with *output* the outcome
+ * it mounts with; `show` sets its status from outside its own run.
+ */
+function mountNode(spec: object | string, output: NodeOutput = { code: '', content: '' }) {
   const code = typeof spec === 'string' ? spec : JSON.stringify(spec, null, 2);
   const setOutput = jest.fn();
   let fromOutside: ((output: NodeOutput) => void) | undefined;
   const Probe: React.FC = () => {
     const behavior = useAutkGrammarBehavior(
       { nodeId: 'loader', input: '', defaultCode: code, code } as any,
-      { output: { code: '', content: '' }, setOutput, code, setCode: jest.fn(), templateData: {} } as any,
+      { output, setOutput, code, setCode: jest.fn(), templateData: {} } as any,
     );
     fromOutside = behavior.setOutputCallbackOverride;
     return <>{behavior.contentComponent}</>;
@@ -109,6 +113,24 @@ test('a data node whose document holds a chip standing on its own reads as one: 
   expect(node.summary()).toBe(
     'Loaded 5 tables: table_osm_surface, table_osm_parks, table_osm_water, table_osm_roads, table_osm_buildings',
   );
+});
+
+test.each([
+  ['loads data', BACK_BAY],
+  ['computes', { compute: [{ dataRef: 'input_0' }] }],
+])('a step that %s opens on a canvas with the line of its last result, as a code node does', (_name, spec) => {
+  const node = mountNode(spec, SERVER_RESULT);
+
+  expect(node.summary()).toBe(SERVER_RESULT.content);
+  expect(node.container.querySelector('[data-curio-node-empty]')).toBeNull();
+});
+
+test('guard: a map with a last result shows no such line, nor does a step on a dashboard', () => {
+  const map = { ...BACK_BAY, map: { layers: [{ dataRef: 'table_osm_roads' }] } };
+  expect(mountNode(map, SERVER_RESULT).summary()).toBeNull();
+
+  flowDashboard.on = true;
+  expect(mountNode(BACK_BAY, SERVER_RESULT).summary()).toBeNull();
 });
 
 test('a new run, and a failed one, take the line away', () => {
