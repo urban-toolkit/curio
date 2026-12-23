@@ -1192,9 +1192,9 @@ class TestAPageLinkReadsWebPage:
         assert verify.classify_access(outcome, url)["access"] == verify.ACCESS_MANUAL, outcome
 
     def test_an_items_page_on_arcgis_online_is_confirmed_by_arcgis_hub(self):
-        """www.arcgis.com is no Hub site: its answer to a Hub site's API is a
-        404 page (12-23), which made the row of a good item read as broken.
-        hub.arcgis.com describes every public item."""
+        """www.arcgis.com has none of ArcGIS Hub's APIs: asked there, it
+        answered 404 (12-23), which made the row of a good item read as
+        broken. hub.arcgis.com describes every public item."""
         url = f"https://www.arcgis.com/home/item.html?id={HUB_ANSWER['id']}"
 
         def _fn(method, asked, headers=None):

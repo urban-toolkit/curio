@@ -31,9 +31,9 @@ from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_RO
 
 SOURCE = "source.esri.hub-opendata@1"
 SITE = "https://hub.arcgis.com"
-#: Where a Hub site describes its items: any one, by its id.
+#: Where an ArcGIS Hub site describes its items: any one, by its id.
 ITEMS = "/api/search/v1/collections/all/items"
-#: The search for the items a Hub site offers as data.
+#: The search for the items hub.arcgis.com offers as data.
 SEARCH = f"{SITE}/api/search/v1/collections/dataset/items"
 
 ITEM = "0123456789abcdef0123456789abcdef"
@@ -220,9 +220,9 @@ class TestTheIdsPeopleHaveKeepTheirPage:
 
 
 class TestALinkPeoplePasteIsDescribedOnItsOwnSite:
-    """``verify.py`` reads a link's item where these say. Every Hub site
-    describes its own items (opendata.dc.gov and data.detroitmi.gov did on
-    12-23), and hub.arcgis.com every public one."""
+    """``verify.py`` reads a link's item where these say. Every ArcGIS Hub
+    site describes its own items (opendata.dc.gov and data.detroitmi.gov did
+    on 12-23), and hub.arcgis.com every public one."""
 
     @pytest.mark.parametrize("link,named,site", [
         (f"https://hub.arcgis.com/datasets/{ITEM}_3/about", f"{ITEM}_3", SITE),

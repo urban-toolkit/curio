@@ -73,8 +73,8 @@ from utk_curio.backend.app.discovery.providers.base import BaseProvider
 #: of one of the item's layers (``<itemId>_<n>``).
 RESOURCE_ID_RE = re.compile(r"^[0-9a-f]{32}(?:_\d{1,4})?$")
 
-#: The links ``recognize`` takes: hub.arcgis.com's, those of any Hub site's
-#: APIs, and an item's page on ArcGIS Online.
+#: The links ``recognize`` takes: hub.arcgis.com's, those of the APIs of any
+#: ArcGIS Hub site, and an item's page on ArcGIS Online.
 _URL_RE = re.compile(
     r"(?:hub\.arcgis\.com|/api/(?:v3/datasets|search/v1/collections|download/v1/items)|arcgis\.com/home/item)", re.I
 )
@@ -87,7 +87,7 @@ _ITEM_RE = re.compile(r"\b([0-9a-f]{32})(?:_(\d{1,4}))?\b")
 #: link of the older ``/api/v3``, which answers 410 however well its item is.
 DATA_LINK_RE = re.compile(r"/api/(?:search|download)/", re.I)
 
-#: Where ArcGIS Hub's search is, on every Hub site.
+#: Where the search API is on every ArcGIS Hub site.
 _COLLECTIONS = "/api/search/v1/collections"
 
 #: The most items one search asks for. ArcGIS Hub sends each with its whole
@@ -144,30 +144,29 @@ def recognize(url: str) -> str | None:
 
 
 def search_url(site: str, limit: int, start: int, text: str = "") -> str:
-    """The Hub site *site*'s search for the feature services that match
-    *text*: *limit* of them, from the *start*-th on, counted from 1."""
+    """The search of the ArcGIS Hub site *site* for the feature services that
+    match *text*: *limit* of them, from the *start*-th on, counted from 1."""
     url = f"{site}{_COLLECTIONS}/dataset/items?limit={limit}&startindex={start}&type=Feature%20Service"
     return f"{url}&q={BaseProvider.q(text)}" if text else url
 
 
 def layers_url(site: str, item_id: str) -> str:
-    """The item *item_id* on the Hub site *site*, with the layers of its
-    service: an answer that lists the one item, or none."""
+    """The item *item_id* on the ArcGIS Hub site *site*, with the layers of
+    its service: an answer that lists the one item, or none."""
     return f"{site}{_COLLECTIONS}/all/items?recordId={item_id}&fields=layers"
 
 
 def item_url(site: str, resource_id: str) -> str:
-    """Where the Hub site *site* describes the item of *resource_id*. It
-    describes no layer apart: it answers 404 to a layer's id, as to an item
-    the site does not hold."""
+    """Where the ArcGIS Hub site *site* describes the item of *resource_id*.
+    It describes no layer apart: it answers 404 to a layer's id, as to an
+    item the site does not hold."""
     return f"{site}{_COLLECTIONS}/all/items/{resource_id.partition('_')[0]}"
 
 
 def metadata_url(url: str, resource_id: str) -> str | None:
-    """Where the item the link *url* names is described: on the link's own Hub
-    site, or, for an item's page on ArcGIS Online, which is no Hub site and
-    has no such API, on hub.arcgis.com, whose catalog holds every public
-    item."""
+    """Where the item the link *url* names is described: on the link's own
+    site, or, for an item's page on ArcGIS Online, which has no such API, on
+    hub.arcgis.com, whose catalog holds every public item."""
     host = re.match(r"^(https?://[^/]+)", url or "")
     if host is None:
         return None
