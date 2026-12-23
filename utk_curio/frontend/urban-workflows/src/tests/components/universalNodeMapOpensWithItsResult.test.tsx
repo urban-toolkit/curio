@@ -317,7 +317,8 @@ test("guard: a run that reaches the map while it still draws what it opened with
   let openingEnds: () => void = () => {};
   heldDraws.until = new Promise<void>((resolve) => { openingEnds = resolve; });
   const { view, data } = await openTheMap({ data: [STREETS], ...draws("streets") });
-  expect(data.output).toMatchObject({ code: "exec", opensWith: STORED });
+  expect(data.output.code).toBe("exec");
+  expect(tablesDrawn()).toEqual({ streets: ["stored streets"] });
   mockSignalNodeExecDone.mockClear();
 
   const running: any = { ...data, triggerExec: 1 };
