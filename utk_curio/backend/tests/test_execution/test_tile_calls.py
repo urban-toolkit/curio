@@ -7,6 +7,7 @@ from __future__ import annotations
 import subprocess
 import sys
 import textwrap
+import tracemalloc
 from pathlib import Path
 
 import pandas as pd
@@ -407,6 +408,28 @@ def test_names_that_each_hold_the_one_above_twice_are_no_value_that_is_read():
         code = "a0 = [1, 2]\n" + "".join(f"a{n + 1} = [a{n}, a{n}]\n" for n in range(lines))
 
         assert only_call(code + f"curio_load_tiles(input_0, a{lines})").unread == "tiles"
+
+
+@pytest.mark.parametrize("argument", ["tiles", "bounds"])
+def test_a_list_that_names_a_long_text_over_and_over_is_not_read_and_takes_no_memory(argument):
+    """Reading it takes less than its texts would, written out."""
+    code = f"a = '{'x' * 4_000}'\nb = [{'a,' * 4_000}]\ncurio_load_tiles(input_0, {argument}=b)"
+    tracemalloc.start()
+    try:
+        assert only_call(code).unread == argument
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert most < 4_000 * 4_000
+
+
+def test_the_texts_of_a_list_have_as_many_characters_as_a_code_may_and_no_more():
+    half = tile_files.MOST_CODE // 2
+    twice = f"a = '{'x' * half}'\ncurio_load_tiles(input_0, [a, a{{}}])"
+
+    assert only_call(twice.format("")).tiles == ("x" * half,) * 2
+    assert only_call(twice.format(", 'x'")).unread == "tiles"
 
 
 def test_a_product_ends_at_the_first_number_that_is_too_great():

@@ -29,6 +29,8 @@ bounds of its own:
 - code with more than :data:`MOST_CALLS` calls has none of them read;
 - a list holds numbers and texts, never another list, so no name can double
   the one above it, line after line;
+- the texts of a list have no more characters in all than a code may, however
+  often it names one of them;
 - a whole number ends at :data:`LARGEST`, which each product is held to;
 - names are worked out in the order the code gives them, each once, so a chain
   of them may have any length, and one value nests at most :data:`DEEPEST`
@@ -198,10 +200,11 @@ class _Names:
         if isinstance(node, ast.Name):
             return self._named(node.id, line)
         if isinstance(node, (ast.List, ast.Tuple)):
-            items = []
+            items, characters = [], 0
             for item in node.elts:
                 value = self._value(item, line, depth + 1)
-                if not isinstance(value, (int, float, str)):
+                characters += len(value) if isinstance(value, str) else 0
+                if not isinstance(value, (int, float, str)) or characters > tile_files.MOST_CODE:
                     return _UNREAD
                 items.append(value)
             return tuple(items)
