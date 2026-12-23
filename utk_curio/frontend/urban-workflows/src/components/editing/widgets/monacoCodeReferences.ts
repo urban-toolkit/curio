@@ -331,16 +331,25 @@ export function useCodeReferences(
     const update = () => {
       const code = editor.getModel?.()?.getValue?.() ?? "";
       const marks = referenceMarks(code, scope, language);
-      collection.set(chipDecorations(marks));
+      // Before the chips are drawn: as soon as a decoration changes, Monaco
+      // tells of the caret this edit moved, and the caret is kept out of the
+      // new text's chips, not of where they were.
       spans = chipSpans(marks);
+      collection.set(chipDecorations(marks));
     };
     update();
     const contentSub = editor.onDidChangeModelContent?.(update);
 
-    // The caret never rests inside a chip: one arrow key steps over it.
+    // The caret never rests inside a chip: one arrow key steps over it. Only a
+    // typed edit may leave it there: the last "!" of a reference typed whole by
+    // hand makes the chip, with the caret still before the "]" that Monaco
+    // added, and the "]" typed next goes over that one.
     let previous: { lineNumber: number; column: number } | null = editor.getPosition?.() ?? null;
     const cursorSub = editor.onDidChangeCursorPosition?.((event: any) => {
-      const snapped = snapPosition(spans, event.position, previous);
+      // Monaco names no reason (CursorChangeReason.NotSet) for an edit's caret,
+      // nor for one that setPosition put there, whose source is "api".
+      const leftByAnEdit = event.reason === 0 && event.source !== "api";
+      const snapped = leftByAnEdit ? null : snapPosition(spans, event.position, previous);
       previous = snapped ?? event.position;
       if (!snapped) return;
       const selection = editor.getSelection?.();

@@ -793,7 +793,9 @@ whose code is its only state: one call of `curio_edit_features`
 - The data edge carries the edits. An Autark map a Map Editor node feeds draws that
   node's input with the edits its code holds (`mapEditsPreview.ts`, applied by
   `applyEdits.ts`, the twin of the run's `_edit_fc`), keeps its view, files no
-  run for that draw, and hands on what it was fed: the node's last run.
+  run for that draw, and hands on what it was fed: the node's last run. Rasters
+  and tables with no shapes stay in that input as they came, and every layer
+  keeps the name it had (`namedFrames` in `autkInput.ts`).
 - The interaction edge carries selections, as between two views. A pick on the
   linked map (`MapEditPointer`) is the map's own selection, sent as autk-map's
   pick is (`sendOwnSelection`), so a draw that is not an edit's preview says it
@@ -869,7 +871,8 @@ whose code is its only state: one call of `curio_edit_features`
   `feature_edits.py`, the twin of `autkSourcesFrom`): by its name, or by its
   place where the map shows none, as of a table that names itself in its
   `metadata` (`stored_inputs.shown_name`), and an input's only layer by that
-  input's name too.
+  input's name too. Of two layers with one name, an edit changes the first that
+  the map draws.
 - Rules (`where`) and `expr` edits are one expression language written twice,
   `edit_expr.py` for runs and `editExpr.ts` for the body, neither through
   `eval`; both read `editExpr.cases.json`.
@@ -883,7 +886,12 @@ whose code is its only state: one call of `curio_edit_features`
   (`REFUSED_AREA_LINE`).
 - `edit_features` matches features by their id column, never by position, edits
   an Autark node's GeoJSON layers in place and a table as a table, and hands on
-  every other feature, property and layer as it came. A date or a time an `add`, a
+  every other feature, property and layer as it came. It takes any input the map
+  draws (`_handed_on`): a dict of tables stays a dict, and a raster by its file or
+  a value among the layers goes on in a dict by the names the map shows, or in a
+  list when an item has none. `mapEditsHandOn.cases.json` holds what the map
+  draws of an input's edits and what the run hands on, and Jest and pytest each
+  check their side. A date or a time an `add`, a
   `set` or an `add_column` writes into a table is read as its column holds it
   (`_time_cell`), so the column keeps its type; a text that reads as none is
   written as it is, and a duration is cut to a whole count of its column's unit,
@@ -1532,7 +1540,7 @@ The names `input_<k>` are defined once, as the prefix in `src/contracts/autkGram
 - A raster on the input is bytes, not a file a URL names, as a `geotiff` source's is. So `withRasterSources` wraps the grammar's data adapter, which the node hands it through `wrapDataAdapter`, to load the `curio-raster` sources into the run's database and hand every other source on. The map reads such a raster from that database at its own extent, by `getRaster`, through which autk-db's `getLayer` answers a raster table too; Curio wraps that database's `getRaster` only to name the raster's bands as they were made (`labelBandsOnRead`, see **Heatmaps** below). autk-map places a map that starts with a raster, one Curio loaded or one the grammar's run makes itself, such as a heatmap after compute, at the raster's middle, by the extent the raster declares. Every other table's read is the database's own, and a raster's labels are found by the workspace the database works in and the table, so two workspaces can hold rasters of one name. autk-db keeps a raster's cells in a store of the database that loaded it, keyed by workspace and table, and every node's run goes on a database of its own, so two nodes that load or make a raster of one name at once each draw their own, and neither waits for the other.
 - autk-grammar colors a raster's cells and its legend in the layer's scheme (`updateColorMap`, centered by `colorMapCenter`, reversed by `colorMapReverse`) with the layer's `transferFunction`. autk-map builds the scheme's color function once per raster and colors every cell with it. Before the run, `withOpaqueRasters` gives every layer of a raster table (a `curio-raster` source) the transfer function that draws every cell with a value opaque and NaN clear, under what the layer writes itself. autk-map draws the base map's layer types (surface, parks, water, roads) in places of their own under every other layer, whatever a map's order, so an opaque raster hid the parks and roads a map listed after it; `withLayersOverRasters` hands the grammar each such table a map lists after a raster with no `layerType`, which autk-db then types by its geometry, and autk-map draws it in the map's order, over the raster (buildings keep their type). Once the grammar has run, `bleedRasterEdges` finds each raster layer through the grammar's `mapLayer(dataRef)`, under its title if it has one, gives each clear cell its nearest colored neighbor's color (still clear) so linear sampling draws no dark seam at nodata edges (`bleedIntoClearCells`), marks the layer's cells for the GPU (`makeLayerDataDirty`) and asks for a frame.
 
-Between nodes a raster travels as autk-db's `getRaster` collection in an envelope, `{dataType: "raster", data, layerName}` ([`rasterWire.ts`](../utk_curio/frontend/urban-workflows/src/utils/raster/rasterWire.ts)): each band base64 of little-endian float32, rows from south to north, and the `grid` (CRS, size, origin, cell size) it was read on, which the collection does not carry. A Python node receives one as a `rasterio` dataset that `rasters_for_python` rebuilds on a GeoTIFF of its own (beside the artifacts in process, in the scratch directory in an isolated child), in the coordinate system of the EPSG code its grid names, which keeps the envelope's `layerName` and `workspace` in its `metadata` as a frame does (`stored_inputs.keep_layer_identity`), so a layer chip finds it by name. Both sides run `rasterWire.cases.json`.
+Between nodes a raster travels as autk-db's `getRaster` collection in an envelope, `{dataType: "raster", data, layerName}` ([`rasterWire.ts`](../utk_curio/frontend/urban-workflows/src/utils/raster/rasterWire.ts)): each band base64 of little-endian float32, rows from south to north, and the `grid` (CRS, size, origin, cell size) it was read on, which the collection does not carry. A Python node receives one, on any of its inputs, as a `rasterio` dataset that `rasters_for_python` rebuilds on a GeoTIFF of its own (beside the artifacts in process, in the scratch directory in an isolated child), in the coordinate system of the EPSG code its grid names, which keeps the envelope's `layerName` and `workspace` in its `metadata` as a frame does (`stored_inputs.keep_layer_identity`), so a layer chip finds it by name. Both sides run `rasterWire.cases.json`.
 
 A Data Pool hands a raster on as it came, as a run on the server passes the pool's input through (`propagate_node_input`). In the browser ([`useTableData.ts`](../utk_curio/frontend/urban-workflows/src/hook/useTableData.ts), its tabs read by [`inputTabs.ts`](../utk_curio/frontend/urban-workflows/src/utils/inputTabs.ts)) a raster is a tab of the pool, as a layer is, that no selection flags: a Python node's raster by its reference, never fetched, and an envelope among the tables an Autark node hands on in its place there. A Python node's raster the pool takes out of a tuple, a list or a dict names that artifact and its place in it (`artifact`, `part`), which the Autark node's reader asks `/raster` for (`rasterFrame` in `grammarInput.ts`); a dict that holds rasters, with or without a table, is read as a dict of frames is (`keyedFramesAsOutputs`, and its twin in `projects/dashboard_payload.py`). A raster's tab says what the raster is in the words a chip's hover says it in ([`rasterDescription.ts`](../utk_curio/frontend/urban-workflows/src/utils/raster/rasterDescription.ts): its size in cells, its bands and its CRS), from what the pool holds of it, an Autark raster's envelope or the `meta` `/get` sends beside a Python raster's file; a raster the pool holds by its reference alone is not read for it. An input that holds no table nor raster is handed on as the reference it came as. `hook/dataPoolHandOn.cases.json` holds what a node receives through a pool and without one, which Jest runs through the pool and the Autark node's reader, and `test_execution/test_data_pool_hand_on.py` through the backend and the sandbox.
 
