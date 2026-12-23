@@ -203,6 +203,32 @@ class _InstalledBase:
     declared: dict[str, dict[str, str]]  # its declared python / js ranges
 
 
+def _leave_the_packages_own_files(
+    templates: list[dict], sources: dict[str, Any], files: Iterable[str], of_its_templates: set[str],
+) -> None:
+    """Give another file name, in *templates* and in *sources*, to a template
+    whose source would be written over a file of the package's own: one of
+    *files* that no template it has installed names (*of_its_templates*), such
+    as a module its nodes import. A node called Labels, saved into a package
+    that ships ``labels.py``, is ``labels-2.py``. Names are compared in lower
+    case, as some disks do."""
+    own = {path.lower() for path in files} - {path.lower() for path in of_its_templates}
+    taken = own | {str(template.get("source")).lower() for template in templates}
+    for template in templates:
+        source = template.get("source")
+        if not isinstance(source, str) or source.lower() not in own:
+            continue
+        stem, _, ending = source.rpartition(".")
+        n = 2
+        while f"{stem}-{n}.{ending}".lower() in taken:
+            n += 1
+        template["source"] = f"{stem}-{n}.{ending}"
+        taken.add(template["source"].lower())
+        entry = sources.get(template["id"])
+        if isinstance(entry, dict):
+            sources[template["id"]] = {**entry, "filename": template["source"].rsplit("/", 1)[-1]}
+
+
 def _onto_installed_package(
     draft: dict[str, Any], installed_dir: Path | None,
 ) -> tuple[dict[str, Any], _InstalledBase | None]:
@@ -216,9 +242,10 @@ def _onto_installed_package(
     template the draft does not name is kept. The template the draft names as
     ``saved`` is all of the node just saved: what it leaves out of
     ``_OF_A_NODE`` is gone from the package, so a Data Pool saved over a chart
-    is no chart. Every installed file the draft does not write is carried
-    forward byte-identical, the same rule :mod:`.extension` applies to
-    agent-built extensions, but a source no template names any more.
+    is no chart. Every installed file is carried forward byte-identical, the
+    same rule :mod:`.extension` applies to agent-built extensions, but a
+    template's source the draft writes and one no template names any more
+    (:func:`_leave_the_packages_own_files`).
     """
     if installed_dir is None or not (installed_dir / "manifest.json").is_file():
         return draft, None
@@ -259,12 +286,14 @@ def _onto_installed_package(
         rel = entry.relative_to(installed_dir).as_posix()
         if rel != "manifest.json":
             files[rel] = entry.read_bytes()
-    for unnamed in sources_of(base_templates.values()) - sources_of(templates):
+    of_its_templates = sources_of(base_templates.values())
+    for unnamed in of_its_templates - sources_of(templates):
         files.pop(unnamed, None)
+    sources = dict(draft.get("sources") or {})
+    _leave_the_packages_own_files(templates, sources, files, of_its_templates)
 
     # An installed template the draft does not name keeps its source, which
     # the source validator needs to find among the draft's sources.
-    sources = dict(draft.get("sources") or {})
     for t in templates:
         source = t.get("source")
         if t["id"] in sources or not isinstance(source, str):

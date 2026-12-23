@@ -527,6 +527,33 @@ def test_saving_into_a_package_does_not_declare_its_modules_as_libraries(tmp_cur
         assert "sources/building_height/convert_to_raster.py" in zf.namelist()
 
 
+def test_a_node_named_like_a_module_of_the_package_leaves_the_module_there(tmp_curio):
+    """The package's nodes import it. Saved again, the node keeps the file it got."""
+    from utk_curio.backend.app.packages.application.factory_install import install_draft
+    from utk_curio.backend.app.packages.service import modules_for_node
+
+    module = "def labels():\n    return ['oak']\n"
+    install_package_from_archive("guest", _archive("ai.test.trees", modules={"labels.py": module}))
+    for code in ("from labels import labels\nreturn len(labels())\n", "return 2\n"):
+        built, _ = install_draft("guest", {
+            "manifest": _manifest("ai.test.trees", templates=("caller", "labels")),
+            "sources": {
+                "caller": {"filename": "caller.py", "code": ""},
+                "labels": {"filename": "labels.py", "code": code},
+            },
+            "saved": "labels",
+        }, replace=True)
+        sources = package_dir("guest", "ai.test.trees@1") / "sources"
+        assert {path.name: path.read_text(encoding="utf-8") for path in sources.iterdir()} == {
+            "caller.py": "return 1\n", "labels.py": module, "labels-2.py": code,
+        }
+        assert {t.template_id: t.source for t in built.manifest.templates} == {
+            "caller": "sources/caller.py", "labels": "sources/labels-2.py",
+        }
+        assert built.manifest.python_deps == {}
+        assert modules_for_node("guest", "ai.test.trees/caller") == _sources_of("ai.test.trees@1", "labels")
+
+
 # ---------------------------------------------------------------------------
 # Save as package node: a copy keeps the functions its code calls
 # ---------------------------------------------------------------------------
