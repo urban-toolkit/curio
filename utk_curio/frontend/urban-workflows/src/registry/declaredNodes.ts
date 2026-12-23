@@ -15,6 +15,7 @@
  * Pure, with no React and no provider.
  */
 import { NodeType } from '../constants';
+import { isCuriosBehavior } from './behaviorRegistry';
 import { tryGetNodeDescriptor } from './nodeRegistry';
 
 /** The name a dataflow saved before node packages gives the Data Loading node. */
@@ -82,6 +83,20 @@ const MAP_EDITOR_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.EDIT_FEATUR
 /** Whether a node of *nodeType* is the Map Editor, or a package's that behaves as it. */
 export function isMapEditorNodeType(nodeType: string | null | undefined): boolean {
   return declaresBehavior(nodeType, MAP_EDITOR_BEHAVIORS, MAP_EDITOR_NODE_TYPES);
+}
+
+/** Curio's behaviors that draw a node, or hand its input on, in the page. */
+const DRAWN_IN_THE_PAGE: ReadonlySet<string> = new Set(['vega', 'autk-grammar', 'simple-vis', 'data-pool']);
+
+/**
+ * Whether a node of *nodeType* runs with nothing of its package: Curio's own
+ * behavior draws it, or hands its input on, in the page, from what the
+ * dataflow holds. A node of any other behavior runs code its package may add
+ * modules, libraries or a backend to.
+ */
+export function runsWithoutItsPackage(nodeType: string | null | undefined): boolean {
+  const behavior = declaredBehavior(nodeType);
+  return behavior !== undefined && DRAWN_IN_THE_PAGE.has(behavior) && isCuriosBehavior(behavior);
 }
 
 /**

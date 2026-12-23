@@ -522,9 +522,9 @@ function dirNameOf(pkg: RawPackage): string {
  * (`getOpenedFromLink`): its owner's copies, read-only, from
  * `GET /api/packages/dataflows/<id>`, each marked `ownersCopy`. The canvas
  * draws their nodes as it does any other: an invited editor's runs use the
- * owner's copy, and a watcher's canvas has no Play for them
- * (`UniversalNode`). None on the account's own dataflow, and none when the
- * listing fails.
+ * owner's copy, and a watcher's canvas has no Play for them, but for a chart,
+ * a map or another that runs without its package (`UniversalNode`). None on
+ * the account's own dataflow, and none when the listing fails.
  */
 async function packagesOfTheOpenedDataflow(own: RawPackage[]): Promise<RawPackage[]> {
   try {

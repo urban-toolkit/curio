@@ -127,6 +127,17 @@ type CanvasDrop =
     | { kind: "agent"; agentCoord: string; target: AgentDropTarget }
     | { kind: "node"; type: NodeType; position: XYPosition; at: XYPosition };
 
+/** The text a new node of a template with no code editor opens with, such as
+ *  a note saved as a package's node. An editor takes its template's starter in
+ *  as it opens, and such a node has none, so it is made with it. */
+function textWithNoEditor(
+    nodeType: string,
+    getStarters: Parameters<typeof packageStarterCode>[1],
+): string | undefined {
+    const descriptor = tryGetNodeDescriptor(nodeType as NodeType);
+    return descriptor?.editor === "none" ? packageStarterCode(descriptor, getStarters) : undefined;
+}
+
 const FILL_STYLE: React.CSSProperties = { width: "100%", height: "100%" };
 // The notebook is a white page, as a Jupyter notebook is, under its cells.
 const NOTEBOOK_SCROLLER_STYLE: React.CSSProperties = {
@@ -585,6 +596,7 @@ export function MainCanvas() {
         const starter = node.model ? packageStarterCode(descriptor, getStarters) : undefined;
         const created = createCodeNode(node.nodeType as NodeType, {
             position,
+            code: textWithNoEditor(node.nodeType, getStarters),
             ...packageCardNodeOptions(node, starter, descriptor?.widgets),
         });
         revealCreated(created);
@@ -757,10 +769,13 @@ export function MainCanvas() {
                 return;
             }
             case "node":
-                revealCreated(createCodeNode(drop.type, { position: drop.position }));
+                revealCreated(createCodeNode(drop.type, {
+                    position: drop.position,
+                    code: textWithNoEditor(drop.type, getStarters),
+                }));
                 markDirty();
         }
-    }, [createLoaderFor, askTheOwner, importDataFile, dropPackageCard, showToast, dropScenario, revealNodes, agentsDataflow, ensureProjectId, viewerMode, whenChangesKept, markDirty, revealCreated, createCodeNode]);
+    }, [createLoaderFor, askTheOwner, importDataFile, dropPackageCard, showToast, dropScenario, revealNodes, agentsDataflow, ensureProjectId, viewerMode, whenChangesKept, markDirty, revealCreated, createCodeNode, getStarters]);
 
     // Where drops kept while the dataflow opened go, once it is in and its
     // nodes are framed: each at the point of the window it was dropped on, in

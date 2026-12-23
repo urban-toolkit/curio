@@ -1,14 +1,10 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 
 import "bootstrap/dist/css/bootstrap.min.css";
-import { NodeType } from "../../constants";
 import { NodeTemplateId } from "../../registry/types";
-// Resolve a node type to its unversioned `<packageId>/<templateId>` form so
-// comparisons against the NodeType enum (which is unversioned) line up even
-// when the registry handed us the canonical `…@<major>` id. Without this,
-// JS_COMPUTATION nodes route to the Python interpreter and the sandbox
-// raises a SyntaxError on JS source.
-import { unversionedNodeType } from "../../utils/flowNodeCanonicalType";
+// A JavaScript node runs on the JavaScript interpreter, a package's too: on
+// the Python one the sandbox raises a SyntaxError on its source.
+import { runsJavaScript } from "../../registry/declaredNodes";
 
 // Editor
 import Editor, { Monaco } from "@monaco-editor/react";
@@ -220,7 +216,7 @@ function CodeEditor({
     // dev/117: a credential-shaped literal in the code gets a hint — never a
     // block. Typing is scanned after a short pause; content that arrives whole
     // (dataset drop, LLM apply, collab, provenance) is scanned at once.
-    const hintLanguage = unversionedNodeType(nodeType) === NodeType.JS_COMPUTATION ? "javascript" : "python";
+    const codeLanguage = runsJavaScript(nodeType) ? "javascript" : "python";
     const [credentialFindings, setCredentialFindings] = useState<CredentialFinding[]>([]);
     const [credentialHost, setCredentialHost] = useState<string | null>(null);
     const [dismissedFindingsKey, setDismissedFindingsKey] = useState<string | null>(null);
@@ -230,7 +226,7 @@ function CodeEditor({
     const editorInstanceRef = useRef<any>(null);
     const scanNow = (value: string) => {
         if (!mountedRef.current) return;
-        const found = credentialLiterals(value, hintLanguage);
+        const found = credentialLiterals(value, codeLanguage);
         setCredentialFindings(found);
         setCredentialHost(found.length ? firstHostInCode(value) : null);
     };
@@ -438,8 +434,7 @@ function CodeEditor({
             });
             return;
         }
-        const isJsNode = unversionedNodeType(nodeType) === NodeType.JS_COMPUTATION;
-        const interpreter = (isJsNode && data.jsInterpreter)
+        const interpreter = (codeLanguage === "javascript" && data.jsInterpreter)
             ? data.jsInterpreter
             : data.pythonInterpreter;
         interpreter.interpretCode(
@@ -580,7 +575,7 @@ function CodeEditor({
                     applyValue in useMonacoExternalValue instead. */}
                 <Editor
                     height="100%"
-                    language={unversionedNodeType(nodeType) === NodeType.JS_COMPUTATION ? "javascript" : "python"}
+                    language={codeLanguage}
                     theme="vs"
                     onChange={handleCodeChange}
                     onMount={handleEditorMount}

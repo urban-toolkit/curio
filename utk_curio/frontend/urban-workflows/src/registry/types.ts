@@ -64,7 +64,8 @@ export interface NodePackageMeta {
   /** When true, the package is not this account's: the canvas of another
    *  account's dataflow, opened from its link, draws its nodes from the
    *  owner's copy (`GET /api/packages/dataflows/<id>`). An invited editor's
-   *  runs use that copy; a watcher's canvas has no Play for its nodes. */
+   *  runs use that copy; a watcher's canvas has no Play for its nodes, but
+   *  those that run without their package (`runsWithoutItsPackage`). */
   ownersCopy?: boolean;
   /** Canonical creation instant from manifest `createdAt`. */
   createdAt?: string;
