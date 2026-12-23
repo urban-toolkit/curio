@@ -398,12 +398,15 @@ def recorded(app, monkeypatch) -> str:
 
 
 def test_a_play_brings_the_pictures_a_service_sends_with_the_ending_of_each(client, alice, alices, recorded, sandbox):
+    """None of the three comes with Curio, so the service is asked for each."""
     photo = tile_runs.add_photo(alice, recorded)["id"]
-    tiles = [tile_of_id(name) for name in ("19/134528/194864", "19/134529/194864", "19/133620/195659")]
+    tiles = [tile_of_id(name) for name in ("19/134528/194860", "19/134529/194860", "19/133620/195659")]
     endings = ("jpg", "jpg", "png")
+    before = len(transport.RECORDED_CALLS)
 
     assert _play(client, alices, code_of(photo, tiles))["stderr"] == ""
 
+    assert len(transport.RECORDED_CALLS) - before == 3
     digest = tile_runs.digest_of(recorded)
     [body] = sandbox.runs
     [came] = body["tiles"][photo]["calls"].values()

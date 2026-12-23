@@ -327,11 +327,13 @@ class TestTheRoute:
 class TestARecordedPhoto:
     """Cook County's, whose tiles its service answered once, for the tests."""
 
-    #: One in downtown Chicago, and one off the county, a blank picture.
-    TILES = [tile_of_id("19/134528/194864"), tile_of_id("19/133620/195659")]
+    #: One in downtown Chicago that does not come with Curio, and one off the
+    #: county, a blank picture.
+    TILES = [tile_of_id("19/134528/194860"), tile_of_id("19/133620/195659")]
 
     def test_its_tiles_are_kept_as_its_service_sent_them(self, anywhere, shipped_root, fixture_corpus):
         begun = source_tiles.begin(COOK_COUNTY, ONE, self.TILES)
+        assert begun.new == tuple(self.TILES)
         came = load(source_tiles, begun)
         assert sorted(held.ext for held in came.here.values()) == ["jpg", "png"] and not came.missing
         photo = source_tiles._photo(COOK_COUNTY, self.TILES)
@@ -340,3 +342,15 @@ class TestARecordedPhoto:
             sent = bytearray()
             FixtureDiscoveryTransport(fixture_corpus).download(photo.address(tile), sent.extend, max_bytes=262_144)
             assert picture_of(begun.digest, tile) == (bytes(sent), held.ext) and held.size == len(sent)
+
+    def test_one_that_comes_with_curio_is_here_as_its_service_sent_it_with_nothing_asked(
+        self, anywhere, shipped_root, fixture_corpus,
+    ):
+        """The home process finds its zip, whichever process begins the run."""
+        tile, sent = tile_of_id("19/134528/194864"), bytearray()
+        begun = source_tiles.begin(COOK_COUNTY, ONE, [tile])
+        FixtureDiscoveryTransport(fixture_corpus).download(
+            source_tiles._photo(COOK_COUNTY, [tile]).address(tile), sent.extend, max_bytes=262_144,
+        )
+        assert begun == Begun(begun.digest, here={tile: tile_store.Held("jpg", len(sent))})
+        assert picture_of(begun.digest, tile) == (bytes(sent), "jpg")

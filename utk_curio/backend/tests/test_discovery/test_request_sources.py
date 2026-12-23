@@ -35,7 +35,7 @@ from utk_curio.backend.app.discovery.domain import manifest as M
 from utk_curio.backend.app.discovery.domain import request_form, text_match
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import ManifestError, load_source_manifest
-from utk_curio.backend.app.discovery.infrastructure import media_dirs, ratelimit, storage
+from utk_curio.backend.app.discovery.infrastructure import media_dirs, ratelimit, storage, tile_store
 from utk_curio.backend.app.discovery.infrastructure import transport as T
 from utk_curio.backend.app.discovery.providers import build_service
 from utk_curio.backend.app.discovery.providers import request as R
@@ -44,6 +44,7 @@ from utk_curio.backend.app.users.models import User
 from utk_curio.backend.tests._support import tile_sources as S
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, write_source
 from utk_curio.backend.tests.test_discovery.test_acquire import CHICAGO, acquire, catalog_items, wait_for
+from utk_curio.backend.tests.test_frontend.utils import declared_photo, tiles_read
 from utk_curio.common.tile_grid import tile_at, tile_of_id
 from utk_curio.sandbox.util.collections import make_collection_helpers, photo_of_tiles
 
@@ -58,6 +59,8 @@ TILE_URL = (
     "?bbox=-9754587.801641%2C5142606.825998%2C-9754511.364613%2C5142683.263027&bboxSR=3857&imageSR=3857"
     "&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image"
 )
+#: What stands for that request.
+DIGEST = "c5b8e418a3e7db917ad624cb11cffa519df743fab7f8b7d50044ddd6149af772"
 #: What the WMS of ``tile_sources.GET_MAP`` is asked for it.
 WMS_URL = (
     "https://maps.example.org/geoserver/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=ortho%3A2025&STYLES="
@@ -336,9 +339,7 @@ class TestTheDigestOfARequest:
         """Another digest for this same request would have the county asked
         again for every tile that is here."""
         manifest = cook()
-        assert request_form.request_digest(manifest.provider.base_url, manifest.resource("photo").request) == (
-            "c5b8e418a3e7db917ad624cb11cffa519df743fab7f8b7d50044ddd6149af772"
-        )
+        assert request_form.request_digest(manifest.provider.base_url, manifest.resource("photo").request) == DIGEST
 
     @pytest.mark.parametrize("other", [
         S.photo_source(provider={"type": "request", "baseUrl": "https://maps.example.org/geoserver2"}),
@@ -591,6 +592,42 @@ class TestTheRecordedTiles:
         assert blank.getextrema() == ((shade, shade),) * 3
 
 
+class TestTheTilesThatComeWithCurio:
+    """The zips in the folders of the photos' sources, whose tiles no run
+    downloads."""
+
+    def test_each_photo_whose_plan_ships_some_has_one_zip_and_no_other_source_has_any(self, recorder):
+        ships = sorted(source for source, plan in recorder.TILE_PLAN.items() if plan.get("ships"))
+        assert ships and sorted(path.parts[-3] for path in SHIPPED_ROOT.glob("*/tiles/*")) == ships
+
+    @pytest.mark.parametrize("path", sorted(SHIPPED_ROOT.glob("*/tiles/*")), ids=lambda path: path.parts[-3])
+    def test_a_zip_holds_what_the_nodes_of_its_dataflows_read_of_the_photo_its_source_has_now(self, recorder, path):
+        """Each a tile, under its name in the store, and the same one as the
+        corpus's where that has it too."""
+        source, index = path.parts[-3], json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
+        manifest, plan = shipped(source), recorder.TILE_PLAN[source]
+        photo = manifest.resource(plan["resource"])
+        digest = request_form.request_digest(manifest.provider.base_url, photo.request)
+        assert path == tile_store.shipped_zip(SHIPPED_ROOT / source, digest)
+
+        read = set()
+        for name in plan["ships"]:
+            spec = json.loads((SHIPPED_ROOT.parent / "docs" / "examples" / name).read_text(encoding="utf-8"))
+            _dataset, its_source, its_photo = declared_photo(spec)
+            assert (its_source.dir_name, its_photo.id) == (source, photo.id)
+            read |= set(tiles_read(spec))
+        with zipfile.ZipFile(path) as kept:
+            held = {name: kept.read(name) for name in kept.namelist()}
+        size = photo.request.tile.size
+        assert sorted(held) == sorted(
+            f"{name.partition('.')[0]}.{R.check_tile(data, size=size, source=source)}" for name, data in held.items())
+        assert {name.partition(".")[0] for name in held} == {tile.file_id for tile in read} and len(held) == len(read)
+        in_both = [tile for url, tile in recorder.by_url(source, read).items() if url in index]
+        assert in_both
+        for tile in in_both:
+            assert recorded(tile.tile_id, source) in (held.get(f"{tile.file_id}.jpg"), held.get(f"{tile.file_id}.png"))
+
+
 class TestTheRecorder:
     """It asks a county's service for each planned tile once, and gently."""
 
@@ -606,31 +643,43 @@ class TestTheRecorder:
                 sink(OVER_ITS_LIMIT if len(said.done) == said.errors else picture())
 
         monkeypatch.setattr(recorder, "FIXTURES", tmp_path)
+        monkeypatch.setattr(recorder, "SHIPPED_TILES", tmp_path / "discovery")
         monkeypatch.setattr(recorder, "HttpDiscoveryTransport", Transport)
         monkeypatch.setattr(recorder, "time", SimpleNamespace(sleep=said.done.append))
         return said
 
+    @staticmethod
+    def shipped_alone(recorder) -> list[str]:
+        """The addresses of the county's tiles that come with Curio and no set
+        of the corpus holds."""
+        planned = recorder.tile_urls(SOURCE)
+        return [url for url in recorder.by_url(SOURCE, recorder.shipped_tiles(SOURCE)) if url not in planned]
+
     def test_it_asks_for_one_at_a_time_and_a_second_apart(self, recorder, service, tmp_path):
         index = {}
         recorder.record_tiles("cookcounty", index)
-        planned = list(recorder.tile_urls(SOURCE))
-        assert service.done[::2] == planned == list(index)
-        assert service.done[1::2] == [1] * 56
+        planned, more = list(recorder.tile_urls(SOURCE)), self.shipped_alone(recorder)
+        assert (len(planned), len(more)) == (57, 236)
+        assert (service.done[::2], list(index)) == (planned + more, planned)
+        assert service.done[1::2] == [1] * 292
         with zipfile.ZipFile(tmp_path / "cookcounty" / "tiles.zip") as kept:
             assert {kept.read(entry["member"]) for entry in index.values()} == {picture()}
 
-    def test_it_stops_at_the_first_answer_that_is_no_tile_and_keeps_those_before_it(self, recorder, service, capsys):
+    def test_it_stops_at_the_first_answer_that_is_no_tile_and_keeps_those_before_it(
+        self, recorder, service, tmp_path, capsys,
+    ):
         service.errors = 5  # the third ask, after two waits
         index = {}
         recorder.record_tiles("cookcounty", index)
         planned = list(recorder.tile_urls(SOURCE))
         assert (service.done, list(index)) == ([planned[0], 1, planned[1], 1, planned[2]], planned[:2])
         assert "no tile asked for after it" in capsys.readouterr().out
+        assert not (tmp_path / "discovery").exists(), "it went on to the tiles that come with Curio"
         # A later run goes on from there, and one after it has nothing to ask.
         service.done.clear()
         service.errors = 0
         recorder.record_tiles("cookcounty", index)
-        assert (service.done[::2], list(index)) == (planned[2:], planned)
+        assert (service.done[::2], list(index)) == (planned[2:] + self.shipped_alone(recorder), planned)
         service.done.clear()
         recorder.record_tiles("cookcounty", index)
         assert service.done == []
@@ -651,26 +700,52 @@ class TestTheRecorder:
         service.errors = 0
         index = {}
         recorder.record_tiles("cookcounty", index)
-        assert service.done == [first[-1], 1, harbor[0], 1, harbor[1]]
+        assert service.done[:5] == [first[-1], 1, harbor[0], 1, harbor[1]]
+        assert service.done[6::2] == self.shipped_alone(recorder), "those that come with Curio are not last"
         assert [index[url]["file"] for url in harbor] == ["cookcounty/harbor.zip"] * 2
         with zipfile.ZipFile(folder / "harbor.zip") as kept:
             assert kept.namelist() == [index[url]["member"] for url in harbor]
 
     def test_it_never_asks_for_a_tile_the_corpus_holds(self, recorder, service, tmp_path):
         """By a run that records every source either: each photo's are kept, in
-        every set of them."""
-        names = [f"{plan['slug']}/{path.name}" for plan in recorder.TILE_PLAN.values()
-                 for path in (FIXTURES / plan["slug"]).iterdir()]
-        for name in names:
-            (tmp_path / name).parent.mkdir(exist_ok=True)
-            (tmp_path / name).write_bytes((FIXTURES / name).read_bytes())
+        every set of them, and so are those that come with Curio."""
+        kept = {tmp_path / plan["slug"] / path.name: path.read_bytes() for plan in recorder.TILE_PLAN.values()
+                for path in (FIXTURES / plan["slug"]).iterdir()}
+        kept |= {tmp_path / "discovery" / path.relative_to(SHIPPED_ROOT): path.read_bytes()
+                 for path in SHIPPED_ROOT.glob("*/tiles/*")}
+        for path, data in kept.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         index = {}
         recorder.record_tiles(None, index)
         assert service.done == []
-        for name in names:
-            assert (tmp_path / name).read_bytes() == (FIXTURES / name).read_bytes()
+        for path, data in kept.items():
+            assert path.read_bytes() == data
+        assert set(tmp_path.rglob("*.zip")) == {path for path in kept if path.suffix == ".zip"}
         committed = json.loads((FIXTURES / "index.json").read_text(encoding="utf-8"))
         assert index == {url: committed[url] for source in PHOTOS for url in recorder.tile_urls(source)}
+
+    def test_a_tile_that_comes_with_curio_and_the_corpus_holds_is_the_corpuss_and_not_asked_for(
+        self, recorder, service, tmp_path,
+    ):
+        """The others are asked for once and are in no index, since none is an
+        answer of the corpus. The zip has them in the order they are read."""
+        folder, index = tmp_path / "cookcounty", {}
+        folder.mkdir()
+        (folder / "tiles.zip").write_bytes((FIXTURES / "cookcounty" / "tiles.zip").read_bytes())
+        recorder.record_tiles("cookcounty", index)
+        assert service.done[::2] == self.shipped_alone(recorder)
+        assert list(index) == list(recorder.tile_urls(SOURCE))
+
+        [path] = (tmp_path / "discovery").rglob("*.zip")
+        assert path.relative_to(tmp_path / "discovery") == Path(SOURCE, "tiles", f"{DIGEST}.zip")
+        corpus = {entry["member"] for entry in index.values()}
+        with zipfile.ZipFile(path) as kept, zipfile.ZipFile(folder / "tiles.zip") as had:
+            names = kept.namelist()
+            assert names == [f"{tile.file_id}.jpg" for tile in recorder.shipped_tiles(SOURCE)]
+            assert len(corpus & set(names)) == 20
+            for name in names:
+                assert kept.read(name) == (had.read(name) if name in corpus else picture())
 
 
 class TestTheMonitor:

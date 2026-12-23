@@ -57,10 +57,10 @@ FIXTURES = Path(REPO_ROOT, "utk_curio", "backend", "tests", "test_discovery", "f
 PICTURE = "0d000082f0000be6.jpg"
 
 LOAD, READ, VIEW = "photo-tiles-load", "photo-tiles-read", "photo-tiles-view"
-#: A box in degrees that takes 16 recorded tiles of zoom 19, the first of them,
-#: and what the photo's page says once they are here.
-BOX = (-87.6266, 41.876, -87.6245, 41.8775)
-FIRST, HERE = "19/134528/194864", "16 (241.4 KB)"
+#: A box in degrees that takes 16 recorded tiles of zoom 19, none of which comes
+#: with Curio, the first of them, and what the photo's page says once they are here.
+BOX = (-87.6266, 41.878, -87.6245, 41.8795)
+FIRST, HERE = "19/134528/194860", "16 (226.5 KB)"
 
 
 def _answer_for_the_service(page, *stack: str) -> tuple[str, list[str]]:
