@@ -18,7 +18,7 @@
   "resources": [
     {
       "id": "photo", "name": "Cook County aerial photo 2025", "kind": "rasters",
-      "description": "The whole county in one dataset. A node downloads only the tiles it reads.",
+      "description": "The whole county.",
       "request": {
         "path": "exportImage",
         "query": {

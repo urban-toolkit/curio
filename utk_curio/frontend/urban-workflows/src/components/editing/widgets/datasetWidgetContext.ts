@@ -10,7 +10,8 @@
 import { createContext, useContext } from "react";
 
 export interface DatasetWidgetNode {
-  /** The title and format of the dataset *id* names, when the canvas knows it. */
+  /** The title of the dataset *id* names, and its format as people read it,
+   * when the canvas knows it. */
   describe: (id: string) => { title?: string; format?: string } | undefined;
   /** Takes files chosen in the control as a drop on the node takes them;
    * absent where nothing can be added. */

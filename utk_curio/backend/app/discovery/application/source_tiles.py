@@ -8,7 +8,7 @@ services and writes the store, so that all of this Curio's asking is one queue
 POST to ``/internal/source-tiles/<call>`` on 127.0.0.1, signed with the start's
 secret, as a dataflow's owner is called (``collaboration/owner_calls.py``). The
 route lies outside ``/api``, which is all the site's proxy sends the backend.
-Any process reads a tile that is here (``tile_store.read``) with no call.
+Any process reads a tile that is here (``tile_store.file_of``) with no call.
 
 A call names a photo by its source and resource (:class:`PhotoId`) and tiles by
 their ids, never an address: home reads the source's manifest, and refuses a
@@ -37,7 +37,7 @@ from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import Service
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound
-from utk_curio.backend.app.discovery.domain.request_form import TileSpec, request_digest
+from utk_curio.backend.app.discovery.domain.request_form import request_digest
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.transport import build_transport
 from utk_curio.common import backend_processes
@@ -151,7 +151,7 @@ def _photo(named: PhotoId, tiles: list[Tile]) -> tile_home.Photo:
     if len(tiles) > limits.per_run:
         raise DiscoveryError(f"{len(tiles):,} tiles, more than the {limits.per_run:,} one run may ask for")
     for tile in tiles:
-        if not _is_offered(spec.request.tile, tile):
+        if not spec.request.tile.offers(tile):
             raise ResourceNotFound(f"{spec.name} has no tile {tile.tile_id}")
     base = manifest.provider.base_url
     service = providers.build_service(manifest, build_transport())
@@ -160,11 +160,6 @@ def _photo(named: PhotoId, tiles: list[Tile]) -> tile_home.Photo:
         service=Service(url_host(base), limits.at_once, limits.per_minute, limits.per_day),
         name=manifest.name, size=spec.request.tile.size, address=partial(service.tile_address, spec),
     )
-
-
-def _is_offered(photo: TileSpec, tile: Tile) -> bool:
-    """Whether a tile is at a zoom the photo is offered at, and touches it."""
-    return photo.min_zoom <= tile.z <= photo.max_zoom and tile.meets(photo.bounds)
 
 
 @source_tiles_bp.route("/<call>", methods=["POST"])

@@ -28,7 +28,7 @@ from utk_curio.backend.app.discovery.infrastructure import tile_store, transport
 from utk_curio.backend.app.discovery.infrastructure.tile_store import TileNotKept
 from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTransportError, answered
 from utk_curio.backend.tests._support import peers
-from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, load
+from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, load, picture_of
 from utk_curio.common.tile_grid import Tile
 
 ONE, TWO = Asker("account:1", False), Asker("account:2", False)
@@ -92,7 +92,7 @@ class TestARun:
         assert load(home, begun) == Came(dict.fromkeys(row(50), HELD))
         assert sorted(tile.x for tile in service.asked) == list(range(50))
         assert tile_store.held(DIGEST, row(50)) == dict.fromkeys(row(50), HELD)
-        assert tile_store.read(DIGEST, Tile(18, 7, 0)) == (PICTURE.data, "jpg")
+        assert picture_of(DIGEST, Tile(18, 7, 0)) == (PICTURE.data, "jpg")
 
         again = home.begin(photo(), TWO, row(50))
         assert again.run is None and again.new == () and again.here == dict.fromkeys(row(50), HELD)

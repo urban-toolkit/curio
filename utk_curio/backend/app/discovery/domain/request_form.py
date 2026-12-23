@@ -111,6 +111,11 @@ class TileSpec:
     #: Where the photo lies: west, south, east and north, in degrees.
     bounds: tuple[float, float, float, float]
 
+    def offers(self, tile: Tile) -> bool:
+        """Whether *tile* is one of the photo's: at a zoom the service is asked
+        for, and touching where the photo lies."""
+        return self.min_zoom <= tile.z <= self.max_zoom and tile.meets(self.bounds)
+
 
 @dataclass(frozen=True)
 class RequestSpec:

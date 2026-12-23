@@ -19,7 +19,7 @@ import { CatalogFormatBadge } from "../../catalog/CatalogKindVisuals";
 import {
   DATASET_FORMAT_LABEL,
   DATASET_IMPORT_ACCEPT,
-  type DatasetFormat,
+  type DatasetShownFormat,
 } from "../../../services/datasetCatalog/datasetCatalogTypes";
 import {
   FILE_WIDGET_MAX_CHARS,
@@ -463,7 +463,7 @@ export function WidgetControl({ widget, value, onChange, disabled = false, ariaL
       const picked = isPicked(widget);
       const id = typeof value === "string" ? value : "";
       const known = id ? datasetNode.describe(id) : undefined;
-      const format = known?.format as DatasetFormat | undefined;
+      const format = known?.format as DatasetShownFormat | undefined;
       const formatLabel = format ? DATASET_FORMAT_LABEL[format] : undefined;
       const canChoose = !disabled && !picked && datasetNode.takeFiles !== undefined;
       control = (

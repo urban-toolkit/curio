@@ -1,3 +1,6 @@
+import fs from 'fs';
+import path from 'path';
+
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -6,6 +9,7 @@ import { DiscoveryCatalogBrowse } from '../../pages/discovery/DiscoveryCatalogBr
 import { DiscoverySourceDetail } from '../../pages/discovery/DiscoverySourceDetail';
 import { invalidateDiscoveryCatalogCache, notifyDiscoveryCatalogRefresh } from '../../services/discoveryCatalog';
 import type { DiscoveryCatalogResponse, DiscoverySourceRow } from '../../services/discoveryCatalog';
+import { declaredValue } from '../_support/cssRules';
 import { SEARCH_WAIT, answerSearchesLate } from '../_support/discoverySearch';
 import { getAllByTooltip, getByTooltip } from '../_support/tooltips';
 
@@ -486,6 +490,113 @@ describe('DiscoveryCatalogBrowse: federated search mode', () => {
     renderPage('/catalog/discovery?q=bike');
     expect(await screen.findByText('Bike Routes', {}, SEARCH_WAIT)).toBeInTheDocument();
     expect(document.querySelector('[data-discovery-source]')).toBeNull();
+  });
+});
+
+
+describe('DiscoveryCatalogBrowse: a source of endpoints', () => {
+  const county = source({
+    sourceId: 'source.county.photo',
+    dirName: 'source.county.photo@1',
+    name: 'County Photo',
+    publisher: 'The County',
+    provider: 'request',
+    kind: 'service',
+    capabilities: { ...source().capabilities, formats: ['collection'] },
+  });
+
+  test('the intro names portals, storage and endpoints', async () => {
+    apiFetch.mockResolvedValue(response([county]));
+    renderPage();
+    await screen.findAllByText('County Photo');
+    expect(document.body).toHaveTextContent(
+      'Data portals, storage and endpoints this deployment can reach. Type to search all of them at once, ' +
+        'or open one to browse it. What you add or download lands in your Data Catalog.'
+    );
+  });
+
+  test('its card and its row of the filter say Endpoint, and a portal beside it keeps its words', async () => {
+    apiFetch.mockResolvedValue(response([county, source()]));
+    renderPage();
+    await screen.findAllByText('County Photo');
+    const tile = within(card('source.county.photo@1'));
+    expect(tile.getByText('Endpoint')).toBeInTheDocument();
+    expect(tile.getByText('MAP TILES')).toBeInTheDocument();
+    expect(tile.queryByText(/COLLECTION/)).toBeNull();
+    expect(tile.getByRole('button', { name: 'Browse endpoints' })).toBeInTheDocument();
+    expect(tile.queryByRole('button', { name: 'Browse datasets' })).toBeNull();
+
+    const portal = within(card('source.a.portal@1'));
+    expect(portal.getByText('CSV · GEOJSON')).toBeInTheDocument();
+    expect(portal.getByRole('button', { name: 'Browse datasets' })).toBeInTheDocument();
+
+    const filter = within(screen.getByRole('complementary', { name: 'Filter portals' }));
+    expect(filter.getByRole('button', { name: /^Endpoint/ })).toBeInTheDocument();
+    expect(filter.getByRole('button', { name: /^Socrata/ })).toBeInTheDocument();
+  });
+
+  test("on a narrow card its id gives way, the whole of it in the tooltip, and not MAP TILES", async () => {
+    apiFetch.mockResolvedValue(response([county, source()]));
+    renderPage();
+    await screen.findAllByText('County Photo');
+    const tile = within(card('source.county.photo@1'));
+    expect(tile.getByText('source.county.photo')).toHaveClass('metaRight', 'metaClipped');
+    expect(tile.getByText('source.county.photo')).toHaveAttribute('data-tooltip', 'source.county.photo');
+    expect(tile.getByText('MAP TILES')).toHaveClass('metaLeft', 'metaWhole');
+    const css = fs.readFileSync(
+      path.resolve(__dirname, '../../pages/catalog/CatalogBrowseLayout.module.css'),
+      'utf8'
+    );
+    expect(declaredValue(css, '.metaLeft.metaWhole', 'flex')).toBe('none');
+    expect(declaredValue(css, '.metaRight.metaClipped', 'flex-shrink')).toBe('1');
+    // A portal's card is laid out as before.
+    const portal = within(card('source.a.portal@1'));
+    expect(portal.getByText('source.a.portal')).not.toHaveClass('metaClipped');
+    expect(portal.getByText('CSV · GEOJSON')).not.toHaveClass('metaWhole');
+  });
+
+  test('a search over every source shows its row as its own page does', async () => {
+    routeApi({
+      '/catalog': response([county, source()]),
+      '/api/discovery/search': searchResponse({
+        resources: [
+          resourceRow({
+            sourceId: county.sourceId,
+            sourceName: county.name,
+            resourceId: 'photo',
+            name: 'County aerial photo',
+            description: 'The whole county.',
+            formats: ['collection'],
+            kind: 'rasters',
+            heldFormats: {},
+          }),
+          resourceRow({ description: 'Every route.' }),
+        ],
+        sources: [
+          { sourceId: county.sourceId, status: 'ok' },
+          { sourceId: 'source.a.portal', status: 'ok' },
+        ],
+      }),
+    });
+    renderPage('/catalog/discovery?q=county');
+    await screen.findByText('County aerial photo', {}, SEARCH_WAIT);
+    const rowOf = (id: string) =>
+      within(document.querySelector(`[data-discovery-resource="${id}"]`) as HTMLElement);
+    const photo = rowOf('photo');
+    expect(
+      photo.getByText(
+        'The whole county. Adding it downloads nothing: a node downloads only the tiles it reads.'
+      )
+    ).toBeInTheDocument();
+    expect(photo.getByText('Map tiles')).toBeInTheDocument();
+    expect(photo.getByText('ENDPOINT')).toBeInTheDocument();
+    expect(photo.getByRole('button', { name: 'Add to Data Catalog' })).toBeEnabled();
+    expect(photo.queryByRole('button', { name: 'Download' })).toBeNull();
+
+    const portal = rowOf('abcd-1234');
+    expect(portal.getByText('Every route.')).toBeInTheDocument();
+    expect(portal.getByText('GEOJSON')).toBeInTheDocument();
+    expect(portal.getByRole('button', { name: 'Download' })).toBeEnabled();
   });
 });
 

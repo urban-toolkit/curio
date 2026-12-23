@@ -369,6 +369,13 @@ describe("a dataset widget's control", () => {
     expect(within(zone!).getByText("CSV")).toBeTruthy();
   });
 
+  test("set to a photo of map tiles, it reads Endpoint in the format's color", () => {
+    const { container } = renderWith({ describe: () => ({ title: "Aerial photo", format: "endpoint" }) }, "imported.xphoto");
+
+    const zone = container.querySelector<HTMLElement>("[data-dataset-drop]");
+    expect(within(zone!).getByText("Endpoint").className).toMatch(/formatBadge_endpoint/);
+  });
+
   test("where no file can be added, it offers no Choose file", () => {
     const { container } = renderWith({}, "");
 

@@ -934,6 +934,7 @@ class TestAnAdd:
         dataset = added(client, auth, source)
         assert (dataset["format"], dataset["title"], dataset["rowCount"]) == ("collection", photo.name, 1)
         assert dataset["description"] == f"{photo.name} from {manifest.name}, as map tiles. {manifest.license}"
+        assert dataset["tags"] == [*manifest.tags, "endpoint"]
         assert (dataset["discoverySource"]["sourceId"], dataset["discoverySource"]["resourceId"]) == (source, "photo")
         block = dataset["collection"]
         assert is_photo_of_tiles(block)

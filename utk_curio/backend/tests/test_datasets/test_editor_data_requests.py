@@ -250,6 +250,7 @@ def test_an_editors_own_collection_comes_to_her_store_with_its_files_once_she_ap
     request = _asked(client, flow, "bob", collection, add=True)
 
     assert (request["format"], request["summary"].split(" · ")[0]) == ("collection", "Add collection"), request
+    assert request["shownFormat"] == "collection", request
     assert _hers(flow) == before, "bob's ask wrote to alice's store or her dataflow"
     resp = _apply(client, flow, "alice", request["proposalId"])
     assert resp.status_code == 200, resp.get_data(as_text=True)[:300]
@@ -266,10 +267,11 @@ def test_an_editors_own_collection_comes_to_her_store_with_its_files_once_she_ap
 
 def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(client, flow, tmp_path, monkeypatch):
     """bob's photo keeps the tile his runs used, a link to the server's one
-    file of it. alice's Apply copies the photo's row into her store, where it
-    is hers to delete, and no tile: her runs link those they use. Both photos
-    have one id, so which keeps the tiles of bob's runs is told by the one he
-    reads: on her dataflow hers, which keeps none of his."""
+    file of it. The request names an endpoint. alice's Apply copies the
+    photo's row into her store, where it is hers to delete, and no tile: her
+    runs link those they use. Both photos have one id, so which keeps the
+    tiles of bob's runs is told by the one he reads: on her dataflow hers,
+    which keeps none of his."""
     from utk_curio.backend.app.datasets.service import DatasetCatalogService
     from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.discovery.application.photo_links import Links
@@ -287,6 +289,10 @@ def test_an_editors_photo_of_map_tiles_comes_to_her_store_as_its_row_alone(clien
     assert tile_runs.linked(flow.bob, photo["id"]) == [f"{tile.file_id}.jpg"]
 
     request = _asked(client, flow, "bob", photo["id"], add=True)
+    title = photo["title"]
+    assert request["summary"] == f"Add endpoint · {title}"
+    assert request["preview"] == f"{title} · ENDPOINT · from Bob's Data Catalog"
+    assert (request["format"], request["shownFormat"]) == ("collection", "endpoint")
     resp = _apply(client, flow, "alice", request["proposalId"])
 
     assert resp.status_code == 200, resp.get_data(as_text=True)[:300]

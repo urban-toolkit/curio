@@ -4,7 +4,9 @@
 poster or the file itself to a signed-in caller, who fetches it with their
 token (the way Simple View already fetches every ``/api/`` image). The file
 itself is sent from the file opened to read its type (``media.original``),
-with Range and conditional answers.
+with Range and conditional answers. A photo's map tile that is not on this
+machine is answered as JSON, ``{"address": "https://..."}``: the page asks its
+service there, without the token (``useAuthedObjectUrl.ts``).
 ``<video>`` and ``<audio>`` cannot send a token, so
 ``POST .../link`` hands back a short-lived signed URL for one file, and
 ``GET /api/media/<token>`` serves it, with Range, or its thumbnail or poster,
@@ -77,12 +79,23 @@ def _sent(handle, mimetype: str, cache_seconds: int, name: str):
             handle.close()
 
 
-def _serve(service, dataset_id: str, file_id: str, variant: str, *, kept: str | None = None):
+def _serve(
+    service, dataset_id: str, file_id: str, variant: str, *, kept: str | None = None, cache_seconds: int = 3600,
+):
+    """A collection's file as *variant*. A photo's map tile is its own
+    thumbnail; one that is not here is answered with its service's address,
+    for this time alone, since a run may bring it."""
     found = media.locate(service, dataset_id, file_id, kept=kept, to_draw=variant != "original")
+    if found.address and variant != "poster":
+        if found.local is None:
+            answer = jsonify({"address": found.address})
+            answer.headers["Cache-Control"] = "no-store"
+            return answer
+        variant = "original"
     if variant == "original":
         handle, mimetype = media.original(found)
-        return _served(handle, mimetype, name=found.row.relpath)
-    return _served(media.thumbnail(service, found, variant=variant), "image/jpeg")
+        return _served(handle, mimetype, cache_seconds=cache_seconds, name=found.row.relpath)
+    return _served(media.thumbnail(service, found, variant=variant), "image/jpeg", cache_seconds=cache_seconds)
 
 
 def _dataflow_id() -> str | None:
@@ -149,11 +162,7 @@ def signed_media(token: str):
     user = _user_by_id(claims.get("u")) if claims.get("u") is not None else None
     service = DiscoveryService(claims["k"], user=user, dataflow_id=claims.get("df"))
     with visitor_copies.serving_visitor(claims.get("v")):
-        found = media.locate(service, claims["d"], claims["f"], kept=claims.get("kept"), to_draw=variant != "original")
-        if variant != "original":
-            return _served(media.thumbnail(service, found, variant=variant), "image/jpeg", cache_seconds=0)
-        handle, mimetype = media.original(found)
-    return _served(handle, mimetype, cache_seconds=0, name=found.row.relpath)
+        return _serve(service, claims["d"], claims["f"], variant, kept=claims.get("kept"), cache_seconds=0)
 
 
 @media_bp.route("/discovery/sources/<source_dir>/thumbnails/<int:index>/<path:resource_id>", methods=["GET"])

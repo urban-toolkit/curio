@@ -40,6 +40,7 @@ from typing import Any
 
 from utk_curio.backend.app.datasets.domain.constants import is_layer_group_id
 from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError, ListedNotDated
+from utk_curio.backend.app.datasets.domain.manifest import shown_format
 from utk_curio.backend.app.projects.editor_requests import Asked
 
 logger = logging.getLogger(__name__)
@@ -168,7 +169,7 @@ def asked(flow, dataset_id: str, *, add: bool, owners_own: bool = False) -> Aske
     if folders:
         first = folders[0]
         title = (first.title or dataset_id) if not is_layer_group_id(dataset_id) else _group_title(folders, dataset_id)
-        fmt = first.format if len(folders) == 1 else "layers"
+        fmt = _shown_format(folders)
         store: str | None = flow.asker_key
         where = f"from {_history_person(flow.user)['name']}'s Data Catalog"
     else:
@@ -181,15 +182,11 @@ def asked(flow, dataset_id: str, *, add: bool, owners_own: bool = False) -> Aske
             # Every account's runs read the shared catalog: nothing to ask.
             return Asked(reason="shared")
         title = str(shared.get("title") or dataset_id)
-        fmt = str(shared.get("format") or "")
+        fmt = shown_format(str(shared.get("format") or ""), shared.get("collection"))
         store = None
         where = "from the shared Data Catalog"
-    noun = "collection" if collection else "dataset"
     return Asked(item=dataset_id, fields={
-        "summary": f"Add {noun} · {title}",
-        "preview": " · ".join(part for part in (title, (fmt or "").upper(), where) if part),
-        "datasetName": title,
-        "format": "collection" if collection else fmt,
+        **_said(title, fmt, collection, where),
         "shared": store is None,
         "store": store,
         "dirNames": [row.dir_name for row in folders],
@@ -206,19 +203,40 @@ def _owners_own(flow, dataset_id: str) -> Asked:
         raise DatasetCatalogError(NOT_FOUND, 404)
     first = folders[0]
     title = (first.title or dataset_id) if not is_layer_group_id(dataset_id) else _group_title(folders, dataset_id)
-    fmt = first.format if len(folders) == 1 else "layers"
-    noun = "collection" if collection else "dataset"
     return Asked(item=dataset_id, fields={
-        "summary": f"Add {noun} · {title}",
-        "preview": " · ".join(part for part in (title, (fmt or "").upper(), f"from {flow.owner_name}'s Data Catalog")
-                              if part),
-        "datasetName": title,
-        "format": "collection" if collection else fmt,
+        **_said(title, _shown_format(folders), collection, f"from {flow.owner_name}'s Data Catalog"),
         "shared": False,
         "ownersOwn": True,
         "store": None,
         "dirNames": [],
     })
+
+
+def _shown_format(folders: list[Any]) -> str:
+    """The format of the dataset whose index rows are *folders* as people read
+    it (``manifest.shown_format``), ``layers`` for a layer group's."""
+    from utk_curio.backend.app.datasets.repositories.index import manifest_from_row
+
+    if len(folders) > 1:
+        return "layers"
+    manifest = manifest_from_row(folders[0])
+    return shown_format(manifest.format, manifest.collection) or ""
+
+
+def _said(title: str, shown: str, collection: bool, where: str) -> dict[str, Any]:
+    """What a request says of the dataset *title*, a *collection* or not,
+    whose format reads *shown* and which comes from *where*. Its ``format`` is
+    the dataset's own, ``collection`` for a photo of map tiles, and
+    ``shownFormat`` is what its card names."""
+    endpoint = shown == "endpoint"
+    fmt = "collection" if collection or endpoint else shown
+    return {
+        "summary": f"Add {'endpoint' if endpoint else 'collection' if collection else 'dataset'} · {title}",
+        "preview": " · ".join(part for part in (title, shown.upper(), where) if part),
+        "datasetName": title,
+        "format": fmt,
+        "shownFormat": shown if endpoint else fmt,
+    }
 
 
 def _group_title(folders: list[Any], group_id: str) -> str:

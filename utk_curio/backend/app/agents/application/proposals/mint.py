@@ -74,6 +74,8 @@ def _mint_dataset_install(
     dataset through the existing dataset-only install flow. An
     already-installed dataset refuses at mint with the existing state —
     honest chat instead of a dead proposal (docs/06 idempotence)."""
+    from utk_curio.backend.app.datasets.domain.manifest import shown_format
+
     params = req.get("params") or {}
     item, err = _resolve_catalog_dataset(project_id, params.get("datasetId"))
     if item is None:
@@ -93,7 +95,7 @@ def _mint_dataset_install(
     summary = f"Install dataset · {name}"
     preview_bits = [name]
     if item.get("format"):
-        preview_bits.append(str(item["format"]))
+        preview_bits.append(shown_format(str(item["format"]), item.get("collection")))
     if item.get("origin"):
         preview_bits.append(str(item["origin"]))
     part = content.make_proposal_part(

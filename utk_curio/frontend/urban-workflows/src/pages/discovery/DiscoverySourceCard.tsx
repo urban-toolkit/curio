@@ -3,7 +3,10 @@ import React from "react";
 import { CatalogItemStripHeader } from "../../components/catalog/CatalogKindVisuals";
 import {
   DISCOVERY_PROVIDER_LABEL,
+  browseSourceLabel,
+  isEndpointSource,
   isLinkSource,
+  sourceFormatLabels,
   unsearchableReason,
   type DiscoverySourceRow,
 } from "../../services/discoveryCatalog";
@@ -45,7 +48,8 @@ export function DiscoverySourceCard({
 }: DiscoverySourceCardProps) {
   const { auth, capabilities } = source;
   const tags = [...source.tags].slice(0, 3);
-  const formats = capabilities.formats.map((f) => f.toUpperCase()).join(" · ");
+  const formats = sourceFormatLabels(source).join(" · ");
+  const endpoint = isEndpointSource(source);
   // A storage source declares its resources, so the card can count them.
   const resources = source.resources?.length ?? 0;
   const metaLeft =
@@ -120,9 +124,18 @@ export function DiscoverySourceCard({
         </div>
       </div>
 
+      {/* On a narrow card an endpoint's id gives way, the whole of it in the
+          tooltip, and not the words beside it. */}
       <div className={styles.cardMeta}>
-        <span className={styles.metaLeft}>{metaLeft || "No formats declared"}</span>
-        <span className={styles.metaRight}>{source.sourceId}</span>
+        <span className={endpoint ? `${styles.metaLeft} ${styles.metaWhole}` : styles.metaLeft}>
+          {metaLeft || "No formats declared"}
+        </span>
+        <span
+          className={endpoint ? `${styles.metaRight} ${styles.metaClipped}` : styles.metaRight}
+          data-tooltip={endpoint ? source.sourceId : undefined}
+        >
+          {source.sourceId}
+        </span>
       </div>
 
       <div className={styles.cardActions}>
@@ -157,7 +170,7 @@ export function DiscoverySourceCard({
                 onBrowse();
               }}
             >
-              {isLinkSource(source) ? "Add by link" : "Browse datasets"}
+              {browseSourceLabel(source)}
             </button>
           ) : null}
         </div>

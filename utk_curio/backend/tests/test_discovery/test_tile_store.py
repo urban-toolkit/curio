@@ -12,6 +12,7 @@ import pytest
 
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
+from utk_curio.backend.tests._support.tile_service import picture_of
 from utk_curio.common.tile_grid import Tile
 from utk_curio.sandbox.isolation import exec_folders
 
@@ -73,8 +74,8 @@ def test_a_tile_is_one_file_by_its_digest_that_every_account_may_read_in_a_folde
     assert stat.S_IMODE(tile_store.root().stat().st_mode) == 0o700
     assert tile_store.held(PHOTO, [TILE, tile(1)]) == {TILE: Held("jpg", 9)}
     assert tile_store.held(OTHER, [TILE]) == {}, "another request's picture was taken for this one's"
-    assert tile_store.read(PHOTO, TILE) == (b"a picture", "jpg")
-    assert tile_store.read(PHOTO, tile(1)) is None
+    assert tile_store.file_of(PHOTO, TILE) == path and picture_of(PHOTO, TILE) == (b"a picture", "jpg")
+    assert tile_store.file_of(PHOTO, tile(1)) is None
 
 
 def test_a_tile_interrupted_while_it_is_written_is_not_here(monkeypatch):
@@ -87,15 +88,15 @@ def test_a_tile_interrupted_while_it_is_written_is_not_here(monkeypatch):
         patched.setattr(tile_store.os, "fsync", stopped)
         with pytest.raises(KeyboardInterrupt):
             tile_store.keep(PHOTO, TILE, b"half a picture", "jpg")
-    assert tile_store.held(PHOTO, [TILE]) == {} and tile_store.read(PHOTO, TILE) is None
+    assert tile_store.held(PHOTO, [TILE]) == {} and tile_store.file_of(PHOTO, TILE) is None
 
     # And what a process that was killed there leaves.
     left = path_of(TILE).with_name(f".{TILE.file_id}.jpg.0123abcd.part")
     left.write_bytes(b"half a pic")
-    assert tile_store.held(PHOTO, [TILE]) == {} and tile_store.read(PHOTO, TILE) is None
+    assert tile_store.held(PHOTO, [TILE]) == {} and tile_store.file_of(PHOTO, TILE) is None
 
     assert tile_store.keep(PHOTO, TILE, b"a whole picture", "jpg") == Held("jpg", 15)
-    assert tile_store.read(PHOTO, TILE) == (b"a whole picture", "jpg")
+    assert picture_of(PHOTO, TILE) == (b"a whole picture", "jpg")
 
 
 def test_a_tile_that_is_here_is_never_written_again():
@@ -105,7 +106,7 @@ def test_a_tile_that_is_here_is_never_written_again():
     assert tile_store.keep(PHOTO, TILE, b"another, longer", "png") == Held("jpg", 9)
 
     assert path_of(TILE).stat().st_ino == first.st_ino
-    assert tile_store.read(PHOTO, TILE) == (b"the first", "jpg")
+    assert picture_of(PHOTO, TILE) == (b"the first", "jpg")
     assert not path_of(TILE, ext="png").exists()
 
 
@@ -113,9 +114,9 @@ def test_a_name_of_no_bytes_is_no_tile():
     path_of(TILE).parent.mkdir(parents=True)
     path_of(TILE).touch()
 
-    assert tile_store.held(PHOTO, [TILE]) == {} and tile_store.read(PHOTO, TILE) is None
+    assert tile_store.held(PHOTO, [TILE]) == {} and tile_store.file_of(PHOTO, TILE) is None
     assert tile_store.keep(PHOTO, TILE, b"a picture", "jpg") == Held("jpg", 9)
-    assert tile_store.read(PHOTO, TILE) == (b"a picture", "jpg")
+    assert picture_of(PHOTO, TILE) == (b"a picture", "jpg")
 
 
 def test_a_tile_that_cannot_be_written_says_so_in_the_systems_words_and_leaves_nothing(monkeypatch):
@@ -145,9 +146,9 @@ def test_each_look_that_finds_a_tile_marks_it_used_at_most_once_a_minute():
     tile_store.held(PHOTO, [TILE], now=NOON)
     assert used(TILE) == NOON
     tile_store.held(PHOTO, [TILE], now=NOON + 59)
-    tile_store.read(PHOTO, TILE, now=NOON + 59)
+    tile_store.file_of(PHOTO, TILE, now=NOON + 59)
     assert used(TILE) == NOON, "written again within the minute"
-    tile_store.read(PHOTO, TILE, now=NOON + 60)
+    tile_store.file_of(PHOTO, TILE, now=NOON + 60)
     assert used(TILE) == NOON + 60
 
 

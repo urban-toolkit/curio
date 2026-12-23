@@ -10,6 +10,7 @@ import time
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_home import Fetched
 from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
+from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
 from utk_curio.common.tile_grid import Tile
 
@@ -60,4 +61,11 @@ def load(calls, begun: Begun) -> Came:
             return Came(here, tuple(none), missing, came.over)
 
 
-__all__ = ["HELD", "PICTURE", "StandIn", "load"]
+def picture_of(digest: str, tile: Tile) -> tuple[bytes, str] | None:
+    """What the server's file of a tile holds, and its ending; None when the
+    tile is not here."""
+    path = tile_store.file_of(digest, tile)
+    return None if path is None else (path.read_bytes(), path.suffix.removeprefix("."))
+
+
+__all__ = ["HELD", "PICTURE", "StandIn", "load", "picture_of"]

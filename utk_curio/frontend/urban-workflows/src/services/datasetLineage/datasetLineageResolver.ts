@@ -12,6 +12,7 @@ import {
   DatasetCatalogItem,
   DatasetDataflowUsageRef,
   datasetProvenanceLabel,
+  shownFormat,
 } from "../datasetCatalog";
 import {
   dataflowSegmentFromComputedId,
@@ -599,8 +600,8 @@ export function lineageUsageSummary(downstream: DatasetDownstreamUsage): string 
 
 /** Caption for the upstream/origin card. */
 export function upstreamOriginCaption(
-  dataset: Pick<DatasetCatalogItem, "origin" | "format">,
+  dataset: Pick<DatasetCatalogItem, "origin" | "format" | "collection">,
 ): string {
-  const formatLabel = DATASET_FORMAT_LABEL[dataset.format] || dataset.format;
+  const formatLabel = DATASET_FORMAT_LABEL[shownFormat(dataset)] || dataset.format;
   return `${datasetProvenanceLabel(dataset.origin, dataset.format)} · ${formatLabel}`;
 }

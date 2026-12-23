@@ -1257,6 +1257,7 @@ def install_imported_path(
     discovery_source: dict | None = None,
     description: str | None = None,
     collection: dict | None = None,
+    tags: Iterable[str] | None = None,
     visitor: str | None = None,
 ) -> InstallResult:
     """Move a file already on disk into a fresh dataset folder.
@@ -1266,7 +1267,8 @@ def install_imported_path(
     size in RAM. *source_path* is consumed. It is moved with ``os.replace``
     when it sits on the same filesystem as the store, which every staging
     directory under ``.curio/users/<key>/`` does, and copied then removed
-    otherwise. *visitor* names a hosted guest's, as there.
+    otherwise. *tags* are the dataset's, its format and ``imported`` when none
+    are given. *visitor* names a hosted guest's, as there.
     """
     source_path = Path(source_path)
     if not source_path.is_file():
@@ -1292,6 +1294,7 @@ def install_imported_path(
         discovery_source=discovery_source,
         description=description,
         collection=collection,
+        tags=tags,
         visitor=visitor,
     )
 
@@ -1335,6 +1338,7 @@ def _install_imported(
     discovery_source: dict | None = None,
     description: str | None = None,
     collection: dict | None = None,
+    tags: Iterable[str] | None = None,
     visitor: str | None = None,
 ) -> InstallResult:
     """Mint ``imported.x<uuid>@1``, or a hosted guest's ``imported.<visitor>.x<uuid>@1``,
@@ -1381,7 +1385,7 @@ def _install_imported(
             description=description or f"{fmt.upper()} dataset imported by the user.",
             publisher="User",
             license="",
-            tags=[fmt, "imported"],
+            tags=[fmt, "imported"] if tags is None else list(tags),
             data_file=f"data/{safe_filename}",
             major=1,
             source_label="Imported",

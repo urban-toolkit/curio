@@ -233,6 +233,11 @@
   color: var(--curio-format-collection-on-tint);
 }
 
+.formatBadge_endpoint {
+  background: var(--curio-format-endpoint-bg);
+  color: var(--curio-format-endpoint-on-tint);
+}
+
 .categoryBadge {
   flex-shrink: 0;
   border-radius: 4px;
