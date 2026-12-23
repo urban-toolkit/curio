@@ -1,0 +1,42 @@
+{
+  "id": "source.riodejaneiro.aerial-imagery-2024",
+  "name": "Rio de Janeiro Aerial Imagery 2024",
+  "version": "1.0.0",
+  "compatibility": { "major": 1 },
+  "description": "The aerial photo of the city of Rio de Janeiro, Brazil, flown in the first half of 2024 at 0.15 m pixels, as map tiles of 256 pixels in Web Mercator.",
+  "publisher": "Instituto Pereira Passos, City of Rio de Janeiro",
+  "homepage": "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer",
+  "license": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/, as the photo's own service says at https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer/info/iteminfo. Credit: Instituto Pereira Passos, PCRJ.",
+  "credit": "Instituto Pereira Passos, PCRJ (CC BY 4.0)",
+  "tags": ["rio de janeiro", "brazil", "aerial", "orthoimagery", "imagery", "2024"],
+  "provider": {
+    "type": "request",
+    "baseUrl": "https://pgeo3.rio.rj.gov.br/arcgis/rest/services/Imagens/Mosaico_2024/ImageServer"
+  },
+  "auth": { "mode": "public" },
+  "limits": { "tilesAtOnce": 4, "tilesPerMinute": 600, "tilesPerRun": 2000, "tilesPerDay": 20000 },
+  "resources": [
+    {
+      "id": "photo", "name": "Rio de Janeiro aerial photo 2024", "kind": "rasters",
+      "description": "The whole city.",
+      "request": {
+        "path": "exportImage",
+        "query": {
+          "bbox": "{tile.west},{tile.south},{tile.east},{tile.north}",
+          "bboxSR": "3857",
+          "imageSR": "3857",
+          "size": "{tile.size},{tile.size}",
+          "format": "jpgpng",
+          "f": "image"
+        },
+        "returns": "tiles",
+        "tile": {
+          "size": 256, "zoom": 19, "minZoom": 8, "maxZoom": 20,
+          "bounds": [-43.8146, -23.1067, -43.0884, -22.7282]
+        }
+      }
+    }
+  ],
+  "createdAt": "2026-12-22T00:00:00Z",
+  "updatedAt": "2026-12-22T00:00:00Z"
+}

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
-  DATASET_COLLECTION_KIND_LABEL,
+  collectionKindLabel,
   DATASET_FORMAT_LABEL,
   DatasetCatalogItem,
   datasetCatalogApi,
@@ -10,6 +10,7 @@ import {
   isDatasetPublishedToCatalog,
   isLayerGroupId,
   layerGroupKind,
+  shownFormat,
 } from "../../../services/datasetCatalog";
 import { DatasetDataflowUsageSection, useDatasetDataflowUsage } from "./DatasetDataflowUsage";
 import { nodeKindLabel } from "./nodeKindLabel";
@@ -150,7 +151,7 @@ const UpstreamCards: React.FC<{
           ) : (
             <>
               <strong>{lineage.upstream.originLabel}</strong>
-              <span>{DATASET_FORMAT_LABEL[dataset.format]} dataset</span>
+              <span>{DATASET_FORMAT_LABEL[shownFormat(dataset)]} dataset</span>
             </>
           )}
         </div>
@@ -374,7 +375,8 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
   }
 
   const countLabel = datasetCount(dataset);
-  const tags = dataset.tags.length > 0 ? dataset.tags : [dataset.format];
+  const format = shownFormat(dataset);
+  const tags = dataset.tags.length > 0 ? dataset.tags : [format];
   // Prefer live-canvas consumers; fall back to backend usage when the canvas
   // resolved none (e.g. the standalone catalog page has no open dataflow).
   const liveConsumingNodes = lineage.downstream.consumingNodes;
@@ -469,13 +471,11 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
                 ? "In project"
                 : datasetProvenanceLabel(dataset.origin, dataset.format)}
             </span>
-            <span className={formatClass(dataset.format, styles)}>
-              {DATASET_FORMAT_LABEL[dataset.format]}
+            <span className={formatClass(format, styles)}>
+              {DATASET_FORMAT_LABEL[format]}
             </span>
             {dataset.collection ? (
-              <span className={styles.installedBadge}>
-                {DATASET_COLLECTION_KIND_LABEL[dataset.collection.kind] ?? dataset.collection.kind}
-              </span>
+              <span className={styles.installedBadge}>{collectionKindLabel(dataset.collection)}</span>
             ) : null}
             {countLabel ? <span>{countLabel}</span> : null}
             {fields.length > 0 ? (
@@ -528,7 +528,9 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
             />
           ) : (
             <div className={styles.previewSection}>
-              {dataset.collection ? <CollectionStrip status={collection.status} dataflowId={dataflowId} /> : null}
+              {dataset.collection ? (
+                <CollectionStrip block={dataset.collection} status={collection.status} dataflowId={dataflowId} />
+              ) : null}
               <div className={styles.previewSubtab}>
                 <span className={styles.previewSubtabActive}>Table Preview</span>
               </div>
@@ -568,7 +570,7 @@ export const DatasetDetailPanel: React.FC<DatasetDetailPanelProps> = ({
           <div className={styles.infoSection}>
             <p className={styles.infoSectionLabel}>General</p>
             <dl className={styles.infoRows}>
-              <div><dt>Format</dt><dd>{DATASET_FORMAT_LABEL[dataset.format]}</dd></div>
+              <div><dt>Format</dt><dd>{DATASET_FORMAT_LABEL[format]}</dd></div>
               <div><dt>Total {dataset.featureCount != null ? "features" : "records"}</dt><dd>{(dataset.featureCount ?? dataset.rowCount)?.toLocaleString() || "Unknown"}</dd></div>
               <div><dt>Columns</dt><dd>{columnsLabel}</dd></div>
               <div><dt>File size</dt><dd>{formatBytes(dataset.sizeBytes) || "Unknown"}</dd></div>

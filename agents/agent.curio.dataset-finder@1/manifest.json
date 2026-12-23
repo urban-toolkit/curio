@@ -3,7 +3,7 @@
   "name": "Dataset Finder",
   "category": "data",
   "version": "1.0.0",
-  "purpose": "Discover and select datasets across connected data portals and the Data Catalog; download portal picks into the Data Catalog as a reviewed proposal. Never authors fetch code.",
+  "purpose": "Discover and select datasets across connected data portals and the Data Catalog; download portal picks into the Data Catalog, or add endpoints to it, as a reviewed proposal. Never authors fetch code.",
   "catalog": {
     "listed": true,
     "order": 5

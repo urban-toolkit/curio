@@ -415,6 +415,7 @@ def start_run(
     from utk_curio.backend.app.collaboration import dataflow_docs, owner_guard
 
     owner_guard.refuse(project_id, what="a run")
+    from utk_curio.backend.app.execution import run_starter
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import PlanError, plan_run
     from utk_curio.backend.app.packages.service import roster_templates
@@ -471,7 +472,7 @@ def start_run(
     app = current_app._get_current_object()
     events = _run_thread(
         app, run_id, user.id, token, project_id, plan, spec, ukey,
-        records_outputs=role == access.OWNER,
+        records_outputs=role == access.OWNER, started_by=run_starter.of(user),
     )
     # Made before the run's job starts, so a Stop right after the start finds
     # it: the run's thread takes this flag, and drops it as it ends.
@@ -509,11 +510,13 @@ def _token_taken_out(token: Optional[str]) -> Optional[dict]:
 
 def _run_thread(
     app, run_id, user_id, token, project_id, plan, spec, user_key=None, *, records_outputs=True,
+    started_by=None,
 ) -> Iterator[tuple[str, dict]]:
     """The run's thread: drive the engine, record each event, pass it on.
-    Each step runs as *user_id*, with *token*. *user_key* is the store key of
-    the dataflow's owner, whose packages say what each node's template
-    declares. With *records_outputs*, the owner's run, an output is recorded
+    Each step runs as *user_id*, with *token*, and is started by *started_by*,
+    whom the request that started the run named (``run_starter.of``).
+    *user_key* is the store key of the dataflow's owner, whose packages say
+    what each node's template declares. With *records_outputs*, the owner's run, an output is recorded
     in the dataflow as ``save_policy`` says; an invited editor's run records
     none, its outputs staying in the editor's session as their Play's do.
 
@@ -602,6 +605,7 @@ def _run_thread(
                 node_name=step.label,
                 save_output_dataset=False,
                 input_reads=dict(reads_by_output),
+                started_by=started_by,
             )
             run_node = node_exec.execute_js_node
         else:
@@ -618,6 +622,7 @@ def _run_thread(
                 # Which input_k each value of the input is, as Play sends it.
                 input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
                 input_reads=dict(reads_by_output),
+                started_by=started_by,
             )
             run_node = (
                 node_exec.execute_js_node if step.engine == "javascript"
@@ -644,7 +649,7 @@ def _run_thread(
         node_run = node_exec.NodeRun(
             code="", node_type=step.node_type, node_id=step.node_id, input=input_ref,
             dataflow_id=project_id, node_name=step.label,
-            input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
+            input_slots=tuple(plan.spec.input_slots(step.node_id)) or None, started_by=started_by,
         )
         return node_exec.input_value(user, token, node_run, slot)
 

@@ -27,6 +27,7 @@ import time
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution import runtime_journal
 from utk_curio.backend.app.execution.sandbox_auth import sandbox_headers
+from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.execution.workflow_spec import (
     WorkflowSpec,
     parse_workflow_dict,
@@ -355,6 +356,15 @@ def _downloads_told(downloads, node_id: str):
         yield
 
 
+def _why_no_tiles(refused) -> tuple[str | None, str | None]:
+    """Why a node does not get its map tiles (*refused*, a ``tile_asks.Refused``,
+    or None when it does), as ``(the node's own problem, the download's)``: its
+    own where other code would get them, so its author is asked for it."""
+    if refused is None:
+        return None, None
+    return (str(refused), None) if refused.in_code else (None, str(refused))
+
+
 def _reads_of_reused(user_key: str, project_id: str, ordered, node_id: str, prior_outputs: dict) -> list:
     """What the runs that made the outputs a slice reuses had read (step 5.11):
     one ``reads`` for each ancestor of *node_id* in *ordered* whose output in
@@ -370,6 +380,15 @@ def _reads_of_reused(user_key: str, project_id: str, ordered, node_id: str, prio
     if not all(isinstance(name, str) and name for name in names):
         return [None]
     return runtime_journal.reads_of_outputs(user_key, project_id, names)
+
+
+def _sandbox_unreachable(report: dict, exc: Exception, sent_keys, secrets: dict | None) -> dict:
+    """*report*, ended by a sandbox that is down or did not answer (*exc*):
+    infrastructure, never the node. Its words, kept by the one rule for a kept
+    text, holding none of the run's keys, and never empty."""
+    report["infrastructure"] = redaction.kept_line(sent_keys(str(exc)), secrets, 300).strip() or type(exc).__name__
+    report["error"] = f"sandbox unreachable: {report['infrastructure']}"
+    return report
 
 
 def run_through_node(
@@ -399,6 +418,7 @@ def run_through_node(
     keep_stdout: bool = False,
     downloads=None,
     download_failures: dict | None = None,
+    photos=None,
 ) -> dict:
     """Execute the dataflow's ancestor slice THROUGH *node_id* and report
     per-node outcomes (memo dev/67-7).
@@ -414,6 +434,16 @@ def run_through_node(
     a model's weights it holds are not downloaded again, the node that loads
     them failing at once with that failure, until they are in place, and a
     download of them that fails now joins it, under *node_id*.
+
+    *photos* are the photos of map tiles the run reads and who started it
+    (``run_tiles.Photos``), made for this thread by a caller that runs this on
+    one of its own (``Photos.carried``). The tiles a Python node's code asks
+    ``curio_load_tiles`` for are looked at before anything is downloaded for
+    the node, and brought last, before the sandbox runs it, as on Play. When
+    they do not come, the node fails with why: as any failure its code can
+    mend, where the code asks for what it cannot have, else as a download that
+    failed. Without *photos*, a node that needs tiles gets none: nobody is
+    known to have started the run.
 
     With *keep_stdout*, the report also holds ``targetStdout``: everything
     the target printed, where its record keeps only the tail. It stays out of
@@ -557,6 +587,12 @@ def run_through_node(
         upstream=_reads_of_reused(user_key, project_id, ordered, node_id, prior_outputs),
     )
 
+    def keys_now():
+        """What takes out of a text a run returns or raises the keys it was
+        handed and any of the dataflow's members', whole, before anything cuts
+        it: made as the text is about to be told, with the keys saved by then."""
+        return sink_keys.keys(dataflow=project_id, accounts=(user_key, acting_key, exec_user_key), also=secrets)
+
     for index, node in enumerate(ordered):
         if progress is not None:
             progress(node.id, index, len(ordered))
@@ -602,14 +638,14 @@ def run_through_node(
         file_path, data_type = _resolve_input(spec, node.id, outputs)
         # #662: an unresolved reference is the node's own failure, reported
         # like a hang, without asking the sandbox.
-        widget_problem = None
+        code_problem = None
         try:
             resolved = spec.node_code(
                 node, "python" if is_py else "javascript", content_text,
                 picked=_picked_values(spec, node, outputs, session_id, account=read_key, owners=read_owners),
             )
         except CodeReferenceError as exc:
-            resolved, widget_problem = content_text, str(exc)
+            resolved, code_problem = content_text, str(exc)
         seeded = seed_node_code(resolved, seed)
         payload = {
             "code": textwrap.indent(seeded, "    "),
@@ -666,7 +702,25 @@ def run_through_node(
             named = [dataset_problems[i] for i in dict.fromkeys(dataset_ids_in_code(seeded)) if i in dataset_problems]
             if named:
                 download_problem = "\n\n".join(dict.fromkeys(named))
-        if is_py and "curio_load_model" in seeded:
+        looked = None
+        if is_py and code_problem is None and download_problem is None:
+            # The map tiles the node's code asks for are looked at before
+            # anything is downloaded for it, as on Play (node_exec). A photo on
+            # one of its circles is read as the node reads its inputs.
+            from utk_curio.backend.app.execution import run_tiles
+
+            def first_row(slot: int):
+                name = run_tiles.stored_on(slot, file_path, data_type, input_slots)
+                return name and run_tiles.read_first_row(
+                    name, session_id=session_id, account=read_key, owners=read_owners,
+                )
+
+            try:
+                looked = run_tiles.look(payload["code"], first_row=first_row, photos=photos)
+            except SandboxTransportError as exc:
+                return _sandbox_unreachable(report, exc, keys_now(), secrets)
+            code_problem, download_problem = _why_no_tiles(looked.refused)
+        if is_py and "curio_load_model" in seeded and (looked is None or looked.refused is None):
             # The model packages the node loads, as /processPythonCode
             # resolves them, from the acting account's store.
             from utk_curio.backend.app.datasets.infrastructure import left_out_files
@@ -718,14 +772,19 @@ def run_through_node(
             if package_modules:
                 payload["package_modules"] = package_modules
         endpoint = "/exec" if is_py else "/execJs"
+        if looked is not None and code_problem is None and download_problem is None:
+            # They come last: a node that fails before it runs asks for none.
+            with _downloads_told(downloads, node.id):
+                brought = looked.bring()
+            if brought.tiles:
+                payload["tiles"] = brought.tiles
+            code_problem, download_problem = _why_no_tiles(brought.refused)
         started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         t0 = time.monotonic()
-        # What the run returns or raises, without the keys it was handed or
-        # any of the dataflow's members', whole, before anything cuts it.
-        sent_keys = sink_keys.keys(dataflow=project_id, accounts=(user_key, acting_key, exec_user_key), also=secrets)
+        sent_keys = keys_now()
         try:
-            if widget_problem is not None:
-                result = {"stdout": [], "stderr": widget_problem, "output": {"path": "", "dataType": ""}}
+            if code_problem is not None:
+                result = {"stdout": [], "stderr": code_problem, "output": {"path": "", "dataType": ""}}
             elif download_problem is not None:
                 result = {"stdout": [], "stderr": download_problem, "output": {"path": "", "dataType": ""}}
             else:
@@ -742,12 +801,7 @@ def run_through_node(
                 "output": {"path": "", "dataType": ""},
             }
         except Exception as exc:
-            # Sandbox down / transport error: infrastructure, never the node.
-            # Its words, kept by the one rule for a kept text, holding none of
-            # the run's keys, and never empty.
-            report["infrastructure"] = redaction.kept_line(sent_keys(str(exc)), secrets, 300).strip() or type(exc).__name__
-            report["error"] = f"sandbox unreachable: {report['infrastructure']}"
-            return report
+            return _sandbox_unreachable(report, exc, sent_keys, secrets)
         if result.get(run_place.REFUSED):
             # The sandbox refused the run before any of the node's code ran:
             # infrastructure too, never the node, and no outcome of the
@@ -781,7 +835,7 @@ def run_through_node(
             },
             "durationMs": duration_ms,
         }
-        if widget_problem is None and download_problem is not None:
+        if code_problem is None and download_problem is not None:
             # What the node reads could not be downloaded: no change to its
             # code mends that (``validation.validate_candidate``).
             record["downloadFailed"] = True

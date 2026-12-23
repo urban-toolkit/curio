@@ -118,6 +118,7 @@ def validate_candidate(
     media_dir: str | None = None,
     downloads=None,
     download_failures: dict | None = None,
+    photos=None,
 ) -> dict:
     """Run the dataflow through *node_id* with the candidate overlaid and
     return ``{"verdict", "evidence"}`` (see module docstring). *downloads*
@@ -143,7 +144,10 @@ def validate_candidate(
     looks them up on the thread that starts the attempt, since the thread
     that runs it holds no app context and serves no sign-in
     (``VerifiedRounds._round_collections``). Without *collections* they are
-    looked up here, as Play's and an agent's Run node's are."""
+    looked up here, as Play's and an agent's Run node's are. *photos*, the
+    photos of map tiles the run reads and who started it, are made on that
+    thread too and ride through to the runner, which brings the tiles a
+    node's code asks for."""
     from utk_curio.backend.app.discovery.application.exec_collections import (
         resolve_spec_collections,
     )
@@ -180,6 +184,7 @@ def validate_candidate(
         keep_stdout=keep_stdout,
         downloads=downloads,
         download_failures=download_failures,
+        photos=photos,
     )
     executed = [nid for nid, rec in report["nodes"].items() if rec.get("executed")]
     reused = [nid for nid, rec in report["nodes"].items() if rec.get("status") == "reused"]

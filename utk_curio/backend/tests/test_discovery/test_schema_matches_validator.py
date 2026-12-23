@@ -20,6 +20,7 @@ import pytest
 
 from utk_curio.backend.app.discovery.domain import manifest as M
 from utk_curio.backend.app.discovery.domain.source_id import SOURCE_ID_RE
+from utk_curio.backend.tests._support import tile_sources
 
 SCHEMA_PATH = Path(__file__).resolve().parents[4] / "docs" / "schemas" / "discovery-source.v1.json"
 
@@ -82,6 +83,25 @@ def test_every_auth_key_the_validator_writes_is_declared(schema):
 
 def test_the_icon_pattern_matches(schema):
     assert schema["properties"]["icon"]["pattern"] == M._ICON_RE.pattern
+
+
+@pytest.mark.parametrize("credit, taken", [
+    ("Example City, Open Data (CC BY 4.0)", True), ("x" * M.MAX_CREDIT_CHARS, True), (None, True),
+    ("", False), ("   ", False), ("Example City\nOpen Data", False), ("Example City\rOpen Data", False),
+    ("x" * (M.MAX_CREDIT_CHARS + 1), False), (7, False),
+])
+def test_both_take_the_same_credits(schema, credit, taken):
+    import jsonschema
+
+    from utk_curio.backend.tests.test_discovery.conftest import a_manifest
+
+    raw = a_manifest(credit=credit)
+    assert (not list(jsonschema.Draft202012Validator(schema).iter_errors(raw))) is taken
+    if taken:
+        assert M._parse_manifest(raw, where="manifest.json").credit == credit
+    else:
+        with pytest.raises(M.ManifestError, match="credit"):
+            M._parse_manifest(raw, where="manifest.json")
 
 
 def test_the_format_enum_is_the_acquirable_set(schema):
@@ -323,71 +343,89 @@ class TestParameters:
         assert set(self._parameter(schema)["properties"]) == written
 
 
-#: Changes to the resource of Cook County's request source that both the
-#: schema and the validator refuse.
-REQUEST_RESOURCE_CHANGES = {
-    "a path off the base": lambda resource: resource["request"].update(path="../exportImage"),
-    "a URL for a path": lambda resource: resource["request"].update(path="https://elsewhere.example/exportImage"),
-    "a field it does not take": lambda resource: resource["request"].update(method="POST"),
-    "another answer": lambda resource: resource["request"].update(returns="png"),
-    "one number for the largest image": lambda resource: resource["request"].update(largestImage=[15000]),
-    "no request": lambda resource: resource.pop("request"),
-    "a format": lambda resource: resource.update(format="geotiff"),
-    "options": lambda resource: resource.update(options={"bandIds": "0,1,2"}),
-    "another kind": lambda resource: resource.update(kind="images"),
-}
-
-
 class TestTheRequestForm:
-    """A request source's ``request``, as the validator reads it."""
+    """A request source's photo of map tiles, as the validator reads it. The
+    manifests both are asked about are ``_support/tile_sources.py``'s."""
 
     @staticmethod
-    def _cook() -> dict:
+    def _refused_by(schema, raw) -> list[str]:
+        """What the schema says is wrong with *raw*."""
+        import jsonschema
+
+        return [error.message for error in jsonschema.Draft202012Validator(schema).iter_errors(raw)]
+
+    @staticmethod
+    def _shipped(source: str) -> dict:
         from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
 
-        path = SHIPPED_ROOT / "source.cookcounty.aerial-imagery-2025@1" / "manifest.json"
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads((SHIPPED_ROOT / source / "manifest.json").read_text(encoding="utf-8"))
 
     def test_its_patterns_and_bounds_are_the_validators(self, schema):
         from utk_curio.backend.app.discovery.domain import request_form
+        from utk_curio.common.tile_grid import MAX_ZOOM
 
-        request = schema["$defs"]["request"]
-        query = request["properties"]["query"]
-        assert request["properties"]["path"]["pattern"] == request_form.PATH_RE.pattern
+        request = schema["$defs"]["request"]["properties"]
+        query, tile = request["query"], request["tile"]["properties"]
+        assert request["path"]["pattern"] == request_form.PATH_RE.pattern
         assert query["propertyNames"]["pattern"] == request_form.QUERY_NAME_RE.pattern
         assert (query["minProperties"], query["maxProperties"]) == (1, request_form.MAX_QUERY)
         assert query["additionalProperties"]["maxLength"] == request_form.MAX_VALUE_CHARS
-        assert request["properties"]["returns"]["enum"] == list(request_form.RETURNS)
+        assert query["additionalProperties"]["pattern"] == request_form.VALUE_RE.pattern
+        assert request["returns"]["const"] == request_form.RETURNS
+        assert tile["size"]["enum"] == list(request_form.TILE_SIZES)
+        assert [(tile[name]["minimum"], tile[name]["maximum"]) for name in ("zoom", "minZoom", "maxZoom")] == (
+            [(0, MAX_ZOOM)] * 3
+        )
+        assert [(side["minimum"], side["maximum"]) for side in tile["bounds"]["prefixItems"]] == [
+            (-180, 180), (-request_form.MAX_LATITUDE, request_form.MAX_LATITUDE),
+        ] * 2
+
+    def test_a_tile_limit_goes_no_higher_than_the_validators(self, schema):
+        limits, most = schema["properties"]["limits"]["properties"], M.TileLimits()
+        assert {name: (limits[name]["minimum"], limits[name]["maximum"]) for name in M.TILE_LIMIT_FIELDS} == {
+            name: (1, getattr(most, field)) for name, field in M.TILE_LIMIT_FIELDS.items()
+        }
 
     def test_every_key_the_validator_writes_is_declared(self, schema):
-        written = M.build_manifest_dict(M._parse_manifest(self._cook(), where="manifest.json"))
-        request = schema["$defs"]["request"]
-        assert set(written["resources"][0]["request"]) == set(request["properties"])
+        manifest = M._parse_manifest(tile_sources.TAKEN["lower limits"], where="manifest.json")
+        written = M.build_manifest_dict(manifest)
+        request, declared = written["resources"][0]["request"], schema["$defs"]["request"]["properties"]
+        assert set(request) == set(declared)
+        assert set(request["tile"]) == set(declared["tile"]["properties"])
+        assert set(M.TILE_LIMIT_FIELDS) < set(written["limits"]) <= set(schema["properties"]["limits"]["properties"])
         assert schema["properties"]["resources"]["items"]["properties"]["request"] == {"$ref": "#/$defs/request"}
 
-    @pytest.mark.parametrize("change", sorted(REQUEST_RESOURCE_CHANGES))
-    def test_both_refuse(self, schema, change):
-        import jsonschema
+    @pytest.mark.parametrize("name", list(tile_sources.TAKEN))
+    def test_both_take_it(self, schema, name):
+        assert self._refused_by(schema, tile_sources.TAKEN[name]) == []
+        M._parse_manifest(tile_sources.TAKEN[name], where="manifest.json")
 
-        raw = self._cook()
-        assert not list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
-        REQUEST_RESOURCE_CHANGES[change](raw["resources"][0])
-        assert list(jsonschema.Draft202012Validator(schema).iter_errors(raw)), change
+    @pytest.mark.parametrize("name", list(tile_sources.REFUSED))
+    def test_both_refuse_it_but_what_a_schema_cannot_say(self, schema, name):
+        raw, _words = tile_sources.REFUSED[name]
         with pytest.raises(M.ManifestError):
             M._parse_manifest(raw, where="manifest.json")
+        assert bool(self._refused_by(schema, raw)) is (name not in tile_sources.THE_SCHEMA_CANNOT_SAY)
 
     @pytest.mark.parametrize("source", ["source.google.street-view@1", "source.aws.sentinel-2-chicago@1"])
     def test_both_refuse_a_request_on_another_providers_resource(self, schema, source):
         """On a service's resource, Google Street View's, and on a storage
         resource, Sentinel-2 Chicago's bucket's."""
-        import jsonschema
-
-        from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
-
-        path = SHIPPED_ROOT / source / "manifest.json"
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        assert not list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
-        raw["resources"][0]["request"] = self._cook()["resources"][0]["request"]
-        assert list(jsonschema.Draft202012Validator(schema).iter_errors(raw))
+        raw = self._shipped(source)
+        assert self._refused_by(schema, raw) == []
+        raw["resources"][0]["request"] = tile_sources.a_request()
+        assert self._refused_by(schema, raw)
         with pytest.raises(M.ManifestError, match="only applies to a request source"):
+            M._parse_manifest(raw, where="manifest.json")
+
+    @pytest.mark.parametrize("name", list(M.TILE_LIMIT_FIELDS))
+    @pytest.mark.parametrize("source", [
+        "source.google.street-view@1", "source.aws.sentinel-2-chicago@1", "source.cityofchicago.data-portal@1",
+    ])
+    def test_both_refuse_a_tile_limit_on_another_providers_source(self, schema, source, name):
+        """On a service, a storage source and a portal."""
+        raw = self._shipped(source)
+        raw["limits"] = {**raw.get("limits", {}), name: 1}
+        assert self._refused_by(schema, raw)
+        with pytest.raises(M.ManifestError, match=f"{name} only applies to a request source"):
             M._parse_manifest(raw, where="manifest.json")

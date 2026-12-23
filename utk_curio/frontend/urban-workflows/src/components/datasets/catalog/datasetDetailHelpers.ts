@@ -1,6 +1,6 @@
 import {
   DatasetCatalogItem,
-  DatasetFormat,
+  DatasetShownFormat,
 } from "../../../services/datasetCatalog";
 
 export function formatBytes(value?: number | null): string | null {
@@ -72,6 +72,6 @@ export function relativeTimeOrEmpty(iso?: string | null): string {
   return `${Math.round(hours / 24)}d ago`;
 }
 
-export function formatClass(format: DatasetFormat, styles: Record<string, string>): string {
+export function formatClass(format: DatasetShownFormat, styles: Record<string, string>): string {
   return `${styles.formatChip} ${styles[`format_${format}`] || ""}`;
 }

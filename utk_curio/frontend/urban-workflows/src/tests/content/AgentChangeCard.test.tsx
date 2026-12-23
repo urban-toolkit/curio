@@ -1308,6 +1308,25 @@ describe("AgentChangeCard: an agent's selection in a view (view.select)", () => 
     expect(screen.getByText("Selected 1 row in Loop map, view city")).toBeInTheDocument();
   });
 
+  it("counts the tiles selected on a map of tiles, and with no count says the change's own summary", () => {
+    const tiles = { field: "tile_id", source: null, summary: "Selected 1,024 in Aerial photo", nodeId: "photo" };
+    const { unmount } = render(
+      <AgentChangeCard part={selection({ ...tiles, count: 1024 })} nodeName="Aerial photo" onUndo={jest.fn()} />,
+    );
+    expect(screen.getByText("Selected 1024 tiles in Aerial photo")).toBeInTheDocument();
+    unmount();
+
+    const summary = "Selected tiles in Aerial photo";
+    render(
+      <AgentChangeCard
+        part={selection({ ...tiles, summary, count: undefined })}
+        nodeName="Aerial photo"
+        onUndo={jest.fn()}
+      />,
+    );
+    expect(within(screen.getByRole("group", { name: `Change: ${summary}` })).getByText(summary)).toBeInTheDocument();
+  });
+
   it("with its node gone from the canvas, says the change's own summary", () => {
     render(<AgentChangeCard part={selection()} onUndo={jest.fn()} />);
     expect(screen.getByText("Selected 20 building_id values in chart")).toBeInTheDocument();

@@ -151,7 +151,7 @@ class DiscoveryBrowse:
                         pages[manifest.id] = page
 
         order = [m.id for m in searchable if m.id in pages]
-        rows = _interleave([pages[sid] for sid in order] + list(extra_pages or []), query.limit)
+        rows = interleave([pages[sid] for sid in order] + list(extra_pages or []), query.limit)
         legs.sort(key=lambda leg: leg["sourceId"])
         return rows, legs
 
@@ -191,7 +191,7 @@ class DiscoveryBrowse:
             return {"status": "failed", "detail": f"{type(exc).__name__}: {exc}"[:200]}, None
 
 
-def _interleave(pages: list[SearchPage], limit: int) -> list:
+def interleave(pages: list[SearchPage], limit: int) -> list:
     """Round-robin across sources, preserving each source's own ranking.
 
     A portal that returns forty rows should not fill the first screen while one

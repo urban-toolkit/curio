@@ -12,6 +12,13 @@ import type { IInteraction, IOutput, IPropagation, NodeExecOutcome } from "./flo
 import type { DataflowDocProvider } from "../collab/docProvider";
 import type { CanvasView } from "./useNotebookView";
 
+/** What a selection tag reads its node by: the view it names, of an Autark
+ * node of several, if any, and its column. */
+export interface TagRead {
+    view: string | undefined;
+    column: string;
+}
+
 export interface FlowContextProps {
     nodes: Node[];
     edges: Edge[];
@@ -21,8 +28,11 @@ export interface FlowContextProps {
     /** Record a node's selection; the one callback every node's data carries. */
     interactionsCallback: (interactions: any, nodeId: string) => void;
     /** Empty the selection tags that read the view *viewId*, drawn again
-     * without the selection they hold (#884): their nodes go stale. */
-    clearSelectionTagsOf?: (viewId: string) => void;
+     * without the selection they hold (#884): their nodes go stale. Those
+     * that read it by one of *kept* stay: the view shows their selection,
+     * told as *told*, or, with no *told*, shows nothing until its next draw
+     * puts it back. */
+    clearSelectionTagsOf?: (viewId: string, kept?: readonly TagRead[], told?: unknown) => void;
     /** In the tab that asked an agent for a selection in the view *view* of
      * the node *nodeId*, or pressed its Undo (*undone*): the tags on the node
      * written once from what the view shows after the change *changeId*. */

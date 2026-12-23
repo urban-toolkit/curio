@@ -82,6 +82,56 @@ class TestPlurals:
         assert not tm.matches(query, text)
 
 
+#: What a source declares, and what the source says of itself.
+DECLARED = (
+    ("Noise levels", "Decibels by hour"),
+    ("Air quality", "Fine particles by hour"),
+    ("Stations", "Where each noise and air sensor stands"),
+    ("Files", None),
+)
+SOURCE = ("Riverton Sensing", "Noise, air and traffic readings of the city.", "são-raimundo", None)
+
+
+def _found(tm, query, shared=SOURCE):
+    return [name for name, _about in tm.matching(query, DECLARED, own=lambda row: row, shared=shared)]
+
+
+class TestMatching:
+    """A search among what one source declares, where the source's words count too."""
+
+    @pytest.mark.parametrize("query", ["riverton", "Traffic", "city readings", "sao raimundo"])
+    def test_words_only_the_source_says_find_every_row(self, tm, query):
+        assert _found(tm, query) == ["Noise levels", "Air quality", "Stations", "Files"]
+        assert _found(tm, query, shared=()) == []
+
+    @pytest.mark.parametrize("query", ["noise", "air", "noise hour", "station", "noise air", "files"])
+    def test_words_a_row_says_find_what_they_find_without_the_source(self, tm, query):
+        assert _found(tm, query) == _found(tm, query, shared=()) != []
+
+    def test_the_source_says_the_words_a_row_does_not(self, tm):
+        assert _found(tm, "riverton noise") == ["Noise levels", "Stations"]
+        assert _found(tm, "hour riverton") == ["Noise levels", "Air quality"]
+        assert _found(tm, "riverton noise hour") == ["Noise levels"]
+
+    @pytest.mark.parametrize("query, found", [
+        ("river", True), ("reading", True), ("raimundos", True),
+        # Inside "Riverton", "traffic" and "readings".
+        ("ton", False), ("raffic", False), ("eading", False),
+    ])
+    def test_a_word_of_the_source_is_met_from_its_start(self, tm, query, found):
+        """The source's words stand for every row, so a short word that only
+        happens to be inside one of them finds none."""
+        assert bool(_found(tm, query)) is found
+
+    @pytest.mark.parametrize("query", ["parking", "riverton parking", "noise parking"])
+    def test_a_word_neither_says_finds_nothing(self, tm, query):
+        assert _found(tm, query) == []
+
+    @pytest.mark.parametrize("query", ["", "  ", None])
+    def test_no_words_find_every_row(self, tm, query):
+        assert _found(tm, query) == ["Noise levels", "Air quality", "Stations", "Files"]
+
+
 def _rows(tm, *pairs):
     return [{"name": name, "head": tm.fold(f"{name} {title}")} for name, title in pairs]
 

@@ -1,9 +1,10 @@
 /**
  * What a grammar node calls its inputs, the views of an Autark document it
- * refuses, the keys of a document it does not run, and the inputs a document
- * draws as map tiles, over the values in autkGrammar.json, which the backend
- * reads too (contracts.input_table_name, autk_view_problem, autk_key_problem,
- * autk_raster_pass_problem and autk_map_tiles).
+ * refuses, the keys of a document it does not run, the inputs a document
+ * draws as map tiles, and the maps whose tiles people select, over the values
+ * in autkGrammar.json, which the backend reads too (contracts.input_table_name,
+ * autk_view_problem, autk_key_problem, autk_raster_pass_problem, autk_map_tiles
+ * and autk_tile_picks).
  * autkGrammar.cases.json holds the cases both sides run.
  */
 import autkGrammar from "./autkGrammar.json";
@@ -345,6 +346,22 @@ export function autkFlowDataProblem(spec: unknown): string | null {
 }
 
 /**
+ * What a document is told when people would select the tiles of a map with
+ * terrain, else null: a map whose basemap sets `isPick: true` and that writes a
+ * `terrain`, whichever layer takes the map's picks. The words are the
+ * grammar's own (autkGrammar.json's `tilesOnTerrain`), which it says as its run
+ * starts, so a node says them before it loads anything.
+ */
+export function autkTilesOnTerrainProblem(spec: unknown): string | null {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
+  const refused = objectsAt(spec as Record<string, unknown>, "map[]").some(({ object: map }) => {
+    const { basemap, terrain } = (map ?? {}) as Record<string, unknown>;
+    return (basemap as Record<string, unknown> | null | undefined)?.isPick === true && Boolean(terrain);
+  });
+  return refused ? autkGrammar.tilesOnTerrain : null;
+}
+
+/**
  * What a document that writes a key a node does not run is told, else null.
  * A key autk-grammar 5 renamed comes first, named with its new name; then a
  * key of autk-grammar 5 a node does not run yet. The first of autkGrammar.json's
@@ -352,8 +369,9 @@ export function autkFlowDataProblem(spec: unknown): string | null {
  * Then a link from one plot to another (autkPlotLinkProblem), then a map's
  * trips read from a table a compute pass writes (autkFlowDataProblem), then an
  * OpenStreetMap table of its own read both as elements and row by row
- * (autkOsmElementsProblem). Last, a compute pass over a raster the document's
+ * (autkOsmElementsProblem), then a compute pass over a raster the document's
  * own data writes, which a node does not run either (autkRasterPassProblem).
+ * Last, tiles selected on a map with terrain (autkTilesOnTerrainProblem).
  */
 export function autkKeyProblem(spec: unknown): string | null {
   if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return null;
@@ -370,7 +388,8 @@ export function autkKeyProblem(spec: unknown): string | null {
   return autkPlotLinkProblem(document)
     ?? autkFlowDataProblem(document)
     ?? autkOsmElementsProblem(document)
-    ?? autkRasterPassProblem(document, ownRasters(document));
+    ?? autkRasterPassProblem(document, ownRasters(document))
+    ?? autkTilesOnTerrainProblem(document);
 }
 
 /** A chip standing as a whole value: `REFERENCE_PATTERN` in utils/references/codeReferences.ts, with nothing around it. */
@@ -451,5 +470,43 @@ export function autkMapTilesProblem(spec: unknown, inputs: readonly string[] | n
     at: fill(autkGrammar.keyAt, { path: missing.path }),
     input: missing.input,
     inputs: inputs.join(", "),
+  });
+}
+
+/**
+ * The table *ref* names, as a layer's or a plot's `dataRef` and a plot's
+ * `mapRef` do, or undefined. Before a document's chips are resolved it stands
+ * there as its chip, `[!! input_0 !!]` or `[!! input 0 !!]`.
+ */
+export function autkTableNamed(ref: unknown): string | undefined {
+  if (typeof ref !== "string") return undefined;
+  const chip = WHOLE_CHIP.exec(ref.trim());
+  const name = chip ? chip[1].replace(/^input\s+(\d+)$/, "input_$1") : ref.trim();
+  return name === "" ? undefined : name;
+}
+
+/**
+ * The maps of *spec* whose tiles people select, each by its place among the
+ * maps, with the zoom of the tiles a selection holds: the basemap's `pickZoom`,
+ * or null when no whole number is written there, which leaves it to the
+ * basemap's source. A basemap says so with `isPick: true`, as a layer does.
+ * One layer of a map takes its picks, and the basemap comes last: a layer takes
+ * them that sets `isPick`, whose table a plot names as its `mapRef`, or that a
+ * link joins to a plot.
+ */
+export function autkTilePicks(spec: unknown): Array<{ index: number; zoom: number | null }> {
+  if (spec === null || typeof spec !== "object" || Array.isArray(spec)) return [];
+  const document = spec as Record<string, unknown>;
+  const joined = listOf(document.plot).map((plot) => autkTableNamed(fieldOf(plot, "mapRef")));
+  const linked = listOf(document.links).map((link) => fieldOf(link, "target"));
+  return listOf(document.map).flatMap((map, index) => {
+    const { id, basemap, layerRefs } = (map ?? {}) as Record<string, unknown>;
+    const { isPick, pickZoom } = (basemap ?? {}) as Record<string, unknown>;
+    if (isPick !== true || (typeof id === "string" && linked.includes(id))) return [];
+    const taken = listOf(layerRefs).some((layer) => {
+      const table = autkTableNamed(fieldOf(layer, "dataRef"));
+      return (layer as Record<string, unknown> | null)?.isPick === true || (table !== undefined && joined.includes(table));
+    });
+    return taken ? [] : [{ index, zoom: Number.isInteger(pickZoom) ? (pickZoom as number) : null }];
   });
 }

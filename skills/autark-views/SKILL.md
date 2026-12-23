@@ -2,10 +2,11 @@
 name: autark-views
 description: >-
   Use this skill when reading, seeing or selecting in an Autark node's maps and plots: what a map
-  or a plot shows, how it looks, which features or rows a person picked or brushed in it, or which
-  to select in it for everyone. It says how the node's views and layers are named, what its output
-  holds, which layers and plots take a selection by key values, what the picture of a map and of a
-  plot shows, and how its interaction edges carry a selection to other views.
+  or a plot shows, how it looks, which features, rows or tiles of a photo a person picked, brushed
+  or selected in it, or which to select in it for everyone. It says how the node's views and
+  layers are named, what its output holds, which layers and plots take a selection by key values
+  and which maps one of their tiles, what the picture of a map and of a plot shows, and how its
+  interaction edges carry a selection to other views.
 license: MIT
 compatibility: Written for Curio's agents, their tools and node code.
 metadata:
@@ -28,7 +29,11 @@ A node that only draws its input hands on what it was fed. A node whose document
 
 A person picks features on a map's pick layer, the layer with "isPick": true, and picks or brushes rows in a plot as its "events" allow, such as "brushX". The message of a person who selected carries the view, its layer, the field that identifies its rows, how many rows and their keys.
 
+On a map whose "basemap" has "isPick": true, such as one of an aerial photo, and no layer that picks, a person selects the basemap's tiles instead: a double-click selects every tile of its "pickZoom" inside the tile shown there, or drops them when all are selected. Their field is tile_id, a tile's zoom/column/row, such as 17/33632/48716, and the message says how many tiles in place of rows.
+
 view.select selects rows in one view for everyone by its key field: the "selectFields" of a map's pick layer or of a plot, whose table comes from the node's input. Name the view with view, by its id, in a node of several views, and the layer with layer when more than one layer of the map takes a selection. Whether you name key values, a condition or the top rows, the selection is the key values of the rows they pick, never a brush. A layer or a plot without "selectFields" has no field to name its rows by: view.select refuses it, and the fix is "selectFields" naming columns its table holds, which the {{agent.name:agent.curio.node-builder}} writes. A view whose data only the browser holds takes key values alone, and only from the owner's agent.
+
+On a map whose tiles people select, view.select takes tile ids alone, in values, whoever asks: tiles are rows of no table, so where and top are refused and no data is read. Take the ids from a person's selection or from a table's tile_id column, or work them out from a longitude and a latitude as web maps number their tiles, the column from the west and the row from the north. An id of a coarser zoom stands for every tile of "pickZoom" inside it, 4 at one zoom more, 16 at two, up to {{selections.id_cap}} tiles in all. A layer of that map with "selectFields" is selected by its rows when layer names it.
 
 ### Each view's picture
 
@@ -36,4 +41,4 @@ view.picture shows one view as the open tab of the person you work for draws it 
 
 ### Its interaction edges
 
-An Interaction edge on the node's own dot carries every view's selection to the views it joins, and lights the rows they select in every view of the node. A node of several views also has a dot for each view with an "id": an edge on a view's dot carries that view's selection alone and lights that view alone, and the document's "links" carry what a view receives on to the views they join. A selection with "selectFields" matches another view's rows by their values in those columns, and one without them by position. A selection view.select makes lights the views linked to the view too.
+An Interaction edge on the node's own dot carries every view's selection to the views it joins, and lights the rows they select in every view of the node. A node of several views also has a dot for each view with an "id": an edge on a view's dot carries that view's selection alone and lights that view alone, and the document's "links" carry what a view receives on to the views they join. A selection with "selectFields" matches another view's rows by their values in those columns, one of tiles by their tile_id, and any other by position. A selection view.select makes lights the views linked to the view too.

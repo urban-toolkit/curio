@@ -4,7 +4,8 @@
  * `autkViewProblem`) are the grammar's own, read from the build the app
  * bundles: its run refuses the same documents' ids with the same sentence as
  * it starts, and its sentences of links, which it says once it drew, are in
- * its code. The stand-in of `arrangeViews` the node's suites use
+ * its code, as is what it tells one that selects tiles on terrain
+ * (`tilesOnTerrain`, `autkTilesOnTerrainProblem`). The stand-in of `arrangeViews` the node's suites use
  * (_support/autkArrangeViews) places every view where the grammar's does.
  */
 import * as fs from "fs";
@@ -36,7 +37,8 @@ interface ViewCase {
 }
 
 const CASES: { views: ViewCase[] } = JSON.parse(fs.readFileSync(path.join(CONTRACTS, "autkGrammar.cases.json"), "utf8"));
-const RULES: Record<string, string> = JSON.parse(fs.readFileSync(path.join(CONTRACTS, "autkGrammar.json"), "utf8")).viewRules;
+const { viewRules: RULES, tilesOnTerrain }: { viewRules: Record<string, string>; tilesOnTerrain: string } =
+  JSON.parse(fs.readFileSync(path.join(CONTRACTS, "autkGrammar.json"), "utf8"));
 
 /** The rule a sentence fills, by its name in `viewRules`. */
 function ruleOf(sentence: string): string | undefined {
@@ -72,6 +74,11 @@ describe("the sentences are autk-grammar's", () => {
       }
     },
   );
+
+  test("its code says the sentence of tiles selected on terrain, word for word", () => {
+    expect(tilesOnTerrain).toBeTruthy();
+    expect(fs.readFileSync(BUILD, "utf8").includes(tilesOnTerrain)).toBe(true);
+  });
 });
 
 describe("the stand-in arrangeViews", () => {

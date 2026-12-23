@@ -40,6 +40,7 @@ from utk_curio.backend.app.discovery.infrastructure import storage
 from utk_curio.backend.app.discovery.infrastructure.transport import (
     DiscoveryTransportError,
     HttpDiscoveryTransport,
+    given,
 )
 
 log = logging.getLogger(__name__)
@@ -63,10 +64,11 @@ class MonitorTransport:
         return self.inner.get_page(url, credential=credential, headers=self._headers(headers))
 
     def download(self, url, sink, *, max_bytes, credential=None, headers=None, progress=None, ceiling=None,
-                 before_body=None):
+                 before_body=None, deadline_s=None, own_host=False):
         return self.inner.download(
             url, sink, max_bytes=max_bytes, credential=credential, headers=self._headers(headers),
             progress=progress, ceiling=ceiling, before_body=before_body,
+            **given(deadline_s=deadline_s, own_host=own_host),
         )
 
 

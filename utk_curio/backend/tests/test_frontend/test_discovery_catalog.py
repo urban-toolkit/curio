@@ -181,7 +181,7 @@ def test_a_source_shows_its_details_where_the_drawer_cannot(
     """A source's details open in a modal, as on the other three catalogs.
 
     Below 1100px the layout hides the drawer column, which was the only place a
-    source's endpoint, formats and download cap appeared. The modal is how that
+    source's address, formats and download cap appeared. The modal is how that
     width reads them, and it does not leave the page.
     """
     _enter(page, app_frontend, current_server, username="discoverydetails", project="Discovery Details")
@@ -195,7 +195,7 @@ def test_a_source_shows_its_details_where_the_drawer_cannot(
 
     details = page.get_by_role("dialog", name="Source details")
     expect(details).to_be_visible(timeout=15000)
-    expect(details.get_by_text("Endpoint", exact=True)).to_be_visible()
+    expect(details.get_by_text("Address", exact=True)).to_be_visible()
     expect(details.get_by_text("Max download", exact=True)).to_be_visible()
     assert page.url == browse_url
 

@@ -6,8 +6,8 @@ import {
   DATASET_IMPORT_ACCEPT,
   DATASET_ORIGIN_LABEL,
   DatasetCatalogItem,
-  DatasetFormat,
   DatasetOrigin,
+  DatasetShownFormat,
   DatasetSortMode,
   datasetCatalogApi,
   facetImportedTotal,
@@ -50,7 +50,7 @@ export const DataCatalogBrowse: React.FC = () => {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<DatasetSortMode>("recent");
   const [origin, setOrigin] = useState<DatasetOrigin | "">("");
-  const [format, setFormat] = useState<DatasetFormat | "">("");
+  const [format, setFormat] = useState<DatasetShownFormat | "">("");
   const [selectedId, setSelectedId] = useState<string | null | undefined>(undefined);
   const [drawerSlotOpen, setDrawerSlotOpen] = useState(false);
   // `/catalog/data/<id>` is this page with that dataset's details open, so a

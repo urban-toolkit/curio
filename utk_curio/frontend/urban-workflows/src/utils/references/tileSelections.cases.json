@@ -1,0 +1,68 @@
+{
+  "description": "The tiles of one zoom that a list of tile ids stands for, whatever the zooms of the ids: how many there are, and their ids row by row from the north, each row from the west (null where listing them would take too long). Read by src/tests/utils/tileSelections.test.ts (tilesAt and tileIdOf in utils/references/tileSelections.ts, which a map selects by) and by backend/tests/test_tile_grid.py (tiles_of_ids in utk_curio/common/tile_grid.py, which curio_load_tiles reads a node's tiles by), so a map lights the tiles a node reads.",
+  "cases": [
+    {
+      "name": "ids of the zoom itself are their own tiles, in the grid's order, each once",
+      "ids": ["19/134529/194864", "19/134528/194865", "19/134528/194864", "19/134529/194864"],
+      "zoom": 19,
+      "count": 3,
+      "tiles": ["19/134528/194864", "19/134529/194864", "19/134528/194865"]
+    },
+    {
+      "name": "a coarser id is every tile inside it",
+      "ids": ["18/67264/97432"],
+      "zoom": 19,
+      "count": 4,
+      "tiles": ["19/134528/194864", "19/134529/194864", "19/134528/194865", "19/134529/194865"]
+    },
+    {
+      "name": "a finer id is the tile that holds it, once for all its parts",
+      "ids": ["20/269056/389728", "20/269057/389729", "21/538116/779456"],
+      "zoom": 19,
+      "count": 2,
+      "tiles": ["19/134528/194864", "19/134529/194864"]
+    },
+    {
+      "name": "an id inside another, or finer than the zoom and inside it, counts once",
+      "ids": ["19/134528/194864", "18/67264/97432", "20/269057/389729"],
+      "zoom": 19,
+      "count": 4,
+      "tiles": ["19/134528/194864", "19/134529/194864", "19/134528/194865", "19/134529/194865"]
+    },
+    {
+      "name": "blocks of two zooms are listed row by row across both",
+      "ids": ["19/134533/194864", "18/67265/97432", "19/134528/194865", "19/134532/194865"],
+      "zoom": 19,
+      "count": 7,
+      "tiles": ["19/134530/194864", "19/134531/194864", "19/134533/194864", "19/134528/194865", "19/134530/194865", "19/134531/194865", "19/134532/194865"]
+    },
+    {
+      "name": "a photo that is read at zoom 16 has tiles of that zoom",
+      "ids": ["15/8408/12179", "19/134528/194864"],
+      "zoom": 16,
+      "count": 4,
+      "tiles": ["16/16816/24358", "16/16817/24358", "16/16816/24359", "16/16817/24359"]
+    },
+    {
+      "name": "no id is no tile",
+      "ids": [],
+      "zoom": 19,
+      "count": 0,
+      "tiles": []
+    },
+    {
+      "name": "a block of ten zooms is counted",
+      "ids": ["9/131/190"],
+      "zoom": 19,
+      "count": 1048576,
+      "tiles": null
+    },
+    {
+      "name": "the whole world is counted",
+      "ids": ["0/0/0", "19/134528/194864"],
+      "zoom": 19,
+      "count": 274877906944,
+      "tiles": null
+    }
+  ]
+}

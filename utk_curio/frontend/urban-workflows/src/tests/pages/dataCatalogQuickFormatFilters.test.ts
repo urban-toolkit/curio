@@ -1,6 +1,6 @@
 import { quickFormatFilters } from "../../pages/dataCatalog/dataCatalogBrowseConstants";
 import { DATASET_FORMAT_LABEL } from "../../services/datasetCatalog";
-import type { DatasetFormat } from "../../services/datasetCatalog";
+import type { DatasetShownFormat } from "../../services/datasetCatalog";
 
 /**
  * #232: the Data Catalog rendered its format filters twice from two different
@@ -68,17 +68,25 @@ describe("quickFormatFilters", () => {
     expect(quickFormatFilters({ bundle: 5, osm: 7 })).toEqual(["bundle", "osm"]);
   });
 
-  it("covers every DatasetFormat, so no format can go unfilterable again", () => {
+  it("covers every DatasetShownFormat, so no format can go unfilterable again", () => {
     // The actual invariant behind #348, rather than a list of two names: the
     // rail's domain and the type's domain have to be the same set.
-    const everyFormat: Record<DatasetFormat, number> = {
+    const everyFormat: Record<DatasetShownFormat, number> = {
       geojson: 1, csv: 1, json: 1, parquet: 1,
       geotiff: 1, shp: 1, bundle: 1, osm: 1, gpkg: 1, gtfs: 1, collection: 1,
-      onnx: 1, netcdf: 1,
+      endpoint: 1, onnx: 1, netcdf: 1,
     };
     expect(quickFormatFilters(everyFormat).sort()).toEqual(
-      (Object.keys(DATASET_FORMAT_LABEL) as DatasetFormat[]).sort(),
+      (Object.keys(DATASET_FORMAT_LABEL) as DatasetShownFormat[]).sort(),
     );
+  });
+
+  it("offers endpoints as a row of their own, beside collections", () => {
+    expect(quickFormatFilters({ endpoint: 1, collection: 2, onnx: 1 })).toEqual([
+      "collection",
+      "endpoint",
+      "onnx",
+    ]);
   });
 
   it("still drops a format with no datasets, whichever one it is", () => {

@@ -11,7 +11,7 @@ import type { DiscoverySourceRow } from '../../services/discoveryCatalog';
  * catalogs'.
  *
  * It had none. The card's one button browsed the portal, the drawer was the
- * only place a source's endpoint, licence, formats and token help appeared, and
+ * only place a source's address, licence, formats and token help appeared, and
  * below 1100px that drawer column is hidden, so none of it could be read. The
  * Node, Data and Agent pages each open a details modal from the card, from the
  * drawer and from the right-click menu, and so does this one now.
@@ -79,6 +79,16 @@ const tokenBlocked = source({
   },
 });
 
+const endpoints = source({
+  sourceId: 'source.d.photo',
+  dirName: 'source.d.photo@1',
+  name: 'Delta Photo',
+  provider: 'request',
+  baseUrl: 'https://delta.example/ImageServer',
+  kind: 'service',
+  capabilities: { ...source().capabilities, formats: ['collection'] },
+});
+
 let location = '';
 const LocationProbe: React.FC = () => {
   const loc = useLocation();
@@ -90,8 +100,8 @@ function renderPage() {
   apiFetch.mockImplementation((path: string) =>
     path.includes('/api/discovery/catalog')
       ? Promise.resolve({
-          sources: [source(), linkOnly, tokenBlocked],
-          facets: { provider: { socrata: 2, direct: 1 }, auth: {} },
+          sources: [source(), linkOnly, tokenBlocked, endpoints],
+          facets: { provider: { socrata: 2, direct: 1, request: 1 }, auth: {} },
         })
       : Promise.reject(new Error(`unexpected call: ${path}`))
   );
@@ -216,7 +226,63 @@ describe('a Discovery Catalog source has a details view', () => {
   });
 });
 
+describe('the facts of a source, in its drawer and its details', () => {
+  const PORTAL = [
+    ['Provider', 'Socrata'],
+    ['Address', 'https://api.alpha.example'],
+    ['Homepage', 'alpha.example ↗'],
+    ['Licence', 'ODbL'],
+    ['Search', 'Yes'],
+    ['Formats', 'CSV, GEOJSON'],
+    ['Max download', '64 MB'],
+  ];
+  const ENDPOINTS = [
+    ['Provider', 'Endpoint'],
+    ['Address', 'https://delta.example/ImageServer'],
+    ['Homepage', 'alpha.example ↗'],
+    ['Licence', 'ODbL'],
+    ['Search', 'Yes'],
+    ['Formats', 'MAP TILES'],
+  ];
+
+  /** The label and the value of each row, in the page's order. */
+  const rows = (root: Element, label: string, value: string) => {
+    const values = root.querySelectorAll(value);
+    return Array.from(root.querySelectorAll(label)).map((el, i) => [el.textContent, values[i].textContent]);
+  };
+
+  test.each([
+    ['a portal', source(), PORTAL, 'Browse datasets'],
+    ['endpoints', endpoints, ENDPOINTS, 'Browse endpoints'],
+  ])('of %s', async (_kind, { dirName, sourceId }, facts, browse) => {
+    renderPage();
+    fireEvent.click(await card(dirName));
+    const drawer = document.querySelector('[data-curio-drawer-body]') as HTMLElement;
+    expect(rows(drawer, '.infoRowLabel', '.infoRowValue')).toEqual(facts);
+    const buttons = document.querySelector('[data-curio-drawer-ctas]') as HTMLElement;
+    expect(within(buttons).getAllByRole('button').map((b) => b.textContent)).toEqual([browse, 'View details']);
+
+    fireEvent.click(within(buttons).getByRole('button', { name: 'View details' }));
+    expect(rows(detailsDialog(), 'dt', 'dd')).toEqual([...facts, ['Identifier', sourceId]]);
+    fireEvent.click(within(detailsDialog()).getByRole('button', { name: browse }));
+    expect(location).toBe(`/catalog/discovery/${encodeURIComponent(dirName)}`);
+  });
+});
+
 describe('a Discovery Catalog card answers a right-click', () => {
+  test("a source of endpoints with Browse endpoints, then View details", async () => {
+    renderPage();
+    fireEvent.contextMenu(await card('source.d.photo@1'));
+
+    const menu = screen.getByRole('menu', { name: 'Source actions' });
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+      'Browse endpoints',
+      'View details',
+    ]);
+    fireEvent.click(within(menu).getByRole('menuitem', { name: 'Browse endpoints' }));
+    expect(location).toBe('/catalog/discovery/source.d.photo%401');
+  });
+
   test("with the drawer's primary action, then View details", async () => {
     renderPage();
     fireEvent.contextMenu(await card('source.a.portal@1'));

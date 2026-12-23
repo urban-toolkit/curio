@@ -44,6 +44,7 @@ MAX_CONTEXTS = 48
 MAX_CITY_BATCHES = 16
 MAX_SOURCE_WINDOW_PIXELS = 16_000_000
 MAX_BLACK_FRACTION = 0.25
+NO_COVERAGE = "The selected orthophoto contains no usable RGB coverage on the Tile2Net grid."
 
 
 @dataclass(frozen=True)
@@ -166,8 +167,15 @@ def _rgb_bands(src):
     return bands
 
 
-def _tile_plan(src, *, city=False, max_contexts=None):
+def grid_transform(x, y):
+    """The transform of a raster whose first pixel is that of the zoom-19 tile in column *x* and row *y*."""
+    return from_origin(x * TILE_SPAN - WORLD_HALF_WIDTH, WORLD_HALF_WIDTH - y * TILE_SPAN, PIXEL_SPAN, PIXEL_SPAN)
+
+
+def _tile_plan(src, *, city=False, max_contexts=None, tiles=None):
     limit = MAX_CONTEXTS if max_contexts is None else max_contexts
+    if tiles is not None:
+        return tiles.plan(None if city else limit)
     try:
         west, south, east, north = transform_bounds(src.crs, GRID_CRS, *src.bounds, densify_pts=21)
     except RasterioError as error:
@@ -278,7 +286,10 @@ def _source_ground_resolution(src):
     return [float(size) for size in sizes] if np.isfinite(sizes).all() else None
 
 
-def _source_provenance(src, bands):
+def _source_provenance(src, bands, tiles=None):
+    """What a run's recipe says of its photo, with the digest of its pixels
+    and where they lie. The digest of map tiles holds neither the name of
+    their photo, which an account gives it, nor how many they are."""
     tags = src.tags()
     metadata = {
         "crs": src.crs.to_string(),
@@ -292,6 +303,18 @@ def _source_provenance(src, bands):
         "source": tags.get("SOURCE") or tags.get("IMAGERY_SOURCE"),
     }
     digest = sha256(json.dumps(metadata, sort_keys=True).encode())
+    if tiles is not None:
+        x0, y0 = tiles.bounds[:2]
+        for x, y in tiles.windows:
+            window = Window((x - x0) * TILE_PIXELS, (y - y0) * TILE_PIXELS, CONTEXT_PIXELS, CONTEXT_PIXELS)
+            digest.update(f"{ZOOM - 2}/{x // STITCH_STEP}/{y // STITCH_STEP}".encode())
+            digest.update(src.read(bands, window=window).tobytes())
+            digest.update(src.dataset_mask(window=window).tobytes())
+        return {
+            **metadata, "source": tiles.photo, "tiles": len(tiles.pictures), "sha256": digest.hexdigest(),
+            "hash_recipe": "RGB values, dataset mask and source metadata with no source, in the 1024-pixel windows "
+                           "that hold a picture, each after the id of its zoom-17 tile",
+        }
     for row in range(0, src.height, 512):
         for col in range(0, src.width, 512):
             window = Window(col, row, min(512, src.width - col), min(512, src.height - row))
@@ -302,22 +325,38 @@ def _source_provenance(src, bands):
     return metadata
 
 
+def recipe_digest(recipe):
+    """A run's id: the digest of its *recipe*, which holds that of its photo's
+    pixels. Of map tiles, it holds no name of their photo either."""
+    imagery = recipe.get("imagery", {})
+    if "tiles" in imagery:
+        recipe = {**recipe, "imagery": {key: value for key, value in imagery.items() if key != "source"}}
+    return sha256(json.dumps(recipe, sort_keys=True, allow_nan=False).encode()).hexdigest()
+
+
 def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None, max_windows=None):
     """Write stitched Tile2Net class and confidence rasters and return their tile index.
 
-    Accepts an open 8-bit RGB GeoTIFF from Curio's Data Loading node and the
-    pinned weights supplied by Curio's Model Catalog (``model.path``, their
-    folder) or as a local file. Requests output paths through the provided
-    Curio output-file function.
+    Accepts an open 8-bit RGB GeoTIFF from Curio's Data Loading node, or the
+    table of map tiles ``curio_load_tiles`` gives, and the pinned weights
+    supplied by Curio's Model Catalog (``model.path``, their folder) or as a
+    local file. Requests output paths through the provided Curio output-file
+    function.
     """
+    from .tiles import opened
+
+    with opened(orthophoto) as (photo, tiles):
+        return _segment(photo, tiles, model_path, output_file, city, checkpoints, max_windows)
+
+
+def _segment(orthophoto, tiles, model_path, output_file, city, checkpoints, max_windows):
+    """:func:`segment` of an open raster, and of its map tiles or None: only
+    the windows that hold a picture are run, and each tile has its row."""
     bands = _rgb_bands(orthophoto)
-    x0, y0, x1, y1 = _tile_plan(orthophoto, city=city, max_contexts=max_windows)
+    x0, y0, x1, y1 = _tile_plan(orthophoto, city=city, max_contexts=max_windows, tiles=tiles)
     padded_x1 = x0 + math.ceil((x1 - x0) / STITCH_STEP) * STITCH_STEP
     padded_y1 = y0 + math.ceil((y1 - y0) / STITCH_STEP) * STITCH_STEP
-    transform = from_origin(
-        x0 * TILE_SPAN - WORLD_HALF_WIDTH, WORLD_HALF_WIDTH - y0 * TILE_SPAN,
-        PIXEL_SPAN, PIXEL_SPAN,
-    )
+    transform = grid_transform(x0, y0)
     profile = {
         "driver": "GTiff", "count": 1, "dtype": "uint8", "crs": GRID_CRS,
         "transform": transform, "width": (padded_x1 - x0) * TILE_PIXELS,
@@ -328,13 +367,24 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
     confidence_path = str(output_file("tile2net-confidence.tif"))
     records = []
     skipped_contexts = []
+    part_windows = 0
     session = None
 
     with (rasterio.open(classes_path, "w", **profile, nodata=CLASS_NODATA) as class_raster,
           rasterio.open(confidence_path, "w", **profile, nodata=CONFIDENCE_NODATA) as confidence_raster):
         class_raster.update_tags(class_names=json.dumps(dict(enumerate(CLASSES))))
         confidence_raster.update_tags(confidence="floor(255 * maximum class softmax probability)", scale="1/255")
-        contexts = product(range(x0, x1, STITCH_STEP), range(y0, y1, STITCH_STEP))
+
+        def row_of(tile_x, tile_y, coverage=0.0, sidewalk_pixels=0, vectorized=False):
+            tile_window = Window((tile_x - x0) * TILE_PIXELS, (tile_y - y0) * TILE_PIXELS, TILE_PIXELS, TILE_PIXELS)
+            return {
+                "tile_id": f"{ZOOM}/{tile_x}/{tile_y}", "tile_x": tile_x, "tile_y": tile_y,
+                "zoom": ZOOM, "coverage_fraction": coverage, "sidewalk_pixels": sidewalk_pixels,
+                "vectorized_context": vectorized,
+                "geometry": box(*class_raster.window_bounds(tile_window)),
+            }
+
+        contexts = product(range(x0, x1, STITCH_STEP), range(y0, y1, STITCH_STEP)) if tiles is None else tiles.windows
         for batch_number, batch in enumerate(batched(contexts, MAX_CONTEXTS), start=1):
             if city:
                 print(f"Tile2Net batch {batch_number} ({len(batch)} windows)", flush=True)
@@ -348,6 +398,7 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
                 vectorized = black.mean() <= MAX_BLACK_FRACTION
                 if not vectorized:
                     skipped_contexts.append((left, top))
+                    part_windows += bool((~valid).mean() >= MAX_BLACK_FRACTION)
 
                 if valid.any():
                     if session is None:
@@ -367,23 +418,22 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
                 for column in range(columns):
                     for row in range(rows):
                         local_left, local_top = column * TILE_PIXELS, row * TILE_PIXELS
-                        tile_window = Window(left + local_left, top + local_top, TILE_PIXELS, TILE_PIXELS)
                         pixels = np.s_[local_top:local_top + TILE_PIXELS, local_left:local_left + TILE_PIXELS]
-                        tile_x, tile_y = x + column, y + row
-                        if city and not valid[pixels].any():
+                        if city and tiles is None and not valid[pixels].any():
                             continue
-                        records.append({
-                            "tile_id": f"{ZOOM}/{tile_x}/{tile_y}", "tile_x": tile_x, "tile_y": tile_y,
-                            "zoom": ZOOM, "coverage_fraction": float(valid[pixels].mean()),
-                            "sidewalk_pixels": int(np.count_nonzero(classes[pixels] == 0)),
-                            "vectorized_context": vectorized,
-                            "geometry": box(*class_raster.window_bounds(tile_window)),
-                        })
+                        records.append(row_of(
+                            x + column, y + row, float(valid[pixels].mean()),
+                            int(np.count_nonzero(classes[pixels] == 0)), vectorized,
+                        ))
+        if tiles is not None:
+            # Each tile of the table has a row, also where its window was not run, and no other tile has one.
+            run = {(record["tile_x"], record["tile_y"]): record for record in records}
+            records = [run.get(tile) or row_of(*tile) for tile in tiles.pictures]
 
     if session is None:
-        raise ValueError("The selected orthophoto contains no usable RGB coverage on the Tile2Net grid.")
+        raise ValueError(NO_COVERAGE)
 
-    imagery = _source_provenance(orthophoto, bands)
+    imagery = _source_provenance(orthophoto, bands, tiles)
     resolution = imagery["resolution_m_at_center"]
     warnings = []
     if resolution and max(resolution) > 0.35:
@@ -392,6 +442,13 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
         warnings.append("The orthophoto did not specify an acquisition date.")
     for message in warnings:
         print(f"Tile2Net imagery note: {message}")
+    not_run = []
+    if tiles is not None:
+        if part_windows:
+            print(tiles.part_windows_note(part_windows))
+        not_run = [((x - x0) * TILE_PIXELS, (y - y0) * TILE_PIXELS)
+                   for x in range(x0, x1, STITCH_STEP) for y in range(y0, y1, STITCH_STEP)
+                   if (x, y) not in tiles.windows]
     provenance = {
         "imagery": imagery,
         "inference": {
@@ -402,7 +459,8 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
             "classes": list(CLASSES), "class_nodata": CLASS_NODATA,
             "confidence": "floor(255 * maximum class softmax probability)", "confidence_nodata": CONFIDENCE_NODATA,
             "resampling": "bilinear with source coverage alpha",
-            "stitching": "4 × 4 adjacent RGB tiles per inference, anchored at the northwest input tile",
+            "stitching": "4 × 4 adjacent RGB tiles per inference, " + (
+                "anchored at the northwest input tile" if tiles is None else "each window one zoom-17 tile"),
             "stitch_step": STITCH_STEP, "context_pixels": CONTEXT_PIXELS,
             "edge_padding": "black RGB before inference, nodata after inference",
             "max_black_fraction_for_vectors": MAX_BLACK_FRACTION,
@@ -413,10 +471,10 @@ def segment(orthophoto, model_path, output_file, *, city=False, checkpoints=None
                  "resolution_projected_m": PIXEL_SPAN},
         "warnings": warnings,
     }
-    provenance["run_id"] = sha256(json.dumps(provenance, sort_keys=True).encode()).hexdigest()
+    provenance["run_id"] = recipe_digest(provenance)
     return _Segmentation(
         classes_path, confidence_path, gpd.GeoDataFrame(records, crs=GRID_CRS), provenance,
-        tuple(skipped_contexts),
+        (*skipped_contexts, *not_run),
     )
 
 

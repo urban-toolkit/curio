@@ -208,6 +208,7 @@ def execute_isolated(
     library_keys=None,
     model_weights=None,
     visitor=False,
+    tiles=None,
     output_session=None,
 ):
     """Run one node in an isolated child. Returns the standard response dict.
@@ -250,6 +251,11 @@ def execute_isolated(
     under ``--model-weights-dir``. They go to the child as they are, absolute,
     and it reads them in place: staged, a checkpoint of gigabytes would be
     copied into every run, since a link cannot cross the mount they sit on.
+
+    *tiles* are the map tiles of the code's ``curio_load_tiles`` calls
+    (``collections.tile_refs``), linked into the scratch directory from those
+    this Curio keeps. A tile that is no longer there fails the node in words
+    (``staging.TilesNotStaged``) before any child starts.
 
     *user_key* switches the child into that user's own work directory instead:
     persistent and writable, where relative reads and writes in node code land.
@@ -343,6 +349,10 @@ def execute_isolated(
         staged_models = staging.stage_model_dirs(models or {}, scratch_dir)
         # So are the package's modules, the in-process path's way too.
         staged_modules = staging.stage_package_modules(package_modules, scratch_dir)
+        try:
+            staged_tiles = staging.stage_source_tiles(tiles, scratch_dir)
+        except staging.TilesNotStaged as refused:
+            return _failure(str(refused))
 
         request = protocol.build_exec_request(
             code=code,
@@ -364,6 +374,7 @@ def execute_isolated(
             wall_timeout=config.wall_timeout,
             secrets=secrets,
             input_slots=input_slots,
+            tiles=staged_tiles,
         )
         if identity is not None:
             request["identity"] = identity

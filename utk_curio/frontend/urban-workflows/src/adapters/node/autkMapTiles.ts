@@ -6,10 +6,12 @@
  * A map names the input as its basemap, `"basemap": {"source": {"urlTemplate":
  * "input_0", "attribution": "Cook County"}}` (contracts/autkGrammar
  * `autkMapTiles`). autk-map takes a tile service's address there, so the
- * grammar runs a copy of the document with the signed address of the input's
- * tiles filled in (`runWithTiles`, adapters/node/autkMapTileLinks). The
- * document itself never holds the address: the saved one, the shared one, what
- * an agent reads and what the node says all name the input.
+ * grammar runs a copy of the document with the address of the input's tiles
+ * filled in (`runWithTiles`, adapters/node/autkMapTileLinks): a signed link to
+ * this Curio, or the address of the tile service that holds the image, as the
+ * service takes it. The document itself never holds either: the saved one, the
+ * shared one and what an agent reads all name the input. What the node says
+ * never holds a signed link.
  *
  * The rest is what autk-map does with any basemap: it asks for the tiles its
  * view needs, draws them under every layer, lists them in its layer menu by the
@@ -18,7 +20,7 @@
 import { autkMapTilesInput } from '../../contracts/autkGrammar';
 import type { RenderCounts } from '../../utils/renderOutcome';
 import { grammarMaps } from './autkMapDrawing';
-import { drawnTilesOf } from './autkMapState';
+import { drawnTilesOf, tileLayerOf } from './autkMapState';
 import { mayPass, pause, tilesLink, tilesRefusal, type RunTiles, type TilesLink } from './autkMapTileLinks';
 import { drawsImageryIn } from './autkMapView';
 import { mapEntries } from './autkViews';
@@ -57,10 +59,10 @@ function viewOf([west, south, east, north]: TilesLink['bounds']): { center: [num
  * A map whose layers draw nothing takes its place in the world from the
  * camera's `center` and `zoom` alone, so each that the document leaves out is
  * the image's. Only that run reads them: Curio then frames the map itself, on
- * its layers and the image, and turns it by the document's own camera
- * (autkMapView). A `fitBounds`, which that framing stands in for, takes no
- * center beside it. A map on terrain keeps the view of its ground, unless it
- * has nothing else to take one from, and a `route` is a view of its own.
+ * what it draws, and turns it by the document's own camera (autkMapView). A
+ * `fitBounds`, which that framing stands in for, takes no center beside it. A
+ * map on terrain keeps the view of its ground, unless it has nothing else to
+ * take one from, and a `route` is a view of its own.
  */
 function cameraWith({ camera, terrain, layerRefs }: any, bounds: TilesLink['bounds']): any {
     const onItsGround = terrain && (terrain.tileSource === undefined || layerRefs?.length > 0);
@@ -150,14 +152,15 @@ export function countedWithBasemaps(counts: RenderCounts, { images, atHand, serv
     };
 }
 
-/** The address of a map tile, or of all of an image's, wherever a text holds one. */
+/** The address of a map tile of Curio's own, or of all of an image's, wherever a text holds one. A tile service's is public, and stays. */
 const TILE_ADDRESS = /(?:https?:\/\/[^\s"'<>()]{1,200}?)?\/api\/(?:projects\/[^\s"'<>()/]+\/)?map-tiles\/[^\s"'<>()]+/g;
 
 const withoutAddress = (text: string): string => text.replace(TILE_ADDRESS, '(map tiles)');
 
 /**
- * *error* as it was thrown, or, when its words hold an address of map tiles, one
- * that says the same without it: the node shows them, and the console keeps them.
+ * *error* as it was thrown, or, when its words hold an address of Curio's own map
+ * tiles, one that says the same without it: the node shows them, and the console
+ * keeps them.
  */
 function withoutAddresses(error: unknown): unknown {
     const { name, message, stack = '' } = error instanceof Error ? error : new Error(String(error));
@@ -168,7 +171,7 @@ function withoutAddresses(error: unknown): unknown {
 /**
  * Run *spec* in *grammar* with the addresses of its map tiles (`documentWithTiles`),
  * then give each map its image's extent, in the CRS the map draws in, for the
- * map to be framed on (autkMapView). What it throws holds no address.
+ * map to be framed on (autkMapView). What it throws holds no signed link.
  */
 export async function runWithTiles(grammar: { run(spec: any): Promise<unknown> }, spec: any, tiles: RunTiles): Promise<void> {
     const core = tiles.links.size > 0 ? await import('@urban-toolkit/autk-core') : null;
@@ -180,22 +183,34 @@ export async function runWithTiles(grammar: { run(spec: any): Promise<unknown> }
     mapEntries(spec).forEach((entry, index) => {
         const map = grammarMaps(grammar)[index];
         const link = tiles.links.get(autkMapTilesInput(entry) ?? '');
-        if (core && map && link) drawsImageryIn(map, core.reprojectBounds(link.bounds, 'EPSG:4326', map.workspaceCrs));
+        if (!core || !map || !link) return;
+        drawsImageryIn(map, core.reprojectBounds(link.bounds, 'EPSG:4326', map.workspaceCrs), link.fromService);
     });
 }
 
 /**
  * Load the image of the map *entry* on *map* again from *link*'s address, as
- * the person has it now: its opacity, and hidden or not. autk-map draws tiles
- * under every other layer, whenever they are loaded. A map that was destroyed
- * has no layer left, and gets none.
+ * the person has it now: its opacity, hidden or not, whether a click selects
+ * its tiles and the pointer lights the one it is on, and the tiles selected on
+ * it, of the zoom they were picked at. autk-map tells none of it, so the
+ * node's selection stays as it is. autk-map draws tiles under every other
+ * layer, whenever they are loaded. A map that was destroyed has no layer left,
+ * and gets none.
  */
 function reload(map: any, entry: any, link: TilesLink): void {
     const drawn = drawnTilesOf(map);
     if (!drawn) return;
+    // Read before the layer goes, which takes them with it.
+    const { pickZoom, highlightedIds: selected = [], layerRenderInfo = {} } = tileLayerOf(map);
+    const given = {
+        ...(drawn.shown ? {} : { isSkip: true }),
+        ...(layerRenderInfo.isClick ? { isClick: true } : {}),
+        ...(layerRenderInfo.isHover ? { isHover: true } : {}),
+    };
     map.removeLayer(drawn.title);
-    map.loadTiles(drawn.title, { source: sourceWith(entry, link), opacity: drawn.opacity });
-    if (!drawn.shown) map.updateRenderInfo(drawn.title, { isSkip: true });
+    map.loadTiles(drawn.title, { source: sourceWith(entry, link), opacity: drawn.opacity, pickZoom });
+    if (Object.keys(given).length > 0) map.updateRenderInfo(drawn.title, given);
+    if (selected.length > 0) map.setSelection(drawn.title, selected);
 }
 
 /** How often a node looks whether a link of its maps is due for renewal. */
@@ -208,12 +223,15 @@ const LOOK_EVERY_MS = 60_000;
  * the image alone is loaded again. A computer that sleeps stops a timer, so the
  * time is looked at every minute. What is drawn stays when no link comes, and
  * *report* tells the person why, once: the server is asked again each minute
- * while the reason may pass.
+ * while the reason may pass. A tile service's address never lapses, so nothing
+ * is asked for its image.
  */
 export function keepTilesOpen(grammar: unknown, spec: any, tiles: RunTiles, report: (message: string) => void): () => void {
-    if (tiles.links.size === 0) return () => undefined;
+    const images = [...tiles.links]
+        .filter(([, link]) => link.renewAt < Infinity)
+        .map(([name, link]) => ({ name, link, dueAt: link.renewAt, told: false }));
+    if (images.length === 0) return () => undefined;
     const stopped = new AbortController();
-    const images = [...tiles.links].map(([name, link]) => ({ name, link, dueAt: link.renewAt, told: false }));
     const renew = async (image: typeof images[number]): Promise<void> => {
         // One ask at a time.
         image.dueAt = Infinity;

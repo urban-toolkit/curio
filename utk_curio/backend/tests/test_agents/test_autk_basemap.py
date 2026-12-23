@@ -112,6 +112,44 @@ def test_an_input_written_in_the_wrong_place_is_told_the_form(basemap, where, fo
         assert json.dumps(form) in verdict["detail"]
 
 
+@pytest.mark.parametrize("basemap", [CHIP, [CHIP], 5], ids=["an input's name", "a list", "a number"])
+def test_a_basemap_of_another_json_type_is_told_that_alone(basemap):
+    """What its schema says of the fields such a value cannot have is left
+    out, in a map written alone and in one of a list."""
+    form = contracts.autk_schema_curio_runs(contracts.load_autk_schema())["definitions"]["BasemapSpec"]["description"]
+    view = map_of(basemap, layers=("input_1",))
+    for views, where in ((view, "map.basemap"), ([map_of(layers=("input_0",)), view], "map[1].basemap")):
+        detail = dv._detail(f"{where}: {basemap!r} is not of type 'object' ({form})")
+        assert checked(views) == {"status": dv.STATUS_INVALID, "detail": detail}
+
+
+@pytest.mark.parametrize("picks, said", [
+    ({}, 'missing "isPick"'),
+    ({"isPick": False}, '"isPick" cannot be false'),
+], ids=["no isPick", "isPick false"])
+@pytest.mark.parametrize("picked, where", [
+    (lambda picks: map_of({"source": "osmLight", "pickedComps": [1], **picks}, layers=("input_1",)), "basemap"),
+    (lambda picks: {"layerRefs": [{"dataRef": "input_0", "pickedComps": [0], **picks}]}, "layerRefs[0]"),
+], ids=["a basemap", "a layer"])
+def test_what_is_picked_from_the_start_is_told_the_isPick_it_needs(picked, where, picks, said):
+    view = picked(picks)
+    assert checked(view) == {"status": dv.STATUS_INVALID, "detail": f"map.{where}: {said}"}
+    assert checked([map_of(layers=("input_0",)), view]) == {
+        "status": dv.STATUS_INVALID, "detail": f"map[1].{where}: {said}",
+    }
+    assert checked(picked({"isPick": True})) == VALID
+
+
+def test_a_value_a_field_cannot_have_is_told_where_no_other_rule_says_the_field_is_missing():
+    """guard: a document the schema refuses is always told something."""
+    import jsonschema
+
+    rule = jsonschema.Draft7Validator({"not": {"properties": {"isPick": {"const": False}}}})
+    for value in ({"isPick": False}, {}):
+        told = dv._told(list(rule.iter_errors(value)))
+        assert [dv._messages(error, jsonschema) for error in told] == [['the document: "isPick" cannot be false']]
+
+
 def test_a_basemaps_source_is_told_what_is_wrong_with_it_as_the_kind_it_is():
     """A source is a preset's name or an object. An object that lacks a field
     is told of the field, not that it is no preset."""
@@ -219,6 +257,26 @@ def test_the_autark_skill_shows_a_map_that_draws_an_input_as_map_tiles():
     assert checked(map_of({"source": preset}, camera={"center": CHICAGO, "zoom": 12})) == VALID
 
 
+def test_the_autark_skill_says_how_people_select_a_basemaps_tiles():
+    """guard: the keys it names let people select the tiles of the map it
+    draws, and what it says of terrain and of a layer that picks is what the
+    document check and the map do."""
+    line = basemap_line()
+    assert '"isPick": true beside "source" lets people select its tiles by a double-click' in line
+    assert '"pickZoom" is the zoom of the tiles they select, the image\'s finest when left out;' in line
+    picks = {**tiles_of(CHIP), "isPick": True, "pickZoom": 17}
+    assert checked(map_of(picks), ["input_0"]) == VALID
+    assert contracts.autk_tile_picks({"map": map_of(picks)}) == [{"index": 0, "zoom": 17}]
+
+    assert 'a map with "terrain" takes neither' in line
+    refused = checked(map_of(picks, terrain={"tileSource": "awsTerrarium"}), ["input_0"])
+    assert refused["status"] == dv.STATUS_INVALID and "Tiles cannot be selected on a map with terrain." in refused["detail"]
+
+    assert 'a layer with "isPick" takes the picks instead' in line
+    over = {**map_of(picks), "layerRefs": [{"dataRef": "input_1", "isPick": True}]}
+    assert checked(over, ["input_0", "input_1"]) == VALID and contracts.autk_tile_picks({"map": over}) == []
+
+
 def test_the_autark_skill_says_which_rasters_stay_layers():
     """guard: the largest image a layer draws is the one a map loads
     (``RASTER_MAX_CELLS``, which test_dashboard_payload.py holds to the
@@ -229,7 +287,7 @@ def test_the_autark_skill_says_which_rasters_stay_layers():
     line = basemap_line()
     [(width, height)] = re.findall(r"an image of up to (\d+) x (\d+) cells \(\"rgbBands\"\)", line)
     assert int(width) * int(height) == RASTER_MAX_CELLS
-    assert "a raster to color by value" in line and "no hover, pick or color map" in line
+    assert "a raster to color by value" in line and "show no values and take no hover or color map" in line
     # The skill's words on a raster input name the way a larger one is drawn.
     assert 'A large image input goes in the map\'s "basemap".' in prompt_text("autark/SKILL.md")
 

@@ -2,8 +2,9 @@
  * The links a page holds to the map tiles of the outputs its Autark maps draw
  * as images (adapters/node/autkMapTileLinks): asked for again while the server
  * prepares an image, which can take minutes, held for the sign-in, the route,
- * the output and the part each was asked for, and what a run of a document has
- * of the inputs its maps draw so, or why it has none.
+ * the output and the part each was asked for, the address of a tile service
+ * that holds an image, which never lapses, and what a run of a document has of
+ * the inputs its maps draw so, or why it has none.
  */
 const mockMint = jest.fn();
 let mockRoute = "";
@@ -192,6 +193,47 @@ describe("a link held", () => {
     });
 });
 
+describe("the address of the tile service that holds an image", () => {
+    const EDGES = "https://photos.example.test/export?bbox={bbox-epsg-3857}&size=256,256";
+    /** The server's answer for one: the service's own address, which names no end. */
+    const service = (urlTemplate = EDGES) => {
+        const { expiresIn: _none, ...answer } = ready({ urlTemplate, fromService: true });
+        return answer;
+    };
+
+    test("never lapses, so a map drawn again takes it as it is, however late", async () => {
+        mockMint.mockResolvedValue(service());
+        const first = await linkTo();
+        expect(first).toMatchObject({ urlTemplate: EDGES, fromService: true, renewAt: Infinity, lapsesAt: Infinity });
+        jest.setSystemTime(Date.now() + 1_000 * HOURS_8);
+        expect(await linkTo(PHOTO, { held: true })).toBe(first);
+        expect(mockMint).toHaveBeenCalledTimes(1);
+        // A run asks, and goes on with it when no answer comes.
+        mockMint.mockResolvedValue(refused(0));
+        expect(await linkTo()).toBe(first);
+        expect(mockMint).toHaveBeenCalledTimes(2);
+    });
+
+    test("is compared whole: one that differs only in its end is another image's", async () => {
+        const [older, newer] = [2023, 2025].map((year) => `https://photos.example.test/{z}/{x}/{y}.${year}.png`);
+        mockMint.mockResolvedValue(service(older));
+        await linkTo();
+        mockMint.mockResolvedValue(service(newer));
+        expect((await linkTo(PHOTO, { held: true })).urlTemplate).toBe(older);
+        expect((await linkTo()).urlTemplate).toBe(newer);
+        expect((await linkTo(PHOTO, { held: true })).urlTemplate).toBe(newer);
+    });
+
+    test("is given up when the server refuses the image", async () => {
+        mockMint.mockResolvedValueOnce(service());
+        await linkTo();
+        const gone = refused(404, "output-not-found", "its output is not on the server");
+        mockMint.mockResolvedValue(gone);
+        expect(await tilesLink(PHOTO)).toEqual(gone);
+        expect(await tilesLink(PHOTO, { held: true })).toEqual(gone);
+    });
+});
+
 describe("why an image is not drawn", () => {
     const why = (...answer: Parameters<typeof refused>) => tilesRefusal("input_0", refused(...answer) as never);
 
@@ -206,10 +248,10 @@ describe("why an image is not drawn", () => {
         expect(why(502)).toBe("input_0 cannot be drawn: the server failed to open it (HTTP 502); try again in a moment.");
     });
 
-    test("says whose files a reader may not see, and what shows them", () => {
+    test("says that a reader may not have it here, and what shows it to them", () => {
         expect(why(403, "collection-not-readable", "its files are private")).toBe(
-            "The imagery of input_0 is in files that only this dataflow's owner and the editors they invited can read. "
-            + "A dashboard card that draws it shows it to everyone who opens the dashboard.",
+            "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
+            + "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.",
         );
     });
 });
@@ -267,7 +309,7 @@ describe("what a run of a document has of its map tiles", () => {
         const { links, unread, problem } = said(await forRun({ map: [map("input_0"), map("input_1")] }));
         expect(links).toEqual(["input_0"]);
         expect(Object.keys(unread)).toEqual(["input_1"]);
-        expect(unread.input_1).toMatch(/^The imagery of input_1 is in files that only/);
+        expect(unread.input_1).toMatch(/^The imagery of input_1 comes from a dataset you cannot read in this dataflow\. Once /);
         expect(problem).toBeNull();
     });
 

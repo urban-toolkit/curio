@@ -10,7 +10,7 @@
  * reports it (`useSelectionTags`), so a tag added later starts from it.
  */
 import { VisInteractionType } from "../../constants";
-import { autkSelects, selectsOfView, selectsOnLayer } from "../autkSelects";
+import { autkSelects, newestAutkSelect, selectsOfView, selectsOnLayer } from "../autkSelects";
 import { isActiveSelect, matchSelections, type SelectDetail, type SelectionRows } from "../selectionMatch";
 import {
   idColumns,
@@ -23,6 +23,7 @@ import {
   type SelectionTag,
 } from "./selectionTags";
 import { agentChangeOfSelect } from "./agentSelections";
+import { isTileSelect, TILE_ID, tileSelectState } from "./tileSelections";
 
 /** A view's rows: how to read them, and the columns they have. */
 export interface ViewRows {
@@ -108,7 +109,9 @@ function readBy(details: ViewDetails | undefined, view: string | undefined): Vie
  * What the selection *details* of the view *nodeId* hold for a tag on
  * *column*, or on *column* of the node's view *view* (its `id`): its ids, or
  * how many there were. Null when the view holds no rows yet, so nothing can
- * be read.
+ * be read. The tiles picked on a map are rows of no table: their ids are read
+ * from the selection itself, by a tag on `tile_id`, and any other column holds
+ * none of them.
  */
 export async function selectionStateOf(
   nodeId: string,
@@ -120,6 +123,8 @@ export async function selectionStateOf(
   // own table: the tag reads the newest's, or its view's, over that table's
   // rows.
   const read = readBy(details, view);
+  const newest = newestAutkSelect(read);
+  if (isTileSelect(newest)) return column === TILE_ID ? tileSelectState(newest) : { ids: [] };
   const layer = selectionLayer(read);
   const held = await viewRowsOf(nodeId, layer);
   if (!held) return null;
@@ -130,12 +135,17 @@ export async function selectionStateOf(
  * The rows the ids *tag* holds pick in its view, the first *limit* of them in
  * the view's row order, with the view's columns: what a selection chip's hover
  * shows. Null while the view holds no rows, before its first draw, and
- * `{ unreadable: true }` when the view failed to hand them over.
+ * `{ unreadable: true }` when the view failed to hand them over. Where people
+ * select a map's tiles (*ofTiles*), which are rows of no table, a tag on
+ * `tile_id` shows its own first ids, drawn or not.
  */
 export async function readSelectionRows(
   tag: SelectionTag,
-  limit = 3,
+  { ofTiles = false, limit = 3 }: { ofTiles?: boolean; limit?: number } = {},
 ): Promise<{ columns: string[]; rows: Record<string, unknown>[] } | { unreadable: true } | null> {
+  if (ofTiles && tag.column === TILE_ID) {
+    return { columns: [TILE_ID], rows: (tag.ids ?? []).slice(0, limit).map((id) => ({ [TILE_ID]: id })) };
+  }
   const held = await readViewRows(tag.node, selectionLayer(readBy(latestViewSelection(tag.node), tag.view)));
   if (!held) return null;
   if ("failed" in held) return { unreadable: true };
@@ -152,13 +162,16 @@ export const LIVE_SELECTION_KEYS = 200;
  * One view's live selection, as an agent reads it beside its asker's message:
  * the view's node, the view (of an Autark node of several views, the view's
  * `id`), the column whose values name its rows, how many rows it picks, and
- * the keys of the first of them.
+ * the keys of the first of them. On a map whose tiles people select it says
+ * how many `tiles` in place of rows, whose field is `tile_id`; one of more than
+ * a tag takes names none of them.
  */
 export interface LiveSelection {
   node: string;
   view?: string;
   field: string | null;
-  rows: number;
+  rows?: number;
+  tiles?: number;
   keys: SelectionId[];
 }
 
@@ -211,14 +224,28 @@ function keysAt(rows: SelectionRows, picked: number[], field: string, limit: num
  * selection each view made (`recordViewSelection`), read over the rows the
  * view holds: its key field is the field its points name, a point selection
  * over fields, else the column a new tag starts on (`idColumns`). A view that
- * holds no rows, such as one no longer on the canvas, has none. An agent's
- * selection a view shows is no selection of the person's: it is left out.
+ * holds no rows, such as one no longer on the canvas, has none. The tiles
+ * selected on a map are rows of no table: the selection itself names them. An
+ * agent's selection a view shows is no selection of the person's: it is left
+ * out.
  */
 export async function liveSelections(limit = LIVE_SELECTION_KEYS): Promise<LiveSelection[]> {
   const found: LiveSelection[] = [];
   for (const [node, details] of [...latest]) {
     for (const held of heldSelections(details)) {
       if (agentChangeOfSelect(held.select) !== null) continue;
+      if (isTileSelect(held.select)) {
+        if (!providers.has(node)) continue;
+        const state = tileSelectState(held.select);
+        found.push({
+          node,
+          ...(held.view !== undefined ? { view: held.view } : {}),
+          field: TILE_ID,
+          tiles: "ids" in state ? state.ids.length : state.count,
+          keys: "ids" in state ? state.ids.slice(0, limit) : [],
+        });
+        continue;
+      }
       const view = await viewRowsOf(node, held.layer);
       if (!view) continue;
       const picked = [...new Set(matchSelections([{ details: held.details, priority: 1 }], view.rows))]

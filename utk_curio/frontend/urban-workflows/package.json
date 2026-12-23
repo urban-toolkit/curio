@@ -36,8 +36,8 @@
     "@urban-toolkit/autk-compute": "5.0.0",
     "@urban-toolkit/autk-core": "5.0.0",
     "@urban-toolkit/autk-db": "file:vendor/autark/urban-toolkit-autk-db-5.0.0-curio.1.tgz",
-    "@urban-toolkit/autk-grammar": "5.7.4",
-    "@urban-toolkit/autk-map": "5.0.0",
+    "@urban-toolkit/autk-grammar": "5.7.5",
+    "@urban-toolkit/autk-map": "file:vendor/autark/urban-toolkit-autk-map-5.0.0-curio.2.tgz",
     "@urban-toolkit/autk-plot": "5.0.0",
     "apache-arrow": "^21.1.0",
     "bootstrap": "^5.3.8",
@@ -83,7 +83,8 @@
       "css-what": "^8.1.0"
     },
     "terser": "^5.51.3",
-    "@urban-toolkit/autk-db": "$@urban-toolkit/autk-db"
+    "@urban-toolkit/autk-db": "$@urban-toolkit/autk-db",
+    "@urban-toolkit/autk-map": "$@urban-toolkit/autk-map"
   },
   "devDependencies": {
     "@babel/core": "^7.29.0",

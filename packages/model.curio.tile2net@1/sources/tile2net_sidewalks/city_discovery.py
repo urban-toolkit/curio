@@ -11,6 +11,7 @@ import geopandas as gpd
 from . import city_signals as signals
 from .screen import balanced, digest, mine
 from .sidewalk_stats import attempt_boundary
+from .tiles import opened
 
 __all__ = []
 
@@ -25,7 +26,8 @@ def stratify(units, seed):
     counts = sorted(r["uncertainPixels"] for r in units)
     if len(counts) < 7:
         raise ValueError(
-            "Need six fresh check blocks and at least one discovery block."
+            "Screen Tiles needs at least 7 whole blocks of 3 by 3 tiles with sidewalks, "
+            f"and this area has {len(counts)}. Run it and Extract Sidewalks on a larger area."
         )
     low, high = (counts[(len(counts) * i - 1) // 3] for i in (1, 2))
     for row in units:
@@ -294,14 +296,15 @@ def screen_tiles(orthophoto, extraction, *, seed=709, excluded=()):
     """Screen every map tile of a Tile2Net extraction for places where its
     sidewalk mask and its lines disagree, and name the looks those tiles share.
 
-    *orthophoto* is the RGB GeoTIFF Extract Sidewalks read, and *extraction*
-    the dict it returned. Each tile is measured at one seeded point on its
-    sidewalk mask: what the photo shows around it (green, dark, light, mixed or
-    gray pixels, the road or a crosswalk near it, a bend or a fork) and whether
-    more than a fifth of the mask within 5 m of it lies over 2 m from a
-    sidewalk line, a disagreement. Looks that come with that disagreement more
-    often than without it, in at least three of its blocks of 3 by 3 tiles,
-    become candidates. *excluded* are tiles kept out of the screen with their
+    *orthophoto* is the photo Extract Sidewalks read, its RGB GeoTIFF or the
+    same map tiles of ``curio_load_tiles``, and *extraction* the dict it
+    returned. Each tile is measured at one seeded point on its sidewalk mask:
+    what the photo shows around it (green, dark, light, mixed or gray pixels,
+    the road or a crosswalk near it, a bend or a fork) and whether more than a
+    fifth of the mask within 5 m of it lies over 2 m from a sidewalk line, a
+    disagreement. Looks that come with that disagreement more often than
+    without it, in at least three of its blocks of 3 by 3 tiles, become
+    candidates. *excluded* are tiles kept out of the screen with their
     neighbors, each by its ``tile_id`` (``"19/x/y"``) or as ``"x_y"`` at zoom
     19, and *seed* fixes every draw. It needs seven full 3 by 3 blocks of
     tiles at least.
@@ -315,13 +318,19 @@ def screen_tiles(orthophoto, extraction, *, seed=709, excluded=()):
     its tile's square in EPSG:3395; ``candidates``, one row per candidate;
     and ``screen``, the run's status.
     """
+    with opened(orthophoto) as (photo, tiles):
+        return _screen(photo, tiles, extraction, seed, excluded)
+
+
+def _screen(orthophoto, tiles, extraction, seed, excluded):
+    """:func:`screen_tiles` of an open raster, and of its map tiles or None."""
     from rasterio.enums import Resampling
     from rasterio.vrt import WarpedVRT
 
     provenance = extraction["provenance"].iloc[0]
     run_id, recipe = str(provenance["run_id"]), json.loads(provenance["recipe"])
     classes, confidence = extraction["classes"], extraction["confidence"]
-    signals.verify(orthophoto, classes, confidence, recipe)
+    signals.verify(orthophoto, classes, confidence, recipe, tiles)
     bounds = recipe["grid"]["tile_bounds"]
     rows = signals.inventory(classes, confidence, extraction["coverage"], bounds, seed)
     plan, checks, explore, stream = partition(rows, bounds[:2], [_grid_name(tile) for tile in excluded], seed)

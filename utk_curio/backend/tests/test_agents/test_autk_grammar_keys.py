@@ -6,7 +6,8 @@ their keys, with the same sentence.
 ``src/tests/contracts/autkGrammarKeys.test.ts`` runs through the node's own
 ``autkKeyProblem``: a key autk-grammar 5 renamed is named with its new name,
 and a key a node does not run yet is named as one, both with where they are
-written. The files are read inside each test, so a checkout without them
+written, and a map with terrain whose tiles people would select is told what to
+take out. The files are read inside each test, so a checkout without them
 fails each test on its own.
 """
 from __future__ import annotations
@@ -48,6 +49,7 @@ def test_the_cases_refuse_every_key_the_file_names_and_run_documents_that_write_
         assert any(f'"{rule["key"]}"' in s and f'"{rule["renamedTo"]}"' in s for s in said), rule
     for rule in shared["notRunYet"]:
         assert any(f"uses {rule['what']}" in s for s in said), rule
+    assert shared["tilesOnTerrain"] in said
     assert len([case for case in cases if case["says"] is None]) > 1
 
 
@@ -144,7 +146,7 @@ def test_a_document_is_told_only_the_files_sentences():
     shared = _shared()
     shapes = [
         re.compile("^" + re.sub(r"\\\{\w+\\\}", ".*", re.escape(template)) + "$")
-        for template in (shared["renamedKey"], shared["notRunYetKey"])
+        for template in (shared["renamedKey"], shared["notRunYetKey"], shared["tilesOnTerrain"])
     ]
     for case in json.loads(CASES_FILE.read_text(encoding="utf-8")).get("keys", []):
         said = contracts.autk_key_problem(case["spec"])

@@ -1,24 +1,30 @@
 """Curio takes every Autark package from npm, each at one exact release, but
-autk-db, which it takes from the tarball in
-``utk_curio/frontend/urban-workflows/vendor/autark/`` (whose README says how it
-was packed) until Autark releases its change.
+autk-db and autk-map, which it takes from the tarballs in
+``utk_curio/frontend/urban-workflows/vendor/autark/`` (whose README says how
+each was packed) until Autark releases their changes.
 
 The frontend's tree takes autk-grammar, autk-compute, autk-core, autk-db,
 autk-map and autk-plot; the repo root's tree, which the sandbox's Node and the
 Discovery Catalog's OpenStreetMap downloads load autk-db from, takes autk-db
 and autk-grammar, whose data entry imports autk-db alone, and with them the
 Autark packages autk-grammar depends on. Each tree's lockfile holds one copy
-of each, from the registry, but autk-db: autk-db 5.0.0-curio.1, release 5.0.0
-with urban-toolkit/autark#161 (``destroy()`` ends a database's DuckDB-Wasm
-worker at once), from the tarball, one copy in each tree, which autk-grammar's
-data adapter uses too (an npm override in each). No package.json installs
-another package from a file or overrides another Autark package, and the
-frontend keeps no other Autark package of its own.
+of each, from the registry, but those the tree vendors, each from its tarball.
+Both trees vendor autk-db 5.0.0-curio.1, release 5.0.0 with
+urban-toolkit/autark#161 (``destroy()`` ends a database's DuckDB-Wasm worker at
+once), which autk-grammar's data adapter uses too. The frontend's vendors
+autk-map 5.0.0-curio.2 as well, release 5.0.0 with urban-toolkit/autark#162 (a
+map's tiles can be selected) and urban-toolkit/autark#163 (a tile's address
+can name the tile by its edges, ``{bbox-epsg-3857}``), which autk-grammar's map
+adapter uses too; the repo root's draws no map, and holds the 5.0.0 from npm
+that autk-grammar depends on. An npm override in each tree gives autk-grammar
+the copy the tree vendors. No package.json installs another package from a file
+or overrides another Autark package, and the frontend keeps no other Autark
+package of its own.
 
 The Autark packages, all but autk-grammar, which is released on its own, are
 one release, 5.0.0, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
 map on demand (adapters/node/autkMapDrawing). autk-grammar is one exact
-release, 5.7.4, which drives autk-map and autk-db by their Autark 5 names
+release, 5.7.5, which drives autk-map and autk-db by their Autark 5 names
 (``setSelection``, ``activeClickLayer``, ``MapEvent.CLICK``, a workspace's
 ``crs``), takes 5.0.0 through its range, ``^5.0.0``, and whose maps'
 ``showUi`` takes an object, which hides a map's legend or its layer menu
@@ -43,10 +49,12 @@ frontend for the public calls Curio's map node and compute step use in place
 of the grammar's private fields: a host's own adapters around a run's
 (``wrapComputeAdapter``, ``wrapDataAdapter``), the steps of a run on a
 database the host owns (``createComputeSteps``) and what a run handed each map
-layer (``mapLayer``'s ``collection``); and 5.7.4 or later, in both trees, whose
+layer (``mapLayer``'s ``collection``); 5.7.4 or later, in both trees, whose
 map layers draw three bands of a raster in true color (``rgbBands``), whose
 camera reads a ``zoom`` as a web map's zoom level, and whose ``osm`` sources
-read their tag sets from an extract too.
+read their tag sets from an extract too; and 5.7.5 or later, in both trees,
+whose basemaps hand autk-map a layer's selection keys (``isPick``,
+``pickedComps``) and the zoom of the tiles a pick selects (``pickZoom``).
 """
 from __future__ import annotations
 
@@ -61,7 +69,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 FRONTEND = REPO_ROOT / "utk_curio" / "frontend" / "urban-workflows"
-#: Where the frontend keeps the Autark package it installs from a tarball.
+#: Where the frontend keeps the Autark packages Curio installs from tarballs.
 VENDOR = FRONTEND / "vendor" / "autark"
 REGISTRY = "https://registry.npmjs.org"
 
@@ -83,35 +91,52 @@ AUTARK_VERSION = "5.0.0"
 #: The one release of autk-grammar, in both trees: it drives autk-map and
 #: autk-db by their Autark 5 names, takes ``AUTARK_VERSION`` through
 #: its range (``^5.0.0``), and its maps' ``showUi`` takes an object.
-GRAMMAR_VERSION = "5.7.4"
+GRAMMAR_VERSION = "5.7.5"
 
-#: The one Autark package Curio vendors, in both trees, until Autark releases
-#: its change: autk-db 5.0.0-curio.1, release 5.0.0 with
-#: urban-toolkit/autark#161. Its tarball in ``VENDOR``, its version and its npm
-#: integrity.
-VENDORED = "autk-db"
-AUTK_DB = {
-    "tarball": "urban-toolkit-autk-db-5.0.0-curio.1.tgz",
-    "version": "5.0.0-curio.1",
-    "integrity": "sha512-kxITywMVIvD5LC7HNqKjFbDwE80HHkhiHM2WgwSfAe1upnZdaNpH0O4h4IS2ASumD7QR3Ux7k9Y8neaGOxiW/w==",
+#: The Autark packages Curio vendors until Autark releases their changes:
+#: autk-db 5.0.0-curio.1, release 5.0.0 with urban-toolkit/autark#161, and
+#: autk-map 5.0.0-curio.2, release 5.0.0 with urban-toolkit/autark#162 and
+#: urban-toolkit/autark#163. For each its tarball in ``VENDOR``, its version,
+#: its npm integrity, and the dependencies of its 5.0.0 on npm, which it keeps.
+VENDORED = {
+    "autk-db": {
+        "tarball": "urban-toolkit-autk-db-5.0.0-curio.1.tgz",
+        "version": "5.0.0-curio.1",
+        "integrity": "sha512-kxITywMVIvD5LC7HNqKjFbDwE80HHkhiHM2WgwSfAe1upnZdaNpH0O4h4IS2ASumD7QR3Ux7k9Y8neaGOxiW/w==",
+        "dependencies": {
+            "@duckdb/duckdb-wasm": "1.33.1-dev57.0",
+            "@osmix/pbf": "^0.0.10",
+            "@turf/turf": "^7.4.0",
+            "@types/emscripten": "^1.41.6",
+            "@types/geojson": "^7946.0.16",
+            "@urban-toolkit/autk-core": "5.0.0",
+            "apache-arrow": "^17.0.0",
+            "geotiff": "^3.0.5",
+        },
+    },
+    "autk-map": {
+        "tarball": "urban-toolkit-autk-map-5.0.0-curio.2.tgz",
+        "version": "5.0.0-curio.2",
+        "integrity": "sha512-mViFT8OzCkTKCbw9DSPkmkcW0ZhZIANEgpt4lbOjEBDQAG1GPJSoc0VV8hI5fKYVLIO+YVjJV87FLloEgCtmpQ==",
+        "dependencies": {
+            "@kninnug/constrainautor": "^4.1.0",
+            "@types/geojson": "^7946.0.16",
+            "@urban-toolkit/autk-core": "5.0.0",
+            "d3": "^7.9.0",
+        },
+    },
+}
+
+#: The vendored packages each tree installs. The repo root's draws no map.
+VENDORED_IN = {
+    "frontend": ("autk-db", "autk-map"),
+    "repo root": ("autk-db",),
 }
 
 #: Where each tree's package.json names ``VENDOR`` from.
 VENDOR_FROM = {
     "frontend": "vendor/autark",
     "repo root": "utk_curio/frontend/urban-workflows/vendor/autark",
-}
-
-#: The dependencies of autk-db 5.0.0 on npm, which the vendored autk-db keeps.
-AUTK_DB_DEPENDENCIES = {
-    "@duckdb/duckdb-wasm": "1.33.1-dev57.0",
-    "@osmix/pbf": "^0.0.10",
-    "@turf/turf": "^7.4.0",
-    "@types/emscripten": "^1.41.6",
-    "@types/geojson": "^7946.0.16",
-    "@urban-toolkit/autk-core": "5.0.0",
-    "apache-arrow": "^17.0.0",
-    "geotiff": "^3.0.5",
 }
 
 #: The keys of a package.json that name packages to install.
@@ -178,6 +203,11 @@ GRAMMAR_HOST_CALLS_RELEASE = (5, 6, 0)
 #: their tag sets from a ``.osm.pbf`` extract as well as from Overpass.
 GRAMMAR_TRUE_COLOR_RELEASE = (5, 7, 4)
 
+#: The first autk-grammar release whose basemaps take the keys people select a
+#: map's tiles by, and hand them to autk-map: ``isPick``, ``pickedComps`` and
+#: ``pickZoom``.
+GRAMMAR_TILE_PICKS_RELEASE = (5, 7, 5)
+
 
 def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
@@ -188,15 +218,15 @@ def _version(name: str) -> str:
     return GRAMMAR_VERSION if name == GRAMMAR else AUTARK_VERSION
 
 
-def _spec(tree: str) -> str:
-    """How *tree*'s package.json names the vendored autk-db: its tarball, by
-    its path from that package.json."""
-    return f"file:{VENDOR_FROM[tree]}/{AUTK_DB['tarball']}"
+def _spec(tree: str, name: str) -> str:
+    """How *tree*'s package.json names the vendored package *name*: its
+    tarball, by its path from that package.json."""
+    return f"file:{VENDOR_FROM[tree]}/{VENDORED[name]['tarball']}"
 
 
 def _taken(tree: str, name: str) -> str:
     """The spec *tree*'s package.json names the Autark package *name* by."""
-    return _spec(tree) if name == VENDORED else _version(name)
+    return _spec(tree, name) if name in VENDORED_IN[tree] else _version(name)
 
 
 def _manifest_in(tarball: Path) -> dict:
@@ -233,10 +263,10 @@ def _override_keys(overrides) -> list[str]:
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
-def test_package_json_pins_each_release_from_npm_but_the_vendored_autk_db(tree):
+def test_package_json_pins_each_release_from_npm_but_those_it_vendors(tree):
     """Each tree's package.json names its Autark packages, and no other, each
-    at its one exact release: no range, no file, no tag, but autk-db, which it
-    names by the vendored tarball's path."""
+    at its one exact release: no range, no file, no tag, but those the tree
+    vendors, each of which it names by its vendored tarball's path."""
     root, packages = TREES[tree]
     dependencies = _read(root / "package.json")["dependencies"]
     taken = {name: spec for name, spec in dependencies.items() if name.startswith("@urban-toolkit/")}
@@ -245,13 +275,14 @@ def test_package_json_pins_each_release_from_npm_but_the_vendored_autk_db(tree):
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
-def test_nothing_but_the_vendored_autk_db_installs_from_a_file_or_overrides_an_autark_package(tree):
-    """npm installs every package of each tree from the registry but the
-    vendored autk-db: no package.json names another ``file:`` spec, none
-    overrides another Autark package, and the override of autk-db gives
-    autk-grammar the copy the tree names. No lockfile entry is a link, and
-    none but autk-db's is a file."""
+def test_nothing_but_the_vendored_packages_installs_from_a_file_or_overrides_an_autark_package(tree):
+    """npm installs every package of each tree from the registry but those the
+    tree vendors: no package.json names another ``file:`` spec, none overrides
+    another Autark package, and the override of each gives autk-grammar the
+    copy the tree names. No lockfile entry is a link, and none but theirs is a
+    file."""
     root, _packages = TREES[tree]
+    vendored = sorted(f"@urban-toolkit/{name}" for name in VENDORED_IN[tree])
     manifest = _read(root / "package.json")
     from_files = {
         name: spec
@@ -259,33 +290,34 @@ def test_nothing_but_the_vendored_autk_db_installs_from_a_file_or_overrides_an_a
         for name, spec in (manifest.get(key) or {}).items()
         if str(spec).startswith("file:")
     }
-    assert from_files == {f"@urban-toolkit/{VENDORED}": _spec(tree)}, (
+    assert from_files == {f"@urban-toolkit/{name}": _spec(tree, name) for name in VENDORED_IN[tree]}, (
         f"the {tree} package.json installs {from_files} from files"
     )
     overridden = sorted(
         name for name in _override_keys(manifest.get("overrides")) if name.startswith("@urban-toolkit/")
     )
-    assert overridden == [f"@urban-toolkit/{VENDORED}"], f"the {tree} package.json overrides {overridden}"
-    assert manifest["overrides"][f"@urban-toolkit/{VENDORED}"] == f"$@urban-toolkit/{VENDORED}", (
-        f"the {tree} package.json overrides autk-db with {manifest['overrides'][f'@urban-toolkit/{VENDORED}']!r}, "
-        f"not the copy it names"
-    )
+    assert overridden == vendored, f"the {tree} package.json overrides {overridden}, not {vendored}"
+    for name in vendored:
+        assert manifest["overrides"][name] == f"${name}", (
+            f"the {tree} package.json overrides {name} with {manifest['overrides'][name]!r}, not the copy it names"
+        )
     entries = _read(root / "package-lock.json")["packages"]
     local = sorted(
         path for path, entry in entries.items()
         if entry.get("link") or str(entry.get("resolved", "")).startswith("file:")
     )
-    assert local == [f"node_modules/@urban-toolkit/{VENDORED}"], (
+    assert local == [f"node_modules/{name}" for name in vendored], (
         f"the {tree} lockfile installs these from files or links: {local}"
     )
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
-def test_the_lockfile_takes_one_copy_of_each_from_the_registry_but_the_vendored_autk_db(tree):
+def test_the_lockfile_takes_one_copy_of_each_from_the_registry_but_those_it_vendors(tree):
     """Each tree's lockfile was made from its package.json, and holds one copy
     of each Autark package, its package.json's and the ones autk-grammar
-    depends on, at its one release, from the registry, but autk-db, which it
-    takes from the vendored tarball, with that tarball's integrity."""
+    depends on, at its one release, from the registry, but those the tree
+    vendors, each of which it takes from its vendored tarball, with that
+    tarball's integrity."""
     root, packages = TREES[tree]
     entries = _read(root / "package-lock.json")["packages"]
     named = {
@@ -302,9 +334,9 @@ def test_the_lockfile_takes_one_copy_of_each_from_the_registry_but_the_vendored_
         assert paths == [top], f"the {tree} lockfile holds these copies of {name}: {paths}"
         entry = entries[top]
         version = entry.get("version", "")
-        if name == VENDORED:
+        if name in VENDORED_IN[tree]:
             assert (version, entry.get("resolved"), entry.get("integrity")) == (
-                AUTK_DB["version"], _spec(tree), AUTK_DB["integrity"],
+                VENDORED[name]["version"], _spec(tree, name), VENDORED[name]["integrity"],
             ), f"the {tree} lockfile takes {name} as {version} from {entry.get('resolved')!r}"
             continue
         assert version == _version(name), f"the {tree} lockfile has {name} {version}, not {_version(name)}"
@@ -316,8 +348,8 @@ def test_the_lockfile_takes_one_copy_of_each_from_the_registry_but_the_vendored_
 
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_the_autark_packages_are_one_release_whose_maps_draw_on_demand(tree):
-    """Every Autark package but autk-grammar is one release, the vendored
-    autk-db that release with a change of its own."""
+    """Every Autark package but autk-grammar is one release, each vendored one
+    that release with changes of its own."""
     root, _packages = TREES[tree]
     entries = _read(root / "package-lock.json")["packages"]
     versions = {
@@ -327,11 +359,10 @@ def test_the_autark_packages_are_one_release_whose_maps_draw_on_demand(tree):
         for path in paths
     }
     assert versions, f"the {tree} lockfile holds no Autark package but autk-grammar"
-    vendored = f"node_modules/@urban-toolkit/{VENDORED}"
-    assert versions.get(vendored) == AUTK_DB["version"], (
-        f"the {tree} lockfile has {VENDORED} {versions.get(vendored)}, not {AUTK_DB['version']}"
-    )
-    versions[vendored] = AUTK_DB["version"].split("-")[0]
+    for name in VENDORED_IN[tree]:
+        path, version = f"node_modules/@urban-toolkit/{name}", VENDORED[name]["version"]
+        assert versions.get(path) == version, f"the {tree} lockfile has {name} {versions.get(path)}, not {version}"
+        versions[path] = version.split("-")[0]
     assert len(set(versions.values())) == 1, f"the {tree} lockfile mixes Autark releases: {versions}"
     release = next(iter(versions.values()))
     assert _release(release) >= ON_DEMAND_RELEASE, (
@@ -475,33 +506,75 @@ def test_the_grammar_draws_true_color_and_reads_a_zoom_as_a_web_maps(tree):
     assert spec == version, f"the {tree} package.json takes autk-grammar {spec}, its lockfile {version}"
 
 
-def test_the_frontend_keeps_only_the_vendored_autk_db_and_its_readme():
-    """``VENDOR`` holds the vendored autk-db's tarball and the README that says
-    what it is, and nothing else: every other Autark package comes from npm."""
-    assert sorted(path.name for path in VENDOR.iterdir()) == ["README.md", AUTK_DB["tarball"]], (
-        f"{VENDOR} holds {sorted(path.name for path in VENDOR.iterdir())}: Curio vendors autk-db alone, and takes "
-        f"every other Autark package from npm, at the release each package.json pins"
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_the_grammar_takes_the_keys_people_select_a_basemaps_tiles_by(tree):
+    """Both trees take autk-grammar 5.7.5 or later, the same release: a node's
+    basemap says that people select its tiles (``isPick``), which are selected
+    as the map is drawn (``pickedComps``), and their zoom (``pickZoom``)."""
+    root, _packages = TREES[tree]
+    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
+    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    for what, held in (("package.json", spec), ("lockfile", version)):
+        assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_TILE_PICKS_RELEASE, (
+            f"the {tree} {what} takes autk-grammar {held!r}, whose basemaps take no isPick, pickedComps or pickZoom: "
+            f"5.7.5 is the first whose do"
+        )
+    assert spec == version, f"the {tree} package.json takes autk-grammar {spec}, its lockfile {version}"
+
+
+def test_the_grammar_draws_with_the_one_copy_of_autk_map_whose_tiles_can_be_selected():
+    """autk-grammar's own range of autk-map, ``^5.0.0``, takes the 5.0.0 on
+    npm, whose tiles cannot be selected: with it a run refuses ``isPick`` on a
+    basemap. The copy the frontend's lockfile gives the grammar, one in the
+    grammar's own ``node_modules`` before the tree's, is the vendored one, and
+    the tree holds no other."""
+    entries = _read(FRONTEND / "package-lock.json")["packages"]
+    trees = "node_modules/@urban-toolkit/autk-map"
+    grammars = f"node_modules/@urban-toolkit/{GRAMMAR}/{trees}"
+    taken = entries.get(grammars) or entries.get(trees) or {}
+    vendored = VENDORED["autk-map"]
+    assert (taken.get("version"), taken.get("integrity")) == (vendored["version"], vendored["integrity"]), (
+        f"the frontend lockfile gives autk-grammar autk-map {taken.get('version')}, not the vendored {vendored['version']}: "
+        f"the grammar would refuse isPick on a basemap"
+    )
+    assert _autark_copies(entries)["autk-map"] == [trees]
+
+
+def test_the_frontend_keeps_only_the_vendored_packages_and_their_readme():
+    """``VENDOR`` holds the tarball of each package Curio vendors and the
+    README that says what each is, and nothing else: every other Autark
+    package comes from npm."""
+    tarballs = [package["tarball"] for package in VENDORED.values()]
+    assert sorted(path.name for path in VENDOR.iterdir()) == sorted(["README.md", *tarballs]), (
+        f"{VENDOR} holds {sorted(path.name for path in VENDOR.iterdir())}: Curio vendors {sorted(VENDORED)} alone, "
+        f"and takes every other Autark package from npm, at the release each package.json pins"
     )
     readme = (VENDOR / "README.md").read_text(encoding="utf-8")
-    for named in (AUTK_DB["tarball"], AUTK_DB["integrity"]):
-        assert named in readme, f"vendor/autark/README.md does not name {named}"
+    for package in VENDORED.values():
+        for named in (package["tarball"], package["integrity"]):
+            assert named in readme, f"vendor/autark/README.md does not name {named}"
 
 
-def test_the_vendored_tarball_is_the_package_and_integrity_the_lockfiles_name():
-    """The tarball in ``VENDOR`` is, byte for byte, the one both lockfiles
-    name: npm ci refuses any other."""
-    tarball = VENDOR / AUTK_DB["tarball"]
+@pytest.mark.parametrize("name", sorted(VENDORED))
+def test_a_vendored_tarball_is_the_package_and_integrity_the_lockfiles_name(name):
+    """Each tarball in ``VENDOR`` is, byte for byte, the one the lockfiles of
+    the trees that vendor it name: npm ci refuses any other."""
+    package = VENDORED[name]
+    tarball = VENDOR / package["tarball"]
     digest = "sha512-" + base64.b64encode(hashlib.sha512(tarball.read_bytes()).digest()).decode("ascii")
-    assert digest == AUTK_DB["integrity"], f"{tarball.name} is {digest}, not {AUTK_DB['integrity']}"
+    assert digest == package["integrity"], f"{tarball.name} is {digest}, not {package['integrity']}"
     manifest = _manifest_in(tarball)
-    assert (manifest["name"], manifest["version"]) == (f"@urban-toolkit/{VENDORED}", AUTK_DB["version"])
+    assert (manifest["name"], manifest["version"]) == (f"@urban-toolkit/{name}", package["version"])
 
 
-def test_the_vendored_autk_db_keeps_the_dependencies_of_autk_db_5_0_0():
-    """autk-db 5.0.0-curio.1 is release 5.0.0 with one change of its code, so
-    it depends on what 5.0.0 depends on, DuckDB-Wasm among them, and each
-    tree's lockfile installs those."""
-    assert _manifest_in(VENDOR / AUTK_DB["tarball"])["dependencies"] == AUTK_DB_DEPENDENCIES
+@pytest.mark.parametrize("name", sorted(VENDORED))
+def test_a_vendored_package_keeps_the_dependencies_of_its_5_0_0(name):
+    """A vendored package is its release 5.0.0 with changes of its code alone,
+    so it depends on what 5.0.0 depends on, autk-db on the same DuckDB-Wasm,
+    and each tree's lockfile installs those, for the repo root's autk-map as
+    npm's own 5.0.0 names them."""
+    dependencies = VENDORED[name]["dependencies"]
+    assert _manifest_in(VENDOR / VENDORED[name]["tarball"])["dependencies"] == dependencies
     for tree, (root, _packages) in TREES.items():
-        entry = _read(root / "package-lock.json")["packages"][f"node_modules/@urban-toolkit/{VENDORED}"]
-        assert entry.get("dependencies") == AUTK_DB_DEPENDENCIES, f"the {tree} lockfile's autk-db depends on {entry}"
+        entry = _read(root / "package-lock.json")["packages"][f"node_modules/@urban-toolkit/{name}"]
+        assert entry.get("dependencies") == dependencies, f"the {tree} lockfile's {name} depends on {entry}"

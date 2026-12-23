@@ -148,6 +148,7 @@
 .format_gpkg { background: var(--curio-format-gpkg-bg); color: var(--curio-format-gpkg-on-tint); }
 .format_gtfs { background: var(--curio-format-gtfs-bg); color: var(--curio-format-gtfs-on-tint); }
 .format_collection { background: var(--curio-format-collection-bg); color: var(--curio-format-collection-on-tint); }
+.format_endpoint { background: var(--curio-format-endpoint-bg); color: var(--curio-format-endpoint-on-tint); }
 .format_onnx { background: var(--curio-format-onnx-bg); color: var(--curio-format-onnx-on-tint); }
 .format_netcdf { background: var(--curio-format-netcdf-bg); color: var(--curio-format-netcdf-on-tint); }
 
@@ -642,6 +643,15 @@
     font-family: var(--curio-font-mono);
     font-size: var(--curio-font-size-sm);
     color: var(--curio-text-primary);
+}
+
+/* A photo's address for maps: one long line, broken wherever it must be, so all
+   of it shows. */
+.addressCode {
+    composes: referenceCode;
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .referenceLocation {
