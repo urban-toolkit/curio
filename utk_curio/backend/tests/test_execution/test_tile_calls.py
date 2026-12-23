@@ -1,6 +1,6 @@
 """What a node's code asks ``curio_load_tiles`` for, read out of its text
 (``execution/tile_calls.py``): each value by hand, what a name stands for, and
-the bounds on what a read looks at, which are counted and never timed."""
+the bounds on what is read."""
 
 from __future__ import annotations
 
@@ -387,79 +387,40 @@ def test_a_list_changed_after_the_line_it_was_read_from_is_refused_as_the_node_r
 # ---- What a read costs ----
 
 
-def looked_at_most(code: str) -> int:
-    """The most a read of *code* may look at when no key repeats a long list:
-    each part of the tree once, each value once, and each character of a key."""
-    return 3 * len(code)
-
-
-def test_code_that_does_not_name_the_function_is_not_looked_at():
-    reader = tile_calls.Reader("x = [1, 2, 3]\n" * 1_000)
-
-    assert (reader.calls, reader.looked_at) == ((), 0)
-
-
-def test_code_past_the_greatest_length_is_not_looked_at():
+def test_code_past_the_greatest_length_is_not_read():
     code = "curio_load_tiles(input_0)\n"
     code += "#" * (tile_files.MOST_CODE - len(code))
+
     assert len(calls_in(code)) == 1
-
-    reader = tile_calls.Reader(code + "#")
-
-    assert (reader.calls, reader.looked_at) == ((), 0)
+    assert calls_in(code + "#") == ()
 
 
-def test_names_that_each_hold_the_one_above_twice_do_not_double_what_is_looked_at():
+def test_code_of_a_hundred_calls_is_read_and_code_of_one_more_is_not():
+    code = "curio_load_tiles(input_0)\n" * 100
+
+    assert calls_in(code) == (Call(Input(0), key=call_key()),) * 100
+    assert calls_in(code + "curio_load_tiles(input_0)\n") == ()
+
+
+def test_names_that_each_hold_the_one_above_twice_are_no_value_that_is_read():
     for lines in (2, 40):
         code = "a0 = [1, 2]\n" + "".join(f"a{n + 1} = [a{n}, a{n}]\n" for n in range(lines))
-        code += f"curio_load_tiles(input_0, a{lines})"
 
-        reader = tile_calls.Reader(code)
-
-        assert [call.unread for call in reader.calls] == ["tiles"]
-        assert reader.looked_at <= looked_at_most(code)
+        assert only_call(code + f"curio_load_tiles(input_0, a{lines})").unread == "tiles"
 
 
 def test_a_product_ends_at_the_first_number_that_is_too_great():
     for lines, most, unread in ((1, 10**12, None), (2, None, "most"), (40, None, "most")):
         code = "a0 = 1_000_000\n" + "".join(f"a{n + 1} = a{n} * a{n}\n" for n in range(lines))
-        code += f"curio_load_tiles(input_0, most=a{lines})"
+        call = only_call(code + f"curio_load_tiles(input_0, most=a{lines})")
 
-        reader = tile_calls.Reader(code)
-
-        assert [(call.most, call.unread) for call in reader.calls] == [(most, unread)]
-        assert reader.looked_at <= looked_at_most(code)
+        assert (call.most, call.unread) == (most, unread)
 
 
 def test_a_chain_of_ten_thousand_names_is_followed_to_its_end():
-    code = "a0 = 7\n" + "".join(f"a{n + 1} = a{n}\n" for n in range(10_000)) + "curio_load_tiles(input_0, most=a10000)"
+    code = "a0 = 7\n" + "".join(f"a{n + 1} = a{n}\n" for n in range(10_000))
 
-    reader = tile_calls.Reader(code)
-
-    assert [call.most for call in reader.calls] == [7]
-    assert reader.looked_at <= looked_at_most(code)
-
-
-def test_ten_thousand_calls_are_each_read_once():
-    code = "curio_load_tiles()\n" * 10_000
-
-    reader = tile_calls.Reader(code)
-
-    assert len(reader.calls) == 10_000
-    assert reader.looked_at <= looked_at_most(code)
-
-
-def test_a_long_list_that_many_calls_name_is_written_into_keys_up_to_a_bound():
-    ids = ", ".join(f'"19/{134528 + n}/194864"' for n in range(2_000))
-    code = f"picked = [{ids}]\n" + "curio_load_tiles(input_0, picked)\n" * 4_000
-
-    reader = tile_calls.Reader(code)
-    read = [call.unread is None for call in reader.calls]
-
-    assert len(read) == 4_000 and read[0] and not read[-1]
-    assert read == sorted(read, reverse=True), "a call after one that was not read has its key"
-    assert {call.unread for call in reader.calls} == {None, "tiles"}
-    assert reader.looked_at <= looked_at_most(code) + tile_calls.MOST_WRITTEN
+    assert only_call(code + "curio_load_tiles(input_0, most=a10000)").most == 7
 
 
 def test_every_id_that_fits_in_code_of_the_greatest_length_is_read():

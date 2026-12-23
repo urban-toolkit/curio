@@ -26,13 +26,13 @@ The code is anyone's and this runs in the backend, so what a read costs has
 bounds of its own:
 
 - code longer than ``tile_files.MOST_CODE`` characters is not parsed;
+- code with more than :data:`MOST_CALLS` calls has none of them read;
 - a list holds numbers and texts, never another list, so no name can double
   the one above it, line after line;
 - a whole number ends at :data:`LARGEST`, which each product is held to;
 - names are worked out in the order the code gives them, each once, so a chain
   of them may have any length, and one value nests at most :data:`DEEPEST`
-  operations;
-- the keys of all the calls hold at most :data:`MOST_WRITTEN` characters.
+  operations.
 """
 
 from __future__ import annotations
@@ -51,20 +51,15 @@ from utk_curio.common import shared_constants, tile_files, tile_grid
 FUNCTION = "curio_load_tiles"
 ARGUMENTS = ("photo", "tiles", "bounds", "zoom", "most")
 
+#: The most calls of the function that one code is read for.
+MOST_CALLS = 100
+
 #: The largest whole number that is read.
 LARGEST = 10**12
 
 #: How many operations deep a value is followed, such as the products of
 #: ``2 * 3 * 4``.
 DEEPEST = 30
-
-#: The most characters the keys of all the calls write out, a list that
-#: several calls name counted for each of them. The ids that fit in code of
-#: the greatest length are a fifth of it.
-MOST_WRITTEN = 1_000_000
-
-#: What a number counts for among those characters.
-_NUMBER_WRITTEN = 20
 
 #: The longest text ``int(...)`` is read of.
 _LONGEST_NUMBER = 40
@@ -127,59 +122,49 @@ def calls_in(code: str) -> tuple[Call, ...]:
     *code* is a node's as its run sends it, its lines indented as the body of a
     function or not. There is no call to read in code that does not name the
     function or that gives the name a meaning of its own, in code too long to
-    read (``tile_files.MOST_CODE``), nor in code that does not parse, whose run
-    then says what is wrong with it.
+    read (``tile_files.MOST_CODE``) or with too many calls, nor in code that
+    does not parse, whose run then says what is wrong with it.
     """
-    return Reader(code).calls
+    if not isinstance(code, str) or len(code) > tile_files.MOST_CODE or FUNCTION not in code:
+        return ()
+    parsed = _parsed(code)
+    if parsed is None:
+        return ()
+    tree, body = parsed
+    given, found = Counter(), []
+    for node in ast.walk(tree):
+        for name in _names_given(node):
+            given[name] += 1
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == FUNCTION:
+            found.append(node)
+    if given[FUNCTION] or len(found) > MOST_CALLS:
+        return ()
+    names = _Names(given, body)
+    # The walk goes level by level, and a code is read line by line.
+    return tuple(names.call(node) for node in sorted(found, key=lambda node: (node.lineno, node.col_offset)))
 
 
-class Reader:
-    """One read of a node's code: its :attr:`calls`, and :attr:`looked_at`, how
-    much was looked at for them: each part of the code's tree, each value
-    worked out and each character of a key."""
+class _Names:
+    """What the names of one code stand for, and what its calls ask for by them.
 
-    def __init__(self, code: str) -> None:
-        self.calls: tuple[Call, ...] = ()
-        self.looked_at = 0
-        self._written = 0
-        #: How many places of the code give each name a value, take it away or
-        #: declare it, in any scope.
-        self._given: Counter[str] = Counter()
+    *given* counts the places of the code that give each name a value, take it
+    away or declare it, in any scope. A name given once stands for its value
+    when a plain ``name = value`` among the statements of *body* gives it. Each
+    is worked out after those above it, which it may name."""
+
+    def __init__(self, given: Counter[str], body: list[ast.stmt]) -> None:
+        self._given = given
         #: The last line of the statement that gives a name, and its value.
         self._values: dict[str, tuple[int, Any]] = {}
-        if not isinstance(code, str) or len(code) > tile_files.MOST_CODE or FUNCTION not in code:
-            return
-        parsed = _parsed(code)
-        if parsed is None:
-            return
-        tree, body = parsed
-        found = []
-        for node in ast.walk(tree):
-            self.looked_at += 1
-            for name in _names_given(node):
-                self._given[name] += 1
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == FUNCTION:
-                found.append(node)
-        if self._given[FUNCTION]:
-            return
-        self._work_out_names(body)
-        # The walk goes level by level, and a code is read line by line.
-        found.sort(key=lambda node: (node.lineno, node.col_offset))
-        self.calls = tuple(self._call(node) for node in found)
-
-    def _work_out_names(self, body: list[ast.stmt]) -> None:
-        """What each name the code gives once stands for, when a plain ``name =
-        value`` among the statements of its *body* gives it. Each is worked out
-        after those above it, which it may name."""
         for statement in body:
             if not isinstance(statement, ast.Assign) or len(statement.targets) != 1:
                 continue
             target = statement.targets[0]
-            if isinstance(target, ast.Name) and self._given[target.id] == 1:
+            if isinstance(target, ast.Name) and given[target.id] == 1:
                 value = self._value(statement.value, statement.lineno)
                 self._values[target.id] = (statement.end_lineno, value)
 
-    def _call(self, node: ast.Call) -> Call:
+    def call(self, node: ast.Call) -> Call:
         """What one call asks for."""
         given = dict(zip(ARGUMENTS, node.args))
         named = {keyword.arg: keyword.value for keyword in node.keywords}
@@ -198,7 +183,7 @@ class Reader:
             if isinstance(value, float) and value.is_integer():
                 value = held[name] = _number(int(value))
             kind = tuple if name in ("tiles", "bounds") else int
-            if not (value is None or isinstance(value, kind) and self._may_write(value)):
+            if value is not None and not isinstance(value, kind):
                 held[name], unread = None, unread or name
         return Call(photo, **held, key=None if unread else tile_grid.call_key(**held), unread=unread)
 
@@ -206,7 +191,6 @@ class Reader:
         """What *node* holds, in a statement or a call that starts on *line*: a
         number, a text, None, a tuple of numbers and texts, or a photo.
         :data:`_UNREAD` for anything else."""
-        self.looked_at += 1
         if depth > DEEPEST:
             return _UNREAD
         if isinstance(node, ast.Constant):
@@ -258,19 +242,6 @@ class Reader:
             return _number(int(value))
         except (ValueError, OverflowError):  # a text that is no number, or a number without end
             return _UNREAD
-
-    def _may_write(self, value: Any) -> bool:
-        """Whether the keys have room for *value* too (:data:`MOST_WRITTEN`).
-        Once one value has none, no later one has."""
-        if value is None:
-            return True
-        for item in value if isinstance(value, tuple) else (value,):
-            if self._written > MOST_WRITTEN:
-                break
-            written = 1 + len(item) if isinstance(item, str) else _NUMBER_WRITTEN
-            self._written += written
-            self.looked_at += written
-        return self._written <= MOST_WRITTEN
 
 
 def _parsed(code: str) -> tuple[ast.Module, list[ast.stmt]] | None:
