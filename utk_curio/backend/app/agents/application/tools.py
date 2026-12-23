@@ -63,6 +63,7 @@ from utk_curio.backend.app.agents.domain.tool_names import (
     wire_name,
 )
 from utk_curio.backend.app.agents.domain.manifest import ToolRequirement
+from utk_curio.backend.app.agents.domain import content as agents_content
 from utk_curio.backend.app.agents.domain import dashboards
 from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
@@ -729,7 +730,7 @@ REGISTRY: dict[str, ToolContract] = {
         id="discovery.acquire",
         contract_version="1",
         effect="mutate",
-        label="Propose a download",
+        label="Propose a download or an endpoint",
         parameter_schema=lambda say: _object(
             {
                 "sourceId": _text(say("sourceId")),
@@ -1840,44 +1841,83 @@ def _discovery_service_as(user, *, store_reads=None):
 
 
 def _portal_rows(sources) -> list[dict]:
-    """The portals among *sources*. Storage and service sources are added from
-    the Discovery Catalog page, where a row can be narrowed and a service's area
-    is set, so no agent tool offers them; a model source adds models, not data."""
+    """The portals among *sources*: what a search asks over the network. A
+    storage or a service source declares what it holds, so a search of it asks
+    no one, and a model source adds models, not data."""
     return [s for s in sources or [] if s.get("kind") not in ("storage", "service", "model")]
 
 
+def _offered_resources(source: dict) -> list[dict]:
+    """The resources *source*, a row of the roster, declares that an agent may
+    find and propose to add, as its manifest says
+    (``DiscoverySourceManifest.offered_to_agents``): a service's whose add
+    requires no answer of a person. The others are added from their source's
+    page in the Discovery Catalog, where a row is narrowed and an area set.
+    Each as an agent reads it: its id, its name and, of an endpoint, what its
+    request answers with and where it lies (``content.ENDPOINT_FIELDS``)."""
+    return [
+        {"resourceId": resource.get("resourceId"), "name": resource.get("name"),
+         **agents_content.endpoint_fields(resource)}
+        for resource in source.get("resources") or [] if resource.get("offeredToAgents")
+    ]
+
+
 def _discovery_source_rows() -> list[dict]:
-    """The roster. Disk only - no portal is contacted."""
-    listing = _discovery_service().list_catalog()
-    rows = []
-    for source in _portal_rows(listing.get("sources"))[:_DISCOVERY_MAX_ROWS]:
-        auth = source.get("auth") or {}
-        rows.append(
-            {
-                "sourceId": source.get("dirName"),
-                "name": source.get("name"),
-                "provider": source.get("provider"),
-                "publisher": source.get("publisher"),
-                "description": (source.get("description") or "")[:_DISCOVERY_DESC_MAX_CHARS],
-                "formats": (source.get("capabilities") or {}).get("formats") or [],
-                "searchable": bool((source.get("capabilities") or {}).get("search")),
-                # Whether a token will be sent, never the token. A model that
-                # knows a source is unusable can say so instead of proposing it.
-                "credentialReady": not auth.get("required") or bool(auth.get("present")),
-            }
-        )
+    """The roster: every portal, then every service that declares something an
+    agent may propose to add, with those resources. Disk only - no portal is
+    contacted."""
+    sources = _discovery_service().list_catalog().get("sources") or []
+    rows = [_discovery_source_row(source) for source in _portal_rows(sources)]
+    for source in sources:
+        offered = _offered_resources(source)
+        if offered:
+            rows.append({**_discovery_source_row(source), **_cut("resources", offered, _DISCOVERY_MAX_ROWS)})
     return rows
 
 
+def _discovery_offers(*, user=None) -> list[dict]:
+    """What each service of the roster offers (:func:`_offered_resources`), by
+    the id the roster keys it by, read as *user* when given (a job's thread),
+    else as the request's account: for a run that calls no tool, whose one
+    search holds all that it needs. What a source declares is found only when
+    it says every word of a search. Disk only."""
+    service = _discovery_service_as(user if user is not None else _request_user())
+    offers = [(source.get("dirName"), _offered_resources(source)) for source in _listed_sources(service)]
+    return [
+        {"sourceId": source_id, **_cut("resources", offered, _DISCOVERY_MAX_ROWS)}
+        for source_id, offered in offers if offered
+    ]
+
+
+def _discovery_source_row(source: dict) -> dict:
+    """What an agent reads of a *source* of the roster."""
+    auth = source.get("auth") or {}
+    return {
+        "sourceId": source.get("dirName"),
+        "name": source.get("name"),
+        "provider": source.get("provider"),
+        "publisher": source.get("publisher"),
+        "description": (source.get("description") or "")[:_DISCOVERY_DESC_MAX_CHARS],
+        "formats": (source.get("capabilities") or {}).get("formats") or [],
+        "searchable": bool((source.get("capabilities") or {}).get("search")),
+        # Whether a token will be sent, never the token. A model that
+        # knows a source is unusable can say so instead of proposing it.
+        "credentialReady": not auth.get("required") or bool(auth.get("present")),
+    }
+
+
 def _discovery_search_rows(params: dict, *, user=None, store_reads=None) -> tuple[list[dict], list[dict]]:
-    """The rows a discovery.search with *params* answers, and the portals that
+    """The rows a discovery.search with *params* answers, and the sources that
     did not answer, searched as *user* when given (a job's thread), else as
     the request's account, its reads of what the account holds made under
     *store_reads* when given (:func:`_discovery_service_as`). Each row names
     its source by the id the roster keys it by (``discovery.sources``'
     ``sourceId``, its id with its major): the search names it by its
     manifest's id alone, which no roster lookup, describe or download takes,
-    so a candidates row copied from a search lost its coordinate."""
+    so a candidates row copied from a search lost its coordinate. A service is
+    searched for what an agent may propose to add of it alone
+    (``offered_to_agents``), and an endpoint's row says what its request
+    answers with and where it lies (``content.ENDPOINT_FIELDS``)."""
     def _param(name: str) -> str | None:
         value = params.get(name)
         if isinstance(value, str) and value.strip():
@@ -1896,21 +1936,30 @@ def _discovery_search_rows(params: dict, *, user=None, store_reads=None) -> tupl
 
         try:
             manifest = service.get_manifest(source_id)
-            storage = manifest.is_storage or manifest.is_service or manifest.is_model
+            portal = not (manifest.is_storage or manifest.is_service or manifest.is_model)
+            offered = manifest.is_service and manifest.offered_to_agents()
         except DiscoveryError:
-            storage = False
-        if storage:
+            # The search below says what is wrong with it.
+            portal, offered = True, False
+        if portal:
+            payload = service.search_source(
+                source_id, q=query, fmt=fmt, limit=_DISCOVERY_MAX_ROWS
+            )
+        elif offered:
+            payload = service.search_all(
+                q=query, fmt=fmt, limit=_DISCOVERY_MAX_ROWS, source=manifest.dir_name, include_storage=False
+            )
+        else:
             return [], [{"sourceId": source_id, "status": "unsupported"}]
-        payload = service.search_source(
-            source_id, q=query, fmt=fmt, limit=_DISCOVERY_MAX_ROWS
-        )
     else:
         payload = service.search_all(
             q=query, fmt=fmt, limit=_DISCOVERY_MAX_ROWS, include_storage=False
         )
     roster_ids = _roster_ids(service)
     rows = []
-    for row in (payload.get("resources") or [])[:_DISCOVERY_MAX_ROWS]:
+    # The rows only their source's words find come after as many as were asked
+    # for, and are at most as many again (``DiscoveryService.search_all``).
+    for row in (payload.get("resources") or [])[:2 * _DISCOVERY_MAX_ROWS]:
         rows.append(
             {
                 "sourceId": roster_ids.get(row.get("sourceId")) or row.get("sourceId"),
@@ -1922,6 +1971,7 @@ def _discovery_search_rows(params: dict, *, user=None, store_reads=None) -> tupl
                 "formats": row.get("formats") or [],
                 "updatedAt": row.get("updatedAt"),
                 "alreadyInDataCatalog": bool(row.get("alreadyHeldDatasetId")),
+                **agents_content.endpoint_fields(row),
             }
         )
     # The per-source statuses ride along: a model told that one portal did not
@@ -1933,17 +1983,22 @@ def _discovery_search_rows(params: dict, *, user=None, store_reads=None) -> tupl
     ]
 
 
+def _listed_sources(service) -> list[dict]:
+    """The sources *service*'s roster lists; none when it cannot be read, so
+    what a search found goes out all the same."""
+    try:
+        return service.list_catalog().get("sources") or []
+    except Exception:  # noqa: BLE001 - a search's rows go out without what the roster adds to them
+        return []
+
+
 def _roster_ids(service) -> dict:
     """Each source's id with its major (``dirName``), the one the roster keys
     it by, by its manifest's id; empty when the roster cannot be read, so a
     search's rows keep the ids it gave them."""
-    try:
-        sources = service.list_catalog().get("sources") or []
-    except Exception:  # noqa: BLE001 - the rows go out as the search named them
-        return {}
     return {
         source.get("sourceId"): source.get("dirName")
-        for source in sources if source.get("sourceId") and source.get("dirName")
+        for source in _listed_sources(service) if source.get("sourceId") and source.get("dirName")
     }
 
 
@@ -1952,23 +2007,27 @@ def discovery_sources_contacted(params: dict) -> int:
 
     The budget is charged per portal, so a fan-out costs what it costs. Counted
     here rather than assumed to be one: charging a fan-out a single tick would
-    let one tool call issue five requests against a budget of four.
+    let one tool call issue five requests against a budget of four. A search
+    that asks no portal costs nothing: of a source that declares what it holds,
+    or of one no search is made of. One whose source or roster cannot be read
+    counts one, and never raises.
     """
     source_id = params.get("sourceId")
-    if isinstance(source_id, str) and source_id.strip():
-        return 1
     try:
-        listing = _discovery_service().list_catalog()
+        service = _discovery_service()
+        if isinstance(source_id, str) and source_id.strip():
+            manifest = service.get_manifest(source_id.strip()[:_CATALOG_PARAM_MAX_CHARS])
+            asks = manifest.capabilities.search and not (
+                manifest.is_storage or manifest.is_service or manifest.is_model
+            )
+            return 1 if asks else 0
+        return sum(
+            1
+            for s in _portal_rows(service.list_catalog().get("sources"))
+            if (s.get("capabilities") or {}).get("search")
+        )
     except Exception:  # noqa: BLE001 - a count must never fail a run
         return 1
-    return max(
-        1,
-        sum(
-            1
-            for s in _portal_rows(listing.get("sources"))
-            if (s.get("capabilities") or {}).get("search")
-        ),
-    )
 
 
 def _execute_dashboard_read(spec: dict, user_key: str, project_id: str, reader) -> tuple[str, str]:
@@ -2036,7 +2095,7 @@ def execute_read_tool(
         # package tools below.
         if tool_id == "discovery.sources":
             return "ok", _truncate(
-                json.dumps({"sources": _discovery_source_rows()}, ensure_ascii=False)
+                json.dumps(_cut("sources", _discovery_source_rows(), _DISCOVERY_MAX_ROWS), ensure_ascii=False)
             )
         if tool_id == "discovery.search":
             rows, unavailable = _discovery_search_rows(params)

@@ -17,6 +17,7 @@ import {
   datasetProvenanceLabel,
   isDatasetPublishedToCatalog,
   isUserOwnedDataset,
+  shownFormat,
 } from "../../services/datasetCatalog";
 import { useUserContext } from "../../providers/UserProvider";
 import { DataCatalogGeoPreview } from "./DataCatalogGeoPreview";
@@ -91,6 +92,7 @@ function DataCatalogBrowseDrawerContent({
   onClose,
   onViewDetails,
 }: DataCatalogBrowseDrawerContentProps) {
+  const format = shownFormat(dataset);
   const crs = dataset.schema?.crs ?? null;
   const published = isDatasetPublishedToCatalog(dataset);
   // Every guest sign-in shares ONE account, so a guest publishing writes an
@@ -124,8 +126,8 @@ function DataCatalogBrowseDrawerContent({
       title={datasetDisplayTitle(dataset)}
       badges={
         <>
-          <span className={`${styles.drawerFormatBadge} ${styles[`dfmt_${dataset.format}`] || ""}`}>
-            {DATASET_FORMAT_LABEL[dataset.format]}
+          <span className={`${styles.drawerFormatBadge} ${styles[`dfmt_${format}`] || ""}`}>
+            {DATASET_FORMAT_LABEL[format]}
           </span>
           {/* The account-level fact, as on the Node and Agent drawers: this
               page has no project for "In project" to be about. */}
@@ -141,7 +143,7 @@ function DataCatalogBrowseDrawerContent({
       description={dataset.description}
       infoLabel="Dataset info"
       infoRows={[
-        { label: "Format", value: DATASET_FORMAT_LABEL[dataset.format] },
+        { label: "Format", value: DATASET_FORMAT_LABEL[format] },
         datasetCount(dataset)
           ? {
               label: dataset.featureCount != null ? "Features" : "Rows",

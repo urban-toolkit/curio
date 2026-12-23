@@ -4,6 +4,8 @@
  * a key autk-grammar 5 renamed is told its new name, and one that writes a key
  * a node does not run yet is told so, both with where it is written, as is one
  * whose compute pass reads a raster its own data writes (autkRasterPassProblem).
+ * One that has people select the tiles of a map with terrain is told what to
+ * take out (autkTilesOnTerrainProblem).
  * backend/tests/test_agents/test_autk_grammar_keys.py runs the same cases
  * through contracts.autk_key_problem, which the agents' document check uses,
  * so the node and the check refuse the same documents with the same sentence.
@@ -38,6 +40,7 @@ const shared = (): {
   notRunYet: KeyRule[];
   renamedKey: string;
   notRunYetKey: string;
+  tilesOnTerrain: string;
 } => JSON.parse(fs.readFileSync(path.join(CONTRACTS, "autkGrammar.json"), "utf8"));
 
 /** Loaded when a test runs, for the same reason. */
@@ -48,8 +51,8 @@ const autkGrammar = () =>
   };
 
 describe("the key cases", () => {
-  test("refuse every key the file names, and run documents that write none", () => {
-    const { renamedKeys, notRunYet } = shared();
+  test("refuse every key the file names and tiles selected on terrain, and run documents that write none", () => {
+    const { renamedKeys, notRunYet, tilesOnTerrain } = shared();
     const said = CASES.keys.map((c) => c.says ?? "");
     for (const rule of renamedKeys) {
       expect(said.some((s) => s.includes(`"${rule.key}"`) && s.includes(`"${rule.renamedTo}"`))).toBe(true);
@@ -57,6 +60,7 @@ describe("the key cases", () => {
     for (const rule of notRunYet) {
       expect(said.some((s) => s.includes(`uses ${rule.what}`))).toBe(true);
     }
+    expect(said).toContain(tilesOnTerrain);
     expect(CASES.keys.filter((c) => c.says === null).length).toBeGreaterThan(1);
   });
 });
@@ -67,8 +71,8 @@ describe("autkKeyProblem", () => {
   });
 
   test("tells a document only the file's sentences", () => {
-    const { renamedKey, notRunYetKey } = shared();
-    const shapes = [renamedKey, notRunYetKey].map(
+    const { renamedKey, notRunYetKey, tilesOnTerrain } = shared();
+    const shapes = [renamedKey, notRunYetKey, tilesOnTerrain].map(
       (template) => new RegExp(`^${template.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{\w+\}/g, ".*")}$`),
     );
     for (const c of CASES.keys) {

@@ -26,12 +26,13 @@ from __future__ import annotations
 
 import json
 import os
+import zipfile
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.backend.app.common import sink_keys
-from utk_curio.backend.app.common.egress_policy import url_origin
+from utk_curio.backend.app.common import safe_archive, sink_keys
+from utk_curio.backend.app.common.egress_policy import url_host, url_origin
 from utk_curio.common import redaction
 from utk_curio.backend.app.discovery.domain.errors import (
     DiscoveryError,
@@ -51,6 +52,11 @@ MAX_DISCOVERY_DOWNLOAD_BYTES = max_download_bytes()
 
 METADATA_TIMEOUT_S = 15
 
+#: The status of a recorded answer that came from another host: the corpus
+#: keeps where the answer came from (``finalUrl``), not the redirects on the
+#: way.
+REDIRECTED = 302
+
 ENV_FIXTURES = "CURIO_DISCOVERY_FIXTURES"
 
 
@@ -62,6 +68,8 @@ class DiscoveryTransportError(ProviderError):
     is the status of a portal's answer that is not a 2xx, and *timed_out*
     says no answer came before the request's deadline: what a source's check
     reads (``application/source_checks.py``), never this error's text.
+    *retry_after* is what such an answer's ``Retry-After`` said, as the portal
+    wrote it, seconds or a date; None when it had none.
     *not_opened_now* is the number of the error of an open this process
     could not make now that a download met
     (:meth:`HttpDiscoveryTransport.download`), out of open files or memory
@@ -69,12 +77,29 @@ class DiscoveryTransportError(ProviderError):
     a source's key taken out of the failure; None for any other."""
 
     def __init__(self, message: str = "", *, unanswered: bool = False, portal_status: int | None = None,
-                 timed_out: bool = False, not_opened_now: int | None = None) -> None:
+                 timed_out: bool = False, not_opened_now: int | None = None, retry_after: str | None = None) -> None:
         super().__init__(message)
         self.unanswered = unanswered
         self.portal_status = portal_status
         self.timed_out = timed_out
         self.not_opened_now = not_opened_now
+        self.retry_after = retry_after
+
+
+def answered(url: str, status: int, headers: dict | None = None) -> DiscoveryTransportError:
+    """What a portal's answer to *url* that is not a 2xx raises, with what
+    *headers*, the answer's, say of when to ask again."""
+    after = next((str(value) for name, value in (headers or {}).items() if str(name).lower() == "retry-after"), None)
+    return DiscoveryTransportError(
+        f"{_host(url)} answered {status}", unanswered=_unanswered(status), portal_status=status, retry_after=after,
+    )
+
+
+def given(**asked) -> dict:
+    """What a download was asked beyond the ordinary, for a transport that
+    asks another: only what was given, so one written before an argument
+    existed still takes every download that does not name it."""
+    return {name: value for name, value in asked.items() if value}
 
 
 def _unanswered(status: int) -> bool:
@@ -102,6 +127,7 @@ class DiscoveryTransport(Protocol):
                  credential: str | None = None, headers: dict[str, str] | None = None,
                  progress=None, ceiling: int | None = None,
                  before_body: Callable[[dict, str], None] | None = None,
+                 deadline_s: float | None = None, own_host: bool = False,
                  ) -> "egress.DownloadResult":
         """Stream *url* to *sink*. ``before_body(headers, final_url)`` runs on
         the response headers before any body byte is read, with what the
@@ -109,7 +135,12 @@ class DiscoveryTransport(Protocol):
         URL, which holds no key when *url*, the URL the caller passed in,
         holds none. What it raises ends the download there, with no key in
         what it says or carries. The result's headers and content type hold
-        no key either, and its final URL none when *url* holds none."""
+        no key either, and its final URL none when *url* holds none.
+
+        *deadline_s* is how long it may take in all, its redirects and its
+        body included; egress's own when None. With *own_host*, a redirect to
+        another host is not followed: it is the portal's answer, raised with
+        its status as any other that is not a 2xx."""
 
 
 class HttpDiscoveryTransport:
@@ -160,8 +191,7 @@ class HttpDiscoveryTransport:
             # that one names the URL that carried the key.
             raise failure
         if not (200 <= result.status < 300):
-            raise DiscoveryTransportError(f"{_host(url)} answered {result.status}",
-                                          unanswered=_unanswered(result.status), portal_status=result.status)
+            raise answered(url, result.status, _redact_headers(result.headers, keys))
         if result.truncated:
             raise DiscoveryTransportError(
                 f"{_host(url)} returned more than {MAX_METADATA_BYTES} bytes of metadata"
@@ -169,7 +199,7 @@ class HttpDiscoveryTransport:
         return result.body, _redact_headers(result.headers, keys)
 
     def download(self, url, sink, *, max_bytes, credential=None, headers=None, progress=None,
-                 ceiling=None, before_body=None):
+                 ceiling=None, before_body=None, deadline_s=None, own_host=False):
         bound = min(int(max_bytes), int(ceiling or MAX_DISCOVERY_DOWNLOAD_BYTES))
         sent = _keyed(url, credential)[0]
         keys = _keys(credential)
@@ -214,6 +244,8 @@ class HttpDiscoveryTransport:
                 secret_headers=_merge(None, credential),
                 progress=progress,
                 before_body=_before_body if before_body is not None and keys else before_body,
+                deadline_s=deadline_s,
+                own_host=own_host,
                 key_mark=KEY_MARK,
             )
         except DiscoveryError as exc:
@@ -233,11 +265,16 @@ class HttpDiscoveryTransport:
                 raise DownloadTooLarge(str(exc)) from exc
             failure = DownloadTooLarge(_redact(str(exc), keys))
         except egress.EgressRefused as exc:
-            if not keys:
+            if own_host and isinstance(exc, egress.EgressRedirectRefused):
+                # The portal did answer: with a redirect this request does
+                # not follow.
+                failure = answered(url, exc.status)
+            elif not keys:
                 raise
-            # Made anew without the key, keeping the number of a lookup that
-            # could not be made now (``not_opened_now``).
-            failure = egress.EgressRefused(_redact(str(exc), keys), not_opened_now=exc.not_opened_now)
+            else:
+                # Made anew without the key, keeping the number of a lookup
+                # that could not be made now (``not_opened_now``).
+                failure = egress.EgressRefused(_redact(str(exc), keys), not_opened_now=exc.not_opened_now)
         except Exception as exc:
             if raised and exc is raised[-1]:
                 # The caller's own sink stopped it (a cancelled job): its
@@ -263,8 +300,7 @@ class HttpDiscoveryTransport:
             # An error page is not the file, whatever the sink was handed: the
             # caller discards what it wrote, as the recorded transport has
             # always refused one.
-            raise DiscoveryTransportError(f"{_host(url)} answered {result.status}",
-                                          unanswered=_unanswered(result.status), portal_status=result.status)
+            raise answered(url, result.status, _handed_headers(result.headers))
         if keys:
             # What a dataset records as where it came from, and the audit:
             # the URL as the provider built it, or the final one with the
@@ -285,6 +321,13 @@ class HttpDiscoveryTransport:
         return result
 
 
+#: Every URL a recorded corpus was asked for in this process, in order. Each
+#: request of the backend's builds a transport of its own
+#: (:func:`build_transport`), so no transport's ``calls`` hold what the others
+#: were asked. ``/api/testing/discovery-requests`` hands it to a test.
+RECORDED_CALLS: list[str] = []
+
+
 class FixtureDiscoveryTransport:
     """Recorded responses, read from disk. Test rigs only.
 
@@ -295,11 +338,18 @@ class FixtureDiscoveryTransport:
         {"https://portal/api?q=bike": {"file": "socrata/bike.json",
                                        "status": 200,
                                        "headers": {"Content-Type": "application/json"}},
+         "https://portal/busy":       {"status": 429, "headers": {"Retry-After": "60"}},
          "https://portal/slow":       {"error": "timeout"}}
 
     An ``error`` entry raises what the real transport would, which is how the
     federated partial-failure path and the oversized-download path get tested
-    deterministically instead of being mocked at a higher level.
+    deterministically instead of being mocked at a higher level. So does an
+    entry whose ``status`` is not a 2xx, with what its headers say.
+
+    Many small files, such as the map tiles of a photo, are kept in one zip:
+    an entry whose ``file`` is a zip and that names a ``member`` of it is
+    downloaded as that member, and a zip or a member that is not there is as
+    loud a miss.
     """
 
     def __init__(self, root: Path | str) -> None:
@@ -314,6 +364,7 @@ class FixtureDiscoveryTransport:
 
     def _entry(self, url: str) -> dict:
         self.calls.append(url)
+        RECORDED_CALLS.append(url)
         entry = self.index.get(url)
         if entry is None:
             raise FixtureMissing(
@@ -329,6 +380,21 @@ class FixtureDiscoveryTransport:
                                           timed_out=error == "timeout")
         return entry
 
+    def _bytes(self, url: str, entry: dict) -> bytes:
+        """What *entry*, *url*'s, says the portal answered: its file, or the
+        member it names of its file, a zip."""
+        path, member = self.root / entry["file"], entry.get("member")
+        if member is None:
+            return path.read_bytes()
+        try:
+            with safe_archive.open_zip(path) as answers:
+                return answers.read(member)
+        except (OSError, KeyError, zipfile.BadZipFile) as exc:
+            raise FixtureMissing(
+                f"no recorded response for {url!r}: {member} could not be read from {path} ({exc}). Record one with "
+                f"scripts/record_discovery_fixtures.py."
+            ) from exc
+
     def json_get(self, url, *, credential=None, headers=None):
         return self.get_page(url, credential=credential, headers=headers)[0]
 
@@ -336,13 +402,14 @@ class FixtureDiscoveryTransport:
         entry = self._entry(url)
         status = int(entry.get("status", 200))
         if not (200 <= status < 300):
-            raise DiscoveryTransportError(f"{_host(url)} answered {status}", unanswered=_unanswered(status),
-                                          portal_status=status)
+            raise answered(url, status, entry.get("headers"))
         body = (self.root / entry["file"]).read_text(encoding="utf-8")
         return body, dict(entry.get("headers") or {})
 
     def download(self, url, sink, *, max_bytes, credential=None, headers=None, progress=None,
-                 ceiling=None, before_body=None):
+                 ceiling=None, before_body=None, deadline_s=None, own_host=False):
+        # No deadline can pass here: an answer that came too late is recorded
+        # as the error "timeout".
         import hashlib
 
         # A Range request is recorded under its own key, so a probe of a file's
@@ -350,14 +417,15 @@ class FixtureDiscoveryTransport:
         byte_range = (headers or {}).get("Range")
         entry = self._entry(f"{url} {byte_range}" if byte_range else url)
         status = int(entry.get("status", 200))
+        if own_host and url_host(entry.get("finalUrl", url)) != url_host(url):
+            raise answered(url, REDIRECTED)
         if not (200 <= status < 300):
-            raise DiscoveryTransportError(f"{_host(url)} answered {status}", unanswered=_unanswered(status),
-                                          portal_status=status)
+            raise answered(url, status, entry.get("headers"))
         recorded = dict(entry.get("headers") or {})
         # The headers are seen before the body, as the real transport sees them.
         if before_body is not None:
             before_body(dict(recorded), entry.get("finalUrl", url))
-        blob = (self.root / entry["file"]).read_bytes()
+        blob = self._bytes(url, entry)
         bound = min(int(max_bytes), int(ceiling or MAX_DISCOVERY_DOWNLOAD_BYTES))
         declared = recorded.get("Content-Length")
         # The real transport refuses on Content-Length BEFORE reading a body,
@@ -471,10 +539,8 @@ class CredentialedTransport:
         )
 
     def download(self, url, sink, *, max_bytes, credential=None, headers=None, progress=None,
-                 ceiling=None, before_body=None):
-        # Passed only when given, so a transport written before the hook
-        # existed still takes every other download.
-        extra = {"before_body": before_body} if before_body is not None else {}
+                 ceiling=None, before_body=None, deadline_s=None, own_host=False):
+        extra = given(before_body=before_body, deadline_s=deadline_s, own_host=own_host)
         return self._keys_kept_out(
             lambda sent: self._inner.download(
                 url,

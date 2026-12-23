@@ -1,10 +1,10 @@
 """Playwright E2E: a GeoTIFF's three bands drawn in true color (``rgbBands``),
 and an image of class colors drawn as its classes, by Autark nodes.
 
-An Autark data node loads two GeoTIFFs of the repository, each of the form a
-source of orthophotos hands on: three bands of bytes read as red, green and
-blue, LZW, no nodata value and no alpha band, in UTM zone 16N, 52 by 36 pixels
-of 10 m (``scripts/generate_true_color_fixture.py``). Each is loaded under
+An Autark data node loads two GeoTIFFs of the repository, each of the form of
+an orthophoto: three bands of bytes read as red, green and blue, LZW, no nodata
+value and no alpha band, in UTM zone 16N, 52 by 36 pixels of 10 m
+(``scripts/generate_true_color_fixture.py``). Each is loaded under
 ``maxRasterCells`` 800, so autk-db resamples it to 33 by 23 cells, about 1.58
 pixels a cell across and 1.57 down:
 

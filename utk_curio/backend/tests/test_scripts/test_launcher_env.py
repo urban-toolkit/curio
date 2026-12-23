@@ -22,6 +22,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 
@@ -48,8 +49,17 @@ BASE = dict(
 
 
 @pytest.fixture(autouse=True)
+def _environment_put_back():
+    """The environment as it was, once a test ends: set_environment_variables
+    mutates os.environ in place, and monkeypatch puts back only what it changed
+    itself. What the launcher wrote would stay for every test that runs after
+    these in the same process."""
+    with mock.patch.dict(os.environ):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_env(monkeypatch, tmp_path):
-    # set_environment_variables mutates os.environ in place.
     for key in (
         "CURIO_CATALOG_ROOT",
         "CURIO_DEFAULT_SAVE_NODE_OUTPUT",
@@ -1843,12 +1853,14 @@ def test_the_flag_rule_loads_nothing_of_the_backend_the_sandbox_or_flask():
 
 #: Every variable these flags write: #615's table but the guest configuration's,
 #: CURIO_PACKAGES_ROOT, CURIO_PROXY_HOPS, CURIO_MODEL_WEIGHTS_DIR,
-#: CURIO_MONITOR_DIR, CURIO_MEDIA_CACHE_MAX_FILE_GB, CURIO_MAP_TILES_MAX_GB and
-#: the bucket mount service's two. And CURIO_STATE_DIR, which no flag writes:
-#: the e2e shards set it, and a start must leave it as they set it.
+#: CURIO_MONITOR_DIR, CURIO_MEDIA_CACHE_MAX_FILE_GB, CURIO_SOURCE_TILES_MAX_GB,
+#: CURIO_MAP_TILES_MAX_GB and the bucket mount service's two. And
+#: CURIO_STATE_DIR, which no flag writes: the e2e shards set it, and a start must
+#: leave it as they set it.
 OPERATOR_KEYS = (
     "CURIO_MEDIA_CACHE_MAX_GB",
     "CURIO_MEDIA_CACHE_MAX_FILE_GB",
+    "CURIO_SOURCE_TILES_MAX_GB",
     "CURIO_MAP_TILES_MAX_GB",
     "CURIO_DB_POOL_SIZE",
     "CURIO_DB_POOL_OVERFLOW",
@@ -1875,6 +1887,7 @@ OPERATOR_KEYS = (
 OPERATOR_FLAG_NAMES = (
     "--media-cache-max-gb",
     "--media-cache-max-file-gb",
+    "--source-tiles-max-gb",
     "--map-tiles-max-gb",
     "--db-pool-size",
     "--db-pool-overflow",
@@ -1949,6 +1962,12 @@ def _media_cache_file_bytes():
     return cache_collection.file_cap_bytes()
 
 
+def _source_tiles_bytes():
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+
+    return tile_store.cap_bytes()
+
+
 def _map_tiles_bytes():
     from utk_curio.sandbox.util import map_tile_store
 
@@ -1984,6 +2003,8 @@ OPERATOR_FLAGS = [
                  _media_cache_bytes, int(2.5 * 1024**3), id="media-cache-max-gb"),
     pytest.param("media_cache_max_file_gb", 8, "CURIO_MEDIA_CACHE_MAX_FILE_GB", "8",
                  _media_cache_file_bytes, 8 * 1024**3, id="media-cache-max-file-gb"),
+    pytest.param("source_tiles_max_gb", 0.5, "CURIO_SOURCE_TILES_MAX_GB", "0.5",
+                 _source_tiles_bytes, 1024**3 // 2, id="source-tiles-max-gb"),
     pytest.param("map_tiles_max_gb", 2.5, "CURIO_MAP_TILES_MAX_GB", "2.5",
                  _map_tiles_bytes, int(2.5 * 1024**3), id="map-tiles-max-gb"),
     pytest.param("db_pool_size", 16, "CURIO_DB_POOL_SIZE", "16",

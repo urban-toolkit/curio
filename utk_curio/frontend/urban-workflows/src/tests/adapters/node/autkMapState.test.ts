@@ -135,6 +135,26 @@ describe("the map as a Map Editor node feeding it asks", () => {
     expect(shown()).toEqual({ buildings: { shown: true, picks: false }, parks: { shown: true, picks: true } });
   });
 
+  test("a basemap that picked before a layer was shown alone picks again once the others show, and is never hidden", () => {
+    // The map's menu had given picking to the basemap's tiles.
+    const { map, grammar, shown } = pickingMap(["Aerial photo", "buildings", "parks"], "Aerial photo");
+    Object.assign(map.layerManager.layers[0].layerInfo, { typeLayer: "tiles" });
+    const before = snapshotBeforeSolo(grammar);
+    showForEdits(map, null, { solo: "buildings", picking: null }, before);
+    expect(shown()).toEqual({
+      "Aerial photo": { shown: true, picks: false }, buildings: { shown: true, picks: true }, parks: { shown: false, picks: false },
+    });
+    showForEdits(map, { solo: "buildings", picking: null }, { solo: null, picking: null }, before);
+    expect(shown()).toEqual({
+      "Aerial photo": { shown: true, picks: true }, buildings: { shown: true, picks: false }, parks: { shown: true, picks: false },
+    });
+    // So does one that picked before an action worked on a layer.
+    showForEdits(map, null, { solo: null, picking: "parks" }, before);
+    expect(shown()).toMatchObject({ "Aerial photo": { picks: false }, parks: { picks: true } });
+    showForEdits(map, { solo: null, picking: "parks" }, { solo: null, picking: null }, before);
+    expect(shown()).toMatchObject({ "Aerial photo": { picks: true }, parks: { picks: false } });
+  });
+
   test("guard: a snapshot that marks autk-map 4's isPick gives picking back to no layer", () => {
     // autk-map 5 names the layer that picks by isClick and ignores a key it does not know.
     const { map } = pickingMap(["buildings", "parks"], "buildings");
@@ -419,16 +439,16 @@ function tiledMap(title: string, info: Record<string, unknown>, stats: Record<st
 }
 
 describe("the map tiles under a map's layers (`basemap`)", () => {
-  test("their title, whether they show, their opacity, and whether each tile the view needs came or was refused", () => {
-    const loading = { selectedTiles: 6, readyTiles: 2, fallbackTiles: 1, missingTiles: 3, idle: false };
+  test("their title, whether they show, their opacity, the zoom of those the view needs, and whether each of those came or was refused", () => {
+    const loading = { zoom: 17, selectedTiles: 6, readyTiles: 2, fallbackTiles: 1, missingTiles: 3, idle: false };
     expect(mapDrawingOf(tiledMap("Photo", { opacity: 0.6 }, loading).grammar)!.tiles).toEqual({
-      title: "Photo", shown: true, opacity: 0.6, selected: 6, ready: 2, missing: 3, settled: false,
+      title: "Photo", shown: true, opacity: 0.6, zoom: 17, selected: 6, ready: 2, missing: 3, settled: false,
     });
     const settled = { ...loading, readyTiles: 5, fallbackTiles: 0, missingTiles: 1, idle: true };
     expect(mapDrawingOf(tiledMap("Photo", { isSkip: true }, settled).grammar)!.tiles).toMatchObject({ shown: false, missing: 1, settled: true });
     // A map asks for no tile before it draws its first frame.
-    const unseen = { selectedTiles: 0, readyTiles: 0, missingTiles: 0, idle: true };
-    expect(mapDrawingOf(tiledMap("Photo", {}, unseen).grammar)!.tiles).toMatchObject({ selected: 0, settled: false });
+    const unseen = { zoom: null, selectedTiles: 0, readyTiles: 0, missingTiles: 0, idle: true };
+    expect(mapDrawingOf(tiledMap("Photo", {}, unseen).grammar)!.tiles).toMatchObject({ zoom: null, selected: 0, settled: false });
     expect(mapDrawingOf(legendMap(["Income"], "Income").grammar)!.tiles).toBeNull();
   });
 

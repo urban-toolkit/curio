@@ -120,4 +120,12 @@ describe("a new selection in the node writes each tag by what it reads", () => {
       { name: "greens", node: "views", view: "greens", column: "osm_id", ids: [201, 202] },
     ]);
   });
+
+  test("a tag that holds the same ids in another order stays as it is, and one id more or another writes it", () => {
+    const held = [{ name: "all", node: "views", column: "osm_id", ids: [202, 103, 201] }];
+    const written = (ids: number[]) => withViewStates(held, "views", new Map([[tagReadKey(undefined, "osm_id"), { ids }]]));
+
+    expect(written([103, 201, 202])).toBeNull();
+    for (const ids of [[103, 201, 202, 203], [103, 201], [103, 201, 203]]) expect(written(ids)).toEqual([{ ...held[0], ids }]);
+  });
 });

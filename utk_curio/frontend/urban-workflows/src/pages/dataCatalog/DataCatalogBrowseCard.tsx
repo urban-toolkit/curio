@@ -5,6 +5,7 @@ import {
   DatasetCatalogItem,
   datasetDisplayTitle,
   datasetSubtitle,
+  shownFormat,
 } from "../../services/datasetCatalog";
 import { isFresh, metaLeft, relativeTime } from "./dataCatalogBrowseFormat";
 import styles from "../catalog/CatalogBrowseLayout.module.css";
@@ -32,14 +33,15 @@ export function DataCatalogBrowseCard({
 }: DataCatalogBrowseCardProps) {
   const fresh = isFresh(dataset.updatedAt);
   const left = metaLeft(dataset);
-  const tags = dataset.tags.length > 0 ? dataset.tags.slice(0, 3) : [dataset.format];
+  const format = shownFormat(dataset);
+  const tags = dataset.tags.length > 0 ? dataset.tags.slice(0, 3) : [format];
 
   return (
     <article
       className={[
         styles.card,
         selected ? styles.cardActive : "",
-        styles[`card_${dataset.format}`] || "",
+        styles[`card_${format}`] || "",
       ].join(" ")}
       // The cross-surface identity attribute the drawer card and the tools
       // palette already carry, and which test_frontend/README.md says every
@@ -54,11 +56,11 @@ export function DataCatalogBrowseCard({
         if (e.key === "Enter" || e.key === " ") onSelect();
       }}
     >
-      <div className={`${styles.cardStrip} ${styles[`strip_${dataset.format}`] || ""}`}>
+      <div className={`${styles.cardStrip} ${styles[`strip_${format}`] || ""}`}>
         <CatalogItemStripHeader
           kind="dataset"
           badge={
-            <span className={styles.cardFormatBadge}>{DATASET_FORMAT_LABEL[dataset.format]}</span>
+            <span className={styles.cardFormatBadge}>{DATASET_FORMAT_LABEL[format]}</span>
           }
         />
       </div>

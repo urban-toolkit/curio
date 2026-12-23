@@ -596,6 +596,18 @@ class TestSettlingAcquisitions:
         pick = dr.confirmed_source(spec, "n1")["picks"][0]
         assert pick["sourceId"] == CHICAGO and pick["acquirable"] is True
 
+    def test_the_builder_is_told_that_what_landed_is_an_endpoint(self):
+        """What its request answers with, where it lies, and to load it as
+        the collection it is."""
+        photo = {"name": PHOTO_NAME, "sourceId": PHOTO, "resourceId": "photo", **PHOTO_ANSWERS}
+        spec = self._spec([dr.acquiring_pick(photo, "job-1")])
+        dr.settle_acquisitions(spec, {(PHOTO, "photo"): "source.photo"})
+        confirmed = dr.confirmed_source(spec, "n1")
+        [pick] = confirmed["picks"]
+        assert pick["datasetId"] == "source.photo", pick
+        assert {key: pick.get(key) for key in PHOTO_ANSWERS} == PHOTO_ANSWERS, pick
+        assert 'one with `returns`) through curio_load_collection("<datasetId>")' in confirmed["note"], confirmed
+
 
 def _plan_session(h) -> dict:
     """The plan's ledger and pause, as the Dataflow Builder's record holds them."""
@@ -1154,3 +1166,96 @@ class TestSolveThisNodeSaysWhatItsSourceWaitsOn:
         assert again["status"] == "pending", again
         assert "is downloading into the Data Catalog" in again["reason"], again
         assert "awaiting your dataset selection" not in again["reason"], again
+
+
+#: A service that offers one endpoint, a photo of one city that it is asked
+#: for tile by tile, and the row of it a Finder's card holds, beside a row of
+#: the portal's that Curio downloads.
+PHOTO = "source.example.photo@1"
+PHOTO_NAME = "City photo 2025"
+PHOTO_KEY = f"{PHOTO}/photo"
+WARDS_KEY = f"{CHICAGO}/sp34-6z76"
+#: What says that it is an endpoint: what its request answers with, and where
+#: it lies.
+PHOTO_ANSWERS = {"returns": "tiles", "bounds": [-87.94, 41.64, -87.52, 42.03]}
+PHOTO_CANDIDATES = json.dumps({"datasetCandidates": {"lanes": {
+    "external": [{
+        "name": PHOTO_NAME, "sourceType": "discovery", "sourceId": PHOTO, "resourceId": "photo",
+    }, {
+        "name": "Chicago wards", "sourceType": "discovery", "sourceId": CHICAGO, "resourceId": "sp34-6z76",
+    }],
+    "catalog": [],
+}}})
+PHOTO_ROSTER = {**ROSTER, PHOTO: {
+    "dirName": PHOTO, "provider": "request", "kind": "service",
+    "capabilities": {"download": True, "formats": ["collection"]},
+    "resources": [{"resourceId": "photo", "name": PHOTO_NAME, "offeredToAgents": True, **PHOTO_ANSWERS}],
+}}
+
+
+class _ACatalogWithAPhoto(_FakeDiscovery):
+    """The portal, and the service of :data:`PHOTO`. Each comes into the Data
+    Catalog by a job named after its resource: the photo's has ended when it
+    is read, with the dataset *landed*, and the portal's download still runs."""
+
+    DESCRIBED = {*_FakeDiscovery.DESCRIBED, (PHOTO, "photo")}
+
+    def __init__(self, landed: str):
+        super().__init__()
+        self.landed = landed
+
+    def start_acquire(self, source_id, resource_id, fmt=None, title=None):
+        self.calls.append((source_id, resource_id, fmt))
+        return {"jobId": resource_id, "status": "queued"}
+
+    def get_job(self, job_id):
+        return {"status": "completed", "datasetId": self.landed} if job_id == "photo" else {"status": "running"}
+
+
+class TestAnEndpointIsPickedAsADownloadIs:
+    """An endpoint of the Discovery Catalog, such as a photo its service is
+    asked for tile by tile, is confirmed as a row Curio downloads is, and
+    downloads nothing."""
+
+    @staticmethod
+    def _offered(client, user_and_token, monkeypatch):
+        """A dataflow whose loader's Finder answers with the photo and the
+        wards, and the catalog that holds them."""
+        user, token = user_and_token
+        fake = _ACatalogWithAPhoto(routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="photo.csv"))
+        roster = packages_roster._LazyRoster
+        monkeypatch.setattr(packages_roster, "_LazyRoster", lambda: roster(dict(PHOTO_ROSTER)))
+        _the_discovery_catalog_is(monkeypatch, fake)
+        return _Harness(client, user, token, monkeypatch, discover_replies=[PHOTO_CANDIDATES]), fake
+
+    def test_its_row_on_the_card_says_what_it_is(self, client, user_and_token, tmp_curio, monkeypatch):
+        h, _fake = self._offered(client, user_and_token, monkeypatch)
+        h.solve()
+        card = next(
+            part for turn in h.session_turns(h.finder_attachment_id())
+            for part in turn.get("content") or [] if part.get("type") == "datasetCandidates"
+        )
+        rows = {row["sourceId"]: row for row in card["lanes"]["external"]}
+        assert [row.get("acquirable") for row in rows.values()] == [True, True], rows
+        assert {key: rows[PHOTO].get(key) for key in PHOTO_ANSWERS} == PHOTO_ANSWERS
+        assert not set(PHOTO_ANSWERS) & set(rows[CHICAGO]), rows[CHICAGO]
+
+    def test_one_picked_beside_a_download_that_uses_up_their_wait_is_there(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The picks of one confirmation share its wait. The one after a slow
+        download was recorded as on its way though it had landed, and stayed
+        so until the next Solve."""
+        monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
+        h, fake = self._offered(client, user_and_token, monkeypatch)
+        h.solve()
+        both = _select(
+            h, h.finder_attachment_id(), [{"lane": "external", "key": key} for key in (WARDS_KEY, PHOTO_KEY)],
+        ).get_json()
+        assert fake.calls == [(CHICAGO, "sp34-6z76", None), (PHOTO, "photo", None)]
+        wards, photo = both["picks"]
+        assert wards.get("acquiring") and not wards.get("datasetId"), wards
+        assert photo["datasetId"] == fake.landed and not photo.get("acquiring"), photo
+        assert both["delegated"]["reason"] == (
+            "Chicago wards is downloading into your Data Catalog; Solve the node once it lands"
+        )

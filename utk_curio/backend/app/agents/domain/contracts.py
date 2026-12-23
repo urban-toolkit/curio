@@ -498,6 +498,24 @@ def autk_flow_data_problem(document: object) -> str | None:
     return None
 
 
+def autk_tiles_on_terrain_problem(document: object) -> str | None:
+    """What a document is told when people would select the tiles of a map
+    with terrain, else None: a map whose basemap sets ``isPick: true`` and that
+    writes a ``terrain``, whichever layer takes the map's picks. The words are
+    the grammar's own (the file's ``tilesOnTerrain``), whose run takes an empty
+    ``terrain`` for one. ``autkTilesOnTerrainProblem`` is the node's twin."""
+    if not isinstance(document, dict):
+        return None
+    for _path, view in _objects_at(document, "map[]"):
+        basemap = view.get("basemap") if isinstance(view, dict) else None
+        if not isinstance(basemap, dict) or basemap.get("isPick") is not True:
+            continue
+        terrain = view.get("terrain")
+        if terrain or isinstance(terrain, (dict, list)):
+            return _AUTK_GRAMMAR["tilesOnTerrain"]
+    return None
+
+
 def autk_key_problem(document: object) -> str | None:
     """What a document that writes a key a node does not run is told, else
     None: a key autk-grammar 5 renamed first, named with its new name
@@ -506,9 +524,10 @@ def autk_key_problem(document: object) -> str | None:
     written, then a link from one plot to another (``autk_plot_link_problem``),
     then a map's trips read from a table a compute pass writes
     (``autk_flow_data_problem``), then an OpenStreetMap table of its own read
-    both as elements and row by row (``autk_osm_elements_problem``), and last a
+    both as elements and row by row (``autk_osm_elements_problem``), then a
     compute pass over a raster the document's own data writes
-    (``autk_raster_pass_problem``).
+    (``autk_raster_pass_problem``), and last tiles selected on a map with
+    terrain (``autk_tiles_on_terrain_problem``).
     ``autkKeyProblem`` is the node's twin, held to this function by the cases
     in ``autkGrammar.cases.json``."""
     if not isinstance(document, dict):
@@ -526,7 +545,8 @@ def autk_key_problem(document: object) -> str | None:
         if path is not None:
             return _not_run_yet(rule["what"], path)
     return (autk_plot_link_problem(document) or autk_flow_data_problem(document)
-            or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document)))
+            or autk_osm_elements_problem(document) or autk_raster_pass_problem(document, _own_rasters(document))
+            or autk_tiles_on_terrain_problem(document))
 
 
 #: A chip standing as a whole value: ``REFERENCE_RE`` in
@@ -608,6 +628,57 @@ def autk_map_tiles_problem(document: object, inputs: list[str] | None) -> str | 
         return None
     return _fill(_AUTK_GRAMMAR["mapTilesInputMissing"], at=_fill(_AUTK_GRAMMAR["keyAt"], path=missing["path"]),
                  input=missing["input"], inputs=", ".join(inputs))
+
+
+#: An input's chip as it reads in words, ``[!! input 0 !!]``, for the table ``input_0``.
+_INPUT_WORDS_RE = re.compile(r"input\s+([0-9]+)")
+
+
+def autk_table_named(ref: object) -> str | None:
+    """The table *ref* names, as a layer's or a plot's ``dataRef`` and a
+    plot's ``mapRef`` do, or None. Before a document's chips are resolved it
+    stands there as its chip, ``[!! input_0 !!]`` or ``[!! input 0 !!]``.
+    ``autkTableNamed`` is the node's twin."""
+    if not isinstance(ref, str):
+        return None
+    chip = _WHOLE_CHIP_RE.fullmatch(ref.strip())
+    if chip is None:
+        return ref.strip() or None
+    in_words = _INPUT_WORDS_RE.fullmatch(chip.group(1))
+    return f"input_{in_words.group(1)}" if in_words else chip.group(1) or None
+
+
+def autk_tile_picks(document: object) -> list[dict[str, int | None]]:
+    """The maps of *document* whose tiles people select: ``index``, the map's
+    place among the maps, and ``zoom``, the zoom of the tiles a selection
+    holds: the basemap's ``pickZoom``, or None when no whole number is written
+    there, which leaves it to the basemap's source. A basemap says so with
+    ``isPick: true``, as a layer does. One layer of a map takes its picks, and
+    the basemap comes last: a layer takes them that sets ``isPick``, whose
+    table a plot names as its ``mapRef``, or that a link joins to a plot.
+    ``autkTilePicks`` is the node's twin, held to this function by the cases in
+    ``autkGrammar.cases.json``."""
+    if not isinstance(document, dict):
+        return []
+    joined = {autk_table_named(_field_of(plot, "mapRef")) for plot in _list_of(document.get("plot"))} - {None}
+    linked = {_field_of(link, "target") for link in _list_of(document.get("links"))}
+
+    def takes_picks(layer: object) -> bool:
+        return isinstance(layer, dict) and (
+            layer.get("isPick") is True or autk_table_named(layer.get("dataRef")) in joined)
+
+    picks: list[dict[str, int | None]] = []
+    for index, view in enumerate(_list_of(document.get("map"))):
+        basemap = view.get("basemap") if isinstance(view, dict) else None
+        if not isinstance(basemap, dict) or basemap.get("isPick") is not True:
+            continue
+        named = _field_of(view, "id")
+        if (named is not None and named in linked) or any(map(takes_picks, _list_of(view.get("layerRefs")))):
+            continue
+        zoom = basemap.get("pickZoom")
+        whole = zoom.is_integer() if isinstance(zoom, float) else isinstance(zoom, int) and not isinstance(zoom, bool)
+        picks.append({"index": index, "zoom": int(zoom) if whole else None})
+    return picks
 
 
 #: autk-grammar's own words for what its run refuses in a document
@@ -1363,10 +1434,13 @@ class StarterRule:
     #: What the starter holds, in one line.
     description: str
     #: How many columns of each role the rule needs; for an Autark rule, in
-    #: every layer of the input.
+    #: every layer of the input, or in the one ``row`` is of.
     columns: tuple[tuple[str, CountRange], ...] = ()
     #: For an Autark rule, how many layers with geometry the input has.
     layers: CountRange | None = None
+    #: For an Autark rule that asks for a layer of one row among the input's,
+    #: what that row holds: each column it names, with its value.
+    row: tuple[tuple[str, str], ...] = ()
 
 
 def _starter_ladder(rules: list[dict]) -> tuple[StarterRule, ...]:
@@ -1376,6 +1450,7 @@ def _starter_ladder(rules: list[dict]) -> tuple[StarterRule, ...]:
             rule["id"], rule["produces"], rule["description"],
             columns=tuple((role, _count(count)) for role, count in rule["columns"].items()),
             layers=_count(rule["layers"]) if "layers" in rule else None,
+            row=tuple(rule.get("row", {}).items()),
         )
         for rule in rules
     )
@@ -2132,13 +2207,21 @@ def _layer_phrase(count: CountRange) -> str:
     return f"{_number(count.least)} to {_number(count.most)} {noun}"
 
 
+def _row_phrase(row: tuple[tuple[str, str], ...]) -> str:
+    """The layer of one row an Autark starter rule needs among the input's, by
+    what that row's columns hold."""
+    pairs = [f"{json.dumps(column)}: {json.dumps(value)}" for column, value in row]
+    return f"a layer of one row with {_join(pairs, 'and')}"
+
+
 def render_starter_ladder(rules: tuple[StarterRule, ...]) -> str:
     """A starter ladder, one ``- <condition> -> <produces>: <description>`` line
-    per rule in ladder order. The condition joins the layers and the column
-    roles the rule needs with ``+``."""
+    per rule in ladder order. The condition joins the layers, the row and the
+    column roles the rule needs with ``+``."""
     lines = []
     for rule in rules:
         terms = [_layer_phrase(rule.layers)] if rule.layers else []
+        terms += [_row_phrase(rule.row)] if rule.row else []
         terms += [_role_phrase(role, count) for role, count in rule.columns]
         lines.append(f"- {' + '.join(terms) or 'any input'} -> {rule.produces}: {rule.description}")
     return "\n".join(lines)

@@ -246,6 +246,16 @@ def test_an_editor_reads_the_owners_dataset_and_does_not_publish_it(client, flow
     assert not any(TREES == path.read_bytes() for path in catalog.rglob("*") if path.is_file())
 
 
+@pytest.mark.parametrize(("who", "may"), [("alice", True), ("bob", False), ("erin", False), ("carol", False)])
+def test_only_the_owner_may_delete_the_dataset_her_dataflow_lists(flow, who, may):
+    """bob's runs read the street trees from alice's store, and he may not
+    delete them there: what a run adds to a dataset stays only where whoever
+    started it could take it out again."""
+    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+
+    assert DatasetCatalogService(getattr(flow.people, who)).may_delete(flow.listed) is may
+
+
 @pytest.mark.parametrize("node_type", ["PYTHON_COMPUTATION", "curio.builtin/edit-features@1"], ids=["code", "map-editor"])
 def test_an_editors_run_of_the_owners_dataflow_saves_nothing_in_the_editors_store(client, flow, sandbox, node_type):
     """A run that saves its output joins the account's Data Catalog and the

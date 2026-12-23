@@ -235,6 +235,8 @@ REASONS = {
         "bytes of a model's file through CredentialedTransport.download, a choke",
     ('discovery/application/scan.py', 'ListingCache._run', 'state.error = f"{exc}"[:300] or type(exc).__name__'):
         "a scan's failure; a keyed source answers through CredentialedTransport.json_get or get_page, chokes",
+    ('discovery/application/source_tiles.py', '<module>', 'Blueprint("source_tiles", __name__, url_prefix=PREFIX)'):
+        "answers another backend process of the start over 127.0.0.1, signed; never a person",
     ('discovery/application/storage_acquire.py', 'StorageAcquire._copy', 'dest.open("wb")'):
         "bytes of a source's file, read in place from its bucket mount",
     ('discovery/application/storage_acquire.py', 'StorageAcquire._copy_remote', 'dest.open("wb")'):
@@ -251,19 +253,21 @@ REASONS = {
         "made into the header sent only by CredentialedTransport.json_get, get_page and download, chokes",
     ('discovery/infrastructure/credentials.py', 'key_rows', 'deployment_key(m.auth)'):
         "tests that the operator set a key; its value goes nowhere",
+    ('discovery/infrastructure/media_dirs.py', 'objects_held', 'exclusive_lock(lock, namespace="media-objects", key=f"{user_key}/{dataset_id}")'):
+        "takes the lock file of a dataset's cached files; writes no text",
     ('discovery/infrastructure/parquet_area.py', '_written', 'path.write_bytes(data)'):
         "bytes of a remote Parquet file through CredentialedTransport.download, a choke",
+    ('discovery/infrastructure/tile_store.py', 'keep', 'os.fdopen(fd, "wb")'):
+        "a map tile's picture, from a service asked with no key",
     ('discovery/providers/google_streetview.py', 'GoogleStreetViewService.load', 'part.open("wb")'):
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._download', 'part.open("wb")'):
         "image bytes through CredentialedTransport.download, a choke",
     ('discovery/providers/mapillary.py', 'MapillaryService._features', 'path.write_text( json.dumps({"type": "FeatureCollection", "features": features}, separators=(",", ":")), encoding="utf-8", )'):
         "map features answered through CredentialedTransport.json_get, a choke",
-    ('discovery/providers/request.py', 'RequestService.load', 'part.open("wb")'):
-        "the file a request answers, through CredentialedTransport.download, a choke",
     ('discovery/service.py', 'DiscoveryService._credential_for', 'credentials.credential_header(self.user, manifest)'):
         "handed to CredentialedTransport.for_source, which alone sends it",
-    ('discovery/service.py', 'DiscoveryService.start_acquire._run', 'job.stage_message = ( "Reading the files…" if manifest.is_storage else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model else "Contacting the portal…" )'):
+    ('discovery/service.py', 'DiscoveryService.start_acquire._run', 'job.stage_message = ( "Reading the files…" if manifest.is_storage else "Adding to your Data Catalog…" if manifest.provider.type == "request" else f"Contacting {manifest.name}…" if manifest.is_service or manifest.is_model else "Contacting the portal…" )'):
         "fixed words and the source's manifest name",
     ('discovery/service.py', 'DiscoveryService.start_acquire._run._progress', 'job.stage_message = "Copying…" if manifest.is_storage else "Downloading…"'):
         "fixed words",

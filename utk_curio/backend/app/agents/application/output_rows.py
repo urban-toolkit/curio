@@ -26,7 +26,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from utk_curio.backend.app.agents.application import askers, networks, node_outputs, tools
-from utk_curio.backend.app.agents.application.proposals import view_selects
+from utk_curio.backend.app.agents.application.proposals import view_selects, view_tiles
 from utk_curio.backend.app.agents.domain import agent_text, upstream_schema
 from utk_curio.backend.app.collaboration import dataflow_docs, shared_selections
 
@@ -268,12 +268,16 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
             found, words = _view_of(user_key, spec, node, view, entry.get("layer"), shown.ref)
             if found is None:
                 raise Refused(agent_text.message("output-rows.refused", words=words))
+            if found.tiles is not None:
+                raise Refused(agent_text.message("output-rows.tiles", view=repr(found.name), field=entry["field"],
+                                                 values=view_tiles.first(entry["values"], MAX_ROWS)))
             name, _field = _view_part(found, shown.ref)
             match, part = {"field": entry["field"], "values": entry["values"]}, None
         elif way == "values" and "field" not in match:
-            # On a view, the column the call names none of is its key field.
+            # On a view, the column the call names none of is its key field,
+            # but a map's tiles are values of no column.
             found, _words = _view_of(user_key, spec, node, view, None, shown.ref)
-            if found is None:
+            if found is None or found.tiles is not None:
                 raise Refused(agent_text.message("output-rows.values-column"), params=True)
             name, field = _view_part(found, shown.ref)
             match, part = {**match, "field": field}, None

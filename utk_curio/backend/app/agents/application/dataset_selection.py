@@ -150,8 +150,9 @@ def record_dataset_selection(
             raise AgentServiceError(f"these candidates are no longer in the {name}'s chat", 409)
     rows = _resolved_picks(user_key, project_id, part, picks, editor=owner_reviews is not None)
     roster = _probe_the_external_picks_again(rows)
-    if owner_reviews is not None and any(r["lane"] == "external" and r.get("acquirable") for r in rows):
-        raise AgentServiceError(agents_editors.download_refusal(owner_reviews), 403)
+    acquired = [r for r in rows if r["lane"] == "external" and r.get("acquirable")]
+    if owner_reviews is not None and acquired:
+        raise AgentServiceError(agents_editors.download_refusal(owner_reviews, acquired), 403)
     # A row Curio can download is downloaded now, by the Discovery Catalog, and
     # recorded as the catalog pick it becomes, titled as its portal titles it.
     acquisitions = agents_acquire._acquire_confirmed_picks(rows, roster=roster)

@@ -21,7 +21,8 @@ export const CLEAR_AGENT_SELECTION_HINT = "Takes the agent's selection off this 
 /**
  * An agent's selection in the view *view* of the node *nodeId*, below the
  * node: "View Analyst, asked by Ana: 20 buildings, 15 here", how many of its
- * values the view holds in this tab, which the view counts. The tab of the
+ * values the view holds in this tab, which the view counts. On a map whose
+ * tiles it selects, both are of the map's own zoom. The tab of the
  * person who asked leaves the count out while the view holds them all. Show,
  * once a person's own selection replaced it in this tab, puts it back here
  * alone, by the way the node's behavior (*behavior*) registers
@@ -44,9 +45,10 @@ export const AgentSelectionBadge: React.FC<{
   // What the view said of this entry, not of one it showed before.
   const status = said?.changeId === entry.changeId ? said : undefined;
   const asked = user?.id != null && String(user.id) === entry.asker?.account;
-  const all = status?.here === entry.values.length;
+  const count = status?.count ?? entry.values.length;
+  const all = status?.here === count;
   const here = status && status.here !== null && !(asked && all) ? status.here : null;
-  const text = status?.state === "gone" ? agentSelectionGoneText(entry, status.kind) : agentSelectionText(entry, here);
+  const text = status?.state === "gone" ? agentSelectionGoneText(entry, status.kind) : agentSelectionText(entry, here, count);
   const stop = (e: React.SyntheticEvent) => e.stopPropagation();
   return (
     <div

@@ -235,8 +235,8 @@ function readFragment(
     }
     case "externalSelection": {
       // What the asker selected in charts and maps, which no server holds:
-      // each view's node, its view, the field that names its rows, how many
-      // rows and the first of their keys.
+      // each view's node, its view, the field that names its rows or its map
+      // tiles, how many there are and the first of their keys.
       const selections = canvas.selections ?? [];
       return selections.length ? "Selections in the user's views: " + JSON.stringify(selections) : null;
     }

@@ -101,11 +101,11 @@ Search the Scenario Catalog: the scenarios saved in this account's projects, thi
 
 ## discovery.sources
 
-List the data portals and storage this deployment connects to. Params: none. Returns rows with sourceId, name, provider, publisher, the formats it can deliver, whether it can be searched, and whether this account holds the credential the source needs - never the credential itself. Reads no network and costs no web budget. External-lane dataset candidates must name a sourceId from these results.
+List the data portals this deployment connects to, then the services that hold something to add with nothing for the user to fill in. Params: none. Returns rows with sourceId, name, provider, publisher, the formats it can deliver, whether it can be searched, and whether this account holds the credential the source needs - never the credential itself. A service's row lists those `resources`, each with its resourceId and name. One with `returns`, what each request of it answers with, is an endpoint, and `bounds` says where it lies: west, south, east, north, in degrees. Reads no network and costs no web budget. External-lane dataset candidates must name a sourceId from these results.
 
 ## discovery.search
 
-Search connected data portals LIVE. Params: {"q": "<text>", "sourceId": "<sourceId@major from discovery.sources, optional>", "format": "<fmt, optional>"}. PREFER naming a sourceId: without one this searches every portal at once and is charged one web call PER PORTAL, which can spend the whole per-run budget of {{egress.calls_per_run}} in a single request. Returns resource rows with sourceId, resourceId, name, publisher, formats and last-updated date - candidates must carry the sourceId and resourceId these results returned, never an invented one.
+Search connected data portals LIVE. Params: {"q": "<text>", "sourceId": "<sourceId@major from discovery.sources, optional>", "format": "<fmt, optional>"}. PREFER naming a sourceId: without one this searches every portal at once and is charged one web call PER PORTAL, which can spend the whole per-run budget of {{egress.calls_per_run}} in a single request. Returns resource rows with sourceId, resourceId, name, publisher, formats and last-updated date - candidates must carry the sourceId and resourceId these results returned, never an invented one. What a service lists in discovery.sources is found too, and a search of that service alone costs no web call. A row with `returns` is an endpoint: search for one by what it is, such as "aerial photo", not by a city, and pick one whose `bounds` (west, south, east, north, in degrees) hold the place the user needs.
 
 ### Parameters
 
@@ -115,13 +115,13 @@ Search connected data portals LIVE. Params: {"q": "<text>", "sourceId": "<source
 
 ## discovery.acquire
 
-Propose downloading ONE resource from a connected data portal into the Data Catalog, where it becomes an ordinary dataset. Params: {"sourceId": "<sourceId@major>", "resourceId": "<id from discovery.search results>", "format": "<one of the formats that result listed, optional>"}. The user reviews the proposal; nothing is downloaded and nothing is added to the catalog without their approval. This never writes fetch code, and it never installs a dataset into a dataflow - that is dataset.install.
+Propose downloading ONE resource from a connected data portal into the Data Catalog, where it becomes an ordinary dataset, or adding ONE endpoint (a row with `returns`) to it, which downloads nothing. Params: {"sourceId": "<sourceId@major>", "resourceId": "<id from discovery.search results>", "format": "<one of the formats that result listed, optional>"}. The user reviews the proposal; nothing is downloaded and nothing is added to the catalog without their approval. This never writes fetch code, and it never installs a dataset into a dataflow - that is dataset.install.
 
 ### Parameters
 
-- sourceId: The portal's sourceId@major.
-- resourceId: A resourceId from discovery.search results.
-- format: One of the formats that result listed.
+- sourceId: The source's sourceId@major.
+- resourceId: A resourceId from discovery.search or discovery.sources results.
+- format: One of the formats that result listed. An endpoint takes none.
 
 ## packages.catalog
 
@@ -290,13 +290,17 @@ See one image a node made: a photo, a video's frame or a recording's spectrogram
 
 ## view.select
 
-Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. Returns which data it read, why, and how many the user's view shows. The change lands at once, and the user can undo it from the chat.
+Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Params: {"nodeId": "...", "view": "<Autark view id>", "layer": "<map layer>"} with exactly one of "values": [<key value>, ...], "where": {"column": "...", "op": "=", "value": <value>} (op one of =, !=, <, <=, >, >=, in), "top": {"column": "...", "n": <n>, "order": "largest"} and "clear": true, which takes the agent's selection off. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. A map whose basemap has "isPick" selects its tiles, which are rows of no table: values alone, each a tile's zoom/column/row, such as "17/33632/48716", at most {{selections.id_cap}} tiles of its "pickZoom". Returns which data it read, why, and how many the user's view shows, or how many tiles. The change lands at once, and the user can undo it from the chat.
+
+### Native
+
+Select rows in a chart, a map or any other view for everyone in the dataflow, by the view's own key field: a Vega-Lite point selection's fields, an Autark view's selectFields, or the field any other view's document names where its template declares, as its node's views skill says. Give exactly one of values, where, top and clear. where and top read the user's own results when the dataflow's owner can read every dataset they read, else its saved output; values must be values that data holds; at most {{selections.id_cap}}. A view whose data only a browser holds takes values alone, from the owner's agent. A map whose basemap has "isPick" selects its tiles, which are rows of no table: values alone, each a tile's zoom/column/row, such as "17/33632/48716", at most {{selections.id_cap}} tiles of its "pickZoom". Returns which data it read, why, and how many the user's view shows, or how many tiles. The change lands at once, and the user can undo it from the chat.
 
 ### Parameters
 
 - view: The id of the Autark view to select in, for a node of several views.
-- layer: The map's layer to select in, by its title or its table, when more than one takes a selection.
-- values: The key values to select, each as JSON, as the view's key field holds them.
+- layer: The map's layer to select in, by its title or its table, when more than one takes a selection, or the map's tiles do.
+- values: The key values to select, each as JSON, as the view's key field holds them, or the ids of a map's tiles.
 - where: One condition on a column of the view's data: column, op and value; for in, a list of values.
 - top: The n rows with the largest or the smallest values of a column: column, n and order.
 - clear: true takes the agent's selection off the view.

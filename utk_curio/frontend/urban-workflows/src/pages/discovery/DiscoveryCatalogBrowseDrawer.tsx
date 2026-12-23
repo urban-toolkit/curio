@@ -9,6 +9,7 @@ import {
 import {
   DISCOVERY_AUTH_LABEL,
   DISCOVERY_PROVIDER_LABEL,
+  browseSourceLabel,
   isLinkSource,
   unsearchableReason,
   type DiscoverySourceRow,
@@ -119,7 +120,7 @@ const DiscoveryDrawerContent: React.FC<{
             className={styles.addToPaletteBtn}
             onClick={() => onBrowse(source)}
           >
-            {isLinkSource(source) ? "Add by link" : "Browse datasets"}
+            {browseSourceLabel(source)}
           </button>
         )
       }

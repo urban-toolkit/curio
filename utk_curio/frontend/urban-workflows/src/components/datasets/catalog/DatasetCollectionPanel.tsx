@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  DATASET_COLLECTION_KIND_LABEL,
+  collectionKindLabel,
+  isPhotoOfTiles,
   type DatasetCatalogItem,
   type DatasetCollection,
 } from "../../../services/datasetCatalog";
@@ -14,6 +15,7 @@ import {
 } from "../../../services/discoveryCatalog";
 import { collectionMediaPath } from "../../../utils/collectionMedia";
 import { useAuthedObjectUrl } from "../../../utils/useAuthedObjectUrl";
+import { CopyButton } from "../../CopyButton";
 import { DetailLink } from "./DetailLink";
 import { absoluteDate, formatBytes } from "./datasetDetailHelpers";
 import styles from "./DatasetDetailPanel.module.css";
@@ -28,6 +30,10 @@ import stripStyles from "./DatasetCollectionPanel.module.css";
  * A bucket's files are read once cached, so the section offers Cache files,
  * unless this deployment mounts the bucket: its files are read in place
  * then, and the section says from where, or why the bucket cannot be read.
+ *
+ * A photo of map tiles has an Endpoint section in its place: which tiles its
+ * service gives, and how many of them nodes brought here. The address a map
+ * asks that service at has a section of its own after it.
  */
 
 const COUNT_NOUN: Record<string, [string, string]> = {
@@ -71,6 +77,11 @@ function fieldsLabel(block: DatasetCollection): string {
 function boundsLabel([west, south, east, north]: [number, number, number, number]): string {
   const at = (lat: number, lon: number) => `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
   return `${at(south, west)} to ${at(north, east)}`;
+}
+
+/** A day with its year, such as "Mar 5, 2026". */
+function dayLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
 function narrowedLabel(block: DatasetCollection): string | null {
@@ -192,15 +203,21 @@ const StripThumb: React.FC<{ datasetId: string; fileId: string; name: string; da
   );
 };
 
-/** The first files of the collection, above its index preview, read through
- *  *dataflowId* as its status was. */
-export const CollectionStrip: React.FC<{ status: DiscoveryCollectionStatus | null; dataflowId?: string | null }> = ({
-  status,
-  dataflowId = null,
-}) => {
+/** The first files of the collection *block* describes, above its index
+ *  preview, or one tile of a photo of map tiles, read through *dataflowId* as
+ *  its status was. */
+export const CollectionStrip: React.FC<{
+  block: DatasetCollection;
+  status: DiscoveryCollectionStatus | null;
+  dataflowId?: string | null;
+}> = ({ block, status, dataflowId = null }) => {
   if (!status || status.samples.length === 0) return null;
   return (
-    <div className={stripStyles.strip} role="group" aria-label="Files in this collection">
+    <div
+      className={stripStyles.strip}
+      role="group"
+      aria-label={isPhotoOfTiles(block) ? "Map tiles" : "Files in this collection"}
+    >
       {status.samples.map((sample) => (
         <StripThumb
           key={sample.fileId}
@@ -214,7 +231,8 @@ export const CollectionStrip: React.FC<{ status: DiscoveryCollectionStatus | nul
   );
 };
 
-/** The Collection section of the info column. */
+/** The Collection section of the info column, or, of a photo of map tiles, the
+ *  Endpoint section and its address for maps. */
 export const CollectionInfoSection: React.FC<{
   dataset: DatasetCatalogItem;
   status: DiscoveryCollectionStatus | null;
@@ -225,6 +243,69 @@ export const CollectionInfoSection: React.FC<{
 }> = ({ dataset, status, error, job, onCacheFiles, onFollowLink }) => {
   const block = dataset.collection;
   if (!block) return null;
+  const from = (
+    <>
+      <DetailLink to={`/catalog/discovery/${encodeURIComponent(block.sourceId)}`} onFollow={onFollowLink}>
+        {block.sourceName}
+      </DetailLink>{" "}
+      · {block.resourceName || block.resource}
+    </>
+  );
+  const statusError = error ? (
+    <p className={styles.error} role="alert">
+      {error}
+    </p>
+  ) : null;
+
+  if (isPhotoOfTiles(block)) {
+    const { size, zoom, minZoom, maxZoom } = block.tiles;
+    const here = status?.tilesHere;
+    const bytes = here?.count ? ` (${formatBytes(here.bytes)})` : "";
+    const rows: [string, React.ReactNode][] = [
+      ["Answers with", collectionKindLabel(block)],
+      ["From", from],
+      ["Tiles downloaded", here ? `${here.count.toLocaleString("en-US")}${bytes}` : null],
+      ["Zooms", `${minZoom} to ${maxZoom}, nodes read ${zoom}`],
+      ["Tile size", `${size} pixels`],
+      ["CRS", block.crs?.join(", ")],
+      ["Coverage", block.bounds ? boundsLabel(block.bounds) : null],
+      ["Added", dayLabel(dataset.createdAt ?? dataset.updatedAt)],
+    ];
+    return (
+      <>
+        <div className={styles.infoSection}>
+          <p className={styles.infoSectionLabel}>Endpoint</p>
+          <dl className={styles.infoRows}>
+            {rows.map(([name, value]) =>
+              value ? (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ) : null,
+            )}
+          </dl>
+          <p className={stripStyles.inPlaceNote}>
+            {here
+              ? "A node downloads the tiles it reads, and they stay here for its next runs."
+              : "A node downloads the tiles it reads."}
+          </p>
+          {statusError}
+        </div>
+        {status?.mapAddress ? (
+          <div className={styles.infoSection}>
+            <div className={stripStyles.addressHead}>
+              <p className={styles.infoSectionLabel}>Address for maps</p>
+              <CopyButton value={status.mapAddress} label="Copy address for maps" variant="labelled" text="Copy" />
+            </div>
+            <code className={styles.addressCode}>{status.mapAddress}</code>
+            <p className={stripStyles.inPlaceNote}>Maps stream it straight from its service.</p>
+          </div>
+        ) : null}
+      </>
+    );
+  }
+
   const running = job != null && !isTerminal(job.status);
   // A bucket read in place has nothing to cache, also while its mount is down.
   const inPlace = status != null && (status.readInPlace === true || status.mountProblem != null);
@@ -240,19 +321,11 @@ export const CollectionInfoSection: React.FC<{
       <dl className={styles.infoRows}>
         <div>
           <dt>Kind</dt>
-          <dd>{DATASET_COLLECTION_KIND_LABEL[block.kind] ?? block.kind}</dd>
+          <dd>{collectionKindLabel(block)}</dd>
         </div>
         <div>
           <dt>Indexed from</dt>
-          <dd>
-            <DetailLink
-              to={`/catalog/discovery/${encodeURIComponent(block.sourceId)}`}
-              onFollow={onFollowLink}
-            >
-              {block.sourceName}
-            </DetailLink>{" "}
-            · {block.resourceName || block.resource}
-          </dd>
+          <dd>{from}</dd>
         </div>
         {split ? (
           <div>
@@ -369,11 +442,7 @@ export const CollectionInfoSection: React.FC<{
           {job.error || "Those files could not be cached."}
         </p>
       ) : null}
-      {error ? (
-        <p className={styles.error} role="alert">
-          {error}
-        </p>
-      ) : null}
+      {statusError}
     </div>
   );
 };

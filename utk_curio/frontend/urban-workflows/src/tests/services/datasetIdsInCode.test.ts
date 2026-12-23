@@ -48,6 +48,14 @@ describe("datasetIdsInCode", () => {
     expect(datasetIdsInCode('curio_load_data("a.b@1" + suffix)')).toEqual([]);
   });
 
+  test("finds the photo a node loads where it asks for its tiles", () => {
+    expect(
+      datasetIdsInCode('rows = curio_load_tiles(curio_load_collection("data.x.photo"), tiles=["16/16816/24357"])'),
+    ).toEqual(["data.x.photo"]);
+    // A tile's id names no dataset, and an input's is not in the code.
+    expect(datasetIdsInCode('rows = curio_load_tiles(input_0, tiles=["16/16816/24357"])')).toEqual([]);
+  });
+
   test("rejects mismatched quotes", () => {
     // The backreference in the pattern is what makes this not a reference;
     // without it a broken call would register as a usage.

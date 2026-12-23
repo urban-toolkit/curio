@@ -142,7 +142,7 @@
     },
     "collection": {
       "type": ["object", "null"],
-      "description": "For a dataset of format 'collection', which requires it: the source row whose files the index lists. The files stay in their source, and Curio finds them through it.",
+      "description": "For a dataset of format 'collection', which requires it: the source row whose files the index lists, or, with 'tiles', the photo that is its one row. The files stay in their source, and Curio finds them through it.",
       "properties": {
         "kind": {
           "type": "string",
@@ -182,6 +182,17 @@
           "minItems": 4,
           "maxItems": 4,
           "description": "West, south, east and north of the files, in EPSG:4326."
+        },
+        "tiles": {
+          "type": "object",
+          "required": ["size", "zoom", "minZoom", "maxZoom"],
+          "properties": {
+            "size": { "type": "integer", "minimum": 1, "description": "How many pixels wide and tall a tile is." },
+            "zoom": { "type": "integer", "minimum": 0, "description": "The zoom a node reads the photo at when its code names none." },
+            "minZoom": { "type": "integer", "minimum": 0, "description": "The coarsest zoom its service gives." },
+            "maxZoom": { "type": "integer", "minimum": 0, "description": "The finest zoom its service gives." }
+          },
+          "description": "For a photo its service gives as Web Mercator map tiles: its tiles. A collection without it lists files."
         }
       }
     }

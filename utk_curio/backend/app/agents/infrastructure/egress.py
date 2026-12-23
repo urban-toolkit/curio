@@ -180,6 +180,18 @@ class EgressDeadlinePassed(EgressRefused):
     tells "no answer this time" from "refused" can."""
 
 
+class EgressRedirectRefused(EgressRefused):
+    """The answer is a redirect the request does not follow: one past
+    :data:`MAX_REDIRECTS`, or one to another host, for a :func:`download` held
+    to its own (``own_host``). ``status`` is the answer's. A subclass, so every
+    ``except EgressRefused`` keeps catching it, while a caller that tells "it
+    answered with a redirect" from "the policy refused" can."""
+
+    def __init__(self, *args, status: int | None = None, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.status = status
+
+
 class Deadline:
     """When one egress request must have ended: every hop of it, a redirect's
     included, and its body's read, together.
@@ -943,21 +955,26 @@ def _policy_hop(url: str, *, resolver, trusted_host, budget, deadline: Deadline)
 def _next_redirect(status, location, current: str, redirects: int) -> str | None:
     if status in (301, 302, 303, 307, 308) and location:
         if redirects + 1 > MAX_REDIRECTS:
-            raise EgressRefused(f"more than {MAX_REDIRECTS} redirects")
+            raise EgressRedirectRefused(f"more than {MAX_REDIRECTS} redirects", status=int(status))
         return urljoin(current, location)
     return None
 
 
-def _next_hop(status, location, current: str, redirects: int, first: str, keys: list) -> str | None:
+def _next_hop(status, location, current: str, redirects: int, first: str, keys: list, *,
+              own_host: bool = False) -> str | None:
     """Where a redirect sends the request next (:func:`_next_redirect`), or
     None for an answer that is no redirect.
 
     *keys* are the request's keys (its ``params``' values and its
     ``secret_headers``' values), which go only to the origin *first* is on:
     a redirect to any other origin whose URL carries one of them
-    (:func:`_carries`) is refused, never followed. Shared by :func:`fetch`
-    and :func:`download`."""
+    (:func:`_carries`) is refused, never followed. With *own_host*, so is
+    every redirect to another host than *first*'s
+    (:class:`EgressRedirectRefused`). Shared by :func:`fetch` and
+    :func:`download`."""
     following = _next_redirect(status, location, current, redirects)
+    if following is not None and own_host and url_host(following) != url_host(first):
+        raise EgressRedirectRefused("the answer redirects to another host: not followed", status=int(status))
     if following is not None and keys and url_origin(following) != url_origin(first) and _carries(following, keys):
         raise EgressRefused(
             "the answer redirects to another origin with the request's key in its URL: not followed"
@@ -1217,6 +1234,7 @@ def download(
     params: dict | None = None,
     deadline_s: float | None = None,
     key_mark: str | None = None,
+    own_host: bool = False,
 ) -> DownloadResult:
     """Stream one URL to *sink* under the same policy :func:`fetch` uses,
     with a deadline of ``deadline_s``, :data:`DOWNLOAD_DEADLINE_S` when None.
@@ -1239,7 +1257,13 @@ def download(
 
     ``secret_headers`` go only to hops on *url*'s origin, and ``params`` join
     *url*, as in :func:`fetch`; a redirect to another origin whose URL
-    carries a value of either is refused, never followed.
+    carries a value of either is refused, never followed. With *own_host*, a
+    redirect to any other host than *url*'s is refused before it is followed
+    (:class:`EgressRedirectRefused`).
+
+    An answer that ends before its declared length, or in the middle of a
+    chunk, raises what urllib3 raises for it (its ``ProtocolError``), once what
+    came of it is in the sink: the caller drops what it wrote.
 
     ``before_body(headers, final_url)``, when given, is called with the last
     hop's response headers before a single body byte is read, and with its
@@ -1264,7 +1288,7 @@ def download(
                 headers=_hop_headers(headers, secret_headers, current, url), timeout_s=timeout_s,
             )
             try:
-                following = _next_hop(status, location, current, redirects, url, keys)
+                following = _next_hop(status, location, current, redirects, url, keys, own_host=own_host)
             except BaseException:
                 _close(chunks)
                 raise

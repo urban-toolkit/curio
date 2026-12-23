@@ -353,11 +353,14 @@ export interface AgentChangePart
    *  "network.fix". */
   tool: string;
   /** What a node's code reads (a code change, a new node), or where a
-   *  selection took its values from; null for a selection taken off. */
+   *  selection took its values from; null for a selection taken off, and for
+   *  one of a map's tiles, which are rows of no data. */
   source?: AgentProposalSource | AgentSelectionSource | null;
   /** A selection's view: `*` for its node's one view, else an Autark view's id. */
   view?: string;
-  /** The key field a selection's values are of, and how many values it holds. */
+  /** The key field a selection's values are of, and how many values it holds:
+   *  of a map's tiles, how many tiles its values stand for, absent when the
+   *  map's document does not say their zoom. */
   field?: string;
   count?: number;
   kind: AgentChangeKind | string;
@@ -507,6 +510,11 @@ export interface AgentApplyResult {
   installedCoord?: string;
   /** dataset.install: the installed dataset. */
   installedDataset?: { id: string; name: string };
+  /** discovery.acquire: the dataset it brought into the Data Catalog, none
+   * while its job still runs. */
+  datasetId?: string | null;
+  /** discovery.acquire: that job, none when the dataset was there already. */
+  jobId?: string | null;
   /** package.install / package.draft.apply: the installed package. */
   installedPackage?: { dirName: string; name: string; replaced?: boolean };
   /** package.draft.apply (dev/89): the requested nodes inserted after the

@@ -16,6 +16,10 @@ the Data Catalog is its index, a Parquet table with one row per file:
 Rasters are indexed as GeoParquet with each tile's footprint, and so are
 photos and frames that carry a position. Nothing is written to the source.
 
+A photo a ``request`` source's service gives as map tiles is one row, which
+says which photo it is, where it lies and at which zoom a node reads it
+(:func:`photo_row`). None of its tiles is listed, and none is asked for.
+
 What each file says of itself is read by the read ``collection.probe``
 (``reads.read``), a batch of files at a time, in a process of its own while
 isolation is on, from the files the read takes open (:func:`described`). Its
@@ -45,9 +49,11 @@ from utk_curio.backend.app.discovery.application import probe as probing
 from utk_curio.backend.app.discovery.application.scan import MatchedFile, Noted, bounds_said, may_hold
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest, ResourceSpec
+from utk_curio.backend.app.discovery.domain.request_form import picture_tile
 from utk_curio.backend.app.discovery.domain.templates import compile_template
 from utk_curio.sandbox.reads import collection_index
 from utk_curio.sandbox.reads.collection_index import BLOCK_ONLY_COLUMNS
+from utk_curio.sandbox.util.collections import TILES_EXT
 
 PROBE_WORKERS = 4
 
@@ -596,6 +602,28 @@ def _joined(spec: ResourceSpec, template, on: str, found, paths, columns, dest: 
     return bool(answer["gps"]), dict(answer["summary"])
 
 
+def photo_row(spec: ResourceSpec, added: float) -> dict[str, Any]:
+    """The one row of *spec*, a photo its service gives as map tiles
+    (``spec.request``), added at the time *added*. Its ``file_id`` is that of
+    the tile shown as its picture (``request_form.picture_tile``), its ``ext``
+    says that it is no file (``TILES_EXT``), its ``zoom`` is the one a node
+    reads the photo at, and its footprint is where the photo lies."""
+    from shapely.geometry import box
+
+    tile = spec.request.tile
+    return {
+        "file_id": picture_tile(tile).file_id,
+        "relpath": spec.id,
+        "name": spec.name,
+        "ext": TILES_EXT,
+        "kind": "raster",
+        "zoom": tile.zoom,
+        "bytes": 0,
+        "mtime": _utc(added),
+        "geometry": box(*tile.bounds),
+    }
+
+
 def to_frame(spec: ResourceSpec, rows: list[dict[str, Any]]):
     """The index as a DataFrame, or a GeoDataFrame when rows have a place."""
     import pandas as pd
@@ -687,4 +715,12 @@ def collection_block_of(
     for key in ("sequences", "totalSeconds", "crs", "bounds"):
         if key in summary:
             block[key] = summary[key]
+    if spec.request is not None:
+        # What marks the dataset as a photo of map tiles
+        # (``datasets/domain/manifest.py``'s ``is_photo_of_tiles``), with what
+        # a page says of them. Its tiles are asked for by the source's own
+        # manifest, never by these.
+        tile = spec.request.tile
+        block["crs"] = ["EPSG:3857"]
+        block["tiles"] = {"size": tile.size, "zoom": tile.zoom, "minZoom": tile.min_zoom, "maxZoom": tile.max_zoom}
     return block

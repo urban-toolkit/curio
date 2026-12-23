@@ -83,10 +83,10 @@ def fixture_corpus(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _reset_discovery_process_state():
-    """The rate limiter, the WFS capabilities cache and the running caches are
-    module-level by design (each bounds a PROCESS), so they leak between tests
-    unless cleared."""
-    from utk_curio.backend.app.discovery.application import cache_collection
+    """The rate limiter, the WFS capabilities cache, the running caches and what
+    is known of map tiles are module-level by design (each bounds a PROCESS), so
+    they leak between tests unless cleared."""
+    from utk_curio.backend.app.discovery.application import cache_collection, source_tiles
     from utk_curio.backend.app.discovery.infrastructure import ratelimit
     from utk_curio.backend.app.discovery.providers import wfs
 
@@ -94,11 +94,13 @@ def _reset_discovery_process_state():
     ratelimit.download_slots.reset()
     wfs.WfsProvider.clear_cache()
     cache_collection.reset_running()
+    source_tiles.forget()
     yield
     ratelimit.limiter.reset()
     ratelimit.download_slots.reset()
     wfs.WfsProvider.clear_cache()
     cache_collection.reset_running()
+    source_tiles.forget()
 
 
 def workers_finish_first(monkeypatch) -> None:

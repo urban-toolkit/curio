@@ -48,7 +48,7 @@ _TOOLS = {
     ],
     "agent.curio.dataset-finder": [
         "Search the Data Catalog", "List the data portals", "Search the data portals",
-        "Read the dataflow", "Propose a download", "Propose adding a dataset",
+        "Read the dataflow", "Propose a download or an endpoint", "Propose adding a dataset",
     ],
     # Every tool it holds reads: its tries keep nothing.
     "agent.curio.generated-content-evaluator": [

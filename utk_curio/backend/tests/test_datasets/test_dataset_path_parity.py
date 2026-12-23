@@ -138,6 +138,27 @@ def test_the_scanner_finds_an_id_followed_by_options():
     )
 
 
+def test_a_photo_loaded_where_its_tiles_are_asked_for_is_a_use_of_its_dataset():
+    """A node may load its photo in the call that asks for its tiles,
+    ``curio_load_tiles(curio_load_collection("<id>"), ...)``. Every scanner
+    finds the id there as it does on a line of its own, the frontend's
+    included, and none takes a tile's id for a dataset's."""
+    from utk_curio.backend.app.agents.application import source_grounding
+    from utk_curio.backend.app.datasets.domain.code_refs import collection_ids_in_code, dataset_ids_in_code
+
+    catalog_calls = source_grounding._catalog_call_re(source_grounding.data_catalog_calls())
+    for code, named in (
+        ('rows = curio_load_tiles(curio_load_collection("data.x.photo"), bounds=(1, 2, 3, 4))', ["data.x.photo"]),
+        ("rows = curio_load_tiles( photo=curio_load_collection( 'data.x.photo' ), zoom=16)", ["data.x.photo"]),
+        ('rows = curio_load_tiles(curio_load_collection("data.x.photo"), ["16/16816/24357"])', ["data.x.photo"]),
+        ('rows = curio_load_tiles(input_0, tiles=["16/16816/24357"])', []),
+    ):
+        assert dataset_ids_in_code(code) == named, code
+        assert collection_ids_in_code(code) == named, code
+        assert [m.group(3) for m in catalog_calls.finditer(code)] == named, code
+        assert [i for _q, i in re.findall(_frontend_scanner(), code)] == named, code
+
+
 def test_sandbox_cap_matches_the_backend_cap():
     """The sandbox truncates ``dataset_paths`` independently of the backend.
 
