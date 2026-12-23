@@ -668,23 +668,34 @@ class TestNodeRuntimeRead:
         _, text = self._read({"nodeId": "n1"})
         assert json.loads(text)["contentChangedSinceRun"] is True
 
-    def test_a_map_nobody_has_written_did_not_change_since_it_drew(self, tmp_curio):
+    @pytest.mark.parametrize("content", ["", "{}"])
+    def test_a_map_nobody_has_written_did_not_change_since_it_drew(self, tmp_curio, content):
         """It drew the document Curio starts it with, which its content does not
-        hold until someone edits it. The document someone then writes is a
-        change."""
-        from utk_curio.backend.app.execution import runtime_journal
-
-        self._write_spec(content="", kind="curio.builtin/autk-grammar")
-        runtime_journal.record_browser_execution(
-            self.UKEY, self.PID, "n1", status="ok", code='{"map": {"layerRefs": []}}',
-        )
-        _, text = self._read({"nodeId": "n1"})
-        payload = json.loads(text)
-        assert payload["executedCodeSha256"] and payload["contentChangedSinceRun"] is False
+        hold until someone edits it, and reported none. The document someone
+        then writes is a change."""
+        self._write_spec(content=content, kind="curio.builtin/autk-grammar")
+        assert self._drawn_from("") is False
 
         self._write_spec(content='{"map": {"layerRefs": [{"dataRef": "input_0"}]}}', kind="curio.builtin/autk-grammar")
         _, text = self._read({"nodeId": "n1"})
         assert json.loads(text)["contentChangedSinceRun"] is True
+
+    def test_a_map_whose_document_was_taken_out_changed_since_it_drew(self, tmp_curio):
+        """What it drew is the document it held, not the one Curio starts it
+        with."""
+        self._write_spec(content="", kind="curio.builtin/autk-grammar")
+        assert self._drawn_from('{"map": {"layerRefs": [{"dataRef": "input_0"}]}}') is True
+
+    def _drawn_from(self, code: str) -> bool:
+        """Whether an agent reads that the node's content changed since the
+        browser drew it from *code*."""
+        from utk_curio.backend.app.execution import runtime_journal
+
+        runtime_journal.record_browser_execution(self.UKEY, self.PID, "n1", status="ok", code=code)
+        _, text = self._read({"nodeId": "n1"})
+        payload = json.loads(text)
+        assert payload["executedCodeSha256"]
+        return payload["contentChangedSinceRun"]
 
     def test_defaults_to_the_attached_node_and_missing_node_errors(self, tmp_curio):
         self._write_spec()

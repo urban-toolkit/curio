@@ -2176,14 +2176,14 @@ def execute_read_tool(
             if ran is not None and render is not None:
                 record["render"] = render
             executed_sha = record.get("executedCodeSha256")
-            current_sha = runtime_journal.normalized_code_sha256(str(node.get("content") or ""))
-            # A chart or a map nobody has written drew the document Curio starts
-            # it with, which its content does not hold.
-            drew_a_starter = ran is None and is_unwritten(node.get("content"))
+            content = node.get("content")
+            # A chart or a map nobody has written reports no content, whatever
+            # it drew (``hook/useNodeState.ts``), and may hold an empty document.
+            if ran is None and is_unwritten(content):
+                content = ""
+            current_sha = runtime_journal.normalized_code_sha256(str(content or ""))
             # Best-effort staleness signal: the run predates the current content.
-            record["contentChangedSinceRun"] = (
-                bool(executed_sha) and executed_sha != current_sha and not drew_a_starter
-            )
+            record["contentChangedSinceRun"] = bool(executed_sha) and executed_sha != current_sha
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)

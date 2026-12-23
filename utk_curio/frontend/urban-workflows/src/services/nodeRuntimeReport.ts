@@ -18,10 +18,11 @@ import { requestHeaders } from "../utils/requestHeaders";
  *   changed by its journal. Nothing here throws, nothing here is awaited by a
  *   caller, and a failed report is silent (it is logged at debug level only).
  * - **Deduplicated.** The same outcome re-rendered (a re-mount, a resize, a
- *   parent state change) reports once. The key is the node plus the outcome
- *   itself, so a real change always reports and a repeat never does.
- * - **The content is never sent.** A status, a short message, and a declared
- *   output type — the same rule `nodeRuntimeSummary` keeps for the chat path.
+ *   parent state change) reports once. The key is the node, the outcome and
+ *   the content that ran, so a real change always reports and a repeat never
+ *   does.
+ * - **The data is never sent.** A status, a short message, a declared output
+ *   type and the node's content, of which the journal keeps a digest.
  */
 
 /** The statuses the route accepts (the journal's own allowlist). */
@@ -57,7 +58,7 @@ const lastReported = new Map<string, string>();
 function fingerprint(report: NodeRuntimeReport): string {
   return `${report.status}::${(report.message ?? "").slice(0, MESSAGE_CHARS)}::${
     report.outputType ?? ""
-  }::${report.kind ?? ""}`;
+  }::${report.kind ?? ""}::${report.code ?? ""}`;
 }
 
 /** Forget a node's last report (a new project, or a deliberate re-report). */
