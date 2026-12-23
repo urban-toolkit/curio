@@ -97,11 +97,11 @@ from .test_dashboard_page_e2e import (
     CLIENT_ERROR_PATH,
     _NODES_STANDING_JS,
     _Visitor,
+    _beyond_viewer_runs,
     _catalog_ids,
     _client_error_report,
     _enter,
     _files_read,
-    _not_a_viewer_route,
     _project,
     _runs_started,
     _sent_results,
@@ -231,10 +231,6 @@ PINNED = ("steps", "add-building", *TILES)
 #: How long a run of the chain may take: the Python before the GPU steps, the
 #: page's GPU steps, then the Python after them, on a busy GPU runner.
 RUN_TIMEOUT_MS = 240000
-
-#: What an Autark map's database asks of the backend on any page it draws on:
-#: DuckDB's extensions, which Curio serves itself.
-_EXTENSIONS_RE = re.compile(r"^GET /file/vendor/duckdb-extensions/")
 
 #: What a tile with nothing yet says while a viewer's run makes it, title and
 #: hint (``NODE_EMPTY_COPY["upstream-running"]``).
@@ -620,11 +616,6 @@ def _start_answers(visitor: "_Visitor") -> list[tuple[int, str | None]]:
             run_id = None
         answers.append((int(status) if status.isdigit() else 0, run_id))
     return answers
-
-
-def _beyond_viewer_runs(visitor: "_Visitor") -> list[str]:
-    """What the visitor's page asked beyond a viewer's run and DuckDB's extensions."""
-    return [line for line in _not_a_viewer_route(visitor.asked) if not _EXTENSIONS_RE.match(line)]
 
 
 def _ran_since(visitor: "_Visitor", earlier: int) -> list[dict[str, str]]:
