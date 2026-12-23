@@ -553,6 +553,7 @@ class TestDirect:
         target = provider.download_url(old, None)
         assert (target.url, target.declared_format) == (now, ext)
         assert provider.download_url(old.partition("?")[0], None).url == now
+        assert provider.download_url(f"{old}&bom=true&format=true&delimiter=%3B", None).url == now
         assert provider.describe(old).resource.resource_id == old
 
     @pytest.mark.parametrize("link", [
@@ -561,8 +562,13 @@ class TestDirect:
         "https://data.cityofchicago.org/api/views/x8fc-8rcq/files/3f0b?filename=rows.csv",
         "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.rdf?accessType=DOWNLOAD",
         "https://example.org/data/rows.csv?from=/api/views/gc7n-mvxa/rows.csv",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.csv?query=select%20*%20limit%2010&accessType=DOWNLOAD",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.json?$where=year=2025",
+        "https://opendata.camden.gov.uk/api/views/gc7n-mvxa/rows.csv?max_rows=10",
     ])
     def test_any_other_link_downloads_as_it_is(self, link):
+        """One that asks the switched-off export for a part of the dataset
+        too: the file of today is all of it, and nothing would say so."""
         provider, _, _ = _provider("source.curio.direct-url@1")
         assert provider.download_url(link, None).url == link
 

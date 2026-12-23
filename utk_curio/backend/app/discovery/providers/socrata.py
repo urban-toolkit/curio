@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import re
+from urllib.parse import parse_qsl
 
 from utk_curio.backend.app.discovery.domain.errors import NoResults, ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.parameters import ParameterError
@@ -48,10 +49,14 @@ EXPORT_LIMIT = 2_147_483_647
 
 #: A link to the older export of a portal's views API, which Socrata switched
 #: off on every portal (it answers 410 since 2026-12-22): the portal, the
-#: dataset and the file's extension.
+#: dataset, the file's extension and what the link asks.
 _OLD_EXPORT_RE = re.compile(
-    r"^(https://[^/?#]+)/api/views/([a-z0-9]{4}-[a-z0-9]{4})/rows\.(csv|geojson|json)(?:[?#]|$)"
+    r"^(https://[^/?#]+)/api/views/([a-z0-9]{4}-[a-z0-9]{4})/rows\.(csv|geojson|json)(?:\?([^#]*))?(?:#|$)"
 )
+#: What such a link asks when it is for the whole dataset: how its file is
+#: written, as the portals' own pages ask it. Anything else, such as a
+#: ``query``, may ask for a part.
+_OLD_EXPORT_ASKS = frozenset({"accessType", "bom", "cacheBust", "date", "delimiter", "format", "fourfour"})
 
 #: Column types an area applies to: a point is tested with ``within_box``, a
 #: shape with ``intersects``.
@@ -109,9 +114,14 @@ def export_url(site: str, resource_id: str, ext: str) -> str:
 def current_link(url: str) -> str:
     """*url*, or, when it names the export Socrata switched off, where the same
     dataset's file is now. Other portals' catalogs still list such links, as
-    data.gov.uk does, and so do the pages people copy them from."""
+    data.gov.uk does, and so do the pages people copy them from. A link that
+    may ask for a part of the dataset stays as it is: the file is all of it."""
     old = _OLD_EXPORT_RE.match(url)
-    return export_url(*old.groups()) if old else url
+    if old is None:
+        return url
+    site, resource_id, ext, query = old.groups()
+    asked = {name for name, _value in parse_qsl(query or "", keep_blank_values=True)}
+    return url if asked - _OLD_EXPORT_ASKS else export_url(site, resource_id, ext)
 
 
 class SocrataProvider(BaseProvider):
