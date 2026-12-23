@@ -13326,6 +13326,546 @@
     "member": "1000041ae0005f25.jpg",
     "status": 200
   },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9756728.038433%2C5142683.263027%2C-9756422.29032%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15027",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008359000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9756728.038433%2C5142989.01114%2C-9756422.29032%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "13097",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008359000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9756728.038433%2C5143294.759253%2C-9756422.29032%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "14130",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008359000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9756728.038433%2C5143600.507366%2C-9756422.29032%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "14522",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008359000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9756728.038433%2C5143906.255479%2C-9756422.29032%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16074",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008359000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757033.786546%2C5142683.263027%2C-9756728.038433%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17125",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008358000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757033.786546%2C5142989.01114%2C-9756728.038433%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16121",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008358000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757033.786546%2C5143294.759253%2C-9756728.038433%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15015",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008358000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757033.786546%2C5143600.507366%2C-9756728.038433%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15754",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008358000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757033.786546%2C5143906.255479%2C-9756728.038433%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "14574",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008358000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757339.534659%2C5142683.263027%2C-9757033.786546%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17649",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008357000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757339.534659%2C5142989.01114%2C-9757033.786546%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16240",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008357000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757339.534659%2C5143294.759253%2C-9757033.786546%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15953",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008357000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757339.534659%2C5143600.507366%2C-9757033.786546%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15602",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008357000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757339.534659%2C5143906.255479%2C-9757033.786546%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "14970",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008357000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757645.282772%2C5142683.263027%2C-9757339.534659%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16338",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008356000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757645.282772%2C5142989.01114%2C-9757339.534659%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17433",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008356000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757645.282772%2C5143294.759253%2C-9757339.534659%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16628",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008356000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757645.282772%2C5143600.507366%2C-9757339.534659%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16513",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008356000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757645.282772%2C5143906.255479%2C-9757339.534659%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16369",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008356000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757951.030886%2C5142683.263027%2C-9757645.282772%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17846",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008355000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757951.030886%2C5142989.01114%2C-9757645.282772%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "18652",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008355000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757951.030886%2C5143294.759253%2C-9757645.282772%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17933",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008355000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757951.030886%2C5143600.507366%2C-9757645.282772%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16542",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008355000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9757951.030886%2C5143906.255479%2C-9757645.282772%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16324",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008355000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758256.778999%2C5142683.263027%2C-9757951.030886%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "18394",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008354000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758256.778999%2C5142989.01114%2C-9757951.030886%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17857",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008354000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758256.778999%2C5143294.759253%2C-9757951.030886%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17654",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008354000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758256.778999%2C5143600.507366%2C-9757951.030886%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17183",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008354000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758256.778999%2C5143906.255479%2C-9757951.030886%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "14672",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008354000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758562.527112%2C5142683.263027%2C-9758256.778999%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15473",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008353000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758562.527112%2C5142989.01114%2C-9758256.778999%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17399",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008353000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758562.527112%2C5143294.759253%2C-9758256.778999%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17254",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008353000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758562.527112%2C5143600.507366%2C-9758256.778999%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17426",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008353000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758562.527112%2C5143906.255479%2C-9758256.778999%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16620",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008353000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758868.275225%2C5142683.263027%2C-9758562.527112%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16933",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008352000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758868.275225%2C5142989.01114%2C-9758562.527112%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17984",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008352000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758868.275225%2C5143294.759253%2C-9758562.527112%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16989",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008352000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758868.275225%2C5143600.507366%2C-9758562.527112%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16772",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008352000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9758868.275225%2C5143906.255479%2C-9758562.527112%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17031",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008352000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759174.023338%2C5142683.263027%2C-9758868.275225%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "19043",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008351000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759174.023338%2C5142989.01114%2C-9758868.275225%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16866",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008351000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759174.023338%2C5143294.759253%2C-9758868.275225%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15966",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008351000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759174.023338%2C5143600.507366%2C-9758868.275225%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15470",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008351000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759174.023338%2C5143906.255479%2C-9758868.275225%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16771",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008351000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759479.771451%2C5142683.263027%2C-9759174.023338%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16216",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008350000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759479.771451%2C5142989.01114%2C-9759174.023338%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15868",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008350000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759479.771451%2C5143294.759253%2C-9759174.023338%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17657",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008350000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759479.771451%2C5143600.507366%2C-9759174.023338%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16102",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008350000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759479.771451%2C5143906.255479%2C-9759174.023338%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15703",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "110008350000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759785.519564%2C5142683.263027%2C-9759479.771451%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15914",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834f000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759785.519564%2C5142989.01114%2C-9759479.771451%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15655",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834f000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759785.519564%2C5143294.759253%2C-9759479.771451%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15042",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834f000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759785.519564%2C5143600.507366%2C-9759479.771451%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "16984",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834f000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9759785.519564%2C5143906.255479%2C-9759479.771451%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "15159",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834f000be47.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9760091.267678%2C5142683.263027%2C-9759785.519564%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "13947",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834e000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9760091.267678%2C5142989.01114%2C-9759785.519564%2C5143294.759253&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "12865",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834e000be4a.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9760091.267678%2C5143294.759253%2C-9759785.519564%2C5143600.507366&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "14230",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834e000be49.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9760091.267678%2C5143600.507366%2C-9759785.519564%2C5143906.255479&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "17792",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834e000be48.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9760091.267678%2C5143906.255479%2C-9759785.519564%2C5144212.003592&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/west-loop-windows.zip",
+    "headers": {
+      "Content-Length": "14769",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "11000834e000be47.jpg",
+    "status": 200
+  },
   "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9783939.620503%2C5009377.085697%2C-9705668.103539%2C5087648.602661&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
     "file": "cookcounty/tiles.zip",
     "headers": {
