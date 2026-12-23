@@ -201,7 +201,7 @@ function applyResult(result: { spec: any; outputs: SavedOutputRef[] }) {
 }
 
 /** Open the saved dataflow on a fresh canvas, signed in as *user* or as nobody. */
-async function reopen(user: UserContextValue | null) {
+async function openSaved(user: UserContextValue | null) {
   const canvas = (
     <ReactFlowProvider>
       <FlowProvider>
@@ -220,6 +220,11 @@ async function reopen(user: UserContextValue | null) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
   await flush();
+}
+
+/** Open the producer and its consumer, the producer's output restored. */
+async function reopen(user: UserContextValue | null) {
+  await openSaved(user);
 
   // The load built the canvas, and the producer counts as having run.
   expect(api.nodes.map((n: any) => n.id).sort()).toEqual([CONSUMER, PRODUCER].sort());
@@ -324,5 +329,44 @@ describe('reopening a saved dataflow', () => {
     expect(recorded).toEqual([
       expect.objectContaining({ node_id: PRODUCER, filename: PRODUCER_FILE, data_type: 'outputs' }),
     ]);
+  });
+});
+
+describe('a restored result below a node that saved none', () => {
+  // The table and the join of it with the rules were saved, the rules not.
+  function joinResponse() {
+    const node = (id: string, x: number, y: number) => ({ id, type: NODE_TYPE, x, y, content: `return '${id}'\n` });
+    const edge = (source: string, target: string, targetHandle = 'in') => ({
+      id: `${source}->${target}`, source, target, sourceHandle: 'out', targetHandle,
+    });
+    return {
+      ...loadResponse(),
+      spec: {
+        dataflow: {
+          name: 'Joined reopen',
+          task: '',
+          nodes: [node('table', 0, 0), node('rules', 0, 900), node('joined', 700, 0), node('report', 1400, 0)],
+          edges: [edge('table', 'joined'), edge('rules', 'joined', 'in_1'), edge('joined', 'report')],
+        },
+      },
+      outputs: ['table', 'joined'].map((id) => ({ node_id: id, filename: `art_${id}`, data_type: 'dataframe' })),
+    };
+  }
+
+  test.each<[string, string, string[]]>([
+    ['is reused once that node has run', "return 'rules'\n", ['joined', 'rules', 'table']],
+    ['is made again once that node has run with other code', 'return 2\n', ['rules', 'table']],
+  ])('%s', async (_label, code, reused) => {
+    mockGetProject.mockResolvedValue(joinResponse());
+    await openSaved(SIGNED_IN);
+
+    // The rules run alone, their result stamped with what they ran, as useNodeState stamps it.
+    Object.assign(api.nodes.find((n: any) => n.id === 'rules')!.data, { code, executedCode: code });
+    await act(async () => {
+      api.applyNewOutput({ nodeId: 'rules', output: { path: 'art_rules', dataType: 'dataframe' } });
+    });
+
+    const { body } = await playOnServer('report');
+    expect(Object.keys(body.reuse).sort()).toEqual(reused);
   });
 });

@@ -305,7 +305,7 @@ function Canvas({ data }: { data: any }) {
   const markNodeErroredRef = React.useRef((nodeId: string) => { mockMarkNodeErrored(nodeId); });
   const markNodeExecutedRef = React.useRef((_nodeId: string) => {});
   const scheduleInstallSyncRef = React.useRef((_nodeId: string) => {});
-  const emittedForInputRef = React.useRef(new Map<string, unknown>());
+  const emittedForInputRef = React.useRef(new Map());
   const reactFlow = React.useMemo(() => ({
     getNodes: () => nodesRef.current,
     getEdges: () => EDGES,

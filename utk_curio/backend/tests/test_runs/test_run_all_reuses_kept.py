@@ -19,6 +19,8 @@ browser's Run All asks it too, saying ``reuseKept``.
   automatic run of named nodes;
 - an editor's first Run All reuses none of the owner's outputs, and his second
   reuses his first one's;
+- a Play on a copy, its owner's Duplicate or another account's Save a copy,
+  runs its node alone, on the outputs the copy brought;
 - a reused output is saved as a run's is: a Save turned on since the first
   run, or a node played with other code in between and set back, whose
   reused output the dataflow saves again over the newer one, through the
@@ -441,6 +443,37 @@ def test_an_editors_first_run_all_reuses_none_of_the_owners_outputs_and_his_seco
 
     assert sandbox.sent() == [*CHAIN, *CHAIN], "bob's second Run All ran again what his first kept"
     assert _outputs(bobs_second) == _outputs(bobs_first)
+
+
+@pytest.mark.parametrize("copied_by", ["alice", "bob"], ids=["duplicate", "another-accounts-copy"])
+def test_a_play_on_a_copy_runs_its_node_alone_on_the_outputs_the_copy_brought(stored, client, people, copied_by):
+    """A copy brings the outputs its dataflow saved, so the canvas that opens
+    it hands a play those of the nodes above, and none of them runs again."""
+    nodes, edges = _chain()
+    project_id = _create(
+        client, people.tokens["alice"], [{**node, "saveOutputDataset": True} for node in nodes], edges,
+    )
+    made = _outputs(_run(client, people.tokens["alice"], project_id))
+    token = people.tokens[copied_by]
+    if copied_by == "alice":
+        copy = client.post(f"/api/projects/{project_id}/duplicate", headers=auth_headers(token))
+    else:
+        shown = client.get(f"/api/projects/{project_id}/shared", headers=auth_headers(token)).get_json()
+        copy = client.post("/api/projects", data=json.dumps({
+            "name": "Reuse (copy)", "spec": shown["spec"], "outputs": shown["outputs"], "copy_of": project_id,
+        }), headers=auth_headers(token))
+    assert copy.status_code == 201, copy.get_data(as_text=True)
+    copy_id = copy.get_json()["id"]
+    opened = _open(client, token, copy_id)
+    assert opened == made
+
+    played = _run(client, token, copy_id, target="read", reuse={
+        node: {"path": opened[node], "dataType": "dataframe"} for node in ("load", "draw")
+    })
+
+    assert played["status"] == "succeeded", played
+    assert stored.sent() == [*CHAIN, "read"], "the play ran a node whose output the copy brought"
+    assert stored.bodies["read"]["file_path"] == made["draw"]
 
 
 # ---------------------------------------------------------------------------

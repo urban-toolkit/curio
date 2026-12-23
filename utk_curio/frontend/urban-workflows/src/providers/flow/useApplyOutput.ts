@@ -2,7 +2,9 @@
 // project load restores, passed on the same way.
 import type React from "react";
 import type { ReactFlowInstance } from "reactflow";
+import { resultKeysOf } from "../../utils/references/runKeys";
 import type { IOutput, NodeExecOutcome } from "./flowTypes";
+import { madeFrom, type Emitted } from "./runLevels";
 import type { useGraphEdits } from "./useGraphEdits";
 
 export function useApplyOutput({
@@ -10,7 +12,7 @@ export function useApplyOutput({
     markNodeExecutedRef, scheduleInstallSyncRef, signalNodeExecDone,
 }: {
     propagateDownstreamInputs: ReturnType<typeof useGraphEdits>["propagateDownstreamInputs"];
-    emittedForInputRef: React.MutableRefObject<Map<string, unknown>>;
+    emittedForInputRef: React.MutableRefObject<Map<string, Emitted>>;
     reactFlow: ReactFlowInstance;
     setOutputs: (fnOrValue: ((prev: IOutput[]) => IOutput[]) | IOutput[]) => void;
     markNodeExecutedRef: React.MutableRefObject<(nodeId: string) => void>;
@@ -23,10 +25,14 @@ export function useApplyOutput({
             selectionEcho: newOutput.selectionEcho,
             selectionSource: newOutput.selectionSource,
         });
-        emittedForInputRef.current.set(
-            newOutput.nodeId,
-            reactFlow.getNode(newOutput.nodeId)?.data?.input,
-        );
+        const emitted = emittedForInputRef.current;
+        emitted.set(newOutput.nodeId, {
+            input: reactFlow.getNode(newOutput.nodeId)?.data?.input,
+            // An output that is no new result leaves what made the last one.
+            madeFrom: newOutput.ranNothing || newOutput.selectionEcho
+                ? emitted.get(newOutput.nodeId)?.madeFrom
+                : madeFrom(newOutput.nodeId, reactFlow.getEdges(), resultKeysOf(reactFlow.getNodes())),
+        });
 
         setOutputs((opts: any) => {
             let added = false;

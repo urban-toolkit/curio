@@ -9,6 +9,7 @@ import json
 
 from flask import Blueprint, Response, g, jsonify, request, stream_with_context
 
+from utk_curio.backend.app.collaboration import roles
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.runs import service
 from utk_curio.backend.app.runs.service import RunError
@@ -62,6 +63,12 @@ def start_run(project_id: str):
         )
     except RunError as exc:
         return _error(exc)
+    if not request.headers.get("Origin"):
+        # A program started it: a page sends its address, and follows the run it
+        # starts. The account's open canvases of the dataflow follow this one.
+        roles.tell_editors(project_id, "run_started", {
+            "projectId": project_id, "runId": run.id, "userId": g.user.id,
+        })
     return jsonify(service.run_payload(run, steps=True)), 202
 
 

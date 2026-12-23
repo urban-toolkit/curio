@@ -590,6 +590,9 @@ opens them again.
 
 **Run All** runs every node. A node's **Play** button, or Ctrl+Enter (Cmd+Enter
 on a Mac), runs that node and the nodes above it whose output is out of date.
+An output is out of date once something that made it changed: the code, a widget
+value, a selection or a connection of its node or of a node above it. A node run
+again with nothing changed leaves the outputs below it in use.
 
 A code node whose code, inputs, packages and the datasets it reads are those of
 a result you ran it to in the last 7 days, on the same version of Curio, shows

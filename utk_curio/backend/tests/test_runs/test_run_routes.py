@@ -226,6 +226,28 @@ class TestARunGoesOnWithNoBrowser:
         assert [k for k, _ in rebuilt] == ["run", "run_started", "step_finished", "step_finished", "run_finished"]
         assert rebuilt[-1][1]["status"] == "succeeded"
 
+    def test_open_canvases_are_told_of_a_programs_run_and_not_of_a_pages(
+        self, client, user_and_token, sandbox, monkeypatch,
+    ):
+        """A page sends its address with a start, and follows its run itself."""
+        from utk_curio.backend.app.collaboration import roles
+
+        user, token = user_and_token
+        told = []
+        monkeypatch.setattr(roles, "tell_editors", lambda *word, **_app: told.append(word))
+        project_id, _ = _create(client, token, [_node("a")])
+
+        by_page = client.post(f"/api/projects/{project_id}/runs", data="{}",
+                              headers={**_auth(token), "Origin": "http://localhost:8080"})
+        assert by_page.status_code == 202, by_page.get_data(as_text=True)
+        _wait(by_page.get_json()["id"])
+        run_id = _start(client, token, project_id).get_json()["id"]
+        _wait(run_id)
+
+        assert [word for word in told if word[1] == "run_started"] == [
+            (project_id, "run_started", {"projectId": project_id, "runId": run_id, "userId": user.id}),
+        ]
+
 
 class TestRefusals:
     def test_a_second_start_while_it_runs_names_the_running_run(self, client, user_and_token, sandbox):
