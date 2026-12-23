@@ -13,6 +13,7 @@ import { defaultSpecText } from '../../utils/vegaDefaultSpec';
 import { geoProjection } from '../../utils/vegaGeoSpec';
 import { parseGeoDataframeWithGeometry } from '../../utils/parsing';
 import { isEmptySpecBuffer } from '../../utils/starterSpec';
+import { emptyReasonMessage } from '../../utils/nodeEmptyState';
 import { toRows } from '../../utils/rowSource';
 import { resolveGeometryField } from '../../utils/geometryField';
 import { readGrammarInput, type GrammarInput } from '../../utils/grammarInput';
@@ -61,7 +62,7 @@ export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
 
   // A starter spec chosen from the arriving input's column types, the way
   // every grammar node fills an empty editor (hook/useStarterSpec).
-  const generatedSpec = useStarterSpec({
+  const { starter: generatedSpec, choosing } = useStarterSpec({
     input: data.input,
     buffer: nodeState.code,
     written: data.defaultCode,
@@ -137,6 +138,8 @@ export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
   const appliedRef = useRef<{ spec: string; stacked: boolean; redraw?: GrammarRedraw; key: string } | null>(null);
   const draw = async (spec: string, how?: typeof AS_A_RELABEL) => {
     try {
+      // Compiled, an empty spec is refused with every row of the input in the message.
+      if (isEmptySpecBuffer(spec)) throw new Error(emptyReasonMessage('no-spec'));
       const counts = await handleCompileGrammar(spec, how);
       if (how) reportRedrawn(counts);
       else reportDrawn(counts);
@@ -199,6 +202,7 @@ export const useVegaBehavior: NodeBehaviorHook = (data, nodeState) => {
     defaultValueOverride: generatedSpec,
     // And it is a starter, not the chart's spec, until someone edits it.
     ...(generatedSpec !== undefined ? { defaultValueIsStarter: true } : {}),
+    ...(choosing ? { choosingStarter: true } : {}),
     setOutputCallbackOverride: setOutputFromOutside,
   };
 };

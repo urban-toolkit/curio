@@ -6,8 +6,9 @@ once the package runs another model:
    their windows (``curio_load_tiles(input_0, tiles=["17/33632/48718", ...],
    zoom=19, most=...)``); a Python Computation with the code in
    ``recording_node.txt``; and a Data Export. Run it, and press **Download**.
-2. See that the photo's tiles of zoom 17 are recorded for every window, in the
-   sets ``scripts/record_discovery_fixtures.py`` reads.
+2. See that a run of the tests has tiles to read in every window
+   (``PhotoService.of_a_run``): its 16 of zoom 19 come with Curio, or its tile
+   of zoom 17 is recorded. ``scripts/record_discovery_fixtures.py`` keeps both.
 3. Run this with the area's name, the photo's source in ``discovery/`` and the
    file, which writes the area's zip here::
 
@@ -28,26 +29,30 @@ from PIL import Image
 
 from utk_curio.backend.tests._support.tile2net_answers import HERE
 from utk_curio.backend.tests.test_frontend.utils.photos import PhotoService
-from utk_curio.common.tile_grid import tile_of_id
+from utk_curio.common.tile_grid import tiles_of_ids
 
 
-def small(picture: bytes) -> bytes:
-    """*picture*, a tile's, in 16 by 16 pixels, as a PNG."""
+def small(photo: PhotoService, window: str) -> bytes:
+    """The picture of *window* that a run of the tests reads of *photo*, 16
+    tiles of zoom 19, in 16 by 16 pixels, as a PNG."""
+    whole = Image.new("RGB", (1024, 1024))
+    for tile in tiles_of_ids([window], 19).listed(16):
+        picture, _ext = photo.of_a_run(tile)
+        whole.paste(Image.open(io.BytesIO(picture)).convert("RGB"), (tile.x % 4 * 256, tile.y % 4 * 256))
     held = io.BytesIO()
-    Image.open(io.BytesIO(picture)).convert("RGB").resize((16, 16), Image.BOX).save(held, "PNG", optimize=True)
+    whole.resize((16, 16), Image.BOX).save(held, "PNG", optimize=True)
     return held.getvalue()
 
 
 def pack(path: Path, source: str, answers: str | Path) -> None:
     """Writes an area's zip at *path* from the CSV *answers*, a row a window, with
-    the picture of each window from the tiles recorded of the photo of *source*."""
+    the picture of each window from the photo of *source* (:func:`small`)."""
     photo = PhotoService(source)
     with zipfile.ZipFile(path, "w") as kept:
         kept.comment = source.encode("utf-8")
         for row in pd.read_csv(answers).itertuples():
-            picture, _kind = photo.picture(tile_of_id(row.window))
             parts = {
-                "photo": small(picture), "classes": base64.b64decode(row.classes),
+                "photo": small(photo, row.window), "classes": base64.b64decode(row.classes),
                 "confidence": base64.b64decode(row.confidence),
             }
             for part, png in parts.items():

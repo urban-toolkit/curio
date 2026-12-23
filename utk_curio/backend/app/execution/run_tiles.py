@@ -34,7 +34,7 @@ from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
 from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
-from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
+from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN, Why
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound, SourceNotFound
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
 from utk_curio.backend.app.execution import tile_calls, tile_words
@@ -222,19 +222,21 @@ def stored_on(slot: int, file_path: Any, data_type: str, input_slots: Sequence[i
 
 def read_first_row(
     name: str, *, session_id: str | None, saved_path: str | None = None, account: str | None,
-    owners: Iterable[str] = (),
+    owners: Iterable[str] = (), alone: bool = False,
 ) -> Mapping[str, Any] | None:
     """The first row of the stored table *name*, its cells by column, read under
     *session_id*, or from *saved_path*, for *account* and *owners*, as a run
     reads that input (``node_exec.read_artifact_value``). None for a raster, a
-    list, an empty table, or anything else the sandbox gives no row of."""
+    list, an empty table, or anything else the sandbox gives no row of, and,
+    for a row that must be *alone*, for a table of several."""
     from utk_curio.backend.app.projects.output_reads import MatchRefused, OutputRead, OutputTooLarge, output_rows
 
     read = OutputRead(file_name=name, session=session_id, saved_path=saved_path, owners=list(owners))
     try:
-        return output_rows(read, {"at": 0}, FIRST_ROW_MAX_BYTES, account=account).get("cells")
+        answer = output_rows(read, {"at": 0}, FIRST_ROW_MAX_BYTES, account=account)
     except (MatchRefused, OutputTooLarge):
         return None
+    return None if alone and answer.get("count") != 1 else answer.get("cells")
 
 
 # -- the photo in the Data Catalog --------------------------------------------
@@ -333,12 +335,19 @@ def _load(downloads: list[_Download], asker: Asker, stopped: Callable[[], bool])
 
 def _progress(coming: list[_Download]) -> Callable[[], None]:
     """What tells how many tiles are here of the photos *coming*, which have some
-    to come. It tells nothing when there are none."""
+    to come, and why the count stands still, while those that are left are all
+    held back. It tells nothing when there are none."""
     if not coming:
         return lambda: None
     names = " and ".join(dict.fromkeys(each.photo.name for each in coming))
     meter = left_out_files.tile_meter(names, sum(each.count.total for each in coming))
-    return lambda: meter.at(sum(each.count.answered for each in coming))
+
+    def tell() -> None:
+        held = [each.held_back for each in coming if each.is_going]
+        note = tile_words.held_back(held[0]) if held and all(held) else ""
+        meter.at(sum(each.count.answered for each in coming), note=note)
+
+    return tell
 
 
 @contextmanager
@@ -373,6 +382,8 @@ class _Download:
         self._run: str | None = None
         self._left: list[Tile] = []
         self._waiting = 0
+        #: Why none of those is on its way, as the queue last answered.
+        self.held_back: Why | None = None
 
     def read_from(self, entry: InCatalog, tiles: list[Tile]) -> None:
         """Add the *tiles* that the calls about the dataset *entry* name."""
@@ -407,6 +418,7 @@ class _Download:
         with _asking(self.photo):
             came = source_tiles.ask(self._run, more)
         self._waiting += len(more) - len(came.here) - len(came.none) - len(came.missing)
+        self.held_back = came.held_back
         self.here.update(came.here)
         self.none.update(came.none)
         self.missing.update(came.missing)

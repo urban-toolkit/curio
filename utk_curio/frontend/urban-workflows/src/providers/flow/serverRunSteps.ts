@@ -7,6 +7,9 @@ import type { NodeOutput } from "../../hook/useNodeState";
 import type { RunEvent, RunStatus, RunStep, StepRole, StepStatus } from "../../services/runs/runsApi";
 import type { IOutput } from "./flowTypes";
 import { directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
+import { isAutarkNodeType } from "../../registry/declaredNodes";
+import { getFlowNodeCanonicalType } from "../../utils/flowNodeCanonicalType";
+import { nobodyHasWritten } from "../../utils/starterSpec";
 
 /** What a node shows when Stop ended the run while it was executing. */
 export const STOPPED_MESSAGE = "Stopped before this node finished, so its result was not kept.";
@@ -110,6 +113,17 @@ export function replyFromRecord(step: RunStep): any {
 }
 
 /**
+ * The maps nobody has written that show no outcome yet: a run draws them,
+ * from the document Curio starts them with (hook/useStarterSpec).
+ */
+export function undrawnMaps(nodes: Node[]): Set<string> {
+  return new Set(nodes
+    .filter(({ type, data }) => isAutarkNodeType(getFlowNodeCanonicalType({ type, data }))
+      && nobodyHasWritten(data ?? {}) && !data?.output?.code)
+    .map(({ id }) => id));
+}
+
+/**
  * The nodes a tab runs once the server's part has ended: every node only a
  * browser can run, every node that waited for one, and the nodes the run
  * forwarded above them. A forwarded node passes its data on in the canvas, a
@@ -122,12 +136,14 @@ export function replyFromRecord(step: RunStep): any {
  *
  * *played* is the node a play ran up to, or the nodes a run of several ran
  * (#845). When the run only forwarded one of them (a chart, say), the browser
- * still runs it, as its play button would.
+ * still runs it, as its play button would. It runs too the maps of *undrawn*
+ * above them, which the run forwarded and the canvas has yet to draw.
  */
 export function browserWalk(
   steps: Map<string, TrackedStep>,
   edges: Edge[],
   played?: string | readonly string[] | null,
+  undrawn: ReadonlySet<string> = new Set(),
 ): string[] {
   const targets = played == null ? [] : typeof played === "string" ? [played] : [...played];
   const walk = new Set<string>();
@@ -138,12 +154,17 @@ export function browserWalk(
   for (const target of targets) {
     if (steps.get(target)?.status === "forwarded") walk.add(target);
   }
-  if (!walk.size) return [];
   const predecessors = new Map<string, string[]>();
   for (const edge of directedEdgesOf(edges)) {
     const list = predecessors.get(edge.target) ?? [];
     list.push(edge.source);
     predecessors.set(edge.target, list);
+  }
+  // The set grows as it is walked, up to the sources.
+  const above = new Set(undrawn.size ? targets : []);
+  for (const nodeId of above) {
+    if (undrawn.has(nodeId) && steps.get(nodeId)?.status === "forwarded") walk.add(nodeId);
+    for (const source of predecessors.get(nodeId) ?? []) above.add(source);
   }
   const queue = [...walk];
   while (queue.length) {

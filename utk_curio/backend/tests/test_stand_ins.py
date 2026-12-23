@@ -5,6 +5,7 @@ the stack.
 A test that opens such a dataflow enters one block, ``stand_ins_in_place``.
 Inside it the model's stand-in, the map tiles the dataflow's nodes read and the
 photo's service are there; after it, whatever happened inside, none of them is.
+The tiles that come with Curio are not put there: a run finds them.
 The tiles are those the nodes' code asks for, however it names them, and the
 comparison run hands them to the sandbox. Browser-free, so it lives in the unit
 sweep, as ``test_photos_in_a_page.py`` does.
@@ -22,6 +23,8 @@ from urllib.error import HTTPError
 import pytest
 import requests
 
+from utk_curio.backend.app.common.asker import Asker
+from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.app.discovery.domain.request_form import request_digest
 from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
 from utk_curio.backend.tests._support import tile2net_answers
@@ -38,8 +41,8 @@ REPO = Path(__file__).resolve().parents[3]
 PHOTO, MODEL = "data.cookcounty.aerial-photo-2025", "model.curio.tile2net@1"
 
 #: A recorded tile of the photo, the sixteen two zooms finer on the same ground,
-#: and their box.
-WINDOW = "17/33632/48718"
+#: none of which comes with Curio, and their box.
+WINDOW = "17/33632/48715"
 SIXTEEN = [tile.tile_id for tile in tiles_of_ids([WINDOW], 19).listed(16)]
 BOX = tile_of_id(WINDOW).degrees
 #: What a node of the tests is given: a tag that holds the sixteen, and a widget.
@@ -105,8 +108,9 @@ EXAMPLES = {
 
 
 @pytest.mark.parametrize("example", EXAMPLES)
-def test_every_tile_a_shipped_dataflow_reads_is_cut_from_a_recorded_one(example):
-    """Which is what a new example's own tile sets add."""
+def test_every_tile_a_shipped_dataflow_reads_is_inside_a_recorded_one(example):
+    """The one two zooms out, which its maps draw, and which a tile that does not
+    come with Curio is cut from. A new example's own tile sets add it."""
     _dataset, source, photo = declared_photo(EXAMPLES[example])
     service = PhotoService(source.dir_name, photo.id)
     for z, x, y in {(tile.z - 2, tile.x // 4, tile.y // 4) for tile in tiles_read(EXAMPLES[example])}:
@@ -120,9 +124,9 @@ def test_every_tile_a_shipped_dataflow_reads_is_cut_from_a_recorded_one(example)
 @pytest.fixture()
 def stack(client, user_and_token, tmp_path, monkeypatch) -> SimpleNamespace:  # noqa: F811
     """The app where the stand-ins call a stack: the *entered* block of a
-    dataflow that lacks everything, on the *page* it is given, the folder of the
-    *package* in the stack's catalog, and the pictures *there* of the sixteen
-    tiles."""
+    dataflow that lacks everything, or of the one named, on the *page* it is
+    given, the folder of the *package* in the stack's catalog, and the pictures
+    *there* of the sixteen tiles, or of those named."""
     catalog = tmp_path / "packages"
     shutil.copytree(REPO / "packages" / MODEL, catalog / MODEL, ignore=shutil.ignore_patterns("models", "__pycache__"))
     monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(catalog))
@@ -141,9 +145,9 @@ def stack(client, user_and_token, tmp_path, monkeypatch) -> SimpleNamespace:  # 
     _dataset, source, photo = declared_photo(spec)
     digest = request_digest(source.provider.base_url, photo.request)
     return SimpleNamespace(
-        package=catalog / MODEL, page=Page(), photo=PhotoService(source.dir_name, photo.id),
-        entered=lambda page: stand_ins.stand_ins_in_place(page, "http://stack", user_and_token[1], spec),
-        there=lambda: [held[0] for tile in SIXTEEN if (held := picture_of(digest, tile_of_id(tile)))],
+        package=catalog / MODEL, page=Page(), photo=PhotoService(source.dir_name, photo.id), digest=digest,
+        entered=lambda page, spec=spec: stand_ins.stand_ins_in_place(page, "http://stack", user_and_token[1], spec),
+        there=lambda ids=SIXTEEN: [held[0] for tile in ids if (held := picture_of(digest, tile_of_id(tile)))],
     )
 
 
@@ -162,6 +166,26 @@ def test_what_ci_lacks_is_in_place_inside_the_block_and_gone_after_it(stack):
         assert set(tile2net_answers.files().values()) <= set(planted.values())
 
     assert stack.there() == [] and _files(stack.package) == shipped
+
+
+def test_the_tiles_that_come_with_curio_are_left_for_a_run_to_find_and_gone_after_the_block(stack):
+    """Of a dataflow that reads others too, which are put there. One that an
+    earlier test left goes first."""
+    window = "17/33632/48718"
+    ship = [tile.tile_id for tile in tiles_of_ids([window], 19).listed(16)]
+    spec = _dataflow(NAMED["a tag"], f'input_0, tiles=["{window}"], zoom=19')
+    tile_store.keep(stack.digest, tile_of_id(ship[0]), b"left behind", "jpg")
+
+    with stack.entered(stack.page, spec):
+        assert (len(stack.there()), stack.there(ship)) == (16, [])
+        photo = source_tiles.PhotoId(stack.photo.source, "photo")
+        begun = source_tiles.begin(photo, Asker("the tests", False), map(tile_of_id, [*SIXTEEN, *ship]))
+        assert (len(begun.here), begun.new) == (32, ())
+        for ids in (SIXTEEN, ship):
+            assert stack.there(ids) == [stack.photo.of_a_run(tile_of_id(tile))[0] for tile in ids]
+        assert stack.there(ship) == [stack.photo.shipped[tile_of_id(tile).file_id][0] for tile in ship]
+
+    assert stack.there() == stack.there(ship) == []
 
 
 def test_a_test_that_fails_leaves_nothing_in_place_and_fails_with_its_own_words(stack):

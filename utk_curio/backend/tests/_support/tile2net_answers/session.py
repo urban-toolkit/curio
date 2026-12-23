@@ -42,9 +42,9 @@ class RecordedSession:
         if away > FARTHEST:
             raise ValueError(
                 f"Tile2Net's answer for this window was not recorded: the nearest recorded window, {window}, is "
-                f"{away:.3f} away, and {FARTHEST} is the farthest. The windows of a recorded area are known on the "
-                "tiles the tests plant of it. utk_curio/backend/tests/_support/tile2net_answers/record.py says how to "
-                "record another."
+                f"{away:.3f} away, and {FARTHEST} is the farthest. The windows of a recorded area are known by the "
+                "tiles a run of the tests reads there. utk_curio/backend/tests/_support/tile2net_answers/record.py "
+                "says how to record another."
             )
         classes, confidence = self._pixels(f"{window}/classes.png"), self._pixels(f"{window}/confidence.png")
         side = len(classes) // len(confidence)

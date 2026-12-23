@@ -12750,6 +12750,42 @@
     "member": "130020d83002f930.jpg",
     "status": 200
   },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142683.263027%2C-9754282.053528%2C5142759.700055&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "16689",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f92f.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142759.700055%2C-9754282.053528%2C5142836.137083&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "15841",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f92e.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142836.137083%2C-9754282.053528%2C5142912.574112&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "13259",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f92d.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754358.490556%2C5142912.574112%2C-9754282.053528%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "15805",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d83002f92c.jpg",
+    "status": 200
+  },
   "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142377.514914%2C-9754282.053528%2C5142530.38897&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
     "file": "cookcounty/tiles.zip",
     "headers": {
@@ -12804,6 +12840,42 @@
     "member": "130020d82002f930.jpg",
     "status": 200
   },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142683.263027%2C-9754358.490556%2C5142759.700055&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "14092",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f92f.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142759.700055%2C-9754358.490556%2C5142836.137083&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "14578",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f92e.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142836.137083%2C-9754358.490556%2C5142912.574112&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "13663",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f92d.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754434.927584%2C5142912.574112%2C-9754358.490556%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "12297",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d82002f92c.jpg",
+    "status": 200
+  },
   "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142377.514914%2C-9754434.927584%2C5142453.951942&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
     "file": "cookcounty/tiles.zip",
     "headers": {
@@ -12838,6 +12910,42 @@
       "Content-Type": "image/jpeg"
     },
     "member": "130020d81002f930.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142683.263027%2C-9754434.927584%2C5142759.700055&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "11873",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f92f.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142759.700055%2C-9754434.927584%2C5142836.137083&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "11915",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f92e.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142836.137083%2C-9754434.927584%2C5142912.574112&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "15320",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f92d.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754511.364613%2C5142912.574112%2C-9754434.927584%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "15677",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d81002f92c.jpg",
     "status": 200
   },
   "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5140237.278122%2C-9753364.809188%2C5141460.270574&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
@@ -13000,6 +13108,42 @@
       "Content-Type": "image/jpeg"
     },
     "member": "110008360000be4b.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142683.263027%2C-9754511.364613%2C5142759.700055&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "13162",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f92f.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142759.700055%2C-9754511.364613%2C5142836.137083&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "16334",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f92e.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142836.137083%2C-9754511.364613%2C5142912.574112&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "15357",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f92d.jpg",
+    "status": 200
+  },
+  "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754587.801641%2C5142912.574112%2C-9754511.364613%2C5142989.01114&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {
+    "file": "cookcounty/not-shipped.zip",
+    "headers": {
+      "Content-Length": "16083",
+      "Content-Type": "image/jpeg"
+    },
+    "member": "130020d80002f92c.jpg",
     "status": 200
   },
   "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage?bbox=-9754893.549754%2C5141460.270574%2C-9754587.801641%2C5141766.018687&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image": {

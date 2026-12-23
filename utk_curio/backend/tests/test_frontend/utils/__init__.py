@@ -339,6 +339,7 @@ from .stand_ins import (  # noqa: F401
     declared_photo,
     tiles_read,
     tiles_under,
+    take_out_photo_tiles,
     photo_tiles_planted,
     stand_ins_in_place,
     declared_bucket_collections,

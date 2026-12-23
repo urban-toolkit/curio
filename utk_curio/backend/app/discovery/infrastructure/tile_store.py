@@ -16,11 +16,16 @@ A tile is here for ``runs/kept.py``'s ``KEPT_DAYS`` after it was fetched, used o
 not: past them the next run that reads it fetches it again, and the sweep of the
 runs' outputs removes its file too (:func:`sweep`). When a tile was fetched is
 its file's modification time.
+
+Tiles that come with Curio are in a zip beside their source's manifest
+(:func:`shipped_zip`). A run that reads one which is not here has it taken out of
+there (:func:`unpack`) and not fetched. From then on it is a tile like any other.
 """
 
 from __future__ import annotations
 
 import contextlib
+import logging
 import os
 import re
 import stat
@@ -30,11 +35,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Iterator
 
+from utk_curio.backend.app.common import safe_archive
 from utk_curio.backend.app.common.owner_only_file import ensure_private_dir
 from utk_curio.backend.app.common.user_storage import curio_root
 from utk_curio.common.tile_files import EXTS, FOLDER, file_name, is_digest, shard
 from utk_curio.common.tile_grid import Tile
 from utk_curio.sandbox.isolation import exec_folders
+
+log = logging.getLogger(__name__)
 
 #: How long past its time a file stays: a tile's, which a run that found it here
 #: just before has yet to link (``sandbox/util/staging.py``), and an unfinished
@@ -128,6 +136,31 @@ def keep(digest: str, tile: Tile, data: bytes, ext: str) -> Held:
     return Held(ext, len(data))
 
 
+def shipped_zip(source: Path, digest: str) -> Path:
+    """Where the tiles of a photo that come with Curio are, when some do: in
+    the folder of its *source*, each under its file's name here."""
+    return source / "tiles" / f"{digest}.zip"
+
+
+def unpack(digest: str, shipped: Path, tiles: Iterable[Tile]) -> dict[Tile, Held]:
+    """Keep those of *tiles* that the zip *shipped* holds, and say what they
+    are. One that cannot be read holds none, and the log says why. Once the
+    system writes no more, the others are left to be fetched, which says why."""
+    came = {}
+    try:
+        with safe_archive.open_zip(shipped) as zipped:
+            names = set(zipped.namelist())
+            for tile in tiles:
+                for ext in EXTS:
+                    if (name := file_name(tile, ext)) in names:
+                        came[tile] = keep(digest, tile, zipped.read(name), ext)
+    except (FileNotFoundError, TileNotKept):
+        pass  # no tile of this photo comes with Curio, or the disk is full
+    except Exception:  # noqa: BLE001 - whatever is wrong with it, a run can fetch its tiles
+        log.exception("could not read the map tiles in %s", shipped)
+    return came
+
+
 def sweep() -> int:
     """Remove each tile's file, and each unfinished one, whose time was up
     :data:`LATE_S` ago; how many tiles went."""
@@ -188,5 +221,6 @@ def _entries(path) -> Iterator[os.DirEntry]:
 
 
 __all__ = [
-    "EXTS", "FOLDER", "Held", "LATE_S", "TileNotKept", "count", "file_name", "file_of", "held", "keep", "root", "sweep",
+    "EXTS", "FOLDER", "Held", "LATE_S", "TileNotKept", "count", "file_name", "file_of", "held", "keep", "root",
+    "shipped_zip", "sweep", "unpack",
 ]

@@ -528,14 +528,22 @@ def accepts(name: str, spec: str, version: str) -> bool:
         return True  # unparseable — let pip be the authority
 
 
+def _libraries_in(target_dir) -> list:
+    """The distributions a ``--target`` tree holds, those of its
+    ``*.dist-info`` folders, the tree listed now. Python's own listing,
+    ``importlib.metadata.distributions``, is kept by the folder's time, which
+    two changes within one tick of the disk's clock leave the same."""
+    from importlib.metadata import Distribution
+
+    return [Distribution.at(info) for info in Path(target_dir).glob("*.dist-info")]
+
+
 def tree_versions(target_dir) -> dict[str, str]:
     """The version of each distribution a ``--target`` tree holds, by PEP 503
     name: those its ``*.dist-info`` folders record. A folder whose metadata
     does not read is left out."""
-    from importlib.metadata import distributions
-
     found: dict[str, str] = {}
-    for dist in distributions(path=[str(target_dir)]):
+    for dist in _libraries_in(target_dir):
         try:
             name, version = dist.metadata["Name"], dist.version
         except Exception:  # noqa: BLE001 - a broken dist-info records no version to go by
@@ -570,7 +578,6 @@ def copies_this_interpreter_meets(declared: Mapping[str, Iterable[str]], target_
     requirement on it of the distributions the tree keeps, sorted; *keep*
     names libraries whose copies stay whatever their versions. A copy that a
     distribution the tree keeps needs at a version the image's is not stays."""
-    from importlib.metadata import distributions
     from packaging.requirements import InvalidRequirement, Requirement
 
     in_tree = tree_versions(target_dir)
@@ -578,7 +585,7 @@ def copies_this_interpreter_meets(declared: Mapping[str, Iterable[str]], target_
     # Each distribution of the tree, with what it requires here (its
     # requirements whose markers hold, none of an extra).
     needs: list[tuple[str, str, object]] = []
-    for dist in distributions(path=[str(target_dir)]):
+    for dist in _libraries_in(target_dir):
         try:
             requirer, lines = _canonical_dist_name(dist.metadata["Name"] or ""), dist.requires or []
         except Exception:  # noqa: BLE001 - a broken dist-info requires nothing to go by
@@ -1344,7 +1351,9 @@ def import_failure(name: str) -> Optional[str]:
 
 def is_satisfied(name: str, spec: str) -> bool:
     """Public wrapper over :func:`_is_satisfied` for callers outside this
-    module (e.g. the ``/api/packages/workflow-deps/check`` route)."""
+    module (e.g. the review of a package's draft, ``builder/deps.py``). It
+    reads this interpreter alone: where an account's node code finds a
+    library is ``provisioning.node_code_finds``."""
     return _is_satisfied(name, spec)
 
 
@@ -1880,11 +1889,9 @@ def _target_dist_infos(target_dir: Path, name: str) -> list[Path]:
     a surviving stale one makes :func:`import_failures_in` report a library as
     installed after it has been removed.
     """
-    from importlib.metadata import distributions
-
     wanted = _canonical_dist_name(name)
     found: list[Path] = []
-    for dist in distributions(path=[str(target_dir)]):
+    for dist in _libraries_in(target_dir):
         try:
             dist_name = dist.metadata["Name"]
         except Exception:

@@ -167,12 +167,62 @@ def _node_import_failures(user_key: str, deps) -> dict[str, str]:
 
     The shared interpreter is asked first, since its verdicts are memoised;
     only the libraries it fails go to the account's tree, whose probe is a
-    subprocess every time."""
-    failures = _import_failures_or_silence(deps)
+    subprocess every time (:func:`failures_in_node_code`)."""
+    return failures_in_node_code(user_key, _import_failures_or_silence(deps))
+
+
+def failures_in_node_code(user_key: str, failures: dict[str, str]) -> dict[str, str]:
+    """Those of *failures*, the shared interpreter's verdict on some
+    libraries, that *user_key*'s node code meets too: under fork isolation
+    the account's own tree is in front of that interpreter, and its verdict
+    on them is the one that counts."""
     if (failures and packages_backend_runtime.per_user_node_envs()
             and packages_backend_runtime.user_node_overlay_dir(user_key).is_dir()):
         return node_overlay_import_failures(user_key, sorted(failures))
     return failures
+
+
+def _found_with(tree):
+    """``finds(name, spec)``: whether code that imports from the shared
+    interpreter, with the folder *tree* in front of it when there is one,
+    finds the library *name* at a version the range *spec* accepts. The
+    folder is read once, here, for every library asked about."""
+    in_tree = {} if tree is None else packages_pip_runner.tree_versions(tree)
+
+    def finds(name: str, spec: str) -> bool:
+        version = packages_pip_runner.version_in_front(name, None, in_tree)
+        return version is not None and packages_pip_runner.accepts(name, spec, version)
+
+    return finds
+
+
+def node_code_finds(user_key: str):
+    """:func:`_found_with` for *user_key*'s node code, which under fork
+    isolation has the account's own tree in front, as
+    :func:`_node_import_failures` asks whether it imports."""
+    return _found_with(packages_backend_runtime.user_node_overlay_dir(user_key)
+                       if packages_backend_runtime.per_user_node_envs() else None)
+
+
+def missing_libraries(user_key: str, dir_name: str, py_deps: dict, destination: str, finds) -> set[str]:
+    """The names of *py_deps*, the python libraries the package *dir_name*
+    declares, that are not there where its install put them, which
+    *destination* says (:func:`backend_runtime.dep_destinations`): all of
+    them while the overlay its handlers import from is not built, else each
+    one the handlers do not find with it, as after an install that was cut
+    short; and each one its nodes' code does not find (*finds*,
+    :func:`node_code_finds`).
+
+    An overlay is not asked about where this Curio runs no package's server
+    code, as no install builds one there."""
+    missing: set[str] = set()
+    if destination in ("overlay", "both") and packages_server_code.runs_here():
+        overlay = packages_backend_runtime.built_overlay(user_key, dir_name)
+        handlers_find = overlay and _found_with(overlay)
+        missing.update(name for name, spec in py_deps.items() if not (handlers_find and handlers_find(name, spec)))
+    if destination in ("host", "both"):
+        missing.update(name for name, spec in py_deps.items() if not finds(name, spec))
+    return missing
 
 
 def _overlay_import_failures(user_key: str, dir_name: str, deps):
@@ -411,10 +461,9 @@ def provision_python_deps(user_key: str, dir_name: str, manifest) -> InstallOutc
     if destination in ("overlay", "both") and packages_server_code.runs_here():
         # Build only when there is something to build. ``build_overlay`` is
         # wipe-and-rebuild by design — right for a first build or a repair, and
-        # wrong as the answer to "someone asked again". It is asked again a
-        # lot: ``/workflow-deps/check`` decides what a dataflow needs from HOST
-        # metadata, so an overlay-only package reads as missing on every open,
-        # and rebuilding there deletes a working overlay and re-runs pip over
+        # wrong as the answer to "someone asked again", as a repair of a
+        # package the store holds does (``store_install.install_to_store``):
+        # rebuilding there deletes a working overlay and re-runs pip over
         # the network. Offline that is not merely slow: the wipe happens first,
         # so a failed rebuild leaves the package with no overlay at all.
         # The check and the build hold the overlay as a build does, and let it

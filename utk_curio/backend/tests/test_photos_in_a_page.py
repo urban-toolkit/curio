@@ -205,6 +205,13 @@ def test_a_finer_tile_is_cut_from_the_one_recorded_two_zooms_out():
         service.enlarged(tile_of_id(NOT_RECORDED))
 
 
+def test_a_run_reads_a_tile_that_comes_with_curio_as_it_is_and_any_other_enlarged():
+    service, ships, another = PhotoService(COOK_COUNTY), tile_of_id(RECORDED), tile_of_id("19/134528/194860")
+    assert service.of_a_run(ships) == (service.picture(ships)[0], "jpg")
+    assert service.of_a_run(another) == (service.enlarged(another), "jpg")
+    assert PhotoService(USGS).shipped == {}
+
+
 def test_a_tile_that_was_not_recorded_is_answered_for_good_and_named_as_the_block_ends():
     """A map takes a 404 as the last word, and asks a service that gives no
     answer again and again."""

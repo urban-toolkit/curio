@@ -18,6 +18,7 @@ import { UnresolvedNode, unresolvedNodeMessage } from './UnresolvedNode';
 import { NodeHandles } from './nodes/NodeHandles';
 import { behaviorDataView } from "../utils/behaviorDataView";
 import { echoedCircles } from "../utils/selectionEcho";
+import { isRestoredInput } from "../utils/restoredInput";
 import { detectWebGpuSupport } from "../utils/webgpuSupport";
 import { readCanvasTemplateConfig, resolveEditorTabFlags } from '../utils/canvasTemplateConfig';
 import { useNodeState } from '../hook/useNodeState';
@@ -442,7 +443,9 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     // is not what a restore is for. A reload looks like this for a moment, so
     // the node's written spec decides, not the buffer: the editor mounts on
     // `{}` and floats it into the buffer until Monaco loads and applies the
-    // saved spec, and a restored input lands in that window (#711). Canvas
+    // saved spec, and a restored input lands in that window (#711). An input
+    // a load brought to a node nobody has written finds nobody wiring either:
+    // the starter chosen from it is drawn as a written spec is (below). Canvas
     // only: a pinned tile always opens with its spec already loaded, and the
     // dashboard has no author to interrupt.
     if (!dashboardOn && hasInput && specIsEmpty && writtenSpecIsEmpty) {
@@ -461,10 +464,11 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     // already holds, whichever of the node's inputs it comes back on. Rebuilding
     // the chart would throw its own selection away.
     if (echoedCircles(data.input, lastRenderedInputRef.current).length > 0) return;
-    if (starterFillInputRef.current === data.input) return;
+    const openedOnStarter = !!behavior.defaultValueIsStarter && isRestoredInput(data.input);
+    if (starterFillInputRef.current === data.input && !openedOnStarter) return;
     if (lastRenderedInputRef.current === data.input) return;
     draw();
-  }, [vegaChart, autarkNode, drawsFromInput, autarkRender, sendCode, disablePlay, specIsEmpty, writtenSpecIsEmpty, hasInput, data.input, runInFlight, drawing, dashboardOn]);
+  }, [vegaChart, autarkNode, drawsFromInput, autarkRender, sendCode, disablePlay, specIsEmpty, writtenSpecIsEmpty, behavior.defaultValueIsStarter, hasInput, data.input, runInFlight, drawing, dashboardOn]);
 
   // A wired Autark render tile draws by the rule above when its input lands. An
   // unwired one never receives an input, so it is drawn once here, on the
@@ -534,6 +538,10 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     nodeState.templateData.code;
   // A starter the node chose here is shown, and is not its code until edited.
   const starter = behavior.defaultValueIsStarter ? behavior.defaultValueOverride : undefined;
+  // Told to what reads the node's data, as its code is (`nobodyHasWritten`).
+  useEffect(() => {
+    data.starter = starter;
+  }, [data, starter]);
   const readOnly =
     nodeState.templateData.custom != undefined && nodeState.templateData.custom === false;
 
@@ -699,6 +707,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
             customWidgetsCallback={behavior.customWidgetsCallback}
             defaultValue={defaultValue}
             starter={starter}
+            choosingStarter={behavior.choosingStarter}
+            editorText={nodeState.code}
             readOnly={readOnly}
             floatCode={nodeState.setCode}
             contentComponent={behavior.contentComponent}

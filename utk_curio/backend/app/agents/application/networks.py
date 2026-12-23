@@ -196,6 +196,7 @@ class Feed:
 @dataclass(frozen=True)
 class DrawnMap:
     """What the maps of the node *node_id* draw: the *tables* of their layers,
+    None for a map nobody has written, which draws every layer it is given;
     how many *inputs* the node has, and its *feeds*, each Map Editor that
     feeds it with nothing between, then its own input when that is not all of
     it. For a Map Editor no map shows, *node_id* and *tables* are None."""
@@ -222,12 +223,15 @@ def _shown_by(user_key: str, project_id: str, workflow, node) -> Optional[DrawnM
     from utk_curio.backend.app.projects import dashboard_payload
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
-    if not dashboard_payload._is_autark_node({"type": node.raw_type}, TemplateGrammars.for_account(user_key)):
+    saved, packages = {"type": node.raw_type, "content": node.content}, TemplateGrammars.for_account(user_key)
+    if not dashboard_payload._is_autark_node(saved, packages):
         return None
-    tables = tuple(table for view in document_views(workflow, node) or [] if view.kind == "map"
-                   for table in view.tables if table.name)
-    if not tables:
-        return None
+    tables = None
+    if not dashboard_payload.draws_a_starter(saved, packages):
+        tables = tuple(table for view in document_views(workflow, node) or [] if view.kind == "map"
+                       for table in view.tables if table.name)
+        if not tables:
+            return None
     nodes = {one.id: one for one in workflow.nodes}
     slots = workflow.input_slots(node.id)
     inputs = sorted(set(slots))
