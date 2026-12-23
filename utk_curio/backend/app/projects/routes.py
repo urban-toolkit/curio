@@ -647,6 +647,15 @@ def post_node_code(project_id: str, node_id: str):
     return _history_answer(lambda: services.write_node_code(g.user, project_id, node_id, body))
 
 
+@projects_bp.route("/<project_id>/changes", methods=["POST"])
+@require_auth
+def post_changes(project_id: str):
+    """A program's change: ``{from, to, label}``, parts of the dataflow as it
+    read them and as it wants them; 409 when someone changed one after."""
+    body = request.get_json(silent=True)
+    return _history_answer(lambda: services.change_dataflow(g.user, project_id, body if isinstance(body, dict) else {}))
+
+
 @projects_bp.route("/<project_id>/history/saved", methods=["POST"])
 @require_auth
 def post_saved_version(project_id: str):

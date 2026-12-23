@@ -80,6 +80,7 @@ function harness(initial: Array<{ id: string; data?: any }>, edges: any[] = []) 
     applyNewOutput: jest.fn(),
     setOutputs: jest.fn(),
     hydrateRestoredOutputs: jest.fn(),
+    markNodeExecutedRef: { current: jest.fn() },
     markNodeErroredRef: { current: jest.fn() },
     playNodes: jest.fn().mockReturnValue(true),
     playAllStateRef: { current: null },
@@ -339,6 +340,58 @@ describe("a run started on the canvas", () => {
       "reader", [node("count"), node("reader")] as any, edges as any, new Map(),
     );
     expect(willRun.has("count")).toBe(true);
+  });
+
+  /**
+   * a, b, c and d, each feeding the next, after a Run All. *play* plays a node
+   * on the server, which runs *ran*: the nodes whose results the canvas handed
+   * over for reuse.
+   */
+  async function chainThatRan() {
+    const live = stream();
+    const chain = ["a", "b", "c", "d"];
+    const edges = chain.slice(1).map((target, i) => ({ id: `${chain[i]}->${target}`, source: chain[i], target }));
+    const { hook, deps, node } = harness(chain.map((id) => ({ id, data: { code: "return 1" } })), edges);
+    // As the canvas hands an output on: kept for a play to reuse, and the next node's input.
+    deps.applyNewOutput.mockImplementation((made: any) => {
+      deps.outputsRef.current = [...deps.outputsRef.current.filter((o) => o.nodeId !== made.nodeId), made];
+      edges.filter((edge) => edge.source === made.nodeId).forEach((edge) => { node(edge.target)!.data.input = made.output; });
+    });
+    let runs = 0;
+    const play = async (target: string | undefined, ran: string[]) => {
+      runs += 1;
+      api.start.mockResolvedValue(run(`r${runs}`, ran.map((id) => step(id))));
+      await act(async () => { await hook.result.current.startRun(target); });
+      for (const nodeId of ran) {
+        live.emit({
+          kind: "step_finished", nodeId, status: "ok",
+          reply: { input: node(nodeId)!.data.input, output: { path: `${nodeId}-${runs}`, dataType: "dataframe" } },
+        });
+      }
+      expect(api.start).toHaveBeenCalledTimes(runs);
+      return Object.keys(api.start.mock.calls[runs - 1][1].reuse ?? {}).sort();
+    };
+    await play(undefined, chain);
+    return { play, node };
+  }
+
+  it("hands a play every result above its node, also once a node among them ran again with nothing changed", async () => {
+    const { play } = await chainThatRan();
+    expect(await play("d", ["d"])).toEqual(["a", "b", "c"]);
+
+    expect(await play("b", ["b"])).toEqual(["a"]);
+
+    expect(await play("d", ["d"])).toEqual(["a", "b", "c"]);
+  });
+
+  it("hands a play no result made from code a node above it no longer ran, until it is made again", async () => {
+    const { play, node } = await chainThatRan();
+    node("b")!.data.code = "return 2";
+    expect(await play("b", ["b"])).toEqual(["a"]);
+
+    expect(await play("d", ["c", "d"])).toEqual(["a", "b"]);
+
+    expect(await play("d", ["d"])).toEqual(["a", "b", "c"]);
   });
 
   it("files a run's entry with the code the run started with, not code typed while it ran", async () => {
@@ -634,6 +687,27 @@ describe("a canvas opened after a run", () => {
     expect(hook.result.current.serverRunActive).toBe(true);
   });
 
+  it("a node edited while that run goes is stale once its result lands", async () => {
+    // Stamped with the code typed since, the result read as that code's, and a
+    // play below reused it.
+    const live = stream();
+    api.listForProject.mockResolvedValue([run("r1", [], { status: "running" })]);
+    api.get.mockResolvedValue(run("r1", [step("a"), step("b", { level: 1 })], { status: "running" }));
+    const edges = [{ id: "a->b", source: "a", target: "b" }];
+    const { hook, node } = harness([{ id: "a", data: { code: "return 1" } }, { id: "b" }], edges);
+    await act(async () => { await hook.result.current.attachLatestRun("p1"); });
+
+    node("a")!.data.code = "return 2";
+    live.emit({
+      kind: "step_finished", nodeId: "a", status: "ok",
+      reply: { output: { path: "art-a", dataType: "dataframe" } },
+    });
+
+    expect(node("a")!.data.executedCode).toBe(runKeyOf("return 1", undefined, undefined));
+    const { willRun } = nodesToRunUpTo("b", [node("a"), node("b")] as any, edges as any, new Map());
+    expect(willRun.has("a")).toBe(true);
+  });
+
   it("offers Finish run for a run waiting for the canvas, and finishes it in the browser", async () => {
     const waiting = run("r1", [
       step("osm", { role: "browser", status: "browser" }),
@@ -655,5 +729,64 @@ describe("a canvas opened after a run", () => {
     expect(new Set(deps.playNodes.mock.calls[0][0])).toEqual(new Set(["osm", "count"]));
     deps.playNodes.mock.calls[0][1].onNodeDone("count", { failed: false });
     expect(api.reportStep).toHaveBeenCalledWith("r1", "count", { status: "ok" });
+  });
+});
+
+describe("a run a program starts while the canvas is open", () => {
+  const output = { path: "art-a", dataType: "dataframe" };
+  const aDone = { kind: "step_finished" as const, nodeId: "a", status: "ok" as const, reply: { output } };
+
+  it("shows on its nodes, though it ended before the tab asked, and offers Finish run for the browser's part", async () => {
+    const live = stream();
+    api.get.mockResolvedValue(run("r1", [
+      step("a"), step("osm", { role: "browser" }), step("count", { level: 1 }),
+    ], { status: "needs_canvas" }));
+    const { hook, deps, shown } = harness([{ id: "a" }, { id: "osm" }, { id: "count" }]);
+
+    await act(async () => { await hook.result.current.followStarted("r1"); });
+    live.emit(aDone);
+    live.emit({ kind: "step_finished", nodeId: "osm", status: "browser" });
+    live.emit({ kind: "step_finished", nodeId: "count", status: "waiting" });
+
+    expect(live.runIds).toEqual(["r1"]);
+    expect(shown("a")).toMatchObject({ code: "success" });
+    expect(deps.markNodeExecutedRef.current).toHaveBeenCalledWith("a");
+    expect(deps.hydrateRestoredOutputs).toHaveBeenCalledWith([{ nodeId: "a", output }]);
+    // The tab did not start it: it files no entry and runs nothing by itself.
+    expect(deps.nodeExecProv).not.toHaveBeenCalled();
+    expect(deps.playNodes).not.toHaveBeenCalled();
+    expect(deps.showToast.mock.calls[0][2].action.label).toBe("Finish run");
+    expect(hook.result.current.serverRunActive).toBe(false);
+  });
+
+  it("is not followed again when the tab started it itself", async () => {
+    const live = stream();
+    api.start.mockResolvedValue(run("r1", [step("a")]));
+    api.get.mockResolvedValue(run("r1", [step("a")]));
+    const { hook } = harness([{ id: "a" }]);
+    await act(async () => { await hook.result.current.startRun(); });
+
+    await act(async () => { await hook.result.current.followStarted("r1"); });
+    live.emit(aDone);
+    await act(async () => { await hook.result.current.followStarted("r1"); });
+
+    expect(live.runIds).toEqual(["r1"]);
+    expect(hook.result.current.serverRunActive).toBe(false);
+  });
+
+  it("is left alone once another dataflow opens", async () => {
+    stream();
+    let answer: (record: Run) => void = () => {};
+    api.get.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const { hook } = harness([{ id: "a" }]);
+
+    await act(async () => {
+      const told = hook.result.current.followStarted("r1");
+      hook.result.current.detachRun();
+      answer(run("r1", [step("a")]));
+      await told;
+    });
+
+    expect(api.follow).not.toHaveBeenCalled();
   });
 });

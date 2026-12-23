@@ -43,3 +43,8 @@ export function runKeyOfData(data: any): string {
 export function runKeysOf(nodes: readonly FlowNodeLike[]): Map<string, string> {
   return new Map(nodes.map((node) => [node.id, runKeyOfData(node.data)]));
 }
+
+/** The run key each canvas node's last result is stamped with, or its key now when it holds none. */
+export function resultKeysOf(nodes: readonly FlowNodeLike[]): Map<string, string> {
+  return new Map(nodes.map((node) => [node.id, node.data?.executedCode ?? runKeyOfData(node.data)]));
+}

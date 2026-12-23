@@ -865,7 +865,8 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
 
         // What the canvas loses: connections first, as the Delete key sends
         // them. A removed node's connections the doc keeps, for the server to
-        // take out, leave the canvas too, which then no longer holds them.
+        // take out, leave the canvas too, which then no longer holds them. A
+        // node of another type comes back below, and its connections with it.
         const gone = new Set(removedNodes);
         if (gone.size > 0) {
             for (const [id, edge] of next.edges) {
@@ -874,6 +875,9 @@ export function useDataflowDoc(deps: DataflowDocDeps): DataflowDocBridge {
                 if (!notHeld.has(id)) goneEdges.push(canvasEdgeFromTrill(edge));
                 notHeld.add(id);
                 fromDoc.edges.delete(id);
+                if (prev.edges.has(id) && next.nodes.has(edge.source as string) && next.nodes.has(edge.target as string)) {
+                    newEdges.push(edge);
+                }
             }
         }
         // The connections the canvas holds once this change lands, its new ones aside.

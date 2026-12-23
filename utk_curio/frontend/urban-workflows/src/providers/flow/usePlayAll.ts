@@ -8,7 +8,7 @@ import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft"
 import { upstreamErroredMessage } from "../../utils/nodeEmptyState";
 import { markReusable, nodeRunIsOpen, unmarkReusable } from "../../utils/nodeRunRequest";
 import type { NodeExecOutcome } from "./flowTypes";
-import { computeTopologicalLevels, directedEdgesOf, nodesToRunUpTo } from "./runLevels";
+import { computeTopologicalLevels, directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
 
 export interface PlayAllState {
     levels: string[][];
@@ -59,7 +59,7 @@ export function usePlayAll({
     reactFlow: ReactFlowInstance;
     markNodeErroredRef: React.MutableRefObject<(nodeId: string) => void>;
     setNodes: React.Dispatch<React.SetStateAction<Node[]>>;
-    emittedForInputRef: React.MutableRefObject<Map<string, unknown>>;
+    emittedForInputRef: React.MutableRefObject<Map<string, Emitted>>;
 }) {
     const playAllStallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     // A canvas that goes takes its run's marks with it: no later request of
