@@ -320,6 +320,10 @@ def _save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: net
     feeds = {feed.node_id: feed for feed in named.feeds if feed.reading is not None}
     if len(feeds) > 1:
         raise networks.which_editor(named.name, feeds, named.name_of)
+    if any(all(feed.reading is None for feed in named.drawn.feeds_of([table]))
+           for table in named.tables or named.drawn.tables or ()):
+        # The network may be that layer, which no Map Editor brings: no line is read to tell.
+        raise networks.which_layer(named.name, named.names)
     [(node_id, feed)] = feeds.items()
     editor, who = named.name_of(node_id), node_outputs.who_asks(loop_ctx, project_id)
     below = [one for one in named.workflow.nodes if node_id in named.workflow.upstream_nodes(one.id)]

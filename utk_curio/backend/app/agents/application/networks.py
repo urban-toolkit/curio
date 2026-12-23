@@ -420,8 +420,7 @@ def _refusal(refused, meta: dict, name: str, editor: Optional[str], above: list)
     if in_key is not None:
         return Refused(in_key, params=True)
     if code == "which-layer":
-        return Refused(agent_text.message("network.which-layer", node=name,
-                                          layers=", ".join(map(repr, meta.get("layers") or []))), params=True)
+        return which_layer(name, meta.get("layers") or [])
     if code == "edits-failed":
         return Refused(agent_text.message("network.edits-failed", editor=editor or name, why=meta.get("why")))
     if code == "no-coordinate-system":
@@ -457,8 +456,9 @@ class Named:
     """The network a call names, nothing of it read yet: the node *node_id*
     of *workflow*, with its *name*; what its map draws (*drawn*); the *layer*
     the call gives, None when it gives none, and the *tables* of the map that
-    layer may be; the *feeds* that may bring it, in the order they are read;
-    and *name_of*, which names a node of the dataflow by its id."""
+    layer may be; what a refusal calls those, or all the map draws when there
+    are none (*names*); the *feeds* that may bring it, in the order they are
+    read; and *name_of*, which names a node of the dataflow by its id."""
 
     node_id: str
     name: str
@@ -466,6 +466,7 @@ class Named:
     drawn: DrawnMap
     layer: Optional[str]
     tables: tuple
+    names: tuple
     feeds: tuple
     name_of: Callable[[str], str]
 
@@ -488,6 +489,12 @@ class Found:
     results: node_outputs.ForEveryone
     answer: dict
     keys: list
+
+
+def which_layer(name: str, names) -> Refused:
+    """The refusal of a call that may mean more than one of the layers the
+    node *name* draws: *names*, what each is called."""
+    return Refused(agent_text.message("network.which-layer", node=name, layers=", ".join(map(repr, names))), params=True)
 
 
 def which_editor(name: str, editors, name_of: Callable[[str], str]) -> Refused:
@@ -531,12 +538,11 @@ def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict
     feeds = drawn.feeds_of(tables) if tables else drawn.feeds
     if len(feeds) > 1 and len({table.one or table.name for table in tables}) > 1:
         # Each of these inputs is a read of its own, which knows its layers alone.
-        raise Refused(agent_text.message("network.which-layer", node=name, layers=", ".join(map(repr, names))),
-                      params=True)
+        raise which_layer(name, names)
     editors = [feed.node_id for feed in feeds if feed.reading is not None]
     if layer is None and len(editors) > 1:
         raise which_editor(name, editors, name_of)
-    return Named(node_id, name, workflow, drawn, layer, tuple(tables), tuple(feeds), name_of)
+    return Named(node_id, name, workflow, drawn, layer, tuple(tables), tuple(names), tuple(feeds), name_of)
 
 
 def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Named, asked: dict,

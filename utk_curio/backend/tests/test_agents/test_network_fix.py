@@ -47,6 +47,7 @@ from utk_curio.backend.tests.test_agents.test_network_check import (  # noqa: F4
     _shape,
     _signed_in,
     _turn,
+    _two_networks,
     _walks,
     sandbox,
     script,
@@ -1035,6 +1036,23 @@ def test_a_save_is_of_the_one_map_editor_that_feeds_the_map(app, flow):
     assert _fix(app, flow, {**SAVE, "nodeId": "edit-2"})[0] == "applied"
     assert _node(flow, "edit-2")["saveOutputDataset"] is True
     assert "saveOutputDataset" not in _node(flow)
+
+
+def test_a_save_asks_which_layer_when_the_map_draws_one_that_no_map_editor_brings(app, client, flow):
+    """The network may be the walks, which go straight into the map, and not
+    the buildings of the Map Editor beside them: no line is read to tell."""
+    _two_networks(client, flow, edited=(1,), titles=("Walks", "Buildings"))
+    both = {**SAVE, "nodeId": "both"}
+
+    _refused(app, flow, both, _message("network.which-layer", node="Both networks", layers="'Walks', 'Buildings'"))
+    status, text, _cards = _fix(app, flow, {**both, "layer": "Walks"})
+    assert (status, text) == ("refused", _message("network-fix.no-editor", above="Extract Sidewalks", node="Both networks"))
+    assert "saveOutputDataset" not in _node(flow, "edits1")
+
+    assert _fix(app, flow, {**both, "layer": "Buildings"})[0] == "applied"
+    assert _node(flow, "edits1")["saveOutputDataset"] is True
+    # A Map Editor named by its own id is the one meant: it is on already.
+    assert _fix(app, flow, {**SAVE, "nodeId": "edits1"})[0] == "ok"
 
 
 def test_a_save_lands_beside_what_a_person_does_meanwhile_or_not_at_all(app, flow, monkeypatch):
