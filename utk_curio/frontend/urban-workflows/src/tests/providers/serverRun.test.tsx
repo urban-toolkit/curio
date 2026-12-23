@@ -665,12 +665,15 @@ describe("a run a program starts while the canvas is open", () => {
 
   it("shows on its nodes, though it ended before the tab asked, and offers Finish run for the browser's part", async () => {
     const live = stream();
-    api.get.mockResolvedValue(run("r1", [step("a"), step("osm", { role: "browser" })], { status: "needs_canvas" }));
-    const { hook, deps, shown } = harness([{ id: "a" }, { id: "osm" }]);
+    api.get.mockResolvedValue(run("r1", [
+      step("a"), step("osm", { role: "browser" }), step("count", { level: 1 }),
+    ], { status: "needs_canvas" }));
+    const { hook, deps, shown } = harness([{ id: "a" }, { id: "osm" }, { id: "count" }]);
 
     await act(async () => { await hook.result.current.followStarted("r1"); });
     live.emit(aDone);
     live.emit({ kind: "step_finished", nodeId: "osm", status: "browser" });
+    live.emit({ kind: "step_finished", nodeId: "count", status: "waiting" });
 
     expect(live.runIds).toEqual(["r1"]);
     expect(shown("a")).toMatchObject({ code: "success" });
