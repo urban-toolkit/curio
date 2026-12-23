@@ -41,7 +41,7 @@ dataflow = made["id"]
 print(f"http://localhost:8080/dataflow/{dataflow}")
 ```
 
-Open the address it prints to follow the rest on the canvas, with the server's name for `localhost` when Curio runs on one.
+Open the address it prints to follow the rest on the canvas. For a Curio on a server, put the address you open it at in place of `http://localhost:8080`.
 
 ## Add nodes and code
 
@@ -88,7 +88,7 @@ rows = ask("GET", f"/api/projects/{dataflow}/outputs/get-preview?fileName={outpu
 print(rows)  # {'roof': ['B'], 'area': [340]}
 ```
 
-Your open canvas shows the run as it goes, and draws its charts and maps. A run that ends as `needs_canvas` has steps only a browser can run: open the dataflow and click **Finish run**.
+Your open canvas shows the run as it goes. A step only a browser can run, such as a map that loads its own data, ends as `browser`: play it on the canvas. When other steps wait for it, the run ends as `needs_canvas`: open the dataflow and click **Finish run**.
 
 ## What a change does
 
