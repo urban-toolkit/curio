@@ -540,7 +540,7 @@ def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(
     """One that is gone, another node's, and one another dataflow of hers
     keeps, as the one this is a copy of does: nothing runs, and nothing is kept
     or told anew. Nor is a result past its days answered with, whose rows the
-    canvas sends then."""
+    canvas sends then, unless it is the step's last."""
     user, token = user_and_token
     others = _around_the_gpu(client, token)[1]
     project_id, made = _around_the_gpu(client, token)
@@ -556,8 +556,9 @@ def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(
     assert (sandbox["runs"], KeptStepOutput.query.count()) == before
     assert _opens(client, token, project_id) == (made, ["gpu"])
 
+    last = _drew(client, token, project_id, made["a"], document=colored, rows="[3]")
     _swept_later(monkeypatch, days=8)
-    assert named(made["gpu"]) == ""
+    assert [named(name) for name in (made["gpu"], last)] == ["", last]
 
 
 def test_rows_stored_by_a_run_that_is_not_kept_go_by_their_name_while_its_sign_in_reads_them(

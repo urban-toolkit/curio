@@ -10,13 +10,13 @@ are his: kept for his account alone (:func:`account_private`), read under any
 of his sign-ins and by no one else. Each output is kept for :data:`KEPT_DAYS`
 after it was made, under a key of what made it (:func:`step_key`); past that
 time it goes, and the next run that needs it makes it again. The last result
-of each node, the owner's and an editor's, stays past it, for a canvas to open
-with, while the dataflow has the node (:func:`_lasting`). An output kept
-replaces what earlier runs kept of the same node under the same key, by the
-same maker for the same reader (:func:`keep`), which still serve every read
-they served for :data:`REPLACED_HOURS` and go at the first sweep after: a
-step run again with the same code on the same input artifacts keeps one copy
-of what it made, files and all.
+of each node, the owner's and an editor's, stays past it, for their canvas to
+open with and their runs to reuse, while the dataflow has the node
+(:func:`_lasting`). An output kept replaces what earlier runs kept of the same
+node under the same key, by the same maker for the same reader (:func:`keep`),
+which still serve every read they served for :data:`REPLACED_HOURS` and go at
+the first sweep after: a step run again with the same code on the same input
+artifacts keeps one copy of what it made, files and all.
 
 A step whose key holds an output it may read answers with it and runs
 nothing (:func:`kept_reply`): a dashboard viewer's step, whoever made the
@@ -452,9 +452,9 @@ def _lasting(now):
     made or reused last (``used_at``) while the dataflow is there, or an
     editor's while he edits it. One whose place a later result took lasts
     :data:`REPLACED_HOURS` more, for the pages and runs that read it. Past
-    its time a last result opens on a canvas and is read by the runs below it;
-    no run answers with it (:func:`_kept_entry`), and no dashboard shows it
-    (:func:`readable_output`)."""
+    its time a last result opens on a canvas, is read by the runs below it and
+    answers its maker's own (:func:`_kept_entry`); no dashboard shows it
+    (:func:`readable_output`), and no visitor's step answers with it."""
     from utk_curio.backend.app.projects.models import ProjectEditor
 
     later = aliased(KeptStepOutput)
@@ -705,10 +705,11 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
                 made_from: Optional[str] = None) -> Optional[KeptStepOutput]:
     """The newest output kept under *key* that this run may read, a shared one
     or one private to *private_to*, live and not replaced, or None; with
-    *made_by*, only one that maker's runs kept, and with *node_id* only one of
-    that node. Touches it, so it is the last to go, and with *made_from* it is
-    what that made from then on; a viewer's read of the owner's does not make
-    it her node's last result (:func:`_lasting`)."""
+    *made_by*, only one that maker's runs kept, its node's last result however
+    old it is (:func:`_lasting`), and with *node_id* only one of that node.
+    Touches it, so it is the last to go, and with *made_from* it is what that
+    made from then on; a viewer's read of the owner's does not make it her
+    node's last result."""
     now = naive_utc_now()
     readable = KeptStepOutput.private_to.is_(None)
     if private_to is not None:
@@ -720,7 +721,7 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
         query = query.filter(KeptStepOutput.node_id == node_id)
     entry = (
         query.filter(readable, _not_replaced())
-        .filter(_alive(now))
+        .filter(_alive(now) if made_by is None else _lasting(now))
         .order_by(KeptStepOutput.created_at.desc())
         .first()
     )

@@ -15,6 +15,8 @@ browser's Run All asks it too, saying ``reuseKept``.
   hands on the first run's output, saying when that was made;
 - a Run All after one node's code changed runs that node and the nodes below
   it, and reuses the ones above;
+- 60 days on, a Run All of the owner's or an editor's reuses each node's last
+  result, and runs only a node that changed since;
 - a Play runs its node and reuses the nodes above it that it runs; so does an
   automatic run of named nodes;
 - an editor's first Run All reuses none of the owner's outputs, and his second
@@ -33,8 +35,9 @@ browser's Run All asks it too, saying ``reuseKept``.
   node that only loads data;
 - ``/processPythonCode`` with ``reuseKept`` runs a node once and answers the
   second request from what it kept; without it, it runs twice; with it, a
-  replaced output and one past its 7 days are not reused, and a JavaScript
-  node that saves reuses no output its run did not save;
+  replaced output is not reused, nor one past its 7 days that is not its
+  node's last, and a JavaScript node that saves reuses no output its run did
+  not save;
 - an input that holds its value itself, as a Data Pool of several sources
   hands its layers on, keys none of it: a request with ``reuseKept`` runs
   its node again when the value changes, and a run on the server answers no
@@ -406,6 +409,35 @@ def test_a_run_all_after_one_nodes_code_changed_runs_it_and_the_nodes_below_and_
         assert _reused(second)[node] is None, node
 
 
+@pytest.mark.parametrize("who", ["alice", "bob"], ids=["owner", "editor"])
+def test_a_run_all_reuses_each_nodes_last_result_however_old_it_is(client, people, sandbox, monkeypatch, who):
+    """guard, the owner's rule: what did not change is reused, and a node's
+    last result is kept while the dataflow has the node. 60 days on, a Run All
+    runs nothing, and once the last node's code changed it runs that node
+    alone, on the result the node above it was left with."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    token = people.tokens[who]
+    nodes, edges = _chain()
+    project_id = _alices(client, people, nodes, edges)
+    first = _outputs(_run(client, token, project_id))
+    later = naive_utc_now() + timedelta(days=60)
+    monkeypatch.setattr(kept, "naive_utc_now", lambda: later)
+    assert kept.prune() == 0
+
+    assert _outputs(_run(client, token, project_id)) == first
+    assert sandbox.sent() == list(CHAIN), "a Run All ran a node again for its result's age alone"
+
+    _resave(client, people.tokens["alice"], project_id, [*nodes[:2], _node("read", "return input_0 * 2")], edges)
+    changed = _outputs(_run(client, token, project_id))
+
+    assert sandbox.sent() == [*CHAIN, "read"]
+    assert sandbox.bodies["read"]["file_path"] == first["draw"]
+    assert {node: changed[node] for node in ("load", "draw")} == {node: first[node] for node in ("load", "draw")}
+    assert changed["read"] != first["read"]
+
+
 @pytest.mark.parametrize("asked", [{"target": "read"}, {"targets": ["read"]}], ids=["play", "automatic-run"])
 def test_the_node_a_run_is_asked_for_runs_and_the_nodes_above_it_reuse(client, user_and_token, sandbox, asked):
     """A Play always runs its node, though its key holds an output: that is
@@ -741,9 +773,11 @@ def test_a_request_without_the_flag_runs_its_node_every_time(client, user_and_to
     assert "reused" not in second or not second["reused"]
 
 
-def test_a_replaced_output_and_one_past_its_days_are_not_reused(client, user_and_token, sandbox, monkeypatch):
-    """guard: the outputs a reuse may pick are the dashboard's, live and not
-    replaced."""
+def test_a_replaced_output_and_one_past_its_days_that_is_not_the_last_are_not_reused(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """guard: the outputs a reuse may pick are live and not replaced. Past
+    their days, only the node's last one is live."""
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
     from utk_curio.backend.extensions import db
@@ -756,10 +790,14 @@ def test_a_replaced_output_and_one_past_its_days_are_not_reused(client, user_and
     _post(client, token, project_id, reuse=True)
     assert sandbox.sent() == ["a", "a"], "a replaced output was reused"
 
+    last = "    # node a\n    return 2\n"
+    _post(client, token, project_id, reuse=False, code=last)
     later = naive_utc_now() + timedelta(days=kept.KEPT_DAYS + 1)
     monkeypatch.setattr(kept, "naive_utc_now", lambda: later)
+    _post(client, token, project_id, reuse=True, code=last)
+    assert sandbox.sent() == ["a", "a", "a"], "the node's last result was not reused"
     _post(client, token, project_id, reuse=True)
-    assert sandbox.sent() == ["a", "a", "a"], "an output past its days was reused"
+    assert sandbox.sent() == ["a", "a", "a", "a"], "an output past its days that is not the last was reused"
 
 
 def test_a_javascript_node_that_saves_reuses_no_output_its_run_did_not_save(client, user_and_token, sandbox):

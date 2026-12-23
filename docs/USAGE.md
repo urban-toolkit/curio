@@ -596,15 +596,16 @@ a node above it. A node run again with nothing changed leaves the outputs below
 it in use.
 
 A code node whose code, inputs, packages and the datasets it reads are those of
-a result you ran it to in the last 7 days, on the same version of Curio, shows
-that result again with **Run All**, without running: its output panel says when
-the result was made. **Run this node** always runs the node. Use it on a node
-whose code reads what can change by itself, such as a web API, the clock, random
-numbers, a file by its URL or a file by a path that is no dataset; the nodes
-below it run again with the next **Run All**. What a node writes elsewhere, such
-as an export, is written again only when the node runs. A node that uses a
-module only a node above it imports fails when that node's result is shown again
-in a new sign-in: import the module in the node itself.
+the last result you ran it to, however old, or of another from the last 7 days,
+on the same version of Curio, shows that result again with **Run All**, without
+running: its output panel says when the result was made. **Run this node** always
+runs the node. Use it on a node whose code reads what can change by itself, such
+as a web API, the clock, random numbers, a file by its URL or a file by a path
+that is no dataset; the nodes below it run again with the next **Run All**. What
+a node writes elsewhere, such as an export, is written again only when the node
+runs. A node that uses a module only a node above it imports fails when that
+node's result is shown again in a new sign-in: import the module in the node
+itself.
 
 On your own dataflow, and on one whose owner invited you to edit it, a run is
 made on the server, so it goes on when you close the tab. A dataflow you never
