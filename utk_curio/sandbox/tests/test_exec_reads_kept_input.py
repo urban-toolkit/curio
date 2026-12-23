@@ -17,7 +17,6 @@ what it makes then goes to the kept session ``output_session`` names, on both
 paths and for a JavaScript node.
 """
 
-import json
 import os
 import textwrap
 import unittest.mock
@@ -194,40 +193,31 @@ class ExecReadsKeptInputTestCase(unittest.TestCase):
         self.assertEqual(sorted(self.made_in(session)), sorted([value, table]))
         self.assertEqual(self.made_in("the-tabs-sign-in"), [])
 
-    def test_so_does_an_isolated_run(self):
+    def test_so_does_an_isolated_run_and_one_below_a_wrapper_that_names_it(self):
+        """The wrapper is one a run on the copy kept: the node reads the list
+        of what it names."""
         from utk_curio.sandbox.app import api
         from utk_curio.sandbox.isolation import runner, supervisor
+        from utk_curio.sandbox.tests.test_autark_outputs_as_input import _ChildHere
 
-        class Zygote:
-            """A child whose node returns the numbers of its input."""
-
-            def __init__(self, _socket_path):
-                pass
-
-            def run(self, request, wall_timeout=None):
-                scratch = Path(request["scratch_dir"])
-                numbers = pd.read_parquet(scratch / request["input"]["file"])["n"].tolist()
-                (scratch / "output.json").write_text(json.dumps(numbers), encoding="utf-8")
-                return 0, None, False
-
-        def manifest(scratch_dir):
-            return {
-                "ok": True, "stdout": [], "stderr": "", "imports": [], "outputFiles": [],
-                "output": {"kind": "list", "path": str(Path(scratch_dir) / "output.json")},
-            }
-
-        config = runner.IsolationConfig(socket_path="no-socket", limits={}, wall_timeout=5)
         art_id, saved = self.copied_output()
+        wrapper, its_session = self.kept_output(
+            {"dataType": "outputs", "data": [{"path": art_id, "dataType": "dataframe"}]})
+        saved[wrapper] = {"session": its_session}
         session = new_session_id()
+        config = runner.IsolationConfig(socket_path="no-socket", limits={}, wall_timeout=5)
 
         with (unittest.mock.patch.object(api, "_isolation_state", (runner.execute_isolated, config)),
-              unittest.mock.patch.object(supervisor, "ZygoteClient", Zygote),
-              unittest.mock.patch.object(supervisor, "read_child_manifest", manifest)):
-            body = self.exec_on(art_id, "dataframe", "return list(input_0['n'])\n", saved, output_session=session)
+              unittest.mock.patch.object(supervisor, "ZygoteClient", _ChildHere)):
+            ran = [
+                self.exec_on(name, kind, f"return int({table}['n'].sum())\n", saved, output_session=session)
+                for name, kind, table in ((art_id, "dataframe", "input_0"), (wrapper, "dict", "input_0[0]"))
+            ]
 
-        made = body["output"]["path"]
-        self.assertEqual((body["stderr"], parsers.load_from_duckdb(made)), ("", [10, 20]))
-        self.assertEqual((self.made_in(session), self.made_in("the-tabs-sign-in")), ([made], []))
+        made = [body["output"]["path"] for body in ran]
+        self.assertEqual([body["stderr"] for body in ran], ["", ""])
+        self.assertEqual([parsers.load_from_duckdb(name) for name in made], [30, 30])
+        self.assertEqual((sorted(self.made_in(session)), self.made_in("the-tabs-sign-in")), (sorted(made), []))
 
     def test_an_output_session_that_is_no_kept_session_is_dropped(self):
         """No run stores its output as another sign-in's."""
