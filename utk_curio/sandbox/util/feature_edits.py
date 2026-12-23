@@ -382,13 +382,14 @@ def _editable(layer: _Layer) -> bool:
 
 def _pick_layer(layers, layer_name):
     """The layer the edits apply to: of those called *layer_name*, the first
-    the node's map draws, else the first; or the only one there is."""
+    the node's map draws, else the first; or the only one there is. A name the
+    map has for none is read as the one the node hands a layer on under."""
     editable = [layer for layer in layers if _editable(layer)]
     drawn = [layer for layer in editable if layer.drawn]
     named = [layer.names[0] for layer in editable if layer.shown or layer.own]
     if layer_name not in (None, ""):
         first = [*drawn, *editable]
-        for names in zip(*(layer.names for layer in first)):
+        for names in zip(*((layer.placed and layer.names[0], *layer.names[1:], layer.name) for layer in first)):
             if layer_name in names:
                 return first[names.index(layer_name)]
         if len(editable) == 1 and not editable[0].name and not any(layer_name in layer.names for layer in layers):
