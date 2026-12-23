@@ -292,7 +292,7 @@ A **photo of tiles** is an aerial photo its service gives as map tiles: small sq
 - **On a map.** An Autark map streams the tiles in view straight from the photo's service, in the browser of whoever opens the map. Curio downloads none of them and keeps none ([USAGE.md](USAGE.md#map-tiles-from-an-endpoint)). You can select tiles there for a node to read ([Select tiles on a map](USAGE.md#select-tiles-on-a-map)).
 - **Address for maps**, on the photo's page in the Data Catalog, is the address a map asks the photo's service at, with a blank for each number of a tile, such as `{z}`, or for its edges, `{bbox-epsg-3857}`. **Copy** it to draw the photo on a map of your own.
 - **Reading it.** A node's code names the tiles it reads, by a selection on a map, by a box or by their ids ([DATA-CATALOG.md](DATA-CATALOG.md#aerial-photos-as-map-tiles)). Before the node runs, Curio downloads the ones that are not here yet, and the node says how far that is: *Downloading Cook County Aerial Imagery 2025: 27 of 65 tiles (41%)*.
-- **Once for everyone.** A downloaded tile is kept on the Curio machine for every account, for 7 days after its download. A node that names it in those days, yours or someone else's, downloads nothing. One that names it later downloads it again.
+- **Once for everyone.** A downloaded tile is kept on the Curio machine for every account, for 7 days after its download. A node that names it in those days, yours or someone else's, downloads nothing. One that names it later downloads it again. The tiles that [example 41](examples/41-tile2net-south-loop-sidewalks.md) reads come with Curio, so its runs download none.
 - **Tiles downloaded**, on the photo's page in the Data Catalog, is how many of its tiles are on the Curio machine now, whoever's nodes downloaded them. They do not count toward what your account may hold in cached files.
 - **How many.** One run of a node reads at most 2,000 tiles, and you can download at most 20,000 new ones a day from one service. What a map shows counts toward neither. A node that needs more stops before it downloads any, and says how many it needs.
 - **A service that is slow or down.** A map shows a gap where it gets no tile, and asks again after a timeout or a server error. A node stops and says how many tiles are missing: *Cook County Aerial Imagery 2025 did not give every tile: 42 of 65 are here, 23 are missing (503 Service Unavailable). Run this node again in 2 minutes to ask only for the missing ones.*
@@ -624,6 +624,8 @@ The source's `limits` say how many tiles its service is asked for. Each is a who
 A `request` source needs no key (`auth.mode` is `public`), and neither it nor its resources take `parameters`.
 
 `baseUrl`, `path` and `query` make the address its service is asked at. A map asks this address from the browser of whoever opens the map, so write no key in it, and check that the service lets browsers read its tiles: its answers carry `Access-Control-Allow-Origin`.
+
+A zip beside the manifest, `tiles/<digest>.zip`, named by a digest of the photo's request, holds the photo's tiles that come with Curio. A node that reads one of them does not download it.
 
 ### JSON Lines tables
 
