@@ -165,8 +165,6 @@ export const useVega = ({
   /** The select that holds the chart's selection, by name, and what it holds. */
   const newestSelect = (): [string, any] =>
     Object.entries<any>(interactionsRef.current).find(([, held]) => held.priority === 1) ?? ["", undefined];
-  // The select that changed last, which can hold none now while another holds the chart's selection.
-  const changedRef = React.useRef("");
   // The selects that hold a person's selection no newer one took the place of, another view's or an agent's, the newest
   // last: a click is the chart's selection again once the pointer leaves a highlight.
   const standingRef = React.useRef<string[]>([]);
@@ -315,7 +313,7 @@ export const useVega = ({
     );
     if (!viewHoldsThem) return false;
     const source = selectionEchoSource(input, heldInputRef.current);
-    if (pressedRef.current && filteredBrushesRef.current.has(changedRef.current) && source === data.nodeId) return true;
+    if (pressedRef.current && filteredBrushesRef.current.has(newestSelect()[0]) && source === data.nodeId) return true;
     if (source !== undefined && source !== data.nodeId
       && Array.from(echoRows.values()).some((rows) => rows?.some((row: any) => row?.interacted === "1"))) standingRef.current = [];
     heldInputRef.current = input;
@@ -1110,13 +1108,13 @@ export const useVega = ({
     // tells it, and as one the chart holds with nobody selecting is told, put
     // back from the tags (#884) among them. The one at priority 1 is the
     // chart's selection: the select that changed or, when it holds none now,
-    // the newest that stands (`standingRef`). It is marked as the draw's
-    // (*drawnAgain*), as told for an agent, whose selection was put in or
-    // taken off (*agentChange*, utils/references/agentSelections), and as the
-    // others' when the chart leaves it to the views linked to it
-    // (`selectsForOthers`). Any other select that holds an agent's keeps that
-    // mark. A select that held none and names no row now, as a hover by row
-    // over a bar that counts rows, tells nothing.
+    // the newest that stands (`standingRef`). It takes the marks: a draw's
+    // (*drawnAgain*), an agent's, whose selection was put in or taken off
+    // (*agentChange*, utils/references/agentSelections), and the others', of a
+    // select the chart leaves to the views linked to it (`selectsForOthers`).
+    // Any other select that holds an agent's keeps that mark. A select that
+    // held none and names no row now, as a click or a hover by row on a bar
+    // that counts rows, tells nothing.
     const report = (select: string, declared: SelectType | undefined, value: any, agentChange?: string | null, drawnAgain = false) => {
       const before: Record<string, any> = interactionsRef.current;
       const held = heldOf(value);
@@ -1137,15 +1135,14 @@ export const useVega = ({
         detail = { type: VisInteractionType.INTERVAL, data: held };
       }
       const holds = isActiveSelect(detail);
-      const heldOne = isActiveSelect(before[select]);
-      if (!holds && !heldOne && agentChange === undefined && !drawnAgain) return;
-      changedRef.current = select;
+      if (!holds && !isActiveSelect(before[select]) && agentChange === undefined && !drawnAgain) return;
+      // One left to the others, as a zoom, never stands, nor does one for being told by a draw.
+      const stands = holds && !forOthers.has(select);
       if (typeof agentChange === "string") standingRef.current = [];
-      // One a draw tells again, as over new rows, is no newer for it.
-      else if (!(drawnAgain && holds && heldOne)) {
-        standingRef.current = [...standingRef.current.filter((name) => name !== select), ...(holds ? [select] : [])];
+      else if (!holds || !drawnAgain) {
+        standingRef.current = [...standingRef.current.filter((name) => name !== select), ...(stands ? [select] : [])];
       }
-      const newest = standingRef.current[standingRef.current.length - 1] ?? select;
+      const newest = holds && !stands ? select : standingRef.current.at(-1) ?? select;
       const all: Record<string, any> = {};
       for (const [key, { type, data: kept, [AGENT_CHANGE]: mark }] of Object.entries(before)) {
         all[key] = { type, data: kept, priority: 0, source: NodeType.VIS_VEGA, ...(typeof mark === "string" ? { [AGENT_CHANGE]: mark } : {}) };
@@ -1193,7 +1190,6 @@ export const useVega = ({
     // flow holds it.
     if (!carried && (heard.length > 0 || Object.keys(interactionsRef.current).length > 0)) {
       outdateReport(interactionsRef.current);
-      changedRef.current = "";
       standingRef.current = [];
       setInteractions(Object.fromEntries(heard.map(([select]) => [select, {
         type: VisInteractionType.UNDETERMINED,

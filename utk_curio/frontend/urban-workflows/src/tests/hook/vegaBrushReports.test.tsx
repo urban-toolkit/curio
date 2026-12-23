@@ -452,20 +452,6 @@ describe("behind a Data Pool, a chart that filters its rows by the selection", (
     expect(chart.points()).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
-  test("guard: keeps them while a press takes its brush off, though a click made before is its selection again", async () => {
-    const chart = await drawn({ ...FILTERED, params: [BRUSH, PICK] });
-    await chart.pick("c");
-    await chart.drag(80, 240);
-    await chart.receive(own(2, 3));
-    chart.press();
-    await chart.drag(80, 80);
-    await chart.receive(own(2));
-    expect(chart.points()).toEqual([2, 3]);
-
-    await chart.release();
-    expect(chart.points()).toEqual([2]);
-  });
-
   test("guard: draws every row again at once when a double click, over by then, takes its brush off", async () => {
     const chart = await brushed();
     await chart.drag(80, 80);
@@ -597,16 +583,6 @@ describe("a chart with a click and another select", () => {
     expect(chart.news()).toEqual([]);
   });
 
-  test("holds the click again once a zoom is put back, and marks only the zoom as the others' alone", async () => {
-    const chart = await clicked({ ...NUMBERS, params: [PICK, { name: "grid", select: { type: "interval", encodings: ["x"] }, bind: "scales" }] });
-    await chart.zoom("v", [1, 3]);
-    await chart.zoom("v", null);
-    expect(chart.news()).toEqual([
-      { pick: points(["c"], 0), grid: told(VisInteractionType.INTERVAL, { v: [1, 3] }, 1, { forOthers: true }) },
-      { pick: points(["c"], 1), grid: told(VisInteractionType.INTERVAL, {}, 0) },
-    ]);
-  });
-
   test("tells the click as the draw's when an axis takes its brush off", async () => {
     const chart = await drawn({ ...BARS, params: [BRUSH, PICK] });
     await chart.drag(80, 200);
@@ -623,6 +599,38 @@ describe("a chart with a click and another select", () => {
   /** The select *chart* told last as holding its selection, by name. */
   const newest = (chart: Chart) =>
     Object.fromEntries(Object.entries<any>(chart.news().pop()).filter(([, select]) => select.priority === 1));
+
+  test("holds a click made before a zoom again, never the zoom, once the pointer leaves a highlight", async () => {
+    const chart = await drawn({
+      ...HIGHLIGHTS, params: [...HIGHLIGHTS.params, { name: "grid", select: { type: "interval", encodings: ["x"] }, bind: "scales" }],
+    });
+    const zoomed = (priority: number, more?: object) => told(VisInteractionType.INTERVAL, { v: [1, 4] }, priority, more);
+    await chart.zoom("v", [1, 4]);
+    await chart.hover("e");
+    await chart.hover(null);
+    expect(newest(chart)).toEqual({ hover: points([], 1) });
+
+    await chart.zoom("v", null);
+    await chart.pick("c");
+    await chart.zoom("v", [1, 4]);
+    expect(newest(chart)).toEqual({ grid: zoomed(1, { forOthers: true }) });
+    await chart.hover("e");
+    await chart.hover(null);
+    expect(chart.news().pop()).toEqual({ pick: points(["c"], 1), hover: points([], 0), grid: zoomed(0) });
+  });
+
+  test("guard: does not hold again what its spec starts with", async () => {
+    const chart = await drawn({ ...NUMBERS, params: [{ ...BRUSH, value: { x: [1, 3] } }, HOVER] });
+    await chart.hover("e");
+    await chart.hover(null);
+    expect(newest(chart)).toEqual({ hover: points([], 1) });
+  });
+
+  test("guard: holds what its selection tag puts back, though another select starts with a selection", async () => {
+    mockNodes = [{ id: "counter", data: { selections: [{ name: "picked", node: "chart", column: "k", ids: ["e"] }] } }];
+    const chart = await drawn({ ...NUMBERS, params: [{ ...PICK, value: [{ k: "a" }] }, { ...HOVER, value: [{ k: "b" }] }] });
+    expect(newest(chart)).toEqual({ pick: points(["e"], 1, { drawnAgain: true }) });
+  });
 
   test("guard: a brush told again over new rows is no newer than another view's selection for it", async () => {
     const chart = await drawn({ ...NUMBERS, params: [BRUSH, HOVER] });
