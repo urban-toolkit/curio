@@ -320,7 +320,8 @@ def test_a_photo_of_tiles_is_counted_and_filtered_as_an_endpoint(client, alice, 
     """Beside one downloaded whole and another source's rasters, which stay
     collections: what a row of the Data Catalog's rail counts is what it gives.
     The format of all three is ``collection``, by which node code loads them.
-    The photo has its source's tags, so a search for a place finds it."""
+    The photo has its source's tags, so a search for its place finds it, as one
+    for endpoints does."""
     whole = downloaded_whole(alice)["id"]
     other = collection(client, signed_in, "orthos")[0]["id"]
 
@@ -334,7 +335,8 @@ def test_a_photo_of_tiles_is_counted_and_filtered_as_an_endpoint(client, alice, 
     [endpoint] = given["endpoint"]
     assert (endpoint["id"], endpoint["format"]) == (photo, "collection")
     assert endpoint["tags"][:3] == ["cook county", "chicago", "illinois"]
-    assert photo in {item["id"] for item in listing(q="chicago")["items"]}
+    for typed in ("illinois", "endpoint"):
+        assert photo in {item["id"] for item in listing(q=typed)["items"]}
     collections = {item["id"]: item for item in given["collection"]}
     assert photo not in collections
     for dataset in (whole, other):
