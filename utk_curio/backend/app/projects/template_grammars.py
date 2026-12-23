@@ -122,6 +122,9 @@ class Declared:
     #: names the fields it is keyed by (``keyFields``), none when it names
     #: none. None when the template declares no view.
     view: Optional[tuple[str, ...]] = None
+    #: The file a node's template ships as the code or the document its nodes
+    #: start with, or None when it ships none.
+    source: Optional[str] = None
 
 
 #: What a node type, a model or a dataset no manifest holds tells.
@@ -201,15 +204,15 @@ class TemplateGrammars:
     Called with a node type, it gives the grammar the node's template draws
     with. :meth:`node` gives that too, with what the node's package and its
     template declare in ``dataflowCategories``, and the template's
-    ``category``, behavior, flags and view. :meth:`model` gives what the model
-    package a ``curio_load_model`` call names declares.
+    ``category``, behavior, flags, view and ``source``. :meth:`model` gives
+    what the model package a ``curio_load_model`` call names declares.
 
     A package is read in the account's own store, then in the catalog, as
     ``categories.DatasetKinds`` reads datasets. The account's copy dates from
     when the package was added to the store, so what the two copies declare is
     unioned, a flag either copy declares included, as the agents read flags
-    (``packages.template_flags``), and a grammar, a category, a behavior or a
-    view is the first copy's that names one. Without a major, a node type
+    (``packages.template_flags``), and a grammar, a category, a behavior, a
+    view or a source is the first copy's that names one. Without a major, a node type
     or a model id takes the highest major the places hold. A node type with no
     package in it, or of any other shape than
     ``<package id>/<template id>[@<major>]``, matches nothing. Each manifest is
@@ -306,6 +309,7 @@ class TemplateGrammars:
                 key for key in TEMPLATE_FLAGS if any(template.get(key) is True for template in templates)
             ) if templates else None,
             view=_first_view(template.get("view") for template in templates),
+            source=_first_string(template.get("source") for template in templates),
         )
 
     def _read_model(self, model_id: str) -> Declared:

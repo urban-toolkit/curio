@@ -9,6 +9,8 @@ A document that draws and has no data source and no pass of its own only
 draws its node's input (:func:`only_draws_its_input`), the twin of
 ``autkOnlyDrawsItsInput``: its node hands on its input as it came, where a node
 that draws and also loads or computes hands on what it loads and computes.
+A document nobody has written (:func:`is_unwritten`) is ``unknown``: its node
+draws the one Curio starts it with, which only draws its input.
 
 Also which tables of the node's input a document's data section reads
 (:func:`section_input_tables`), the twin of ``sectionInputTables`` in
@@ -38,6 +40,14 @@ FAMILY_KIND = {
 KIND_ORDER = ("render", "compute", "data")
 
 AUTK_GRAMMAR = "AUTK_GRAMMAR"
+
+
+def is_unwritten(spec_text) -> bool:
+    """Whether nobody has written the document a node holds as text: it holds
+    none, or an empty one. The canvas then shows the document Curio starts the
+    node with for its input, which is not the node's until someone edits it.
+    The twin of ``isEmptySpecBuffer`` in ``utils/starterSpec.ts``."""
+    return spec_text is None or (isinstance(spec_text, str) and spec_text.strip() in ("", "{}"))
 
 
 def _names(spec: dict, family: str) -> bool:

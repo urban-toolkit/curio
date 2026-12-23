@@ -36,7 +36,7 @@ Read one node's LAST execution outcome: status, error traceback tail, stdout tai
 
 ## node.read
 
-Read one node whole, its code included, from the dataflow as it is now, an agent's selection in one of its views given as agentSelections: its view, field and count, never its values. Params: {"nodeId": "..."} (defaults to the node this agent is attached to).
+Read one node whole, its code included, from the dataflow as it is now, an agent's selection in one of its views given as agentSelections: its view, field and count, never its values. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). A chart or a map whose content is empty is not blank: once played, or once its dataflow is opened again, it draws the document Curio starts it with for its input, which is its content only after someone edits it.
 
 ## node.history.read
 
@@ -66,7 +66,7 @@ Change the settings of ONE node already on the canvas, as picking them in the no
 
 ## catalog.search
 
-Search the project's Data Catalog. Params (all optional): {"q": "<text>", "format": "<fmt>", "origin": "<origin>"}. Returns dataset rows with id, name, format, origin, installed state, and description. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `loader`, the line that loads the dataset by its id, which the sandbox resolves when the node runs: generated node content loads a Data Catalog dataset by that line, and no row names a file on the server (dev/114).
+Search the project's Data Catalog. Params (all optional): {"q": "<text>", "format": "<fmt>", "origin": "<origin>"}. Returns dataset rows with id, name, format, origin, `installed`, and description. `installed` says whether this project uses the dataset: a row that says false is in the user's Data Catalog all the same. Catalog-lane candidates must come from these results only. Rows whose data file is resolved also carry `loader`, the line that loads the dataset by its id, which the sandbox resolves when the node runs: generated node content loads a Data Catalog dataset by that line, and no row names a file on the server (dev/114).
 
 ### Parameters
 
@@ -101,7 +101,7 @@ Search the Scenario Catalog: the scenarios saved in this account's projects, thi
 
 ## discovery.sources
 
-List the data portals this deployment connects to, then the services that hold something to add with nothing for the user to fill in. Params: none. Returns rows with sourceId, name, provider, publisher, the formats it can deliver, whether it can be searched, and whether this account holds the credential the source needs - never the credential itself. A service's row lists those `resources`, each with its resourceId and name. One with `returns`, what each request of it answers with, is an endpoint, and `bounds` says where it lies: west, south, east, north, in degrees. Reads no network and costs no web budget. External-lane dataset candidates must name a sourceId from these results.
+List the data portals this deployment connects to, then the services that hold something to add with nothing for the user to fill in. Params: none. Returns rows with sourceId, name, provider, publisher, the formats it can deliver, whether it can be searched, and `credential`, in words and never the credential itself: `none needed`, `in place`, or `missing` when the source needs one that this account does not hold. Speak of a credential to the user only when it is `missing`. A service's row lists those `resources`, each with its resourceId and name. One with `returns`, what each request of it answers with, is an endpoint, and `bounds` says where it lies: west, south, east, north, in degrees. Reads no network and costs no web budget. External-lane dataset candidates must name a sourceId from these results.
 
 ## discovery.search
 

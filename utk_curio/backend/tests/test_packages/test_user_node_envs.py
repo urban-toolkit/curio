@@ -105,7 +105,11 @@ _WRITING_AS_IT_IMPORTS = [
 def _a_library_in_the_tree(user_key: str, name: str, code: str) -> None:
     """The library *name* 1.0 in the account *user_key*'s tree, as pip puts
     one there, its module *code*."""
-    tree = rt.make_user_node_overlay_dir(user_key)
+    _a_library_in(rt.make_user_node_overlay_dir(user_key), name, code)
+
+
+def _a_library_in(tree, name: str, code: str) -> None:
+    """The same in the folder *tree*."""
     info = tree / f"{name}-1.0.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8")
@@ -2429,6 +2433,112 @@ class TestAnOverlayAProvisionOfTheNewCopyBuilds:
 
         assert not overlay.exists(), "the next start left the overlay the Update could not take back"
         assert left_behind.overlays_left() == {}
+
+
+class TestOpeningADataflowLooksWhereItsLibrariesAre:
+    """Opening a dataflow asks which of the packages it names are not ready
+    (``workflow_deps.check_workflow_deps``), and the page says so and installs
+    those. The check looked for every library in the shared interpreter, so a
+    package whose library its add had put into the account's own tree, or into
+    its handlers' overlay, read as not installed on every open, and was
+    installed again each time."""
+
+    OWN = "curio_own_library"
+
+    def _a_package_asking_for_it(self, install_package, manifest_dict, user_key: str) -> str:
+        """The dirName of a package in *user_key*'s store that declares the
+        library, at 1.0 or later."""
+        return install_package(
+            user_key, manifest_dict("ai.test.own", python_deps={self.OWN: ">=1.0"})).manifest.dir_name
+
+    @staticmethod
+    def _opened(user_key: str, dir_name: str) -> dict:
+        from utk_curio.backend.app.packages.application import workflow_deps
+
+        return workflow_deps.check_workflow_deps(user_key, [dir_name])
+
+    def test_a_library_in_the_accounts_own_tree_is_there(
+        self, isolated, launch_tree, install_package, manifest_dict,
+    ):
+        name = self._a_package_asking_for_it(install_package, manifest_dict, "7")
+        _a_library_in_the_tree("7", self.OWN, "")
+
+        assert self._opened("7", name) == {"packages": [], "broken": []}
+
+    def test_a_library_only_another_accounts_tree_holds_is_not(
+        self, isolated, launch_tree, install_package, manifest_dict,
+    ):
+        name = self._a_package_asking_for_it(install_package, manifest_dict, "8")
+        _a_library_in_the_tree("7", self.OWN, "")
+
+        assert self._opened("8", name) == {"packages": [name], "broken": []}
+
+    def test_without_isolation_a_tree_is_not_looked_in(
+        self, in_process, launch_tree, install_package, manifest_dict,
+    ):
+        """Node code then runs in the shared interpreter, which imports from
+        no account's tree."""
+        name = self._a_package_asking_for_it(install_package, manifest_dict, "7")
+        _a_library_in_the_tree("7", self.OWN, "")
+
+        assert self._opened("7", name) == {"packages": [name], "broken": []}
+
+    def test_a_copy_of_the_tree_outside_the_range_is_not_ready_though_the_images_is_in_it(
+        self, isolated, launch_tree, install_package, manifest_dict,
+    ):
+        """The tree is in front of the image's libraries, so node code
+        imports its copy: a flask 1.0, for a package that asks for 2 or
+        later, which the image's is."""
+        name = install_package("7", manifest_dict("ai.test.own", python_deps={"flask": ">=2"})).manifest.dir_name
+        assert self._opened("7", name) == {"packages": [], "broken": []}, "the image's flask is not in the range"
+        _a_library_in_the_tree("7", "flask", "")
+
+        assert self._opened("7", name) == {"packages": [name], "broken": []}
+
+    def test_a_library_of_the_tree_that_does_not_import_is_said_to_be_broken(
+        self, isolated, launch_tree, install_package, manifest_dict,
+    ):
+        name = self._a_package_asking_for_it(install_package, manifest_dict, "7")
+        _a_library_in_the_tree("7", self.OWN, "raise ImportError('its native part is missing')")
+
+        assert self._opened("7", name) == {"packages": [], "broken": [
+            {"package": name, "dep": self.OWN, "error": "ImportError: its native part is missing"}]}
+
+    def test_a_handlers_library_is_looked_for_in_its_overlay(
+        self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
+    ):
+        """Only the package's handlers import it, so the shared interpreter
+        does not hold it, and is not asked whether it imports. The package
+        is not ready while its overlay does not hold the library, as after
+        an install that was cut short, nor once the overlay is gone."""
+        import shutil
+
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        name, overlay = TestAnInstallOverACopyTakesBackItsOverlay._version_1_0_0_with_its_overlay(
+            "7", tmp_path, monkeypatch, make_archive, manifest_dict)
+        monkeypatch.setattr(pip_runner, "import_failures", lambda deps: {d: f"{d} is not installed" for d in deps})
+
+        assert not list(overlay.glob("*.dist-info")), "the overlay already records its library"
+        assert self._opened("7", name) == {"packages": [name], "broken": []}
+
+        _a_library_in(overlay, "ovl_dep", "")
+        assert self._opened("7", name) == {"packages": [], "broken": []}
+
+        shutil.rmtree(overlay)
+        assert self._opened("7", name) == {"packages": [name], "broken": []}
+
+    def test_the_installed_libraries_window_says_the_same(
+        self, isolated, launch_tree, install_package, manifest_dict,
+    ):
+        """It marks a package's library that is not there."""
+        for account in ("7", "8"):
+            self._a_package_asking_for_it(install_package, manifest_dict, account)
+        _a_library_in_the_tree("7", self.OWN, "")
+
+        there = {account: [entry.installed for entry in libraries.package_derived(account)] for account in ("7", "8")}
+
+        assert there == {"7": [True], "8": [False]}
 
 
 class TestAnAddDecidesUnderTheTreesLock:

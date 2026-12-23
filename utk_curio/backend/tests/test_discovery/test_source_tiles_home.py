@@ -316,6 +316,14 @@ class TestTheCallsWait:
         assert home.ask(begun.run, []) == Came()  # it waits for none
         assert time.monotonic() - started < 30
 
+    def test_a_call_that_brings_nothing_says_why_the_tiles_are_held_back(self, home, service, monkeypatch):
+        first, second = row(2)
+        begun = home.begin(photo(per_minute=1), ONE, [first, second])
+        assert home.ask(begun.run, [first, second]) == Came({first: HELD})
+        monkeypatch.setattr(tile_home, "ASK_S", 0.05)
+        assert home.ask(begun.run, []) == Came(held_back=Why(tile_rules.FULL, per_minute=1))
+        assert service.asked == [first]
+
     def test_the_first_tile_that_comes_answers_a_runs_call_whatever_else_is_out(self, home, service, monkeypatch):
         quick, slow = row(2)
         monkeypatch.setattr(tile_home, "ASK_S", 60)
