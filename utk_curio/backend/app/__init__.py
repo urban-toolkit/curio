@@ -196,6 +196,10 @@ def create_app(config_class=config_class, *, startup_work=None):
     # of several asks for, outside /api (monitor/processes.py).
     from utk_curio.backend.app.monitor.processes import internal_bp as monitor_processes_bp
     app.register_blueprint(monitor_processes_bp)
+    # What another backend process of this start asks the home process of a
+    # photo's map tiles, outside /api (discovery/application/source_tiles.py).
+    from utk_curio.backend.app.discovery.application.source_tiles import source_tiles_bp
+    app.register_blueprint(source_tiles_bp)
 
     # The test-only DB stub endpoints for Playwright E2E tests, which let
     # Playwright seed users / projects directly without the signup form: only
@@ -321,6 +325,10 @@ def create_app(config_class=config_class, *, startup_work=None):
         start_cleanup_scheduler(app)
         from utk_curio.backend.app.runs.kept import start_prune_scheduler
         start_prune_scheduler(app)
+        # The map tiles nobody holds go, the least recently used first, down
+        # to --source-tiles-max-gb (discovery/application/source_tiles.py).
+        from utk_curio.backend.app.discovery.application.source_tiles import start_sweep
+        start_sweep()
         # The pictures agents' turns saw go after their days
         # (agents/repositories/view_pictures.py).
         from utk_curio.backend.app.agents.service import start_picture_sweep

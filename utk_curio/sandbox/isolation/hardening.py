@@ -55,6 +55,7 @@ SENSITIVE_PATHS = (
     ("datasets", "the shared Data Catalog's published files"),
     ("packages/*/models", "a shipped model package's weights, staged into a child that runs one"),
     (".curio/fetched", "the catalog files a pip install downloaded, staged into a child that reads one"),
+    (".curio/source-tiles", "the map tiles fetched once for every account, linked for a run that loads them"),
     (".env", "the deployment's keys and tokens"),
     (".curio/discovery", "the operator's source manifests: each names a folder or host the server reads"),
     (".curio/budgets", "the backend processes' shared budgets: a node holding a lock there would hold a place"),
@@ -81,7 +82,7 @@ SENSITIVE_PATHS = (
 # needs. Copying instead of linking would allow per-copy permissions, at the
 # cost of duplicating a multi-gigabyte raster for every node run.
 HARDLINK_SOURCES = frozenset({
-    ".curio/data", ".curio/users", "datasets", "packages/*/models", ".curio/fetched",
+    ".curio/data", ".curio/users", "datasets", "packages/*/models", ".curio/fetched", ".curio/source-tiles",
 })
 
 # What we want each of those to be. Owner-only: no read, no list, no traverse.

@@ -52,6 +52,8 @@ export interface DiscoveryResourceRowProps {
   /** A service source's row: downloaded once its questions are answered, and
    *  named after the place unless the person names it. */
   service?: boolean;
+  /** An endpoint source's row: added in one click, with nothing downloaded. */
+  endpoint?: boolean;
   /** Opens a model a model source's row was added as, in the Model Catalog. */
   onViewModel?: (modelId: string) => void;
 }
@@ -85,6 +87,7 @@ export function DiscoveryResourceRow({
   onViewDataset,
   storage,
   service = false,
+  endpoint = false,
   onViewModel,
 }: DiscoveryResourceRowProps) {
   const [format, setFormat] = React.useState<string>(resource.formats[0] ?? "");
@@ -145,6 +148,10 @@ export function DiscoveryResourceRow({
   // Why that Add or Download is off: on the button, and in the row.
   const unavailable = offersAction && !resource.acquirable ? resource.unavailableReason || null : null;
   const kind = resource.kind ?? null;
+  const description = [
+    resource.description,
+    endpoint && "Adding it downloads nothing: a node downloads only the tiles it reads.",
+  ].filter(Boolean).join(" ");
   const splitBy = storage?.declared?.splitBy ?? [];
   const perFile = storage?.declared?.datasets === "per-file";
   const samples =
@@ -172,7 +179,7 @@ export function DiscoveryResourceRow({
   const viewDataset = (datasetId: string) =>
     onViewDataset ? (
       <button type="button" className={styles.viewDataset} onClick={() => onViewDataset(datasetId)}>
-        View dataset
+        {endpoint ? "View endpoint" : "View dataset"}
       </button>
     ) : null;
 
@@ -191,9 +198,7 @@ export function DiscoveryResourceRow({
             .filter(Boolean)
             .join(" · ")}
         </p>
-        {resource.description ? (
-          <p className={styles.description}>{resource.description}</p>
-        ) : null}
+        {description ? <p className={styles.description}>{description}</p> : null}
         <div className={styles.badges}>
           {showSource ? (
             <span className={styles.sourceTag} data-tooltip={resource.sourceName}>
@@ -201,16 +206,20 @@ export function DiscoveryResourceRow({
               {resource.sourceName}
             </span>
           ) : null}
-          {kind ? <span className={styles.kind}>{DISCOVERY_RESOURCE_KIND_LABEL[kind] ?? kind}</span> : null}
+          {kind ? (
+            <span className={styles.kind}>
+              {endpoint ? "Map tiles" : DISCOVERY_RESOURCE_KIND_LABEL[kind] ?? kind}
+            </span>
+          ) : null}
           {modelRow
             ? null
-            : resource.formats.map((f) => (
+            : (endpoint ? ["endpoint"] : resource.formats).map((f) => (
                 <CatalogFormatBadge key={f} label={f.toUpperCase()} formatKey={f} />
               ))}
           {modelRow ? (
             held ? <span className={styles.held}>In your Model Catalog</span> : null
-          ) : storage ? (
-            held ? <span className={styles.held}>In your Data Catalog</span> : null
+          ) : storage || endpoint ? (
+            held || (endpoint && finished) ? <span className={styles.held}>In your Data Catalog</span> : null
           ) : heldList.length > 0 ? (
             <span className={styles.held}>In your Data Catalog as {heldList.join(", ")}</span>
           ) : null}
@@ -244,7 +253,7 @@ export function DiscoveryResourceRow({
       </div>
 
       <div className={styles.actions}>
-        {running ? (
+        {running && !endpoint ? (
           <ProgressPanel job={job!} onCancel={() => onCancel?.(resource)} />
         ) : (
           <>
@@ -307,14 +316,16 @@ export function DiscoveryResourceRow({
             ) : (
               <>
                 {narrow}
+                {/* An endpoint's add is done at once, so its button waits in
+                    place rather than giving way to the progress. */}
                 <button
                   type="button"
                   className={styles.download}
-                  disabled={!onDownload || !resource.acquirable}
+                  disabled={running || !onDownload || !resource.acquirable}
                   data-tooltip={onDownload ? unavailable ?? undefined : "Downloading is not available here"}
                   onClick={() => (mustAsk ? setNarrowing(true) : onDownload?.(resource, format))}
                 >
-                  {modelRow ? "Add to Model Catalog" : "Download"}
+                  {modelRow ? "Add to Model Catalog" : endpoint ? "Add to Data Catalog" : "Download"}
                 </button>
                 {partLanded ? viewDataset(partLanded) : null}
               </>

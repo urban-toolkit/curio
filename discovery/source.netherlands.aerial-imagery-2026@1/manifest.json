@@ -1,0 +1,45 @@
+{
+  "id": "source.netherlands.aerial-imagery-2026",
+  "name": "Netherlands Aerial Imagery 2026",
+  "version": "1.0.0",
+  "compatibility": { "major": 1 },
+  "description": "The aerial photo of the Netherlands, flown in the first half of 2026 at 0.08 m pixels, and 0.05 m in part of the country, as map tiles of 256 pixels in Web Mercator.",
+  "publisher": "Beeldmateriaal Nederland, through PDOK",
+  "homepage": "https://www.pdok.nl/introductie/-/article/pdok-luchtfoto-rgb-open-",
+  "license": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/, as the photo's record in the Dutch national georegister says at https://www.nationaalgeoregister.nl/geonetwork/srv/dut/catalog.search#/metadata/4d8e14a9-302c-48e7-a0ee-1b23ed2a2122. Credit: Beeldmateriaal.nl.",
+  "tags": ["netherlands", "aerial", "orthoimagery", "imagery", "pdok", "wms", "2026"],
+  "provider": {
+    "type": "request",
+    "baseUrl": "https://service.pdok.nl/hwh/luchtfotorgb/wms"
+  },
+  "auth": { "mode": "public" },
+  "limits": { "tilesAtOnce": 4, "tilesPerMinute": 600, "tilesPerRun": 2000, "tilesPerDay": 20000 },
+  "resources": [
+    {
+      "id": "photo", "name": "Netherlands aerial photo 2026", "kind": "rasters",
+      "description": "The whole country.",
+      "request": {
+        "path": "v1_0",
+        "query": {
+          "SERVICE": "WMS",
+          "VERSION": "1.3.0",
+          "REQUEST": "GetMap",
+          "LAYERS": "2026_orthoHR",
+          "STYLES": "",
+          "CRS": "EPSG:3857",
+          "BBOX": "{tile.west},{tile.south},{tile.east},{tile.north}",
+          "WIDTH": "{tile.size}",
+          "HEIGHT": "{tile.size}",
+          "FORMAT": "image/jpeg"
+        },
+        "returns": "tiles",
+        "tile": {
+          "size": 256, "zoom": 19, "minZoom": 7, "maxZoom": 20,
+          "bounds": [3.30, 50.73, 7.24, 53.60]
+        }
+      }
+    }
+  ],
+  "createdAt": "2026-12-22T00:00:00Z",
+  "updatedAt": "2026-12-22T00:00:00Z"
+}

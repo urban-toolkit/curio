@@ -16,7 +16,8 @@ of each fixed copy publishing kept, and a copy of its own of any other file,
 and Save a copy and Apply a copy of its own of each file, handed over as the
 folder's other files are (``media_dirs.media_folder``). It puts each collection
 they name that the shared catalog does not hold in the target's store under
-its own id, with only the files they name; and it points each row's ``path``
+its own id, with only the files they name, or whole for a photo of map tiles
+(:func:`_carry_collection`); and it points each row's ``path``
 at the target's copy of its file, in the read ``carry.paths`` for a table
 whose schema has a ``path`` column of text (:func:`point_paths_at`). The
 rows are read for the target account, as ``media_records.named_in_file``
@@ -641,15 +642,15 @@ def _only(table, wanted) -> object:
     return table.filter(pa.array([file_id in wanted for file_id in table["file_id"].to_pylist()]))
 
 
-def _rows_of(index: Path, wanted: set[str]):
-    """The rows of the collection index *index* whose files are *wanted*;
-    None for an index with no ``file_id``."""
+def _rows_of(index: Path, wanted: set[str] | None):
+    """The rows of the collection index *index* whose files are *wanted*, or
+    every row for None; None for an index with no ``file_id``."""
     import pyarrow.parquet as pq
 
     table = pq.read_table(index)
     if "file_id" not in table.column_names:
         return None
-    return _only(table, wanted)
+    return table if wanted is None else _only(table, wanted)
 
 
 def _write_carried_manifest(source: Path, target: Path) -> None:
@@ -658,17 +659,18 @@ def _write_carried_manifest(source: Path, target: Path) -> None:
     (``discoverySource.narrowed``), as a narrowed add's is: it lists only the
     files the rows name, so the account's own add of the resource from the
     Discovery Catalog never takes it for the whole resource
-    (``user_store.find_by_discovery_resource``). It is read as a dataset's
+    (``user_store.find_by_discovery_resource``). A photo of map tiles is the
+    whole one, and is written as it is. It is read as a dataset's
     manifest is, one past ``manifest.MAX_DATASET_MANIFEST_BYTES`` refused
     unparsed (``manifest._read_manifest_json``), and its text is
     ``manifest.manifest_json``'s, which refuses one past that cap, or nested
     deeper than it writes (``manifest.ManifestTooDeep``), before *target*
     is made."""
-    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, manifest_json
+    from utk_curio.backend.app.datasets.domain.manifest import _read_manifest_json, is_photo_of_tiles, manifest_json
 
     manifest = _read_manifest_json(source.parent)
     discovered = manifest.get("discoverySource")
-    if isinstance(discovered, dict):
+    if isinstance(discovered, dict) and not is_photo_of_tiles(manifest.get("collection")):
         manifest["discoverySource"] = {**discovered, "narrowed": True}
     text = manifest_json(manifest)
     with open(target, "x", encoding="utf-8", opener=_new_file) as handle:
@@ -680,7 +682,8 @@ def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | 
     files *wanted*, put in the store folder *target*: copied beside it under
     a temporary name and renamed when *target* holds none, its folders
     ``0755`` and its files :data:`_FILE_MODE` whatever the creation mask,
-    else the rows it lacks added to its index. Its files stay in their
+    else the rows it lacks added to its index. A photo of map tiles comes
+    whole, since its one row names none of its tiles. Its files stay in their
     source, read with the reading account's own access. *put*, when given,
     records a collection made, left under its temporary name for the copy
     to put in place once all of it is done (:func:`_place_staged`), and one
@@ -691,11 +694,11 @@ def _carry_collection(source: Path, target: Path, wanted: set[str], put: _Put | 
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+    from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles, load_dataset_manifest
     from utk_curio.sandbox.isolation import exec_folders
 
     manifest = load_dataset_manifest(source)
-    rows = _rows_of(source / manifest.data_file, wanted)
+    rows = _rows_of(source / manifest.data_file, None if is_photo_of_tiles(manifest.collection) else wanted)
     if rows is None or rows.num_rows == 0:
         return False
     if (target / "manifest.json").is_file():

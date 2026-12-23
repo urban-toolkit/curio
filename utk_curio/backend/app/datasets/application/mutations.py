@@ -8,7 +8,7 @@ import shutil
 import zlib
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
@@ -317,16 +317,22 @@ def _left_out_said(item: dict[str, Any], left_out: list[str]) -> dict[str, Any]:
     return item
 
 
+def _store_folders_of(user_key: str, dataset_id: str) -> list[Path]:
+    """The folders the store *user_key* holds of the dataset *dataset_id*, one
+    per version, as a delete of it removes them."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
+
+    return [dataset_root for dataset_root in list_user_datasets(user_key)
+            if dataset_root.name.split("@")[0] == dataset_id or dataset_root.name == dataset_id]
+
+
 def _computed_producers(user_key: str, dataset_id: str) -> list[tuple[str, str]]:
     """``(dataflow id, node id)`` of each node whose saved output the account's
     dataset *dataset_id* holds, as its manifests record them."""
     from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
-    from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
 
     found: list[tuple[str, str]] = []
-    for dataset_root in list_user_datasets(user_key):
-        if dataset_root.name.split("@")[0] != dataset_id and dataset_root.name != dataset_id:
-            continue
+    for dataset_root in _store_folders_of(user_key, dataset_id):
         try:
             manifest = load_dataset_manifest(dataset_root)
         except (ManifestError, OSError, ValueError):
@@ -591,6 +597,7 @@ class CatalogMutations:
         row_count: int | None = None,
         feature_count: int | None = None,
         collection: dict[str, Any] | None = None,
+        tags: Iterable[str] | None = None,
         group_id: str | None = None,
         layer_name: str | None = None,
     ) -> dict[str, Any]:
@@ -636,6 +643,7 @@ class CatalogMutations:
                 discovery_source=discovery_source,
                 description=description,
                 collection=collection,
+                tags=tags,
                 visitor=self._visitor(),
             )
         except InstallerError as exc:
@@ -2458,6 +2466,33 @@ class CatalogMutations:
                 return
         raise carry.TryAgain(name)
 
+    def _refuse_a_delete(self, dataset_id: str) -> None:
+        """Refuse a delete of *dataset_id* by who asks and what it names,
+        before its entry in the Data Catalog is looked at: 401 with no
+        account, 403 for a hosted guest (:meth:`_refuse_hosted_guest`), 404
+        for a layer group (:meth:`_refuse_a_layer_group`)."""
+        if self.user is None:
+            raise DatasetCatalogError("Authorization required", 401)
+        self._refuse_hosted_guest("delete datasets")
+        self._refuse_a_layer_group(dataset_id, "delete")
+
+    def may_delete(self, dataset_id: str) -> bool:
+        """Whether *dataset_id* is a dataset of the caller's own store that a
+        delete of theirs would remove (:meth:`delete_dataset`, whose own
+        checks these are). No for no account, for a hosted guest, whose
+        account every guest shares, for a dataset in someone else's store,
+        which an invited editor reads through a dataflow, and for one the
+        Data Catalog has from someone else, every dataset Curio ships among
+        them, whether or not the account has a copy of it. Only such a
+        dataset takes files a run adds for good: whoever cannot delete them
+        would fill an account with what nobody there can take out."""
+        try:
+            self._refuse_a_delete(dataset_id)
+            self._entry_the_caller_may_remove(dataset_id)
+        except DatasetCatalogError:
+            return False
+        return bool(_store_folders_of(self._paths._user_key(), dataset_id))
+
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
 
@@ -2506,14 +2541,8 @@ class CatalogMutations:
         dataset was not deleted, and why, and a later delete strips what is
         left; any other failure of a strip is logged, and the delete goes on.
         """
-        if self.user is None:
-            raise DatasetCatalogError("Authorization required", 401)
-        self._refuse_hosted_guest("delete datasets")
-        self._refuse_a_layer_group(dataset_id, "delete")
-        from utk_curio.backend.app.datasets.infrastructure.storage import (
-            list_user_datasets,
-            user_datasets_dir,
-        )
+        self._refuse_a_delete(dataset_id)
+        from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
         user_key = self._paths._user_key()
@@ -2524,8 +2553,7 @@ class CatalogMutations:
         entry = self._entry_the_caller_may_remove(dataset_id)
         # Her store's folders of it, read before the first removal; step 3
         # reads them again, after the unpublish.
-        own = [dataset_root for dataset_root in list_user_datasets(user_key)
-               if dataset_root.name.split("@")[0] == dataset_id or dataset_root.name == dataset_id]
+        own = _store_folders_of(user_key, dataset_id)
         # A collection's thumbnails, cached bucket files and derived frames go
         # first, where her store holds the dataset or the caller may remove
         # its entry; the files in its source stay. When they cannot go,
@@ -2628,8 +2656,7 @@ class CatalogMutations:
         failed_dirs: list[str] = []
         # None once a record cannot be read: which folders they name is not known.
         recorded: set[str] | None = set()
-        own = [dataset_root for dataset_root in list_user_datasets(user_key)
-               if dataset_root.name.split("@")[0] == dataset_id or dataset_root.name == dataset_id]
+        own = _store_folders_of(user_key, dataset_id)
         with contextlib.ExitStack() as held:
             try:
                 held.enter_context(install_locks(dict.fromkeys(

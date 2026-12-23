@@ -20,6 +20,11 @@
     ``netCDF4.Dataset(...)``).
 ``curio_load_collection("<id>")``
     A collection's index, one row per file with a readable ``path``.
+``curio_load_tiles(photo, bounds=(west, south, east, north))``
+    Tiles of a photo kept as map tiles, one row per tile with a readable
+    ``path``: those of a box in degrees, or those ``tiles=[...]`` names by
+    their ids. The backend reads the call in the code and sends its tiles with
+    the run.
 ``curio_load_model("<id>")``
     A Model Catalog model: its ``id``, ``folder``, ``manifest`` and ``path``,
     the ``.onnx`` file or checkpoint folder its manifest's entry names. Node
@@ -29,8 +34,8 @@
     a segmentation model with the Segmentation package's ``segment_images``.
 
 The backend resolves each id a node's code names, for the account running it,
-and sends the paths, the formats, the collections and the models with the
-code. The in-process worker and the isolated child install the same helpers
+and sends the paths, the formats, the collections, the models and the map tiles
+with the code. The in-process worker and the isolated child install the same helpers
 through :func:`install_catalog_helpers`; only how a path resolves differs
 (absolute in process, staged copies under isolation).
 
@@ -551,6 +556,8 @@ def install_catalog_helpers(
     output_dir: str | None = None,
     output_names: list | None = None,
     model_weights: dict | None = None,
+    tiles: dict | None = None,
+    tiles_base: str | None = None,
 ) -> None:
     """Put the catalog helpers into one execution's *namespace*.
 
@@ -563,7 +570,9 @@ def install_catalog_helpers(
     fetched under ``--model-weights-dir``: absolute, read where they are, and
     never staged. *output_dir* is the folder the run's files go to, and
     *output_names* a list that gets each name given there
-    (``collections.make_collection_helpers``).
+    (``collections.make_collection_helpers``). *tiles* are the map tiles linked
+    for the run (``staging.stage_source_tiles``), in folders below
+    *tiles_base*.
     """
     from utk_curio.sandbox.util.collections import make_collection_helpers
     from utk_curio.sandbox.util.models import make_model_folder
@@ -571,6 +580,7 @@ def install_catalog_helpers(
     known_formats = {str(k): dict(v) for k, v in (formats or {}).items() if isinstance(v, dict)}
     collection_helpers = make_collection_helpers(
         data_path, collections, media_dir, output_dir=output_dir, output_names=output_names,
+        tiles=tiles, tiles_base=tiles_base,
     )
     curio_load_collection = collection_helpers["curio_load_collection"]
     model_folder = make_model_folder(models, base=model_base)

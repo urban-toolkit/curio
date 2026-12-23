@@ -1,9 +1,9 @@
 {
   "id": "source.cookcounty.aerial-imagery-2025",
   "name": "Cook County Aerial Imagery 2025",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "compatibility": { "major": 1 },
-  "description": "Aerial photos of Cook County, Illinois, flown in 2025 at 0.15 m (6 inch) pixels. Draw a box and choose a pixel size: the county's image service makes one color GeoTIFF of it, with red, green and blue bands, in UTM zone 16N (EPSG:32616).",
+  "description": "The aerial photo of Cook County, Illinois, flown in 2025 at 0.15 m (6 inch) pixels, as map tiles of 256 pixels in Web Mercator.",
   "publisher": "Cook County",
   "homepage": "https://www.arcgis.com/home/item.html?id=779996bcf5e24559817e296203acc8aa",
   "license": "No license is named. Cook County's announcement of 9 December 2013, https://www.cookcountyil.gov/news/county-eliminates-charge-gis-data, says of its GIS data from 1 January 2014: “County open data will be free to all noncommercial users looking to use it for charitable, educational, or research purposes. Commercial users are authorized to utilize the Open GIS Data to further their commercial enterprise if they are compiling it with other data.” The imagery's item, https://www.arcgis.com/home/item.html?id=779996bcf5e24559817e296203acc8aa, says Cook County provides the data for use “as is”. Credit: Cook County GIS 2025 Imagery.",
@@ -13,40 +13,30 @@
     "baseUrl": "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer"
   },
   "auth": { "mode": "public" },
-  "limits": { "requestsPerMinute": 10 },
+  "limits": { "tilesAtOnce": 4, "tilesPerMinute": 600, "tilesPerRun": 2000, "tilesPerDay": 20000 },
   "resources": [
     {
-      "id": "orthophotos", "name": "Aerial photo", "kind": "rasters",
-      "description": "One color image of the box at the pixel size chosen.",
+      "id": "photo", "name": "Cook County aerial photo 2025", "kind": "rasters",
+      "description": "The whole county.",
       "request": {
         "path": "exportImage",
         "query": {
-          "bbox": "{area.west},{area.south},{area.east},{area.north}",
-          "bboxSR": "4326",
-          "imageSR": "32616",
-          "size": "{width},{height}",
+          "bbox": "{tile.west},{tile.south},{tile.east},{tile.north}",
+          "bboxSR": "3857",
+          "imageSR": "3857",
+          "size": "{tile.size},{tile.size}",
           "bandIds": "0,1,2",
-          "format": "tiff",
-          "compression": "LZ77",
+          "format": "jpgpng",
           "f": "image"
         },
-        "returns": "geotiff",
-        "largestImage": [15000, 4100]
-      },
-      "parameters": [
-        {
-          "id": "area", "type": "area", "label": "Area", "required": true, "accepts": ["box"],
-          "maxAreaKm2": 100,
-          "description": "The box to photograph, inside Cook County."
-        },
-        {
-          "id": "pixelSize", "type": "number", "label": "Pixel size", "unit": "m", "default": 0.3,
-          "min": 0.15, "max": 10, "step": 0.05,
-          "description": "The ground one pixel covers. The photos were flown at 0.15 m."
+        "returns": "tiles",
+        "tile": {
+          "size": 256, "zoom": 19, "minZoom": 8, "maxZoom": 20,
+          "bounds": [-88.2942, 41.4410, -87.4912, 42.1782]
         }
-      ]
+      }
     }
   ],
   "createdAt": "2026-12-21T00:00:00Z",
-  "updatedAt": "2026-12-21T00:00:00Z"
+  "updatedAt": "2026-12-22T00:00:00Z"
 }

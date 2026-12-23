@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from utk_curio.backend.app.agents.domain import agent_text, builtin, content
 from utk_curio.backend.app.agents.application import tools
 from utk_curio.backend.app.agents.application import verify
@@ -394,10 +396,12 @@ class TestStorageSourcesAreNotOffered:
 
 
 class TestServiceSourcesAreNotOffered:
-    """A service row downloads for an area set on the Discovery Catalog page,
-    so, as for storage, no agent tool lists, searches, or proposes one."""
+    """A service row is downloaded for an area, or a photo of map tiles added,
+    on the source's page in the Discovery Catalog, so, as for storage, no agent
+    tool lists, searches, or proposes one."""
 
     OSM = "source.osm.openstreetmap@1"
+    PHOTO = "source.cookcounty.aerial-imagery-2025@1"
 
     def test_the_roster_leaves_them_out(self, app, shipped_root):
         status, text = tools.execute_read_tool(
@@ -422,14 +426,15 @@ class TestServiceSourcesAreNotOffered:
         _mint_row_acquirable(row, _LazyRoster())
         assert row.get("acquirable") is None
 
-    def test_a_proposal_for_one_is_refused(self, app, shipped_root):
+    @pytest.mark.parametrize("source_id, resource_id", [(OSM, "buildings"), (PHOTO, "photo")])
+    def test_a_proposal_for_one_is_refused(self, app, shipped_root, source_id, resource_id):
         from utk_curio.backend.app.agents.application.proposals import acquire as services
 
         status, text, card = services._mint_discovery_acquire(
-            "1", "p", {}, {"params": {"sourceId": self.OSM, "resourceId": "buildings"}}
+            "1", "p", {}, {"params": {"sourceId": source_id, "resourceId": resource_id}}
         )
         assert status == "refused" and card is None
-        assert "downloads for an area set on its page" in text
+        assert "is a service source" in text and "from its page in the Discovery Catalog" in text
 
 
 class TestAPortalWhoseHostTheCheckRefuses:

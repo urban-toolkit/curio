@@ -4,6 +4,7 @@ import {
   acquireKey,
   declaredResourceFor,
   downloadBody,
+  isEndpointSource,
   isServiceSource,
   isStorageSource,
   type DiscoveryAcquireBody,
@@ -63,6 +64,7 @@ export function DiscoveryFederatedRows({
             onViewModel={onViewModel}
             storage={storageContext(source, resource.resourceId)}
             service={isServiceSource(source ?? { kind: "portal" })}
+            endpoint={source ? isEndpointSource(source) : false}
             onDownload={(r, fmt, parameters, title) => {
               if (source)
                 void acquisition.start(
