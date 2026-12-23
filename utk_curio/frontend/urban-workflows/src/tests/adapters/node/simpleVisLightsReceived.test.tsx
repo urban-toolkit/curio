@@ -58,10 +58,18 @@ const READINGS = [
   { reading: '101-2', unit_id: 101, level: 5 },
 ];
 
+/** Two tables of units, each in an order of its own. */
+const NORTH = [{ reading: 'n-103', unit_id: 103 }, { reading: 'n-101', unit_id: 101 }, { reading: 'n-104', unit_id: 104 }];
+const SOUTH = [{ reading: 's-101', unit_id: 101 }, { reading: 's-102', unit_id: 102 }, { reading: 's-103', unit_id: 103 }];
+
 /** The selection of the view *nodeId*, as the flow hands it to a view linked to it. */
 const from = (nodeId: string, details: Record<string, unknown>, priority = 1) => ({ nodeId, details, priority });
 
 const point = (data: unknown[]) => ({ type: VisInteractionType.POINT, data, priority: 1 });
+
+/** A pick on an Autark map of the row at *row* of its table *table*. */
+const onMap = (table: string, row: number) =>
+  from('map', { autk_selection: { ...point([row]), source: NodeType.AUTK_GRAMMAR, layerRef: table } });
 
 function nodeState(): UseNodeStateReturn {
   return { setOutput: jest.fn() } as unknown as UseNodeStateReturn;
@@ -86,7 +94,12 @@ async function openView(input: unknown) {
       view.rerender(<View data={{ ...data, interactions }} state={state} bodies={bodies} />);
     });
   };
-  return { view, data, state, bodies, receive };
+  const open = async (tab: string) => {
+    await act(async () => {
+      fireEvent.click(within(view.getByTestId('simple-view-tabs')).getByText(tab));
+    });
+  };
+  return { view, data, state, bodies, receive, open };
 }
 
 const tableOf = (container: HTMLElement) => container.querySelector('table[aria-label="tabular preview"]') as HTMLElement;
@@ -95,6 +108,22 @@ const tableOf = (container: HTMLElement) => container.querySelector('table[aria-
 const litIn = (container: HTMLElement) =>
   Array.from(tableOf(container).querySelectorAll('tbody tr[data-curio-lit="true"]'))
     .map((row) => row.querySelector('td')?.textContent);
+
+/** Stands in for the pictures the cards load. */
+function drawPictures() {
+  (global as any).fetch = jest.fn().mockResolvedValue({ ok: true, blob: () => Promise.resolve(new Blob()) });
+  (global as any).URL.createObjectURL = jest.fn(() => 'blob:stub');
+  (global as any).URL.revokeObjectURL = jest.fn();
+}
+const card = (index: number) => document.getElementById(`imageBox_content_sv-1_${index}`);
+/** What a card lit wears. */
+const RED = { border: '3px solid rgb(255, 0, 0)' };
+/** *rows*, each with a picture of its own, as a frame. */
+const pictured = (rows: Record<string, unknown>[]) =>
+  frame(rows.map((row) => ({ ...row, image_url: `https://example.test/${row.reading}.png` })));
+/** The places of the cards lit among the first *count*. */
+const cardsLit = (count: number) =>
+  Array.from({ length: count }, (_, index) => index).filter((index) => getComputedStyle(card(index)!).border === RED.border);
 
 describe('Simple View lights the rows a linked view picks', () => {
   beforeEach(() => jest.clearAllMocks());
@@ -173,23 +202,88 @@ describe('Simple View lights the rows a linked view picks', () => {
   });
 
   test('a tab opened matches the selection again, against the rows that tab shows', async () => {
-    const north = [{ reading: 'n-103', unit_id: 103 }, { reading: 'n-101', unit_id: 101 }];
-    const south = [{ reading: 's-101', unit_id: 101 }, { reading: 's-102', unit_id: 102 }, { reading: 's-103', unit_id: 103 }];
-    const { view, receive } = await openView({ dataType: 'dict', data: { north: frame(north), south: frame(south) } });
+    const { view, receive, open } = await openView({ dataType: 'dict', data: { north: frame(NORTH), south: frame(SOUTH) } });
     await receive([from('chart', { pick: point([{ unit_id: 103 }]) })]);
     expect(litIn(view.container)).toEqual(['n-103']);
 
-    await act(async () => {
-      fireEvent.click(within(view.getByTestId('simple-view-tabs')).getByText('south'));
-    });
+    await open('south');
 
     expect(litIn(view.container)).toEqual(['s-103']);
   });
 
+  test("a map's pick by row lights the tab of the table it was made on, and no row at its place in another tab", async () => {
+    const { view, receive, open } = await openView({ dataType: 'dict', data: { north: frame(NORTH), south: frame(SOUTH) } });
+
+    await receive([onMap('south', 1)]);
+    expect(litIn(view.container)).toEqual([]);
+    await open('south');
+    expect(litIn(view.container)).toEqual(['s-102']);
+
+    await receive([onMap('north', 1)]);
+    expect(litIn(view.container)).toEqual([]);
+    await open('north');
+    expect(litIn(view.container)).toEqual(['n-101']);
+  });
+
+  test("guard: a map's pick by row lights the same row in the tab of a table made from the picked one", async () => {
+    const shaded = SOUTH.map((row, shade) => ({ ...row, shade }));
+    const { view, receive, open } = await openView({ dataType: 'dict', data: { south: frame(SOUTH), shaded: frame(shaded) } });
+
+    await receive([onMap('south', 1)]);
+    expect(litIn(view.container)).toEqual(['s-102']);
+    await open('shaded');
+    expect(litIn(view.container)).toEqual(['s-102']);
+  });
+
+  test("a map's pick by row lights the card of the table it was made on, and no card at its place in another tab", async () => {
+    drawPictures();
+    const { receive, open } = await openView({ dataType: 'dict', data: { north: pictured(NORTH), south: pictured(SOUTH) } });
+
+    await receive([onMap('south', 1)]);
+    expect(card(1)).not.toHaveStyle(RED);
+    await open('south');
+    expect(card(0)).not.toHaveStyle(RED);
+    expect(card(1)).toHaveStyle(RED);
+    expect(card(2)).not.toHaveStyle(RED);
+  });
+
+  // The flow hands a view linked straight to another its own selection back
+  // (providers/flow/interactionRoutes `ownRoutes`). A click names a row, and no
+  // table: the view knows the tab it was made on.
+  test('a card clicked in the view lights on the tab it was clicked on, and no card at its place in another tab', async () => {
+    drawPictures();
+    const { data, receive, open } = await openView({ dataType: 'dict', data: { north: pictured(NORTH), south: pictured(SOUTH) } });
+    /** A click on the card at *index*, which the view tells the flow, and gets back. */
+    const click = async (index: number) => {
+      await act(async () => { fireEvent.click(card(index)!); });
+      const [details, told] = data.interactionsCallback.mock.calls.slice(-1)[0];
+      expect([details, told]).toEqual([{ images_click: { ...point([index]), source: NodeType.VIS_SIMPLE } }, 'sv-1']);
+      await receive([from('sv-1', details)]);
+    };
+    await open('south');
+    await click(1);
+    expect(cardsLit(3)).toEqual([1]);
+    await open('north');
+    expect(cardsLit(3)).toEqual([]);
+    await open('south');
+    expect(cardsLit(3)).toEqual([1]);
+
+    // The card at the same place on the other tab: a click of its own.
+    await open('north');
+    await click(1);
+    expect(cardsLit(3)).toEqual([1]);
+    await open('south');
+    expect(cardsLit(3)).toEqual([]);
+
+    // Another view's click by row names no table either: it lights the row at that place, as before.
+    await receive([from('chart', { pick: point([2]) })]);
+    expect(cardsLit(3)).toEqual([2]);
+    await open('north');
+    expect(cardsLit(3)).toEqual([2]);
+  });
+
   test("cards light the rows a received selection picks, and the rows a Data Pool flagged", async () => {
-    (global as any).fetch = jest.fn().mockResolvedValue({ ok: true, blob: () => Promise.resolve(new Blob()) });
-    (global as any).URL.createObjectURL = jest.fn(() => 'blob:stub');
-    (global as any).URL.revokeObjectURL = jest.fn();
+    drawPictures();
     const rows = [
       { image_url: 'https://example.test/a.png', unit_id: 101, interacted: '1' },
       { image_url: 'https://example.test/b.png', unit_id: 102, interacted: '0' },
@@ -197,17 +291,15 @@ describe('Simple View lights the rows a linked view picks', () => {
       { image_url: 'https://example.test/d.png', unit_id: 104, interacted: '0' },
     ];
     const { receive } = await openView(frame(rows));
-    const card = (index: number) => document.getElementById(`imageBox_content_sv-1_${index}`);
-    const red = { border: '3px solid rgb(255, 0, 0)' };
-    expect(card(0)).toHaveStyle(red);
-    expect(card(2)).not.toHaveStyle(red);
+    expect(card(0)).toHaveStyle(RED);
+    expect(card(2)).not.toHaveStyle(RED);
 
     await receive([from('chart', { pick: point([{ unit_id: 103 }]) })]);
 
-    expect(card(0)).toHaveStyle(red);
-    expect(card(1)).not.toHaveStyle(red);
-    expect(card(2)).toHaveStyle(red);
-    expect(card(3)).not.toHaveStyle(red);
+    expect(card(0)).toHaveStyle(RED);
+    expect(card(1)).not.toHaveStyle(RED);
+    expect(card(2)).toHaveStyle(RED);
+    expect(card(3)).not.toHaveStyle(RED);
   });
 
   test('a selection received is handed on to no view, written on none of its rows, and leaves its outcome', async () => {

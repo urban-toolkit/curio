@@ -5,7 +5,7 @@
  * attachment's ledgers and what runs on the plan now), an install's outcome
  * and effect lines, and a plan's details.
  */
-import type { AgentProposalPart, AgentSourceRef } from "../../../../services/agents";
+import type { AgentChangePart, AgentProposalPart, AgentSourceRef } from "../../../../services/agents";
 import {
   BUILD_RUNNING_RUN_HINT,
   ROW_SOLVE_RUNNING_HINT,
@@ -22,6 +22,7 @@ export type PlanDisplay = { tool: string; plan?: AgentProposalPart["plan"] };
 import { tryGetNodeDescriptor } from "../../../../registry/nodeRegistry";
 import nodeSettings from "../../../../contracts/nodeSettings.json";
 import { NODE_VIEW, selectionNoun } from "../../../../utils/references/agentSelections";
+import { networkTitle } from "./networkText";
 
 /** dev/114 (DEC-072): the Source block's kind headline — how the runtime
  * grounded what the agent's code opens or fetches. */
@@ -254,16 +255,19 @@ function article(word: string): string {
  * node", "Plan: 3 nodes, 2 connections", "Selected 20 buildings in Building
  * heights" (an Autark node's view after its node, "Selected 12 buildings in
  * Loop map, view city"), "Cleared the selection in Building heights" (a
- * selection taken off, which selects none). Without its node, a code, a
- * settings or a selection change says the change's own summary, which the
- * agents read too. */
+ * selection taken off, which selects none), "7 fixes in Sidewalk network,
+ * fixed", "Turned on Save output of Sidewalk network, fixed". Without its
+ * node, a code, a settings, a selection or a network change says the change's
+ * own summary, which the agents read too. */
 export function changeTitle(
-  part: PlanDisplay & { kind: string; summary: string; nodeType?: string; view?: string; field?: string; count?: number },
+  part: PlanDisplay &
+    Pick<AgentChangePart, "kind" | "summary" | "nodeType" | "view" | "field" | "count" | "network">,
   nodeName: string | null,
 ): string {
   if (part.kind === "plan" && part.plan) return planTitle(part);
   if (part.kind === "content" && nodeName) return `Replaced the code of ${nodeName}`;
   if (part.kind === "settings" && nodeName) return `Changed the settings of ${nodeName}`;
+  if (part.kind === "network" && part.network && nodeName) return networkTitle(part.network, nodeName);
   if (part.kind === "selection" && nodeName && typeof part.field === "string" && typeof part.count === "number") {
     const where = part.view && part.view !== NODE_VIEW ? `${nodeName}, view ${part.view}` : nodeName;
     if (part.count === 0) return `Cleared the selection in ${where}`;

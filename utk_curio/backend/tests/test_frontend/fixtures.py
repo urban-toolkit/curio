@@ -825,6 +825,11 @@ def loaded_workflow(
         cache_bucket_collections(current_server, token, declared_bucket_collections(wf_data))
         request.cls.spec = spec
         request.cls.page = workflow_page
+        # No node has played on this page. The class keeps what its last page
+        # played (``_execute_all_playable_nodes``), and it gets another page for
+        # the same workflow in a run that names a whole file between two of its
+        # tests, since pytest then collects the folder again.
+        request.cls._executed_workflow = None
         # The ground-truth run resolves datasets as this user too, so the files a
         # node derives land where the browser's run puts them.
         request.cls.username = username

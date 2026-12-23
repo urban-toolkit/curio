@@ -3,6 +3,8 @@ import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
 import type { AgentChangePart, AgentPlanTypedNode } from "../../../services/agents";
 import styles from "./AgentReviewCard.module.css";
+import { NetworkFixes } from "./reviewCard/NetworkFixes";
+import { NetworkSave } from "./reviewCard/NetworkSave";
 import { PlanDetails } from "./reviewCard/PlanDetails";
 import { PlanNodesList, type NodeChat } from "./reviewCard/PlanNodesList";
 import type { RowSources } from "./reviewCard/PlanNodeRow";
@@ -51,7 +53,11 @@ function askedAbout(answer: unknown): AgentPlanTypedNode[] | null {
  * first lines with Show all. A settings change shows each setting in its
  * node's words. A new node's kind and id are run details. A view's
  * selection, "Selected 20 buildings in Building heights", shows its lines:
- * the values it picked and the source it picked them from, and why.
+ * the values it picked and the source it picked them from, and why. The fixes
+ * of a network of lines, "7 fixes in Sidewalk network, fixed", show a row
+ * each, with an Undo of its own (`NetworkFixes`), and the Save output of the
+ * node that holds them, turned on, whose Data Catalog keeps the network and
+ * when (`NetworkSave`), until it is undone. Their lines are the agents'.
  *
  * A plan's card, "Plan: 3 nodes, 2 connections", lists its nodes, one row
  * each with its state, its Solve while it can run and its Run once built
@@ -75,14 +81,18 @@ export const AgentChangeCard: React.FC<{
   tintClassName?: string;
   /** Undo the change; omitted, the card offers none. With *anyway*, a plan
    * people typed into is undone all the same. Its answer says when the Undo
-   * asks first (`AgentUndoResult`'s `typed`). */
-  onUndo?: (changeId: string, anyway?: boolean) => Promise<unknown>;
+   * asks first (`AgentUndoResult`'s `typed`). With *fix*, one fix of a
+   * network of lines goes, by its number. */
+  onUndo?: (changeId: string, anyway?: boolean, fix?: number) => Promise<unknown>;
   /** The viewer's account: among who typed into a plan's nodes, "you". */
   viewerAccount?: string | null;
   /** Why the server refused the card's last Undo, as the chat keeps it
    * until the user acts on the card again: said in place of the card's own
    * record of it, which a card drawn anew no longer holds. */
   refusal?: string | null;
+  /** Why the fix of that number, of a network of lines, was not undone, as
+   * the chat keeps it too. */
+  refusalOfFix?: (n: number) => string | null;
   /** A plan's rows: the attachment's ledger of the plan this card is. */
   planNodeState?: PlanNodeReviewState;
   onSolvePlanNode?: (ref: string, onLine?: (line: string) => void) => Promise<void>;
@@ -106,6 +116,7 @@ export const AgentChangeCard: React.FC<{
   onUndo,
   viewerAccount = null,
   refusal = null,
+  refusalOfFix,
   planNodeState,
   onSolvePlanNode,
   onRunPlanNode,
@@ -170,13 +181,18 @@ export const AgentChangeCard: React.FC<{
       {busy ? "Undoing…" : "Undo"}
     </button>
   ) : null;
+  // A network's change: its fixes, whose rows hold their own Undos, or its
+  // node's Save output.
+  const network = part.kind === "network" ? part.network : undefined;
+  const fixes = network && "fixes" in network ? network : null;
+  const save = network && "save" in network ? network.save : null;
   // The card's lines: a settings change's each setting, in its node's words.
   // A code change's line names its node, as its title does; a new node's
-  // kind and id are run details.
+  // kind and id are run details; a network's are for the agents.
   const lines =
     part.kind === "settings"
       ? part.settingLines ?? (part.lines ?? []).slice(1)
-      : part.kind === "content" || part.kind === "node"
+      : part.kind === "content" || part.kind === "node" || part.kind === "network"
         ? []
         : part.lines ?? [];
   // What the plan left undone stays in view: the card's own word, or, on a
@@ -251,8 +267,17 @@ export const AgentChangeCard: React.FC<{
           {keptLine}
           {detailsOpen ? <PlanDetails id={detailsId} part={part} planNodeState={planNodeState} /> : null}
         </>
+      ) : fixes ? (
+        <NetworkFixes
+          changeId={part.changeId}
+          network={fixes}
+          undone={undone}
+          onUndo={onUndo}
+          refusalOfFix={refusalOfFix}
+        />
       ) : (
         <>
+          {save && !undone ? <NetworkSave save={save} nodeName={nodeName} /> : null}
           {part.source && typeof part.source === "object" ? <SourceLine source={part.source} /> : null}
           {lines.map((line, i) => (
             <div key={`line-${i}`} className={styles.meta}>

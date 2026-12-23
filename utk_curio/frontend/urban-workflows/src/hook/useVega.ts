@@ -12,10 +12,11 @@ import { DEFAULT_INPUT_DATASET } from "../utils/vegaGeoSpec";
 import { INPUTS_DATASET } from "../utils/vegaDatasets";
 import { inputTableName } from "../contracts/autkGrammar";
 import { usableCounts } from "../utils/vegaUsableRows";
+import { selectionsForTable } from "../utils/autkSelects";
 import { isActiveSelect, matchSelections, objectRows, selectIndices, type PointValue } from "../utils/selectionMatch";
 import { columnsOfRows, outdateReport, provideViewRows } from "../utils/references/viewSelections";
 import { providePicture, vegaPicture } from "../utils/viewPictures";
-import { DRAWN_AGAIN, rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
+import { DRAWN_AGAIN, FOR_OTHERS, rowsHeldBy, selectionSize, tagsOnView } from "../utils/references/selectionTags";
 import {
   AGENT_CHANGE,
   NODE_VIEW,
@@ -28,12 +29,14 @@ import {
   type AgentSelectionEntry,
 } from "../utils/references/agentSelections";
 import {
+  brushesInFilteredPlots,
   carriedSelections,
   heldOf,
   isPointSelection,
   pointStoreOf,
   pointStoreTuples,
   pointValues,
+  selectsForOthers,
   startingSelects,
   viewSelects,
   withMovedIds,
@@ -41,7 +44,7 @@ import {
   type SelectType,
 } from "../utils/vegaSelects";
 import { holdBrushes } from "../utils/vegaBrushes";
-import { echoedCircles, isSelectionEcho, onCircle } from "../utils/selectionEcho";
+import { echoedCircles, isSelectionEcho, onCircle, selectionEchoSource } from "../utils/selectionEcho";
 import type { ScenarioLabel } from "../utils/scenarios/scenarioColors";
 import type { NodeEmptyReason } from "../utils/nodeEmptyState";
 import { resolveGrammarEmptyReason } from "../utils/nodeEmptyState";
@@ -159,6 +162,9 @@ export const useVega = ({
     interactionsRef.current = data;
     _setInteractions(data);
   };
+  /** The select of the chart that changed last, by name, and what it holds. */
+  const newestSelect = (): [string, any] =>
+    Object.entries<any>(interactionsRef.current).find(([, held]) => held.priority === 1) ?? ["", undefined];
 
   const vgsidToIndexRef = React.useRef<Map<number, number>>(new Map());
 
@@ -171,6 +177,8 @@ export const useVega = ({
   // The same spec as it was handed in, before its inputs went into it: a view
   // built again for new inputs starts from this, not from the last datasets.
   const authoredSpecRef = React.useRef<string>("null");
+  // Its brushes made in a plot that shows only the rows a selection leaves.
+  const filteredBrushesRef = React.useRef<ReadonlySet<string>>(new Set());
 
   // The same spec after container sizing, which says whether the view's width
   // and height follow its mount (#496).
@@ -217,6 +225,8 @@ export const useVega = ({
   const keepInputFlags = (rows: unknown) => {
     inputFlagsRef.current = Array.isArray(rows) ? rows.map((row: any) => row?.interacted) : [];
   };
+  // Whether a press that began in the chart, such as a drag's, is still down.
+  const pressedRef = React.useRef(false);
 
   /**
    * Sets the `interacted` flag on the rows the view already holds of
@@ -237,23 +247,28 @@ export const useVega = ({
 
   /**
    * A selection from a chart joined to this one by a direct interaction edge,
-   * with no Data Pool between them. The rows it picks out are flagged
+   * with no Data Pool between them, or this chart's own, which the flow hands
+   * back (providers/flow/interactionRoutes). The rows it picks out are flagged
    * `interacted` in the view as it is, so the spec's `datum.interacted`
    * condition highlights them exactly as it does behind a pool. The chart is
    * never rebuilt for it. Also re-applied after new rows arrive, so a selection
    * that is still active survives an upstream run. It picks out rows of the
    * first input, which a spec reading `inputs` draws there too, under
-   * `__input__` 0; the other inputs' rows there keep their flags. When the
-   * edge goes, or the chart at its other end, the flow hands an empty list,
-   * and the rows go back to the flags the chart's input carries. A view still
-   * at its first draw takes it when that ends (compileGrammar).
+   * `__input__` 0; the other inputs' rows there keep their flags. A map's pick
+   * by row on the table of another input picks out none, unless the first
+   * input holds the same rows (utils/autkSelects). When the edge goes, or the
+   * chart at its other end, the flow hands an empty list, and the rows go back
+   * to the flags the chart's input carries. A view still at its first draw
+   * takes it when that ends (compileGrammar).
    */
   const applyDirectSelection = (view: any) => {
     const incoming = incomingSelectionRef.current;
     if (!view || !drawnViewsRef.current.has(view) || !Array.isArray(incoming)) return;
     let flagOf: (t: any) => string;
     if (incoming.length > 0) {
-      const picked = new Set(matchSelections(incoming, objectRows(lastValuesRef.current)));
+      const tables = heldDatasetsRef.current.map(({ table, values }) => ({ name: table, held: values }));
+      const onFirst = selectionsForTable(incoming, tables, 0, objectRows);
+      const picked = new Set(matchSelections(onFirst, objectRows(lastValuesRef.current)));
       flagOf = (t: any) => (picked.has(t.__row_index__) ? "1" : "0");
       directAppliedRef.current = true;
     } else if (directAppliedRef.current) {
@@ -278,6 +293,10 @@ export const useVega = ({
    * then get them all again, as a draw hands them on. A view still at its
    * first draw takes it when that ends (compileGrammar). False when the view
    * holds other rows.
+   *
+   * The chart's own brush in a plot that shows only selected rows
+   * (`brushesInFilteredPlots`) goes in once its press ends: until then, the rows
+   * it has yet to reach would go from under the pointer.
    */
   const takeSelection = (): boolean => {
     const view = currentViewRef.current;
@@ -290,6 +309,8 @@ export const useVega = ({
       ([circle, rows]) => rows !== null && rows.length === heldRows(circle)?.length,
     );
     if (!viewHoldsThem) return false;
+    if (pressedRef.current && filteredBrushesRef.current.has(newestSelect()[0])
+      && selectionEchoSource(input, heldInputRef.current) === data.nodeId) return true;
     heldInputRef.current = input;
     if (echoRows.has(0)) keepInputFlags(echoRows.get(0));
     const flagOf = (t: any, circle: number) => echoRows.get(circle)?.[t.__row_index__]?.interacted ?? t.interacted;
@@ -303,6 +324,29 @@ export const useVega = ({
     if (!isSelectionEcho(input)) data.outputCallback(data.nodeId, input, { ranNothing: true });
     return true;
   };
+  const takeSelectionRef = React.useRef(takeSelection);
+  takeSelectionRef.current = takeSelection;
+
+  // A press in the chart, whose release takes the selection that waited for it.
+  useEffect(() => {
+    const el = document.getElementById("vega" + data.nodeId);
+    const press = () => {
+      pressedRef.current = true;
+    };
+    const release = () => {
+      if (!pressedRef.current) return;
+      pressedRef.current = false;
+      takeSelectionRef.current();
+    };
+    el?.addEventListener("pointerdown", press, true);
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      el?.removeEventListener("pointerdown", press, true);
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+    };
+  }, []);
 
   // Why the node body is blank, when it is. Persistent, unlike a toast.
   const [emptyReason, setEmptyReason] = useState<NodeEmptyReason | null>(null);
@@ -595,8 +639,8 @@ export const useVega = ({
   /** New rows in *view*: the brush made last in it, when it still holds one,
    * told again as a draw's, so its tags and a Data Pool read it on them. */
   const brushOverNewRows = (view: any) => {
-    const [select, held] = Object.entries<any>(interactionsRef.current).find(([, detail]) => detail.priority === 1) ?? [];
-    if (!select || held.type !== VisInteractionType.INTERVAL || !isActiveSelect(held)) return;
+    const [select, held] = newestSelect();
+    if (held?.type !== VisInteractionType.INTERVAL || !isActiveSelect(held)) return;
     if (mountedRef.current && currentViewRef.current === view) reportRef.current?.(select, "interval", held.data, undefined, true);
   };
 
@@ -878,6 +922,8 @@ export const useVega = ({
     // row values those encodings will read.
     lastSpecRef.current = specObj;
     authoredSpecRef.current = JSON.stringify(specObj);
+    filteredBrushesRef.current = brushesInFilteredPlots(specObj);
+    const forOthers = selectsForOthers(specObj);
     const prepared = await prepareVegaInputs(data.input, specObj, inputLabelsRef.current);
     setEmptyState(prepared);
     const values = prepared.datasets[0]?.values ?? [];
@@ -1054,7 +1100,8 @@ export const useVega = ({
     // value), told to the flow: as a click, a hover or a brush in the chart
     // tells it, and as one the chart holds with nobody selecting is told, put
     // back from the tags (#884) among them, marked as the draw's
-    // (*drawnAgain*). An agent's selection put in, or
+    // (*drawnAgain*), and one the chart leaves to the views linked to it as
+    // theirs (`selectsForOthers`). An agent's selection put in, or
     // taken off, is told marked (*agentChange*,
     // utils/references/agentSelections), and so is every other select that
     // still holds one.
@@ -1065,6 +1112,7 @@ export const useVega = ({
           if (key === select ? mark !== undefined : typeof mark === "string") all[key] = { ...detail, [AGENT_CHANGE]: mark };
         }
         if (drawnAgain) all[select] = { ...all[select], [DRAWN_AGAIN]: true };
+        if (forOthers.has(select)) all[select] = { ...all[select], [FOR_OTHERS]: true };
         setInteractions(all);
       };
       // detecting the type of interaction (point/hover or interval (brush))

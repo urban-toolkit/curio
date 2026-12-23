@@ -125,6 +125,8 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 
 Each server listens on its own host alone, so with the defaults only this machine reaches Curio. In a container, start Curio with `--backend-host 0.0.0.0` and `--frontend-host 0.0.0.0`, as Curio's Dockerfile and compose files do.
 
+Without `--deploy`, Curio's page signs in by itself on this machine, at the host `--backend-url` names, and at the addresses `--collab-origins` lists (list every address you open Curio at).
+
 > [!WARNING]
 > Leave `--sandbox-host` at `127.0.0.1` unless you are genuinely running the backend on another machine. The sandbox executes arbitrary node code and, while it requires a shared secret, there is no reason to offer that surface to the network.
 
@@ -871,12 +873,12 @@ show a drawing of each, as it is and mended.
 
 It then selects those lines on the map for everyone in the dataflow, as
 [an agent's selection](#an-agents-selection), and says which places are no
-mistake, such as a path that ends at a wall, and how to mend the others. It
-changes no line: mend an end that stops short, a line drawn twice or a part cut
-off from the rest with the tools of the [Map Editor](#the-map-editor-node), then
-ask it to check again. None of those tools gives two lines one corner where they
-cross, or where one ends on the other: for an analysis of routes, split the lines
-there first, in a Python Computation node.
+mistake, such as a path that ends at a wall. A check changes no line: ask the
+Network Fixer to [fix them](#fixing-a-network-of-lines), or mend an end that stops
+short, a line drawn twice or a part cut off from the rest yourself, with the tools
+of the [Map Editor](#the-map-editor-node), then ask it to check again. Only the
+Network Fixer gives two lines one corner where they cross, or where one ends on
+the other.
 
 - It checks the lines as the map draws them, with the edits its Map Editor
   holds, committed or not.
@@ -887,6 +889,52 @@ there first, in a Python Computation node.
   a coordinate system with a code, such as `EPSG:26916` or `ESRI:102003`. To be
   selected, their layer names that column in `selectFields`.
 - A check takes at most 10,000 lines.
+
+### Fixing a network of lines
+
+Ask the Network Fixer to fix what it found, such as "Fix them, but leave the paths
+that end at a wall". Its fixes are edits in the list of the
+[Map Editor](#the-map-editor-node) that feeds the map, which draws them at once for
+everyone in the dataflow. A map with no Map Editor above it needs one first,
+between it and the node that loads the lines.
+
+- An end that stops short moves onto the line it stops short of.
+- Two lines that cross with no shared corner are both split there, and their parts
+  meet at one corner.
+- A line that others end on gets a corner where each of them ends.
+- Of a line drawn twice, one copy goes, and the lines that ended on it end on the
+  other.
+- A part cut off from the rest is joined to it over a gap of at most 15 m (five
+  times the check's distance, never more than 25 m), or removed when it is shorter
+  than 200 m. A dead end that short can be removed too.
+
+In all, it removes at most a tenth of the network's length, or 3 lines when those
+are more. Remove others yourself, in the Map Editor.
+
+Its reply shows the fixes on a card, such as "7 fixes in Sidewalk network, fixed",
+with a row for each, then the lines it left as they are, with why. **Commit
+edits** in the Map Editor runs the nodes below with them.
+
+- **Undo** in a row takes that fix out of the list, and **Undo all** takes out
+  every one that is left.
+- A fix that a later one builds on stays, and so does one whose lines were edited
+  after it. Its row says what to undo or take out first.
+- In the Map Editor's list, each edit of a fix starts with *Network Fixer*. Switch
+  one off or delete it there as you do your own.
+
+Ask it to save the network, such as "Save the fixed network", and it turns on the
+Map Editor's **Save output dataset** toggle. Each run of the node then keeps the
+network in the Data Catalog, under **Saved outputs**, by the node's name. The card
+in its reply says so, and **Undo** there turns the toggle off again.
+
+- To use the network in another dataflow, open that dataflow, find it by its name
+  with **Browse Data Catalog +** in the Tools panel's **Data Catalog** dropdown, add
+  it, then drag it onto the canvas.
+- To get a GeoJSON file, connect a [Data Export node](#inside-a-node) below the Map
+  Editor, run it and click **Download**, or click **Export** in the network's details
+  in the Data Catalog.
+- An invited editor can ask too. The network then goes to the owner's Data Catalog,
+  at the owner's next run of the node.
 
 ## Several inputs
 
@@ -1202,6 +1250,9 @@ A layer of lines, such as a sidewalk network, has tools for fixing its lines:
   another corner), and a drag with Shift held picks every line with a corner in
   the box. **Click** goes back to picking by a click and keeps the lines picked.
 
+The Network Fixer agent finds the places to fix in such a layer, and fixes them as
+edits in this list when you ask ([Fixing a network of lines](#fixing-a-network-of-lines)).
+
 The heading of the node's list counts what its edits removed, changed,
 restored, redrew and added in the first layer you edited, the one its code
 names. Edits of other layers are in the list but not in its count.
@@ -1498,8 +1549,6 @@ A `geoshape` mark draws a `Point` as a small filled circle. If a spec asks for
 body and lists the candidates.
 
 If you paste a spec into a vanilla Vega editor, add the projection yourself.
-An interval brush on a map with a projection selects nothing in the views
-linked to it; a point selection does.
 
 Geometry is attached only when the spec draws it; a bar chart over a
 `GeoDataFrame` sees its non-geometry columns.
@@ -1546,13 +1595,15 @@ The first matching rule wins:
 
 ### Linking charts
 
-An interaction edge carries selections between two views, never data. Draw one between the top handles of two charts, maps or plots, and a selection in either highlights the matching rows in the other. The receiving view marks each of its rows in a column named `interacted`, `"1"` when selected and `"0"` otherwise, and styles the marked rows through its spec, for example `"color": {"condition": {"test": "datum.interacted === '1'", "value": "red"}, "value": "blue"}`. A selection only restyles the rows; the view is not redrawn, and its own selection stays where it is. A chart styles its own selection by the selection's name, for example `{"param": "brush", "empty": false, "value": "red"}`.
+An interaction edge carries selections between two views, never data. Draw one between the top handles of two charts, maps or plots, and a selection in either highlights the matching rows in both. A linked Vega-Lite chart marks each of its rows in a column named `interacted`, `"1"` when the newest selection picks the row, made in the chart or in a view linked to it, and `"0"` otherwise, and styles the marked rows through its spec, for example `"color": {"condition": {"test": "datum.interacted === '1'", "value": "red"}, "value": "blue"}`. A selection only restyles the rows; the view is not redrawn, and a brush in it stays where it is. A chart with no link styles its own selection by the selection's name, for example `{"param": "brush", "empty": false, "value": "red"}`. In a linked chart, put that condition before the one on `interacted` to give the chart's own selection another color.
 
-To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A view shows the selection made last in any of the views linked to it, also after another of them runs again.
+To share one selection among three or more views, draw an interaction edge between every two of them: three edges for three views, six for four. A view shows the selection made last, in it or in any view linked to it, also after another of them runs again.
 
-Link the views through a Data Pool instead when selections are combined with Merge (AND) or Merge (OR), or when a Vega-Lite chart marks its own selection in `interacted`. Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows.
+Link the views through a Data Pool to combine their selections with Merge (AND) or Merge (OR). Draw an interaction edge from each view to the pool, and feed the views from the pool: the pool marks the rows the selections pick, and every view it feeds receives the marked rows, one with no interaction edge too.
 
-A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border. It hands on the rows it received, whatever is selected.
+A chart that filters its rows by `interacted` shows the selected rows alone. Linked to another view, it shows the rows selected there; behind a Data Pool, those of its own brush too, once you release it. Double-click the brush to clear it.
+
+A Simple View linked to a chart or a map highlights the rows the selection picks among those it shows: a table tints them, and image cards take a red border, the card you click among them. It hands on the rows it received, whatever is selected.
 
 Removing an interaction edge, or a node at either end, removes the highlight it gave.
 
@@ -1576,7 +1627,7 @@ An Autark node of several views (see [Several views](#several-views)) has a dot 
 
 A Map Editor node and the map it edits on are linked the same way, by an interaction edge that carries selections both ways: a feature picked on the map is picked in the node, and what the node picks lights up on the map. On a node of several views, the Map Editor node edits the map whose dot the edge joins, else the node's first map.
 
-An Autark view names the columns that identify its rows with `selectFields`, on the pickable map layer or on the plot. A pick or a brush on it then sends their values, as a point selection over fields does, and a feature that holds none selects nothing. Without `selectFields`, it matches rows by position.
+An Autark view names the columns that identify its rows with `selectFields`, on the pickable map layer or on the plot. A pick or a brush on it then sends their values, as a point selection over fields does, and a feature that holds none selects nothing. Without `selectFields`, it matches rows by position. A view that shows several tables then lights the one the document names, such as `buildings`, and any other that holds the same rows in the same order. With no table of that name, as when the document says `input_0`, it lights the row at that position in each of its tables.
 
 ```json
 {"map": {"layerRefs": [{"dataRef": "input_0", "isPick": true, "selectFields": ["unit_id"]}]}}
@@ -2940,9 +2991,11 @@ Agents are AI assistants you attach to your dataflow. The catalog lists seven:
   charts, maps and the images nodes made, selects in charts and maps for
   everyone, and reads, changes and tries the dashboard.
 - **Network Fixer**: checks the network of lines a map draws, such as
-  sidewalks, streets or trails: finds where its lines do not join up, selects
-  them on the map for everyone, and says how to mend each place
-  ([Checking a network of lines](#checking-a-network-of-lines)).
+  sidewalks, streets or trails: finds where its lines do not join up and selects
+  them on the map for everyone
+  ([Checking a network of lines](#checking-a-network-of-lines)), then fixes them
+  as edits of the map's Map Editor and saves the network when you ask
+  ([Fixing a network of lines](#fixing-a-network-of-lines)).
 
 Every dataflow you have or make starts with all seven, in the left Tools panel's
 **Agent Catalog** dropdown.
@@ -3039,7 +3092,9 @@ tool rail, and lands as the drop ends. Its card in the chat says what it did to
 which node, such as *Replaced the code of CPL branches*, how the code was
 checked, and every round under **Verification**. The card has **Undo**, which puts
 back what it replaced, unless someone changed it after: then the card says who,
-until you act on it again or someone else undoes it, and nothing changes. An
+until you act on it again or someone else undoes it, and nothing changes. The
+fixes of a network of lines have an **Undo** each
+([Fixing a network of lines](#fixing-a-network-of-lines)). An
 install (a package, a dataset, a download, an agent) waits for your review:
 nothing installs until you apply it, and an **Apply** or **Dismiss** Curio
 refuses says why on its card, until you act on it again or someone else

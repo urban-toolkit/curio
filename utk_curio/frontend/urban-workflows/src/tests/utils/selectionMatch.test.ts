@@ -6,6 +6,7 @@ import {
   matchSelections,
   objectRows,
   resolveIndices,
+  sameRows,
   selectIndices,
   type SelectionRows,
 } from '../../utils/selectionMatch';
@@ -408,5 +409,44 @@ describe('row accessors', () => {
     expect(features.count).toBe(2);
     expect(features.value(1, 'zone')).toBe('s');
     expect(featureRows(null).count).toBe(0);
+  });
+});
+
+describe('two tables that hold the same rows in the same order', () => {
+  type Table = Record<string, unknown>[];
+  const ROADS: Table = [0, 1, 2, 3].map((n) => (
+    { id: `r${n}`, kind: n < 2 ? 'street' : 'alley', city: 'Chicago', opened: n % 2 ? '2001-02-03' : null, sunlight: n }
+  ));
+  const roads = (change: (row: Record<string, any>, n: number) => object) => ROADS.map((row, n) => ({ ...row, ...change(row, n) }));
+  /** The roads with nothing that names one. */
+  const UNNAMED: Table = ROADS.map(({ kind, city }) => ({ kind, city }));
+  const said = (one: Table, other: Table) => [sameRows(objectRows(one), objectRows(other)), sameRows(objectRows(other), objectRows(one))];
+
+  test.each<[string, Table, Table]>([
+    ['a column added', ROADS, roads((_, shade) => ({ shade }))],
+    ["another scenario's, a computed column other in every row", ROADS, roads((_, n) => ({ sunlight: 9 - n }))],
+    ['empty cells filled and dates read', ROADS, roads(({ opened }) => ({ opened: new Date(opened ?? 0) }))],
+    ['a column added to rows with no ids', UNNAMED, UNNAMED.map((row, shade) => ({ ...row, shade }))],
+    ['each with the marks its view adds', roads((_, n) => ({ __input__: 0, interacted: '1', _vgsid_: n })), roads((_, n) => ({ __input__: 1, interacted: '0', _vgsid_: 9 - n }))],
+  ])('%s', (_, one, other) => {
+    expect(said(one, other)).toEqual([true, true]);
+  });
+
+  test.each<[string, Table, Table]>([
+    ['in another order', ROADS, [...ROADS].reverse()],
+    ['in another order within each kind', ROADS, [1, 0, 3, 2].map((n) => ROADS[n])],
+    ['a row fewer', ROADS, ROADS.slice(1)],
+    ['other rows, in columns of the same names', ROADS, roads((_, n) => ({ id: `p${n}`, sunlight: 9 - n }))],
+    ['other rows with no ids', UNNAMED, UNNAMED.map(({ city }, n) => ({ kind: n < 3 ? 'path' : 'pond', city }))],
+    ['only a column of one value in both', ROADS.map(({ id, city }) => ({ road: id, city })), ROADS.map(({ id, city }) => ({ park: id, city }))],
+    ['only what a view adds in both', ROADS.map(({ id }, n) => ({ road: id, __row_index__: n, _vgsid_: n })), ROADS.map(({ id }, n) => ({ park: id, __row_index__: n, _vgsid_: n }))],
+  ])('not: %s', (_, one, other) => {
+    expect(said(one, other)).toEqual([false, false]);
+  });
+
+  test('however each is read: as columns, as features or as objects', () => {
+    const columns = Object.fromEntries(Object.keys(ROADS[0]).map((column) => [column, ROADS.map((row) => row[column])]));
+    const readers = [columnRows(columns), featureRows({ features: ROADS.map((properties) => ({ properties })) }), objectRows(ROADS)];
+    for (const one of readers) for (const other of readers) expect(sameRows(one, other)).toBe(true);
   });
 });

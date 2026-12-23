@@ -90,9 +90,9 @@ Asked to group what the screen found, read `tiles` and `candidates`, look at the
 
 ### Where the network's lines do not join up
 
-The Network Fixer, one of Curio's agents, checks the network a map draws and selects the places where its lines do not join up, on the review map in the Network layer, by `segment_id`. It finds five kinds of problem: an end that stops short, a crossing with no shared corner, an end on a line with no corner there, a line drawn twice and a part cut off from the rest.
+The Network Fixer, one of Curio's agents, checks the network a map draws and selects the places where its lines do not join up, on the review map in the Network layer, by `segment_id`. When asked, it mends them, as edits of the review's Map Editor. It finds five kinds of problem: an end that stops short, a crossing with no shared corner, an end on a line with no corner there, a line drawn twice and a part cut off from the rest.
 
-The check sees the lines alone, while a finding's `discrepancy` compares them with the photo. So look at the place on the photo before naming one:
+The check sees the lines alone, while a finding's `discrepancy` compares them with the photo. So look at the place on the photo before naming or mending one:
 
 - an end that stops short may be *Missing or broken*, or no mistake;
 - a crossing with no shared corner, or an end on a line with no corner there, may be *Wrong connection*, or only a corner missing in the data;
