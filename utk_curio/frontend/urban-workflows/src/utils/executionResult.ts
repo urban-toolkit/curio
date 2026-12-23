@@ -69,7 +69,7 @@ function reusedMadeAt(reply: any): string | null {
 export function reusedLine(madeAt: string): string {
     const when = new Date(madeAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
     return `Reused the result of ${when}: same code, inputs and datasets, so the node did not run. ` +
-        "Play the node to run it again.";
+        "Click Run this node to run it again.";
 }
 
 /**

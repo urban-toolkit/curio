@@ -159,6 +159,9 @@ describe("the editor wiring", () => {
     const editor = {
       handlers,
       collection,
+      write: (text: string) => {
+        code = text;
+      },
       createDecorationsCollection: jest.fn(() => collection),
       getModel: () => ({ getValue: () => code }),
       onDidChangeModelContent: subscription("content"),
@@ -197,6 +200,33 @@ describe("the editor wiring", () => {
     editor.moveTo({ lineNumber: 1, column: 5 });
     renderHook(() => useCodeReferences(editor, undefined, scope, "python"));
     editor.handlers.cursor({ position: { lineNumber: 1, column: 6 } });
+    expect(editor.setPosition).toHaveBeenCalledWith({ lineNumber: 1, column: 19 });
+  });
+
+  test("a caret an edit moved is judged by the chips of the new text", () => {
+    const editor = fakeEditor(CODE);
+    editor.moveTo({ lineNumber: 1, column: 5 });
+    renderHook(() => useCodeReferences(editor, undefined, scope, "python"));
+    // "2" typed right in front of the chip. Monaco tells of the new text, and
+    // of the caret as soon as a listener of the text changes a decoration.
+    editor.write("s = 2[!! season !!]");
+    editor.collection.set.mockImplementationOnce(() => {
+      editor.moveTo({ lineNumber: 1, column: 6 });
+      editor.handlers.cursor({ position: { lineNumber: 1, column: 6 } });
+    });
+    editor.handlers.content({});
+    expect(editor.collection.set).toHaveBeenCalledTimes(2);
+    expect(editor.setPosition).not.toHaveBeenCalled();
+  });
+
+  test("a caret typing leaves inside a chip stays there, and one that is put there does not", () => {
+    const editor = fakeEditor(CODE);
+    renderHook(() => useCodeReferences(editor, undefined, scope, "python"));
+    // The last "!" of a reference typed by hand made it a chip, and the caret
+    // is before the "]" Monaco added, which the next "]" goes over.
+    editor.handlers.cursor({ position: { lineNumber: 1, column: 18 }, source: "keyboard", reason: 0 });
+    expect(editor.setPosition).not.toHaveBeenCalled();
+    editor.handlers.cursor({ position: { lineNumber: 1, column: 17 }, source: "api", reason: 0 });
     expect(editor.setPosition).toHaveBeenCalledWith({ lineNumber: 1, column: 19 });
   });
 

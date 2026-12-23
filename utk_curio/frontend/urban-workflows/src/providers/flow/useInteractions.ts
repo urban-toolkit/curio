@@ -1,9 +1,8 @@
 // Interactions between linked nodes, and propagations between Data Pools.
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Edge, Node, ReactFlowInstance } from "reactflow";
-import { NodeType } from "../../constants";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
-import { isSimpleViewNodeType } from "../../registry/declaredNodes";
+import { isDataPoolNodeType, isSimpleViewNodeType } from "../../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { holdsSelection, isForOthers, isToldByItself } from "../../utils/references/selectionTags";
@@ -11,6 +10,9 @@ import type { IInteraction, IPropagation } from "./flowTypes";
 import {
     byNewestHeld, deliveriesOver, interactionRoutes, ownRoutes, received, routesOfEdge, sameDelivery, type InteractionRoute,
 } from "./interactionRoutes";
+
+/** Whether *node* is a Data Pool, a package's too (registry/declaredNodes). */
+const isPoolNode = (node: Node) => isDataPoolNodeType(getUnversionedFlowNodeType(node));
 
 /** The routes among *routes* out of *sender* into *receiver*. */
 function routesBetween(routes: Iterable<InteractionRoute>, sender: string, receiver: string): InteractionRoute[] {
@@ -26,7 +28,7 @@ function ownRoutesAmong(nodes: Node[], edges: Edge[]): Map<string, InteractionRo
     const kinds = new Map(nodes.map((node) => [node.id, getUnversionedFlowNodeType(node)]));
     return ownRoutes(
         edges,
-        (id) => kinds.get(id) === NodeType.DATA_POOL,
+        (id) => isDataPoolNodeType(kinds.get(id)),
         (id) => isVegaLiteNodeType(kinds.get(id)) || isSimpleViewNodeType(kinds.get(id)),
     );
 }
@@ -93,7 +95,7 @@ export function useInteractions({
         }
 
         for (let i = 0; i < nodes.length; i++) {
-            if (getUnversionedFlowNodeType(nodes[i]) == NodeType.DATA_POOL) {
+            if (isPoolNode(nodes[i])) {
                 poolsIds.push(nodes[i].id);
             }
         }
@@ -122,10 +124,7 @@ export function useInteractions({
 
                 if (
                     isInteractionEdge(edges[i]) &&
-                    !(
-                        getUnversionedFlowNodeType(targetNode) == NodeType.DATA_POOL &&
-                        getUnversionedFlowNodeType(sourceNode) == NodeType.DATA_POOL
-                    )
+                    !(isPoolNode(targetNode) && isPoolNode(sourceNode))
                 ) {
                 const [forward, backward] = routesOfEdge(edges[i]);
                 const sourcePool = poolsIds.includes(edges[i].source);
@@ -189,8 +188,8 @@ export function useInteractions({
 
                 if (
                     isInteractionEdge(edge) &&
-                    getUnversionedFlowNodeType(targetNode) == NodeType.DATA_POOL &&
-                    getUnversionedFlowNodeType(sourceNode) == NodeType.DATA_POOL
+                    isPoolNode(targetNode) &&
+                    isPoolNode(sourceNode)
                 ) {
                     if (edge.target != propagationObj.nodeId) {
                         sendTo.push(edge.target);
@@ -270,7 +269,7 @@ export function useInteractions({
 
         const isPool = (id: string) => {
             const node = reactFlow.getNode(id);
-            return node != null && getUnversionedFlowNodeType(node) == NodeType.DATA_POOL;
+            return node != null && isPoolNode(node);
         };
         const deliver = new Map<string, IInteraction[]>();
         for (const { from, to } of added) {

@@ -505,6 +505,27 @@ export function autkTableName(frame: GrammarFrame): string {
   return inputTableName(frame.fromBundle ? frame.index : 0);
 }
 
+/**
+ * Each of *frames* with the table a node reads it by (`autkTableName`), the
+ * unnamed frames of one input told apart by count. A name an earlier frame of
+ * its workspace has stays that one's: `earlier` is then the input that brought
+ * it, and the frame is no table of that name.
+ */
+export function namedFrames(frames: readonly GrammarFrame[]): Array<{ frame: GrammarFrame; name: string; earlier?: number }> {
+  const broughtBy = new Map<string, number>();
+  return frames.map((frame) => {
+    // Two tables of one name are two tables when they are in two workspaces.
+    const keyOf = (table: string) => autkTableKey(frame.workspace, table);
+    const first = autkTableName(frame);
+    const earlier = broughtBy.get(keyOf(first));
+    if (earlier !== undefined && frame.name) return { frame, name: first, earlier };
+    let name = first;
+    for (let n = 1; broughtBy.has(keyOf(name)); n += 1) name = `${first}_${n}`;
+    broughtBy.set(keyOf(name), frame.circle);
+    return { frame, name };
+  });
+}
+
 type FrameResult =
   | { fc: FeatureCollection }
   | { reason: NodeEmptyReason; detail: string };
@@ -969,8 +990,6 @@ export function autkSourcesFrom(
   const problems: string[] = [];
   let firstRefusal: { reason: NodeEmptyReason; detail: string } | null = null;
   let rowsIn = 0;
-  // Which input brought each table, so a name two inputs bring is caught.
-  const broughtBy = new Map<string, number>();
   // What each frame became, so an input's `input_<k>` reads the frame that
   // input brought, also when an earlier input took its layer's name (#744).
   const became = new Map<GrammarFrame, { table: FrameTable; taken: boolean }>();
@@ -1006,26 +1025,12 @@ export function autkSourcesFrom(
     return asTrips.length > 0 && !keys.some((key) => drawn.has(key));
   };
 
-  for (const frame of read.frames) {
-    let name = autkTableName(frame);
-    // Two tables of one name are two tables when they are in two workspaces.
-    const keyOf = (table: string) => autkTableKey(frame.workspace, table);
-    let taken = false;
-    const earlier = broughtBy.get(keyOf(name));
+  for (const { frame, name, earlier } of namedFrames(read.frames)) {
+    const taken = earlier !== undefined;
     if (earlier !== undefined) {
-      if (!frame.name) {
-        // Several unnamed frames on one input are told apart by count.
-        let n = 1;
-        while (broughtBy.has(keyOf(`${name}_${n}`))) n += 1;
-        name = `${name}_${n}`;
-      } else {
-        // The name stays the earlier input's layer.
-        clashes.push({ at: problems.length, earlier, frame, name });
-        problems.push("");
-        taken = true;
-      }
+      clashes.push({ at: problems.length, earlier, frame, name });
+      problems.push("");
     }
-    if (!taken) broughtBy.set(keyOf(name), frame.circle);
     if (opts.leaveOut?.has(frame)) continue;
     const table = frameTable(frame, name, opts.asHeld !== true, keysOf(frame, name).some((key) => placed.has(key)));
     became.set(frame, { table, taken });
@@ -1034,7 +1039,7 @@ export function autkSourcesFrom(
       rasters.push(table.raster);
     } else if ("refusal" in table) {
       if (keptAsTrips(frame, name)) continue;
-      unusable.push(keyOf(name));
+      unusable.push(autkTableKey(frame.workspace, name));
       problems.push(table.refusal.detail);
       firstRefusal ??= table.refusal;
     } else {

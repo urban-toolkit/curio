@@ -100,13 +100,23 @@ class NodeRun:
     # brought them ahead of its turn (:func:`with_its_tiles`, runs/viewer.py).
     # None for any other run, which brings its own.
     map_tiles: Brought | None = field(default=None, repr=False, compare=False)
+    # The step a browser ran, an Autark node's on its GPU, when this run stores
+    # what it made (``resultOf``). The run reads no input of its own: whose the
+    # result is comes from that step's input, and what made it from that step
+    # (:func:`_step_key_of`). None for any other run.
+    result_of: "NodeRun | None" = None
+    # The output that holds that result already, when the browser made the same
+    # rows again (``resultOf.storedAs``) and so sends none: the run only says
+    # what makes them now, and runs nothing. It is answered with that output, or
+    # with none when the browser must send the rows (:func:`_execute`).
+    stored_as: str | None = None
 
     @classmethod
     def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
         save_output_dataset = body.get('saveOutputDataset', CURIO_DEFAULT_SAVE_NODE_OUTPUT)
         if isinstance(save_output_dataset, str):
             save_output_dataset = save_output_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
-        return cls(
+        run = cls(
             code=body['code'],
             node_type=body['nodeType'],
             node_id=body.get('nodeId') or None,
@@ -118,6 +128,14 @@ class NodeRun:
             reuse_kept=body.get('reuseKept') is True,
             started_by=started_by,
         )
+        step = body.get('resultOf')
+        if not isinstance(step, dict) or not isinstance(step.get('code'), str):
+            return run
+        stored_as = step.get('storedAs')
+        return replace(run, stored_as=stored_as if isinstance(stored_as, str) else None, result_of=replace(
+            run, code=step['code'], node_type=step.get('nodeType') or run.node_type,
+            input=step.get('input'), input_slots=parse_input_slots(step.get('inputSlots')),
+        ))
 
 
 def parse_input_slots(raw) -> tuple[int, ...] | None:
@@ -939,19 +957,24 @@ def _step_key_of(
     datasets its code reads, from *dataset_paths* when its run resolved them.
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
     request that may reuse looks up (:func:`_reused`). With it, what makes
-    that output (``kept.made_from``), *made* what made its inputs."""
+    that output (``kept.made_from``), *made* what made its inputs. A run that
+    stores what a browser made (``NodeRun.result_of``) is keyed by that, its
+    own code, and told by the step that made it."""
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.runs import kept
 
     runner = _user_dir_key(user)
     owner = owners.store_key if owners is not None else runner
-    call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
-    datasets = kept.datasets_read(run.code, run.dataflow_id, user, paths=dataset_paths)
+    made_by = call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
+    step = run.result_of or run
+    if step is not run:
+        made_by = kept.browser_call(step.code, step.input, step.input_slots)
+    datasets = kept.datasets_read(made_by.code, run.dataflow_id, user, paths=dataset_paths)
     return (
-        kept.call_key(call, packages=kept.packages_key(owner, runner), node_type=run.node_type, datasets=datasets),
+        kept.call_key(call, packages=kept.packages_key(owner, runner), node_type=step.node_type, datasets=datasets),
         kept.made_from(
-            call, packages=kept.packages_named(f"{run.node_type} {run.code}", owner, runner),
-            node_type=run.node_type, datasets=datasets, made=made,
+            made_by, packages=kept.packages_named(f"{step.node_type} {made_by.code}", owner, runner),
+            node_type=step.node_type, datasets=datasets, made=made,
         ),
     )
 
@@ -1338,20 +1361,25 @@ def answer_from_kept(user, run: NodeRun, reply: dict, *, language: str,
 
 
 def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=None) -> dict | None:
-    """The reply of a request of a Run All (``NodeRun.reuse_kept``), a kept
+    """The reply of a request of a Run All (``NodeRun.reuse_kept``), or of one
+    that stores what a browser made (``NodeRun.result_of``), a kept
     run (:func:`_kept_run`), whose key (:func:`_step_key_of`) holds an output
     the runs of its maker kept of its node on the dataflow it keeps on,
     looked up as a dashboard viewer's step looks one up (``kept.kept_reply``),
     with what its maker may read (``kept.reader_of``); None when it must run.
-    A lookup that fails runs the node."""
+    A lookup that fails runs the node. The rows a browser made again, whatever
+    changed above them, are what the step it ran now makes."""
     from utk_curio.backend.app.runs import kept
 
     kept_run = access.kept_run
     try:
-        key, _made_from = _step_key_of(user, run, language=language, owners=owners)
+        key, made_from = _step_key_of(user, run, language=language, owners=owners, made=kept_run.made)
+        if run.stored_as:
+            entry = _own_kept_entry(kept_run.made_by, kept_run.kept_on, user, run.stored_as)
+            key = entry.step_key if entry is not None else None
         reply = kept.kept_reply(
             kept_run.kept_on or run.dataflow_id, key, kept.reader_of(kept_run.made_by, getattr(user, "id", None)),
-            made_by=kept_run.made_by, node_id=run.node_id,
+            made_by=kept_run.made_by, node_id=run.node_id, made_from=made_from if run.result_of else None,
         )
         if reply is None:
             return None
@@ -1386,6 +1414,11 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     t0 = time.perf_counter()
     label = _LABELS[language]
     tag = label.lstrip('/')
+    # The step whose input decides what is read and whose the output is: the
+    # one a browser ran, when this run stores what that made and reads nothing.
+    step = run.result_of or run
+    if step is not run:
+        run = replace(run, input=None, input_slots=None)
     input_ref = parse_input_ref(run.input)
     if _stopped(run):
         # Its turn came after the Stop: it reads and downloads nothing.
@@ -1396,7 +1429,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             'stdout': [], 'stderr': refused, 'input': input_ref,
             'output': {'path': '', 'dataType': 'str'},
         }, 200
-    access = _input_access(user, session_token, run, input_ref)
+    access = _input_access(user, session_token, step, parse_input_ref(step.input))
     visitor, saved_inputs, kept_run = access.visitor, access.saved_inputs, access.kept_run
     if _reads_a_foreign_wrapper(session_token, access):
         return {
@@ -1407,11 +1440,23 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # packages, which its key holds with his (:func:`_step_key_of`).
     owners = owners_packages_for(user, run.dataflow_id)
     # A request of a Run All whose key holds what its maker's runs kept runs
-    # nothing, as a dashboard viewer's step (:func:`_reused`).
-    if run.reuse_kept and kept_run is not None:
+    # nothing, as a dashboard viewer's step (:func:`_reused`), nor does one
+    # that would store again the rows a browser made before.
+    if (run.reuse_kept or run.result_of) and kept_run is not None:
         reused = _reused(user, run, access, language=language, owners=owners)
         if reused is not None:
             return reused, 200
+    if run.stored_as:
+        # There are no rows here to store. A run that is not kept, as one below
+        # a node that ran before the dataflow's first save, stored them under
+        # the caller's sign-in, which may still read them.
+        from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+
+        held = kept_run is None and sandbox_artifacts.readable({run.stored_as: session_token})
+        return {
+            'stdout': [], 'stderr': '', 'input': input_ref,
+            'output': {'path': run.stored_as if held else '', 'dataType': 'str'},
+        }, 200
     # The run's own folder for what it derives (media_dirs.derived_root): a
     # viewer's step's, named by its step; a kept run's, after its kept
     # session; any other run's, after a session made for it alone.
@@ -1437,7 +1482,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     made_in = kept_run.session_id if kept_run is not None else session_token
     if body["session_id"] != made_in:
         body["output_session"] = made_in
-    if saved_inputs:
+    if saved_inputs and step is run:
         body["saved_paths"] = saved_inputs
     dataset_paths = None
     collections = None
@@ -1445,8 +1490,9 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     user_key = None
     media_dir = None
     # The dataflow whose runtime journal the run's outcome is recorded in,
-    # whose records also say what the outputs it reads were made of.
-    journal_on = _journal_on(user, run, visitor)
+    # whose records also say what the outputs it reads were made of: none for
+    # what a browser made, whose code here is its rows.
+    journal_on = _journal_on(user, run, visitor) if step is run else None
     if language == "python":
         from utk_curio.backend.app.datasets.infrastructure import left_out_files
 

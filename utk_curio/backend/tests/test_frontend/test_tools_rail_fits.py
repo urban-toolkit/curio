@@ -6,7 +6,7 @@ viewport the Run-all button was simply drawn past the fold - and because no
 ancestor scrolled, there was no way to reach it. A 1366x768 laptop leaves about
 660px of viewport after browser chrome, which is where this test runs.
 
-It was found by the feature-tour recorder, whose ``_play_all`` died on
+It was found by the feature-tour recorder, whose ``_run_all`` died on
 "Element is outside of the viewport" in three separate scenes, and confirmed
 independently of it: a single-scene run with none of the agent scenes loaded
 reproduced it exactly.

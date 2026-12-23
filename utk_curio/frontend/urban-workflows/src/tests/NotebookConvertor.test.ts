@@ -10,9 +10,10 @@
  */
 import { trillToNotebook, serializeNotebook, type TrillSpec } from "../NotebookConvertor";
 import { NodeType } from "../constants";
-import { registerNode } from "../registry/nodeRegistry";
+import { clearPackageNodes, registerNode } from "../registry/nodeRegistry";
 import type { NodeDescriptor } from "../registry/types";
 import scenarioChips from "../utils/scenarios/scenarioChips.cases.json";
+import { registerSavedNode } from "./_support/savedNode";
 
 type NodeSpec = { id: string; type: string; content?: string };
 
@@ -301,6 +302,40 @@ describe("trillToNotebook", () => {
       expect(map.split("\n\n").slice(1)).toEqual(exported(NodeType.AUTK_GRAMMAR).split("\n\n").slice(1));
     } finally {
       clearAutarkTemplate();
+    }
+  });
+
+  it("passes the input of a Data Pool saved as a package's node through, as a Data Pool's", () => {
+    const pool = (type: string) => {
+      const nb = trillToNotebook(
+        spec([{ id: "src", type: NodeType.DATA_LOADING, content: "return 1\n" }, { id: "pool", type }], [["src", "pool"]]),
+      );
+      return codeCells(nb).map((cell) => cell.source).slice(1);
+    };
+    const saved = registerSavedNode("pool", { behavior: "data-pool", editor: "none" });
+    try {
+      expect(pool(saved)).toHaveLength(1);
+      expect(pool(saved)).toEqual(pool(NodeType.DATA_POOL));
+    } finally {
+      clearPackageNodes();
+    }
+  });
+
+  it("writes the chips of a JavaScript node saved as a package's as JavaScript", () => {
+    const step = (type: string) => serializeNotebook(trillToNotebook(spec([{
+      id: "js",
+      type,
+      content: "return [!! daytime !!];",
+      metadata: { widgets: [{ name: "daytime", type: "checkbox", label: "Daytime", default: true }] },
+    } as NodeSpec])));
+    const saved = registerSavedNode("steps", { engine: "javascript" });
+    try {
+      for (const type of [NodeType.JS_COMPUTATION, saved]) {
+        expect(step(type)).toContain("return true;");
+      }
+      expect(step(registerSavedNode("python-steps", {}))).toContain("return True;");
+    } finally {
+      clearPackageNodes();
     }
   });
 

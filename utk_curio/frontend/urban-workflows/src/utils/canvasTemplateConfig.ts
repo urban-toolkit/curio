@@ -1,4 +1,3 @@
-import { SupportedType } from "../constants";
 import type { PortDraft, Category, Engine, Editor, TemplateDraft } from "../services/packages";
 import { factoryUiMakeId } from "../services/packages";
 import type { NodeDescriptor } from "../registry/types";
@@ -17,11 +16,19 @@ export interface CanvasTemplateConfig {
   hasProvenance: boolean;
   inputPorts: PortDraft[];
   outputPorts: PortDraft[];
+  /** The file and the code the node had as its settings were opened. A save
+   *  reads neither: the node's code may have changed since, and its file is
+   *  named in the package it goes into (`palettePackageFactoryDraft`). */
   sourceFilename: string;
   sourceCode: string;
 }
 
-function portDefToDraft(
+/** The language *desc*'s code is in, which its template declares. */
+export function engineOf(desc: NodeDescriptor): Engine {
+  return desc.engine ?? (desc.editor === "grammar" ? "javascript" : "python");
+}
+
+export function portDefToDraft(
   ports: NodeDescriptor["inputPorts"],
 ): PortDraft[] {
   if (!ports.length) return [];
@@ -33,14 +40,8 @@ function portDefToDraft(
 }
 
 function defaultSourceFilename(desc: NodeDescriptor): string {
-  const path = desc.package?.source;
-  // Blank when the descriptor names no file, because
-  // `applyCanvasTemplateConfigToTemplateDraft` reads a blank as "no override"
-  // and keeps the per-kind name the draft derived from the template id.
-  // Inventing a constant here would win that merge and reintroduce the
-  // collision the draft's fallback exists to avoid.
-  if (!path) return "";
-  return path.split("/").pop()?.trim() ?? "";
+  // Blank when the descriptor names no file.
+  return desc.package?.source?.split("/").pop()?.trim() ?? "";
 }
 
 export function canvasTemplateConfigFromDescriptor(
@@ -55,7 +56,7 @@ export function canvasTemplateConfigFromDescriptor(
   const base: CanvasTemplateConfig = {
     label,
     category: desc.category as Category,
-    engine: desc.editor === "grammar" ? "javascript" : "python",
+    engine: engineOf(desc),
     editor: desc.editor,
     description: desc.description ?? "",
     hasCode,
@@ -63,10 +64,7 @@ export function canvasTemplateConfigFromDescriptor(
     hasGrammar,
     hasProvenance: desc.hasProvenance ?? true,
     inputPorts: portDefToDraft(desc.inputPorts),
-    outputPorts:
-      desc.outputPorts.length > 0
-        ? portDefToDraft(desc.outputPorts)
-        : [{ id: factoryUiMakeId(), types: [SupportedType.JSON], cardinality: "1" }],
+    outputPorts: portDefToDraft(desc.outputPorts),
     sourceFilename: defaultSourceFilename(desc),
     sourceCode: templateCode,
   };
@@ -74,9 +72,14 @@ export function canvasTemplateConfigFromDescriptor(
   return {
     ...base,
     ...stored,
-    label: stored.label?.trim() || base.label,
-    inputPorts: stored.inputPorts?.length ? stored.inputPorts : base.inputPorts,
-    outputPorts: stored.outputPorts?.length ? stored.outputPorts : base.outputPorts,
+    // The node's title is its one name, which its header changes too: the
+    // stored label counts for a node that has none.
+    label: canvasTemplateLabelFromNode(node, { ...desc, label: stored.label?.trim() || desc.label }),
+    // An emptied list of ports stays empty.
+    inputPorts: stored.inputPorts ?? base.inputPorts,
+    outputPorts: stored.outputPorts ?? base.outputPorts,
+    sourceFilename: base.sourceFilename,
+    sourceCode: base.sourceCode,
   };
 }
 
@@ -95,7 +98,6 @@ export function applyCanvasTemplateConfigToTemplateDraft(
     if (labelOverride?.trim()) return { ...draft, label: labelOverride.trim() };
     return draft;
   }
-  const sourceFilename = config.sourceFilename?.trim() || draft.sourceFilename;
   return {
     ...draft,
     label: labelOverride?.trim() || config.label?.trim() || draft.label,
@@ -106,13 +108,8 @@ export function applyCanvasTemplateConfigToTemplateDraft(
     hasCode: config.hasCode ?? draft.hasCode,
     hasWidgets: config.hasWidgets ?? draft.hasWidgets,
     hasGrammar: config.hasGrammar ?? draft.hasGrammar,
-    inputPorts: config.inputPorts?.length ? config.inputPorts : draft.inputPorts,
-    outputPorts: config.outputPorts?.length ? config.outputPorts : draft.outputPorts,
-    sourceFilename,
-    sourceCode:
-      typeof config.sourceCode === "string" && config.sourceCode.trim()
-        ? config.sourceCode
-        : draft.sourceCode,
+    inputPorts: config.inputPorts ?? draft.inputPorts,
+    outputPorts: config.outputPorts ?? draft.outputPorts,
   };
 }
 

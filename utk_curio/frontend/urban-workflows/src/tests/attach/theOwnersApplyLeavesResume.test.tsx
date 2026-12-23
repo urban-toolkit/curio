@@ -12,14 +12,14 @@ import { render, screen, fireEvent, waitFor, act } from "@testing-library/react"
  * is said in a toast, whatever the refusal's words.
  */
 
-const mockPlayAllNodes = jest.fn();
+const mockRunAllNodes = jest.fn();
 /** The canvas's loader and the node after it, by the names their headers show. */
 const mockNodes = [
   { id: "n1", position: { x: 0, y: 0 }, data: { nodeId: "n1", title: "Load boundaries" } },
   { id: "n2", position: { x: 0, y: 0 }, data: { nodeId: "n2", title: "Stats" } },
 ];
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ projectId: "p1", dataflowDoc: null, playAllNodes: mockPlayAllNodes, nodes: mockNodes }),
+  useFlowContext: () => ({ projectId: "p1", dataflowDoc: null, runAllNodes: mockRunAllNodes, nodes: mockNodes }),
 }));
 jest.mock("../../services/packages/packagesApi", () => ({ packagesApi: {} }));
 jest.mock("../../services/agents/agentsApi", () => ({

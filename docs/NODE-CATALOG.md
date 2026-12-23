@@ -97,6 +97,12 @@ Once a package is in the open project, its nodes are in the palette: the built-i
 
 A package can also be dragged onto the canvas by its card in the drawer. For a package with one node, its node appears where you drop it. For a package with several nodes, a menu of its nodes opens where you drop it: pick one and it appears there, or press Escape or click outside the menu to make none. If the project does not have the package yet, picking a node, or dropping a package with one node, first opens the same review as **Add to project**, and the node appears once the package and its Python libraries are installed. On a hosted deployment, a guest's drop of a package neither the project nor the guest account has is refused.
 
+A node your account cannot draw shows a card that says why:
+
+- **Missing node package**: your account does not have the node's package. **Install**, with the package's name, opens its catalog on it.
+- **Outdated node package**: your copy of the package is too old to have the node, and the shared catalog has a version that does. **Update**, with the package's name, opens its catalog on it, and the node draws once you update the package there.
+- **Unrecognized node type**: there is nothing to install or to update. The card names the type the dataflow asks for, and your version of its package when you have one.
+
 When a Python node's run stops at `ModuleNotFoundError`, a notice under the traceback says what the node could not import:
 
 - A library: **Install** with the library's name installs it.
@@ -106,9 +112,9 @@ When a Python node's run stops at `ModuleNotFoundError`, a notice under the trac
 
 A Python node that calls a key-gated API reads the key by name, never as a literal: `api_key = curio_secret("<name>")` returns the key saved under that name as a **Node code** key on the **API keys** tab of **API Settings** (see [USAGE.md](USAGE.md#keys-for-node-code)). Like `curio_data_path("<id>")`, the name travels with the dataflow, and the value reaches the sandbox for the run only.
 
-On a dataflow you edit at its owner's invitation ([COLLABORATION.md](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a run of yours of a node of a package the owner added to the dataflow, a play, a run on the server or one its agents make, takes the package's Python modules from the owner's copy, as the owner's runs do. A node of any other package runs with your own copy. Nothing is added to your account, and the owner's packages stay the owner's to publish, export and remove.
+On a dataflow you edit at its owner's invitation ([COLLABORATION.md](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a run of yours of a node of a package the owner added to the dataflow, from your tab, on the server or one its agents make, takes the package's Python modules from the owner's copy, as the owner's runs do. A node of any other package runs with your own copy. Nothing is added to your account, and the owner's packages stay the owner's to publish, export and remove.
 
-Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy, and so does the canvas of anyone who watches it, where those nodes have no play button. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish). A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
+Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy, and so does the canvas of anyone who watches it. A watcher's node of such a package has no run button, unless it is a chart, a map, a Simple View or a Data Pool, which draws its input there as the built-in one does. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish). A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
 
 ### Functions a node can call
 
@@ -128,7 +134,7 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 4. Choose **New package…** (a fresh package containing this kind) or an installed package as the target. Read-only packages, including `curio.builtin@1`, are not offered; the way to change a read-only package is to fork it into a new one.
 5. After the save, the canvas node is rebound to the new package's kind.
 
-A Vega-Lite chart or an Autark map saved this way still draws its document, and a new node of the saved kind opens with it.
+The copy is a node of the kind you saved: a chart or a map draws its document, and a copy of a Simple View, a Data Pool, a Map Editor, a Data Summary, a Note or a JavaScript node works as that node does. A new node of the saved kind opens with the code, the document or the words the node held, and with its widgets' values as defaults, a Simple View's Time column among them. A Note's color, the image column picked in a Simple View and the two **Conflict** choices of a Data Pool are not saved with it.
 
 A new package from a node whose code loads one of your models (`curio_load_model("<id>")`) is a model package: it holds a copy of that model's weights and its `model` block, it is in the [Model Catalog](MODEL-CATALOG.md) rather than the Node Catalog, and its node names the new package's id.
 
@@ -175,7 +181,8 @@ The function's parameters are read from the module's source; the module is not i
 - Each top-level `import` or `from … import` in a `.py` source is collected, leaving out the standard library, Curio's own modules, and the modules the package and the packages in its `dependencies.packages` ship. A source that reads its inputs, widgets or tags through `[!! … !!]` references is read with each reference as a plain name. The common cases where the import name differs from the install name are mapped (`cv2` → `opencv-python`, `sklearn` → `scikit-learn`, `PIL` → `pillow`, `yaml` → `pyyaml`, `bs4` → `beautifulsoup4`, `skimage` → `scikit-image`); anything else passes through unchanged.
 - In `.js`, `.mjs` and `.cjs` sources, `import … from "X"`, dynamic `import("X")` and `require("X")` are collected. Relative paths are skipped, subpaths collapse to the package (`lodash/fp` → `lodash`), and scoped packages keep their scope (`@scope/pkg`).
 - Detected names are written with `*` as the version range. The UI does not offer version pins.
-- Saving into an existing package keeps every dependency it already declares, with its range, and adds newly detected names.
+- Saving into an existing package keeps every dependency it already declares, with its range, and adds newly detected names. It drops a library named like a module the package, or one in its `dependencies.packages`, ships.
+- A node whose code imports a module its package ships, as a Spatial Join's does, or one its package has from another, as a Mosaic Rasters' does, adds the package that ships the module to `dependencies.packages` of the package you save it into, and the copy imports the module from there. When that package itself depends on the package you save into, the save is refused, and the message says to save the node into a new package.
 - Imported archives and catalog installs are not re-scanned: their dependencies are what the package author declared.
 
 ### Editing package metadata

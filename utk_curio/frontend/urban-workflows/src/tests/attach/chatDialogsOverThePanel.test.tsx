@@ -15,7 +15,7 @@ import { MemoryRouter } from "react-router-dom";
 
 let mockProjectDirty = false;
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn(), projectDirty: mockProjectDirty }),
+  useFlowContext: () => ({ runAllNodes: jest.fn(), projectDirty: mockProjectDirty }),
 }));
 jest.mock("../../services/packages/packagesApi", () => ({ packagesApi: {} }));
 

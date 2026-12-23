@@ -9,8 +9,11 @@
  * also lists the packages the dataflow uses from her store, read-only
  * (`GET /api/packages/dataflows/<id>`), and draws their nodes. bob's runs use
  * her copy, so his node has its Play; erin's runs read none of her packages,
- * so hers has none. A package the account holds stays its own copy, and
- * alice's canvas of her own dataflow asks for nothing more.
+ * so hers has none, but for a node that runs with nothing of its package: a
+ * chart, a map, a Simple View or a Data Pool alice saved as her package's draws
+ * from its input in erin's page as the built-in one does. A package the account
+ * holds stays its own copy, and alice's canvas of her own dataflow asks for
+ * nothing more.
  *
  * Drives the real registry through `refreshPackageRegistry`, as ProjectLoader
  * calls it once a dataflow opened from its link has loaded
@@ -71,13 +74,16 @@ jest.mock("../../components/UnresolvedNode", () => ({
 }));
 jest.mock("../../components/agents/attach/NodeAgentBadges", () => ({ NodeAgentBadges: () => null }));
 jest.mock("../../components/nodes/NodeOutcomeStrip", () => ({ NodeOutcomeStrip: () => null }));
+// What a node's Play, or its own draw, runs, and a node's word that it is done.
+const mockSendCode = jest.fn();
+const mockDone = jest.fn();
 jest.mock("../../hook/useNodeState", () => ({
   useNodeState: (data: any) => ({
     output: { code: "", content: "" },
     setOutput: () => {},
     code: data.code ?? "",
     setCode: () => {},
-    sendCode: undefined,
+    sendCode: mockSendCode,
     setSendCodeCallback: () => {},
     templateData: {},
     user: null,
@@ -92,7 +98,7 @@ jest.mock("../../hook/useNodeState", () => ({
 const mockCanvas: { viewerMode: "owner" | "shared"; role: string } = { viewerMode: "owner", role: "owner" };
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
-    signalNodeExecDone: () => {},
+    signalNodeExecDone: mockDone,
     dashboardOn: false,
     edges: [],
     nodes: [],
@@ -104,6 +110,14 @@ jest.mock("../../providers/FlowProvider", () => ({
 jest.mock("../../providers/CollaborationProvider", () => ({
   useCollab: () => ({ lockedNodes: {}, role: mockCanvas.role }),
 }));
+
+// What the nodes with a behavior of Curio's show, which their own suites check.
+jest.mock("../../adapters/node/vegaBehavior", () => ({ useVegaBehavior: () => ({}) }));
+jest.mock("../../adapters/node/autkViewBehavior", () => ({ useAutkViewBehavior: () => ({}) }));
+jest.mock("../../adapters/node/simpleVisBehavior", () => ({ useSimpleVisBehavior: () => ({}) }));
+jest.mock("../../adapters/node/dataPoolBehavior", () => ({ useDataPoolBehavior: () => ({}) }));
+jest.mock("../../adapters/node/editFeaturesBehavior", () => ({ useEditFeaturesBehavior: () => ({}) }));
+jest.mock("../../adapters/node/dataSummaryBehavior", () => ({ useDataSummaryBehavior: () => ({}) }));
 
 // The behavior and icon registries are filled before packagesClient pulls in
 // the adapters, in the order packagesClient.test.ts uses.
@@ -121,11 +135,48 @@ const TOOLS_DIR = `${TOOLS}@1`;
 /** The type of its node of her package. */
 const DEPTH = `${TOOLS}/depth@1`;
 
-/**
- * alice's package as the package listings give it: one node, which draws its
- * own interface with a behavior that has not loaded, so the generic package
- * hook draws it.
- */
+/** Its first node as the package listings give it: it draws its own interface
+ *  with a behavior that has not loaded, so the generic package hook draws it. */
+const DEPTH_ROW = {
+  id: DEPTH,
+  templateId: "depth",
+  label: "Depth",
+  category: "computation",
+  engine: "python",
+  description: "",
+  icon: null,
+  iconRef: null,
+  behavior: "ai-test-flood-depth",
+  paletteOrder: null,
+  editor: "none",
+  hasCode: false,
+  hasWidgets: false,
+  hasGrammar: false,
+  grammarId: null,
+  badge: null,
+  inputPorts: [{ types: ["DATAFRAME"], cardinality: "1" }],
+  outputPorts: [{ types: ["DATAFRAME"], cardinality: "1" }],
+  source: null,
+  bidirectional: false,
+  containerStyle: null,
+  hasProvenance: null,
+};
+
+/** The nodes she saved as her package's, by the behavior each kept. */
+const SAVED = {
+  chart: { behavior: "vega", editor: "grammar", hasGrammar: true, grammarId: "vega-lite" },
+  map: { behavior: "autk-grammar", editor: "grammar", hasGrammar: true, grammarId: "autk-grammar" },
+  table: { behavior: "simple-vis", editor: "widgets" },
+  pool: { behavior: "data-pool", editor: "none" },
+  retouch: { behavior: "edit-features", editor: "code", hasCode: true },
+  counts: { behavior: "data-summary", editor: "code", hasCode: true },
+  steps: { behavior: "code", editor: "code", hasCode: true },
+};
+
+/** The type of the node she saved as *name*. */
+const savedAs = (name: keyof typeof SAVED) => `${TOOLS}/${name}@1`;
+
+/** alice's package as the package listings give it. */
 const FLOOD_TOOLS = {
   packageId: TOOLS,
   major: 1,
@@ -137,30 +188,12 @@ const FLOOD_TOOLS = {
   permissions: [],
   lineage: null,
   dirName: TOOLS_DIR,
-  templates: [{
-    id: DEPTH,
-    templateId: "depth",
-    label: "Depth",
-    category: "computation",
-    engine: "python",
-    description: "",
-    icon: null,
-    iconRef: null,
-    behavior: "ai-test-flood-depth",
-    paletteOrder: null,
-    editor: "none",
-    hasCode: false,
-    hasWidgets: false,
-    hasGrammar: false,
-    grammarId: null,
-    badge: null,
-    inputPorts: [{ types: ["DATAFRAME"], cardinality: "1" }],
-    outputPorts: [{ types: ["DATAFRAME"], cardinality: "1" }],
-    source: null,
-    bidirectional: false,
-    containerStyle: null,
-    hasProvenance: null,
-  }],
+  templates: [
+    DEPTH_ROW,
+    ...Object.entries(SAVED).map(([templateId, kept]) => ({
+      ...DEPTH_ROW, ...kept, id: `${TOOLS}/${templateId}@1`, templateId, label: templateId,
+    })),
+  ],
 };
 
 /** The backend: *own* are the packages of the signed-in account's store, and
@@ -183,13 +216,14 @@ async function open(own: unknown[], { fromItsLink }: { fromItsLink: boolean }): 
   });
 }
 
-/** Her node, on the canvas of *viewerMode* with *role* in the room. */
-async function draw(viewerMode: "owner" | "shared", role: string) {
+/** Her node, on the canvas of *viewerMode* with *role* in the room; *data* is
+ *  what it holds. */
+async function draw(viewerMode: "owner" | "shared", role: string, data: Record<string, unknown> = {}) {
   mockCanvas.viewerMode = viewerMode;
   mockCanvas.role = role;
   let utils!: ReturnType<typeof render>;
   await act(async () => {
-    utils = render(<UniversalNode data={{ nodeId: "n1", nodeType: DEPTH, input: "" }} isConnectable />);
+    utils = render(<UniversalNode data={{ nodeId: "n1", nodeType: DEPTH, input: "", ...data }} isConnectable />);
   });
   return utils;
 }
@@ -202,6 +236,8 @@ afterEach(() => {
   clearPackageNodes();
   clearCurrentProject();
   mockApiFetch.mockReset();
+  mockSendCode.mockReset();
+  mockDone.mockReset();
 });
 
 describe("alice's dataflow, opened from its link by an account that does not hold her package", () => {
@@ -226,6 +262,55 @@ describe("alice's dataflow, opened from its link by an account that does not hol
 
     expect(queryByTestId("unresolved-node")).toBeNull();
     expect(play(container)).toBeNull();
+  });
+});
+
+describe("a node alice saved as her package's, on a watcher's canvas", () => {
+  test.each([
+    ["chart", true],
+    ["map", true],
+    ["table", true],
+    ["pool", true],
+    // Its code may call what her package adds, which a watcher's runs do not read.
+    ["retouch", false],
+    ["counts", false],
+    ["steps", false],
+  ] as const)("%s: has its Play when it runs with nothing of her package", async (name, hasPlay) => {
+    await open([], { fromItsLink: true });
+    const { container, queryByTestId } = await draw("shared", "watcher", { nodeType: savedAs(name) });
+
+    expect(tryGetNodeDescriptor(savedAs(name))?.package?.ownersCopy).toBe(true);
+    expect(queryByTestId("unresolved-node")).toBeNull();
+    expect(play(container) !== null).toBe(hasPlay);
+  });
+
+  test("a chart draws from the rows that reach it", async () => {
+    const spec = JSON.stringify({ mark: "bar", encoding: {} });
+    await open([], { fromItsLink: true });
+    await draw("shared", "watcher", {
+      nodeType: savedAs("chart"), code: spec, defaultCode: spec, input: { path: "rows-1", dataType: "dataframe" },
+    });
+    expect(mockSendCode).toHaveBeenCalledWith(spec);
+  });
+
+  test("a Data Pool in the middle of a run hands its rows on, rather than counting as done with none", async () => {
+    await open([], { fromItsLink: true });
+    const pool = { nodeId: "n1", nodeType: savedAs("pool"), input: "" };
+    const { rerender } = await draw("shared", "watcher", pool);
+    await act(async () => {
+      rerender(<UniversalNode data={{ ...pool, triggerExec: 1 }} isConnectable />);
+    });
+    expect(mockSendCode).toHaveBeenCalledTimes(1);
+    expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("an invited editor's canvas gives each of them its Play", async () => {
+    await open([], { fromItsLink: true });
+    for (const name of Object.keys(SAVED) as Array<keyof typeof SAVED>) {
+      const { container } = await draw("shared", "editor", { nodeType: savedAs(name) });
+      expect([name, play(container) !== null]).toEqual([name, true]);
+      cleanup();
+    }
   });
 });
 

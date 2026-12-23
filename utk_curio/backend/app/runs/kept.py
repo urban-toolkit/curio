@@ -313,12 +313,30 @@ def step_call(plan, step, code: str, input_ref) -> StepCall:
     when its data section reads tables of its input (``step.autk_input``), on
     its input with no circles named, so the sandbox gives each input under its
     place among the node's inputs, the name the node reads it by. Its input is
-    then part of the key its output is kept under."""
+    then part of the key its output is kept under. A step only a browser runs
+    is :func:`browser_call`."""
+    slots = tuple(plan.spec.input_slots(step.node_id)) or None
     if step.autk_data:
         from utk_curio.common.autk_data_compiler import compile_data_spec
 
         return StepCall(compile_data_spec(code), "javascript", input_ref if step.autk_input else None, None)
-    return StepCall(code, step.engine, input_ref, tuple(plan.spec.input_slots(step.node_id)) or None)
+    if step.role == "browser":
+        return browser_call(code, input_ref, slots)
+    return StepCall(code, step.engine, input_ref, slots)
+
+
+def browser_call(document: str, input_ref, slots: Optional[tuple]) -> StepCall:
+    """What a browser runs of an Autark node on its GPU: its *document*, as
+    what it says rather than how it is laid out, its input and its wired
+    circles. Nothing is kept under its key, since a run of it stores what the
+    browser made (``node_exec.NodeRun.result_of``): it tells what made that
+    (:func:`made_from`)."""
+    try:
+        document = canonical(json.loads(document))
+    except ValueError:
+        # No JSON: told by its text.
+        pass
+    return StepCall(document, "browser", input_ref, slots)
 
 
 def call_key(call: StepCall, *, packages: str, node_type: str, datasets: dict) -> str:
@@ -682,12 +700,14 @@ def readable_by_account(user_id, names) -> set:
 
 
 def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
-                made_by: Optional[str] = None, node_id: Optional[str] = None) -> Optional[KeptStepOutput]:
+                made_by: Optional[str] = None, node_id: Optional[str] = None,
+                made_from: Optional[str] = None) -> Optional[KeptStepOutput]:
     """The newest output kept under *key* that this run may read, a shared one
     or one private to *private_to*, live and not replaced, or None; with
     *made_by*, only one that maker's runs kept, and with *node_id* only one of
-    that node. Touches it, so it is the last to go; a viewer's read of the
-    owner's does not make it her node's last result (:func:`_lasting`)."""
+    that node. Touches it, so it is the last to go, and with *made_from* it is
+    what that made from then on; a viewer's read of the owner's does not make
+    it her node's last result (:func:`_lasting`)."""
     now = naive_utc_now()
     readable = KeptStepOutput.private_to.is_(None)
     if private_to is not None:
@@ -706,9 +726,10 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
     if entry is None or (made_by is None and entry.made_by == MADE_BY_OWNER):
         return entry
     entry_id = entry.id
+    touched = {"used_at": now, **({"made_from": made_from} if made_from else {})}
 
     def _touch():
-        db.session.query(KeptStepOutput).filter_by(id=entry_id).update({"used_at": now})
+        db.session.query(KeptStepOutput).filter_by(id=entry_id).update(touched)
 
     commit_with_retry(_touch)
     return entry
@@ -728,16 +749,18 @@ def kept_output(project_id: str, key: str, private_to: Optional[str] = None, *,
 
 
 def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
-               made_by: Optional[str] = None, node_id: Optional[str] = None) -> Optional[dict]:
+               made_by: Optional[str] = None, node_id: Optional[str] = None,
+               made_from: Optional[str] = None) -> Optional[dict]:
     """The reply of a step whose key holds an output it may read
     (:func:`kept_output`), which runs nothing: no logs, the kept output, its
     artifact ids, and when it was made (``reused``). A dashboard viewer's
     step answers with it, and so does a step of the owner's or an editor's
     runs that its run was not asked for (``runs/service.py``,
-    ``execution/node_exec.py``). None when no such output is kept."""
+    ``execution/node_exec.py``). *made_from* is :func:`_kept_entry`'s. None
+    when no such output is kept."""
     from utk_curio.backend.app.runs.service import _iso
 
-    entry = _kept_entry(project_id, key, private_to, made_by=made_by, node_id=node_id)
+    entry = _kept_entry(project_id, key, private_to, made_by=made_by, node_id=node_id, made_from=made_from)
     if entry is None:
         return None
     return {

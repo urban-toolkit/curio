@@ -364,7 +364,7 @@ def _not_executable_outcome(node: dict, label: str, kind: str) -> dict:
         "content to author; it renders or forwards its input"
         if kind == workflow_spec.CONTENT_KIND_NONE else
         f"{label!r} ({node.get('type')}) has no code the sandbox could run, as it works "
-        "in the browser or through its own service; Play the dataflow to see it"
+        "in the browser or through its own service; Run the dataflow to see it"
     )
     outcome = {
         "verdict": "not-executable",
@@ -643,7 +643,7 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         # written into an empty node, and over the node's content as the
         # agent's change. The node's own document, valid as it is, stays.
         document = outcome["evidence"]["documentValidated"]
-        unrun = "The sandbox cannot run this kind, so it was not executed: Play the dataflow to see it render."
+        unrun = "The sandbox cannot run this kind, so it was not executed: Run the dataflow to see it render."
         kept = rounds == 1 and attempts and attempts[0].get("source") == "current content"
         if kept:
             # The node's own document, valid as it is, stays: it counts as
@@ -684,7 +684,7 @@ def _conclude(user_key, project_id, attachment_id, session_id, spec, node, label
         else:
             text = (
                 f"Not executable: {label!r} has no code the sandbox could run, as it works in the "
-                "browser or through its own service. Play the dataflow to see it. Nothing was changed."
+                "browser or through its own service. Run the dataflow to see it. Nothing was changed."
             )
         card_kind = "result"
     elif verdict == "awaiting-source":

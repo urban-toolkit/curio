@@ -377,6 +377,35 @@ def test_an_editor_reopens_her_dataflow_with_the_results_his_runs_kept(client, p
     } == {"bob": {"a": made}, "carol": {}}
 
 
+def test_what_an_editors_browser_made_of_a_step_is_his_alone(client, people, sandbox):
+    """An Autark step only a browser runs, on its GPU: his canvas stores what
+    it made and opens with it. Hers does not, nor is it told by its name to
+    a request of hers (``resultOf.storedAs``)."""
+    grammar, document = "curio.builtin/autk-grammar", json.dumps({"compute": [{"type": "gpgpu", "shader": "x"}]})
+    project_id = _alices(client, people, [{"id": "gpu", "type": grammar, "content": document}])
+
+    def stores(who, **step) -> str:
+        resp = client.post("/processJavaScriptCode", data=json.dumps({
+            "code": "// # node gpu\nreturn [1, 2];", "nodeType": "AUTK_GRAMMAR", "nodeId": "gpu",
+            "dataflowId": project_id, "input": "", "saveOutputDataset": False,
+            "resultOf": {"nodeType": f"{grammar}@1", "code": document, "input": "", "inputSlots": [], **step},
+        }), headers=auth_headers(people.tokens[who]))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        return resp.get_json()["output"]["path"]
+
+    his = stores("bob")
+    hers = stores("alice", storedAs=his)
+    opened = client.get(f"/api/projects/{project_id}", query_string={"results": "last"},
+                        headers=auth_headers(people.tokens["alice"]))
+    assert opened.status_code == 200, opened.get_data(as_text=True)
+
+    assert {
+        "bob opens with": _open_shared(client, people.tokens["bob"], project_id),
+        "alice is answered": hers,
+        "alice opens with": opened.get_json()["outputs"],
+    } == {"bob opens with": {"gpu": his}, "alice is answered": "", "alice opens with": []}
+
+
 def _opens_for_bob(client, people, project_id) -> list:
     """``[(node, the output it opens with, whether it is out of date)]``."""
     resp = client.get(f"/api/projects/{project_id}/shared", query_string={"results": "last"},

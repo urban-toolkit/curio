@@ -22,6 +22,7 @@
  */
 import React, { useEffect, useMemo, useRef } from "react";
 import type { NodeBehaviorHook } from "../../registry/types";
+import { opensWithPackageStarter } from "../../registry/packageStarter";
 import { useFlowContext } from "../../providers/FlowProvider";
 import { useProvenanceContext } from "../../providers/ProvenanceProvider";
 import { useSharedView } from "../../hook/useSharedView";
@@ -73,9 +74,12 @@ export const useEditFeaturesBehavior: NodeBehaviorHook = (data, nodeState) => {
     return registerNodeCodeWriter(data.nodeId, (code, author) => write.current(code, { label: author }));
   }, [data.nodeId, writable]);
 
-  // An input connected or taken off: the code hands the step its circles.
-  // Only code the node reads is written again, and only for another number of
-  // circles; nothing else changes, so it is no entry of the node's history.
+  // An input connected or taken off, or a saved copy's code landed in a new
+  // node, written for the inputs of the node it was saved from: the code hands
+  // the step its circles. Only code the node reads is written again, and only
+  // for another number of circles; nothing else changes, so it is no entry of
+  // the node's history.
+  const hasCode = Boolean(nodeState.code);
   useEffect(() => {
     if (!writable) return;
     const live = (flow?.nodes ?? []).find((n: any) => n.id === data.nodeId)?.data;
@@ -84,7 +88,7 @@ export const useEditFeaturesBehavior: NodeBehaviorHook = (data, nodeState) => {
     if ("problem" in read || read.circles === undefined || read.circles === circles) return;
     write.current(editFeaturesCode(read.settings, circles, read.comments), { quiet: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [circles]);
+  }, [circles, hasCode]);
 
   // NodeEditor opens the Output tab whenever the body's identity changes, so
   // it changes with the node's outcome and nothing else.
@@ -98,8 +102,10 @@ export const useEditFeaturesBehavior: NodeBehaviorHook = (data, nodeState) => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [data.nodeId, outcome],
   );
-  // A node just dropped has no code yet; it gets the code of an empty list.
-  const fresh = typeof data.defaultCode !== "string" || data.defaultCode === "";
+  // A node just dropped has no code yet; it gets the code of an empty list,
+  // but one saved as a package's with edits opens with those, its starter.
+  const fresh = (typeof data.defaultCode !== "string" || data.defaultCode === "")
+    && !opensWithPackageStarter(data.nodeType);
   return {
     contentComponent,
     ...(fresh ? { defaultValueOverride: editFeaturesCode(undefined, circles) } : {}),

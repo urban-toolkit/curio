@@ -15,9 +15,9 @@
  */
 import { inputTableName } from "../../contracts/autkGrammar";
 import { interactionHandleView } from "../../contracts/interactionEdges";
-import { autkSourcesFrom } from "../autkInput";
+import { autkSourcesFrom, namedFrames } from "../autkInput";
 import { systemCode } from "../geoCrs";
-import { framesFromPayload, type GrammarFrame, type GrammarInput } from "../grammarInput";
+import { framesFromPayload, rasterAsItCame, type GrammarFrame, type GrammarInput } from "../grammarInput";
 import { inputSlotOf, wiredInputSlots } from "../inputSlots";
 import { editedCollection } from "./applyEdits";
 import {
@@ -132,7 +132,8 @@ function targetOf(edit: FeatureEdit, settings: EditFeaturesSettings, only: strin
 /**
  * The value the node's run hands on (`curio_edit_features`), from its input
  * as read: null when it hands the input on as it came, which the map reads as
- * it is.
+ * it is. A raster, and a table the map draws nothing of, go on as they came,
+ * between the layers they came between.
  */
 export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings" | "circles">): unknown {
   const settings = feed.settings ?? {};
@@ -140,26 +141,36 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
   const newLayers = settings.newLayers ?? [];
   const byInput = feed.circles > 1;
   if (edits.length === 0 && newLayers.length === 0 && !byInput) return null;
-  const named = new Set(read.frames.map((frame) => frame.name).filter((name): name is string => !!name));
   // Each layer as the data holds it, as the run edits it: a buildings layer's
   // heights as handed on, which the map reads as it reads the run's output.
   const { sources } = autkSourcesFrom(read, {}, { alias: false, asHeld: true });
   const only = sources.length === 1 ? sources[0].outputTableName : undefined;
-  const envelopes: any[] = sources.map((source) => {
-    const name = source.outputTableName;
-    const mine = edits.filter((edit) => targetOf(edit, settings, only) === name);
+  const edited = new Set<string>();
+  const envelopes: any[] = [];
+  for (const { frame, name, earlier } of namedFrames(read.frames)) {
+    const source = earlier === undefined
+      ? sources.find((one) => one.outputTableName === name && one.workspace === frame.workspace)
+      : undefined;
+    // An edit names a layer by its name alone: of two, in two workspaces, the
+    // first takes it, as in the run.
+    const mine = source && !edited.has(name) ? edits.filter((edit) => targetOf(edit, settings, only) === name) : [];
+    if (source) edited.add(name);
     const key = settings.keys?.[name] ?? settings.key;
-    const fc = mine.length > 0 && key ? editedCollection(source.geojsonObject, mine, key) : source.geojsonObject;
-    const layerName = byInput || named.has(name) ? name : undefined;
-    return {
-      dataType: "geodataframe",
-      data: fc,
-      ...(layerName ? { layerName } : {}),
-      ...(source.layerType ? { layerType: source.layerType } : {}),
+    // A Python raster is read by a text in `data`, its file's, which one that came by its artifact alone lacks.
+    const held = frame.dataType === "raster" ? { data: "", ...rasterAsItCame(frame.payload) } : {
+      dataType: source ? "geodataframe" : frame.dataType,
+      data: source && mine.length > 0 && key
+        ? editedCollection(source.geojsonObject, mine, key)
+        : source?.geojsonObject ?? frame.payload,
+      ...(frame.layerType ? { layerType: frame.layerType } : {}),
       // A layer in another workspace than the default one stays in it.
-      ...(source.workspace ? { workspace: source.workspace } : {}),
+      ...(frame.workspace ? { workspace: frame.workspace } : {}),
     };
-  });
+    // An unnamed layer goes by its place among what one input brings, a value before it among them.
+    while (!byInput && envelopes.length < frame.index) envelopes.push(null);
+    const layerName = byInput ? name : frame.name;
+    envelopes.push(layerName ? { ...held, layerName } : held);
+  }
   const crs = geojsonCrs(settings.crs) ?? (sources.find((source) => (source.geojsonObject as any)?.crs)?.geojsonObject as any)?.crs;
   // A new layer is made in the workspace every layer of the input shares, so
   // the map that reads that workspace draws it; else in the default one.

@@ -1,8 +1,10 @@
 import React, {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
+  useState,
 } from "react";
 import { createPortal } from "react-dom";
 import { ModelCatalogDrawer } from "../../components/models/catalog";
@@ -10,7 +12,9 @@ import { useSlideDrawerPresentation } from "../../hook/useSlideDrawerPresentatio
 import { useOpensForRequests } from "../../services/editorRequests";
 
 type ModelCatalogDrawerContextValue = {
-  openModelCatalogDrawer: () => void;
+  /** *search* seeds its search box, as the Node Catalog drawer's does: the card
+   *  of a node whose model is missing lands on that model. */
+  openModelCatalogDrawer: (options?: { search?: string }) => void;
   closeModelCatalogDrawer: () => void;
   isModelCatalogDrawerOpen: boolean;
 };
@@ -26,13 +30,19 @@ export function ModelCatalogDrawerProvider({ children }: { children: React.React
   const {
     mounted,
     presented,
-    open: openModelCatalogDrawer,
+    open: present,
     close: closeModelCatalogDrawer,
     finishExit: finishClose,
   } = useSlideDrawerPresentation();
+  const [initialSearch, setInitialSearch] = useState("");
+  const openModelCatalogDrawer = useCallback((options?: { search?: string }) => {
+    setInitialSearch(options?.search ?? "");
+    present();
+  }, [present]);
   // The review of the models the dataflow's editors asked its owner to add
   // waits in this drawer (`openRequestsReview`).
-  useOpensForRequests("model", openModelCatalogDrawer);
+  const openForRequests = useCallback(() => openModelCatalogDrawer(), [openModelCatalogDrawer]);
+  useOpensForRequests("model", openForRequests);
 
   // Gated on `mounted`, like its peers: `presented` goes false a frame into
   // the exit slide, and releasing the lock then let the page jump behind it.
@@ -57,6 +67,7 @@ export function ModelCatalogDrawerProvider({ children }: { children: React.React
   const drawer = mounted
     ? createPortal(
         <ModelCatalogDrawer
+          initialSearch={initialSearch}
           presented={presented}
           onRequestClose={closeModelCatalogDrawer}
           onExitComplete={finishClose}

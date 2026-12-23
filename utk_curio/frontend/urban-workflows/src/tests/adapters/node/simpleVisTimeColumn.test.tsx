@@ -6,12 +6,14 @@
  * keeps its time in another column links with no node that renames it to
  * t_s. A played row's own start stays its t_s, the column Curio's media nodes
  * write it in. A Simple View that holds no Time column, as one saved before it
- * had the setting, names t_s.
+ * had the setting, names its template's: t_s, or for a copy saved as a package
+ * node the column of the view it was saved from.
  */
 import React from 'react';
 import { render, screen, act, fireEvent, waitFor } from '@testing-library/react';
 import { useSimpleVisBehavior } from '../../../adapters/node/simpleVisBehavior';
 import { NodeType, VisInteractionType } from '../../../constants';
+import { clearPackageNodes, registerNode } from '../../../registry/nodeRegistry';
 import { PLAYER_SELECT } from '../../../utils/playerSelection';
 import { objectRows, selectIndices } from '../../../utils/selectionMatch';
 
@@ -89,7 +91,10 @@ describe("Simple View's Time column", () => {
     play = jest.spyOn(window.HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
   });
 
-  afterEach(() => play.mockRestore());
+  afterEach(() => {
+    play.mockRestore();
+    clearPackageNodes();
+  });
 
   /** Opens the view on *rows*, plays the card whose Play is named *play*,
    *  and seeks it to *at* seconds. */
@@ -144,6 +149,21 @@ describe("Simple View's Time column", () => {
     expect(told[PLAYER_SELECT].data).toEqual({ t_s: [50, 54] });
     // The walk's points keep their time in walked_s: only the one with t_s is lit.
     expect(lit(told)).toEqual(['other column']);
+  });
+
+  it("names its template's when the node holds none, as a new node of a copy saved with walked_s", async () => {
+    const [widget] = timeColumn('walked_s');
+    registerNode({
+      id: 'ai.test.walks/walk-videos@1', label: 'Walk videos', source: 'package',
+      package: { packageId: 'ai.test.walks', major: 1 },
+      widgets: [{ ...widget, default: 'walked_s', value: undefined }],
+    } as any);
+    const { interactionsCallback } = await playTo(
+      [video('overlay.mp4', { t_s: 50 })], 'Play overlay.mp4 from 50 s', 4, { nodeType: 'ai.test.walks/walk-videos@1' },
+    );
+    const told = lastTold(interactionsCallback);
+    expect(told[PLAYER_SELECT].data).toEqual({ walked_s: [50, 54] });
+    expect(lit(told)).toEqual(['early', 'late']);
   });
 
   it('names t_s when the Time column is left empty', async () => {

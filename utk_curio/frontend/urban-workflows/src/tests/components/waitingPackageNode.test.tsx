@@ -25,6 +25,13 @@ jest.mock("../../providers/packages/NodeCatalogDrawerProvider", () => ({
     isNodeCatalogDrawerOpen: false,
   }),
 }));
+jest.mock("../../providers/modelCatalog", () => ({
+  useModelCatalogDrawer: () => ({
+    openModelCatalogDrawer: jest.fn(),
+    closeModelCatalogDrawer: jest.fn(),
+    isModelCatalogDrawerOpen: false,
+  }),
+}));
 let mockFlow: Record<string, unknown> = {};
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({

@@ -1,6 +1,6 @@
 # Building dataflows from a program
 
-A script, a notebook or a coding agent can build a dataflow: make it, add nodes and their code, connect them, run them and read what they return. A canvas that has the dataflow open shows each change as it is made.
+A script, a notebook or a coding agent can build a dataflow: make it, add nodes and their code, connect them, run them and read what they return. A canvas that has the dataflow open shows each change as it is made. [`curio dataflow`](CLI.md) does the same from the terminal, over the same calls.
 
 Run this guide's code on the computer Curio runs on, your own or a server. It is Python and needs nothing installed. Run the parts in order.
 
@@ -88,7 +88,7 @@ rows = ask("GET", f"/api/projects/{dataflow}/outputs/get-preview?fileName={outpu
 print(rows)  # {'roof': ['B'], 'area': [340]}
 ```
 
-Your open canvas shows the run as it goes. A step only a browser can run, such as a map that loads its own data, ends as `browser`: play it on the canvas. When other steps wait for it, the run ends as `needs_canvas`: open the dataflow and click **Finish run**.
+Your open canvas shows the run as it goes. A step only a browser can run, such as a map that loads its own data, ends as `browser`: click **Run this node** on it on the canvas. When other steps wait for it, the run ends as `needs_canvas`: open the dataflow and click **Finish run**.
 
 ## What a change does
 

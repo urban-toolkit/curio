@@ -26,6 +26,11 @@ export interface NodeOutput {
    * meanwhile is drawn at once, in that draw's place (UniversalNode).
    */
   waits?: boolean;
+  /**
+   * On `exec`: a map draws, as its dataflow opens, the result it was left
+   * with, in this file. It is no run of the node (autkGrammarBehavior).
+   */
+  opensWith?: string;
 }
 
 export function useNodeState(data: any, nodeType: NodeTemplateId) {

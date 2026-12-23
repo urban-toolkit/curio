@@ -3,7 +3,7 @@
  * hands on what it drew, on the canvas's own path: the node hands its rows on
  * through `outputCallback`, which the canvas wires to `applyNewOutput`
  * (providers/flow/useDataflowDoc's `runtime`), and that ends the node's part
- * of the run (`signalNodeExecDone`, providers/flow/usePlayAll), which reports
+ * of the run (`signalNodeExecDone`, providers/flow/useRunAll), which reports
  * it to the run on the server (useServerRun's `finishInBrowser`) and takes the
  * run's guard down once it is the last.
  *
@@ -34,10 +34,10 @@
  * of the rows a run hands the map, and the sandbox's keep of the rows a map
  * that computes hands on, are held until a test lets them answer, and the
  * editor stands in for NodeEditor's part in a play. Around the node, the
- * canvas's part, as FlowProvider wires it: the real usePlayAll and
+ * canvas's part, as FlowProvider wires it: the real useRunAll and
  * useApplyOutput over the canvas's nodes, and the node's `outputCallback`
  * built as useDataflowDoc's `runtime` builds it. The Play's browser part
- * starts with usePlayAll's `playNodes`, as `finishInBrowser` starts it, with
+ * starts with useRunAll's `playNodes`, as `finishInBrowser` starts it, with
  * the hook that reports each node to the run on the server, which builds the
  * report as `finishInBrowser` does. The rows the map hands on are recorded
  * where `propagateDownstreamInputs` takes them to the nodes it feeds, and as
@@ -185,8 +185,8 @@ jest.mock(
 import UniversalNode from "../../components/UniversalNode";
 import ProvenanceProvider, { useProvenanceContext, type NodeExecRecord } from "../../providers/ProvenanceProvider";
 import { formatDate, mapTypes } from "../../utils/formatters";
-import { usePlayAll } from "../../providers/flow/usePlayAll";
-import type { PlayAllState } from "../../providers/flow/usePlayAll";
+import { useRunAll } from "../../providers/flow/useRunAll";
+import type { RunAllState } from "../../providers/flow/useRunAll";
 import { useApplyOutput } from "../../providers/flow/useApplyOutput";
 import type { IOutput, NodeExecOutcome } from "../../providers/flow/flowTypes";
 import { grammarRuns, heldDraws, inputsByPath, ONE_ROW, resetAutkNodeMocks, showToast } from "../_support/autkNodeMocks";
@@ -249,7 +249,7 @@ const reports: Array<{ status: "ok" | "error"; message?: string }> = [];
 /** The canvas around the map, set as it renders: what a test drives it with and reads it by. */
 const canvas: {
   applyNewOutput: (output: IOutput) => void;
-  playNodes: (nodeIds: string[], hooks: Pick<PlayAllState, "onNodeDone" | "onFinish">, mustRun: readonly string[]) => boolean;
+  playNodes: (nodeIds: string[], hooks: Pick<RunAllState, "onNodeDone" | "onFinish">, mustRun: readonly string[]) => boolean;
   cancelRun: () => void;
   setServerRunActive: (active: boolean) => void;
   setNodes: React.Dispatch<React.SetStateAction<any[]>>;
@@ -289,7 +289,7 @@ const handedDownstream = ((_nodeId: string, output: unknown) => {
 
 /**
  * The canvas as FlowProvider wires it around a node: the run in the browser
- * (usePlayAll), what a node's output does (useApplyOutput), and the flow the
+ * (useRunAll), what a node's output does (useApplyOutput), and the flow the
  * node reads.
  */
 function Canvas({ data }: { data: any }) {
@@ -300,7 +300,7 @@ function Canvas({ data }: { data: any }) {
   const [isRunActive, setIsRunActiveState] = React.useState(false);
   const [serverRunActive, setServerRunActive] = React.useState(false);
   const [, setOutputs] = React.useState<IOutput[]>([]);
-  const playAllStateRef = React.useRef<PlayAllState | null>(null);
+  const runAllStateRef = React.useRef<RunAllState | null>(null);
   const flushInstallSyncRef = React.useRef(() => {});
   const markNodeErroredRef = React.useRef((nodeId: string) => { mockMarkNodeErrored(nodeId); });
   const markNodeExecutedRef = React.useRef((_nodeId: string) => {});
@@ -317,8 +317,8 @@ function Canvas({ data }: { data: any }) {
     if (active === false) mockEvents.push(RUN_ENDS);
     setIsRunActiveState(active);
   }, []);
-  const { signalNodeExecDone, playNodes, cancelRun } = usePlayAll({
-    playAllStateRef, setIsRunActive, flushInstallSyncRef, showToast: showToast as any, reactFlow,
+  const { signalNodeExecDone, playNodes, cancelRun } = useRunAll({
+    runAllStateRef, setIsRunActive, flushInstallSyncRef, showToast: showToast as any, reactFlow,
     markNodeErroredRef, setNodes, emittedForInputRef,
   });
   const { applyNewOutput } = useApplyOutput({

@@ -226,6 +226,7 @@ const BEHAVIOR_RESULT_KEYS: (keyof NodeBehaviorResult)[] = [
   'showLoading',
   'contentComponent',
   'viewRows',
+  'drawsAlone',
   'controlsComponent',
   'ownWidgets',
   'setOutputCallbackOverride',
@@ -774,24 +775,24 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
     });
 
     // Regression for #151: a pass-through node must not set `disablePlay`.
-    // When Merge Flow did, UniversalNode's Play-All handler short-circuited
+    // When Merge Flow did, UniversalNode's Run All handler short-circuited
     // (signalNodeExecDone + return) before invoking `sendCode`, so the run
     // advanced to the downstream level before the node's output was
     // propagated, and downstream nodes ran with stale or empty input. Routing
-    // Play All through `sendCodeOverride` is what keeps the order. The Data
+    // Run All through `sendCodeOverride` is what keeps the order. The Data
     // Pool is the pass-through a fan-in goes through now.
-    test('does not disable Play and exposes sendCodeOverride for Play All', async () => {
+    test('does not disable Play and exposes sendCodeOverride for Run All', async () => {
       const result = await callBehavior(useDataPoolBehavior);
       expect(result.current.disablePlay).toBeFalsy();
       expect(typeof result.current.sendCodeOverride).toBe('function');
     });
 
-    // The actual #151 bug was about ORDERING: Play All must propagate the
+    // The actual #151 bug was about ORDERING: Run All must propagate the
     // node's output downstream before the run advances. This drives
     // sendCodeOverride on a pool fed through two circles and asserts
     // outputCallback fires with both inputs, in circle order, before the
     // returned run settles.
-    test('fed through two circles, Play All emits both inputs in circle order before its run settles', async () => {
+    test('fed through two circles, Run All emits both inputs in circle order before its run settles', async () => {
       mockEdges = [
         { source: 'a', target: 'pool-1', targetHandle: 'in' },
         { source: 'b', target: 'pool-1', targetHandle: 'in_1' },
@@ -806,7 +807,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
         input: { dataType: 'outputs', data: [first, second] } as any,
       });
       // Let the run the input started on mount finish (its result lands in the
-      // pool's own output), so the Play-All call below starts its own run
+      // pool's own output), so the Run All call below starts its own run
       // instead of returning that one.
       await waitFor(() => expect(result.current.outputOverride).toMatchObject({ code: 'success' }));
       expect(outputCallback).toHaveBeenCalled();
@@ -951,7 +952,7 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
       expect(result.current.customWidgetsCallback).toBeUndefined();
       expect(typeof result.current.setOutputCallbackOverride).toBe('function');
       expect(typeof result.current.setSendCodeCallbackOverride).toBe('function');
-      // sendCodeOverride lets Play All wait for processDataAsync to propagate
+      // sendCodeOverride lets Run All wait for processDataAsync to propagate
       // before the next topological level fires.
       expect(typeof result.current.sendCodeOverride).toBe('function');
     });

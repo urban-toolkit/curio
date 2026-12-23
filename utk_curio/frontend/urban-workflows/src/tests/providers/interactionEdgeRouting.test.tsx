@@ -89,6 +89,7 @@ import FlowProvider, { useFlowContext } from '../../providers/FlowProvider';
 import type { IPropagation } from '../../providers/flow/flowTypes';
 import { CURIO_UNIVERSAL_NODE_TYPE, NodeType, VisInteractionType } from '../../constants';
 import { registerNode } from '../../registry/nodeRegistry';
+import { registerSavedNode } from '../_support/savedNode';
 import type {
   NodeBehaviorData,
   NodeBehaviorResult,
@@ -112,6 +113,9 @@ const VEGA = 'curio.builtin/vis-vega@1';
 const SIMPLE = 'curio.builtin/vis-simple@1';
 const AUTARK = 'curio.builtin/autk-grammar@1';
 const PYTHON = 'curio.builtin/python-computation@1';
+/** A Data Pool saved as a package's node. */
+const SAVED_POOL = 'ai.test.saved/pool@1';
+const POOLS = [['a Data Pool', POOL], ["one saved as a package's node", SAVED_POOL]];
 
 /** The built-in templates as packages/curio.builtin@1/manifest.json declares them. */
 const SHIPPED_TEMPLATES: any[] = JSON.parse(
@@ -155,6 +159,7 @@ beforeAll(() => {
   for (const templateId of ['data-loading', 'data-pool', 'vis-vega', 'vis-simple', 'autk-grammar']) {
     registerNode(shippedDescriptor(templateId));
   }
+  registerSavedNode('pool', shippedDescriptor('data-pool'));
 });
 
 type FlowApi = ReturnType<typeof useFlowContext>;
@@ -175,7 +180,9 @@ const PoolBehavior: React.FC<{ data: NodeBehaviorData }> = ({ data }) => {
  * change of the edges reaches a node before the change of its data the flow
  * makes for it. A Data Pool alone runs its behavior. */
 const nodeTypes: NodeTypes = {
-  [CURIO_UNIVERSAL_NODE_TYPE]: ({ data }) => (data.nodeType === POOL ? <PoolBehavior data={data} /> : null),
+  [CURIO_UNIVERSAL_NODE_TYPE]: ({ data }) => (
+    POOLS.some(([, type]) => type === data.nodeType) ? <PoolBehavior data={data} /> : null
+  ),
 };
 
 /** The canvas, wired as MainCanvas wires it (MainCanvas.tsx:584-606,
@@ -670,9 +677,9 @@ describe('a view linked straight to another holds the newest selection, its own 
     expect(held('A', 'B', 'C')).toEqual({ A: [], B: [], C: [] });
   });
 
-  test('its own goes once a Data Pool another chart selects into feeds it', async () => {
+  test.each(POOLS)('its own goes once %s that another chart selects into feeds it', async (_, pool) => {
     await renderFlow();
-    await addNodes(makeNode('rows', LOADER), makeNode('pool', POOL), ...['A', 'B', 'C'].map((id) => makeNode(id, VEGA)));
+    await addNodes(makeNode('rows', LOADER), makeNode('pool', pool), ...['A', 'B', 'C'].map((id) => makeNode(id, VEGA)));
     await load([FED[0], saved('link', 'C', 'pool', 'interaction'), DIRECT]);
     await select('A', pick([1]));
     expect(heldBy('A')).toEqual(from('A', pick([1])));
@@ -694,6 +701,22 @@ describe('a view linked straight to another holds the newest selection, its own 
     await removeEdge('direct');
 
     expect(held('A', 'B')).toEqual({ A: [], B: [] });
+  });
+});
+
+describe('two pools', () => {
+  test.each(POOLS)('%s hands the rows it marks to the pool it is linked to', async (_, pool) => {
+    await renderFlow();
+    await addNodes(makeNode('P', pool), makeNode('Q', pool), makeNode('C', VEGA));
+    await draw('P', 'Q', 'interaction');
+    await draw('P', 'C', 'interaction');
+
+    await act(async () => {
+      dataOf('P').propagationCallback({ nodeId: 'P', propagation: { 1: '1' } });
+    });
+    await flush();
+
+    expect(['P', 'Q', 'C'].map((id) => dataOf(id).propagation)).toEqual([undefined, { 1: '1' }, undefined]);
   });
 });
 

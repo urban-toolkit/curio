@@ -936,8 +936,8 @@ the tab over the last 24 hours in 5-minute steps, the last 7 days hour by hour
   step, and of each measure's count, average time and 95th percentile time at
   each step, on a log scale, and a table of each measure's count, failures,
   average and 95th percentile time. The measures:
-  - **Python node runs** and **JavaScript node runs**: a node's code run by
-    Play or by a run on the server, from the backend's call to its reply;
+  - **Python node runs** and **JavaScript node runs**: a node's code run
+    from a tab or by a run on the server, from the backend's call to its reply;
     failed when its output names no file. A node that shows the result its
     last run kept, without running, is no node run.
   - **Run All runs**: a dataflow's run on the server (Run All, a run up to a
@@ -1046,7 +1046,7 @@ flooding it cannot push real errors out of the log.
 | `systemctl reload caddy` hangs | Caddy stuck in cert-fetch retry. Use `restart` instead, then check `journalctl -u caddy`. |
 | Mixed-content errors in browser console | `--backend-url` in `docker-compose.site.yml` is an `http://` address. Use the `https://` one and run `docker compose up -d --force-recreate`. |
 | `could not select device driver "nvidia"` when the stack starts | The host has no NVIDIA Container Toolkit, or no NVIDIA GPU. Set up the toolkit ([The GPU](#the-gpu)), or add `deploy: !reset {}` to the `curio` service in `docker-compose.site.yml`. |
-| `/monitor`'s **Node memory** says *address-space cap* | The container's cgroups are not writable, for the reason the line gives: start it with `docker-compose.deploy.yml`, on Docker Engine 28 or newer. |
+| `/monitor`'s **Node memory** says *address-space cap* | If the line says the cgroups *could not be laid out* or *could not be made*, play a Python node: each run tries again, and the line says *cgroup limit* once a node ran in one. Otherwise the container's cgroups are not writable, for the reason the line gives: start it with `docker-compose.deploy.yml`, on Docker Engine 28 or newer. |
 | The stack does not start, and Docker's error names `writable-cgroups` | Docker Engine is older than 28. Upgrade it. |
 | A node that imports torch fails with `failed to map segment from shared object` | Its nodes run under the address-space cap (**Node memory** on `/monitor`), and its memory budget is too small for PyTorch's CUDA libraries. Give the container writable cgroups, or pass `--exec-memory-mb 24576` in `docker-compose.site.yml`. |
 | `docker events` shows an `oom` event for the container, or a stopped container's `docker inspect` says `"OOMKilled": true` | A node used more than its memory budget and was stopped, with every process it started; the node's error says so. The container and its servers kept running. |

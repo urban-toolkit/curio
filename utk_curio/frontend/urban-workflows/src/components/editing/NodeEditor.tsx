@@ -5,7 +5,6 @@ import "bootstrap/dist/css/bootstrap.min.css";
 import CodeEditor from "./CodeEditor";
 import GrammarEditor from "./GrammarEditor";
 import WidgetsEditor from "./WidgetsEditor";
-import { NodeType } from "../../constants";
 import type { GrammarRedraw, NodeTemplateId } from "../../registry/types";
 import { tryGetNodeDescriptor } from "../../registry/nodeRegistry";
 import Col from "react-bootstrap/Col";
@@ -28,12 +27,12 @@ import { useNotebookViewContext } from "../../providers/flow/notebookViewContext
 import { useProvenanceDrawerOptional } from "../../providers/provenanceDrawerContext";
 import { resolveInitialEditorTab } from "../../utils/canvasTemplateConfig";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
-import { unversionedNodeType } from "../../utils/flowNodeCanonicalType";
 import { notebookOutputBox } from "../../utils/notebookLayout";
 import { useNodeHeaderSlot } from "./nodeHeaderSlot";
 import { normalizeWidgets, type WidgetDef, type WidgetValue } from "../../utils/widgets/widgetModel";
 import { readsAWidget } from "../../utils/widgets/datasetWidgets";
 import { registerNodeSettingWriter, withWidgetValues } from "../../utils/nodeSettingsWriters";
+import { runsJavaScript } from "../../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
 import {
     VEGA_LITE,
@@ -306,7 +305,7 @@ function NodeEditor({
     const nodeIds = useMemo(() => new Set(nodeIdsKey ? nodeIdsKey.split("\u0000") : []), [nodeIdsKey]);
     const widgetLanguage: CodeLanguage = grammar
         ? "json"
-        : unversionedNodeType(nodeType) === NodeType.JS_COMPUTATION
+        : runsJavaScript(nodeType)
             ? "javascript"
             : "python";
     // A Vega-Lite chart's spec, the built-in node's or a package template's

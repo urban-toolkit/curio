@@ -22,6 +22,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import { ModelCatalogDrawer } from "../../components/models/catalog/ModelCatalogDrawer";
 import { NodeCatalogDrawer } from "../../components/packages/publishing/NodeCatalogDrawer";
+import { ModelCatalogDrawerProvider, useModelCatalogDrawer } from "../../providers/modelCatalog";
 import {
   builtinPackage,
   ddrnetPackage,
@@ -426,6 +427,30 @@ describe("the canvas Model Catalog drawer", () => {
     renderModelDrawer();
     await modelCard("model.curio.ddrnet23-slim@1");
     await expectThePinToLetThePageWork(MODEL_DRAWER, "Model Catalog");
+  });
+
+  test("opened on a model, as the card of a node that lacks it opens the drawer, it lists that model alone", async () => {
+    const InstallDeepUmbra = () => {
+      const { openModelCatalogDrawer } = useModelCatalogDrawer();
+      return (
+        <button type="button" onClick={() => openModelCatalogDrawer({ search: "model.scout.deep-umbra" })}>
+          Install Deep Umbra…
+        </button>
+      );
+    };
+    render(
+      <MemoryRouter>
+        <ModelCatalogDrawerProvider>
+          <InstallDeepUmbra />
+        </ModelCatalogDrawerProvider>
+      </MemoryRouter>,
+    );
+    expect(document.querySelector(MODEL_DRAWER)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Install Deep Umbra…" }));
+    await modelCard("model.scout.deep-umbra@1");
+    expect(card(MODEL_DRAWER, "model.curio.ddrnet23-slim@1")).toBeNull();
+    expect(card(MODEL_DRAWER, "imported.xabc123def456@1")).toBeNull();
+    expect(screen.getByPlaceholderText("Search models, publishers, tags…")).toHaveValue("model.scout.deep-umbra");
   });
 
   test("a node that does not run a model is refused", async () => {

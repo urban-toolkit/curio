@@ -83,6 +83,10 @@ export type CreateCodeNodeOptions = {
     // run: the output it shows, and the source that produced it.
     output?: { code: string; content: string; runKey?: string };
     executedCode?: string;
+    // In a dataflow that opens with results: the file of the result of its own
+    // that the node opened with, "" for none (an Autark map draws it,
+    // UniversalNode).
+    opensWith?: string;
 };
 
 /** What a node's data holds besides its Trill: the callbacks and the
@@ -291,6 +295,7 @@ export function buildCodeNode(nodeType: string, options: CreateCodeNodeOptions, 
         sharedSelections = undefined,
         output = undefined,
         executedCode = undefined,
+        opensWith = undefined,
     } = options;
 
     return {
@@ -354,6 +359,7 @@ export function buildCodeNode(nodeType: string, options: CreateCodeNodeOptions, 
             propagationCallback: runtime.propagationCallback,
             ...(output !== undefined ? { output } : {}),
             ...(executedCode !== undefined ? { executedCode } : {}),
+            ...(opensWith !== undefined ? { opensWith } : {}),
             ...(modelRefs !== undefined ? { modelRefs } : {}),
         },
     };

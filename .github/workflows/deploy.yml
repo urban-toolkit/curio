@@ -572,7 +572,7 @@ jobs:
               *)
                 echo "::error::the deployed stack's nodes get no cgroup at their budget. /version said: ${version_json:-nothing}. /monitor's Node memory says why."
                 docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
-                  'grep -i "node memory" .curio/messages.log 2>/dev/null | tail -5' || true
+                  'grep -i cgroup .curio/messages.log 2>/dev/null | tail -5' || true
                 exit 1
                 ;;
             esac
@@ -1102,7 +1102,7 @@ jobs:
               *)
                 echo "::error::the deployed stack's nodes get no cgroup at their budget. /version said: ${version_json:-nothing}. /monitor's Node memory says why."
                 docker run --rm --pull=never -v "$PWD:/w" -w /w "$curio_image" sh -c \
-                  'grep -i "node memory" .curio/messages.log 2>/dev/null | tail -5' || true
+                  'grep -i cgroup .curio/messages.log 2>/dev/null | tail -5' || true
                 exit 1
                 ;;
             esac

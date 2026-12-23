@@ -83,7 +83,7 @@ function harness(initial: Array<{ id: string; data?: any }>, edges: any[] = []) 
     markNodeExecutedRef: { current: jest.fn() },
     markNodeErroredRef: { current: jest.fn() },
     playNodes: jest.fn().mockReturnValue(true),
-    playAllStateRef: { current: null },
+    runAllStateRef: { current: null },
     emittedForInputRef: { current: new Map() },
     outputsRef: { current: [] as any[] },
     workflowNameRef: { current: "Flow" },

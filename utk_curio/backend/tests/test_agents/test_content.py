@@ -593,6 +593,41 @@ class TestCandidatesInstruction:
         assert parsed is not None
         assert parsed["type"] == "datasetCandidates"
 
+    def test_a_requirement_left_empty_as_the_prompt_asks_keeps_the_card(self):
+        """What a Dataset Finder on dev answered about Paris. A photo needs
+        nothing, so its requirement is empty, as the prompt asks. Its card was
+        lost, and the chat showed the row as a line of text."""
+        asked = content.tail_instruction([("discovery.search", "Search the portals.")])
+        assert 'is empty ("") when it needs nothing' in asked
+        row = {
+            "name": "France Aerial Imagery (IGN BD ORTHO)", "sourceType": "discovery", "url": "https://www.ign.fr/",
+            "provider": "Institut national de l'information géographique et forestière (IGN)",
+            "format": "tiles (256 px, Web Mercator)",
+            "coverage": "Mainland France and Corsica, including Paris; refreshed about every 3 years, 0.2 m pixels",
+            "requirement": "",
+            "fit": {"score": 95, "rationale": "Authoritative nationwide IGN orthophoto whose bounds fully contain "
+                                              "Paris; the only imagery source here covering it."},
+            "sourceId": "source.france.aerial-imagery@1", "resourceId": "photo",
+        }
+        card = _tail({"datasetCandidates": {"lanes": {"external": [row]}}})
+        visible, parts = content.extract_content(f"I searched for aerial photography over Paris.\n\n{card}")
+        assert visible == "I searched for aerial photography over Paris."
+        del row["requirement"]
+        assert parts == [{"type": "datasetCandidates", "lanes": {"external": [row], "catalog": []}}]
+
+    def test_a_field_left_blank_is_a_field_left_out(self):
+        def read(**fields):
+            return content._parse_candidate_row({"name": "Trees", "sourceType": "portal", **fields}, "external")
+
+        plain = read()
+        assert plain == {"name": "Trees", "sourceType": "portal"}
+        for field in ("url", "provider", "format", "coverage", "requirement"):
+            assert read(**{field: ""}) == read(**{field: " "}) == plain, field
+        assert read(sourceId="", resourceId="") == plain
+        # What a row cannot do without, left blank, still refuses it.
+        for blank in ({"name": ""}, {"sourceType": ""}, {"sourceId": "source.a.b@1", "resourceId": ""}):
+            assert read(**blank) is None, blank
+
 
 class TestProposalPart:
     def test_builder_shape_and_summary_bound(self):

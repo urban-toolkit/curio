@@ -28,6 +28,9 @@ export function restoredByNode(refs: readonly SavedOutputRef[] | null | undefine
   return restored;
 }
 
+/** What a node whose restored output is in *filename* says until it runs, as a run of a code node says it. */
+export const restoredLine = (filename: string): string => `Saved to file: ${filename}`;
+
 /** The refs as flow outputs. */
 export function restoredOutputs(refs: readonly SavedOutputRef[]): IOutput[] {
   return refs.map((ref) => ({

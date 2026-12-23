@@ -551,6 +551,9 @@ def _left_open(text: str) -> list[int]:
 def _parse_candidate_row(raw: object, lane: str) -> dict | None:
     if not isinstance(raw, dict):
         return None
+    # A field left blank is a field left out: the model is asked to leave a
+    # row's requirement empty when its data needs nothing (``protocol.md``).
+    raw = {key: value for key, value in raw.items() if not isinstance(value, str) or value.strip()}
     name = _bounded_str(raw.get("name"), _CANDIDATE_NAME_MAX_CHARS)
     if name is None:
         return None

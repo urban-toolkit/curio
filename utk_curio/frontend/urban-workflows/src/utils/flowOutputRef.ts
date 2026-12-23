@@ -129,6 +129,22 @@ export function executionInputRef<T>(input: T): T | Record<string, unknown> {
 }
 
 /**
+ * *input*, a node's, as references alone, each value of several one: what says
+ * what a step a browser ran read (`BrowserStep`, JavaScriptInterpreter). Null
+ * when it holds rows that no stored output has, as a Data Pool of several
+ * sources hands a layer on: nothing says what those were made of.
+ */
+export function storedInputRef(input: unknown): unknown {
+  if (input == null || input === "") return "";
+  const ref = executionInputRef(input) as { dataType?: unknown; data?: unknown };
+  if (ref.dataType === "outputs" && Array.isArray(ref.data)) {
+    const data = ref.data.map(storedInputRef);
+    return data.some((value) => !value) ? null : { ...ref, data };
+  }
+  return typeof ref === "object" && ref.data === undefined && sandboxArtifactId(ref) ? ref : null;
+}
+
+/**
  * Whether *raw* carries its rows inline, as a typed payload with no `path`,
  * whether or not it also names the artifact they were read from (`filename`):
  * a Data Pool's output, with the `interacted` flags it set on them. Such rows

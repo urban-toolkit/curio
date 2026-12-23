@@ -41,7 +41,7 @@ Covered more cheaply elsewhere and not re-asserted here: the palette drag and
 Monaco's ``setValue`` path (``test_canvas_authoring_e2e.py``); the installer's
 format resolution and the warning payload
 (``tests/test_datasets/test_computed_scalar_json_outputs.py``,
-``test_play_all_install_warnings.py``); the drawer's rendering
+``test_run_all_install_warnings.py``); the drawer's rendering
 (``test_data_catalog.py``).
 
 Run::

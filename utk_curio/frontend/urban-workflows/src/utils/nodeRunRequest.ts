@@ -27,7 +27,7 @@ function countOpenRun(nodeId: string, change: 1 | -1): void {
 
 // The nodes of the run going on that may reuse what their maker's runs kept:
 // every node of a Run All, and the nodes above a Play's node that the play
-// runs (usePlayAll). Their requests say `reuseKept`, so the backend answers a
+// runs (useRunAll). Their requests say `reuseKept`, so the backend answers a
 // node whose key holds a kept output with it and runs nothing, as a dashboard
 // visitor's step is answered. The nodes a run is asked for are never marked:
 // a Play's node always runs.

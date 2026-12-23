@@ -718,7 +718,7 @@ def load_example(run: "StressRun", path: str, *, expected_nodes: int,
     fit_view(page)
 
 
-def play_all(run: "StressRun", *, timeout_ms: int = 300000) -> list[str]:
+def run_all(run: "StressRun", *, timeout_ms: int = 300000) -> list[str]:
     """Press the rail's Run-all button and wait for every node to settle.
 
     The button sits at the foot of the left rail, under three catalog dropdowns,
@@ -736,7 +736,7 @@ def play_all(run: "StressRun", *, timeout_ms: int = 300000) -> list[str]:
         log("[stress] Run-all is below the fold; dispatching the click instead.")
         tour.click(button, dispatch=True, hold=300)
     # Wait for the run to go quiet, not for every node to have executed.
-    # `playAllNodes` walks the graph in topological order, so a node with no
+    # `runAllNodes` walks the graph in topological order, so a node with no
     # upstream input - a Data Pool nobody wired, a Simple View on its own - is
     # never scheduled and stays `idle` forever. Requiring every node to reach
     # done/error therefore cannot succeed on a canvas that has any, and the
@@ -766,7 +766,7 @@ def play_all(run: "StressRun", *, timeout_ms: int = 300000) -> list[str]:
         if status not in ("done", "error")
     ]
     if idle:
-        log(f"[stress] play-all left {len(idle)} node(s) unscheduled (idle): {idle}")
+        log(f"[stress] run-all left {len(idle)} node(s) unscheduled (idle): {idle}")
     return idle
 
 

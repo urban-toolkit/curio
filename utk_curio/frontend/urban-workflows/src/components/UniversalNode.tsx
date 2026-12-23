@@ -12,7 +12,7 @@ import { OutputIcon } from './edges/OutputIcon';
 import { InputIcon } from './edges/InputIcon';
 import { getNodeDescriptor, tryGetNodeDescriptor, subscribeToRegistry } from '../registry/nodeRegistry';
 import { isRegistryReady, subscribeToRegistryReady } from '../registry/registryReadiness';
-import { isAutarkNodeType } from '../registry/declaredNodes';
+import { isAutarkNodeType, runsWithoutItsPackage } from '../registry/declaredNodes';
 import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { UnresolvedNode, unresolvedNodeMessage } from './UnresolvedNode';
 import { NodeHandles } from './nodes/NodeHandles';
@@ -25,6 +25,7 @@ import { classifyAutkSpecString } from '../utils/autkSpecKind';
 import { unversionedNodeType } from '../utils/flowNodeCanonicalType';
 import { hasIncomingEdge, upstreamErroredMessage } from '../utils/nodeEmptyState';
 import { isEmptySpecBuffer } from '../utils/starterSpec';
+import { restoredLine } from '../utils/restoredOutputs';
 import { widgetValuesKey } from '../utils/widgets/dashboardControls';
 import {
   DASHBOARD_TILE_DEFAULT_HEIGHT,
@@ -226,9 +227,13 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const collab = useCollab();
   // A node drawn from the dataflow owner's copy of a package she holds and
   // this account does not (`ownersCopy`) has no Play on a watcher's canvas: a
-  // watcher's runs read none of her packages. An invited editor's runs do.
+  // watcher's runs read none of her packages. An invited editor's runs do. One
+  // that runs without its package keeps its Play, and draws from its input as
+  // the built-in node does: a chart, a map, a Simple View, a Data Pool.
   const disablePlay = playDisabledByTemplate
-    || (descriptor.package?.ownersCopy === true && canvasRole(viewerMode, collab) === "watcher");
+    || (descriptor.package?.ownersCopy === true
+      && canvasRole(viewerMode, collab) === "watcher"
+      && !runsWithoutItsPackage(data.nodeType));
   const lastTriggerExecRef = useRef<number>(data.triggerExec ?? 0);
   // The input this node's content was last compiled against, by a run or by the
   // restore path below, so neither repeats the other's work.
@@ -377,6 +382,15 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const autarkNode = isAutarkNodeType(kind);
   const autarkRender = autarkNode && classifyAutkSpecString(nodeState.code) === "render";
   const drawsFromInput = vegaChart || autarkRender;
+  // What a map draws first in a dataflow that opens with results: the file its
+  // own stored result is in, "" for none. That draw is no run of it. Undefined
+  // once the node ran, or any other does.
+  const opensWithRef = useRef<string | undefined>(
+    !dashboardOn && autarkRender && (data.opensWith ? output?.content === restoredLine(data.opensWith) : !output?.code)
+      ? data.opensWith
+      : undefined,
+  );
+  if (runInFlight) opensWithRef.current = undefined;
   // What lands while the node draws, a new input or a new value of its own
   // widgets, is drawn once that draw ends (below). What lands while that draw
   // still waits for the server to prepare a map's tiles (`waits`), which can
@@ -414,7 +428,9 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     const send = () => {
       lastRenderedInputRef.current = input;
       drawnValuesRef.current = values;
-      setOutputCallback({ code: "exec", content: "" });
+      const opensWith = opensWithRef.current;
+      opensWithRef.current = undefined;
+      setOutputCallback({ code: "exec", content: "", ...(opensWith ? { opensWith } : {}) });
       sendCode(code);
     };
     if (!autarkRender) {
@@ -482,6 +498,15 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     setOutputCallback({ code: "exec", content: "" });
     sendCode(nodeState.code);
   }, [isPinnedAutarkTile, sendCode, disablePlay, specIsEmpty, connected, hasInput, runInFlight]);
+
+  // On a canvas, an unwired map is drawn by itself once as well, when its
+  // dataflow opens with results: from its own, or with nothing to load.
+  useEffect(() => {
+    if (connected || !autarkRender || opensWithRef.current === undefined) return;
+    if (!opensWithRef.current && !behavior.drawsAlone) return;
+    if (!sendCode || disablePlay || specIsEmpty || runInFlight || drawing) return;
+    draw();
+  }, [connected, autarkRender, behavior.drawsAlone, sendCode, disablePlay, specIsEmpty, runInFlight, drawing]);
 
   // A tile's own widgets are a viewer's controls on a dashboard (#1117), and
   // the server never runs a pinned node: a new value draws the chart or map

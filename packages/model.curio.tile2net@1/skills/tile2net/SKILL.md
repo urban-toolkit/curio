@@ -90,7 +90,7 @@ A tile disagrees when its `unsupported_pixels` are more than a fifth of its `str
 
 ### A review, with nodes Curio has
 
-A Map Editor edits layers or tables, not a node's dict, so each table it takes comes through a Python Computation node: one wired from Extract Sidewalks, `return [!! input_0:pedestrian_network_map !!]`, and one wired from Screen Tiles, `return [!! input_0:tiles !!]`. Wire both into a Map Editor, the network on its first circle, whose call keeps the judgments in a new layer, `findings`, in these words:
+A Map Editor hands on all its input holds, so give it each table alone, through a Python Computation node: one wired from Extract Sidewalks, `return [!! input_0:pedestrian_network_map !!]`, and one wired from Screen Tiles, `return [!! input_0:tiles !!]`. Wire both into a Map Editor, the network on its first circle, whose call keeps the judgments in a new layer, `findings`, in these words:
 
 ```python
 return curio_edit_features([input_0, input_1], [], key="segment_id", layer="input_0", keys={"input_1": "tile_id"}, new_layers=[{"name": "findings", "geometry": "Polygon", "properties": [{"name": "verdict", "type": "choice", "required": True, "choices": ["Looks right", "Unclear", "Mapping issue"]}, {"name": "discrepancy", "type": "choice", "choices": ["Missing or broken", "Extra mapping", "Misaligned", "Wrong connection", "Other issue"]}, {"name": "condition", "type": "choice", "choices": ["Driveway apron", "Open paving", "Tree canopy", "Shadows", "Raised curb", "Crossing", "Unpaved edge", "Other", "Condition unclear"]}, {"name": "observation", "type": "text"}, {"name": "tile_id", "type": "text"}]}], by_input=True)

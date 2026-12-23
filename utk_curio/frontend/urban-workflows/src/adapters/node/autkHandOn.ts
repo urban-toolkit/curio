@@ -60,7 +60,9 @@ import {
     withOsmNumbers,
     withRasterGrid,
 } from './autkDataCompile';
-import { RASTER_TABLE, explodeBuildingParts, toPoolOutput, type AutkLayer, type StoredHandOn } from './autkLayerMaterialize';
+import {
+    RASTER_TABLE, explodeBuildingParts, toPoolOutput, type AutkLayer, type RanStep, type StoredHandOn,
+} from './autkLayerMaterialize';
 import { hasFeatures } from './autkRunDescriptions';
 import type { JavaScriptInterpreter } from '../../JavaScriptInterpreter';
 
@@ -439,17 +441,20 @@ export function computeFailedMessage(failures: readonly string[]): string {
  *
  * With *stored*, the hand-on the node kept in the sandbox last: tables the same
  * as those (a node that draws, drawn again for a color edit) go on as that
- * output again, and nothing is sent to the sandbox (autkLayerMaterialize
- * `StoredHandOn`).
+ * output again, and are not sent while the sandbox has them
+ * (autkLayerMaterialize `StoredHandOn`). *ran* is the step that made them, in
+ * a saved dataflow, whose canvas opens with them (autkLayerMaterialize
+ * `RanStep`).
  */
 export async function handOnOutput(
     tables: HandOnTable[],
-    { jsInterpreter, nodeId, onDashboard = false, stored }: {
+    { jsInterpreter, nodeId, onDashboard = false, stored, ran }: {
         jsInterpreter: JavaScriptInterpreter | undefined;
         nodeId: string;
         onDashboard?: boolean;
         stored?: { current: StoredHandOn | null };
+        ran?: RanStep;
     },
 ): Promise<any> {
-    return (await toPoolOutput(tables, onDashboard ? undefined : jsInterpreter, nodeId, stored)) ?? tables;
+    return (await toPoolOutput(tables, onDashboard ? undefined : jsInterpreter, nodeId, stored, ran)) ?? tables;
 }

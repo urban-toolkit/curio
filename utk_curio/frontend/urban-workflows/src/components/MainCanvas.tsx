@@ -47,6 +47,7 @@ import { useViewportMotionHint } from "../hook/useViewportMotionHint";
 import { useFlowInSight } from "../hook/useFlowInSight";
 import UniversalNode from "./UniversalNode";
 import BiDirectionalEdge from "./edges/BiDirectionalEdge";
+import type { CreateCodeNodeOptions } from "../hook/codeNodes";
 import { useCode } from "../hook/useCode";
 import { ToolsMenu, UpMenu } from "components/menus";
 import UniDirectionalEdge from "./edges/UniDirectionalEdge";
@@ -126,6 +127,19 @@ type CanvasDrop =
     | { kind: "scenario"; scenario: ScenarioDragPayload; position: XYPosition; at: XYPosition }
     | { kind: "agent"; agentCoord: string; target: AgentDropTarget }
     | { kind: "node"; type: NodeType; position: XYPosition; at: XYPosition };
+
+/** What a new node of a template with no code editor opens with, such as a
+ *  note saved as a package's node: its template's starter, and the widgets
+ *  declared beside it. An editor takes both in as it opens, and such a node
+ *  has none, so it is made with them. */
+function starterWithNoEditor(
+    nodeType: string,
+    getStarters: Parameters<typeof packageStarterCode>[1],
+): Pick<CreateCodeNodeOptions, "code" | "widgets"> {
+    const descriptor = tryGetNodeDescriptor(nodeType as NodeType);
+    const code = descriptor?.editor === "none" ? packageStarterCode(descriptor, getStarters) : undefined;
+    return code === undefined ? {} : { code, widgets: descriptor?.widgets?.map((widget) => ({ ...widget })) };
+}
 
 const FILL_STYLE: React.CSSProperties = { width: "100%", height: "100%" };
 // The notebook is a white page, as a Jupyter notebook is, under its cells.
@@ -585,6 +599,7 @@ export function MainCanvas() {
         const starter = node.model ? packageStarterCode(descriptor, getStarters) : undefined;
         const created = createCodeNode(node.nodeType as NodeType, {
             position,
+            ...starterWithNoEditor(node.nodeType, getStarters),
             ...packageCardNodeOptions(node, starter, descriptor?.widgets),
         });
         revealCreated(created);
@@ -757,10 +772,13 @@ export function MainCanvas() {
                 return;
             }
             case "node":
-                revealCreated(createCodeNode(drop.type, { position: drop.position }));
+                revealCreated(createCodeNode(drop.type, {
+                    position: drop.position,
+                    ...starterWithNoEditor(drop.type, getStarters),
+                }));
                 markDirty();
         }
-    }, [createLoaderFor, askTheOwner, importDataFile, dropPackageCard, showToast, dropScenario, revealNodes, agentsDataflow, ensureProjectId, viewerMode, whenChangesKept, markDirty, revealCreated, createCodeNode]);
+    }, [createLoaderFor, askTheOwner, importDataFile, dropPackageCard, showToast, dropScenario, revealNodes, agentsDataflow, ensureProjectId, viewerMode, whenChangesKept, markDirty, revealCreated, createCodeNode, getStarters]);
 
     // Where drops kept while the dataflow opened go, once it is in and its
     // nodes are framed: each at the point of the window it was dropped on, in

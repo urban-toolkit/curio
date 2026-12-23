@@ -106,13 +106,15 @@ jest.mock(
   { virtual: true },
 );
 
-import { useAutkGrammarBehavior } from '../../../adapters/node/autkGrammarBehavior';
+import { useAutkGrammarBehavior, type AutkBehaviorOptions } from '../../../adapters/node/autkGrammarBehavior';
 import { rasterEnvelope } from '../../../adapters/node/autkDataCompile';
 import { askPage, forgetPageSteps } from '../../../services/runs/dashboardRunSteps';
+import { autkSourcesFrom, readAutkInput } from '../../../utils/autkInput';
 import { markSelectionEcho } from '../../../utils/selectionEcho';
 import {
   drawnExports,
   flowDashboard,
+  flowEdges,
   grammarComputes,
   grammarLoads,
   grammarRuns,
@@ -218,8 +220,11 @@ type MountedNode = {
   lastOutput: () => any;
 };
 
-/** An Autark node on the canvas, fed *input*, its runs handing on what they make. */
-function mountNode(nodeId: string, { input = '', jsInterpreter }: { input?: unknown; jsInterpreter?: unknown } = {}): MountedNode {
+/** An Autark node on the canvas, fed *input*, its runs handing on what they make. *options* are the behavior's. */
+function mountNode(
+  nodeId: string,
+  { input = '', jsInterpreter, options }: { input?: unknown; jsInterpreter?: unknown; options?: AutkBehaviorOptions } = {},
+): MountedNode {
   const outputCallback = jest.fn();
   const setOutput = jest.fn();
   let apply: (spec: string) => Promise<void> = async () => { };
@@ -235,6 +240,7 @@ function mountNode(nodeId: string, { input = '', jsInterpreter }: { input?: unkn
         ...(jsInterpreter ? { jsInterpreter } : {}),
       } as any,
       { output: { code: '', content: '' }, setOutput, setCode: jest.fn(), templateData: {} } as any,
+      options,
     );
     apply = behavior.applyGrammar as (spec: string) => Promise<void>;
     return <>{behavior.contentComponent}</>;
@@ -372,6 +378,134 @@ describe('a node that draws hands on what it loads and computes, by the compute 
   });
 });
 
+describe("in a saved dataflow, what a node hands on is kept as its last result", () => {
+  const PASS = pass('lanes', 'twice', { outputTableName: 'lane_twice', layerType: 'roads' });
+  const MAP = { compute: [PASS], map: { layerRefs: [{ dataRef: 'lane_twice' }] } };
+  /** The map colored by a column, which its passes know nothing of. */
+  const COLORED = { compute: [PASS], map: { layerRefs: [{ dataRef: 'lane_twice', getFnv: 'twice' }] } };
+
+  /**
+   * The sandbox, which keeps what it is sent, and what each request sent it: its code, its dataflow and its step. One
+   * that sends no rows is answered with the output it names while the dataflow *keeps* it, whose type is not told.
+   */
+  function sandbox() {
+    const sent: Array<{ rows: boolean; dataflow: unknown; step: any }> = [];
+    const keeps = new Set<string>();
+    const interpretCode = jest.fn((...args: any[]) => {
+      const [rows, step] = [args[1] !== '', args[13]];
+      sent.push({ rows, dataflow: args[9], step });
+      const path = rows ? `art-${sent.length}` : keeps.has(step.storedAs) ? step.storedAs : '';
+      if (rows && step) keeps.add(path);
+      args[4]({ stdout: [], stderr: '', output: { path, dataType: rows ? 'dict' : 'str' } });
+    });
+    return { sent, keeps, jsInterpreter: { interpretCode } };
+  }
+  const saved = { options: { dataflowId: 'flow-1' } };
+
+  beforeEach(() => {
+    flowEdges.current = [{ id: 'e', source: 'up', target: 'node', targetHandle: 'in' }];
+  });
+
+  test.each([
+    ['a map that computes', MAP],
+    ['a compute step', { compute: [PASS] }],
+  ])('%s names the step that made it: its document as it ran, its input and its circles', async (_name, document) => {
+    const { sent, jsInterpreter } = sandbox();
+    const node = mountNode('node', { input: ONE_LAYER, jsInterpreter, ...saved });
+
+    await node.run(document);
+
+    expect(sent).toEqual([{
+      rows: true,
+      dataflow: 'flow-1',
+      step: expect.objectContaining({ code: JSON.stringify(document), input: ONE_LAYER, inputSlots: [0] }),
+    }]);
+    expect(node.handedOn()).toEqual([{ path: 'art-1', dataType: 'dict' }]);
+  });
+
+  test('the rows a map makes again, under any document, are not sent again: the request names them', async () => {
+    const { sent, jsInterpreter } = sandbox();
+    const node = mountNode('node', { input: ONE_LAYER, jsInterpreter, ...saved });
+
+    for (const document of [MAP, COLORED, COLORED]) await node.run(document);
+
+    expect(sent.map(({ rows, step }) => [rows, step.code, step.storedAs])).toEqual([
+      [true, JSON.stringify(MAP), undefined],
+      [false, JSON.stringify(COLORED), 'art-1'],
+      [false, JSON.stringify(COLORED), 'art-1'],
+    ]);
+    // One object each time, so the nodes below read nothing again.
+    const [first, ...later] = node.handedOn();
+    expect(first).toEqual({ path: 'art-1', dataType: 'dict' });
+    expect(later.map((handed) => handed === first)).toEqual([true, true]);
+  });
+
+  test('rows the dataflow keeps no longer are sent again, and go on under their new name', async () => {
+    const { sent, keeps, jsInterpreter } = sandbox();
+    const node = mountNode('node', { input: ONE_LAYER, jsInterpreter, ...saved });
+
+    await node.run(MAP);
+    keeps.clear();
+    for (const document of [COLORED, MAP]) await node.run(document);
+
+    expect(sent.map(({ rows, step }) => [rows, step.storedAs])).toEqual([
+      [true, undefined], [false, 'art-1'], [true, undefined], [false, 'art-3'],
+    ]);
+    expect(node.handedOn().map((handed) => handed.path)).toEqual(['art-1', 'art-3', 'art-3']);
+  });
+
+  test("those of a map first run before the dataflow's first save are kept from its next run on", async () => {
+    const { sent, jsInterpreter } = sandbox();
+    const options: AutkBehaviorOptions = {};
+    const node = mountNode('node', { input: ONE_LAYER, jsInterpreter, options });
+
+    await node.run(MAP);
+    options.dataflowId = 'flow-1';
+    await node.feed(ONE_LAYER);
+    await node.run(MAP);
+
+    expect(sent.map(({ rows, dataflow, step }) => [rows, dataflow, step?.storedAs])).toEqual([
+      [true, undefined, undefined], [false, 'flow-1', 'art-1'], [true, 'flow-1', undefined],
+    ]);
+    expect(node.handedOn().map((handed) => handed.path)).toEqual(['art-1', 'art-3']);
+  });
+
+  test('those the dataflow keeps are stored anew once their input holds rows that no stored output has', async () => {
+    const { sent, jsInterpreter } = sandbox();
+    const node = mountNode('node', { input: ONE_LAYER, jsInterpreter, ...saved });
+
+    await node.run(MAP);
+    await node.feed(LANES);
+    for (const document of [MAP, COLORED]) await node.run(document);
+
+    expect(jsInterpreter.interpretCode.mock.calls[1][1]).toBe(jsInterpreter.interpretCode.mock.calls[0][1]);
+    expect(sent.map(({ rows, dataflow }) => [rows, dataflow])).toEqual([[true, 'flow-1'], [true, undefined]]);
+    expect(node.handedOn().map((handed) => handed.path)).toEqual(['art-1', 'art-2', 'art-2']);
+  });
+
+  test('rows made from some that no stored output has are stored as before, under no step', async () => {
+    const { sent, jsInterpreter } = sandbox();
+    const rails = { dataType: 'geodataframe', data: streets(), layerName: 'rails', layerType: 'roads' };
+    const node = mountNode('node', { input: { dataType: 'outputs', data: [ONE_LAYER, rails] }, jsInterpreter, ...saved });
+
+    await node.run(MAP);
+
+    expect(sent).toEqual([{ rows: true, dataflow: undefined, step: undefined }]);
+  });
+
+  test('and so are those of a canvas never saved, which go on again with no request', async () => {
+    const { sent, jsInterpreter } = sandbox();
+    const node = mountNode('node', { input: ONE_LAYER, jsInterpreter });
+
+    for (const document of [MAP, COLORED]) await node.run(document);
+
+    expect(sent).toEqual([{ rows: true, dataflow: undefined, step: undefined }]);
+    const [first, again] = node.handedOn();
+    expect(first).toEqual({ path: 'art-1', dataType: 'dict' });
+    expect(again).toBe(first);
+  });
+});
+
 describe('a raster of the input goes on as it came', () => {
   test('from a compute step', async () => {
     const node = mountNode('compute-step', { input: LAYER_AND_RASTER });
@@ -395,6 +529,27 @@ describe('a raster of the input goes on as it came', () => {
     const [handed] = node.handedOn();
     expect(tablesOf(handed).map((table) => table.layerName)).toEqual(['lanes', 'density', 'streets']);
     expect(tableNamed(handed, 'density')).toEqual(DENSITY);
+  });
+
+  test("guard: a Python node's raster a compute step hands on takes no name of the next node's other inputs", async () => {
+    // It goes on by its artifact alone, which the next node reads no raster
+    // from: the table on that node's second input is its `input_1`.
+    const node = mountNode('compute-beside-a-raster', {
+      input: { dataType: 'outputs', data: [ONE_LAYER, { path: 'art-dem', dataType: 'raster' }] },
+    });
+
+    await node.run({ compute: [pass('lanes', 'twice')] });
+
+    expect(node.lastOutput()).toEqual(expect.objectContaining({ code: 'success' }));
+    const [handed] = node.handedOn();
+    expect(tablesOf(handed).map((table) => table.layerName)).toEqual(['lanes', 'input_1']);
+    inputsByPath.current['art-handed'] = handed;
+    inputsByPath.current['art-streets'] = { dataType: 'geodataframe', data: streets() };
+    const next = await readAutkInput({
+      dataType: 'outputs',
+      data: [{ path: 'art-handed', dataType: 'outputs' }, { path: 'art-streets', dataType: 'geodataframe' }],
+    });
+    expect(autkSourcesFrom(next, {}).tables).toEqual(['lanes', 'input_1']);
   });
 
   test("guard: a compute step hands on a raster its own data section makes, read back from the sandbox's load", async () => {

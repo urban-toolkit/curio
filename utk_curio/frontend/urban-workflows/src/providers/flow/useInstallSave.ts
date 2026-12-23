@@ -3,17 +3,12 @@
 // and drawers. No tab saves the dataflow: its doc keeps it.
 import React, { useEffect, useRef } from "react";
 import type { ReactFlowInstance } from "reactflow";
-import { NodeType } from "../../constants";
-import { declaresBehavior } from "../../registry/declaredNodes";
+import { isDataPoolNodeType } from "../../registry/declaredNodes";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import type { useWorkflowOperations } from "../../hook/useWorkflowOperations";
 import { isNonProducingNodeType, shouldSaveOutputOnRun } from "../../utils/saveOutputDataset";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
 import { isDatasetPaletteNode } from "../../services/datasetCatalog/datasetApplication";
-
-/** The Data Pool's behavior, and the built-in Data Pool for a type whose template declares none. */
-const DATA_POOL_BEHAVIORS: ReadonlySet<string> = new Set(["data-pool"]);
-const DATA_POOL_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.DATA_POOL]);
 
 export function useInstallSave({
     scheduleInstallSyncRef, dashboardOn, reactFlow, defaultSaveOutputDataset,
@@ -37,7 +32,7 @@ export function useInstallSave({
     // Centralize here: applyNewOutput (reached by EVERY producing node, and only
     // on a genuine runtime output — not project load) calls scheduleInstallSyncRef
     // → this records the outputs (install + catalog refresh) so the open palette /
-    // drawer refresh live. Debounced so a "play all" burst collapses into one record.
+    // drawer refresh live. Debounced so a "run all" burst collapses into one record.
     const installSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const installSyncPendingIdsRef = useRef<Set<string>>(new Set());
     // The record out now, which a flush waits for too.
@@ -65,12 +60,7 @@ export function useInstallSave({
         // from triggering saves. A Data Pool, by the behavior its template
         // declares, is a save-trigger-only extra on top of the shared sink set:
         // the backend must NOT prune data-pool refs.
-        if (
-            isNonProducingNodeType(canonical)
-            || declaresBehavior(canonical, DATA_POOL_BEHAVIORS, DATA_POOL_NODE_TYPES)
-        ) {
-            return;
-        }
+        if (isNonProducingNodeType(canonical) || isDataPoolNodeType(canonical)) return;
         if (isDatasetPaletteNode(node.data)) return;
         if (!shouldSaveOutputOnRun(
             node.data, defaultSaveOutputDataset, isDashboardSource(nodeId),
@@ -140,7 +130,7 @@ export function useInstallSave({
     };
 
     // Force any pending record to run now, resolving once it is done. Called
-    // when Play All completes (finishPlayAll), by File > Save before its
+    // when Run All completes (finishRunAll), by File > Save before its
     // version, and on unmount so the last burst's datasets are never lost to
     // the 500ms debounce window (Vector 2 in the flakiness investigation).
     flushInstallSyncRef.current = () => {

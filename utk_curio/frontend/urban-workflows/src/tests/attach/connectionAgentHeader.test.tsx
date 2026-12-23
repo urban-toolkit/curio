@@ -38,7 +38,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     outputs: {},
     scenarios: [],
     projectDirty: false,
-    playAllNodes: jest.fn(),
+    runAllNodes: jest.fn(),
     nodes: [],
   }),
 }));

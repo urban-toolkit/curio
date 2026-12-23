@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 
 /**
@@ -109,6 +109,24 @@ describe("NodeTemplateConfigModal - seeding", () => {
     });
     expect(screen.getByLabelText("Description")).toHaveValue("Edited earlier");
     expect(screen.getByLabelText("Node title")).toHaveValue("Edited Label");
+  });
+
+  test("a node renamed in its header since keeps its new name", () => {
+    const { onSave } = renderModal({
+      storedConfig: { label: "Stops" },
+      storedLabel: "Bus stops",
+    });
+    expect(screen.getByLabelText("Node title")).toHaveValue("Bus stops");
+    save();
+    expect(onSave.mock.calls[0][0].label).toBe("Bus stops");
+  });
+
+  test("the engine is the one the node's template declares", () => {
+    mockTryGetNodeDescriptor.mockReturnValue(descriptor({ engine: "javascript" }));
+    const { onSave } = renderModal();
+    expect(screen.getByLabelText("Engine")).toHaveValue("javascript");
+    save();
+    expect(onSave.mock.calls[0][0].engine).toBe("javascript");
   });
 
   test("a read-only package is badged", () => {
@@ -323,16 +341,29 @@ describe("NodeTemplateConfigModal - port editor", () => {
     expect(config.outputPorts).toHaveLength(2);
   });
 
-  test("a descriptor with no output ports still seeds one row", () => {
-    // canvasTemplateConfigFromDescriptor substitutes a JSON output rather than
-    // leaving the list empty, because an empty list falls back to the
-    // descriptor's own ports in applyCanvasTemplateConfigToTemplateDraft - so
-    // an empty section would be silently un-saveable.
+  test("a node with no output has no output row, and is saved with none", () => {
+    // A Data Export, or a Note: an output made up here would give its copy a
+    // circle that hands on nothing.
     mockTryGetNodeDescriptor.mockReturnValue(descriptor({ outputPorts: [] }));
-    renderModal();
-    expect(
-      within(portSection("Output ports")).getByLabelText("Output ports port 1 type 1"),
-    ).toHaveValue("JSON");
+    const { onSave } = renderModal();
+    expect(within(portSection("Output ports")).queryByLabelText("Output ports port 1 type 1")).toBeNull();
+
+    save();
+    expect(onSave.mock.calls[0][0].outputPorts).toEqual([]);
+  });
+
+  test("a node whose last output was taken out keeps none, when its settings open again too", () => {
+    const { onSave } = renderModal();
+    fireEvent.click(within(portSection("Output ports")).getByLabelText("Remove Output ports port 1"));
+    save();
+    const stored = onSave.mock.calls[0][0];
+    expect(stored.outputPorts).toEqual([]);
+
+    cleanup();
+    const again = renderModal({ storedConfig: stored });
+    expect(within(portSection("Output ports")).queryByLabelText("Output ports port 1 type 1")).toBeNull();
+    save();
+    expect(again.onSave.mock.calls[0][0].outputPorts).toEqual([]);
   });
 
   test("a legacy comma string opens as one row per type", () => {
