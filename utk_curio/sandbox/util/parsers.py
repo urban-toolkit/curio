@@ -1521,7 +1521,7 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
 #: The first four bytes of a TIFF, little- and big-endian, then of a BigTIFF.
 _TIFF_SIGNATURES = (b"II*\x00", b"MM\x00*", b"II+\x00", b"MM\x00+")
 
-#: How a GDAL virtual raster (a VRT) starts, which a node can return.
+#: How a GDAL virtual raster starts, such as the VRT Mosaic Rasters writes.
 _VRT_START = b"<VRTDataset"
 
 

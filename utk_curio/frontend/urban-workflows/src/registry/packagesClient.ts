@@ -121,8 +121,6 @@ interface RawPackage {
   kind?: 'node' | 'model';
   /** A model package's model block, of which the registry keeps the type. */
   model?: { type?: string } | null;
-  /** The templates the package no longer has, with what their nodes say. */
-  removed?: Array<{ id: string; message: string }>;
   lineage: {
     forkedFrom: { packageId: string; major: number };
     root: { packageId: string; major: number };
@@ -274,7 +272,6 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
       ...(pkg.kind === 'model'
         ? { kind: 'model' as const, ...(pkg.model?.type ? { modelType: pkg.model.type } : {}) }
         : {}),
-      ...(pkg.removed ? { removed: pkg.removed } : {}),
       ...(pkg.lineage
         ? {
             lineage: {

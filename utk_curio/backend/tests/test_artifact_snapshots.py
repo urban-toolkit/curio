@@ -297,8 +297,8 @@ def test_a_path_in_its_runs_folder_is_compared_without_the_folders_id(shared_dat
     """Each Python run writes the files it returns in a folder named after its
     output's id (``sandbox/util/output_files.py``), so two runs of one node
     name the same file in two folders: a raster's own file, or the path a text
-    output names. They match by the file's name and place in their run's
-    folder, and any other difference still shows."""
+    output names (example 18's mosaic). They match by the file's name and
+    place in their run's folder, and any other difference still shows."""
     def under(run, name):
         return f"/app/.curio/data/outputs/{run}/{name}"
 

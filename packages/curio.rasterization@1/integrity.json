@@ -1,6 +1,6 @@
 {
   "sha256": {
-    "README.md": "e6188142284de54614a700cbe01e974b8f16fdada54466b599000e4fcbb5c1d0",
+    "README.md": "c1041a4fa908d08e902140f91d8a53c9d395b0379b7ca0be019e02ac6f34129b",
     "manifest.json": "7826b981430812bd230c1eee1f0babbe7e5f6ac8ecb9b178699ffa05f94c51d2",
     "skills/rasterization/SKILL.md": "274fdfb17409f58bf91a1c66c759f95ea683b2fefe8d8ae5d728e1ff943baa0b",
     "skills/rasterization/evals/evals.json": "b135c8ed0e060b8fa8d63eb5a6f2c60e9912a251e752dedfe09c949a3eee2729",
@@ -9,7 +9,7 @@
     "sources/rasterize-buildings.py": "b0739294eb6951269f77f4adc06abbd6f012c96c365932cfe7a857cac86fecf6",
     "sources/scout_rasters/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
     "sources/scout_rasters/convert_to_raster.py": "84ce62d6fb2c29e9e31aec50a8406a74f392c48ea0399cffd1ced647c5c9fbcf",
-    "sources/scout_rasters/mosaic.py": "ac396fb555651c3f5e71c21227c6851007cddf4d5cf9f40bd8318deca04a200a",
+    "sources/scout_rasters/mosaic.py": "028b108ee25f0a7a1e77939805b4f24330464daa2fc67589c48973ece53b9f9e",
     "sources/scout_rasters/node_outputs.py": "259d619c41dcd24c93af2b7d48217ae42935cd03a0abf7caee3d5b98272ce8fc",
     "sources/scout_rasters/raster_algebra.py": "57ab66d82ca4c09cdeab27c71d2e526e207eb71373755ac2e10b11bbc70e54fb",
     "sources/scout_rasters/web_tiles.py": "6e11404537c08471eb6c691f5bd5022d6e91760177f83899e34f8e6519faf677"

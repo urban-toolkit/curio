@@ -63,9 +63,9 @@ Gives where to write an image, a video or a recording derived from one file of a
 
 Engines: python.
 
-Gives the path to write a file the node returns, such as a raster; a function that writes such files takes it whole: `output_file=curio_output_file`.
+Gives the path to write a file the node returns, such as a raster or a mosaic's VRT; a function that writes such files takes it whole: `output_file=curio_output_file`.
 
-- `name`: one plain file name, such as `heights.tif`.
+- `name`: one plain file name, such as `mosaic.vrt`.
 
 ### curio_export(data, name="", part=None)
 

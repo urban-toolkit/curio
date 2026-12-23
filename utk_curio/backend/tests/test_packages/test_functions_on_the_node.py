@@ -5,7 +5,7 @@ package's functions, as its details list them.
   module node code imports it from, only what node code calls: Deep Umbra's
   ``deep_umbra`` offers ``accumulated_shadow`` and ``season_factor``, and its
   other modules nothing; Rasterization's modules the calls its README lists,
-  the mosaic in ``scout_rasters.mosaic``; Media's ``media_collections`` the
+  the mosaics in ``scout_rasters.mosaic``; Media's ``media_collections`` the
   three its video and audio nodes call and the reader their frames and SAM
   3's are read with; the weather model's ``weather_routing`` its route; the
   built-in package's ``spatial_join`` the Spatial Join's join.
@@ -15,11 +15,11 @@ package's functions, as its details list them.
   template, Curio's functions for that engine from the page that lists them
   (``skills/node-functions/SKILL.md``), and, for a Python node, the functions
   the modules of its own package offer, then those of the packages its
-  package names in ``dependencies.packages``, as Accumulated Shadow's header
-  lists Rasterization's after its own package's, SAM 3's nodes' list Media's
-  and Image Segmentation's lists Segmentation's; not those of the packages
-  those name in turn, which a run is handed too
-  (``test_package_python_modules.py``); and a built-in Python node's the
+  package names in ``dependencies.packages``, as Accumulated Shadow's and
+  Mosaic Rasters' headers list Rasterization's after their own package's and
+  Image Segmentation's lists Segmentation's; not those of the packages those
+  name in turn, which a run is handed too, so SAM 3's nodes list Media's and
+  none of Rasterization's, which Media names; and a built-in Python node's the
   built-in package's. Each with the call a click on it writes.
 - ``GET /api/packages/<dir>/functions``: each module of a package with the
   functions it offers, from the account's copy, else the catalog's.
@@ -45,7 +45,7 @@ SEGMENTATION = PACKAGES / "curio.segmentation@1"
 DDRNET = PACKAGES / "model.curio.ddrnet23-slim@1"
 WEATHER_GNN = PACKAGES / "model.scout.weather-gnn@1"
 SHADOW = "model.scout.deep-umbra/accumulated-shadow"
-SPLIT_VIDEO = "curio.media/split-video"
+MOSAIC = "curio.media/mosaic-rasters"
 SAM3_NODES = ("model.curio.sam3/track-objects", "model.curio.sam3/segment-images")
 #: The reader Media offers, which Sample Video Frames, Split Video and Track
 #: Objects read their frames with, as its header lists it.
@@ -103,6 +103,7 @@ def test_rasterization_offers_the_calls_its_readme_lists_and_the_weather_model_i
         "scout_rasters.mosaic": [
             ("mosaic_rasters", "mosaic_rasters(tiles, path, *, crs, dtype, bands=1, nodata=None, resolution=None, "
                                "fill=0, band_descriptions=None, tags=None)"),
+            ("mosaic_collection", "mosaic_collection(tiles, output_file)"),
         ],
         "scout_rasters.node_outputs": [
             ("rasterize_buildings", "rasterize_buildings(buildings, attribute, zoom, max_height, output_file)"),
@@ -234,10 +235,7 @@ def test_the_header_lists_what_accumulated_shadows_code_can_call(client, user_an
     }
     assert (season["call"], season["insert"]) == ("season_factor(season)", "season_factor(season)")
     assert season["doc"].startswith("Minutes of shadow a pixel at 1 stands for")
-    mosaic, algebra = listed["modules"][1]["functions"], listed["modules"][3]["functions"]
-    assert [(f["name"], f["insert"]) for f in mosaic] == [
-        ("mosaic_rasters", "mosaic_rasters(tiles, path, crs=crs, dtype=dtype)"),
-    ]
+    algebra = listed["modules"][3]["functions"]
     assert [(f["name"], f["insert"]) for f in algebra] == [
         ("raster_calculate", "raster_calculate(operation, rasters)"),
         ("raster_statistics", "raster_statistics(raster)"),
@@ -256,34 +254,48 @@ def test_the_header_lists_what_accumulated_shadows_code_can_call(client, user_an
     )
 
 
-def test_a_media_node_lists_medias_module_alone(client, user_and_token):
-    """Media names no other package, so its node's header lists Media's
-    functions and, after them, no other package's."""
-    from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
-
-    user, token = user_and_token
-    install_package_from_directory(_account(user), MEDIA)
-
-    answer = _get(client, token, f"?nodeType={SPLIT_VIDEO}")
-    assert answer.status_code == 200, answer.get_data(as_text=True)
-    listed = answer.get_json()
-    assert listed["engine"] == "python"
-    assert [(row["package"], row["module"]) for row in listed["modules"]] == [("curio.media@1", "media_collections")]
-    assert [(f["name"], f["insert"]) for f in listed["modules"][0]["functions"]] == MEDIA_INSERTS
-    assert all(f["doc"] for f in listed["modules"][0]["functions"]), listed["modules"]
-
-
-def test_sam3s_nodes_list_its_modules_then_medias_whose_reader_track_objects_calls(client, user_and_token):
-    """A node's header lists its own package's functions and those of the
-    packages its package names in dependencies.packages. SAM 3 names Media,
-    whose ``read_video_frames`` Track Objects reads its frames with: the header
-    of each SAM 3 node lists SAM 3's modules, then Media's, 6 functions of
-    packages, SAM 3's 2 and Media's 4."""
+def test_mosaic_rasters_lists_medias_module_then_rasterizations_whose_mosaic_its_code_calls(client, user_and_token):
+    """A Media node is handed Media's module, then Rasterization's, which Media
+    names in dependencies.packages: Mosaic Rasters' code returns
+    ``mosaic_collection``'s call, under ``scout_rasters.mosaic``."""
     from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
 
     user, token = user_and_token
     key = _account(user)
-    for package in (MEDIA, SAM3):
+    for package in (RASTERIZATION, MEDIA):
+        install_package_from_directory(key, package)
+
+    answer = _get(client, token, f"?nodeType={MOSAIC}")
+    assert answer.status_code == 200, answer.get_data(as_text=True)
+    listed = answer.get_json()
+    assert listed["engine"] == "python"
+    assert [(row["package"], row["module"]) for row in listed["modules"]] == [
+        ("curio.media@1", "media_collections"),
+        *RASTERIZATION_LISTED,
+    ]
+    assert [(f["name"], f["insert"]) for f in listed["modules"][0]["functions"]] == MEDIA_INSERTS
+    assert [(f["name"], f["insert"]) for f in listed["modules"][1]["functions"]] == [
+        ("mosaic_rasters", "mosaic_rasters(tiles, path, crs=crs, dtype=dtype)"),
+        ("mosaic_collection", "mosaic_collection(tiles, output_file)"),
+    ]
+    assert all(f["doc"] for row in listed["modules"] for f in row["functions"]), listed["modules"]
+
+
+def test_sam3s_nodes_list_its_modules_then_medias_whose_reader_track_objects_calls_and_none_of_rasterizations(
+        client, user_and_token):
+    """A node's header lists its own package's functions and those of the
+    packages its package names in dependencies.packages, not of the packages
+    those name in turn (owner, 11-22). SAM 3 names Media, whose
+    ``read_video_frames`` Track Objects reads its frames with, and Media names
+    Rasterization: the header of each SAM 3 node lists SAM 3's modules, then
+    Media's, and none of Rasterization's, 6 functions of packages, SAM 3's 2
+    and Media's 4. A run of the node is still handed Rasterization's modules
+    (test_sam3_package.py)."""
+    from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
+
+    user, token = user_and_token
+    key = _account(user)
+    for package in (RASTERIZATION, MEDIA, SAM3):
         install_package_from_directory(key, package)
 
     for node_type in SAM3_NODES:

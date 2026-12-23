@@ -272,10 +272,10 @@ def test_every_shipped_dataflow_with_a_raster_node_declares_the_package():
     ``--with-examples`` add the package: each shipped dataflow with one of the
     two raster nodes names ``curio.rasterization@1``, and so does each with a
     node of a package that needs it, and no other does. A package needs it when
-    it names it in ``dependencies.packages`` (Deep Umbra, whose node writes its
-    shadow with its mosaic) or names a package that needs it: adding such a
-    package writes every package it needs, and theirs in turn, in the
-    dataflow's lockfile (``project_packages.install_to_project``)."""
+    it names it in ``dependencies.packages`` (Media, whose Mosaic Rasters calls
+    its mosaic) or names a package that needs it (SAM 3, which names Media):
+    adding such a package writes every package it needs, and theirs in turn,
+    in the dataflow's lockfile (``project_packages.install_to_project``)."""
     names = {}
     for manifest_path in sorted((REPO / "packages").glob("*/manifest.json")):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -308,11 +308,12 @@ def test_every_shipped_dataflow_with_a_raster_node_declares_the_package():
     # The Vega-Lite package holds the charts: only a raster node is this one's.
     assert with_a_node == with_a_raster_node, with_a_node
     assert declaring == with_a_node | with_a_dependents_node, (declaring, with_a_node, with_a_dependents_node)
-    assert with_a_dependents_node == {
-        "docs/examples/24-scout-shadow-model-chicago-loop.json",
-        "docs/examples/dataflows/chicago-loop-shadow-towers.json",
-        "docs/examples/dataflows/lower-manhattan-park-shade.json",
-    }, sorted(with_a_dependents_node)
+    assert {
+        "docs/examples/18-storage-orthorectified-imagery.json",
+        "docs/examples/21-storage-photos-and-videos.json",
+        "docs/examples/22-storage-audio-recordings.json",
+        "docs/examples/31-sideseeing-objects-along-a-walk.json",
+    } <= with_a_dependents_node, sorted(with_a_dependents_node)
 
 
 # ---------------------------------------------------------------------------

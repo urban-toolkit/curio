@@ -3,8 +3,8 @@
 A Python node's raster is a rasterio dataset, stored by its file's path. An
 Autark node loads a raster from GeoTIFF bytes (autk-db's ``loadGeoTiff``), so
 ``GET /raster`` serves an artifact's raster as a GeoTIFF, written afresh by GDAL
-so that whatever the source is (a GeoTIFF, a VRT a node returns, a JPEG 2000
-tile) the browser reads one format, with its nodata in the file. The
+so that whatever the source is (a GeoTIFF, the VRT Mosaic Rasters writes, a
+JPEG 2000 tile) the browser reads one format, with its nodata in the file. The
 ``X-Curio-Raster`` header describes it: size, bands, CRS, transform, nodata.
 A raster larger than the caller can load is refused with its size before any
 of it is written.

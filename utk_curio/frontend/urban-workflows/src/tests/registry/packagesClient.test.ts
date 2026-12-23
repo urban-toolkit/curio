@@ -32,7 +32,7 @@ jest.mock('vega-lite', () => ({}), { virtual: true });
 import '../../registry/builtinBehaviors'; // side-effect: registers the built-in behaviors
 import '../../registry/iconRegistry'; // side-effect: registers FA icons used by the fixture
 import { registerPackageTemplates } from '../../registry/packagesClient';
-import { clearPackageNodes, removedTypeMessage } from '../../registry/nodeRegistry';
+import { clearPackageNodes } from '../../registry/nodeRegistry';
 import { getBehavior } from '../../registry/behaviorRegistry';
 
 const FIXTURE_PACK = {
@@ -305,24 +305,5 @@ describe('opensOnControls: a node whose Widgets tab shows only its controls, and
     clearPackageNodes();
     const [dl] = registerPackageTemplates([FIXTURE_PACK]);
     expect(dl.opensOnControls).toBeUndefined();
-  });
-});
-
-describe('removed: the types a package no longer has', () => {
-  test('the registry gives what the package says of one, versioned or not, while it holds the package', () => {
-    registerPackageTemplates([{
-      ...FIXTURE_PACK,
-      packageId: 'ai.example.foo',
-      removed: [{ id: 'gone', message: 'Use the kept one.' }],
-      templates: [{ ...FIXTURE_PACK.templates[0], id: 'ai.example.foo/kept@1', templateId: 'kept' }],
-    }]);
-    expect(removedTypeMessage('ai.example.foo/gone@1')).toBe('Use the kept one.');
-    expect(removedTypeMessage('ai.example.foo/gone')).toBe('Use the kept one.');
-    expect(removedTypeMessage('ai.example.foo/gone@2')).toBeUndefined();
-    expect(removedTypeMessage('ai.example.foo/other@1')).toBeUndefined();
-    expect(removedTypeMessage('ai.example.bar/gone@1')).toBeUndefined();
-
-    clearPackageNodes();
-    expect(removedTypeMessage('ai.example.foo/gone@1')).toBeUndefined();
   });
 });

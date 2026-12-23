@@ -62,10 +62,12 @@ SOURCE = PACKAGE / "sources" / "track-objects.py"
 #: The package's module, which holds Track Objects' logic.
 MODULE = "sam3_tracking"
 MODULE_SOURCE = PACKAGE / "sources" / f"{MODULE}.py"
-#: Media, whose ``read_video_frames`` Track Objects reads its frames with.
+#: Media, whose ``read_video_frames`` Track Objects reads its frames with, and
+#: Rasterization, which Media needs.
 MEDIA = REPO / "packages" / "curio.media@1"
-#: SAM 3 and the package it needs, that one first: what adding it brings.
-BROUGHT = [MEDIA.name, PACKAGE.name]
+RASTERIZATION = REPO / "packages" / "curio.rasterization@1"
+#: SAM 3 and the packages it needs, those first: what adding it brings.
+BROUGHT = [RASTERIZATION.name, MEDIA.name, PACKAGE.name]
 #: The node's settings, the arguments its code hands ``track_objects``, in
 #: its call's order, each as the call reads it: a widget of its template by
 #: its name, a number cast to its type, or, for a setting that may be None,
@@ -521,12 +523,13 @@ def test_track_objects_reads_its_frames_with_medias_reader_and_decodes_none_itse
     assert (reads, threads) == ([], []), f"{MODULE} reads a video's frames itself: {reads + threads}"
 
 
-def test_the_package_names_media_so_adding_it_and_the_guest_packages_bring_media(tmp_curio):
-    """SAM 3's manifest names Media in ``dependencies.packages``. So an add of
-    SAM 3 copies Media into the store first (#1040), here without their
-    libraries as a hosted guest's start adds what ``--guest-packages`` names
-    (#1481), and the launcher installs the libraries of the same two for the
-    guests: deploy.yml names SAM 3 alone."""
+def test_the_package_names_media_so_adding_it_and_the_guest_packages_bring_media_and_rasterization(tmp_curio):
+    """SAM 3's manifest names Media in ``dependencies.packages``, as Media
+    names Rasterization. So an add of SAM 3 copies Media and Rasterization
+    into the store first (#1040), here without their libraries as a hosted
+    guest's start adds what ``--guest-packages`` names (#1481), and the
+    launcher installs the libraries of the same three for the guests: deploy.yml
+    names SAM 3 alone."""
     from utk_curio.backend.app.packages.application.package_dependencies import catalog_packages_to_add
     from utk_curio.backend.app.packages.application.store_install import _ensure_user_store_install
     from utk_curio.backend.app.packages.repositories.store import package_dir
@@ -541,7 +544,9 @@ def test_the_package_names_media_so_adding_it_and_the_guest_packages_bring_media
 def test_a_run_of_either_node_is_handed_its_modules_then_medias_and_finds_the_reader_in_both_runtimes(
         tmp_curio, tmp_path):
     """A run of Track Objects or Segment Images is handed SAM 3's modules,
-    then Media's, its own first (``python_modules.modules_for_node``). Both
+    then Media's, then Rasterization's, its own first
+    (``python_modules.modules_for_node``), though the header above its code
+    lists SAM 3's and Media's alone (test_functions_on_the_node.py). Both
     runtimes stage them, so Track Objects' module imports Media's reader: in
     process, and in an isolated child (``child.run_node``, here without the
     fork)."""
@@ -552,11 +557,12 @@ def test_a_run_of_either_node_is_handed_its_modules_then_medias_and_finds_the_re
     from utk_curio.sandbox.util.package_modules import importable
     from utk_curio.sandbox.util.staging import stage_package_modules
 
-    for package in (MEDIA, PACKAGE):
+    for package in (RASTERIZATION, MEDIA, PACKAGE):
         install_package_from_directory("guest", package)
     handed = [
         {"root": str(package_dir("guest", PACKAGE.name) / "sources"), "names": ["sam3_images", MODULE]},
         {"root": str(package_dir("guest", MEDIA.name) / "sources"), "names": ["media_collections"]},
+        {"root": str(package_dir("guest", RASTERIZATION.name) / "sources"), "names": ["scout_rasters"]},
     ]
     for template in ("track-objects", "segment-images"):
         assert modules_for_node("guest", f"{MODEL_ID}/{template}") == handed, template

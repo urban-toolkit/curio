@@ -7,7 +7,8 @@
     "timestamp": 0,
     "provenance_id": "storage-audio-recordings",
     "packages": [
-      "curio.media@1"
+      "curio.media@1",
+      "curio.rasterization@1"
     ],
     "datasets": [
       {

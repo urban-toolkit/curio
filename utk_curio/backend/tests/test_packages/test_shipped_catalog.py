@@ -169,11 +169,10 @@ def test_each_shipped_dataflow_lists_the_packages_its_packages_need():
     ``dependencies.packages`` to its lockfile too
     (``project_packages.install_to_project``), and a dataflow keeps the
     packages its lockfile lists: each shipped dataflow lists every package a
-    package it lists needs, such as Rasterization beside Deep Umbra, Media
-    beside SAM 3, and Segmentation beside DDRNet23-Slim. Media needs none."""
+    package it lists needs, such as Rasterization beside Media or Deep Umbra,
+    Media beside SAM 3, and Segmentation beside DDRNet23-Slim."""
     needs = {p.name: sorted(_raw_package_deps(p)) for p in PACKAGE_DIRS}
-    assert needs["curio.media@1"] == [], needs
-    assert needs["model.scout.deep-umbra@1"] == ["curio.rasterization@1"], needs
+    assert needs["curio.media@1"] == needs["model.scout.deep-umbra@1"] == ["curio.rasterization@1"], needs
     assert needs["model.curio.sam3@1"] == ["curio.media@1"], needs
     assert needs["model.curio.ddrnet23-slim@1"] == ["curio.segmentation@1"], needs
     examples = CATALOG.parent / "docs" / "examples"
@@ -208,8 +207,8 @@ def test_each_shipped_dataflow_lists_the_packages_its_packages_need():
 #
 # Both scans leave out the package's own modules and the modules of the
 # packages its ``dependencies.packages`` names, which the account's store
-# resolves (``python_modules.dependency_module_names``): Deep Umbra imports
-# Rasterization's ``scout_rasters`` and names ``curio.rasterization@1``. The check below leaves
+# resolves (``python_modules.dependency_module_names``): Deep Umbra and Media import
+# Rasterization's ``scout_rasters`` and name ``curio.rasterization@1``. The check below leaves
 # out the same modules through the same function, in a store holding every
 # shipped package.
 

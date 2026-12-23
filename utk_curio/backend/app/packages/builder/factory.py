@@ -223,10 +223,6 @@ def _onto_installed_package(
     templates += [t for tid, t in base_templates.items() if tid not in draft_templates]
     merged = {**base, **manifest, "templates": templates}
     merged.pop("kinds", None)
-    if merged.get("removed"):
-        # A node saved under a removed template's id: the package has it again.
-        has = {t["id"] for t in templates}
-        merged["removed"] = [entry for entry in merged["removed"] if entry["id"] not in has]
 
     files: dict[str, bytes] = {}
     for entry in sorted(installed_dir.rglob("*")):

@@ -529,9 +529,6 @@ class PackageManifest:
     # any node of this package, or that loads its model, shows on the
     # Projects rail (``domain/dataflow_categories.py``).
     dataflow_categories: dict[str, list[str]] | None = None
-    # ``removed``: the templates this package no longer has, by id, each with
-    # the sentence its nodes show in a dataflow that still holds one.
-    removed: dict[str, str] = field(default_factory=dict)
 
     @property
     def dir_name(self) -> str:
@@ -693,30 +690,7 @@ def package_manifest_from_dict(raw: object, *, manifest_path: Path, dir_name: st
         kind=kind,
         model=model,
         dataflow_categories=dataflow_categories,
-        removed=_parse_removed(raw.get("removed"), templates, where=f"{manifest_path}.removed"),
     )
-
-
-def _parse_removed(raw: object, templates: list[TemplateManifest], *, where: str) -> dict[str, str]:
-    """The optional ``removed``: a list of ``{"id", "message"}``, one for each
-    template the package no longer has. An id of one of its *templates*, or
-    one named twice, is refused."""
-    if raw is None:
-        return {}
-    if not isinstance(raw, list):
-        raise ManifestError(f"{where} must be a list of objects with an id and a message")
-    taken = {template.template_id for template in templates}
-    removed: dict[str, str] = {}
-    for i, entry in enumerate(raw):
-        template_id, message = (entry.get("id"), entry.get("message")) if isinstance(entry, dict) else (None, None)
-        if not isinstance(template_id, str) or not TEMPLATE_ID_RE.match(template_id):
-            raise ManifestError(f"{where}[{i}].id must match {TEMPLATE_ID_RE.pattern}, got {template_id!r}")
-        if template_id in taken or template_id in removed:
-            raise ManifestError(f"{where}[{i}].id {template_id!r} is one of the package's templates, or is named twice")
-        if not isinstance(message, str) or not message.strip():
-            raise ManifestError(f"{where}[{i}].message must be a non-empty string")
-        removed[template_id] = message.strip()
-    return removed
 
 
 def _parse_kind_and_model(raw: dict, *, where: str) -> tuple[str, ModelBlock | None]:

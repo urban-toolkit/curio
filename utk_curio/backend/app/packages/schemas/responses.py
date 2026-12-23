@@ -112,9 +112,6 @@ def package_payload(manifest: PackageManifest, *, package_mtime_path: Path | Non
         # ``model`` packages ship weights and show in the Model Catalog.
         "kind": manifest.kind,
         **({"model": model_block_dict(manifest.model)} if manifest.model is not None else {}),
-        # What a node of a template the package no longer has says on the canvas.
-        **({"removed": [{"id": id, "message": message} for id, message in manifest.removed.items()]}
-           if manifest.removed else {}),
     }
     if manifest.created_at_iso:
         payload["createdAt"] = manifest.created_at_iso

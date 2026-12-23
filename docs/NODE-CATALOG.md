@@ -251,14 +251,6 @@ A package, or one of its templates, can name the tags and data types a dataflow 
 
 At the top level of the manifest it covers every node of the package; in a template, that template's nodes. A list holds up to 20 names, each up to 40 characters.
 
-A package can name the templates it no longer has in `removed`, each by its `id`, with a `message` that says what to use instead:
-
-```json
-"removed": [{ "id": "old-node", "message": "Use New Node instead." }]
-```
-
-A node of such a template, in a dataflow saved while the package had it, opens as a **Removed node type** card, which ends with the message, as plain text. The `id` is none of the package's `templates`.
-
 A package can name the packages it needs in `dependencies.packages`, each as `<packageId>@<major>`, or a bare `<packageId>` for any major, with the versions it takes (`*`, `^1.2`, `>=1.2,<2.0`):
 
 ```json
