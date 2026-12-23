@@ -50,7 +50,8 @@ function kindOf(data: any): string | null {
     return labelOf({ ...data, title: undefined });
 }
 
-export function useInputScope(data: any): {
+/** What the node of *data* reads on its inputs; *forMap* for an Autark node, which finds a table by the names a map does. */
+export function useInputScope(data: any, forMap = false): {
     inputs: InputScope[];
     /** Wired circles that hold no value yet. */
     emptyInputs: number[];
@@ -162,7 +163,7 @@ export function useInputScope(data: any): {
             const marker = inputValueKey(value) ?? value;
             if (reading.current.has(marker)) return;
             reading.current.add(marker);
-            readInputPreview(value)
+            readInputPreview(value, forMap)
                 .catch((): InputPreview => ({ kind: "unreadable" }))
                 .then((preview) => {
                     const key = inputValueKey(value);
@@ -172,7 +173,7 @@ export function useInputScope(data: any): {
                     setReadCount((n) => n + 1);
                 });
         },
-        [valueOf],
+        [valueOf, forMap],
     );
 
     // The header reads an input for its columns, which a value or a raster has
