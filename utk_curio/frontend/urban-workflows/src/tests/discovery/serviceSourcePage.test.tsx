@@ -405,6 +405,20 @@ describe('an endpoint, a photo its service gives as map tiles', () => {
     expectItsWords();
   });
 
+  test('a double click adds it once', async () => {
+    serveCounty({ status: 'completed', datasetId: 'imported.xphoto', dataset: { id: 'imported.xphoto' } });
+    renderPage(county.dirName);
+    await settle();
+    await act(async () => {
+      // Both come before the server has answered the first.
+      fireEvent.click(add() as HTMLElement);
+      fireEvent.click(add() as HTMLElement);
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(apiFetch.mock.calls.filter(([path]) => String(path).includes('/acquire'))).toHaveLength(1);
+    expect(within(row()).getByText('In your Data Catalog')).toBeInTheDocument();
+  });
+
   test('it is held after a reload', async () => {
     serveCounty({}, { collection: 'imported.xphoto' });
     renderPage(county.dirName);
