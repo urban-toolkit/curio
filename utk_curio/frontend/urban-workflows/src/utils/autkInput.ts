@@ -526,6 +526,17 @@ export function namedFrames(frames: readonly GrammarFrame[]): Array<{ frame: Gra
   });
 }
 
+/**
+ * Whether *frame* is all that its input brings among *frames*: the only one,
+ * or the only one but for the layers a Map Editor drew there. A named one then
+ * answers to its input's name too, `input_<k>`.
+ */
+export function isAllItsInputBrings(frame: GrammarFrame, frames: readonly GrammarFrame[]): boolean {
+  const brought = frames.filter(({ circle }) => circle === frame.circle);
+  const came = brought.length === 1 ? brought : brought.filter(({ mapEditor }) => !mapEditor?.made);
+  return came.length === 1 && came[0] === frame;
+}
+
 type FrameResult =
   | { fc: FeatureCollection }
   | { reason: NodeEmptyReason; detail: string };
@@ -996,8 +1007,6 @@ export function autkSourcesFrom(
   // Names two inputs bring, and where their message goes among the problems:
   // it says where the second layer is, which is known once every frame is in.
   const clashes: Array<{ at: number; earlier: number; frame: GrammarFrame; name: string }> = [];
-  const byCircle = new Map<number, GrammarFrame[]>();
-  for (const frame of read.frames) byCircle.set(frame.circle, [...(byCircle.get(frame.circle) ?? []), frame]);
   // The tables the maps read trips from, and those anything else reads.
   const ofTrips = new Set(asList(spec?.map).map(tripsTableOf));
   const drawn = new Set([...documentTableRefs(spec, { trips: false }), ...sectionInputRefs(spec)]);
@@ -1011,7 +1020,7 @@ export function autkSourcesFrom(
   // What the document can read a frame by: its name, when it is all its input
   // holds its input's, and the one a Map Editor's map shows it by.
   const keysOf = (frame: GrammarFrame, name: string): string[] => {
-    const names = byCircle.get(frame.circle)!.length === 1 ? [name, inputTableName(frame.circle)] : [name];
+    const names = isAllItsInputBrings(frame, read.frames) ? [name, inputTableName(frame.circle)] : [name];
     return [...names, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])].map((each) => autkTableKey(frame.workspace, each));
   };
   const trips = new Map<string, Row[]>();
@@ -1050,14 +1059,14 @@ export function autkSourcesFrom(
 
   if (read.skipped?.length) problems.push(`Left out: ${read.skipped.join(", ")}.`);
 
-  // `input_<k>` also names an input that holds one named layer, and a table
+  // `input_<k>` also names the one named layer an input brings, and a table
   // that came through a Map Editor answers to the name its map shows it by,
   // unless one of the input's tables already has that name. An input of
   // several layers keeps their names, and `alias: false` passes layers on
   // under their own names. The alias is the same table under another name, so
   // it is in that table's workspace.
   const inputOf = (frame: GrammarFrame) =>
-    (frame.name && byCircle.get(frame.circle)!.length === 1 ? inputTableName(frame.circle) : undefined);
+    (frame.name && isAllItsInputBrings(frame, read.frames) ? inputTableName(frame.circle) : undefined);
   const aliasOf = (frame: GrammarFrame, alias: string | undefined): string | null => {
     if (opts.alias === false || !alias) return null;
     const key = autkTableKey(frame.workspace, alias);

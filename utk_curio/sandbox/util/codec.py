@@ -508,8 +508,9 @@ def restore_table_metadata(frame, frame_metadata):
 #: page reads (``frameOf`` in ``utils/grammarInput.ts``), that holds what a Map
 #: Editor says of the table beside it (``feature_edits._noted``): ``name``, the
 #: one its map shows the table by, which a map after it reads the table by
-#: too. A frame read back holds it as an attribute of this name, apart from its
-#: ``metadata``, which node code reads; no store keeps that attribute.
+#: too, and ``made``, true of a layer drawn there. A frame read back holds it
+#: as an attribute of this name, apart from its ``metadata``, which node code
+#: reads; no store keeps that attribute.
 MAP_EDITOR = "curioMapEditor"
 
 def map_editor_note(held) -> dict:

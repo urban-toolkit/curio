@@ -178,8 +178,9 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
   const shared = workspaces.size === 1 ? [...workspaces][0] : undefined;
   for (const def of newLayers) {
     const mine = edits.filter((edit) => targetOf(edit, settings, only) === def.name);
-    // In the CRS the run gives a new layer, which its shapes are checked in.
-    const fc = editedCollection({ type: "FeatureCollection", features: [] as any[], ...(crs ? { crs } : {}) }, mine, NEW_LAYER_KEY);
+    // In the CRS the run gives a new layer, which its shapes are checked in, and marked as the run marks it.
+    const metadata = { curioMapEditor: { made: true } };
+    const fc = editedCollection({ type: "FeatureCollection", features: [] as any[], ...(crs ? { crs } : {}), metadata }, mine, NEW_LAYER_KEY);
     envelopes.push({
       dataType: "geodataframe",
       data: fc,

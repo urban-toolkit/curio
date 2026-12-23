@@ -314,10 +314,10 @@ def _by_table(layers):
     each with its first name, in order. A layer is a table of its own name,
     else of the input it came on, ``input_<k>``, then ``input_<k>_<n>``; one
     whose name an earlier layer took is none. ``input_<k>`` also names the one
-    named layer of an input (``autkSourcesFrom`` in ``utils/autkInput.ts``),
+    named layer an input brings (``autkSourcesFrom`` in ``utils/autkInput.ts``),
     and a table answers to the name a Map Editor's map shows it by, then to the
     one it gives itself, when no other has it."""
-    from utk_curio.sandbox.util import input_names
+    from utk_curio.sandbox.util import feature_edits, input_names
 
     tables: dict = {}
     circles: dict = {}
@@ -334,8 +334,9 @@ def _by_table(layers):
         tables[layer.workspace, name] = layer
     own = [(name, layer) for (_workspace, name), layer in tables.items()]
     for circle, brought in circles.items():
-        if len(brought) == 1 and brought[0].name:
-            tables.setdefault((brought[0].workspace, input_names.input_name(circle)), brought[0])
+        only = feature_edits.all_it_brings(brought)
+        if only and only.name:
+            tables.setdefault((only.workspace, input_names.input_name(circle)), only)
     for name, layer in [*((one.note.get("name"), one) for one in layers), *((one.own, one) for one in layers)]:
         if name:
             tables.setdefault((layer.workspace, name), layer)

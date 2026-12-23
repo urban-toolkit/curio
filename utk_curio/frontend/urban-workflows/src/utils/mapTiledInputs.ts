@@ -14,7 +14,9 @@
  */
 import { autkTableKey } from "../adapters/node/autkDataCompile";
 import { autkMapTiles, autkMapTilesOnly, autkMapTilesProblem, inputTableName } from "../contracts/autkGrammar";
-import { autkTableName, documentTableRefs, madeTables, ownTableNames, readAutkInput, sectionInputRefs } from "./autkInput";
+import {
+  autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, ownTableNames, readAutkInput, sectionInputRefs,
+} from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
 import { storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
 
@@ -50,7 +52,7 @@ function outputNamedBy(item: any): StoredOutput | null {
 
 /** The names a document can read *frame* by, among *frames*: its table's, and its input's when it is a named layer that is all its input brings. */
 function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] {
-  const alone = frame.name !== null && frames.filter(({ circle }) => circle === frame.circle).length === 1;
+  const alone = frame.name !== null && isAllItsInputBrings(frame, frames);
   return alone ? [autkTableName(frame), inputTableName(frame.circle)] : [autkTableName(frame)];
 }
 
