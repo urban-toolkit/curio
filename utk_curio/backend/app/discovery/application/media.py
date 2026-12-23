@@ -253,8 +253,8 @@ def _locate_tile(service, dataset_id: str, block: dict, manifest, file_id: str) 
     """The map tile *file_id* names, when the photo whose ``collection`` is
     *block* offers it (``TileSpec.offers``), as its source, *manifest*, has it
     now; anything else is not found. A tile a run brought is read where the
-    server keeps it, and marked as used (``tile_store.file_of``). Nothing is
-    asked for one that is not here: its address is all there is of it."""
+    server keeps it (``tile_store.file_of``). Nothing is asked for one that is
+    not here: its address is all there is of it."""
     photo = manifest.resource(block.get("resource") or block.get("resourceId"))
     try:
         tile = tile_of_file(file_id)

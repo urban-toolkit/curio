@@ -131,8 +131,3 @@ class DatasetCatalogService:
 
     def delete_dataset(self, *args: Any, **kwargs: Any) -> Any:
         return self._mutations.delete_dataset(*args, **kwargs)
-
-    def may_delete(self, dataset_id: str) -> bool:
-        """Whether a delete by this account would remove the dataset from its
-        own store (``CatalogMutations.may_delete``)."""
-        return self._mutations.may_delete(dataset_id)

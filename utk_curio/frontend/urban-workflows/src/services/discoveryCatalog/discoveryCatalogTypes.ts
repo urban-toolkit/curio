@@ -513,8 +513,9 @@ export interface DiscoveryCollectionStatus {
    *  whose blanks the map fills in for each tile. Null when its source has
    *  the photo no more. */
   mapAddress?: string | null;
-  /** A photo of map tiles alone: how many of its tiles your nodes' runs
-   *  brought here, and their bytes. Null where none is kept. */
+  /** A photo of map tiles alone: how many of its tiles are here, whoever's
+   *  runs brought them, and their bytes. Null when its source has the photo no
+   *  more. */
   tilesHere?: { count: number; bytes: number } | null;
   /** Your Cache files job for it while one runs: a panel opened or reloaded
    *  meanwhile follows it. One runs at a time for a collection. */

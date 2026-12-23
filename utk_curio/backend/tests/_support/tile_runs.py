@@ -17,7 +17,7 @@ from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import cache_collection, source_tiles, tile_home
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
 from utk_curio.backend.app.discovery.domain.request_form import request_digest
-from utk_curio.backend.app.discovery.infrastructure import storage
+from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
 from utk_curio.backend.app.execution import tile_calls
 from utk_curio.backend.app.execution.tile_words import Photo
 from utk_curio.backend.tests._support.tile_service import StandIn
@@ -118,14 +118,20 @@ def asked_for(code: str, dataset: str, digest: str, tiles: list[Tile], *, withou
 
 
 def names_of(tiles: list[Tile]) -> list[str]:
-    """The names of the files the store holds of *tiles*, which are JPEGs."""
+    """The names of the files the server has of *tiles*, which are JPEGs."""
     return sorted(f"{tile.file_id}.jpg" for tile in tiles)
 
 
-def linked(user, dataset_id: str) -> list[str]:
-    """The files *user*'s store holds of the dataset's tiles, by name."""
-    folder = cache_collection.objects_dir(key_of(user), dataset_id, create=False)
-    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+def stored(digest: str) -> list[str]:
+    """The files the server has of the photo whose tiles are in the folder
+    *digest*, by name."""
+    return sorted(path.name for path in (tile_store.root() / digest).rglob("*") if path.is_file())
+
+
+def held_by(user) -> int:
+    """The bytes of the files *user*'s collections and photos hold for the
+    account."""
+    return cache_collection.used_bytes(key_of(user))
 
 
 # -- what a run asks ----------------------------------------------------------
@@ -250,5 +256,5 @@ def row_of(photo: dict) -> dict:
 
 __all__ = [
     "Calls", "PHOTOS", "Sandbox", "a_catalog", "a_service", "add_photo", "answered", "as_played", "asked_for",
-    "code_of", "digest_of", "key_of", "linked", "names_of", "photo_of", "row_of", "share", "tiles_of",
+    "code_of", "digest_of", "held_by", "key_of", "names_of", "photo_of", "row_of", "share", "stored", "tiles_of",
 ]

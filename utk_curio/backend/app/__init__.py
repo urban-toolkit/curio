@@ -325,10 +325,6 @@ def create_app(config_class=config_class, *, startup_work=None):
         start_cleanup_scheduler(app)
         from utk_curio.backend.app.runs.kept import start_prune_scheduler
         start_prune_scheduler(app)
-        # The map tiles nobody holds go, the least recently used first, down
-        # to --source-tiles-max-gb (discovery/application/source_tiles.py).
-        from utk_curio.backend.app.discovery.application.source_tiles import start_sweep
-        start_sweep()
         # The pictures agents' turns saw go after their days
         # (agents/repositories/view_pictures.py).
         from utk_curio.backend.app.agents.service import start_picture_sweep

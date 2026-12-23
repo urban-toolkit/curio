@@ -295,8 +295,7 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
                     target = _copy(store, flow.owner_key, dir_name, held=held)
                     if target is not None:
                         copied.append(target)
-                if (store and request.get("format") == "collection"
-                        and not _is_a_photo_of_tiles(flow.owner_key, dir_names)):
+                if store and request.get("format") == "collection":
                     # The last step: a copy of cached files that stops partway
                     # takes back what it copied itself.
                     _copy_cached_files(store, flow.owner_key, str(request["datasetId"]), name)
@@ -391,29 +390,6 @@ def _copy(from_key: str, to_key: str, dir_name: str, *, held: frozenset[Path]) -
         _forget_copy(to_key, target)
         raise
     return target
-
-
-def _is_a_photo_of_tiles(user_key: str, dir_names: list[str]) -> bool:
-    """Whether the dataset in the folders *dir_names* of the store *user_key*
-    is a photo of map tiles, whose copy carries only its row: the tiles in the
-    asker's cached files are links his runs made to the server's own, and a
-    run of hers links those it uses into hers
-    (``discovery/application/photo_links.py``)."""
-    from utk_curio.backend.app.datasets.domain.manifest import (
-        ManifestError,
-        is_photo_of_tiles,
-        load_dataset_manifest,
-    )
-    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
-
-    for dir_name in dir_names:
-        try:
-            manifest = load_dataset_manifest(dataset_dir(user_key, dir_name))
-        except (ManifestError, OSError, ValueError):
-            continue
-        if is_photo_of_tiles(manifest.collection):
-            return True
-    return False
 
 
 def _copy_cached_files(from_key: str, to_key: str, dataset_id: str, dataset_name: str | None = None) -> list[Path]:

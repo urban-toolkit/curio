@@ -725,26 +725,26 @@ def test_a_dataset_of_alices_the_dataflow_does_not_list_is_not_read_in_bobs_try(
 
 
 @pytest.mark.parametrize("asker", ["alice", "bob"])
-def test_a_trys_map_tiles_count_as_its_askers_and_stay_only_in_a_photo_of_the_askers_own(
+def test_a_trys_map_tiles_count_as_its_askers_and_are_added_to_no_account(
         client, people, sandbox, source, calls, asker):
     """Load reads map tiles of alice's photo, which her dataflow lists. A try
-    asks for them for whoever asked the agent. alice's own keeps them in her
-    photo, and bob's adds nothing to her account, nor to his."""
+    asks for them for whoever asked the agent, alice or bob, and adds nothing
+    to her account, nor to his: the server has them, once."""
     from utk_curio.backend.app.common.asker import Asker
-    from utk_curio.backend.app.discovery.application import cache_collection
 
     photo, tiles = tile_runs.add_photo(people.alice, source)["id"], tile_runs.tiles_of(source)
-    code = tile_runs.code_of(photo, tiles)
+    code, digest = tile_runs.code_of(photo, tiles), tile_runs.digest_of(source)
     pid = _dataflow(client, people, [_node("load", code)])
     _list(client, people, pid, photo)
+    before = [tile_runs.held_by(member) for member in (people.alice, people.bob)]
 
     _answer(_try(people, pid, {"nodeIds": ["load"]}, asker=getattr(people, asker)))
 
-    sent = tile_runs.asked_for(code, photo, tile_runs.digest_of(source), tiles)
+    sent = tile_runs.asked_for(code, photo, digest, tiles)
     assert [body["tiles"] for _node_id, body, _timeout in sandbox.runs] == [sent]
     assert calls.askers == [Asker(f"account:{getattr(people, f'{asker}_key')}", False)]
-    assert tile_runs.linked(people.alice, photo) == (tile_runs.names_of(tiles) if asker == "alice" else [])
-    assert cache_collection.used_bytes(people.bob_key) == 0
+    assert tile_runs.stored(digest) == tile_runs.names_of(tiles)
+    assert [tile_runs.held_by(member) for member in (people.alice, people.bob)] == before
 
 
 # ---------------------------------------------------------------------------

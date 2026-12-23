@@ -528,29 +528,28 @@ def test_a_trys_step_is_started_by_the_person_who_asked_the_agent(app, alices, e
 
 
 @pytest.mark.parametrize("asker", ["alice", "bob"])
-def test_a_trys_map_tiles_count_as_its_askers_and_stay_only_in_a_photo_of_the_askers_own(
+def test_a_trys_map_tiles_count_as_its_askers_and_are_added_to_no_account(
     app, client, alices, sandbox, source, calls, asker,
 ):
     """alice's dashboard reads map tiles of her photo. A try asks for them for
-    whoever asked the agent. alice's own keeps them in her photo, and bob's
-    adds nothing to her account, nor to his."""
+    whoever asked the agent, alice or bob, and adds nothing to her account, nor
+    to his: the server has them, once."""
     from utk_curio.backend.app.common.asker import Asker
-    from utk_curio.backend.app.discovery.application import cache_collection
     from utk_curio.backend.app.projects import access
 
     photo, tiles = tile_runs.add_photo(alices.alice, source)["id"], tile_runs.tiles_of(source)
-    code = tile_runs.code_of(photo, tiles)
+    code, digest = tile_runs.code_of(photo, tiles), tile_runs.digest_of(source)
     aerial = _dataflow(client, alices.token, "Aerial dashboard", _nodes(f"period = [!! period !!]\n{code}"))
     access.add_editor(alices.alice, aerial, "bob")
     user, token = {"alice": (alices.alice, alices.token), "bob": (alices.bob, BOB_TOKEN)}[asker]
+    before = [tile_runs.held_by(member) for member in (alices.alice, alices.bob)]
 
     _tried(app, alices.key, aerial, user, token)
 
-    sent = tile_runs.asked_for(code, photo, tile_runs.digest_of(source), tiles)
-    assert [body["tiles"] for _node, body in sandbox.runs] == [sent]
+    assert [body["tiles"] for _node, body in sandbox.runs] == [tile_runs.asked_for(code, photo, digest, tiles)]
     assert calls.askers == [Asker(f"account:{user.id}", False)]
-    assert tile_runs.linked(alices.alice, photo) == (tile_runs.names_of(tiles) if asker == "alice" else [])
-    assert cache_collection.used_bytes(tile_runs.key_of(alices.bob)) == 0
+    assert tile_runs.stored(digest) == tile_runs.names_of(tiles)
+    assert [tile_runs.held_by(member) for member in (alices.alice, alices.bob)] == before
 
 
 def test_one_persons_eleventh_try_in_a_minute_is_refused_while_another_guests_is_not(

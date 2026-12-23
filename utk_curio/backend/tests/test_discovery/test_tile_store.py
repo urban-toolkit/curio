@@ -1,18 +1,22 @@
 """The one store of map tiles every account shares (``tile_store.py``): a tile
-is whole or not here, one file however many use it, and what nobody holds makes
-room for newer ones."""
+is whole or not here, one file however many use it, and here for the days after
+it was fetched, however often it is used."""
 
 from __future__ import annotations
 
 import errno
 import os
 import stat
+import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
-from utk_curio.backend.tests._support.tile_service import picture_of
+from utk_curio.backend.app.runs import kept
+from utk_curio.backend.tests._support.tile_service import KEPT_S, picture_of
 from utk_curio.common.tile_grid import Tile
 from utk_curio.sandbox.isolation import exec_folders
 
@@ -20,10 +24,10 @@ from utk_curio.sandbox.isolation import exec_folders
 PHOTO = "ab" * 32
 OTHER = "cd" * 32
 
-#: A time to count a tile's uses from.
-NOON = 1_800_000_000.0
-
 TILE = Tile(19, 134528, 194864)
+
+HOUR = 60 * 60
+DAY = 24 * HOUR
 
 
 @pytest.fixture(autouse=True)
@@ -31,6 +35,15 @@ def state(tmp_path, monkeypatch):
     """The state folder of a Curio of this test's own."""
     monkeypatch.setenv("CURIO_STATE_DIR", str(tmp_path / "state"))
     return tmp_path / "state"
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """The store's own clock, which stands still but for what a test adds to
+    its *now*, a whole second."""
+    at = SimpleNamespace(now=1_800_000_000)
+    monkeypatch.setattr(tile_store, "time", SimpleNamespace(time=lambda: at.now))
+    return at
 
 
 def tile(number: int) -> Tile:
@@ -42,19 +55,21 @@ def path_of(one: Tile, digest: str = PHOTO, ext: str = "jpg"):
     return tile_store.root() / digest / one.file_id[-2:] / f"{one.file_id}.{ext}"
 
 
-def used(one: Tile, digest: str = PHOTO) -> float:
-    return path_of(one, digest).stat().st_mtime
+def aged(path: Path, ago: float) -> None:
+    """Make the file at *path* one that was written *ago* seconds ago."""
+    then = tile_store.time.time() - ago
+    os.utime(path, (then, then))
 
 
-def kept(number: int, *, size: int = 100, ago: float = 3600, digest: str = PHOTO) -> Tile:
-    """A tile of *size* bytes, last used *ago* seconds before noon."""
+def fetched(number: int, *, ago: float = 0, size: int = 100, digest: str = PHOTO) -> Tile:
+    """A tile of *size* bytes that was fetched *ago* seconds ago."""
     one = tile(number)
     tile_store.keep(digest, one, b"x" * size, "jpg")
-    os.utime(path_of(one, digest), (NOON - ago, NOON - ago))
+    aged(path_of(one, digest), ago)
     return one
 
 
-def here(*tiles: Tile, digest: str = PHOTO) -> list[bool]:
+def on_disk(*tiles: Tile, digest: str = PHOTO) -> list[bool]:
     return [path_of(one, digest).exists() for one in tiles]
 
 
@@ -135,114 +150,112 @@ def test_only_a_requests_digest_names_a_folder():
     for named in ("", "..", "AB" * 32, "ab" * 31, "ab" * 32 + "/.."):
         with pytest.raises(ValueError):
             tile_store.held(named, [TILE])
+        with pytest.raises(ValueError):
+            tile_store.count(named)
 
 
-# -- when a tile was last used ------------------------------------------------
+# -- how long a tile is here --------------------------------------------------
 
 
-def test_each_look_that_finds_a_tile_marks_it_used_at_most_once_a_minute():
-    kept(0, ago=3600)
+def test_a_tile_is_here_for_its_days_from_when_it_was_fetched_however_often_it_is_used(clock):
+    one = fetched(0)
+    came = path_of(one).stat().st_mtime
 
-    tile_store.held(PHOTO, [TILE], now=NOON)
-    assert used(TILE) == NOON
-    tile_store.held(PHOTO, [TILE], now=NOON + 59)
-    tile_store.file_of(PHOTO, TILE, now=NOON + 59)
-    assert used(TILE) == NOON, "written again within the minute"
-    tile_store.file_of(PHOTO, TILE, now=NOON + 60)
-    assert used(TILE) == NOON + 60
+    for passed in (0, DAY, KEPT_S):
+        clock.now = came + passed
+        assert tile_store.held(PHOTO, [one]) == {one: Held("jpg", 100)}
+        assert tile_store.file_of(PHOTO, one) == path_of(one)
+        assert tile_store.keep(PHOTO, one, b"another", "jpg") == Held("jpg", 100)
+        assert tile_store.count(PHOTO) == (1, 100)
+    assert path_of(one).stat().st_mtime == came, "a use made it younger"
 
-
-# -- what goes ----------------------------------------------------------------
-
-
-def nobody(_digest: str, _file_id: str) -> bool:
-    return False
+    clock.now = came + KEPT_S + 1
+    assert tile_store.held(PHOTO, [one]) == {} and tile_store.file_of(PHOTO, one) is None
+    assert tile_store.count(PHOTO) == (0, 0)
 
 
-def test_the_least_recently_used_go_until_the_rest_fit():
-    oldest, older, old, newest = (kept(number, ago=ago) for number, ago in enumerate((9000, 8000, 7000, 6000)))
-    another = kept(0, ago=8500, digest=OTHER)
+def test_its_days_are_those_of_the_runs_outputs(clock, monkeypatch):
+    one = fetched(0, ago=3 * DAY)
+    assert tile_store.held(PHOTO, [one]) == {one: Held("jpg", 100)}
 
-    assert tile_store.sweep(nobody, limit=300, now=NOON) == 2
+    monkeypatch.setattr(kept, "KEPT_DAYS", 2)
 
-    assert here(oldest, older, old, newest) == [False, True, True, True]
-    assert here(another, digest=OTHER) == [False]
-    assert tile_store.sweep(nobody, limit=300, now=NOON) == 0, "what fits was swept"
+    assert tile_store.held(PHOTO, [one]) == {}
 
 
-def test_a_tile_someone_holds_never_goes_and_takes_no_room(tmp_path):
-    """Its file has a second name in a collection's folder, which part of the
-    room it takes is not."""
-    linked, loose = kept(0, ago=9000), kept(1, ago=8000)
-    collection = tmp_path / "collection"
-    collection.mkdir()
-    name = tile_store.file_name(linked, "jpg")
-    with tile_store.folder(PHOTO, linked) as source, exec_folders.open_base(collection) as target:
-        target.link_in(source, name, name)
-    assert (collection / name).stat().st_ino == path_of(linked).stat().st_ino
+@pytest.mark.parametrize("ext", ["jpg", "png"])
+def test_a_tile_whose_days_are_over_is_written_again_before_any_sweep(ext):
+    """In the format its service sends it in now."""
+    one = fetched(0, ago=KEPT_S + 60)
 
-    assert tile_store.sweep(nobody, limit=100, now=NOON) == 0, "a tile that is held took room"
-    assert tile_store.sweep(nobody, limit=0, now=NOON) == 1
-    assert here(linked, loose) == [True, False]
+    assert tile_store.keep(PHOTO, one, b"a newer picture", ext) == Held(ext, 15)
 
-    (collection / name).unlink()
-    assert tile_store.sweep(nobody, limit=0, now=NOON) == 1
-    assert here(linked) == [False]
+    assert picture_of(PHOTO, one) == (b"a newer picture", ext)
+    assert tile_store.count(PHOTO) == (1, 15)
+    assert path_of(one, ext=ext).stat().st_mtime > time.time() - 60
 
 
-def test_a_tile_a_run_in_progress_names_stays_and_so_does_one_used_a_moment_ago():
-    named, just_used, other = kept(0, ago=9000), kept(1, ago=599), kept(2, ago=600)
-    asked = []
+def test_a_count_is_of_the_tiles_of_one_photo_that_are_here(clock):
+    fetched(0)
+    fetched(1, size=50, ago=KEPT_S)
+    fetched(2, ago=KEPT_S + 1)
+    fetched(0, size=70, digest=OTHER)
+    place = path_of(TILE).parent
+    no_tiles = {path_of(tile(3)): 0, place / f".{TILE.file_id}.jpg.0123abcd.part": 500, place / "a-note.txt": 500}
+    for path, size in no_tiles.items():
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(b"x" * size)
+        aged(path, 0)
 
-    def in_use(digest: str, file_id: str) -> bool:
-        asked.append((digest, file_id))
-        return (digest, file_id) == (PHOTO, named.file_id)
-
-    assert tile_store.sweep(in_use, limit=0, now=NOON) == 1
-
-    assert here(named, just_used, other) == [True, True, False]
-    assert (PHOTO, just_used.file_id) not in asked
-
-
-def test_a_tile_used_while_the_sweep_looks_stays():
-    """The sweep looks at each tile again before it removes it."""
-    first, second = kept(0, ago=9000), kept(1, ago=8000)
-    looks = []
-
-    def in_use(digest: str, file_id: str) -> bool:
-        looks.append(file_id)
-        if looks == [first.file_id, second.file_id] or looks == [second.file_id, first.file_id]:
-            tile_store.held(digest, [first], now=NOON)
-        return False
-
-    assert tile_store.sweep(in_use, limit=0, now=NOON) == 1
-    assert here(first, second) == [True, False]
+    assert (tile_store.count(PHOTO), tile_store.count(OTHER)) == ((2, 150), (1, 70))
+    assert tile_store.count("ef" * 32) == (0, 0)
 
 
-def test_what_a_write_left_behind_goes_after_an_hour_and_nothing_else_does():
-    kept(0)
+# -- what the sweep removes ---------------------------------------------------
+
+
+def test_the_sweep_removes_the_tiles_of_every_photo_an_hour_after_their_days(clock):
+    """A run that found a tile here just before its time has that hour to give
+    it to its node."""
+    over, late, last = (fetched(number, ago=ago) for number, ago in enumerate(
+        (KEPT_S + HOUR + 1, KEPT_S + HOUR, KEPT_S),
+    ))
+    another = fetched(0, ago=KEPT_S + HOUR + 1, digest=OTHER)
+
+    assert tile_store.sweep() == 2
+
+    assert on_disk(over, late, last) == [False, True, True] and on_disk(another, digest=OTHER) == [False]
+    assert tile_store.held(PHOTO, [over, late, last]) == {last: Held("jpg", 100)}
+    assert tile_store.sweep() == 0
+
+
+def test_what_a_write_left_behind_goes_after_an_hour_and_nothing_else_does(clock):
+    fetched(0)
     place = path_of(TILE).parent
     old, new, note = (place / name for name in (".a.jpg.1.part", ".b.jpg.2.part", "a-note.txt"))
-    for path, ago in ((old, 3600), (new, 3599), (note, 90_000)):
+    for path, ago in ((old, HOUR + 1), (new, HOUR), (note, 90 * DAY)):
         path.write_bytes(b"x" * 500)
-        os.utime(path, (NOON - ago, NOON - ago))
+        aged(path, ago)
 
-    assert tile_store.sweep(nobody, limit=100, now=NOON) == 0
+    assert tile_store.sweep() == 0, "an unfinished file was counted as a tile"
     assert [path.exists() for path in (path_of(TILE), old, new, note)] == [True, False, True, True]
 
 
+def test_a_tile_that_cannot_be_removed_keeps_no_other(clock, monkeypatch):
+    stays, goes = (fetched(number, ago=KEPT_S + DAY) for number in range(2))
+    unlink = Path.unlink
+
+    def refused(path, *args, **named):
+        if path == path_of(stays):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return unlink(path, *args, **named)
+
+    monkeypatch.setattr(Path, "unlink", refused)
+
+    assert tile_store.sweep() == 1
+    assert on_disk(stays, goes) == [True, False]
+
+
 def test_a_sweep_of_a_curio_that_fetched_no_tile_does_nothing():
-    assert tile_store.sweep(nobody, limit=0) == 0
+    assert tile_store.sweep() == 0
     assert not tile_store.root().exists()
-
-
-@pytest.mark.parametrize("given, gigabytes", [(None, 2), ("0.5", 0.5), ("0", 0), ("40", 40), ("-1", 0), ("lots", 2)])
-def test_how_much_room_there_is_is_the_starts_setting(monkeypatch, given, gigabytes):
-    monkeypatch.delenv("CURIO_SOURCE_TILES_MAX_GB", raising=False)
-    if given is not None:
-        monkeypatch.setenv("CURIO_SOURCE_TILES_MAX_GB", given)
-
-    assert tile_store.cap_bytes() == int(gigabytes * 1024**3)
-
-    kept(0)
-    assert tile_store.sweep(nobody, now=NOON) == (1 if gigabytes == 0 else 0)

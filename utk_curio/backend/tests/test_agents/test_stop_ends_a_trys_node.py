@@ -292,8 +292,8 @@ def test_a_stop_while_what_a_try_made_is_read_tells_the_sandbox_nothing(people, 
 def test_a_try_stopped_while_its_map_tiles_come_asks_for_no_more_and_keeps_those_that_came(
         client, people, sandbox, source, service, calls, monkeypatch):
     """Aerial reads 32 map tiles of a photo of alice's, and she stops its try
-    once the first of them came. No tile is asked for after that. Those that
-    came stay in her photo, and Aerial's code never reaches the sandbox, which
+    once the first of them came. No tile is asked for after that. The server
+    keeps those that came, and Aerial's code never reaches the sandbox, which
     is told nothing."""
     from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
     from utk_curio.backend.app.execution import node_exec
@@ -323,6 +323,6 @@ def test_a_try_stopped_while_its_map_tiles_come_asks_for_no_more_and_keeps_those
     assert _eventually(lambda: _tries(people.alice_key), lambda left: not left) == [], "the try never ended"
     assert calls.made == [*by_then, "end"], "tiles were asked for after the stop"
     assert set(service.asked) <= set(tiles[:WAITING_OF_A_RUN])
-    assert came and tile_runs.linked(people.alice, photo) == tile_runs.names_of(came)
+    assert came and set(tile_runs.names_of(came)) <= set(tile_runs.stored(tile_runs.digest_of(source)))
     every_stop_told()
     assert (sandbox.ran(), sandbox.stops) == ([], [])
