@@ -197,7 +197,8 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
 
     [card] = [card for card in golden.changes["cards"] if card["tool"] == "network.fix"]
     assert card["lines"] == network_fixes.lines({
-        "fixes": [{"title": network_fixes.title(fix)} for fix in answer["fixes"]], "left": call["left"]})
+        "fixes": [{"title": network_fixes.title(fix), "status": "applied"} for fix in answer["fixes"]],
+        "left": call["left"]})
 
     labels = {row["fix"]["kind"]: row["label"] for row in json.loads(CASES_FILE.read_text(encoding="utf-8"))["titles"]}
     edits = [{**edit, "label": labels[fix["kind"]]} for fix, its in zip(answer["fixes"], answer["edits"]) for edit in its]
