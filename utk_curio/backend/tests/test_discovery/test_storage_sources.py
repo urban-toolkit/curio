@@ -16,6 +16,7 @@ from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
 from utk_curio.backend.app.discovery.providers.folder import FolderStorage
 from utk_curio.backend.tests.test_discovery.conftest import (
     SHIPPED_ROOT,
+    STORAGE_RESOURCES,
     a_storage_manifest,
     write_files,
     write_source,
@@ -133,6 +134,42 @@ class TestTheListing:
             "readings", "by-sensor@sensor=sensor_B",
             "each/aq/sensor_B/2024-01-01.csv", "each/aq/sensor_B/2024-01-02.csv",
         }
+
+    def test_a_row_is_found_by_its_sources_name_description_and_tags(
+        self, client, auth, app, discovery_dir, storage_folder, storage_source
+    ):
+        """On the source's own page and in a search of every source."""
+        write_source(discovery_dir, storage_source, a_storage_manifest(
+            storage_folder, STORAGE_RESOURCES, name="Riverton Sensing", description="Air of the harbor.",
+            tags=["low-cost"],
+        ))
+        everything = [r["resourceId"] for r in listing(client, auth)["resources"]]
+        assert len(everything) == 8
+        for words, found in {
+            "riverton": everything, "harbor": everything, "low-cost%20riverton": everything,
+            "harbor%20stations": ["stations"], "stations": ["stations"], "harbor%20lakes": [],
+        }.items():
+            assert [r["resourceId"] for r in listing(client, auth, q=words)["resources"]] == found, words
+            body = client.get(f"/api/discovery/search?q={words}", headers=auth).get_json()
+            assert [r["resourceId"] for r in body["resources"]] == found, words
+
+    def test_a_search_for_one_format_looks_among_the_rows_that_download_as_it(
+        self, client, auth, app, discovery_dir, storage_folder, storage_source
+    ):
+        """The JSON row is found by its source's word, though a row says it
+        itself: that row is a CSV one, which this search leaves out."""
+        write_files(storage_folder, {"notes.json": "[]"})
+        write_source(discovery_dir, storage_source, a_storage_manifest(storage_folder, [
+            {"id": "stations", "name": "Sensors", "kind": "table", "format": "csv", "path": "stations.csv"},
+            {"id": "notes", "name": "Notes", "kind": "table", "format": "json", "path": "notes.json"},
+        ], description="The sensors of the harbor."))
+        listing(client, auth)
+        found = {
+            fmt: [r["resourceId"] for r in client.get(
+                f"/api/discovery/search?q=sensors&format={fmt}", headers=auth).get_json()["resources"]]
+            for fmt in ("", "csv", "json")
+        }
+        assert found == {"": ["stations"], "csv": ["stations"], "json": ["notes"]}
 
     def test_storage_joins_the_federated_search(self, client, auth, app, storage_source):
         listing(client, auth)  # warm the scan
@@ -826,10 +863,11 @@ class TestTheListingCache:
 
 
 class TestFederatedStorageRows:
-    def test_storage_matches_are_kept_when_the_portals_fill_the_page(
-        self, client, auth, app, shipped_root, fixture_corpus, monkeypatch
-    ):
-        """The shipped roster, with its buckets answered by the recorded corpus."""
+    """The shipped roster, with its buckets answered by the recorded corpus."""
+
+    @pytest.fixture()
+    def full_portals(self, client, auth, app, shipped_root, fixture_corpus, monkeypatch):
+        """Every portal answers with a page as long as it may be."""
         from utk_curio.backend.app.discovery.application.browse import DiscoveryBrowse
         from utk_curio.backend.app.discovery.domain.resource import DiscoveryResource, SearchPage
 
@@ -844,6 +882,31 @@ class TestFederatedStorageRows:
 
         monkeypatch.setattr(DiscoveryBrowse, "_leg", full_page)
         monkeypatch.setattr(DiscoveryBrowse, "_why_not_searchable", lambda self, m: None)
+
+    def test_rows_only_their_sources_words_find_take_no_place_of_the_others(
+        self, client, auth, full_portals, monkeypatch
+    ):
+        """Every aerial photo's source says "imagery", and no photo says it
+        itself: the photos come after the 20 rows the search finds without
+        their sources' words, which keep their places."""
+        from utk_curio.backend.app.discovery.domain import text_match
+
+        def found():
+            body = client.get("/api/discovery/search?q=imagery", headers=auth).get_json()
+            return [(r["sourceId"], r["resourceId"]) for r in body["resources"]]
+
+        rows = found()
+        with monkeypatch.context() as patch:
+            patch.setattr(text_match, "begins_word", lambda *_args: False)
+            by_their_own_words = found()
+        assert len(by_their_own_words) == 20
+        assert rows[:20] == by_their_own_words
+        sources = client.get("/api/discovery/catalog", headers=auth).get_json()["sources"]
+        photos = {(s["sourceId"], r["resourceId"]) for s in sources for r in s["resources"] if r["returns"]}
+        assert photos and photos <= set(rows[20:])
+        assert len(rows) == len(set(rows))
+
+    def test_storage_matches_are_kept_when_the_portals_fill_the_page(self, client, auth, full_portals):
         body = client.get("/api/discovery/search?q=noise", headers=auth).get_json()
         assert len(body["resources"]) == 20
         assert any(r["sourceId"] == "source.curio.example-storage" for r in body["resources"])

@@ -4,9 +4,15 @@ Mercator map tiles, for the tests that read, refuse, ask and add them.
 :data:`TAKEN` and :data:`REFUSED` are what the manifest's check takes and
 refuses: ``test_request_sources.py`` reads each with the check, and
 ``test_schema_matches_validator.py`` with the check and the schema.
+
+:func:`autark_asks` is what a map asks a service for a tile, and
+:func:`asks_alike` whether two addresses ask one for the same picture.
 """
 
 from __future__ import annotations
+
+import math
+import re
 
 #: The photo's tiles: how large they are, their zooms and where they lie.
 TILE = {"size": 256, "zoom": 18, "minZoom": 10, "maxZoom": 19, "bounds": [-87.94, 41.64, -87.52, 42.03]}
@@ -112,9 +118,13 @@ TAKEN = {
         path="export/{tile.west},{tile.south},{tile.east},{tile.north}", query=None,
     )),
     "a box with more after it": _asked(BBOX="{tile.west},{tile.south},{tile.east},{tile.north},EPSG:3857"),
+    "a box inside a longer text": _asked(BBOX="box({tile.west},{tile.south},{tile.east},{tile.north}) & more, 100%"),
     "a box and the tile's numbers": _asked(TILE="{tile.z}/{tile.x}/{tile.y}"),
     "no path": photo_source(a_request(path=None)),
     "an empty parameter": _asked(STYLES=""),
+    "text an address must encode": _asked(
+        LAYERS="Orto 2025/ç&x=1+2%#?", STYLES="{tile.z} of {tile.size}", **{"dim:time": "2025-06"},
+    ),
     "tiles of 512 pixels": _tiled(size=512),
     "whole numbers written 256.0 and 18.0": _tiled(size=256.0, zoom=18.0),
     "one zoom": _tiled(zoom=0, minZoom=0, maxZoom=0),
@@ -282,3 +292,43 @@ THE_SCHEMA_CANNOT_SAY = frozenset({
     "bounds with east before west", "bounds with north before south", "bounds of no width",
     "bounds that are not a number",
 })
+
+#: A placeholder of a map's address, by its name.
+_MAP_PLACEHOLDER_RE = re.compile(r"\{([^{}]*)\}")
+
+#: A number as an address writes it, and a tile's sides as a map writes them.
+_NUMBER_RE = re.compile(r"-?\d+(?:\.\d+)?(?:e[+-]?\d+)?")
+_SIDES_RE = re.compile(rf"{_NUMBER_RE.pattern}(?:,{_NUMBER_RE.pattern}){{3}}")
+
+
+def autark_asks(address: str, tile_id: str) -> str:
+    """Where an Autark map asks for the tile *tile_id*, given the *address* of
+    its service: filled as autk-map fills it (``resolveTileSource`` and
+    ``expandTileUrl`` in its ``src/tile-source.ts``), which takes no
+    placeholder but these, wants them to name a tile, by its sides or by its
+    zoom, its column and one of its two rows, and works the sides out in this
+    order of steps, to be written with every decimal they have."""
+    z, x, y = map(int, tile_id.split("/"))
+    extent = math.pi * 6378137
+    side = 2 * extent / 2 ** z
+    sides = (-extent + x * side, extent - (y + 1) * side, -extent + (x + 1) * side, extent - y * side)
+    filling = {"z": z, "x": x, "y": y, "reverseY": 2 ** z - 1 - y, "bbox-epsg-3857": ",".join(map(repr, sides))}
+    named = set(_MAP_PLACEHOLDER_RE.findall(address))
+    assert named <= set(filling), f"Autark knows no placeholder {named - set(filling)}: {address}"
+    rows = named & {"y", "reverseY"}
+    assert "bbox-epsg-3857" in named or (named >= {"z", "x"} and rows), f"Autark finds no tile named in {address}"
+    assert len(rows) < 2, f"Autark takes one row: {address}"
+    return _MAP_PLACEHOLDER_RE.sub(lambda found: str(filling[found.group(1)]), address)
+
+
+def asks_alike(by_a_map: str, by_a_node: str) -> bool:
+    """Whether a map's address of a tile (:func:`autark_asks`) and a node's ask
+    a service for the same picture: the same to the letter, but for the sides
+    of a tile. A map encodes no comma between them, and writes more decimals
+    of them, which moves none by a hundredth of a millimetre."""
+    path, mark, query = by_a_map.partition("?")
+    by_a_map = path + mark + _SIDES_RE.sub(lambda sides: sides.group().replace(",", "%2C"), query)
+    return _NUMBER_RE.sub("#", by_a_map) == _NUMBER_RE.sub("#", by_a_node) and all(
+        abs(float(one) - float(other)) < 1e-5
+        for one, other in zip(_NUMBER_RE.findall(by_a_map), _NUMBER_RE.findall(by_a_node))
+    )

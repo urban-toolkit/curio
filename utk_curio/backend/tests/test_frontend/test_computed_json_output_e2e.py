@@ -216,9 +216,7 @@ def _purge_existing_computed(server: str, token: str) -> int:
     the Computed tab shows those too, which would make both the count assertion
     and the drawer baseline depend on run history.
     """
-    catalog = api_json(
-        "{}/api/datasets/catalog?includeHub=false".format(server), token
-    )
+    catalog = api_json("{}/api/datasets/catalog".format(server), token)
     stale = [i["id"] for i in catalog["items"] if i.get("origin") == "computed"]
     for dataset_id in stale:
         try:

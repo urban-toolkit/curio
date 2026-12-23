@@ -7,7 +7,10 @@ no dataflow yet (:func:`on_an_unsaved_canvas`). The sandbox opens the output
 as that page's other reads open it, and answers the source it keeps for it
 (``sandbox/app/map_tiles.py``). A table of a raster collection's files names
 only the ids of its collections, which are looked up here for whoever reads
-them (:class:`Reader`) before the sandbox opens a file of one.
+them (:class:`Reader`) before the sandbox opens a file of one. One of them may
+be a photo that a service gives as map tiles: the page then gets that
+service's own address, and nothing of what follows is for it
+(``photo_tiles.py``).
 
 A link is a template of tile URLs with a token in its query
 (:class:`Grant`), signed under a salt of its own (``common/signed_links.py``)
@@ -43,7 +46,7 @@ from utk_curio.backend.app.discovery.application import exec_collections
 from utk_curio.backend.app.discovery.application.exec_collections import read_account, read_account_for
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError, sandbox_request
-from utk_curio.backend.app.projects import output_reads, services, visitor_copies
+from utk_curio.backend.app.projects import output_reads, photo_tiles, services, visitor_copies
 from utk_curio.backend.app.projects.repositories import NotFoundError
 from utk_curio.backend.extensions import db
 from utk_curio.common import map_tiles as grid
@@ -103,7 +106,7 @@ class NotTheirs(Refused):
     def __init__(self):
         super().__init__(
             403, "collection-not-readable",
-            "it is in files that only this dataflow's owner and the editors they invited can read",
+            "it comes from a dataset that you cannot read in this dataflow",
         )
 
 
@@ -182,14 +185,16 @@ class Files:
     """The raster collections a table names, as the sandbox opens their files:
     *collections* and *indexes*, each by id, as a node's run gets them;
     *stores*, the key of the store that holds each; *opens_as*, the accounts
-    that open them; *credit*, whose imagery it is; and *missing*, the ids
-    their reader reads no collection by."""
+    that open them; *credit*, whose imagery it is; *found*, each as the Data
+    Catalog finds it, by id; and *missing*, the ids their reader reads no
+    collection by."""
 
     collections: dict
     indexes: dict
     stores: dict
     opens_as: Optional[dict]
     credit: Optional[str]
+    found: dict
     missing: list
 
 
@@ -208,10 +213,18 @@ class Reader:
     through: Optional[str] = None
     guest: Optional[str] = None
 
+    @classmethod
+    def owner_of(cls, dataflow_id: str) -> "Reader":
+        """The owner of the dataflow *dataflow_id*, reading through it."""
+        from utk_curio.backend.app.projects.models import Project
+
+        return cls(db.session.get(Project, dataflow_id).user_id, dataflow_id)
+
     def files(self, ids: list) -> Files:
-        """The collections *ids* as this reader reads them. Raises
-        :class:`Refused` (503) when the files of one cannot be reached now, as
-        those in a folder that is not mounted."""
+        """The collections *ids* as this reader reads them. A photo of map
+        tiles that its source has no more is missing. Raises :class:`Refused`
+        (503) when the files of one cannot be reached now, as those in a
+        folder that is not mounted."""
         from utk_curio.backend.app.execution.node_exec import resolve_dataset_ids
 
         found: dict = {}
@@ -226,24 +239,37 @@ class Reader:
             except OSError:  # its words may name a folder, so they go to the log alone
                 logger.warning("Could not reach the files of %s", ", ".join(ids), exc_info=True)
                 raise _not_now() from None
+            found = {each.id: each for each in found.values() if not photo_tiles.is_gone(each)}
+            collections = {dataset_id: collections[dataset_id] for dataset_id in found}
             indexes = resolve_dataset_ids(list(collections), self.through, user)
             stores = {dataset_id: collection.store for dataset_id, collection in found.items()}
         return Files(
             collections=collections, indexes=indexes, stores=stores, opens_as=_opens_as(stores.values(), user_key),
-            credit=_credit(found.values()), missing=[dataset_id for dataset_id in ids if dataset_id not in found],
+            credit=_credit(found.values()), found=found,
+            missing=[dataset_id for dataset_id in ids if dataset_id not in found],
         )
 
-    def stores(self, ids) -> dict:
-        """The key of the store that holds each of the collections *ids* this
-        reader reads now."""
+    def found(self, ids) -> dict:
+        """Each of the collections *ids* this reader reads now, by id, as the
+        Data Catalog finds it: its files are not looked for."""
         with visitor_copies.serving_visitor(self.guest or _NO_GUEST):
             user, user_key = self._account()
             if user is None:
                 return {}
             return {
-                collection.id: collection.store for collection in
+                collection.id: collection for collection in
                 exec_collections.found_collections(ids, user_key, user=user, dataflow_id=self.through, strict=True)
             }
+
+    def stores(self, ids) -> dict:
+        """The key of the store that holds each of the collections *ids* this
+        reader reads now."""
+        return {dataset_id: collection.store for dataset_id, collection in self.found(ids).items()}
+
+    @property
+    def key(self) -> Optional[str]:
+        """The key of the account's own store."""
+        return self._account()[1]
 
     def _account(self) -> tuple:
         from utk_curio.backend.app.execution.node_exec import exec_user_key
@@ -263,13 +289,15 @@ def _opens_as(stores, reader_key: Optional[str]) -> Optional[dict]:
 
 
 def _credit(collections) -> Optional[str]:
-    """Whose imagery the files of *collections* are: the name of the source
-    each was added from, with its publisher when the name does not say who
-    that is. None for none."""
+    """Whose imagery *collections* are: how the source each was added from
+    asks to be credited (its manifest's ``credit``), else the source's name,
+    with its publisher when the name does not say who that is. None for
+    none."""
     credits = []
     for collection in collections:
         name, publisher = collection.manifest.name, collection.manifest.publisher
-        said = name if not publisher or publisher.casefold() in name.casefold() else f"{name}, {publisher}"
+        named = name if not publisher or publisher.casefold() in name.casefold() else f"{name}, {publisher}"
+        said = collection.manifest.credit or named
         if said not in credits:
             credits.append(said)
     return "; ".join(credits)[:MAX_CREDIT] or None
@@ -284,7 +312,10 @@ def linked(give: Callable[[Asked], Optional[dict]]):
     output its request's body names, 200 with ``{urlTemplate, bounds, minZoom,
     maxZoom, tileSize, attribution, expiresIn}``; 202 with ``{"state":
     "preparing"}`` while the sandbox prepares the source, which it goes on
-    doing whoever waits; or a refusal, ``{error, message}``."""
+    doing whoever waits; or a refusal, ``{error, message}``. For a photo that
+    comes as map tiles, 200 with the same fields but ``expiresIn``, and
+    ``fromService`` true: its ``urlTemplate`` is its service's own address
+    (``photo_tiles.answer``)."""
     try:
         link = give(Asked.of(request.get_json(silent=True)))
     except Refused as refused:
@@ -300,8 +331,10 @@ def on_a_canvas(user, project_id: str, asked: Asked, *, sign_in: Optional[str]) 
     (``output_reads.output_read``), and the files of a raster collection as
     they read them through the dataflow. Someone who may open the dataflow but
     not those files gets them where everyone does: as a card of its dashboard
-    that reads the same table shows them (:func:`_a_cards`). None while the
-    source is prepared."""
+    that reads the same table shows them (:func:`_a_cards`). A photo that
+    comes as map tiles has no such files, so they get it as its owner reads
+    it, when the dataflow lists it (``photo_tiles.listed_photos``). None while
+    the source is prepared."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.models import Project
 
@@ -368,8 +401,10 @@ def _an_accounts(
     a raster collection read as *reader* reads them. With *whole*, one
     collection the reader does not read refuses them all, before a file of any
     is opened (:class:`NotTheirs`); else the sandbox says which is missing, as
-    a node that loads it does. A raster that reads other files than its own
-    may read those of the dataflow's owner for an editor (*opening*'s
+    a node that loads it does. A photo that comes as map tiles has no file to
+    open, so with *whole* it is read as the dataflow's owner reads it
+    (``photo_tiles.listed_photos``). A raster that reads other files than its
+    own may read those of the dataflow's owner for an editor (*opening*'s
     ``owners``): its link names the editor's account, and draws while they
     edit the dataflow."""
     said = _opened(opening, account=account)
@@ -377,8 +412,15 @@ def _an_accounts(
         as_an_editor = bool(opening.owners) and not said.get("oneFile")
         return _link(said, page, visitor=opening.visitor, reader=reader if as_an_editor else None)
     files = reader.files(said["collections"])
+    found = files.found
     if whole and files.missing:
-        raise NotTheirs()
+        photos = photo_tiles.listed_photos(Reader.owner_of(page.dataflow), files.missing)
+        if photos is None:
+            raise NotTheirs()
+        found = {**found, **photos}
+    photo = _photo(said["collections"], found)
+    if photo is not None:
+        return photo
     said = _opened(opening, account=account, files=files)
     return _link(said, page, visitor=opening.visitor, reader=reader, files=files)
 
@@ -386,9 +428,10 @@ def _an_accounts(
 def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor: bool) -> Optional[dict]:
     """The link to *asked*, the output *output* a card reads, on *page*: read
     as the dashboard reads it, for the account its steps run as, and the files
-    of a raster collection as the dataflow's owner reads them, since the card
-    shows them to everyone. A table made for one page alone holds what that
-    page sent, and may name any collection of the owner's, so it opens none."""
+    of a raster collection, or a photo that comes as map tiles, as the
+    dataflow's owner reads them, since the card shows them to everyone. A
+    table made for one page alone holds what that page sent, and may name any
+    collection of the owner's, so it opens none."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import viewer
     from utk_curio.backend.app.users.dependencies import get_current_user
@@ -411,8 +454,22 @@ def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor
         guest = visitor_copies.visitor_of() if visitor_copies.copies_for(get_current_user()) else None
         reader = Reader(output.owner_id, project_id if db.session.get(Project, project_id) is not None else None, guest)
         files = reader.files(said["collections"])
+        photo = _photo(said["collections"], files.found)
+        if photo is not None:
+            return photo
         said = _opened(opening, account=account, files=files)
     return _link(said, page, visitor=visitor, node=output.node_id, reader=reader, files=files)
+
+
+def _photo(ids: list, found: dict) -> Optional[dict]:
+    """What the page gets for a table that names the collections *ids*, those
+    of them read being *found*, when one is a photo that comes as map tiles
+    (``photo_tiles.answer``); None when none is. Raises :class:`Refused` for a
+    photo named beside anything else."""
+    try:
+        return photo_tiles.answer(ids, found, credit=_credit(found.values()))
+    except photo_tiles.OneAtATime as several:
+        raise Refused(422, "one-at-a-time", str(several)) from None
 
 
 def _opened(opening: Opening, *, account: Optional[str], files: Optional[Files] = None) -> dict:

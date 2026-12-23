@@ -599,6 +599,14 @@
       "says": null
     },
     {
+      "name": "a tile service's address that names a tile by its edges names no input",
+      "spec": { "map": { "basemap": { "source": { "urlTemplate": "https://tiles.example.org/export?bbox={bbox-epsg-3857}&size=256,256", "attribution": "Example" } }, "layerRefs": [{ "dataRef": "input_0" }] } },
+      "draws": [],
+      "only": [],
+      "inputs": ["input_1"],
+      "says": null
+    },
+    {
       "name": "an address from the root names no input",
       "spec": { "map": { "basemap": { "source": { "urlTemplate": "/tiles/{z}/{x}/{y}.png", "attribution": "Example" } }, "layerRefs": [] } },
       "draws": [],

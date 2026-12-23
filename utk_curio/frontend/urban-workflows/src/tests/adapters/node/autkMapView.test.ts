@@ -359,6 +359,29 @@ describe("frameMaps", () => {
     expect(framed(alone)).toEqual(viewOn([600, 100, 2000, 1000]));
   });
 
+  test("a map over an image that a tile service holds is framed on its layers alone, on the image when they draw nothing, and by its R key", () => {
+    // The image reaches far past the layer, as a country's does past a block.
+    const image = [-499000, -298000, 501000, 302000];
+    const under = fakeMap([flatLayer(0, 0, 1200, 700)]);
+    const alone = fakeMap([]);
+    // A layer whose table had no row drew nothing.
+    const empty = fakeMap([{ position: new Float32Array(0), _dimension: 2 }]);
+    for (const { map } of [under, alone, empty]) drawsImageryIn(map, image, true);
+    frameMaps(grammarThatRan({ map: [ONE_MAP.map, { layerRefs: [] }, ONE_MAP.map] }, under.map, alone.map, empty.map));
+    /** Each view *map* was framed at. */
+    const framed = ({ map }: typeof under) => map.camera.resetCamera.mock.calls.map((call: number[][]) => call.slice(0, 3));
+    const viewOn = (extent: number[]) => {
+      const { up, lookAt, eye } = fittedCamera(extent, 0, 1.6, FOVY);
+      return [up, lookAt, eye];
+    };
+    const onLayer = viewOn([-600, -350, 600, 350]);
+    const onImage = viewOn([-500000, -300000, 500000, 300000]);
+    expect([under, alone, empty].map(framed)).toEqual([[onLayer], [onImage], [onImage]]);
+    under.map.resetCamera();
+    alone.map.resetCamera();
+    expect([under, alone].map(framed)).toEqual([[onLayer, onLayer], [onImage, onImage]]);
+  });
+
   test("an image with no place in the map's CRS is left out of the framing", () => {
     const { map } = fakeMap([flatLayer(0, 0, 1200, 700)]);
     drawsImageryIn(map, [1600, 2100, Infinity, 3000]);

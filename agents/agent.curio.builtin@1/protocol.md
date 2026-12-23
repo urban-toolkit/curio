@@ -38,7 +38,7 @@ Both lanes are optional but at least one row is required, at most {{candidates.r
 
 ## dataset-candidates-from-portals
 
-An external row for a dataset you found with discovery.search may also carry "sourceId" and "resourceId", copied exactly from that result. Include both or neither. A row with both can be downloaded into the Data Catalog for the user; a row without them is handed to {{agent.name:agent.curio.node-builder}} instead. Never invent either value - a pair that does not match a real source is dropped.
+An external row for a dataset you found with discovery.search may also carry "sourceId" and "resourceId", copied exactly from that result. Include both or neither. A row with both can be downloaded into the Data Catalog for the user, or, when that result has `returns` and so is an endpoint, added to it, which downloads nothing; a row without them is handed to {{agent.name:agent.curio.node-builder}} instead. Never invent either value - a pair that does not match a real source is dropped.
 
 ## report
 

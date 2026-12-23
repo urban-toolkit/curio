@@ -321,6 +321,13 @@ class HttpDiscoveryTransport:
         return result
 
 
+#: Every URL a recorded corpus was asked for in this process, in order. Each
+#: request of the backend's builds a transport of its own
+#: (:func:`build_transport`), so no transport's ``calls`` hold what the others
+#: were asked. ``/api/testing/discovery-requests`` hands it to a test.
+RECORDED_CALLS: list[str] = []
+
+
 class FixtureDiscoveryTransport:
     """Recorded responses, read from disk. Test rigs only.
 
@@ -357,6 +364,7 @@ class FixtureDiscoveryTransport:
 
     def _entry(self, url: str) -> dict:
         self.calls.append(url)
+        RECORDED_CALLS.append(url)
         entry = self.index.get(url)
         if entry is None:
             raise FixtureMissing(

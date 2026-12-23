@@ -1,7 +1,7 @@
 /*
  * A collection's file strip and its Cache files row, or the line saying a
- * bucket is read in place. Colours, type and geometry come from
- * ../../../styles/curioTokens.css.
+ * bucket is read in place, and the head of a photo's address for maps.
+ * Colours, type and geometry come from ../../../styles/curioTokens.css.
  */
 
 .strip {
@@ -63,8 +63,21 @@
   color: var(--curio-text-meta);
 }
 
+/* A section's label with its Copy button at the right. */
+.addressHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.addressHead > p {
+  margin: 0;
+}
+
 /* Where the Cache files row would be, for a bucket read in place or a photo of
-   map tiles. */
+   map tiles, and what a map does with a photo's address. */
 .inPlaceNote {
   margin: 12px 0 0;
   font-size: var(--curio-font-size-xs);

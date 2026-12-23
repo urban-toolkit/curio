@@ -294,7 +294,7 @@ def _files(ids, files, asked, isolation, account, owners) -> tuple:
         if entry is None or not isinstance(index, str) or not index:
             raise ReadRefused(422, "not-available", (
                 f"its collection '{each}' is not available in this environment; "
-                "add it from the Discovery Catalog, then run the node that loads it again"
+                "add it again if the Discovery Catalog still has it, then run the node that loads it"
             ))
         if entry.get("unavailable"):
             raise ReadRefused(503, "unavailable", (

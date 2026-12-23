@@ -22,7 +22,7 @@ import time
 import zipfile
 from pathlib import Path
 from types import SimpleNamespace
-from urllib.parse import parse_qsl, urlsplit
+from urllib.parse import parse_qsl, quote, urlsplit
 
 import pytest
 
@@ -32,7 +32,7 @@ from utk_curio.backend.app.discovery.application import bucket_mount_sources, se
 from utk_curio.backend.app.discovery.application import jobs as job_store
 from utk_curio.backend.app.discovery.application.exec_collections import resolve_exec_collections
 from utk_curio.backend.app.discovery.domain import manifest as M
-from utk_curio.backend.app.discovery.domain import request_form
+from utk_curio.backend.app.discovery.domain import request_form, text_match
 from utk_curio.backend.app.discovery.domain.errors import ProviderError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import ManifestError, load_source_manifest
 from utk_curio.backend.app.discovery.infrastructure import media_dirs, ratelimit, storage
@@ -44,7 +44,7 @@ from utk_curio.backend.app.users.models import User
 from utk_curio.backend.tests._support import tile_sources as S
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT, write_source
 from utk_curio.backend.tests.test_discovery.test_acquire import CHICAGO, acquire, catalog_items, wait_for
-from utk_curio.common.tile_grid import tile_of_id
+from utk_curio.common.tile_grid import tile_at, tile_of_id
 from utk_curio.sandbox.util.collections import make_collection_helpers, photo_of_tiles
 
 SOURCE = "source.cookcounty.aerial-imagery-2025@1"
@@ -112,7 +112,7 @@ ASKED_AT = {
 #: What the corpus holds of each: how many tiles, and the coarser one it holds
 #: with every tile under it, of the zoom nodes read the photo at.
 HELD = {
-    SOURCE: (23, "17/33632/48716"),
+    SOURCE: (45, "17/33632/48716"),
     RIO: (7, "18/99633/148212"),
     NEW_YORK: (7, "18/77195/98532"),
     NETHERLANDS: (7, "18/134635/86146"),
@@ -171,6 +171,12 @@ def address_of(manifest, tile_id: str) -> str:
     """Where *manifest*'s one photo is asked for the tile *tile_id*."""
     [photo] = manifest.resources
     return provider_of(manifest).tile_address(photo, tile_of_id(tile_id))
+
+
+def map_address_of(manifest) -> str:
+    """The address a map gets for *manifest*'s one photo."""
+    [photo] = manifest.resources
+    return provider_of(manifest).map_address(photo)
 
 
 def picture(width: int = 256, height: int | None = None, *, form: str = "JPEG") -> bytes:
@@ -234,16 +240,92 @@ class TestTheAddressOfATile:
         assert "&LAYERS=Orto%202025%2F%C3%A7%26x%3D1%2B2%25&STYLES=&" in address_of(manifest, TILE)
 
 
+class TestTheAddressOfAMap:
+    """A map is given one address, whose placeholders it fills itself for each
+    tile. Filled as Autark fills them (``tile_sources.autark_asks``), it asks
+    the service for the very tile a node's download asks for."""
+
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_every_photo_of_the_catalog_is_asked_for_the_tile_a_node_asks_for(self, source):
+        self._asks_for_the_same_tiles(shipped(source))
+
+    @pytest.mark.parametrize("name", list(S.TAKEN))
+    def test_so_is_any_service_a_manifest_can_describe(self, tmp_path, name):
+        self._asks_for_the_same_tiles(read(tmp_path, S.TAKEN[name]))
+
+    @staticmethod
+    def _asks_for_the_same_tiles(manifest) -> None:
+        """For the tiles under the corners and the middle of each photo of
+        *manifest*, at its coarsest and its finest zoom, the one halfway and
+        the one nodes read it at."""
+        provider = provider_of(manifest)
+        for photo in manifest.resources:
+            asked, tile = provider.map_address(photo), photo.request.tile
+            west, south, east, north = tile.bounds
+            places = [(west, south), (west, north), (east, south), (east, north), ((west + east) / 2, (south + north) / 2)]
+            zooms = {tile.min_zoom, (tile.min_zoom + tile.max_zoom) // 2, tile.zoom, tile.max_zoom}
+            for one in {tile_at(*place, zoom) for place in places for zoom in zooms}:
+                by_a_map, by_a_node = S.autark_asks(asked, one.tile_id), provider.tile_address(photo, one)
+                assert S.asks_alike(by_a_map, by_a_node), f"{one.tile_id}: {by_a_map} is not {by_a_node}"
+
+    @pytest.mark.parametrize("name", ["a WMS", "a ready tile service", "rows counted from the south"])
+    def test_a_neighbors_address_is_told_from_it(self, tmp_path, name):
+        """The comparison the two tests above make can fail."""
+        manifest = read(tmp_path, S.TAKEN[name])
+        asked = map_address_of(manifest)
+        assert S.asks_alike(S.autark_asks(asked, TILE), address_of(manifest, TILE))
+        for neighbor in ("19/134529/194864", "19/134528/194865", "18/67264/97432"):
+            assert not S.asks_alike(S.autark_asks(asked, neighbor), address_of(manifest, TILE))
+
+    def test_cook_countys_is_this_one(self):
+        assert map_address_of(cook()) == (
+            "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage"
+            "?bbox={bbox-epsg-3857}&bboxSR=3857&imageSR=3857&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image"
+        )
+
+    @pytest.mark.parametrize("name, asked", [
+        ("a ready tile service", "/tile/{z}/{y}/{x}"),
+        ("rows counted from the south", "/{z}/{x}/{reverseY}"),
+        ("a name with an extension", "/{z}/{x}/{y}.png"),
+        ("a tile's numbers in the query", "/tiles?z={z}&col={x}&row={y}"),
+        ("a tile's numbers in the path and the query", "/{z}/{x}?row={reverseY}"),
+        ("a box in the path", "/export/{bbox-epsg-3857}"),
+    ])
+    def test_a_map_finds_its_own_placeholders_where_a_tiles_numbers_go(self, tmp_path, name, asked):
+        assert map_address_of(read(tmp_path, S.TAKEN[name])) == f"https://maps.example.org/geoserver{asked}"
+
+    @pytest.mark.parametrize("name, asked", [
+        ("a WMS", "&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image%2Fpng"),
+        ("a box with more after it", "&BBOX={bbox-epsg-3857}%2CEPSG%3A3857&"),
+        ("a box inside a longer text", "&BBOX=box%28{bbox-epsg-3857}%29%20%26%20more%2C%20100%25&"),
+        ("a box and the tile's numbers", "&TILE={z}%2F{x}%2F{y}"),
+        ("text an address must encode", "&LAYERS=Orto%202025%2F%C3%A7%26x%3D1%2B2%25%23%3F&STYLES={z}%20of%20256&"),
+        ("text an address must encode", "&dim%3Atime=2025-06"),
+        ("tiles of 512 pixels", "&WIDTH=512&HEIGHT=512&"),
+    ])
+    def test_all_other_text_of_a_value_is_encoded_and_a_size_is_its_number(self, tmp_path, name, asked):
+        """Text beside a placeholder too. The placeholder is not: a map would
+        not find it."""
+        assert asked in map_address_of(read(tmp_path, S.TAKEN[name]))
+
+
 class TestTheAddressStaysOnTheBase:
     """A path that leaves the base is refused as the manifest loads
     (``tile_sources.REFUSED`` holds those), and again as an address is made."""
 
     def test_a_path_that_leaves_the_base_is_refused_before_a_tile_is_asked_for(self):
-        manifest = cook()
-        photo = manifest.resource("photo")
-        away = dataclasses.replace(photo, request=dataclasses.replace(photo.request, path="../../Other/ImageServer/x"))
         with pytest.raises(ResourceNotFound, match="a URL outside its own site"):
-            provider_of(manifest).tile_address(away, tile_of_id(TILE))
+            provider_of(cook()).tile_address(self._away(), tile_of_id(TILE))
+
+    def test_no_map_is_given_an_address_off_the_base(self):
+        with pytest.raises(ResourceNotFound, match="a URL outside its own site"):
+            provider_of(cook()).map_address(self._away())
+
+    @staticmethod
+    def _away():
+        """Cook County's photo, asked for at a path that leaves its service."""
+        photo = cook().resource("photo")
+        return dataclasses.replace(photo, request=dataclasses.replace(photo.request, path="../../Other/ImageServer/x"))
 
 
 class TestTheDigestOfARequest:
@@ -526,7 +608,7 @@ class TestTheRecorder:
         recorder.record_tiles("cookcounty", index)
         planned = list(recorder.tile_urls(SOURCE))
         assert service.done[::2] == planned == list(index)
-        assert service.done[1::2] == [1] * 22
+        assert service.done[1::2] == [1] * 44
         with zipfile.ZipFile(tmp_path / "cookcounty" / "tiles.zip") as kept:
             assert {kept.read(entry["member"]) for entry in index.values()} == {picture()}
 
@@ -592,6 +674,21 @@ class TestTheManifestsCheck:
         raw = json.loads((SHIPPED_ROOT / "source.google.street-view@1" / "manifest.json").read_text(encoding="utf-8"))
         raw["resources"][0]["request"] = S.a_request()
         assert "request only applies to a request source" in refused(tmp_path, raw)
+
+
+class TestHowAPhotoIsCredited:
+    def test_each_photo_of_the_catalog_in_its_publishers_own_words(self):
+        credited = {
+            SOURCE: "Cook County GIS 2025 Imagery",
+            RIO: "Instituto Pereira Passos, PCRJ (CC BY 4.0)",
+            NEW_YORK: "NYS ITS Geospatial Services",
+            FRANCE: "IGN, BD ORTHO (Licence Ouverte)",
+            USGS: "Map services and data available from U.S. Geological Survey, National Geospatial Program",
+        }
+        assert {source: shipped(source).credit for source in credited} == credited
+        assert {shipped(source).credit for source in PHOTOS} - set(credited.values()) == {
+            "Beeldmateriaal.nl (CC BY 4.0)",
+        }
 
 
 class TestHowManyTilesItIsAskedFor:
@@ -744,6 +841,44 @@ def words_shown(monkeypatch) -> list[str]:
 
     monkeypatch.setattr(job_store.DownloadJob, "__setattr__", keep)
     return said
+
+
+class TestASearch:
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_every_photo_is_found_by_words_only_its_source_says(self, client, auth, live, source):
+        """On its source's own page and in a search of every source."""
+        manifest = shipped(source)
+        [photo] = manifest.resources
+        its_own = text_match.fold(f"{photo.name} {photo.description}")
+        said = text_match.query_words(" ".join((manifest.name, manifest.description, *manifest.tags)))
+        words = [word for word in said if not text_match.has_word(its_own, word)]
+        assert words
+        query = quote(" ".join(words))
+        here = client.get(f"/api/discovery/sources/{source}/search?q={query}", headers=auth).get_json()
+        assert [row["resourceId"] for row in here["resources"]] == ["photo"]
+        everywhere = client.get(f"/api/discovery/search?q={query}", headers=auth).get_json()
+        assert (manifest.id, "photo") in {(row["sourceId"], row["resourceId"]) for row in everywhere["resources"]}
+
+
+class TestItsRows:
+    """What says that a row is an endpoint's: what its request answers with,
+    and where it lies, as its source's manifest says."""
+
+    @pytest.mark.parametrize("source", PHOTOS)
+    def test_each_says_what_its_request_answers_with_and_where_it_lies(self, client, auth, live, source):
+        [photo] = shipped(source).resources
+        page = f"/api/discovery/sources/{source}"
+        [declared] = client.get(page, headers=auth).get_json()["resources"]
+        [found] = client.get(f"{page}/search", headers=auth).get_json()["resources"]
+        described = client.get(f"{page}/resources/photo", headers=auth).get_json()
+        for row in (declared, found, described):
+            assert (row["returns"], row["bounds"]) == ("tiles", list(photo.request.tile.bounds))
+
+    def test_no_row_of_another_kind_says_either(self, client, auth, live):
+        sources = client.get("/api/discovery/catalog", headers=auth).get_json()["sources"]
+        others = [row for source in sources if source["dirName"] not in PHOTOS for row in source["resources"]]
+        assert others
+        assert all((row["returns"], row["bounds"]) == (None, None) for row in others)
 
 
 class TestAnAdd:

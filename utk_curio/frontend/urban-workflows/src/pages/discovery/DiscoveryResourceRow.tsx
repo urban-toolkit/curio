@@ -150,7 +150,8 @@ export function DiscoveryResourceRow({
   const kind = resource.kind ?? null;
   const description = [
     resource.description,
-    endpoint && "Adding it downloads nothing: a node downloads only the tiles it reads.",
+    endpoint &&
+      "Adding it downloads nothing: maps stream it straight from its service, and a node downloads only the tiles it reads.",
   ].filter(Boolean).join(" ");
   const splitBy = storage?.declared?.splitBy ?? [];
   const perFile = storage?.declared?.datasets === "per-file";

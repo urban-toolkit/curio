@@ -509,6 +509,10 @@ export interface DiscoveryCollectionStatus {
   /** Why a bucket read in place cannot be read now. */
   mountProblem?: string | null;
   samples: { fileId: string; name: string; kind: string }[];
+  /** A photo of map tiles alone: the address a map asks its service at,
+   *  whose blanks the map fills in for each tile. Null when its source has
+   *  the photo no more. */
+  mapAddress?: string | null;
   /** A photo of map tiles alone: how many of its tiles your nodes' runs
    *  brought here, and their bytes. Null where none is kept. */
   tilesHere?: { count: number; bytes: number } | null;

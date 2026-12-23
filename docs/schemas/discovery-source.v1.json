@@ -50,6 +50,15 @@
     "license": {
       "type": "string"
     },
+    "credit": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 300,
+      "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+      "description": "How the publisher asks to be credited, in its own words: one line, such as 'Cook County GIS 2025 Imagery'."
+    },
     "tags": {
       "type": "array",
       "items": {
@@ -1337,7 +1346,7 @@
         "tile"
       ],
       "additionalProperties": false,
-      "description": "A 'request' source's resource: a photo its service gives as Web Mercator map tiles, by the request that asks for one of them, sent to the source's baseUrl joined with path. Adding the photo to the Data Catalog asks for nothing. The path and the query's values may hold placeholders, each filled with numbers of the tile asked for: {tile.west},{tile.south},{tile.east},{tile.north}, the sides of its box in Web Mercator metres (EPSG:3857), which stand together, in this order and in one place; {tile.size}, how many pixels wide and tall it is; {tile.z}, {tile.x} and {tile.y}, its zoom, its column counted from the west and its row counted from the north; and {tile.tmsy}, its row counted from the south. Together they say which tile it is: the four sides, or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}, never both.",
+      "description": "A 'request' source's resource: a photo its service gives as Web Mercator map tiles, by the request that asks for one of them, sent to the source's baseUrl joined with path. A map asks this address from the browser of whoever opens the map, so write no key in it. Adding the photo to the Data Catalog asks for nothing. The path and the query's values may hold placeholders, each filled with numbers of the tile asked for: {tile.west},{tile.south},{tile.east},{tile.north}, the sides of its box in Web Mercator metres (EPSG:3857), which stand together, in this order and in one place; {tile.size}, how many pixels wide and tall it is; {tile.z}, {tile.x} and {tile.y}, its zoom, its column counted from the west and its row counted from the north; and {tile.tmsy}, its row counted from the south. Together they say which tile it is: the four sides, or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}, never both.",
       "anyOf": [
         {
           "$ref": "#/$defs/holdsTileBox"

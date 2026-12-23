@@ -2169,14 +2169,27 @@ menu of layers and its legend, and an object sets each apart:
 A map's `basemap` draws web map tiles under its layers, fetched as the view
 moves. Its `source` is a preset, `esriWorldImagery` for aerial imagery,
 `openStreetMap`, or `osmLight` and `osmDark`, OpenStreetMap's tiles muted
-light or dark, or a source of your own: a `urlTemplate` with `{z}`, `{x}` and
-`{y}`, and the `attribution` its provider asks for. The attribution shows on
-the map, and each provider sets its own terms of use. `opacity` runs from 0 to
-1, and `title`, `Basemap` by default, names the tiles in the map's menu of
-layers, where they can be hidden.
+light or dark, or a source of your own: a `urlTemplate` and the `attribution`
+its provider asks for. The attribution shows on the map, and each provider sets
+its own terms of use. `opacity` runs from 0 to 1, and `title`, `Basemap` by
+default, names the tiles in the map's menu of layers, where they can be hidden.
 
 ```json
 {"map": {"basemap": {"source": "osmLight", "opacity": 0.8}, "layerRefs": [{"dataRef": "input_0"}]}}
+```
+
+A `urlTemplate` names a tile by its zoom, column and row, `{z}`, `{x}` and
+`{y}`, or by its four edges in Web Mercator meters, `{bbox-epsg-3857}`, as a WMS
+and an ArcGIS image service take them:
+
+```json
+{"map": {
+  "basemap": {"source": {
+    "urlTemplate": "https://maps.example.org/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=photo&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg",
+    "attribution": "The city's aerial photo"
+  }},
+  "layerRefs": [{"dataRef": "input_0"}]
+}}
 ```
 
 ### Large rasters as map tiles
@@ -2206,8 +2219,9 @@ written. The input is one of:
   `return input_0[input_0["year"] == 2022]`. The files its rows name, by their
   `dataset_id` and `file_id`, draw side by side as one image.
 
-A [photo of tiles](DATA-CATALOG.md#aerial-photos-as-map-tiles) is none of these:
-the map says that it does not draw one, and that a node's code reads it.
+An endpoint of the Discovery Catalog, such as an aerial photo, draws by the same
+form, straight from its service: see
+[Map tiles from an endpoint](#map-tiles-from-an-endpoint).
 
 **Colors.** The image draws the raster's red, green and blue bands, by the
 colors its file names, else its first three. A raster of one or two bands draws
@@ -2233,13 +2247,14 @@ dashboard. One that reads its cells from other files shows in the dataflow only
 to those who may open these files. A collection's images show to the dataflow's
 owner and the editors they invited, and, with the map pinned, to everyone who
 opens the dashboard or the dataflow. Anyone else sees the map's other layers,
-and a message that says who can see the images.
+and a message that says that pinning the map shows them the images.
 
 **Limits.**
 
 - A map draws one image this way.
-- It is an image only: it has no color map, legend, hover or picking. Draw a
-  raster you color by value as a layer (see [Its input](#its-input)).
+- It is an image only: it has no color map or legend, and shows no value under
+  the pointer. Draw a raster you color by value as a layer (see
+  [Its input](#its-input)).
 - The bands drawn hold at most 6 GB uncompressed, such as 44,000 by 44,000
   cells of three 8-bit bands. Crop a larger raster, or keep fewer rows of a
   collection, in a node before the map.
@@ -2253,6 +2268,38 @@ An image of up to 4096 by 4096 cells also draws as a layer in true color, with
 `rgbBands` (see [GeoTIFF rasters](#geotiff-rasters)). Use that layer for an
 image that goes between the map's other layers, or whose colors each mark a
 class and need a legend.
+
+### Map tiles from an endpoint
+
+A `basemap` also draws an endpoint of the Discovery Catalog, such as the aerial
+photo of a city ([Request sources](DISCOVERY-CATALOG.md#request-sources)). Add
+the endpoint to your Data Catalog. In the dataflow, open **Data Catalog** in the
+top bar and click **Add to project** on it, then drag it from the left panel's
+**Data Catalog** onto the canvas for a Data Loading node that loads it. Connect
+an Autark node, which starts with this document:
+
+```json
+{"map": {
+  "basemap": {"source": {"urlTemplate": "input_0", "attribution": ""}},
+  "layerRefs": []
+}}
+```
+
+The map streams the tiles in view straight from the endpoint's service, in the
+browser of whoever opens it. It opens on its layers, or on the whole photo when
+it has none. When the `attribution` is `""`, it shows the credit the photo's
+publisher asks for. Where the service gives no tile, the map shows a gap, and it
+asks again for the tiles in view after a timeout or a server error. A map draws
+one endpoint this way.
+
+To draw the photo on a map that does not have it as an input, open its details in
+the Data Catalog, copy its **Address for maps**, and write it as the map's
+`urlTemplate`, with the `attribution` its publisher asks for and the photo's
+**Zooms** as the source's `minZoom` and `maxZoom`.
+
+Once the owner of the dataflow has added the endpoint to it with **Add to
+project**, everyone who may open the dataflow sees the photo. With the map
+pinned, everyone who opens the dashboard does.
 
 ### Regions, trips and buildings
 
@@ -2693,6 +2740,7 @@ The first matching rule wins:
 
 | the input has | you get |
 |---|---|
+| a photo its service gives as map tiles: a layer of one row whose `ext` is `tiles` | a map of that photo: a basemap that names the input. The input's other layers lie over it, drawn as the rules below say. Of several photos, the first |
 | two or more layers with geometry | a map with one layer per table |
 | one layer with a quantitative column | a map coloured by the first quantitative column, `interpolateViridis`, its legend titled with the column |
 | one layer with a nominal column | a map coloured by the first nominal column, `schemeTableau10`, its legend titled with the column |
@@ -2900,7 +2948,8 @@ the page opens.
   and videos a Simple View tile shows come from the server, to a viewer with no account
   too: the page reads each through a link to that one file, and no other file of yours.
   So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
-  that image alone. Only its owner edits its layout.
+  that image alone. An [endpoint's map tiles](#map-tiles-from-an-endpoint) come straight
+  from its service. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either
@@ -2967,7 +3016,7 @@ For the full guide, covering the storage layers, the action matrix, computed dat
 
 ## Discovery Catalog
 
-The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. Its **endpoints** are aerial photos of several places: you add a whole photo in one click, and a node downloads the map tiles of it that it reads. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
+The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. Its **endpoints** are aerial photos of several places: you add a whole photo in one click, an Autark map streams it straight from its service, and a node downloads the map tiles of it that it reads. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
 
 Sources are JSON manifests under `<repo_root>/discovery/`, relocated with **`--discovery-root`** the same way `--catalog-root` relocates the dataset catalog, and under `.curio/discovery/` for your own. Users cannot import one from the app.
 
