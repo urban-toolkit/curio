@@ -61,7 +61,10 @@ export function useApplyOutput({
     // (`onConnect`'s `sourceAddedByLoad`). Deferred one tick so loadTrill's
     // nodes/edges are committed to the React Flow store first. No exec
     // bookkeeping (signalNodeExecDone / install sync): nothing executed.
+    // Each was made from outputs restored with it.
     const hydrateRestoredOutputs = (restored: IOutput[], edges?: readonly any[]) => {
+        const madeFrom = { dataType: "outputs", data: restored.map((o) => o.output) };
+        for (const o of restored) emittedForInputRef.current.set(o.nodeId, madeFrom);
         setTimeout(() => {
             for (const o of restored) {
                 if (o?.nodeId && o.output != null && o.output !== "") {

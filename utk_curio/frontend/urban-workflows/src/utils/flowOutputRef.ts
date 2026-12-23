@@ -153,3 +153,15 @@ export function sandboxArtifactId(raw: unknown): string | null {
   if (typeof r.dataset === "string" && r.dataset.trim()) return r.dataset.trim();
   return null;
 }
+
+/**
+ * The stored outputs a node's *input* names: its own, or each of a bundle's,
+ * which a node holds under `data` and a run's reply under `path`
+ * (node_exec.py `parse_input_ref`).
+ */
+export function artifactIds(input: any): string[] {
+  const id = sandboxArtifactId(input);
+  if (id) return [id];
+  const bundle = input?.dataType === "outputs" ? [input.path, input.data].find(Array.isArray) : null;
+  return (bundle ?? []).flatMap((item: any) => artifactIds(item));
+}

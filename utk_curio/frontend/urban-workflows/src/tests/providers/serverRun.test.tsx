@@ -342,6 +342,29 @@ describe("a run started on the canvas", () => {
     expect(willRun.has("count")).toBe(true);
   });
 
+  it("keeps the inputs a step read, so a play runs its node again once it reads another output", async () => {
+    const live = stream();
+    api.start.mockResolvedValue(run("r1", [step("join"), step("reader", { level: 1 })]));
+    const edges = [{ id: "join->reader", source: "join", target: "reader" }];
+    const { hook, deps, node } = harness([{ id: "join" }, { id: "reader" }], edges);
+    await act(async () => { await hook.result.current.startRun(); });
+    const table = (path: string) => ({ path, dataType: "dataframe" });
+    live.emit({
+      kind: "step_finished", nodeId: "join", status: "ok",
+      reply: { input: { path: [table("a-1"), table("b-1")], dataType: "outputs" }, output: table("join-1") },
+    });
+
+    const runsAgain = (...inputs: any[]) => {
+      node("join")!.data.input = { dataType: "outputs", data: inputs };
+      return nodesToRunUpTo(
+        "reader", [node("join"), node("reader")] as any, edges as any, deps.emittedForInputRef.current,
+      ).willRun.has("join");
+    };
+    // The second came through a Data Pool, which hands its rows on.
+    expect(runsAgain(table("a-1"), { dataType: "dataframe", data: { x: [1] }, filename: "b-1" })).toBe(false);
+    expect(runsAgain(table("a-1"), table("b-2"))).toBe(true);
+  });
+
   it("files a run's entry with the code the run started with, not code typed while it ran", async () => {
     // Typing in the node while its run goes is the node's next change. Filed
     // with the code the node held when the result landed, the entry named
@@ -633,6 +656,27 @@ describe("a canvas opened after a run", () => {
 
     expect(live.runIds).toEqual(["r1"]);
     expect(hook.result.current.serverRunActive).toBe(true);
+  });
+
+  it("a node edited while that run goes is stale once its result lands", async () => {
+    // Stamped with the code typed since, the result read as that code's, and a
+    // play below reused it.
+    const live = stream();
+    api.listForProject.mockResolvedValue([run("r1", [], { status: "running" })]);
+    api.get.mockResolvedValue(run("r1", [step("a"), step("b", { level: 1 })], { status: "running" }));
+    const edges = [{ id: "a->b", source: "a", target: "b" }];
+    const { hook, node } = harness([{ id: "a", data: { code: "return 1" } }, { id: "b" }], edges);
+    await act(async () => { await hook.result.current.attachLatestRun("p1"); });
+
+    node("a")!.data.code = "return 2";
+    live.emit({
+      kind: "step_finished", nodeId: "a", status: "ok",
+      reply: { output: { path: "art-a", dataType: "dataframe" } },
+    });
+
+    expect(node("a")!.data.executedCode).toBe(runKeyOf("return 1", undefined, undefined));
+    const { willRun } = nodesToRunUpTo("b", [node("a"), node("b")] as any, edges as any, new Map());
+    expect(willRun.has("a")).toBe(true);
   });
 
   it("offers Finish run for a run waiting for the canvas, and finishes it in the browser", async () => {

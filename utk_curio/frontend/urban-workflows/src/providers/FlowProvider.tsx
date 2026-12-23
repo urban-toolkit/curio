@@ -249,6 +249,9 @@ const FlowProvider = ({
     // Data Pool never records a success on node.data.output, so this is how
     // playNodesUpTo tells it is current (#479): its input is
     // still the object it emitted for. Every delivery builds a new one.
+    // A step of a run on the server sets the input its reply names, and a load
+    // the outputs it restored: a Play runs a node again once its input names
+    // an output its result was not made from.
     const emittedForInputRef = useRef(new Map<string, unknown>());
     const markNodeExecutedRef = useRef<(nodeId: string) => void>(() => {});
     const markNodeStaleRef = useRef<(nodeId: string) => void>(() => {});
@@ -575,7 +578,7 @@ const FlowProvider = ({
     // canvas's runs and a dashboard viewer's.
     const stepOutcomes = useStepOutcomes({
         reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-        markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
+        markNodeExecutedRef, markNodeErroredRef, emittedForInputRef, workflowNameRef, nodeExecProv,
     });
     const serverRun = useServerRun({
         reactFlow, setNodes, showToast,

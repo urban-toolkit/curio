@@ -2,6 +2,7 @@
 // nodes it runs one after another, and the nodes a play runs.
 import type { Edge, Node } from "reactflow";
 import { isInteractionEdge, type EdgeLike } from "../../contracts/interactionEdges";
+import { artifactIds } from "../../utils/flowOutputRef";
 import { runKeyOf } from "../../utils/references/runKeys";
 
 /** The edges a run orders nodes by: every edge but a two-way interaction link (contracts/interactionEdges). */
@@ -128,6 +129,11 @@ export function nodesToRunUpTo(
             const codeChanged =
                 node.data.executedCode !== undefined &&
                 node.data.executedCode !== runKeyOf(node.data.code, node.data.widgets, node.data.selections);
+            // The input names an output the result was not made from: a node
+            // above ran again alone, or another node feeds this one.
+            const madeFrom = artifactIds(emittedForInput.get(nodeId));
+            const inputChanged = madeFrom.length > 0 &&
+                artifactIds(node.data.input).some(id => !madeFrom.includes(id));
             const upstreamRerunning = ancestorEdges.some(
                 e => e.target === nodeId && willRun.has(e.source)
             );
@@ -135,6 +141,7 @@ export function nodesToRunUpTo(
                 targets.includes(nodeId) ||
                 neverSucceeded ||
                 codeChanged ||
+                inputChanged ||
                 upstreamRerunning
             ) {
                 willRun.add(nodeId);

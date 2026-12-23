@@ -369,3 +369,57 @@ describe('playNodesUpTo: Data Pool, alone and fed through several circles (#479)
     expect(triggerExecOf('M')).toBe(1);
   });
 });
+
+describe('playNodesUpTo: an ancestor whose result was made from an output it no longer reads', () => {
+  const chain = ['A', 'B', 'C', 'D'];
+  const runs = () => chain.map(triggerExecOf);
+  const outputOf = (nodeId: string, version: number) =>
+    ({ nodeId, output: { path: `${nodeId}-${version}`, dataType: 'dataframe' } }) as any;
+
+  async function hand(nodeId: string, version: number) {
+    await act(async () => {
+      api.applyNewOutput(outputOf(nodeId, version));
+    });
+    await flush();
+  }
+
+  async function playD() {
+    await act(async () => {
+      api.playNodesUpTo('D');
+    });
+    await flush();
+  }
+
+  const held: Array<[string, () => Promise<void>]> = [
+    ['runs', async () => {
+      for (const id of ['A', 'B', 'C']) await hand(id, 1);
+    }],
+    ['a load', async () => {
+      await act(async () => {
+        api.hydrateRestoredOutputs(['A', 'B', 'C'].map((id) => outputOf(id, 1)));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      await flush();
+    }],
+  ];
+
+  test.each(held)('runs again once a node above it ran alone, its results from %s', async (_label, hold) => {
+    renderFlow();
+    await flush();
+    await seed(chain.map((id) => ranNode(id, 'return 1')), [['A', 'B'], ['B', 'C'], ['C', 'D']]);
+    await hold();
+
+    // Every node still reads what its result was made from.
+    await playD();
+    expect(runs()).toEqual([0, 0, 0, 1]);
+    await hand('D', 1);
+
+    // B ran alone since, so C's result comes from an output B no longer holds:
+    // D read it, and reported a success.
+    await hand('B', 2);
+    await playD();
+    expect(runs()).toEqual([0, 0, 1, 1]);
+    await hand('C', 2);
+    expect(runs()).toEqual([0, 0, 1, 2]);
+  });
+});

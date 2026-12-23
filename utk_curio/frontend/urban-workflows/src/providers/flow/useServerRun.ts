@@ -61,11 +61,10 @@ interface FollowedRun {
     targets: readonly string[] | null;
     /**
      * Each node's run key when the server had this tab's last change and the
-     * run started; a result is stamped with its node's. Null for a run this
-     * tab did not start, whose results take the key their node holds when they
-     * land.
+     * run started, or, for a run this tab did not start, when it began to
+     * follow it; a result is stamped with its node's.
      */
-    runKeys: Map<string, string> | null;
+    runKeys: Map<string, string>;
     /**
      * Each node's code when the run started, which its entry in the history
      * names: typing while the run goes is the node's next change. Null for a
@@ -140,7 +139,7 @@ export function useServerRun({
     // passes none (a test) gets this hook's own.
     const own = useStepOutcomes({
         reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-        markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
+        markNodeExecutedRef, markNodeErroredRef, emittedForInputRef, workflowNameRef, nodeExecProv,
     });
     const { showOnNode, showResult, showSkipped } = outcomes ?? own;
 
@@ -153,7 +152,7 @@ export function useServerRun({
         run.applied.add(nodeId);
         if (change.kind === "result") {
             showResult(nodeId, change, {
-                live: run.startedHere, runKey: run.runKeys?.get(nodeId), code: run.codes?.get(nodeId),
+                live: run.startedHere, runKey: run.runKeys.get(nodeId), code: run.codes?.get(nodeId),
             });
         }
         else if (change.kind === "skipped") showSkipped(nodeId, change.reason);
@@ -236,7 +235,7 @@ export function useServerRun({
 
     const attach = (
         record: Run,
-        { startedHere, played = null, runKeys = null, codes = null }: {
+        { startedHere, played = null, runKeys = runKeysOf(reactFlow.getNodes()), codes = null }: {
             startedHere: boolean; played?: FollowedRun["played"]; runKeys?: FollowedRun["runKeys"];
             codes?: FollowedRun["codes"];
         },

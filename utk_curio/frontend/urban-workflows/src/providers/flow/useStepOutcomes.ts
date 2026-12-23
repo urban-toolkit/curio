@@ -12,7 +12,7 @@ import type { NodeChange } from "./serverRunSteps";
 
 export function useStepOutcomes({
     reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-    markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
+    markNodeExecutedRef, markNodeErroredRef, emittedForInputRef, workflowNameRef, nodeExecProv,
 }: {
     reactFlow: ReactFlowInstance;
     setNodes: React.Dispatch<React.SetStateAction<Node[]>>;
@@ -21,6 +21,7 @@ export function useStepOutcomes({
     hydrateRestoredOutputs: (restored: IOutput[], edges?: readonly any[]) => void;
     markNodeExecutedRef: React.MutableRefObject<(nodeId: string) => void>;
     markNodeErroredRef: React.MutableRefObject<(nodeId: string) => void>;
+    emittedForInputRef: React.MutableRefObject<Map<string, unknown>>;
     workflowNameRef: React.MutableRefObject<string>;
     nodeExecProv: (...args: any[]) => void;
 }) {
@@ -97,14 +98,16 @@ export function useStepOutcomes({
         }
         if (live) {
             applyNewOutput({ nodeId, output: artifact });
-            return;
+        } else {
+            // As a load restores an output: marked run and passed downstream, the
+            // dataflow unchanged.
+            const restored = { nodeId, output: artifact };
+            markNodeExecutedRef.current(nodeId);
+            setOutputs((prev) => [...prev.filter((o) => o.nodeId !== nodeId), restored]);
+            hydrateRestoredOutputs([restored]);
         }
-        // As a load restores an output: marked run and passed downstream, the
-        // dataflow unchanged.
-        const restored = { nodeId, output: artifact };
-        markNodeExecutedRef.current(nodeId);
-        setOutputs((prev) => [...prev.filter((o) => o.nodeId !== nodeId), restored]);
-        hydrateRestoredOutputs([restored]);
+        // The input the step read, which can reach the node after its result.
+        emittedForInputRef.current.set(nodeId, change.reply?.input);
     };
 
     /** A node the run did not run because the node feeding it failed, shown as Run All shows it (#603). */
