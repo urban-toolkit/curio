@@ -1,6 +1,6 @@
 # Discovery Catalog
 
-The Discovery Catalog is where Curio lists the **open data portals**, the **storage**, the **services**, the **endpoints** and the **models** it can reach: folders on the Curio machine, public S3 buckets, Hugging Face dataset repositories, OpenStreetMap, street-level images from Mapillary and Google Street View, aerial photos of several places, and image segmentation models on Hugging Face. You search a portal and download a dataset, open a storage source and add one of the resources it declares, tell a service where and what and download its answer, add an endpoint for your nodes to read, or add a model. A dataset or an endpoint lands in your Data Catalog, and a model in your Model Catalog.
+The Discovery Catalog is where Curio lists the **open data portals**, the **storage**, the **services**, the **endpoints** and the **models** it can reach: folders on the Curio machine, public S3 buckets, Hugging Face dataset repositories, OpenStreetMap, street-level images from Mapillary and Google Street View, aerial photos of several places, and image segmentation models on Hugging Face. You search a portal and download a dataset, open a storage source and add one of the resources it declares, tell a service where and what and download its answer, add an endpoint for your maps to draw and your nodes to read, or add a model. A dataset or an endpoint lands in your Data Catalog, and a model in your Model Catalog.
 
 Curio has seven catalogs: the [Node Catalog](NODE-CATALOG.md) holds the nodes you drop on the canvas, the [Data Catalog](DATA-CATALOG.md) the datasets they read, the [Model Catalog](MODEL-CATALOG.md) the models they run, the [Agent Catalog](AGENT-CATALOG.md) the assistants you attach to them, the [Skill Catalog](SKILL-CATALOG.md) the skills those assistants read, the Discovery Catalog the portals, storage, services and models you take datasets and models from, and the [Scenario Catalog](SCENARIO-CATALOG.md) the scenarios saved in your projects.
 
@@ -27,7 +27,7 @@ The unit of this catalog is a **source**. A source is not a dataset. There are f
 - **A portal**, such as a city's open data site. Its datasets are found live, when you search it, and you download the ones you want.
 - **A storage source**: a folder on the Curio machine, a public S3 bucket, or a Hugging Face dataset repository. Its manifest declares its **resources**, and how the files of each are organized. Curio lists what the manifest declares and never guesses a layout.
 - **A service**, such as OpenStreetMap, Mapillary or Google Street View. It has nothing to browse: you say where (an area) and what (one of the resources its manifest declares, such as Buildings or Street-level images), and it answers with one download.
-- **An endpoint**: a photo of tiles, which is an aerial photo its service gives as map tiles, such as Cook County's. You add the whole photo in one click, which downloads nothing, and a node downloads the tiles it reads ([Aerial photos as map tiles](#aerial-photos-as-map-tiles)).
+- **An endpoint**: a photo of tiles, which is an aerial photo its service gives as map tiles, such as Cook County's. You add the whole photo in one click, which downloads nothing. An Autark map then streams it straight from its service, and a node downloads the tiles it reads ([Aerial photos as map tiles](#aerial-photos-as-map-tiles)).
 - **A model source**, **Hugging Face models**. You search it as you search a portal, and **Add to Model Catalog** puts a model in your [Model Catalog](MODEL-CATALOG.md), for a node to run.
 
 A storage resource is one of two things:
@@ -81,7 +81,7 @@ discovery/
 | **Downloaded and added datasets** | Your Data Catalog store, `.curio/users/<user-key>/datasets/` | **Download** and **Add to Data Catalog**. A table is an ordinary imported dataset; a collection is its index; a photo of tiles is one row. |
 | **A collection's files** | Where the source keeps them | Nobody. Curio reads them in place: a folder's on the Curio machine, and a bucket's through the deployment's mount of it, on a deployment that mounts buckets. |
 | **A service's images**, from Mapillary or Google Street View | Your Data Catalog store, with the collection | **Download**. |
-| **The tiles of a photo of tiles** | `.curio/source-tiles/` on the Curio machine, one file a tile for everyone on this install | A node's run, for the tiles it reads. |
+| **The tiles of a photo of tiles** | `.curio/source-tiles/` on the Curio machine, one file a tile for everyone on this install | A node's run, for the tiles it reads. A map leaves none here: the browser asks the photo's service for them. |
 | **A bucket collection's cached files** | Your account's media folder | **Cache files**, up to a limit per file and one per account, for a bucket the deployment does not mount. |
 | **Added models** | Your package store, each model as a model package with its weights and an **Image Segmentation** node | **Add to Model Catalog**. |
 
@@ -96,7 +96,7 @@ There are two pages and a drawer on the canvas, plus an agent that works on the 
 - **The canvas drawer**: on the canvas, the **Discovery Catalog** button in the top bar opens the sources beside the dataflow. **Search every portal…** searches every source at once; **Browse datasets** or **Browse endpoints** on a card opens that source in the drawer, as its page shows it, and **All portals** goes back to the cards. What you download or add lands in the Data or Model Catalog, as it does from the pages, and a model's **View model** opens the Model Catalog drawer.
 - **The Dataset Finder**, the agent a plan puts on each data-loading node, can search the portals for you and propose a download. See [part 6](#6-the-dataset-finder).
 
-On both pages the search is kept in the page address, so a search can be linked and survives a reload. On a storage source's page the search filters its resources by name, description and field values.
+On both pages the search is kept in the page address, so a search can be linked and survives a reload. On the page of a storage source or a service the search filters its resources by name, description and field values, and by the source's own name, description and tags, which count where no resource says the words itself: `openstreetmap` lists all of OpenStreetMap's rows, and `parks` only its *Parks* and *All layers*. A search of every source finds those resources the same way, and lists the ones that only their source's words find after all the others.
 
 GeoSampa, storage sources and services match a search the same way: each word you type on its own, in any order, with or without accents. A word of four letters or more that ends in *s* also finds the word without the *s*. `ponto onibus`, `pontos de ônibus` and `onibus ponto` all find GeoSampa's *Pontos de ônibus*, and `distritos` finds its *Distrito*. GeoSampa lists first the layers whose name or title holds the most of your words. Other portals search in their own way.
 
@@ -106,7 +106,7 @@ A storage source is read when it is first opened, and again when its listing is 
 
 | Action | Where | What it changes | What you see |
 |---|---|---|---|
-| **Search every portal** | The `/catalog/discovery` search box | Nothing | Results from every portal that can be searched, and the storage sources' matching resources, tagged by source. |
+| **Search every portal** | The `/catalog/discovery` search box | Nothing | Results from every portal that can be searched, and the matching resources of storage sources and services, tagged by source. |
 | **Browse datasets**, or **Browse endpoints** for an endpoint | Card, drawer, or right-click menu | Nothing | The source's page, searching that portal only. |
 | **Show more** | Below a portal's results, on its page | Nothing | The portal's next page of results, added below the ones shown. |
 | **View details** | Card, drawer, or right-click menu | Nothing | The source's address, licence, formats, download limit, and token needs; a storage source's resource count. |
@@ -130,7 +130,7 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 
 ### Workflows
 
-**I want a dataset but do not know which portal has it.** Open `/catalog/discovery` and type in the search box. Every searchable portal and every storage source is asked at once and the results are interleaved. If a portal is slow or down, a line names it and the other results still show. A storage source still being read for the first time is named in a line of its own, and its rows join the results when it is done.
+**I want a dataset but do not know which portal has it.** Open `/catalog/discovery` and type in the search box. Every searchable portal, storage source and service is asked at once and the results are interleaved. If a portal is slow or down, a line names it and the other results still show. A storage source still being read for the first time is named in a line of its own, and its rows join the results when it is done.
 
 **I want to download a dataset and use it.** Find it, pick a format if the row offers a choice, and click **Download**. When it finishes, the row offers **View dataset**. To use it in a dataflow, add it from the Data Catalog ([part 3](#3-using-a-discovered-dataset-in-a-dataflow)).
 
@@ -148,9 +148,11 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 
 **I want Google Street View images.** Set your Google Maps API key, with the Street View Static API enabled on it ([part 5](#5-api-tokens)). Open the Google Street View card's page and click **Download** on **Street View images**. Set the **Area**, the **Spacing** of the points Curio asks for a panorama, the **Headings**, **Field of view**, **Pitch** and **Size** of each image, and **Most images**. The images land as one collection, a row per panorama and heading, each with its `pano_id`, `heading`, the month it was `captured`, and its position. Google bills each request to your key.
 
-**I want an aerial photo of a block.** Open the page of the source that covers the place, such as Cook County Aerial Imagery 2025, and click **Add to Data Catalog**. Add the photo to a dataflow and drag it onto the canvas ([part 3](#3-using-a-discovered-dataset-in-a-dataflow)), wire its **Data Loading** node into a **Python Computation** node, and give the block there as a box, its west, south, east and north in degrees: `return curio_load_tiles(input_0, bounds=(-87.6269, 41.8758, -87.6243, 41.8777))`. Running the node downloads the 16 map tiles of that box, and a **Simple View** wired after it shows them ([Aerial photos as map tiles](#aerial-photos-as-map-tiles)).
+**I want an aerial photo on my map.** Open the page of the source that covers the place, such as Cook County Aerial Imagery 2025, and click **Add to Data Catalog**. Add the photo to a dataflow and drag it onto the canvas ([part 3](#3-using-a-discovered-dataset-in-a-dataflow)), and wire its **Data Loading** node into an **Autark** node, which draws the photo and streams the tiles in view as you move. Your other layers go over it: see [Map tiles from an endpoint](USAGE.md#map-tiles-from-an-endpoint).
 
-**I want the sidewalks of a block.** Wire the photo's **Data Loading** node into Tile2Net's **Extract Sidewalks**, and name the map tiles in that node's code, as its [README](../packages/model.curio.tile2net@1/README.md#nodes) shows: a box about 0.003 degrees wider than the block on each side. Tile2Net reads tiles of zoom 19, which every shipped aerial photo has but the USGS's.
+**I want an aerial photo of a block, for a node to read.** Add the photo as above, wire its **Data Loading** node into a **Python Computation** node, and give the block there as a box, its west, south, east and north in degrees: `return curio_load_tiles(input_0, bounds=(-87.6269, 41.8758, -87.6243, 41.8777))`. Running the node downloads the 16 map tiles of that box, and a **Simple View** wired after it shows them ([Aerial photos as map tiles](#aerial-photos-as-map-tiles)).
+
+**I want the sidewalks of a block.** Draw the photo on a map, as above, and double-click the tiles of the block and those around it. Wire Tile2Net's **Extract Sidewalks** after the map and give it that selection ([Select tiles on a map](USAGE.md#select-tiles-on-a-map)). Or wire the photo's **Data Loading** node straight into it, and name a box in its code, about 0.003 degrees wider than the block on each side, as its [README](../packages/model.curio.tile2net@1/README.md#nodes) shows. Tile2Net reads tiles of zoom 19, which every shipped aerial photo has but the USGS's.
 
 **I want a model a node can run.** Open the **Hugging Face models** card's page and search it, for example for `segformer`. Each row names the model's task, its weights (ONNX or safetensors), its downloads and its license. Click **Add to Model Catalog**; when it is done, the row offers **View model**. On the canvas, open the Model Catalog drawer and drag the model's card onto an **Image Segmentation** node: see [MODEL-CATALOG.md](MODEL-CATALOG.md).
 
@@ -285,11 +287,13 @@ A Direct URL link to a `.parquet` file, and a bucket or Hugging Face row of `par
 A **photo of tiles** is an aerial photo its service gives as map tiles: small square pictures on the grid web maps use, at zooms from coarse to fine.
 
 - **Adding it** puts the whole photo in your Data Catalog as one row, and downloads nothing.
-- **Reading it.** A node's code names the tiles it reads, by a box or by their ids ([DATA-CATALOG.md](DATA-CATALOG.md#aerial-photos-as-map-tiles)). Before the node runs, Curio downloads the ones that are not here yet, and the node says how far that is: *Downloading Cook County Aerial Imagery 2025: 27 of 65 tiles (41%)*.
+- **On a map.** An Autark map streams the tiles in view straight from the photo's service, in the browser of whoever opens the map. Curio downloads none of them and keeps none ([USAGE.md](USAGE.md#map-tiles-from-an-endpoint)). You can select tiles there for a node to read ([Select tiles on a map](USAGE.md#select-tiles-on-a-map)).
+- **Address for maps**, on the photo's page in the Data Catalog, is the address a map asks the photo's service at, with a blank for each number of a tile, such as `{z}`, or for its edges, `{bbox-epsg-3857}`. **Copy** it to draw the photo on a map of your own.
+- **Reading it.** A node's code names the tiles it reads, by a selection on a map, by a box or by their ids ([DATA-CATALOG.md](DATA-CATALOG.md#aerial-photos-as-map-tiles)). Before the node runs, Curio downloads the ones that are not here yet, and the node says how far that is: *Downloading Cook County Aerial Imagery 2025: 27 of 65 tiles (41%)*.
 - **Once for everyone.** A downloaded tile is kept on the Curio machine for every account: a node that names it again, yours or someone else's, downloads nothing.
 - **Tiles downloaded**, on the photo's page in the Data Catalog, is how many tiles it keeps for you. They count toward what your account may hold in cached files ([Caching limits](#adding-from-a-storage-source)). When that is full, your nodes still read their tiles, and the photo keeps no more.
-- **How many.** One run of a node reads at most 2,000 tiles, and you can download at most 20,000 new ones a day from one service. A node that needs more stops before it downloads any, and says how many it needs.
-- **A service that is slow or down.** The node stops and says how many tiles are missing: *Cook County Aerial Imagery 2025 did not give every tile: 42 of 65 are here, 23 are missing (503 Service Unavailable). Run this node again in 2 minutes to ask only for the missing ones.*
+- **How many.** One run of a node reads at most 2,000 tiles, and you can download at most 20,000 new ones a day from one service. What a map shows counts toward neither. A node that needs more stops before it downloads any, and says how many it needs.
+- **A service that is slow or down.** A map shows a gap where it gets no tile, and asks again after a timeout or a server error. A node stops and says how many tiles are missing: *Cook County Aerial Imagery 2025 did not give every tile: 42 of 65 are here, 23 are missing (503 Service Unavailable). Run this node again in 2 minutes to ask only for the missing ones.*
 - **The terms.** The dataset's description ends with the source's license as its manifest gives it, and the credit to give. Cook County and New York State name no license: the description quotes what each says of its data.
 
 ### Adding a model
@@ -354,9 +358,9 @@ Curio never shows a token's value, only whether one is set.
 
 ## 6. The Dataset Finder
 
-The **Dataset Finder** agent can look beyond your Data Catalog: it searches these portals. In its own chat it searches them itself; when Solve or a build asks it for a node's candidates, Curio searches the portals for the node's goal and hands the Finder what they answered, with your Data Catalog. When the node names a dataset by an id your Data Catalog does not hold, the Finder is told that it holds no dataset by that id, and no more: when Solve or a build asks it, when another agent asks it in its chat, and in its own chat on the node. So is a node that names no dataset itself and loads one of the choices of a **Data** widget an input picks for, when your Data Catalog holds none of those choices: Solve or a build asks its Finder first, and the Finder is told so of the choices. When Curio could not read your Data Catalog, the Finder is told nothing of the kind.
+The **Dataset Finder** agent can look beyond your Data Catalog: it searches these portals. In its own chat it searches them itself; when Solve or a build asks it for a node's candidates, Curio searches the portals for the node's goal and hands the Finder what they answered, with your Data Catalog and this catalog's endpoints. When the node names a dataset by an id your Data Catalog does not hold, the Finder is told that it holds no dataset by that id, and no more: when Solve or a build asks it, when another agent asks it in its chat, and in its own chat on the node. So is a node that names no dataset itself and loads one of the choices of a **Data** widget an input picks for, when your Data Catalog holds none of those choices: Solve or a build asks its Finder first, and the Finder is told so of the choices. When Curio could not read your Data Catalog, the Finder is told nothing of the kind.
 
-Its candidate card, **Sources for** the node, lists your Data Catalog's datasets and external sources as one list, the row you can use most directly first: rows Curio downloads, rows code can fetch, Data Catalog datasets the dataflow holds, other Data Catalog datasets, portal pages you download from by hand, then the rest, each kind by its fit. A row the Finder itself rates under a fit of 50 is not the data, only its context, and is not offered. Each row says where its data comes from and why it fits the node, and at most one warning: what keeps it from being used as it is. A portal page you download from by hand says **Manual download** and why, with **How to get it**, which opens the portal's own steps and **Import dataset**; a row whose download failed after you picked it, at once or once it outlasted the pick, says **Download failed** and why, such as *Download failed: hub.arcgis.com answered 404*, has no **Download** any more, and the node waits for another pick; a link that answered an error says what it answered, such as *Answered 406: not usable as offered*; a link nobody could check says **Unverified: never checked**. An external row links to its page (**Portal ↗**) when Curio downloads it or its link answered Curio's check, and a Data Catalog row to its details (**View details**).
+Its candidate card, **Sources for** the node, lists your Data Catalog's datasets and external sources as one list, the row you can use most directly first: rows Curio downloads or adds, rows code can fetch, Data Catalog datasets the dataflow holds, other Data Catalog datasets, portal pages you download from by hand, then the rest, each kind by its fit. A row the Finder itself rates under a fit of 50 is not the data, only its context, and is not offered. Each row says where its data comes from and why it fits the node, and at most one warning: what keeps it from being used as it is. A portal page you download from by hand says **Manual download** and why, with **How to get it**, which opens the portal's own steps and **Import dataset**; a row whose download failed after you picked it, at once or once it outlasted the pick, says **Download failed** and why, such as *Download failed: hub.arcgis.com answered 404*, has no **Download** any more, and the node waits for another pick; a link that answered an error says what it answered, such as *Answered 406: not usable as offered*; a link nobody could check says **Unverified: never checked**. An external row links to its page (**Portal ↗**) when Curio downloads it or its link answered Curio's check, and a Data Catalog row to its details (**View details**).
 
 An external row Curio can download has a **Download** button: a resource of one of these portals that offers downloads, which the portal describes when the card is made; a link on one of these portals that names one of its datasets and asks for nothing more, such as a Socrata `/resource/<id>.json` link, which downloads the whole dataset, in the link's format, through the portal's own export; or another https link to a file in a format Curio downloads, which goes through Direct URL as it is, a portal link with a query, such as a filter, among them. A link to a dataset's page whose portal confirms the dataset, but whose page answers no check, as a portal that turns robots away answers, is no link the agents fetch; its **Download** stays when its portal confirms the dataset. **Download** is this catalog's own download: the same job, which keeps going after you close the chat, and the resource shows one download on the card and on this catalog's page. The dataset it lands becomes the node's source.
 
@@ -364,7 +368,9 @@ On a data-loading node, the card is named for the node, and **Use this source** 
 
 An external source Curio has no connector for goes to **Node Builder**, which writes code to fetch it.
 
-The Dataset Finder does not list, search or propose storage sources, services or endpoints: you add or download their rows from this catalog's pages.
+An endpoint, such as an aerial photo, is a row of the card too, when the area it covers holds your place. It has **Add to Data Catalog** where another row has **Download**: it, **Use this source** and an applied proposal add the endpoint, which downloads nothing.
+
+The Dataset Finder does not list, search or propose storage sources, nor what a service gives only for an answer of yours, such as an area: you add or download these from this catalog's pages.
 
 To add the Dataset Finder to a dataflow, see the [Agent Catalog](AGENT-CATALOG.md).
 
@@ -389,6 +395,7 @@ What you download is yours, like any imported dataset. To offer it to everyone o
 | `version` | Yes | The manifest's own version string. |
 | `compatibility.major` | | Defaults to 1. Together with `id` it forms the folder name. |
 | `description`, `publisher`, `homepage`, `license`, `tags` | | Shown on the card and in the details. |
+| `credit` | | How the publisher asks to be credited, in its own words: one line of at most 300 characters, such as `Cook County GIS 2025 Imagery`. |
 | `icon` | | A `.png` file in the source's folder, at most 256 KiB. Without one, the card shows the catalog's source glyph. |
 | `provider.type` | Yes | A portal: `socrata`, `ckan`, `arcgis`, `wfs`, or `direct`. Storage: `folder`, `s3`, or `huggingface`. A service: `autark-osm`, `mapillary`, `google-streetview`, `overture`, or `request`, a photo its service gives as map tiles, which the pages show as an **Endpoint** ([Request sources](#request-sources)). A model source: `huggingface-models`. |
 | `provider.baseUrl` | Yes, except for `direct` and `folder` | The portal's https address, the bucket's endpoint, or `https://huggingface.co`, with no trailing slash. `https://overpass-api.de` for `autark-osm`, where Autark sends its requests; `https://graph.mapillary.com` for `mapillary`; `https://maps.googleapis.com` for `google-streetview`; `https://stac.overturemaps.org`, Overture's catalog, for `overture`; for `request`, the service's address, which every request goes to or under. |
@@ -523,9 +530,9 @@ Curio reads public S3 buckets, and Hugging Face dataset repositories, with your 
 
 ### Request sources
 
-A `request` source is a photo its service gives as Web Mercator map tiles. The pages show it as an **Endpoint**. Each of its resources is a `rasters` resource with a `request`: the request that asks for one tile. Its `description` says what the photo covers, and its row on the page goes on from there: *Adding it downloads nothing: a node downloads only the tiles it reads.* **Add to Data Catalog** adds the photo as a dataset of one row and asks its service for nothing. The photo of another place is another manifest, and needs no code.
+A `request` source is a photo its service gives as Web Mercator map tiles. The pages show it as an **Endpoint**. Each of its resources is a `rasters` resource with a `request`: the request that asks for one tile. Its `description` says what the photo covers, and its row on the page goes on from there: *Adding it downloads nothing: maps stream it straight from its service, and a node downloads only the tiles it reads.* **Add to Data Catalog** adds the photo as a dataset of one row and asks its service for nothing. The photo of another place is another manifest, and needs no code.
 
-A service is told which tile it is asked for in one of two ways, and a manifest writes the one its service understands:
+A service is told which tile it is asked for in one of two ways, and a manifest writes the one its service understands. Maps draw both, and nodes read both:
 
 - **By the tile's sides**, a service that cuts any box out of its photo: an ArcGIS image or map service, or a WMS. The photos of Cook County, Rio de Janeiro, New York State, the Netherlands and France are asked for this way.
 - **By the tile's numbers**, its zoom, column and row, a service that has the tiles ready. The USGS's photos are asked for this way.
@@ -613,6 +620,8 @@ The source's `limits` say how many tiles its service is asked for. Each is a who
 | `tilesPerDay` | 20,000 | The new tiles one person downloads in a day. |
 
 A `request` source needs no key (`auth.mode` is `public`), and neither it nor its resources take `parameters`.
+
+`baseUrl`, `path` and `query` make the address its service is asked at. A map asks this address from the browser of whoever opens the map, so write no key in it, and check that the service lets browsers read its tiles: its answers carry `Access-Control-Allow-Origin`.
 
 ### JSON Lines tables
 

@@ -29,6 +29,7 @@ const views = () =>
       grammar: unknown,
       views: ReadonlyArray<
         | { kind: "map"; index: number; table: string; positions: number[] }
+        | { kind: "tiles"; index: number; title: string; positions: number[] }
         | { kind: "plot"; plot: string; positions: number[] }
       >,
       lit: Map<string, string>,
@@ -40,6 +41,9 @@ const mapState = () =>
     pickOn: (
       grammar: unknown, spec: unknown, mapId: unknown, layerId?: string, panes?: unknown,
     ) => { index: number; entry: any; table: string | undefined } | null;
+    tilesPickedOn: (
+      grammar: unknown, spec: unknown, mapId: unknown, layerId?: string, panes?: unknown,
+    ) => { index: number; entry: any; zoom: number } | null;
   };
 
 /**
@@ -147,6 +151,33 @@ describe("a highlight lights each map alone", () => {
     views().lightViews(grammar, [...layers, layers[0]], new Map());
     expect(asked).toEqual([["roads", [0], 0], ["trees", [1], 0], ["trees", [2], 1]]);
   });
+
+  test("a map's tiles are lit on that map alone, though a map draws a table named as its basemap", () => {
+    const north = litMap();
+    const south = litMap();
+    // autk-grammar would light the table trees, on every map that draws one.
+    const grammar = grammarThatRan(TWO_MAPS_OF_ONE_TABLE, north.map, south.map);
+    const lit = new Map<string, string>();
+    const tiles = (index: number, positions: number[]) => ({ kind: "tiles" as const, index, title: "trees", positions });
+    views().lightViews(grammar, [tiles(1, [7, 9])], lit);
+    expect([north.lit, south.lit]).toEqual([{}, { trees: [7, 9] }]);
+    views().lightViews(grammar, [tiles(1, [])], lit);
+    expect([north.lit, south.lit]).toEqual([{}, {}]);
+  });
+
+  test("a map's tiles that have not changed are not lit again, nor taken for its layer's rows", () => {
+    const setSelection = jest.fn();
+    const grammar = grammarThatRan(TWO_MAPS_OF_ONE_TABLE, { setSelection }, litMap().map);
+    const lit = new Map<string, string>();
+    const tiles = (positions: number[]) => ({ kind: "tiles" as const, index: 0, title: "Photo", positions });
+    views().lightViews(grammar, [tiles([7])], lit);
+    views().lightViews(grammar, [tiles([7])], lit);
+    expect(setSelection.mock.calls).toEqual([["Photo", [7]]]);
+    // Rows of a table of the map are another view of it: a sync that lights them alone leaves the tiles.
+    views().lightViews(grammar, [{ kind: "map", index: 0, table: "trees", positions: [7] }], lit);
+    views().lightViews(grammar, [tiles([7])], lit);
+    expect(setSelection.mock.calls).toEqual([["Photo", [7]], ["trees", [7]]]);
+  });
 });
 
 describe("a pick is read from the map that picked", () => {
@@ -176,6 +207,73 @@ describe("a pick is read from the map that picked", () => {
     const grammar = grammarThatRan(spec, pickingMap("parks"), pickingMap("Streets"));
     expect(mapState().pickOn(grammar, spec, undefined, undefined, panesOf(spec))).toEqual({ index: 0, entry: spec.map[0], table: "parks" });
     expect(mapState().pickOn(grammar, spec, "east", undefined, panesOf(spec))).toBeNull();
+  });
+
+  test("a pick that names its layer is on that layer's table, though the map's menu gave picking to another by then", () => {
+    const grammar = grammarThatRan(spec, pickingMap("parks"), pickingMap("trees"));
+    expect(mapState().pickOn(grammar, spec, 0, "Streets", panesOf(spec))).toEqual({ index: 0, entry: spec.map[0], table: "roads" });
+    expect(mapState().pickOn(grammar, spec, "detail", "Streets", panesOf(spec))).toEqual({ index: 1, entry: spec.map[1], table: "lanes" });
+  });
+
+  // The id a basemap has in its map: the title autk-grammar gives one with none, else its own, an empty one too.
+  test.each([
+    ["with no title", {}, "Basemap"],
+    ["with a title", { title: "Aerial photo" }, "Aerial photo"],
+    ["with an empty title", { title: "" }, ""],
+  ])("a pick on the map tiles of a basemap %s is on no table, under layers or alone", (_name, titled, layerId) => {
+    const basemap = { source: { preset: "osmLight" }, ...titled };
+    const picked = [{ basemap, layerRefs: [{ dataRef: "roads", isPick: true }] }, { basemap, layerRefs: [] }, { basemap }].map((map) => {
+      const drawn = { map };
+      // The basemap picks, as the map's menu made it, or a layer over it does again by then.
+      return [layerId, "roads"].map((picking) =>
+        mapState().pickOn(grammarThatRan(drawn, pickingMap(picking)), drawn, 0, layerId, panesOf(drawn)));
+    });
+    expect(picked).toEqual([[null, null], [null, null], [null, null]]);
+  });
+
+  /** *map* with the layer of a basemap of the id *title*, whose tiles of *pickZoom* can be picked, as autk-map keeps it. */
+  const onTiles = (map: object, title: string, pickZoom = 16) => ({
+    ...map, layerManager: { layers: [{ layerInfo: { id: title, typeLayer: "tiles" }, pickZoom }] },
+  });
+
+  test.each([
+    ["with no title", {}, "Basemap"],
+    ["with a title", { title: "Aerial photo" }, "Aerial photo"],
+    ["with an empty title", { title: "" }, ""],
+  ])("a pick on the map tiles of a basemap %s is of tiles, of the zoom the map drew them at, whichever layer picks by then", (_name, titled, layerId) => {
+    const drawn = { map: [
+      { layerRefs: [{ dataRef: "roads", isPick: true }] },
+      { id: "photo", basemap: { source: "osmLight", pickZoom: 19, ...titled }, layerRefs: [{ dataRef: "roads" }] },
+    ] };
+    for (const picking of [layerId, "roads", null]) {
+      const grammar = grammarThatRan(drawn, pickingMap("roads"), onTiles(pickingMap(picking), layerId, 18));
+      expect(mapState().tilesPickedOn(grammar, drawn, "photo", layerId, panesOf(drawn))).toEqual({ index: 1, entry: drawn.map[1], zoom: 18 });
+      // The map without a basemap, a layer of rows, and a pick that says too little are of no tiles.
+      expect(mapState().tilesPickedOn(grammar, drawn, 0, layerId, panesOf(drawn))).toBeNull();
+      expect(mapState().tilesPickedOn(grammar, drawn, "photo", "roads", panesOf(drawn))).toBeNull();
+      expect(mapState().tilesPickedOn(grammar, drawn, undefined, layerId, panesOf(drawn))).toBeNull();
+      expect(mapState().tilesPickedOn(grammar, drawn, "photo", undefined, panesOf(drawn))).toBeNull();
+    }
+  });
+
+  test("a pick under a title that a layer of the map has is on that layer, not on the basemap", () => {
+    const drawn = { map: { basemap: { source: "osmLight" }, layerRefs: [{ dataRef: "roads", title: "Basemap" }] } };
+    const grammar = grammarThatRan(drawn, onTiles(pickingMap("Basemap"), "Basemap"));
+    expect(mapState().tilesPickedOn(grammar, drawn, 0, "Basemap", panesOf(drawn))).toBeNull();
+    expect(mapState().pickOn(grammar, drawn, 0, "Basemap", panesOf(drawn))).toEqual({ index: 0, entry: drawn.map, table: "roads" });
+  });
+
+  test("a layer that has the title a basemap gets is picked as any other", () => {
+    const own = { map: { layerRefs: [{ dataRef: "parks", isPick: true }, { dataRef: "roads", title: "Basemap" }] } };
+    expect(mapState().pickOn(grammarThatRan(own, pickingMap("Basemap")), own, 0, "Basemap", panesOf(own)))
+      .toEqual({ index: 0, entry: own.map, table: "roads" });
+  });
+
+  test("a pick on the circles autk-grammar draws of a map's trips is on no table", () => {
+    const trips = { map: { flowData: { dataRef: "trips" }, layerRefs: [{ dataRef: "roads", isPick: true }] } };
+    const grammar = grammarThatRan(trips, pickingMap("flow-origins"));
+    expect(mapState().pickOn(grammar, trips, 0, "flow-origins", panesOf(trips))).toBeNull();
+    expect(mapState().pickOn(grammar, trips, 0, "roads", panesOf(trips))).toEqual({ index: 0, entry: trips.map, table: "roads" });
   });
 });
 

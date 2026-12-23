@@ -121,8 +121,9 @@ What a deployment should know:
   sends one service at most 4 requests at once and 600 a minute, whoever asks,
   and hosted guests and dashboard visitors take at most 2 of those 4 together.
   A source's manifest may lower the first two
-  ([Request sources](DISCOVERY-CATALOG.md#request-sources)). A page that shows
-  a tile Curio does not hold has the browser ask the service for it.
+  ([Request sources](DISCOVERY-CATALOG.md#request-sources)). A map that draws
+  the photo, and a page that shows a tile Curio does not hold, have the browser
+  ask the service: the deployment sends it nothing and keeps nothing for them.
 - **A bucket mount reaches only the hosts of the sources being mounted,
   through the backend.** The [mount service](#bucket-mounts) has no network
   of its own: the backend tunnels its HTTPS to the host of a source it mounts,

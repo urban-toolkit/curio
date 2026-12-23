@@ -10,6 +10,7 @@ import {
   suggestTagName,
   type SelectionTag as SelectionTagDef,
 } from "../../../utils/references/selectionTags";
+import { TILE_ID } from "../../../utils/references/tileSelections";
 import { selectionStateOf, viewRowsOf } from "../../../utils/references/viewSelections";
 import type { SelectionView } from "../../../hook/useSelectionViews";
 
@@ -29,13 +30,18 @@ type Read =
   | { status: "none" }
   | { status: "ready"; columns: string[] };
 
+/** What there is to read of a map whose tiles people select, before it is drawn too. */
+const TILES: Read = { status: "ready", columns: [TILE_ID] };
+
 /** The choice a view is in the form's list: its node's id, or for one view of a node, the node's and the view's. */
 const choiceOf = (view: SelectionView | undefined): string =>
   view === undefined ? "" : view.view === undefined ? view.id : JSON.stringify([view.id, view.view]);
 
 /**
  * The form that adds a selection tag: a view, the column whose values identify
- * its rows, and a name. A view whose rows have no such column is refused.
+ * its rows, and a name. A view whose rows have no such column is refused. The
+ * tiles people select on a map are rows of no table: their `tile_id` names
+ * them, and nothing is read for it.
  */
 export function SelectionForm({
   views,
@@ -49,34 +55,37 @@ export function SelectionForm({
   onCancel: () => void;
 }) {
   const [choice, setChoice] = useState(choiceOf(views[0]));
-  const [read, setRead] = useState<Read>({ status: "reading" });
-  const [column, setColumn] = useState("");
-  const [name, setName] = useState(() => suggestTagName(views[0]?.label, taken));
-  const [named, setNamed] = useState(false);
+  const [rowsRead, setRowsRead] = useState<Read>({ status: "reading" });
+  const [chosen, setChosen] = useState("");
+  const [typed, setTyped] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const view = views.find((v) => choiceOf(v) === choice);
   const viewId = view?.id ?? "";
+  const tiles = view?.tiles;
+  const read = tiles === "only" ? TILES : rowsRead;
+  const column = tiles === "only" ? TILE_ID : chosen;
+  const ofTiles = tiles !== undefined && column === TILE_ID;
+  const name = typed ?? suggestTagName(ofTiles ? "tiles" : view?.label, taken);
 
   useEffect(() => {
     let current = true;
-    setRead({ status: "reading" });
+    setRowsRead({ status: "reading" });
+    setChosen("");
     setError(null);
+    if (tiles === "only") return undefined;
     viewRowsOf(viewId, view?.layer).then((held) => {
       if (!current) return;
-      if (!held || held.rows.count === 0) {
-        setRead({ status: "none" });
-        return;
-      }
-      const columns = idColumns(held.rows, held.columns);
-      setRead({ status: "ready", columns });
-      setColumn(columns[0] ?? "");
+      const known = held !== null && held.rows.count > 0;
+      const columns = known ? idColumns(held.rows, held.columns) : [];
+      if (tiles && !columns.includes(TILE_ID)) columns.push(TILE_ID);
+      setRowsRead(known || tiles ? { status: "ready", columns } : { status: "none" });
+      setChosen(columns[0] ?? "");
     });
-    if (!named) setName(suggestTagName(view?.label, taken));
     return () => {
       current = false;
     };
-  }, [choice]);
+  }, [choice, tiles]);
 
   const label = view?.label ?? viewId;
   const refusal =
@@ -95,8 +104,10 @@ export function SelectionForm({
 
   const save = () => {
     setSaving(true);
-    selectionStateOf(viewId, column, undefined, view?.view).then((state) => {
+    selectionStateOf(viewId, column, undefined, view?.view).then((held) => {
       setSaving(false);
+      // Before its first draw a map has no tile selected.
+      const state = held ?? (ofTiles ? { ids: [] } : null);
       if (state === null) {
         setError(`Run ${label} first: its rows are not known yet.`);
         return;
@@ -120,8 +131,8 @@ export function SelectionForm({
       {read.status === "reading" ? <p className={styles.hint}>Reading the rows of {label}...</p> : null}
       {read.status === "ready" && read.columns.length > 0 ? (
         <label>
-          Identify the rows by
-          <select aria-label="Selection id column" value={column} onChange={(e) => setColumn(e.target.value)}>
+          {ofTiles ? "Identify the tiles by" : "Identify the rows by"}
+          <select aria-label="Selection id column" value={column} onChange={(e) => setChosen(e.target.value)}>
             {read.columns.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -136,10 +147,7 @@ export function SelectionForm({
           type="text"
           aria-label="Selection tag name"
           value={name}
-          onChange={(e) => {
-            setName(e.target.value);
-            setNamed(true);
-          }}
+          onChange={(e) => setTyped(e.target.value)}
         />
       </label>
       {problem ? (

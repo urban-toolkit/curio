@@ -67,7 +67,7 @@ AGENT_TOOLS = (
     ("dataset.install", "Propose adding a dataset", "Proposes", "Dataset Finder"),
     ("package.install", "Propose a package install", "Proposes", "Researcher, Node Builder"),
     ("package.draft.apply", "Propose a package draft", "Proposes", "Researcher, Node Builder, Dataflow Builder"),
-    ("discovery.acquire", "Propose a download", "Proposes", "Dataset Finder"),
+    ("discovery.acquire", "Propose a download or an endpoint", "Proposes", "Dataset Finder"),
 )
 
 

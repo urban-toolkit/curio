@@ -11,7 +11,8 @@
 import { NodeType, VisInteractionType } from "../../constants";
 import { featureRows, matchSelections, type IncomingSelection, type SelectDetail } from "../selectionMatch";
 import { type SelectionId } from "../references/selectionTags";
-import { AUTK_SELECTION, byAutkLayer } from "../autkSelects";
+import { isTileSelect } from "../references/tileSelections";
+import { AUTK_SELECTION, byAutkLayer, newestAutkSelect } from "../autkSelects";
 import { idKey } from "./applyEdits";
 
 /** The detail a map's pick, and the Map Editor node's own, is sent as: the one an Autark map's pick is. */
@@ -47,7 +48,8 @@ export interface SelectableFeature {
  * The ids among *features* that the selections in *incoming* pick, each once,
  * in the features' order: the selections *accepts* takes, by the node each
  * comes from and the layer it names (undefined when it names none). Null when
- * it takes none, which is not a selection of nothing.
+ * it takes none, which is not a selection of nothing. A pick of a map's tiles
+ * is on no layer, and is none of them, whatever columns the features have.
  */
 export function selectedIdsIn(
   incoming: unknown,
@@ -57,7 +59,7 @@ export function selectedIdsIn(
   // An Autark node of several views sends a select per view, each on its own
   // table: each table's selects are taken or left apart (utils/autkSelects).
   const selections = byAutkLayer(Array.isArray(incoming) ? incoming : [])
-    .filter(({ layer, selection }: any) => accepts(selection?.nodeId, layer))
+    .filter(({ layer, selection }: any) => !isTileSelect(newestAutkSelect(selection?.details)) && accepts(selection?.nodeId, layer))
     .map(({ selection }) => selection) as IncomingSelection[];
   if (selections.length === 0) return null;
   const rows = featureRows({ features: features.map((feature) => ({ properties: feature.properties })) });

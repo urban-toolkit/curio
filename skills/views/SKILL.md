@@ -39,13 +39,13 @@ view.picture sees a view as the asker's tab draws it. A photo, a video's frame, 
 
 ### The asker's selections
 
-A message carries what its asker selected in charts and maps: for each view that holds a selection, its node, the view, the field that identifies its rows, how many rows and up to 200 of their keys. Read it as what the user means by "these", "the selected buildings" or "my selection". A run with no message of its own reads the selection tags and the agents' selections that dataflow.read lists.
+A message carries what its asker selected in charts and maps: for each view that holds a selection, its node, the view, the field that identifies its rows, how many rows, or tiles of a map's photo, and up to 200 of their keys. Read it as what the user means by "these", "the selected buildings" or "my selection". A run with no message of its own reads the selection tags and the agents' selections that dataflow.read lists.
 
 ### Selecting in a chart or a map
 
 view.select selects rows of one view for everyone in the dataflow, by the view's key field, the column its selections name rows by, which the node's views skill says where to find. Name the view with view for a node of several views, and the layer with layer when more than one can be selected. Name the rows one way:
 
-- values: the key values, such as a list of building_id;
+- values: the key values, such as a list of building_id, or, the one way on a map whose tiles people select, the tiles' ids;
 - where: one condition on one column of the view's data, with one of =, !=, <, <=, >, >= and in;
 - top: the n rows with the largest or the smallest values of a column, such as the 20 tallest buildings;
 - clear: take your selection off the view.

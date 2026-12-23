@@ -644,7 +644,7 @@ def test_capacity_uses_best_lattice_and_keeps_seven_blocks(city):
     assert lattice["capacity"]["1,0"] == plan["frameBlocks"] == 7
     assert len(checks) == 6 and len(explore) == 1 and not stream
     assert not plan["formalCapacity"]
-    with pytest.raises(ValueError, match="six fresh"):
+    with pytest.raises(ValueError, match="at least 7 whole blocks of 3 by 3 tiles with sidewalks, and this area has 6"):
         city.partition(rows, (1, 1), ["3_8"], 709)
     with pytest.raises(ValueError, match="array"):
         city.partition(rows, (1, 1), {"7_8": "manual answer"}, 709)

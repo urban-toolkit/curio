@@ -541,7 +541,9 @@ _EGRESS_TOOLS = ("web.fetch", "web.search", "discovery.search")
 
 
 def _egress_cost(tool_id: str, params: dict) -> int:
-    """How many requests this tool call will make."""
+    """How many requests this tool call will make: none for a
+    ``discovery.search`` that asks no portal, which costs nothing and runs
+    whatever the run has spent."""
     if tool_id == "discovery.search":
         return tools.discovery_sources_contacted(params)
     return 1
@@ -678,7 +680,11 @@ def _execute_tool_request(
         status, text = "refused", agent_text.message("tool-round.not-granted", tool=repr(tool_id))
     elif made_again:
         status, text = _made_again_result()
-    elif tool_id in _EGRESS_TOOLS and loop_ctx.get("egressCalls", 0) >= egress.MAX_CALLS_PER_RUN:
+    elif (
+        tool_id in _EGRESS_TOOLS
+        and loop_ctx.get("egressCalls", 0) >= egress.MAX_CALLS_PER_RUN
+        and _egress_cost(tool_id, req.get("params") or {})
+    ):
         # dev/67-4 (DEC-053): the per-run egress budget: verification, never
         # crawling. The refusal is data the model must surface honestly.
         status, text = "error", NotRun(

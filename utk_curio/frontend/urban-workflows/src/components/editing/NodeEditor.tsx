@@ -375,7 +375,8 @@ function NodeEditor({
         } else if (parsed.kind === "selection") {
             const tag = selections.find((one) => one.name === parsed.name);
             if (tag) {
-                void readSelectionRows(tag).then((rows) => setSelectionRows((held) => ({ ...held, [tag.name]: rows })));
+                const ofTiles = views.some(({ id, view, tiles }) => id === tag.node && view === tag.view && tiles !== undefined);
+                void readSelectionRows(tag, { ofTiles }).then((rows) => setSelectionRows((held) => ({ ...held, [tag.name]: rows })));
             }
         }
     });

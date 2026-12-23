@@ -7,6 +7,7 @@
   "publisher": "U.S. Geological Survey",
   "homepage": "https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer",
   "license": "Public domain. The USGS says at https://www.usgs.gov/faqs/what-are-terms-uselicensing-map-services-and-data-national-map: “Map services and data downloaded from The National Map are free and in the public domain.” Credit: Map services and data available from U.S. Geological Survey, National Geospatial Program.",
+  "credit": "Map services and data available from U.S. Geological Survey, National Geospatial Program",
   "tags": ["united states", "aerial", "orthoimagery", "imagery", "usgs", "naip"],
   "provider": {
     "type": "request",

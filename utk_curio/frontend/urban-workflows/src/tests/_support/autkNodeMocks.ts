@@ -458,6 +458,21 @@ export const mapTilesLink = (fileName: string) => {
   };
 };
 
+/**
+ * The server's answer for an image of the same place that a tile service holds:
+ * the service's own address, which names no end.
+ */
+export const tileServiceLink = () => ({
+  state: 'ready',
+  urlTemplate: 'https://photos.example.test/export?bbox={bbox-epsg-3857}&size=256,256&format=image%2Fpng',
+  fromService: true,
+  bounds: [-87.7, 41.8, -87.6, 41.9],
+  minZoom: 14,
+  maxZoom: 21,
+  tileSize: 256,
+  attribution: 'A county, 2025',
+});
+
 export const apiModule = {
   fetchData: jest.fn(async (path?: string) => (
     (path !== undefined && inputsByPath.current[path]) || { dataType: 'geodataframe', data: nodeInput.current }

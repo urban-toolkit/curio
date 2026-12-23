@@ -1099,7 +1099,7 @@ def reference_problem(
         if _over_cap(tag):
             return (
                 f"{reference}: the selection holds {_selection_size(tag)} ids, more than the "
-                f"{SELECTION_ID_CAP} a selection tag takes. Select fewer rows in its view."
+                f"{SELECTION_ID_CAP} a selection tag takes. Select fewer in its view."
             )
         return None
     if parsed["kind"] == "scenario":

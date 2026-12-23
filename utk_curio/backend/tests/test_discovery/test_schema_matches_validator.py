@@ -85,6 +85,25 @@ def test_the_icon_pattern_matches(schema):
     assert schema["properties"]["icon"]["pattern"] == M._ICON_RE.pattern
 
 
+@pytest.mark.parametrize("credit, taken", [
+    ("Example City, Open Data (CC BY 4.0)", True), ("x" * M.MAX_CREDIT_CHARS, True), (None, True),
+    ("", False), ("   ", False), ("Example City\nOpen Data", False), ("Example City\rOpen Data", False),
+    ("x" * (M.MAX_CREDIT_CHARS + 1), False), (7, False),
+])
+def test_both_take_the_same_credits(schema, credit, taken):
+    import jsonschema
+
+    from utk_curio.backend.tests.test_discovery.conftest import a_manifest
+
+    raw = a_manifest(credit=credit)
+    assert (not list(jsonschema.Draft202012Validator(schema).iter_errors(raw))) is taken
+    if taken:
+        assert M._parse_manifest(raw, where="manifest.json").credit == credit
+    else:
+        with pytest.raises(M.ManifestError, match="credit"):
+            M._parse_manifest(raw, where="manifest.json")
+
+
 def test_the_format_enum_is_the_acquirable_set(schema):
     formats = schema["properties"]["capabilities"]["properties"]["formats"]["items"]["enum"]
     assert formats == sorted(M.DISCOVERY_ACQUIRABLE_FORMATS)

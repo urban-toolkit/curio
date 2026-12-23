@@ -1,10 +1,11 @@
 /**
  * A collection's details: what its files are, where they are, and Cache files
- * for a bucket's. A photo of map tiles says which tiles its service gives, and
- * how many are here. A table combined from a storage source's files says so.
+ * for a bucket's. A photo of map tiles says which tiles its service gives, how
+ * many are here, and where a map asks for them. A table combined from a storage
+ * source's files says so.
  */
 import React from "react";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { MemoryRouter } from "react-router-dom";
 
@@ -412,6 +413,38 @@ describe("a photo of map tiles", () => {
     );
     expect(screen.queryByText("Collection", { selector: "p" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Cache files" })).toBeNull();
+  });
+
+  it("gives the address a map asks its service at, whole, after the Endpoint section, and copies it", async () => {
+    const address = "https://maps.example.org/ImageServer/exportImage?bbox={bbox-epsg-3857}&size=256%2C256&f=image";
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    apiFetch.mockResolvedValue(photoStatus({ tilesHere: null, mapAddress: address }));
+    await renderPanel(photoOfTiles());
+
+    const labels = Array.from(document.querySelectorAll(".infoSectionLabel"), (one) => one.textContent);
+    expect(labels[labels.indexOf("Endpoint") + 1]).toBe("Address for maps");
+    const section = within(screen.getByText("Address for maps").closest(".infoSection") as HTMLElement);
+    expect(section.getByText(address, { selector: "code" })).toBeInTheDocument();
+    expect(section.getByText("Maps stream it straight from its service.")).toBeInTheDocument();
+
+    const copy = section.getByRole("button", { name: "Copy address for maps" });
+    expect(copy).toHaveTextContent(/^Copy$/);
+    await act(async () => {
+      fireEvent.click(copy);
+    });
+    expect(writeText).toHaveBeenCalledWith(address);
+    expect(copy).toHaveTextContent(/^Copied$/);
+  });
+
+  it.each([
+    ["whose source has it no more", photoOfTiles, { tilesHere: null, mapAddress: null }],
+    ["downloaded whole", photoDownloadedWhole, {}],
+  ])("gives no address for maps of one %s", async (_which, photo, answer) => {
+    apiFetch.mockResolvedValue(photoStatus(answer));
+    await renderPanel(photo());
+    expect(screen.queryByText("Address for maps")).toBeNull();
+    expect(screen.queryByText(/^Maps stream it/)).toBeNull();
   });
 
   it("is an endpoint in its header, one of map tiles, and a collection in node code", async () => {

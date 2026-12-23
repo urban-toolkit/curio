@@ -7,6 +7,7 @@
   "publisher": "New York State Office of Information Technology Services",
   "homepage": "https://gis.ny.gov/orthoimagery",
   "license": "No license is named. The state's page on its aerial photos, https://gis.ny.gov/orthoimagery-faqs, says “the results are available at no cost”. The photo's own service, https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/info/iteminfo, says: “The User accepts the Data provided “as is” with no guarantees that it is error free, complete, accurate, current or fit for any particular purpose and assumes all risks associated with its use.” Credit: NYS ITS Geospatial Services.",
+  "credit": "NYS ITS Geospatial Services",
   "tags": ["new york", "united states", "aerial", "orthoimagery", "imagery"],
   "provider": {
     "type": "request",

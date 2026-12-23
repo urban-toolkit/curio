@@ -775,17 +775,20 @@ each node that reads it.
 
 A selection tag gives a node's code what you selected in a view: a brush or a
 click in a Vega-Lite chart, or a pick or a brush in an Autark map or plot. The
-code gets the ids of the selected rows. A selection of key values (see
+code gets the ids of the selected rows, or of the map tiles you selected (see
+[Select tiles on a map](#select-tiles-on-a-map)). A selection of key values (see
 [Linking charts](#linking-charts)) selects every row that holds them.
 
-1. Run the view, so its rows are known.
+1. Run the view, so its rows are known. A map whose tiles you select needs no
+   run first.
 2. In the node's **Widgets** tab, under **Selections**, click **Add selection**.
    Pick the view (an Autark node of several views is listed whole, its newest
    selection, then each of its views with an `id`, as `Node · heights`), and
    the column whose values identify its rows: `osm_id` or
    `building_id` when the rows have them, or any column whose values differ
-   from row to row. A view whose rows have no such column is refused. Give the
-   tag a name and click **Add selection tag**.
+   from row to row. A view whose rows have no such column is refused. A map's
+   tiles are identified by `tile_id`. Give the tag a name and click
+   **Add selection tag**.
 3. Open **Selections** above the code or spec and drag the tag,
    **selection name**, into it, or click it to insert it at the cursor. In the
    code it is written `[!! selection name !!]` and drawn as a peach chip.
@@ -813,7 +816,8 @@ view and its tags agree:
 - A brush cannot be drawn again from ids. A chart whose selection is a brush,
   or that has a brush beside a point selection, empties its tags, and so does
   a chart none of whose rows holds the ids.
-- An Autark node empties its tags each time it draws.
+- An Autark map shows the tiles its tags hold as selected again. An Autark node
+  empties its other tags each time it draws.
 
 A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
@@ -834,11 +838,18 @@ selection over `fields` in a Vega-Lite chart (`"select": {"type": "point",
 an Autark plot. Its chat shows
 the change, "Selected 20 buildings in Building heights", with **Undo**.
 
+On a map whose tiles you select (see
+[Select tiles on a map](#select-tiles-on-a-map)), it selects tiles by their ids,
+of any zoom: `17/33632/48716` stands for the 16 tiles of zoom 19 inside it. Its
+chat shows the change as "Selected 16 tiles in Aerial photo".
+
 Every tab shows the selection in that view as the view's own, over the rows the
 view holds in that tab, and the views linked to it light the same rows. A badge
 below the view says who made it, who asked, and how many of its values the view
 holds in your tab: "View Analyst, asked by Ana: 20 buildings, 15 here". The tab
-of the person who asked leaves the count out while the view holds them all.
+of the person who asked leaves the count out while the view holds them all. On a
+map's tiles, the badge counts tiles of the zoom the map selects at: 16 for
+`17/33632/48716` on a map that selects at zoom 19.
 
 - A click or a brush of your own replaces it in your tab alone, and the view's
   selection tags take your click, for everyone, as they take any click. The
@@ -849,7 +860,10 @@ of the person who asked leaves the count out while the view holds them all.
   showed before.
 - The view's selection tags take its ids in the tab of the person who asked,
   once, and the nodes that read them need a new run.
-- A view drawn again, and the dataflow opened again, show it again.
+- A view drawn again, and the dataflow opened again, show it again. When the
+  tags on a map hold other tiles, which someone selected there since, the
+  dataflow opened again shows those, as its next run reads them, and the badge
+  offers **Show**.
 - A view that no longer has the key field shows none, and its badge says so.
 - The dashboard page shows none.
 
@@ -1642,6 +1656,8 @@ An Autark view names the columns that identify its rows with `selectFields`, on 
 
 The values are read from the node's input, so the table must come from an input, not from the document's own `data` section, and each column must be one its features have; otherwise the run fails and says which. The map highlights the feature picked, while a Vega-Lite chart highlights every mark that holds the value picked.
 
+Tiles picked on a map (see [Select tiles on a map](#select-tiles-on-a-map)) are sent as a point selection over the field `tile_id`: a view of a table with a `tile_id` column marks the rows of the tiles picked, and its own selection by `tile_id` lights those tiles on the map.
+
 
 ## Autark node
 
@@ -2169,14 +2185,29 @@ menu of layers and its legend, and an object sets each apart:
 A map's `basemap` draws web map tiles under its layers, fetched as the view
 moves. Its `source` is a preset, `esriWorldImagery` for aerial imagery,
 `openStreetMap`, or `osmLight` and `osmDark`, OpenStreetMap's tiles muted
-light or dark, or a source of your own: a `urlTemplate` with `{z}`, `{x}` and
-`{y}`, and the `attribution` its provider asks for. The attribution shows on
-the map, and each provider sets its own terms of use. `opacity` runs from 0 to
-1, and `title`, `Basemap` by default, names the tiles in the map's menu of
-layers, where they can be hidden.
+light or dark, or a source of your own: a `urlTemplate` and the `attribution`
+its provider asks for. The attribution shows on the map, and each provider sets
+its own terms of use. `opacity` runs from 0 to 1, and `title`, `Basemap` by
+default, names the tiles in the map's menu of layers, where they can be hidden.
+`"isPick": true` lets you select the tiles (see
+[Select tiles on a map](#select-tiles-on-a-map)).
 
 ```json
 {"map": {"basemap": {"source": "osmLight", "opacity": 0.8}, "layerRefs": [{"dataRef": "input_0"}]}}
+```
+
+A `urlTemplate` names a tile by its zoom, column and row, `{z}`, `{x}` and
+`{y}`, or by its four edges in Web Mercator meters, `{bbox-epsg-3857}`, as a WMS
+and an ArcGIS image service take them:
+
+```json
+{"map": {
+  "basemap": {"source": {
+    "urlTemplate": "https://maps.example.org/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=photo&STYLES=&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg",
+    "attribution": "The city's aerial photo"
+  }},
+  "layerRefs": [{"dataRef": "input_0"}]
+}}
 ```
 
 ### Large rasters as map tiles
@@ -2206,8 +2237,9 @@ written. The input is one of:
   `return input_0[input_0["year"] == 2022]`. The files its rows name, by their
   `dataset_id` and `file_id`, draw side by side as one image.
 
-A [photo of tiles](DATA-CATALOG.md#aerial-photos-as-map-tiles) is none of these:
-the map says that it does not draw one, and that a node's code reads it.
+An endpoint of the Discovery Catalog, such as an aerial photo, draws by the same
+form, straight from its service: see
+[Map tiles from an endpoint](#map-tiles-from-an-endpoint).
 
 **Colors.** The image draws the raster's red, green and blue bands, by the
 colors its file names, else its first three. A raster of one or two bands draws
@@ -2233,12 +2265,13 @@ dashboard. One that reads its cells from other files shows in the dataflow only
 to those who may open these files. A collection's images show to the dataflow's
 owner and the editors they invited, and, with the map pinned, to everyone who
 opens the dashboard or the dataflow. Anyone else sees the map's other layers,
-and a message that says who can see the images.
+and a message that says that pinning the map shows them the images.
 
 **Limits.**
 
 - A map draws one image this way.
-- It is an image only: it has no color map, legend, hover or picking. Draw a
+- It is an image only: it has no color map or legend, and shows no value under
+  the pointer, though you can [select its tiles](#select-tiles-on-a-map). Draw a
   raster you color by value as a layer (see [Its input](#its-input)).
 - The bands drawn hold at most 6 GB uncompressed, such as 44,000 by 44,000
   cells of three 8-bit bands. Crop a larger raster, or keep fewer rows of a
@@ -2253,6 +2286,98 @@ An image of up to 4096 by 4096 cells also draws as a layer in true color, with
 `rgbBands` (see [GeoTIFF rasters](#geotiff-rasters)). Use that layer for an
 image that goes between the map's other layers, or whose colors each mark a
 class and need a legend.
+
+### Map tiles from an endpoint
+
+A `basemap` also draws an endpoint of the Discovery Catalog, such as the aerial
+photo of a city ([Request sources](DISCOVERY-CATALOG.md#request-sources)). Add
+the endpoint to your Data Catalog. In the dataflow, open **Data Catalog** in the
+top bar and click **Add to project** on it, then drag it from the left panel's
+**Data Catalog** onto the canvas for a Data Loading node that loads it. Connect
+an Autark node, which starts with this document:
+
+```json
+{"map": {
+  "basemap": {
+    "source": {"urlTemplate": "input_0", "attribution": ""},
+    "isPick": true,
+    "pickZoom": 19
+  },
+  "layerRefs": []
+}}
+```
+
+The map streams the tiles in view straight from the endpoint's service, in the
+browser of whoever opens it. It opens on its layers and the tiles selected on it
+(see [Select tiles on a map](#select-tiles-on-a-map)), or on the whole photo when
+it has neither. When the `attribution` is `""`, it shows the credit the photo's
+publisher asks for. Where the service gives no tile, the map shows a gap, and it
+asks again for the tiles in view after a timeout or a server error. A map draws
+one endpoint this way.
+
+To draw the photo on a map that does not have it as an input, open its details in
+the Data Catalog, copy its **Address for maps**, and write it as the map's
+`urlTemplate`, with the `attribution` its publisher asks for and the photo's
+**Zooms** as the source's `minZoom` and `maxZoom`.
+
+Once the owner of the dataflow has added the endpoint to it with **Add to
+project**, everyone who may open the dataflow sees the photo. With the map
+pinned, everyone who opens the dashboard does.
+
+### Select tiles on a map
+
+`"isPick": true` on a map's `basemap` lets you select its tiles, so that a node
+reads only the part of a photo you select. A photo's map starts with it (see
+[Map tiles from an endpoint](#map-tiles-from-an-endpoint)), and any `basemap`
+takes it. `pickZoom` is the zoom of the tiles you select, the image's finest
+zoom when you leave it out.
+
+- **Select.** A double-click selects every tile of `pickZoom` inside the tile
+  the map draws under the pointer, and the map marks them in its
+  `highlightColor`. When some of them are selected already, it selects the
+  rest. When all of them are, it drops them.
+- **Large areas.** Select from farther out, then zoom in and add or drop single
+  tiles. From more than ten zooms farther out than `pickZoom`, a double-click
+  changes nothing.
+- **Clear.** Switch **Click** off for the tiles in the map's menu of layers. One
+  layer of a map has **Click** at a time, so giving it to another layer clears
+  the tiles too.
+- **Layers over the photo.** Draw a result, such as the sidewalks found in the
+  photo, as a layer without `isPick`. A layer with `"isPick": true`, or the
+  layer a plot is linked to, takes the double-clicks in place of the tiles.
+
+A node's code gets the selected tiles from a [selection tag](#selection-tags).
+In the **Widgets** tab of the node that loads them, click **Add selection** and
+pick the map, which may still be undrawn. The form identifies the tiles by
+`tile_id` and names the tag `tiles`. Then put the tag after `tiles=`:
+
+```python
+return curio_load_tiles(input_0, tiles=[!! selection tiles !!])
+```
+
+Tile2Net's nodes, **Extract Sidewalks** and **Screen Tiles**
+([MODEL-CATALOG.md](MODEL-CATALOG.md)), start with such a line: put the tag in
+place of its `None`.
+
+`curio_load_tiles` returns one row per tile of the photo in `input_0`, with the
+tile's id, its outline and the path of its image. A tile's id is its zoom, its
+column from the west and its row from the north, such as `19/134528/194864`.
+
+Selecting starts no run. It marks the nodes that read the selection as needing
+one, so select all your tiles first, then run the node. The tag's tiles are
+saved with the dataflow. They show on the map again when it is drawn again and
+when the dataflow is opened, and Run All, a run on the server and the dashboard
+read them.
+
+A tag holds at most 10,000 tiles. A larger selection shows on the map until the
+map is drawn again, and a run that reads it stops with a message that says how
+many it holds.
+
+In a node of several views, give the map an `id` and add the tag to that view.
+A tag on the whole node holds the newest selection of any of its views.
+
+Tiles cannot be selected on a map with [terrain](#terrain). The node draws no
+map, and its error says to take out `terrain`, or `isPick` from the `basemap`.
 
 ### Regions, trips and buildings
 
@@ -2440,7 +2565,9 @@ id or label, the first band without one. The map's flat layers are draped
 over the ground, its buildings stand on it, and a cell with no value lies at
 height 0. The map opens fitted to the raster and turned by its `camera`;
 pressing R fits and turns it again. A band that names none of a raster's
-several bands fails the node, as a raster layer's `getFnv` does.
+several bands fails the node, as a raster layer's `getFnv` does, and so does
+`"isPick": true` on the map's `basemap` (see
+[Select tiles on a map](#select-tiles-on-a-map)).
 
 ```json
 {
@@ -2693,6 +2820,7 @@ The first matching rule wins:
 
 | the input has | you get |
 |---|---|
+| a photo its service gives as map tiles: a layer of one row whose `ext` is `tiles` | a map of that photo: a basemap that names the input, with its tiles to select (see [Select tiles on a map](#select-tiles-on-a-map)). The input's other layers lie over it, drawn as the rules below say. Of several photos, the first |
 | two or more layers with geometry | a map with one layer per table |
 | one layer with a quantitative column | a map coloured by the first quantitative column, `interpolateViridis`, its legend titled with the column |
 | one layer with a nominal column | a map coloured by the first nominal column, `schemeTableau10`, its legend titled with the column |
@@ -2900,7 +3028,8 @@ the page opens.
   and videos a Simple View tile shows come from the server, to a viewer with no account
   too: the page reads each through a link to that one file, and no other file of yours.
   So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
-  that image alone. Only its owner edits its layout.
+  that image alone. An [endpoint's map tiles](#map-tiles-from-an-endpoint) come straight
+  from its service. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either
@@ -2967,7 +3096,7 @@ For the full guide, covering the storage layers, the action matrix, computed dat
 
 ## Discovery Catalog
 
-The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. Its **endpoints** are aerial photos of several places: you add a whole photo in one click, and a node downloads the map tiles of it that it reads. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
+The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. Its **endpoints** are aerial photos of several places: you add a whole photo in one click, an Autark map streams it straight from its service, and a node downloads the map tiles of it that it reads. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
 
 Sources are JSON manifests under `<repo_root>/discovery/`, relocated with **`--discovery-root`** the same way `--catalog-root` relocates the dataset catalog, and under `.curio/discovery/` for your own. Users cannot import one from the app.
 

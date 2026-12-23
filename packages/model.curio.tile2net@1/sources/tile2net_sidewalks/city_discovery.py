@@ -26,7 +26,8 @@ def stratify(units, seed):
     counts = sorted(r["uncertainPixels"] for r in units)
     if len(counts) < 7:
         raise ValueError(
-            "Need six fresh check blocks and at least one discovery block."
+            "Screen Tiles needs at least 7 whole blocks of 3 by 3 tiles with sidewalks, "
+            f"and this area has {len(counts)}. Run it and Extract Sidewalks on a larger area."
         )
     low, high = (counts[(len(counts) * i - 1) // 3] for i in (1, 2))
     for row in units:

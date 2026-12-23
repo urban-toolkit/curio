@@ -303,7 +303,7 @@ def test_a_photo_downloaded_as_one_geotiff_stays_a_collection_as_any_other(clien
     told = client.get(f"/api/discovery/collections/{photo['id']}", headers=signed_in).get_json()
     [shown] = told["samples"]
     assert (told["local"], told["fileCount"], told["cachedFiles"], shown["kind"]) == (True, 1, 1, "raster")
-    assert "tilesHere" not in told
+    assert not {"mapAddress", "tilesHere"} & set(told)
 
     drawn = client.get(f"/api/datasets/{photo['id']}/media/{shown['fileId']}?variant=thumb", headers=signed_in)
     assert (drawn.status_code, drawn.mimetype) == (200, "image/jpeg")

@@ -21,8 +21,8 @@
  *   __input__; `inputs.<field>` reads like a column.
  * - A widget: its control, its value, its choices or range, and what the chip
  *   writes. A selection: its view, its ids, and the rows they pick once the view has
- *   drawn. The scenario chips: each box's swatch, name and color, and what the
- *   chip writes.
+ *   drawn, or a map's first tiles, drawn or not. The scenario chips: each box's
+ *   swatch, name and color, and what the chip writes.
  * - A chip with a problem shows the problem. An input not run, stale, failed
  *   or being read says so; a header tag ends with how to use it (*tag*).
  * - A function under the header's Functions (`FunctionPreview`): its call,
@@ -150,7 +150,8 @@ export interface ChipPreviewData {
   inputs?: Record<number, InputPreviewState>;
   /** Each selection tag's view, by the tag's name: its title, and the rows
    * the tag's ids pick once the view has drawn (`readSelectionRows`): null
-   * before, `{ unreadable: true }` when the view failed to hand them over. */
+   * before, `{ unreadable: true }` when the view failed to hand them over.
+   * The rows of a map's tiles are their ids alone, there before it draws. */
   selections?: Record<string, { view: string; rows?: { columns: string[]; rows: Row[] } | { unreadable: true } | null }>;
 }
 

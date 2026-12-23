@@ -467,6 +467,10 @@ class TestThePromptFacts:
                 layers = terms.pop(0)
                 assert layers.endswith(" layer" if rule.layers.most == 1 else " layers")
                 assert ("or more" in layers) == (rule.layers.most is None)
+            if rule.row:
+                row = terms.pop(0)
+                assert row.startswith("a layer of one row with ")
+                assert re.findall(r'"([^"]+)": "([^"]+)"', row) == list(rule.row)
             assert [term.split()[-1] for term in terms] == [role for role, _ in rule.columns]
             for term, (role, count) in zip(terms, rule.columns):
                 # A bare role is at least one column; anything else is spelt out.

@@ -20,6 +20,8 @@ export interface SelectDetail {
   type: VisInteractionType | string;
   data: any;
   priority?: number;
+  /** How many a point selection picks when it holds none of them, being too many to name. */
+  count?: number;
 }
 
 /** One source's selection as the flow provider delivers it. */
@@ -48,13 +50,13 @@ const KNOWN_TYPES = new Set<string>([
 ]);
 
 /**
- * Does this select hold a selection? A point selection names rows; an
- * interval names at least one column. A select that has not been used, or
- * was cleared, holds none.
+ * Does this select hold a selection? A point selection names rows, or says
+ * how many it picks when they are too many to name; an interval names at least
+ * one column. A select that has not been used, or was cleared, holds none.
  */
 export function isActiveSelect(detail: SelectDetail | undefined): boolean {
   if (!detail) return false;
-  if (detail.type === VisInteractionType.POINT) return (detail.data?.length ?? 0) > 0;
+  if (detail.type === VisInteractionType.POINT) return (detail.data?.length ?? 0) > 0 || (detail.count ?? 0) > 0;
   if (detail.type === VisInteractionType.INTERVAL) return Object.keys(detail.data ?? {}).length > 0;
   return false;
 }
