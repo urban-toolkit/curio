@@ -53,6 +53,7 @@ import {
 } from '../../utils/references/agentSelections';
 import { AUTK_SELECTION, autkSelectionKey, byAutkLayer, type AutkSelect } from '../../utils/autkSelects';
 import { DRAWN_AGAIN, SELECTION_ID_CAP, tagsOnView } from '../../utils/references/selectionTags';
+import { isTileSelect } from '../../utils/references/tileSelections';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
 import { withChipPlaceholders } from '../../utils/references/codeReferences';
@@ -445,6 +446,10 @@ export const useAutkGrammarBehavior = (
     // param. Kept until the node is drawn again, which empties those that
     // held a selection.
     const heldSelectsRef = useRef<Map<string, AutkSelect>>(new Map());
+    // What the linked views had sent the node when a person last picked tiles
+    // on each of its maps, by the key of the map's select: all of it is older
+    // than that pick (`lightTiles`).
+    const receivedAtPickRef = useRef(new Map<string, unknown>());
     // The empty selects a draw tells of the picks it lost, while it puts the
     // agents' selections back: the flow reads the last report of a moment, so
     // each of those holds them too.
@@ -1039,23 +1044,36 @@ export const useAutkGrammarBehavior = (
         });
         return { tags, putBack, shown };
     };
-    /** Light the tiles each map of the last draw shows selected (`tilesLit`): they are rows of no table, so they need no input. */
+    /**
+     * Light the tiles each map of the last draw shows selected (`tilesLit`):
+     * they are rows of no table, so they need no input. What a map receives
+     * counts only while it is newer than the map's own selection: not when no
+     * linked view sent anything since a person picked tiles there, nor when the
+     * map holds tiles and every linked view told its selection by itself.
+     */
     const lightTiles = () => {
         const grammar = grammarRef.current;
         const panes = panesRef.current;
         const maps = tileMapsOf(grammar, specRef.current, panes);
         if (maps.length === 0) return;
         const incoming = (dataRef.current as any).interactions;
-        const { whole, byView } = receivedByView<IncomingSelection & { toView?: string }>(Array.isArray(incoming) ? incoming : [], panes);
+        const { whole, byView } = receivedByView<IncomingSelection & { toView?: string; byItself?: boolean }>(
+            Array.isArray(incoming) ? incoming : [], panes,
+        );
         if (litRef.current.grammar !== grammar) litRef.current = { grammar, lit: new Map() };
         const { lit } = litRef.current;
         lightViews(grammar, maps.flatMap((map): LitView[] => {
             const view = { kind: 'map' as const, index: map.index };
+            const key = selectionKeyOf(panes, view);
+            const own = heldSelectsRef.current.get(key);
+            const received = [...whole, ...(byView.get(`map:${map.index}`) ?? [])];
+            const older = receivedAtPickRef.current.get(key) === incoming
+                || (isTileSelect(own) && holdsSelection(own) && received.every(({ byItself }) => byItself));
             const agents = agentTilesFor(map, panes);
             const positions = tilesLit(map, {
                 agents: agents && agentShownRef.current.get(agentKeyOfView(view) ?? '') === agents.change ? agents : null,
-                received: [...whole, ...(byView.get(`map:${map.index}`) ?? [])],
-                own: heldSelectsRef.current.get(selectionKeyOf(panes, view)),
+                received: older ? [] : received,
+                own,
             });
             const tiles: LitView = { kind: 'tiles', index: map.index, title: map.title, positions: positions ?? [] };
             // A selection too large to name stays as it was picked, until another is lit in its place.
@@ -2458,6 +2476,7 @@ export const useAutkGrammarBehavior = (
                         const tiles = tilesPickedOn(grammar, spec, mapId, layerId, panes);
                         if (tiles) {
                             const view = { kind: 'map' as const, index: tiles.index };
+                            receivedAtPickRef.current.set(selectionKeyOf(panes, view), (dataRef.current as any).interactions);
                             personPicked(view);
                             sendOwnSelection({ [EDIT_SELECTION]: tilesTold(selection, tiles.zoom) }, view);
                             return;
@@ -2493,6 +2512,11 @@ export const useAutkGrammarBehavior = (
                     heldSelectsRef.current, putBack, keys, ({ index }) => selectionKeyOf(panes, { kind: 'map', index }),
                 );
                 if (after) {
+                    // What the linked views sent before a pick counts again
+                    // where this draw lost the pick.
+                    for (const [key, select] of heldSelectsRef.current) {
+                        if (holdsSelection(select) && !after.held.has(key)) receivedAtPickRef.current.delete(key);
+                    }
                     heldSelectsRef.current = after.held;
                     if (after.emptied.length > 0 || after.held.size > 0) tell(after.told);
                     // More tiles than a select names light here: from then on

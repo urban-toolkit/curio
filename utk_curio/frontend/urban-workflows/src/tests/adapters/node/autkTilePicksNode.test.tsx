@@ -518,6 +518,15 @@ describe("a map drawn again", () => {
         expect(lastTold(node).autk_selection.data).toEqual(ids.map((tile_id) => ({ tile_id })));
     });
 
+    test("shows a linked chart's selection again where no tag holds the pick that took its place", async () => {
+        const node = mount(ON_TILES);
+        await node.play();
+        await node.receive(chart([{ tile_id: NW }]));
+        await pick([NW, SE]);
+        await node.play();
+        expect(lit()).toEqual([NW]);
+    });
+
     test("shows the tiles its tag holds, not those a linked chart told by itself, until a person selects in the chart", async () => {
         tagged(tag([NW]));
         const node = mount(ON_TILES);
