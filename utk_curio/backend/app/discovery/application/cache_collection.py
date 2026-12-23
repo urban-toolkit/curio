@@ -265,22 +265,6 @@ def check_room(user_key: str, needed: int, *, caching: str | None = None) -> Non
             _keep(user_key, reserved)
 
 
-def room_left(user_key: str) -> int | None:
-    """What *user_key*'s media cache may still take, in bytes: its cap less
-    what it holds and what the account's running caches and adds have still to
-    land, by which :func:`check_room` refuses. None when it cannot be told now
-    (:func:`used_bytes`). It holds nothing: a run that links tiles into a
-    dataset reads it once and counts what it links itself
-    (``photo_links.Links``)."""
-    with _room_held(user_key):
-        pending = sum(_reserved(user_key).values())
-        try:
-            used = used_bytes(user_key)
-        except DiscoveryError:
-            return None
-    return None if used is None else cap_bytes() - used - pending
-
-
 def check_sizes(rows) -> None:
     """Refuse a cache of *rows* (index rows, with ``relpath`` and ``bytes``)
     when one is larger than a cached file may be, before any is fetched.

@@ -35,7 +35,7 @@ from utk_curio.backend.app.discovery.providers.mapillary import DownloadedImage,
 from utk_curio.backend.app.discovery.providers.request import check_tile
 from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.tests._support import tile_runs
-from utk_curio.backend.tests._support.tile_service import load
+from utk_curio.backend.tests._support.tile_service import KEPT_S, fetched_ago, load
 from utk_curio.backend.tests.test_datasets.test_carry_published_copy import ENTRY, _from_catalog, _into
 from utk_curio.backend.tests.test_discovery.test_media_pictures import STORAGE
 from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT, SOURCE, TILE, recorded
@@ -215,6 +215,21 @@ def test_an_agent_sees_a_tile_that_is_here_and_is_refused_one_that_is_not(alice,
     seen = cell_files.file_of_cell(alice, None, link)
     drawn = media.picture(seen.service, seen.found, max_side=1600, max_bytes=1 << 20)
     assert (seen.kind, media.jpeg_size(drawn)) == ("image", (256, 256))
+    assert service.asked == []
+
+
+def test_a_tile_whose_days_are_over_is_shown_and_refused_as_one_that_never_came(alice, photo, service, page):
+    """A page of an older output still shows it, from its service, and an agent
+    is told it is not here. The server asks for none of it."""
+    bring(alice, TILE)
+    fetched_ago(tile_runs.digest_of(SOURCE), [tile_of_id(TILE)], KEPT_S + 60)
+    service.asked.clear()
+
+    shown = page(photo, file_of(TILE))
+    refused = cell_files.file_of_cell(alice, None, media_url(photo, file_of(TILE), "original"))
+
+    assert (shown.status_code, shown.get_json()) == (200, {"address": ASKED_AT[SOURCE][1]})
+    assert (refused.status, refused.text) == (415, f"no file: {TILE} is not on this machine")
     assert service.asked == []
 
 

@@ -63,7 +63,7 @@ class Desk:
         self._ids = itertools.count(1)
 
     def begin(self, a_photo, asker, tiles):
-        return self.rules.begin(f"run {next(self._ids)}", a_photo, asker, tiles, tiles, self.now)
+        return self.rules.begin(f"run {next(self._ids)}", a_photo, asker, tiles, self.now)
 
     def run(self, a_photo, asker, tiles):
         """A run that asks for the first of its tiles, as many as may wait."""
@@ -1031,15 +1031,6 @@ class TestTheEndOfARun:
         for run in runs:
             desk.rules.end(run, desk.now)
         assert [desk.rules.run(run.id) for run in runs] == [None, *runs[1:]]
-
-    def test_an_open_run_names_its_tiles_those_that_were_here_too(self):
-        here, new, another = row(3)
-        desk = Desk()
-        run = desk.rules.begin("a run", photo(), person("a"), [here, new], [new], desk.now)
-        assert [desk.rules.names("photo", tile) for tile in (here, new, another)] == [True, True, False]
-        assert not desk.rules.names("another photo", here)
-        desk.rules.end(run, desk.now)
-        assert not desk.rules.names("photo", here)
 
     def test_a_run_has_at_most_16_waiting_and_asks_only_for_its_own_new_tiles_once(self):
         desk = Desk()

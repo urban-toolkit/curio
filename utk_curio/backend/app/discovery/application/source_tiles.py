@@ -21,8 +21,6 @@ and a home process that cannot be reached
 
 from __future__ import annotations
 
-import logging
-import threading
 from functools import partial
 from typing import Iterable, NamedTuple
 
@@ -38,12 +36,9 @@ from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import Service
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.request_form import request_digest
-from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.transport import build_transport
 from utk_curio.common import backend_processes
 from utk_curio.common.tile_grid import Tile, tile_of_id
-
-log = logging.getLogger(__name__)
 
 #: Where home answers another process's calls.
 PREFIX = "/internal/source-tiles"
@@ -51,11 +46,6 @@ PREFIX = "/internal/source-tiles"
 #: How long another process waits for home's answer to each call: a little more
 #: than home takes for it, so that a home that answers is heard.
 ANSWERED_WITHIN_S = {"begin": 30, "ask": tile_home.ASK_S + 5, "end": 10}
-
-#: How often the tiles nobody holds are swept, and how long after the start for
-#: the first time.
-SWEEP_EVERY_S = 60 * 60
-FIRST_SWEEP_S = 60
 
 source_tiles_bp = Blueprint("source_tiles", __name__, url_prefix=PREFIX)
 
@@ -182,43 +172,7 @@ def answered_here(call: str):
         return jsonify({"ok": False, "error": f"a call that cannot be read: {exc!r}"}), 400
 
 
-# -- the sweep, and a reset ---------------------------------------------------
-
-
-def sweep() -> int:
-    """Remove the least recently used of the tiles nobody holds and no open run
-    is about, down to ``curio.py --source-tiles-max-gb``; how many went. Home's,
-    which knows the runs."""
-    return tile_store.sweep(_home.names)
-
-
-_sweep_timer: threading.Timer | None = None
-
-
-def start_sweep() -> None:
-    """Sweep every :data:`SWEEP_EVERY_S`, the first time :data:`FIRST_SWEEP_S`
-    after the start. Off under ``--testing``, whose tests call :func:`sweep`."""
-    from utk_curio.backend.config import _is_testing
-
-    global _sweep_timer
-    if _is_testing() or _sweep_timer is not None:
-        return
-
-    def _sweep() -> None:
-        try:
-            sweep()
-        except Exception:  # noqa: BLE001 - the next one tries again
-            log.exception("could not sweep the map tiles")
-        finally:
-            _schedule(SWEEP_EVERY_S)
-
-    def _schedule(seconds: float) -> None:
-        global _sweep_timer
-        _sweep_timer = threading.Timer(seconds, _sweep)
-        _sweep_timer.daemon = True
-        _sweep_timer.start()
-
-    _schedule(FIRST_SWEEP_S)
+# -- a reset ------------------------------------------------------------------
 
 
 def forget() -> None:
@@ -230,5 +184,4 @@ def forget() -> None:
 
 __all__ = [
     "ANSWERED_WITHIN_S", "Begun", "Came", "CallRefused", "PhotoId", "ask", "begin", "end", "forget", "source_tiles_bp",
-    "start_sweep", "sweep",
 ]

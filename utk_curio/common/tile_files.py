@@ -62,6 +62,5 @@ def shard(tile: Tile) -> str:
 
 
 def file_name(tile: Tile, ext: str) -> str:
-    """The name of a tile's file, wherever it is: in the store, in a
-    collection's folder and in a run's."""
+    """The name of a tile's file, in the store and in a run's folder alike."""
     return f"{tile.file_id}.{ext}"

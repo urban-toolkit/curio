@@ -215,15 +215,11 @@ class Run:
     None before. *wake*, which whoever waits for either sets, is called when
     there is news."""
 
-    def __init__(self, run_id: str, photo, asker: Asker, named: Iterable[Tile], new: Iterable[Tile],
-                 now: float) -> None:
+    def __init__(self, run_id: str, photo, asker: Asker, new: Iterable[Tile], now: float) -> None:
         self.id = run_id
         self.photo = photo
         self.asker = asker
         self.wake: Callable[[], None] = _nobody
-        #: Every tile it is about, those that were here already too: the store
-        #: keeps them while the run is open.
-        self.named = frozenset(named)
         #: Its tiles that were not here and are not asked for yet.
         self.new = set(new)
         #: Those asked for with no answer yet, in the order they were.
@@ -393,13 +389,11 @@ class Rules:
         """Those of *tiles* the service is known to have no picture for."""
         return [tile for tile in tiles if self._has_none((photo.digest, tile), now)]
 
-    def begin(self, run_id: str, photo, asker: Asker, named: Iterable[Tile], new: Iterable[Tile],
-              now: float) -> Run | Why:
-        """A run about the tiles *named*, of which *new* are to be asked for:
-        their whole number is taken from the person's day. Or why it does not
-        start: the day has too few left, or the service is paused for longer
-        than a run waits."""
-        run = Run(run_id, photo, asker, named, new, now)
+    def begin(self, run_id: str, photo, asker: Asker, new: Iterable[Tile], now: float) -> Run | Why:
+        """A run that is to ask for the tiles *new*: their whole number is taken
+        from the person's day. Or why it does not start: the day has too few
+        left, or the service is paused for longer than a run waits."""
+        run = Run(run_id, photo, asker, new, now)
         host = self._host(photo)
         day = self._day(photo, asker, now)
         wait = day.seconds_until(now, run.taken)
@@ -545,10 +539,6 @@ class Rules:
         soonest = min(times, default=math.inf)
         return None if soonest == math.inf else soonest
 
-    def names(self, digest: str, tile: Tile) -> bool:
-        """Whether an open run is about a tile, which the store then keeps."""
-        return any(run.photo.digest == digest and tile in run.named for run in self._runs.values())
-
     def close(self, now: float) -> None:
         """End every run."""
         for run in list(self._runs.values()):
@@ -668,7 +658,7 @@ class Rules:
             want.runs.pop(run, None)
             self._drop_if_left(want)
         run.day.give_back(now, run.taken - len(run.paid))
-        run.waiting, run.new, run.paid, run.named = {}, set(), set(), frozenset()
+        run.waiting, run.new, run.paid = {}, set(), set()
         run.out = 0
         del self._runs[run.id], self._host(run.photo).runs[run.id]
         self._over[run.id] = run

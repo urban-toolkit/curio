@@ -2466,33 +2466,6 @@ class CatalogMutations:
                 return
         raise carry.TryAgain(name)
 
-    def _refuse_a_delete(self, dataset_id: str) -> None:
-        """Refuse a delete of *dataset_id* by who asks and what it names,
-        before its entry in the Data Catalog is looked at: 401 with no
-        account, 403 for a hosted guest (:meth:`_refuse_hosted_guest`), 404
-        for a layer group (:meth:`_refuse_a_layer_group`)."""
-        if self.user is None:
-            raise DatasetCatalogError("Authorization required", 401)
-        self._refuse_hosted_guest("delete datasets")
-        self._refuse_a_layer_group(dataset_id, "delete")
-
-    def may_delete(self, dataset_id: str) -> bool:
-        """Whether *dataset_id* is a dataset of the caller's own store that a
-        delete of theirs would remove (:meth:`delete_dataset`, whose own
-        checks these are). No for no account, for a hosted guest, whose
-        account every guest shares, for a dataset in someone else's store,
-        which an invited editor reads through a dataflow, and for one the
-        Data Catalog has from someone else, every dataset Curio ships among
-        them, whether or not the account has a copy of it. Only such a
-        dataset takes files a run adds for good: whoever cannot delete them
-        would fill an account with what nobody there can take out."""
-        try:
-            self._refuse_a_delete(dataset_id)
-            self._entry_the_caller_may_remove(dataset_id)
-        except DatasetCatalogError:
-            return False
-        return bool(_store_folders_of(self._paths._user_key(), dataset_id))
-
     def delete_dataset(self, dataset_id: str) -> dict[str, Any]:
         """Permanently remove an account-level dataset from the user's catalog.
 
@@ -2541,7 +2514,10 @@ class CatalogMutations:
         dataset was not deleted, and why, and a later delete strips what is
         left; any other failure of a strip is logged, and the delete goes on.
         """
-        self._refuse_a_delete(dataset_id)
+        if self.user is None:
+            raise DatasetCatalogError("Authorization required", 401)
+        self._refuse_hosted_guest("delete datasets")
+        self._refuse_a_layer_group(dataset_id, "delete")
         from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
 

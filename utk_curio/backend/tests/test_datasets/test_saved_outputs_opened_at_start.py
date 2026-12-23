@@ -772,7 +772,7 @@ def test_a_later_sweep_opens_an_account_handed_over_after_the_start(tmp_path, mo
         def start(self):
             pass
 
-    for sweep in ("prune_quietly", "sweep_store_quietly", "sweep_kept_media_quietly"):
+    for sweep in ("prune_quietly", "sweep_store_quietly", "sweep_kept_media_quietly", "sweep_tiles_quietly"):
         monkeypatch.setattr(kept, sweep, lambda: None)
     monkeypatch.setattr(kept, "_prune_timer", None)
     monkeypatch.setattr(kept.threading, "Timer", Timer)

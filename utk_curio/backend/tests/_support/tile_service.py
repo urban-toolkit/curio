@@ -4,19 +4,25 @@ Curio's queue as a node's does. Nothing here opens a socket."""
 
 from __future__ import annotations
 
+import os
 import threading
 import time
+from typing import Iterable
 
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_home import Fetched
 from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
+from utk_curio.backend.app.runs.kept import KEPT_DAYS
 from utk_curio.common.tile_grid import Tile
 
 #: The picture the service sends for every tile, and what the store holds of it.
 PICTURE = Fetched(b"a picture", "jpg")
 HELD = Held("jpg", len(PICTURE.data))
+
+#: How long a tile is here after it was fetched, in seconds.
+KEPT_S = KEPT_DAYS * 24 * 60 * 60
 
 
 class StandIn:
@@ -68,4 +74,11 @@ def picture_of(digest: str, tile: Tile) -> tuple[bytes, str] | None:
     return None if path is None else (path.read_bytes(), path.suffix.removeprefix("."))
 
 
-__all__ = ["HELD", "PICTURE", "StandIn", "load", "picture_of"]
+def fetched_ago(digest: str, tiles: Iterable[Tile], seconds: float) -> None:
+    """Make *tiles*, which are here, ones that were fetched so long ago."""
+    then = time.time() - seconds
+    for tile in tiles:
+        os.utime(tile_store.file_of(digest, tile), (then, then))
+
+
+__all__ = ["HELD", "KEPT_S", "PICTURE", "StandIn", "fetched_ago", "load", "picture_of"]

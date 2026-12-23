@@ -246,14 +246,15 @@ def test_an_editor_reads_the_owners_dataset_and_does_not_publish_it(client, flow
     assert not any(TREES == path.read_bytes() for path in catalog.rglob("*") if path.is_file())
 
 
-@pytest.mark.parametrize(("who", "may"), [("alice", True), ("bob", False), ("erin", False), ("carol", False)])
-def test_only_the_owner_may_delete_the_dataset_her_dataflow_lists(flow, who, may):
-    """bob's runs read the street trees from alice's store, and he may not
-    delete them there: what a run adds to a dataset stays only where whoever
-    started it could take it out again."""
-    from utk_curio.backend.app.datasets.service import DatasetCatalogService
+@pytest.mark.parametrize(("who", "status"), [("alice", 200), ("bob", 404), ("erin", 404), ("carol", 404)])
+def test_only_the_owners_delete_removes_the_dataset_her_dataflow_lists(client, flow, who, status):
+    """bob's runs read the street trees from alice's store, and his delete of
+    them finds none of his to remove; hers takes them out."""
+    resp = client.delete(f"/api/datasets/{flow.listed}", headers=auth_headers(flow.tokens[who]))
 
-    assert DatasetCatalogService(getattr(flow.people, who)).may_delete(flow.listed) is may
+    assert resp.status_code == status, resp.get_data(as_text=True)
+    hers = client.get("/api/datasets/catalog", headers=auth_headers(flow.tokens["alice"])).get_json()["items"]
+    assert (flow.listed in {item["id"] for item in hers}) is (who != "alice")
 
 
 @pytest.mark.parametrize("node_type", ["PYTHON_COMPUTATION", "curio.builtin/edit-features@1"], ids=["code", "map-editor"])

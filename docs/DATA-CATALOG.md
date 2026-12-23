@@ -235,7 +235,7 @@ The call returns a GeoDataFrame in longitude and latitude with one row per tile,
 
 A tile's `path` is for the node that asked for it: a node wired after that one opens no picture from its rows, and calls `curio_load_tiles` itself on the photo. **Simple View** still shows the pictures.
 
-A photo's details have an **Endpoint** section: the source it is **From**, how many tiles it keeps for your nodes (**Tiles downloaded**), its **Zooms**, **Tile size** and **CRS**, and its **Coverage**. Under it, **Address for maps** is the address a map asks the photo's service at: **Copy** it to draw the photo on a map of your own.
+A photo's details have an **Endpoint** section: the source it is **From**, how many of its tiles are on the Curio machine (**Tiles downloaded**), its **Zooms**, **Tile size** and **CRS**, and its **Coverage**. Under it, **Address for maps** is the address a map asks the photo's service at: **Copy** it to draw the photo on a map of your own.
 
 ---
 
@@ -403,7 +403,7 @@ A dataset whose rows show a collection's files, such as a node's frames and over
 
 **Unpublish** removes the shared listing only. Copies already added to dataflows keep working, and the confirmation says so.
 
-**Delete** removes a dataset from your account: it deletes the stored copy and strips its references from every one of your dataflows. It is offered on computed datasets and on your own imports, never on a dataset from the shared catalog. Deleting a node's saved output deletes that node's result in its dataflow too: the node opens with no result until it runs again. Deleting a collection deletes its index, thumbnails and cached files, never the files in its source. Deleting a photo of tiles deletes its row and the tiles it keeps for you, and none that another account's photo keeps.
+**Delete** removes a dataset from your account: it deletes the stored copy and strips its references from every one of your dataflows. It is offered on computed datasets and on your own imports, never on a dataset from the shared catalog. Deleting a node's saved output deletes that node's result in its dataflow too: the node opens with no result until it runs again. Deleting a collection deletes its index, thumbnails and cached files, never the files in its source. Deleting a photo of tiles deletes its row, and none of the tiles nodes downloaded: each is kept for every account until 7 days after its download.
 
 Neither a collection nor a photo of tiles can be published: its files are in its source, not in the Data Catalog.
 

@@ -121,19 +121,6 @@ def test_a_hosted_guests_delete_of_a_dataset_is_refused(client, example, in_the_
     assert _digests(example) == before
 
 
-def test_a_hosted_guest_may_delete_none_of_the_datasets_the_local_guest_may(example, datasets, monkeypatch):
-    """The upload is in the store every guest reads: the one local user of a
-    Curio without ``--deploy`` may delete it, and no hosted guest may."""
-    from utk_curio.backend.app.datasets.service import DatasetCatalogService
-    from utk_curio.backend.app.users.models import User
-
-    guest = User.query.filter_by(username=config.CURIO_SHARED_GUEST_USERNAME).one()
-
-    assert DatasetCatalogService(guest).may_delete(datasets) is False
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    assert DatasetCatalogService(guest).may_delete(datasets) is True
-
-
 def test_a_hosted_guests_add_to_all_projects_is_refused(client, example, datasets):
     uploaded = datasets
     before, listed = _digests(example), _for_all_projects()

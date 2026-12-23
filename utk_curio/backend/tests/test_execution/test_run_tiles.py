@@ -23,16 +23,19 @@ from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.datasets.service import DatasetCatalogService
 from utk_curio.backend.app.discovery.application import cache_collection
 from utk_curio.backend.app.discovery.application.tile_rules import NONE, REFUSED, Answer
+from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.execution import run_starter, run_tiles, tile_words
 from utk_curio.backend.app.execution.run_tiles import Brought, InCatalog, Looked, Photos
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.app.projects import output_reads
 from utk_curio.backend.tests._support import tile_runs
-from utk_curio.backend.tests._support.tile_runs import PHOTOS, asked_for, code_of, linked, names_of, photo_of
-from utk_curio.backend.tests._support.tile_service import PICTURE
+from utk_curio.backend.tests._support.tile_runs import (
+    PHOTOS, asked_for, code_of, held_by, names_of, photo_of, stored,
+)
+from utk_curio.backend.tests._support.tile_service import KEPT_S, fetched_ago
 from utk_curio.common.tile_grid import tiles_of_box
-from utk_curio.sandbox.util import input_names
+from utk_curio.sandbox.util import input_names, staging
 
 VISITOR = Asker("address:203.0.113.7", True)
 
@@ -112,18 +115,19 @@ def said(brought: Brought) -> str:
     return str(brought.refused)
 
 
-# ── what a run gets, and what its photo keeps ──────────────────────────────
+# ── what a run gets, and what the server has then ──────────────────────────
 
 
-def test_a_run_gets_the_tiles_its_code_names_and_the_photo_keeps_them(alice, photo, tiles, digest, service):
+def test_a_run_gets_the_tiles_its_code_names_and_only_the_server_has_them(alice, photo, tiles, digest, service):
+    """Her account has no more files than before."""
     code = code_of(photo, tiles)
 
     brought = bring(alice, code)
 
     assert brought == Brought(asked_for(code, photo, digest, tiles))
     assert len(service.asked) == len(tiles) and set(service.asked) == set(tiles)
-    assert linked(alice, photo) == names_of(tiles)
-    assert cache_collection.used_bytes(tile_runs.key_of(alice)) == len(tiles) * len(PICTURE.data)
+    assert stored(digest) == names_of(tiles)
+    assert held_by(alice) == 0
 
 
 def test_the_next_run_of_the_same_tiles_sends_no_request(alice, photo, tiles, service, calls):
@@ -133,6 +137,38 @@ def test_the_next_run_of_the_same_tiles_sends_no_request(alice, photo, tiles, se
     assert bring(alice, code_of(photo, tiles)) == first
     assert len(service.asked) == len(tiles)
     assert calls.made == ["begin"], "it asked for tiles that are here"
+
+
+def test_tiles_whose_days_are_over_come_again_with_the_next_run(alice, photo, tiles, digest, service):
+    """However often runs read them until then."""
+    code = code_of(photo, tiles)
+    first = bring(alice, code)
+    service.asked.clear()
+
+    fetched_ago(digest, tiles, KEPT_S - 60)
+    assert bring(alice, code) == first and service.asked == []
+
+    fetched_ago(digest, tiles[:2], KEPT_S + 60)
+    assert bring(alice, code) == first
+    assert len(service.asked) == 2 and set(service.asked) == set(tiles[:2])
+    assert bring(alice, code) == first and len(service.asked) == 2, "they were not kept again"
+
+
+def test_a_tile_found_on_its_last_day_is_there_for_the_run_after_a_sweep(alice, photo, tiles, digest, tmp_path):
+    """The run's other tiles may take minutes to come, and the sweep may come by
+    meanwhile."""
+    code = code_of(photo, tiles)
+    bring(alice, code)
+    fetched_ago(digest, tiles, KEPT_S - 60)
+    brought = bring(alice, code)
+    fetched_ago(digest, tiles, KEPT_S + 50 * 60)
+
+    tile_store.sweep()
+
+    run = tmp_path / "run"
+    run.mkdir()
+    folder = staging.stage_source_tiles(brought.tiles, run)[photo]["folder"]
+    assert sorted(path.name for path in (run / folder).iterdir()) == names_of(tiles)
 
 
 def test_two_accounts_have_one_file_and_a_delete_by_one_leaves_the_other_its_tiles(
@@ -145,7 +181,7 @@ def test_two_accounts_have_one_file_and_a_delete_by_one_leaves_the_other_its_til
 
     DatasetCatalogService(alice).delete_dataset(photo)
 
-    assert (linked(alice, photo), linked(bob, bobs)) == ([], names_of(tiles))
+    assert stored(digest) == names_of(tiles)
     assert bring(bob, code) == Brought(asked_for(code, bobs, digest, tiles))
     assert len(service.asked) == len(tiles)
 
@@ -174,7 +210,7 @@ def test_a_tile_with_no_picture_is_none_and_no_failure(alice, photo, tiles, dige
     code = code_of(photo, tiles)
 
     assert bring(alice, code) == Brought(asked_for(code, photo, digest, tiles, without=(tiles[1],)))
-    assert linked(alice, photo) == names_of([tile for tile in tiles if tile != tiles[1]])
+    assert stored(digest) == names_of([tile for tile in tiles if tile != tiles[1]])
 
 
 def test_the_photo_that_comes_in_on_a_circle_is_found_by_its_one_row(alice, source, tiles, digest, service):
@@ -192,7 +228,7 @@ def test_the_photo_that_comes_in_on_a_circle_is_found_by_its_one_row(alice, sour
     assert asked_for(code, dataset["id"], digest, tiles)[dataset["id"]]["calls"].items() <= (
         brought.tiles[dataset["id"]]["calls"].items()
     )
-    assert read == [1] and linked(alice, dataset["id"]) == names_of(tiles)
+    assert read == [1] and stored(digest) == names_of(tiles)
 
 
 # ── whom a run is for ──────────────────────────────────────────────────────
@@ -203,17 +239,17 @@ def test_a_run_a_visitor_started_reads_the_tiles_and_adds_them_to_nobodys(alice,
 
     assert bring(alice, code, by=VISITOR) == Brought(asked_for(code, photo, digest, tiles))
     assert calls.askers == [VISITOR]
-    assert linked(alice, photo) == [] and cache_collection.used_bytes(tile_runs.key_of(alice)) == 0
+    assert held_by(alice) == 0
 
 
-def test_a_run_nobody_is_known_to_have_started_is_refused_and_asks_nothing(alice, photo, tiles, service, calls):
+def test_a_run_nobody_is_known_to_have_started_is_refused_and_asks_nothing(alice, photo, tiles, digest, calls):
     """Not even which tiles are here, and it is never taken for the owner's."""
     look_up = run_tiles.photos_for(alice, None, None).look_up
 
     for photos in (Photos(None, look_up), None):
         looked = look(code_of(photo, tiles), photos)
         assert str(looked.refused) == said(looked.bring()) == tile_words.NOBODY_KNOWN
-    assert calls.made == [] and linked(alice, photo) == []
+    assert calls.made == [] and stored(digest) == []
 
 
 def test_an_account_whose_cached_files_are_full_reads_its_tiles_and_gains_no_byte(
@@ -223,7 +259,7 @@ def test_an_account_whose_cached_files_are_full_reads_its_tiles_and_gains_no_byt
     code = code_of(photo, tiles)
 
     assert bring(alice, code) == Brought(asked_for(code, photo, digest, tiles))
-    assert linked(alice, photo) == [] and cache_collection.used_bytes(tile_runs.key_of(alice)) == 0
+    assert held_by(alice) == 0
 
 
 def test_a_run_on_a_thread_of_its_own_finds_the_photo(alice, photo, tiles, digest, service):
@@ -435,14 +471,14 @@ def test_a_photo_its_source_let_go_is_said_to_be_gone(alice, source, photo, tile
 # ── what the service answers ───────────────────────────────────────────────
 
 
-def test_a_tile_that_does_not_come_ends_the_run_and_the_others_stay(alice, source, photo, tiles, service):
+def test_a_tile_that_does_not_come_ends_the_run_and_the_others_stay(alice, source, photo, tiles, digest, service):
     service.answers[tiles[2]] = Answer(REFUSED, status=403, words="403 Forbidden")
     here = [tile for tile in tiles if tile != tiles[2]]
 
     brought = bring(alice, code_of(photo, tiles))
 
     assert said(brought) == tile_words.not_every_tile(photo_of(source), Count(4, 3), "403 Forbidden")
-    assert linked(alice, photo) == names_of(here) and not brought.refused.in_code
+    assert stored(digest) == names_of(here) and not brought.refused.in_code
 
     service.asked.clear()
     service.answers.clear()
@@ -544,7 +580,7 @@ def test_a_photo_deleted_after_its_first_tile_ends_the_run_and_leaves_no_folder(
     assert not cache_collection.objects_dir(tile_runs.key_of(alice), photo, create=False).exists()
 
 
-def test_a_photo_deleted_under_a_run_that_adds_nothing_to_it_ends_that_run_too(alice, photo, tiles, calls):
+def test_a_photo_deleted_as_a_visitors_run_begins_ends_that_run_too(alice, photo, tiles, calls):
     def deleted(name, answer):
         if name == "begin":
             DatasetCatalogService(alice).delete_dataset(photo)
@@ -572,7 +608,7 @@ def test_a_run_that_was_stopped_before_its_tiles_asks_for_none(alice, photo, til
     assert calls.made == []
 
 
-def test_a_run_that_is_stopped_asks_for_nothing_more_and_keeps_what_came(alice, source, photo, calls):
+def test_a_run_that_is_stopped_asks_for_nothing_more_and_what_came_stays(alice, source, photo, digest, calls):
     """Of twenty tiles, the first answer brings sixteen at most, so the run is
     still on its way when it is stopped."""
     came = []
@@ -585,7 +621,7 @@ def test_a_run_that_is_stopped_asks_for_nothing_more_and_keeps_what_came(alice, 
 
     assert bring(alice, code_of(photo, tile_runs.tiles_of(source, 20)), stopped=lambda: bool(came)) == Brought()
     assert calls.made == ["begin", "ask", "end"]
-    assert came and linked(alice, photo) == names_of(came)
+    assert came and set(stored(digest)) >= set(names_of(came))
 
 
 # ── a run of several photos ────────────────────────────────────────────────
@@ -631,10 +667,10 @@ def test_a_photo_that_is_refused_stops_the_others_before_a_tile_is_asked_for(ali
     assert calls.made == ["begin", "begin", "end"] and service.asked == []
 
 
-def test_two_datasets_of_one_photo_download_it_as_one_and_each_keeps_its_own_calls_tiles(
+def test_two_datasets_of_one_photo_download_it_as_one_and_each_gets_its_own_calls_tiles(
     alice, source, photo, tiles, digest, service, calls, tmp_path,
 ):
-    """Such as alice's own and an example's, which keeps none."""
+    """Such as alice's own and an example's."""
     index = tmp_path / "index.parquet"
     index.write_bytes(b"one row")
     mine = run_tiles.photos_for(alice, None, run_starter.of(alice))
@@ -650,7 +686,6 @@ def test_two_datasets_of_one_photo_download_it_as_one_and_each_keeps_its_own_cal
         **asked_for(first, photo, digest, tiles[:3]), **asked_for(second, an_examples.dataset, digest, tiles[2:]),
     }
     assert calls.made.count("begin") == 1 and len(service.asked) == len(tiles)
-    assert linked(alice, photo) == names_of(tiles[:3])
 
 
 # ── how far it has come ────────────────────────────────────────────────────
