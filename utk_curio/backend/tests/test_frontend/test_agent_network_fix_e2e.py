@@ -62,6 +62,7 @@ from .test_map_edits_e2e import (
     _edits_of,
     _map,
     _wait_for_count_of_edits,
+    _wait_for_edits,
     _wait_for_lit,
     _wait_for_redraw,
 )
@@ -150,12 +151,6 @@ def _wait_for_lines(page, lines, what: str) -> None:
     raise AssertionError(f"{what}: the map draws {drawn}, not {expected}")
 
 
-def _edits(page, count: int, what: str) -> list[dict]:
-    """The edits in the list of *page*'s Map Editor, once it holds *count*."""
-    code, _keywords = _wait_for_count_of_edits(page, EDIT, count, what)
-    return _edits_of(code)[0]
-
-
 def _shapes(handed: dict) -> dict:
     """Each line a run handed on, by its id: its kind and its shape."""
     return {line: (feature["properties"]["f_type"], feature["geometry"]) for line, feature in handed.items()}
@@ -208,11 +203,11 @@ def test_the_network_fixer_fixes_a_network_that_is_undone_in_part_committed_save
 
     # Both tabs' Map Editors hold the same fixes after Ana's own edit, and
     # both maps draw the lines they leave.
-    edits = _edits(ana, 1 + EDITS, "the fixes, in Ana's tab")
+    edits = _edits_of(_wait_for_count_of_edits(ana, EDIT, 1 + EDITS, "the fixes, in Ana's tab")[0])[0]
     own, fixes = edits[0], edits[1:]
     assert (own["op"], own["id"]) == ("add", DRAWN) and "label" not in own, own
     assert all(edit["label"].startswith(f"{AGENT_NAME}, ") for edit in fixes), fixes
-    assert _edits(bob, 1 + EDITS, "the fixes, in Bob's tab") == edits
+    _wait_for_edits(bob, EDIT, edits, "the fixes, in Bob's tab")
     cut = [edit["id"] for edit in fixes if edit["op"] == "add"]
     assert len(cut) == 2, fixes
     network = {*LINES, DRAWN, *cut}
@@ -228,7 +223,7 @@ def test_the_network_fixer_fixes_a_network_that_is_undone_in_part_committed_save
     expect(card.get_by_role("button", name=f"Undo all {len(FIXES) - 1}", exact=True)).to_be_visible()
     expect(card.get_by_text(f"{EDITS - 1} edits in its list, each labelled {AGENT_NAME}.", exact=True)).to_be_visible()
     for page, _role, whose in tabs:
-        assert _edits(page, EDITS, f"the Undo, in {whose}") == edits[:-1]
+        _wait_for_edits(page, EDIT, edits[:-1], f"the Undo, in {whose}")
         _wait_for_redraw(page, MAP, f"the Undo, in {whose}")
         _wait_for_lines(page, network, f"{whose}, after the Undo")
     card.scroll_into_view_if_needed()
