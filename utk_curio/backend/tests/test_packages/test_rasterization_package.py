@@ -173,10 +173,10 @@ def test_a_shipped_dataflow_lists_rasterization_only_when_a_node_of_it_needs_it(
     of a package that needs Rasterization, which adding that package adds too:
     Deep Umbra's and Media's, which name it in ``dependencies.packages``, Media
     as Mosaic Rasters calls Rasterization's mosaic, and SAM 3's, which names
-    Media, whose frame reader Track Objects calls. Example 06, example 18,
-    whose map draws its photos as map tiles, and the charts dataflow hold none
-    of them, so none lists it; example 24 holds Rasterize Buildings, examples
-    21 and 22 hold Media's nodes, and example 31 SAM 3's."""
+    Media, whose frame reader Track Objects calls. Example 06 and the charts
+    dataflow hold none of them, so neither lists it; example 24 holds Rasterize
+    Buildings, examples 18, 21 and 22 hold Media's nodes, and example 31 SAM
+    3's."""
     names = {}
     for path in sorted((REPO / "packages").glob("*/manifest.json")):
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -201,13 +201,13 @@ def test_a_shipped_dataflow_lists_rasterization_only_when_a_node_of_it_needs_it(
             holding.add(relative)
     assert listed == holding
     assert {
+        "docs/examples/18-storage-orthorectified-imagery.json",
         "docs/examples/21-storage-photos-and-videos.json",
         "docs/examples/22-storage-audio-recordings.json",
         "docs/examples/24-scout-shadow-model-chicago-loop.json",
         "docs/examples/31-sideseeing-objects-along-a-walk.json",
     } <= holding, sorted(holding)
     assert "docs/examples/06-back-bay-road-sunlight.json" not in listed
-    assert "docs/examples/18-storage-orthorectified-imagery.json" not in listed
     assert "docs/examples/dataflows/scenario-comparison-charts.json" not in listed
 
 

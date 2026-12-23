@@ -145,6 +145,6 @@ that meets an uncached file says so.
 
 ## Examples
 
-- [Storage: orthorectified imagery](../../docs/examples/18-storage-orthorectified-imagery.md) draws one year's photos on an Autark map, as Mosaic Map does, with their footprints over them.
+- [Storage: orthorectified imagery](../../docs/examples/18-storage-orthorectified-imagery.md) draws one year's photos on Mosaic Map, with their footprints over them.
 - [Storage: photos and videos](../../docs/examples/21-storage-photos-and-videos.md) runs Sample Video Frames on a survey's video.
 - [Storage: audio recordings](../../docs/examples/22-storage-audio-recordings.md) runs Split Audio and charts the levels.

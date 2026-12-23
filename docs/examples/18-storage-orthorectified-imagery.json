@@ -2,11 +2,14 @@
   "dataflow": {
     "categories": {"city": ["Chicago"], "complexity": ["Intermediate"]},
     "name": "Storage: orthorectified imagery",
-    "description": "A folder of GeoTIFF tiles by year, indexed in place as one collection: each year's footprints, then one year's photos on a map and the mean of each of their bands.",
-    "task": "Map where each year's tiles fall, then draw 2024's photos on a map and average each of their bands.",
+    "description": "A folder of GeoTIFF tiles by year, indexed in place as one collection: each year's footprints, then one year's photos as a mosaic on a map and the mean of each of their bands.",
+    "task": "Map where each year's tiles fall, then draw 2024's photos as a mosaic on a map and average each of their bands.",
     "timestamp": 0,
     "provenance_id": "storage-orthorectified-imagery",
-    "packages": [],
+    "packages": [
+      "curio.media@1",
+      "curio.rasterization@1"
+    ],
     "datasets": [
       {
         "datasetId": "data.curio.storage-orthos",
@@ -61,7 +64,7 @@
       },
       {
         "id": "orthos-photos",
-        "type": "curio.builtin/autk-grammar",
+        "type": "curio.media/mosaic-map",
         "x": 1325,
         "y": 612,
         "width": 600,
@@ -69,7 +72,7 @@
         "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": {\n        \"urlTemplate\": \"[!! input_0 !!]\",\n        \"attribution\": \"\"\n      },\n      \"title\": \"2024 orthophotos\"\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0 !!]\",\n        \"title\": \"Footprints\",\n        \"color\": \"#ffd400\",\n        \"opacity\": 0.25\n      }\n    ],\n    \"showUi\": {\n      \"legend\": false\n    }\n  }\n}",
         "out": "DEFAULT",
         "in": "DEFAULT",
-        "goal": "Draw 2024's photos on a map, under their footprints.",
+        "goal": "Draw 2024's photos as a mosaic on a map, under their footprints.",
         "metadata": {
           "keywords": []
         }

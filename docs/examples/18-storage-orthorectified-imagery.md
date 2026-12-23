@@ -27,7 +27,7 @@ orthoimagery**, so it runs as it opens. Adding **Drone orthoimagery** from the
 flowchart LR
   L[`Data Loading`<br/>the tile collection] --> M[`Vega-Lite`<br/>footprints by year]
   L --> F[`Python Computation`<br/>2024 only]
-  F --> P[`Autark`<br/>the 2024 photos]
+  F --> P[`Mosaic Map`<br/>the 2024 photos]
   F --> B[`Python Computation`<br/>band means]
   B --> V[`Simple View`<br/>the means]
 ```
@@ -101,9 +101,11 @@ tiles = input_0
 return tiles[tiles["year"] == 2024]
 ```
 
-An **Autark** map draws a table of image files as one image. Name the table as
-the map's basemap, here `input_0`, and the map draws every file its rows name,
-each where it lies, under the map's layers:
+**Mosaic Map**, a node of the [Media package](../../packages/curio.media@1/README.md),
+draws a table of image files as one image on an Autark map. It opens with that
+map already written: the basemap names the node's input, `input_0`, so the map
+draws every file its rows name, each where it lies, under the map's layers. This
+one adds a title for the photos and one layer, and leaves out the legend:
 
 ```json
 {
@@ -130,15 +132,14 @@ each where it lies, under the map's layers:
 }
 ```
 
-The same table is also a layer, which draws the footprints over the photos. An
+The layer is the same table, which draws the footprints over the photos. An
 `opacity` of 0.25 lets the photos show through. With an empty `attribution`,
 the map credits the source the collection was added from. The files must share
-their CRS, cell size, bands, number type and no-data value. See
+their CRS, cell size, bands, number type and no-data value. An **Autark** node
+draws the same map from the same text. See
 [Large rasters as map tiles](../USAGE.md#large-rasters-as-map-tiles).
 
-The [Media package](../../packages/curio.media@1/README.md) has a node for
-each use of a collection's photos: **Mosaic Map** opens with the map of the
-photos alone already written, and **Mosaic Rasters** joins them into one raster,
+The package's **Mosaic Rasters** joins the same files into one raster instead,
 for a node that reads one.
 
 ## The mean of each band

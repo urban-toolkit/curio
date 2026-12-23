@@ -487,7 +487,7 @@ class TestTheShippedCorpus:
         }
 
     def test_these_are_the_examples_whose_templates_need_a_package(self):
-        """Examples 06, 09, 10, 21, 22, 24, 31 and 33 and the
+        """Examples 06, 09, 10, 18, 21, 22, 24, 31 and 33 and the
         chicago-loop-shadow-towers, chicago-rain-wind-routing,
         lower-manhattan-park-shade, quad-cities-flood-vulnerability and
         scenario-comparison-charts test dataflows, whose templates themselves
@@ -525,6 +525,7 @@ class TestTheShippedCorpus:
             "06-back-bay-road-sunlight",
             "09-heterogeneous-data-linked-views",
             "10-street-vision-cv-analysis",
+            "18-storage-orthorectified-imagery",
             "21-storage-photos-and-videos",
             "22-storage-audio-recordings",
             "24-scout-shadow-model-chicago-loop",
