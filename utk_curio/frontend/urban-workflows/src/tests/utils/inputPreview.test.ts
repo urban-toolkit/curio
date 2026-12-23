@@ -256,6 +256,18 @@ describe("readInputPreview for an Autark node, whose map finds a table by the na
     expect(await listed({ dataType: "outputs", data: [roads, paths, drawn] }, true)).toEqual({ layers: ["roads", "paths", "findings"] });
     expect(await listed({ dataType: "outputs", data: [roads, drawn] })).toEqual({ layers: ["roads", "findings"] });
   });
+
+  test("it is none's where a map of this input alone finds no table by it", async () => {
+    const roads = { ...table("primary", {}), layerName: "roads" };
+    const findings = { ...table("note", { metadata: { curioMapEditor: { made: true } } }), layerName: "findings" };
+    expect(await listed({ dataType: "dict", data: { roads, findings } }, true)).toEqual({ layers: ["roads", "findings"], namesOne: true });
+    // The number has the first place, `input_0`, and is no table.
+    expect(await listed({ dataType: "dict", data: { count: { dataType: "int", data: 3 }, roads, findings } }, true))
+      .toEqual({ layers: ["roads", "findings"] });
+    // The first of a data node's layers has it, under its own name, so the table after them is `input_2`.
+    const records = ["roads", "paths"].map((name) => ({ dataType: "dict", data: { name, type: "roads", geojson: table("primary", {}).data } }));
+    expect(await listed({ dataType: "list", data: [...records, table("primary", {})] }, true)).toEqual({ layers: ["roads", "paths"] });
+  });
 });
 
 describe("readInputColumns, a view of the same read", () => {

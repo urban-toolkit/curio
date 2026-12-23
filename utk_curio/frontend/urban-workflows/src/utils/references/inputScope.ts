@@ -15,8 +15,10 @@
  * one of a tuple's values. It has no columns; a preview keeps its size, its
  * bands and its CRS.
  */
+import { inputTableName } from "../../contracts/autkGrammar";
 import type { CodeLanguage, IndexLevels, InputScope, LayerScope } from "./codeReferences";
 import { isReferenceableColumn, isReferenceableLayer } from "./codeReferences";
+import { namedFrames, namesOf } from "../autkInput";
 import { systemCode } from "../geoCrs";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../inputSlots";
 import { readGrammarInput, type GrammarFrame, type GrammarInput } from "../grammarInput";
@@ -392,6 +394,17 @@ export async function readInputValue(value: unknown): Promise<unknown> {
     return plainOf(path ? await fetchPreviewData(path) : value);
 }
 
+/**
+ * Whether a map reads one table of *frames*, an input's, by that input's own
+ * name, both when the map has no other input (`namesOf`) and when it is one of
+ * several: there, a table with no name of its own, or the only one that no Map
+ * Editor drew.
+ */
+function inputNamesOne(frames: readonly GrammarFrame[]): boolean {
+    return namedFrames(frames).some(({ frame, name }) => namesOf(frame, frames, name).includes(inputTableName(0)))
+        && (frames.some((frame) => !frame.name) || frames.filter((frame) => !frame.mapEditor?.made).length === 1);
+}
+
 function previewOf(
     grammar: GrammarInput,
     envelope: unknown,
@@ -413,10 +426,7 @@ function previewOf(
                 const name = frame.name as string;
                 return frame.dataType === "raster" ? { name, raster: rasterOfFrame(frame) } : { name, table: tableOf(frame) };
             });
-        // `input_<k>` is a table with no name of its own, or the one that no Map Editor drew.
-        const namesOne = forMap
-            && (grammar.frames.some((frame) => !frame.name) || frames.filter((frame) => !frame.mapEditor?.made).length === 1);
-        return { kind: "layers", layers, ...(namesOne ? { namesOne } : {}) };
+        return { kind: "layers", layers, ...(forMap && inputNamesOne(grammar.frames) ? { namesOne: true } : {}) };
     }
     if (frames.length === 1) {
         if (frames[0].dataType !== "raster") return { kind: "frame", table: tableOf(frames[0]) };
