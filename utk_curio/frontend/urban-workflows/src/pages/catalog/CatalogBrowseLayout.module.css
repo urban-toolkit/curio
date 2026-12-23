@@ -641,6 +641,11 @@
   white-space: nowrap;
 }
 
+/* A meta row's left side beside such a right side, never cut itself. */
+.metaLeft.metaWhole {
+  flex: none;
+}
+
 /* Code a card or a drawer shows, such as an agent's id or its capability
  * ids, marked `data-curio-code`: set in the code font, as code is. */
 .codeText {

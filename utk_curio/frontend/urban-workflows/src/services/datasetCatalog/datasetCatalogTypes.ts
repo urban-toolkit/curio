@@ -245,6 +245,17 @@ export interface DatasetCollection {
   crs?: string[];
   /** West, south, east and north of every footprint or position, in EPSG:4326. */
   bounds?: [number, number, number, number];
+  /** A photo of map tiles alone: a tile's side in pixels, the zoom a node
+   *  reads, and the zooms its service gives. */
+  tiles?: { size: number; zoom: number; minZoom: number; maxZoom: number };
+}
+
+/** Whether a collection is a photo of map tiles, by its block: the twin of
+ *  the server's `is_photo_of_tiles`. */
+export function isPhotoOfTiles(
+  block: DatasetCollection | null | undefined,
+): block is DatasetCollection & Required<Pick<DatasetCollection, "tiles">> {
+  return block?.tiles != null;
 }
 
 /** One path field of a collection and what it covers. */
