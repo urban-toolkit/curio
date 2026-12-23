@@ -1231,6 +1231,11 @@ properties and layers.
 4. The map shows each edit at once, and **Commit edits** runs the nodes below
    with them.
 
+Map Editor takes every input its map draws, such as a dict of tables, or a raster
+beside the layers. A raster stays on the map while you edit, and the nodes below
+get it as it came. Below a Map Editor fed a dict, a Python node reads
+`input_0["roads"]` with your edits and `input_0["elevation"]` as it was.
+
 Each edit is an entry in the node's list and in its Provenance drawer: switch it
 off, delete it, or **Undo** and **Redo** it (Ctrl+Z and Shift+Ctrl+Z, Cmd on a
 Mac). Edits find features by a column whose values differ in every feature, such

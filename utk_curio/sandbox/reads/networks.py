@@ -140,41 +140,25 @@ class _Shown(NamedTuple):
 
 def _brought(value, one_table) -> list:
     """The layers the input *value* brings a map, as a tab reads them
-    (``framesFromPayload`` in ``utils/grammarInput.ts``): *one_table* says it
-    is stored as one table, which a tab gives no name of its own. What is no
-    layer and no raster takes a place and is left out."""
+    (``framesFromPayload`` in ``utils/grammarInput.ts``) and a Map Editor's run
+    does (``feature_edits._layers_of``): *one_table* says it is stored as one
+    table, which a tab gives no name of its own. What the map gives no place is
+    left out, and counts in the places of the others."""
     import pandas as pd
 
     from utk_curio.sandbox.util import feature_edits, input_layers
-    from utk_curio.sandbox.util.rasters import is_dataset
-    from utk_curio.sandbox.util.stored_inputs import shown_name
-
-    def layer(item, index, circle, bundle, name=None):
-        frame = item if isinstance(item, pd.DataFrame) else None
-        fc = None
-        if isinstance(item, dict):
-            held = item["geojson"] if input_layers._is_record(item) else item.get("data") if "dataType" in item else item
-            fc = held if feature_edits._is_fc(held) else None
-        if frame is None and fc is None and not is_dataset(item) and not (
-                isinstance(item, dict) and item.get("dataType") == "raster"):
-            return []
-        named = input_layers._name_of(item)
-        shown = named if frame is None else shown_name(frame)
-        return [_Drawn(name or shown, input_layers._workspace_of(item), fc, frame, index, circle, bundle,
-                       own=None if named == shown else named)]
 
     if one_table:
         return [_Drawn(None, input_layers._workspace_of(value), None, value)] if isinstance(value, pd.DataFrame) else []
-    keyed = input_layers._keyed_layers(value)
-    if keyed is not None:
-        return [one for index, (name, item) in enumerate(keyed) for one in layer(item, index, index, True, name)]
-    several = isinstance(value, (list, tuple)) or (isinstance(value, dict) and value.get("dataType") == "outputs")
-    if not several:
-        return layer(value, 0, 0, False)
-    # The layer records an Autark data node hands on are all of its one input.
+    try:
+        layers, _single_table = feature_edits._layers_of(value)
+    except ValueError:
+        return []  # it holds no layer
     return [
-        one for index, item in enumerate(input_layers._items(value))
-        for one in layer(item, index, 0 if input_layers._is_record(item) else index, True)
+        # The layer records an Autark data node hands on are all of its one input.
+        _Drawn(layer.shown, layer.workspace, layer.fc, layer.frame, index,
+               0 if input_layers._is_record(layer.item) else index, len(layers) > 1, own=layer.own)
+        for index, layer in enumerate(layers) if layer.placed
     ]
 
 
@@ -218,7 +202,7 @@ class MapLayers:
         """The layers a Map Editor hands on once its edits are applied, by the
         node's own function (:meth:`run`), *one_table* saying of each of its
         circles whether its input is stored as one table."""
-        from utk_curio.sandbox.util import feature_edits, input_layers, input_names
+        from utk_curio.sandbox.util import feature_edits, input_names
 
         self.settings = editor.get("settings") or {}
         edits, keys = self.settings.get("edits") or [], self.settings.get("keys") or {}
@@ -237,13 +221,14 @@ class MapLayers:
             done, self.unmatched = self.run(self.settings)
             self.one_table, self.from_one_table = done.one_table, done.single_table
             layers, drawn = [*done.layers, *done.made], []
-            for index, layer in enumerate(layers):
-                shown = layer.shown or (input_layers._name_of(layer.envelope) if layer.envelope is not None else None)
-                name = shown or layer.place
-                # A node that reads several circles names each layer as its own map does.
-                one = _Drawn(name if count > 1 else shown, layer.workspace, layer.fc, layer.frame, index, index,
+            for at, layer in enumerate(layers):
+                if not layer.placed:
+                    continue
+                # A node that reads several circles names each layer as its own map does, one place after the other.
+                name, index = layer.shown or layer.place, at if count == 1 else len(drawn)
+                one = _Drawn(name if count > 1 else layer.shown, layer.workspace, layer.fc, layer.frame, index, index,
                              len(layers) > 1, own=layer.own)
-                one.held = _InEditor(index, name, frozenset({name, *layer.names}), index >= len(done.layers))
+                one.held = _InEditor(at, name, frozenset({name, *layer.names}), at >= len(done.layers))
                 drawn.append(one)
         for one in drawn:
             one.key = feature_edits.NEW_LAYER_KEY if one.held.made else keys.get(one.held.name) or self.settings.get("key")

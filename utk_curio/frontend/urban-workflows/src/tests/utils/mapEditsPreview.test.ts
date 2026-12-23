@@ -147,6 +147,21 @@ test("a node's run hands on its input as it came with no edits, one unnamed tabl
   expect(newLayerTables([{ nodeId: "a", position: 0, several: false, input: null, circles: 1, settings: { newLayers: [{ name: "cooling_centers", geometry: "Point" }] } }])).toEqual(["cooling_centers"]);
 });
 
+test("a map still reads its trips from a table with no shapes beside the layer edited", async () => {
+  const own: GrammarInput = { frames: [
+    frame(fc([1, 2]), { name: "roads", fromBundle: true }),
+    frame({ ox: [0], oy: [0], dx: [1], dy: [1] }, { name: "rides", dataType: "dataframe", fromBundle: true, index: 1, circle: 1 }),
+  ] };
+  const settings = { key: "building_id", layer: "roads", edits: [{ op: "remove" as const, ids: [1] }] };
+
+  const drawn = await drawnInput(own, [{ nodeId: "a", position: 0, several: false, input: BUILDINGS_IN, circles: 1, settings }], async () => own);
+
+  const flowData = { dataRef: "rides", origin: ["ox", "oy"], destination: ["dx", "dy"] };
+  const { sources, trips } = autkSourcesFrom(drawn, { map: { flowData, layerRefs: [{ dataRef: "roads" }] } });
+  expect(sources.map((source) => source.geojsonObject.features.length)).toEqual([1]);
+  expect(trips?.get("rides")?.slice()).toEqual([{ ox: 0, oy: 0, dx: 1, dy: 1 }]);
+});
+
 test("a node not fed yet, or whose input cannot be read, leaves its circle as the map was fed", async () => {
   const { nodes, edges } = canvas(REMOVE_1, REMOVE_7);
   const unfed = nodes.map((n) => (n.id === "a" ? { ...n, data: { ...n.data, input: "" } } : n));
