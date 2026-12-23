@@ -822,10 +822,11 @@ def added(client, auth, source: str = SOURCE, **body) -> dict:
 
 
 def of_the_county(client, auth) -> list[str]:
-    """The ids of this account's datasets that come from Cook County's source."""
+    """The ids of the datasets this account added from Cook County's source,
+    whose photo of 2025 the Data Catalog ships as well."""
     return [
         item["id"] for item in catalog_items(client, auth)
-        if (item.get("discoverySource") or {}).get("sourceId") == SOURCE
+        if (item.get("discoverySource") or {}).get("sourceId") == SOURCE and item["origin"] == "imported"
     ]
 
 
