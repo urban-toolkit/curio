@@ -270,10 +270,15 @@ jobs:
           fi
           # The catalog packages every hosted guest has, when this release's
           # launcher has the flag: SAM 3, whose Track Objects a guest runs on
-          # this host's GPU without adding the package.
+          # this host's GPU without adding the package, and Tile2Net, for a
+          # release that ships it: a name that is no package of the catalog
+          # stops the start.
           guest_args=""
           if grep -q -e '"--guest-packages"' utk_curio/main.py; then
             guest_args=', "--guest-packages", "model.curio.sam3@1"'
+            if [ -d packages/model.curio.tile2net@1 ]; then
+              guest_args=', "--guest-packages", "model.curio.sam3@1,model.curio.tile2net@1"'
+            fi
           fi
           # 16 backend processes behind nginx, when this release's launcher has
           # the flag: each keeps the dataflows that hash to it, so people at
@@ -859,10 +864,13 @@ jobs:
               cache_args=', "--media-cache-max-file-gb", "8"'
             fi
             # The packages every hosted guest has, as curio-dev names them, for
-            # a release whose launcher has the flag.
+            # a release whose launcher has the flag and that ships them.
             guest_args=""
             if grep -q -e '"--guest-packages"' utk_curio/main.py; then
               guest_args=', "--guest-packages", "model.curio.sam3@1"'
+              if [ -d packages/model.curio.tile2net@1 ]; then
+                guest_args=', "--guest-packages", "model.curio.sam3@1,model.curio.tile2net@1"'
+              fi
             fi
             # Curio-dev's 16 backend processes behind nginx, for a release whose
             # launcher has the flag.
