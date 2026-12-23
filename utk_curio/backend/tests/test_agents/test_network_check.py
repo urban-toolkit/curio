@@ -258,6 +258,32 @@ def test_a_map_and_the_map_editor_that_feeds_it_name_the_same_lines(app, client,
     assert _answer(app, flow, {"nodeId": "plain"}) == {**by_map, "nodeId": "plain", "editor": None}
 
 
+def test_a_map_nobody_has_written_is_checked_on_the_layers_it_is_given(app, client, flow):
+    """The canvas draws every layer of its input until somebody writes its
+    document. Without one the map names no field a selection goes by, so the
+    call names the lines' ids where no Map Editor does."""
+    _join(flow, content={"plain": "", "map": "{}"})
+    _played(client, flow)
+
+    alone = _answer(app, flow, {"nodeId": "plain", "key": "segment_id"})
+    assert (alone["nodeId"], alone["editor"], alone["selects"]) == ("plain", None, None)
+    assert (alone["layer"], alone["counts"]) == ("input_0", ONE_END)
+
+    edited = _answer(app, flow, {"nodeId": "map"})
+    assert (edited["nodeId"], edited["editor"]) == ("map", {"nodeId": "edits", "name": "Mend the walks"})
+    assert (edited["key"], edited["selects"], edited["counts"]) == ("segment_id", None, ONE_END)
+    assert _answer(app, flow, {"nodeId": "edits"}) == edited
+
+
+def test_a_map_nobody_has_written_that_draws_no_lines_says_so(app, client, flow):
+    _join(flow, content={"plain": ""})
+    _played(client, flow, _areas())
+
+    status, text, cards = _check(app, flow, {"nodeId": "plain"})
+
+    assert (status, text, cards) == ("error", _message("network.no-lines", node="Plain map"), [])
+
+
 def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, client, flow):
     _join(flow, {"id": "alone", "type": EDITOR, "title": "Spare edits", "content": editor_code(key="segment_id")},
           edges=[("walks", "alone")])

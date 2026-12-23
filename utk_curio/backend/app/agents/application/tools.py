@@ -69,6 +69,7 @@ from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.common import service_checks
+from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
 
 _EFFECTS = ("read", "mutate")
@@ -1889,9 +1890,19 @@ def _discovery_offers(*, user=None) -> list[dict]:
     ]
 
 
+def _credential_said(auth: dict) -> str:
+    """What an agent reads of the credential a source takes, *auth* its row's:
+    in words, never the credential. Words, since an agent took a plain yes,
+    of a source that needs none, for a credential the account holds. One that
+    reads ``missing`` can say the source is unusable instead of proposing
+    it."""
+    if auth.get("present"):
+        return "in place"
+    return "missing" if auth.get("required") else "none needed"
+
+
 def _discovery_source_row(source: dict) -> dict:
     """What an agent reads of a *source* of the roster."""
-    auth = source.get("auth") or {}
     return {
         "sourceId": source.get("dirName"),
         "name": source.get("name"),
@@ -1900,9 +1911,7 @@ def _discovery_source_row(source: dict) -> dict:
         "description": (source.get("description") or "")[:_DISCOVERY_DESC_MAX_CHARS],
         "formats": (source.get("capabilities") or {}).get("formats") or [],
         "searchable": bool((source.get("capabilities") or {}).get("search")),
-        # Whether a token will be sent, never the token. A model that
-        # knows a source is unusable can say so instead of proposing it.
-        "credentialReady": not auth.get("required") or bool(auth.get("present")),
+        "credential": _credential_said(source.get("auth") or {}),
     }
 
 
@@ -2168,8 +2177,13 @@ def execute_read_tool(
                 record["render"] = render
             executed_sha = record.get("executedCodeSha256")
             current_sha = runtime_journal.normalized_code_sha256(str(node.get("content") or ""))
+            # A chart or a map nobody has written drew the document Curio starts
+            # it with, which its content does not hold.
+            drew_a_starter = ran is None and is_unwritten(node.get("content"))
             # Best-effort staleness signal: the run predates the current content.
-            record["contentChangedSinceRun"] = bool(executed_sha) and executed_sha != current_sha
+            record["contentChangedSinceRun"] = (
+                bool(executed_sha) and executed_sha != current_sha and not drew_a_starter
+            )
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))
         if tool_id == "node.history.read":
             return _execute_node_history_read(spec, target, params, user_key, project_id)

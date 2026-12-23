@@ -12,6 +12,10 @@ id stands for all of them it holds, a finer one for the one that holds it
 (``tile_grid.tiles_of_ids``). A document that writes no ``pickZoom`` leaves it
 to the basemap's source, which only the browser knows, so its tiles are not
 counted.
+
+A map nobody has written draws the photo that reaches its input, its tiles to
+select. The call reads that photo's one row, which gives their zoom
+(``view_selects._tiles_of_its_photo``).
 """
 
 from __future__ import annotations
@@ -65,9 +69,15 @@ def on_map(document: dict, view: str) -> Optional[TilePicks]:
     maps = maps if isinstance(maps, list) else [maps]
     for pick in contracts.autk_tile_picks(document):
         if view in (shared_selections.NODE_VIEW, maps[pick["index"]].get("id")):
-            zoom = pick["zoom"]
-            return TilePicks(zoom if zoom is not None and 0 <= zoom <= tile_grid.MAX_ZOOM else None)
+            return at_zoom(pick["zoom"])
     return None
+
+
+def at_zoom(zoom: object) -> TilePicks:
+    """The tiles of *zoom*, not counted when that is no zoom of this server's
+    grid of tiles."""
+    known = isinstance(zoom, int) and not isinstance(zoom, bool) and 0 <= zoom <= tile_grid.MAX_ZOOM
+    return TilePicks(zoom if known else None)
 
 
 def picked(tiles: TilePicks, view_name: str, mode: str, given: object) -> Picked:

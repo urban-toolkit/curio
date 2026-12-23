@@ -625,11 +625,11 @@ class TestNodeRuntimeRead:
     UKEY = "42"
     PID = "p-runtime"
 
-    def _write_spec(self, content="print(1)"):
+    def _write_spec(self, content="print(1)", kind="curio.builtin/python-computation"):
         from utk_curio.backend.app.projects import storage as projects_storage
 
         spec = {"dataflow": {"nodes": [
-            {"id": "n1", "type": "curio.builtin/python-computation", "content": content},
+            {"id": "n1", "type": kind, "content": content},
         ], "edges": []}}
         projects_storage.write_spec(self.UKEY, self.PID, spec)
 
@@ -665,6 +665,24 @@ class TestNodeRuntimeRead:
         assert payload["contentChangedSinceRun"] is False
         # The user edits the node: the record is flagged as predating it.
         self._write_spec(content="print(2)")
+        _, text = self._read({"nodeId": "n1"})
+        assert json.loads(text)["contentChangedSinceRun"] is True
+
+    def test_a_map_nobody_has_written_did_not_change_since_it_drew(self, tmp_curio):
+        """It drew the document Curio starts it with, which its content does not
+        hold until someone edits it. The document someone then writes is a
+        change."""
+        from utk_curio.backend.app.execution import runtime_journal
+
+        self._write_spec(content="", kind="curio.builtin/autk-grammar")
+        runtime_journal.record_browser_execution(
+            self.UKEY, self.PID, "n1", status="ok", code='{"map": {"layerRefs": []}}',
+        )
+        _, text = self._read({"nodeId": "n1"})
+        payload = json.loads(text)
+        assert payload["executedCodeSha256"] and payload["contentChangedSinceRun"] is False
+
+        self._write_spec(content='{"map": {"layerRefs": [{"dataRef": "input_0"}]}}', kind="curio.builtin/autk-grammar")
         _, text = self._read({"nodeId": "n1"})
         assert json.loads(text)["contentChangedSinceRun"] is True
 
