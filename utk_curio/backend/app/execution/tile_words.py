@@ -156,18 +156,23 @@ def no_limit(read: Any) -> str:
 # -- how many tiles it comes to -----------------------------------------------
 
 
-def more_than_the_node_takes(count: int, most: int, *, box: bool) -> str:
+#: What holds the tiles a message counts: a call's box, its list of ids, as a
+#: map's selection gives one, or several calls.
+BOX, SELECTION, CODE = "The box holds", "The selection holds", "The code names"
+
+
+def more_than_the_node_takes(count: int, most: int, *, by: str) -> str:
     """One call comes to more tiles than its own ``most``."""
     return (
-        f"{_named(count, box)}, and this node takes at most {most:,} (most in its code). "
+        f"{by} {count:,} tiles, and this node takes at most {most:,} (most in its code). "
         "Select fewer, or raise that limit. Nothing was downloaded."
     )
 
 
-def more_than_the_source_gives(photo: Photo, count: int, *, box: bool) -> str:
+def more_than_the_source_gives(photo: Photo, count: int, *, by: str) -> str:
     """The calls about a source's photos come to more tiles than it gives a run."""
     return (
-        f"{_named(count, box)}, and {photo.name} gives at most {photo.per_run:,} in a run. "
+        f"{by} {count:,} tiles, and {photo.name} gives at most {photo.per_run:,} in a run. "
         "Select fewer. Nothing was downloaded."
     )
 
@@ -175,7 +180,7 @@ def more_than_the_source_gives(photo: Photo, count: int, *, box: bool) -> str:
 def more_than_a_run_takes(count: int, photos: int) -> str:
     """The calls about photos of several sources come to more than a run takes."""
     return (
-        f"The code names {count:,} tiles of {photos} photos, and a run takes at most {tile_files.MOST_A_RUN:,}. "
+        f"{CODE} {count:,} tiles of {photos} photos, and a run takes at most {tile_files.MOST_A_RUN:,}. "
         "Select fewer. Nothing was downloaded."
     )
 
@@ -272,10 +277,6 @@ def _not_saved(words: str, count: Count) -> str:
 # -- parts of a message -------------------------------------------------------
 
 
-def _named(count: int, box: bool) -> str:
-    return f"{'The box holds' if box else 'The code names'} {count:,} tiles"
-
-
 def _stopped_at(count: Count) -> str:
     return f"the run stopped at {count.answered:,} of {count.total:,}"
 
@@ -320,8 +321,8 @@ def _from_to(low: float, high: float, below: str, above: str) -> str:
 
 
 __all__ = [
-    "BOTH", "Count", "NOBODY_KNOWN", "NONE_NAMED", "NONE_SELECTED", "NOT_NOW", "NOT_THERE", "Photo", "deleted",
-    "more_than_a_run_takes", "more_than_the_node_takes", "more_than_the_source_gives", "no_box", "no_id", "no_limit",
-    "no_list", "no_longer_offered", "no_picture", "no_such_zoom", "no_whole_zoom", "none_on_the_photo",
-    "not_every_tile", "source_gone", "stopped", "unread",
+    "BOTH", "BOX", "CODE", "Count", "NOBODY_KNOWN", "NONE_NAMED", "NONE_SELECTED", "NOT_NOW", "NOT_THERE", "Photo",
+    "SELECTION", "deleted", "more_than_a_run_takes", "more_than_the_node_takes", "more_than_the_source_gives",
+    "no_box", "no_id", "no_limit", "no_list", "no_longer_offered", "no_picture", "no_such_zoom", "no_whole_zoom",
+    "none_on_the_photo", "not_every_tile", "source_gone", "stopped", "unread",
 ]

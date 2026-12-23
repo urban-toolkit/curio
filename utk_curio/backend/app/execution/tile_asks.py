@@ -126,13 +126,12 @@ def _keep_to_the_limits(named: list[_Named]) -> None:
     for each in named:
         call, count = each.asked.call, each.tiles.count
         if call.most is not None and count > call.most:
-            raise _wrong(tile_words.more_than_the_node_takes(count, call.most, box=call.tiles is None))
+            raise _wrong(tile_words.more_than_the_node_takes(count, call.most, by=_by([each])))
     for source in dict.fromkeys(each.asked.photo.source for each in named):
         of_it = [each for each in named if each.asked.photo.source == source]
         photo, count = of_it[0].asked.photo, _count(of_it)
         if count > photo.per_run:
-            box = len(of_it) == 1 and of_it[0].asked.call.tiles is None
-            raise _wrong(tile_words.more_than_the_source_gives(photo, count, box=box))
+            raise _wrong(tile_words.more_than_the_source_gives(photo, count, by=_by(of_it)))
     if _count(named) > tile_files.MOST_A_RUN:
         photos = len({(each.asked.photo.source, each.asked.photo.resource) for each in named})
         raise _wrong(tile_words.more_than_a_run_takes(_count(named), photos))
@@ -140,6 +139,13 @@ def _keep_to_the_limits(named: list[_Named]) -> None:
 
 def _count(named: list[_Named]) -> int:
     return sum(each.tiles.count for each in named)
+
+
+def _by(named: list[_Named]) -> str:
+    """What holds the tiles of *named*, as a message says it."""
+    if len(named) > 1:
+        return tile_words.CODE
+    return tile_words.BOX if named[0].asked.call.tiles is None else tile_words.SELECTION
 
 
 def _wrong(words: str) -> Refused:

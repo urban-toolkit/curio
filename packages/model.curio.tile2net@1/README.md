@@ -51,14 +51,17 @@ The photo is one of two kinds:
 
 - **A photo of tiles**, which its service gives as map tiles. The Discovery
   Catalog has aerial photos of several places, each added on its source's
-  page. The node reads the tiles its code names. Write their ids in place of
-  `None`, such as `tiles=["17/33632/48716", "17/33633/48716"]`: an id of zoom
-  17 names the 16 tiles of a window, and one of zoom 19, such as
-  `19/134528/194864`, a single tile. Or give a box instead of `tiles`, its
-  west, south, east and north in degrees, such as
-  `bounds=(-87.6269, 41.8758, -87.6243, 41.8777)`. Curio downloads the tiles
-  before the node runs. Tile2Net reads zoom 19, so it needs a photo that has
-  it.
+  page. The node reads the tiles its code names. Select them on an Autark map
+  of the photo, and put the selection's tag in place of `None`,
+  `tiles=[!! selection tiles !!]`, as
+  [Select tiles on a map](../../docs/USAGE.md#select-tiles-on-a-map) says. Or
+  write their ids there, such as
+  `tiles=["17/33632/48716", "17/33633/48716"]`: an id of zoom 17 names the 16
+  tiles of a window, and one of zoom 19, such as `19/134528/194864`, a single
+  tile. Or give a box instead of `tiles`, its west, south, east and north in
+  degrees, such as `bounds=(-87.6269, 41.8758, -87.6243, 41.8777)`. Curio
+  downloads the tiles before the node runs. Tile2Net reads zoom 19, so it needs
+  a photo that has it.
 - **An RGB GeoTIFF**, with 8-bit red, green and blue bands, a coordinate
   system and a georeferencing transform. The line of tiles hands it on as it
   is, so the code needs no change.
@@ -122,9 +125,9 @@ photo = curio_load_tiles(input_0, tiles=None, zoom=19)
 return screen_tiles(photo, input_1, seed=int([!! seed !!]), excluded=[!! excluded !!])
 ```
 
-Name the same tiles, or the same box, as in Extract Sidewalks: the node stops
-on a photo, or on tiles, that the extraction did not read. A GeoTIFF needs none
-named.
+Name the same tiles, or the same box, as in Extract Sidewalks, or give this
+node a tag of the same map's selection: the node stops on a photo, or on tiles,
+that the extraction did not read. A GeoTIFF needs none named.
 
 | Widget | Default | What it sets |
 |---|---|---|
@@ -140,9 +143,11 @@ mask and its lines, not a verified error, and its status says so.
 ## A dataflow
 
 ```
-Data Loading (the photo) → Extract Sidewalks (its tiles, or a box, named in the code) → Python Computation (its network for the map) → Map Editor → Autark (map and plot)
-Data Loading (the photo) and Extract Sidewalks → Screen Tiles (the same tiles or box) → Python Computation (its tiles) → the same Map Editor
+Data Loading (the photo) → Autark (the map its tiles are selected on) → Extract Sidewalks → Python Computation (its network for the map) → Map Editor → Autark (map and plot)
+Data Loading (the photo) and Extract Sidewalks → Screen Tiles (the same selection) → Python Computation (its tiles) → the same Map Editor
 ```
+
+With a box or ids in the code, or with a GeoTIFF, it needs no first map.
 
 The Map Editor keeps a person's judgments of the tiles in a layer of its own,
 and the Autark node draws the tiles, the network and the judgments on a map

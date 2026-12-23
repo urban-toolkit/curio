@@ -2287,6 +2287,10 @@ pick the map, which may still be undrawn. The form identifies the tiles by
 return curio_load_tiles(input_0, tiles=[!! selection tiles !!])
 ```
 
+Tile2Net's nodes, **Extract Sidewalks** and **Screen Tiles**
+([MODEL-CATALOG.md](MODEL-CATALOG.md)), start with such a line: put the tag in
+place of its `None`.
+
 `curio_load_tiles` returns one row per tile of the photo in `input_0`, with the
 tile's id, its outline and the path of its image. A tile's id is its zoom, its
 column from the west and its row from the north, such as `19/134528/194864`.

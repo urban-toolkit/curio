@@ -221,10 +221,10 @@ OF_ONE_CALL = {
                 "(151.2158, -33.8704, 151.2268, -33.8613), and this node's code gives (-181, 10, 20, 30).",
     }),
     "a list past the code's own limit": ("tiles=['0/0/0'], zoom=8, most=768", {
-        county: "The code names 65,536 tiles, and this node takes at most 768 (most in its code). Select fewer, or "
-                "raise that limit. Nothing was downloaded.",
-        harbor: "The code names 65,536 tiles, and this node takes at most 768 (most in its code). Select fewer, or "
-                "raise that limit. Nothing was downloaded.",
+        county: "The selection holds 65,536 tiles, and this node takes at most 768 (most in its code). Select "
+                "fewer, or raise that limit. Nothing was downloaded.",
+        harbor: "The selection holds 65,536 tiles, and this node takes at most 768 (most in its code). Select "
+                "fewer, or raise that limit. Nothing was downloaded.",
     }),
     "a box past the code's own limit": ("bounds=(-180, -85, 180, 85), zoom=8, most=768", {
         county: "The box holds 65,536 tiles, and this node takes at most 768 (most in its code). Select fewer, or "
@@ -233,9 +233,9 @@ OF_ONE_CALL = {
                 "raise that limit. Nothing was downloaded.",
     }),
     "a list past the source's limit": ("tiles=['0/0/0'], zoom=8", {
-        county: "The code names 65,536 tiles, and Cook County Aerial Imagery 2025 gives at most 2,000 in a run. "
+        county: "The selection holds 65,536 tiles, and Cook County Aerial Imagery 2025 gives at most 2,000 in a run. "
                 "Select fewer. Nothing was downloaded.",
-        harbor: "The code names 65,536 tiles, and Harbor Photos 1998 gives at most 40 in a run. "
+        harbor: "The selection holds 65,536 tiles, and Harbor Photos 1998 gives at most 40 in a run. "
                 "Select fewer. Nothing was downloaded.",
     }),
     "a box past the source's limit": ("bounds=(-180, -85, 180, 85), zoom=8", {
