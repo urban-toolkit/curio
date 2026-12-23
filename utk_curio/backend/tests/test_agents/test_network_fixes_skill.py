@@ -1,0 +1,212 @@
+"""The skill on networks of lines, ``skills/network-fixes/SKILL.md``, gives each
+kind of problem the fix of ``network.fix`` that mends it, the order a call asks
+for its fixes in, and how far a join and an agent's removals go.
+
+Each is held here to the fixes the sandbox's own read makes
+(``_map_networks.answered``), which the tool writes, on the walks of the
+skill's evaluations and by the ids a check of them answers. So is the golden
+answer of the evaluation that fixes them. What a fix changes in any network is
+``sandbox/tests/test_networks.py``'s.
+"""
+from __future__ import annotations
+
+import json
+import re
+import textwrap
+from pathlib import Path
+
+from utk_curio.backend.tests.test_agents import _map_networks
+
+REPO_ROOT = Path(__file__).resolve().parents[4]
+SKILL = "network-fixes"
+FIXER = "Network Fixer"
+#: The words of the tool's cards and labels, which the page's tests read too.
+CASES_FILE = (REPO_ROOT / "utk_curio/frontend/urban-workflows/src/components/agents/content"
+              / "networkChanges.cases.json")
+#: The layer the evaluations' map draws, its table a chip of what reaches it.
+LAYER = {"table": "[!! input_0:input_0 !!]", "oneTable": "input_0", "selects": "walk_id", "title": "Walks"}
+
+
+def _section(heading: str) -> str:
+    """What the skill says under *heading*, as agents read it."""
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    [part] = [part for part in agent_text.skill_text(SKILL).split("\n### ") if part.startswith(f"{heading}\n")]
+    return part
+
+
+def _case(case_id: int):
+    from utk_curio.backend.app.agents.evaluation import skill_evals
+
+    [evals] = [found for found in skill_evals.shipped_evals() if found.name == SKILL]
+    [case] = [case for case in evals.cases if case.id == case_id]
+    return evals, case
+
+
+def _content(case, node_id: str) -> str:
+    nodes = json.loads(case.context.dataflow.read_text(encoding="utf-8"))["dataflow"]["nodes"]
+    [content] = [node["content"] for node in nodes if node["id"] == node_id]
+    return content
+
+
+def _walks(case):
+    """The table the node Walks of *case*'s dataflow makes."""
+    space: dict = {}
+    exec("def made():\n" + textwrap.indent(_content(case, "walks"), "    "), space)
+    return space["made"]()
+
+
+def _answered(folder, walks, settings=None, **asked) -> tuple[int, dict]:
+    """What the sandbox answers a check or a fix of *walks*, as a map draws
+    them through a Map Editor whose code holds *settings*."""
+    editor = {"settings": settings or {"key": "walk_id", "edits": []}, "circles": 1}
+    return _map_networks.answered({"walks": walks}, {
+        "file_path": "walks", "saved_paths": ["walks"], "input_slots": [0], "dataType": "geodataframe",
+        "network": {"oneTable": [True], "editor": editor, "layers": [LAYER], **asked}}, str(folder))
+
+
+def _checked(folder, walks, settings=None) -> dict:
+    status, answer = _answered(folder, walks, settings, check={})
+    assert status == 200, answer
+    return answer
+
+
+def _fixed(folder, walks, *fixes, **how) -> tuple[int, dict]:
+    return _answered(folder, walks, fix={"by": FIXER, "fixes": list(fixes), **how})
+
+
+def _lines(problems) -> list[str]:
+    """The lines of *problems*, but for the one a part is nearest to."""
+    lines: set = set()
+    for problem in problems:
+        lines |= {problem["line"], *problem.get("lines", [])}
+        if problem["kind"] in ("end", "crossing", "duplicate"):
+            lines.add(problem["to"])
+    return sorted(lines)
+
+
+def _ways(problem) -> list[dict]:
+    """The fixes the skill gives *problem*, one of a check's, by its own ids."""
+    line, to = problem["line"], problem.get("to")
+    return {
+        "end": lambda: [{"fix": "snap", "line": line, "to": to}],
+        "crossing": lambda: [{"fix": "split", "line": line, "to": to}],
+        "touch": lambda: [{"fix": "snap", "to": line}],
+        "duplicate": lambda: [{"fix": "remove", "line": line, "to": to}],
+        "part": lambda: [{"fix": "join", "line": line, "to": to},
+                         {"fix": "remove", "line": line, "shorterThan": problem["length"] + 1}],
+    }[problem["kind"]]()
+
+
+# ── what the skill says of the fixes ─────────────────────────────────────────
+
+def test_the_fix_the_skill_gives_each_kind_takes_its_problem_away(tmp_path):
+    """And no other problem comes of it. The kinds have one set of names, in
+    one order, in the section that tells them and in the one that mends them."""
+    kinds = re.findall(r"^\d\. ([^(:]+) \(`(\w+)`\): ", _section("The five kinds of problem"), re.M)
+    mends = re.findall(r"^\d\. ([^:]+): (.+)$", _section("Mending with network.fix"), re.M)
+    assert [name for name, _said in mends] == [name for name, _kind in kinds]
+    said = {kind: words for (_name, kind), (_same, words) in zip(kinds, mends)}
+    assert "`snap` with to alone, set to the check's line" in said["touch"]
+    assert "`remove` with line and shorterThan" in said["part"]
+
+    walks = _walks(_case(4)[1])
+    problems = _checked(tmp_path, walks)["problems"]
+    assert {problem["kind"] for problem in problems} == set(said)
+    for problem in problems:
+        kind, ways = problem["kind"], _ways(problem)
+        assert re.findall(r"`(\w+)`", said[kind]) == [way["fix"] for way in ways], kind
+        for way in ways:
+            # The part is 20 metres from the rest, so its join takes the larger tolerance.
+            how = {"tolerance": 5} if way["fix"] == "join" else {}
+            status, answer = _fixed(tmp_path, walks, way, **how)
+            assert status == 200, (way, answer)
+            before, after = answer["before"]["counts"], answer["after"]["counts"]
+            assert after == {**before, kind: before[kind] - 1}, way
+
+
+def test_the_order_the_skill_gives_the_fixes_leaves_no_stub_and_no_fix_of_a_line_that_is_gone(tmp_path):
+    """Here w05 goes a metre past w01 at a slant, which a check names twice, as
+    an end near w01 and as a crossing with it. The snap mends both, and a split
+    asked for first cuts off the piece past w01."""
+    from shapely.geometry import LineString
+
+    said = _section("Mending with network.fix")
+    assert "Ask for all of them in one call: the snaps, then the splits, the joins and the removals." in said
+
+    walks = _walks(_case(4)[1])
+    metres = walks.to_crs("EPSG:26916")
+    slant = LineString([(447900, 4636600), (447920, 4636698), (447940, 4636701)])
+    shapes = [slant if walk == "w05" else shape for walk, shape in zip(metres["walk_id"], metres.geometry)]
+    past = metres.set_geometry(shapes, crs=metres.crs).to_crs(4326)
+    both = [problem["kind"] for problem in _checked(tmp_path, past)["problems"]
+            if {problem["line"], problem.get("to")} == {"w05", "w01"}]
+    assert both == ["end", "crossing"]
+    snap, split = ({"fix": fix, "line": "w05", "to": "w01"} for fix in ("snap", "split"))
+    left = []
+    for order in ((snap, split), (split, snap)):
+        status, answer = _fixed(tmp_path, past, *order)
+        assert status == 200, answer
+        left.append((answer["after"]["lines"], answer["after"]["counts"]["duplicate"]))
+    assert left == [(len(past), 1), (len(past) + 2, 2)]
+
+    gone = [{"fix": "remove", "line": "w07", "to": "w02"}, {"fix": "snap", "line": "w05", "to": "w07"}]
+    status, answer = _fixed(tmp_path, walks, *gone)
+    assert (status, [(one["n"], one["why"]) for one in answer["meta"]["fixes"]]) == (422, [(2, "gone")])
+
+
+def test_the_skill_names_how_far_a_join_goes_and_the_most_an_agent_removes():
+    from utk_curio.sandbox.reads import networks
+    from utk_curio.sandbox.util import network_fix
+
+    said = _section("Mending with network.fix")
+    assert "5 metres gives it 25, the longest there is." in said
+    assert (5 * network_fix.JOIN_TIMES, network_fix.JOIN_MOST) == (25, 25)
+    assert "may take 3 lines, or more while they stay within a tenth of its length." in said
+    assert (networks.MOST_LINES_REMOVED, networks.MOST_REMOVED) == (3, 0.1)
+
+
+# ── its evaluations ──────────────────────────────────────────────────────────
+
+def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left(tmp_path):
+    """The call's fixes, made on the walks and written into the Map Editor's
+    code under the tool's labels, are the code the answer's change holds, to
+    the centimetre: a coordinate's last digits are those of the machine that
+    moves the walks to longitude and latitude. The check after them finds the
+    places its call leaves, and the answer selects their walks."""
+    from utk_curio.backend.app.agents.evaluation import grader_truth
+    from utk_curio.sandbox.util.feature_edits_code import (
+        edit_features_code,
+        normalize_edit_features,
+        read_edit_features_code,
+        settings_with,
+    )
+
+    evals, case = _case(4)
+    golden = grader_truth.read(evals).golden(case.id)
+    [call] = [call["arguments"] for call in golden.calls if call["tool"] == "network.fix"]
+    [change] = [node["changes"]["content"] for node in golden.changes["changed"]["nodes"]["changed"]
+                if node["id"] == "walks-mended"]
+    assert change["before"] == _content(case, "walks-mended")
+    walks, held = _walks(case), read_edit_features_code(change["before"])
+    status, answer = _answered(tmp_path, walks, held["settings"], fix={
+        "by": FIXER, "fixes": call["fixes"], "tolerance": call["tolerance"]})
+    assert status == 200, answer
+
+    labels = {row["fix"]["kind"]: row["label"] for row in json.loads(CASES_FILE.read_text(encoding="utf-8"))["titles"]}
+    edits = [{**edit, "label": labels[fix["kind"]]} for fix, its in zip(answer["fixes"], answer["edits"]) for edit in its]
+    made = normalize_edit_features(settings_with(held["settings"], edits, **answer["editor"]))
+    written = read_edit_features_code(change["after"])
+    assert edit_features_code(written["settings"], written["circles"], written["comments"]) == change["after"]
+
+    def to_the_centimetre(settings) -> dict:
+        return json.loads(json.dumps(settings), parse_float=lambda digits: round(float(digits), 7))
+
+    assert to_the_centimetre(written["settings"]) == to_the_centimetre(made)
+
+    before, after = _checked(tmp_path, walks, held["settings"]), _checked(tmp_path, walks, written["settings"])
+    assert re.match(r"I fixed (\d+) of the (\d+) places ", golden.reply).groups() == (
+        str(len(before["problems"]) - len(after["problems"])), str(len(before["problems"])))
+    assert len(call["left"]) == len(after["problems"])
+    [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
+    assert selected["values"] == _lines(after["problems"])
