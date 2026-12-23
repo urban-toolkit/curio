@@ -106,6 +106,16 @@ describe("reportNodeRuntime", () => {
     expect(global.fetch).toHaveBeenCalledTimes(3);
   });
 
+  it("reports the same outcome again when other content made it", async () => {
+    // By the content an agent is told whether the node changed since its run.
+    const drawn = { ...IDENTITY, status: "ok" as const, code: '{"mark": "bar"}' };
+    await reportNodeRuntime(drawn);
+    expect(await reportNodeRuntime(drawn)).toBe(false);
+    expect(await reportNodeRuntime({ ...drawn, code: '{"mark": "line"}' })).toBe(true);
+    const sent = (global.fetch as jest.Mock).mock.calls.map(([, init]) => JSON.parse(init.body).code);
+    expect(sent).toEqual(['{"mark": "bar"}', '{"mark": "line"}']);
+  });
+
   it("spends no request without a project or a node to write against", async () => {
     expect(await reportNodeRuntime({ dataflowId: "", nodeId: "n", status: "ok" })).toBe(false);
     expect(await reportNodeRuntime({ dataflowId: "p", nodeId: "", status: "ok" })).toBe(false);

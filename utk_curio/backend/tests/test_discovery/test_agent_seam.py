@@ -39,7 +39,7 @@ from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT, worker
 
 CHICAGO = "source.cityofchicago.data-portal@1"
 #: What the roster says of a portal, and of a service beside what it offers.
-ROSTER_ROW = {"sourceId", "name", "provider", "publisher", "description", "formats", "searchable", "credentialReady"}
+ROSTER_ROW = {"sourceId", "name", "provider", "publisher", "description", "formats", "searchable", "credential"}
 #: Each source of the shipped catalog, its manifest as it is written.
 SHIPPED = {
     path.parent.name: json.loads(path.read_text(encoding="utf-8"))
@@ -475,13 +475,32 @@ class TestTheRosterExecutor:
         assert status == "ok"
         payload = json.loads(text)
         assert payload["sources"]
-        blob = json.dumps(payload).lower()
-        assert "token" not in blob or "credentialready" in blob
+        assert {row["credential"] for row in payload["sources"]} <= {"none needed", "in place", "missing"}
         kinds = {s["dirName"]: s["kind"] for s in tools._discovery_service().list_catalog()["sources"]}
         for row in payload["sources"]:
             # A service is listed for what it offers, which its row names.
             offers = {"resources"} if kinds[row["sourceId"]] == "service" else set()
             assert set(row) == ROSTER_ROW | offers
+
+    @pytest.mark.parametrize("required, present, said", [
+        (False, False, "none needed"),
+        (False, True, "in place"),
+        (True, True, "in place"),
+        (True, False, "missing"),
+    ])
+    def test_a_row_says_whether_a_credential_is_needed_and_there(self, required, present, said):
+        """The row said ``credentialReady: true`` of a public source, and the
+        Dataset Finder told a person adding France's photo, which takes no
+        key, that their account already held the credential for it."""
+        row = tools._discovery_source_row(
+            {"dirName": "source.a.b@1", "auth": {"required": required, "present": present}})
+        assert row["credential"] == said
+
+    def test_every_public_source_needs_none(self, app, shipped_root):
+        public = {s["dirName"] for s in tools._discovery_service().list_catalog(auth="public")["sources"]}
+        said = {row["sourceId"]: row["credential"] for row in _roster() if row["sourceId"] in public}
+        assert set(said.values()) == {"none needed"}, said
+        assert {source for source, _resource_id in ENDPOINTS} <= set(said)
 
     def test_it_lists_every_portal_then_the_services(self, app, shipped_root):
         kinds = {s["dirName"]: s["kind"] for s in tools._discovery_service().list_catalog()["sources"]}

@@ -22,6 +22,7 @@ import { renumberInputReferences } from "../../utils/references/codeReferences";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
+import { markRestored, unmarkedCopy } from "../../utils/restoredInput";
 import { nodeCodeWriter } from "../../utils/nodeCodeWriters";
 import { nodeCode } from "../../utils/editFeatures/mapLayerEdits";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
@@ -171,12 +172,15 @@ export function useGraphEdits({
      * silently reached nobody. On the canvas that showed up as nodes waiting for
      * a Play, which hid it. The dashboard has no Play, so the caller passes the
      * edges the load just built.
+     *
+     * *options* say what the delivery is, beside its value: a selection coming
+     * back (utils/selectionEcho), or what a load restored (utils/restoredInput).
      */
     const propagateDownstreamInputs = (
         sourceId: string,
         rawOutput: unknown,
         edgesOverride?: readonly { source?: unknown; target?: unknown; sourceHandle?: unknown; targetHandle?: unknown }[],
-        options?: SelectionEchoOptions,
+        options?: SelectionEchoOptions & { restored?: boolean },
     ) => {
         const currentEdges = (edgesOverride ?? reactFlow.getEdges()) as any[];
         const nodesAffected: string[] = [];
@@ -194,6 +198,7 @@ export function useGraphEdits({
         // object, so the cached output a later connection reads stays untagged
         // and draws like any new input.
         if (options?.selectionEcho && inputPayload !== "") markSelectionEcho(inputPayload, options.selectionSource);
+        if (options?.restored) markRestored(inputPayload);
 
         setNodes((nds: any) =>
             nds.map((node: any) => {
@@ -248,7 +253,7 @@ export function useGraphEdits({
         const entry = outputsRef.current.find((opt: any) => opt.nodeId === outId);
         const raw = entry?.output;
         const normalized =
-            raw != null && raw !== "" ? normalizeFlowInput(raw) : "";
+            raw != null && raw !== "" ? unmarkedCopy(normalizeFlowInput(raw)) : "";
 
         setNodes((nds: any) =>
             nds.map((node: any) => {

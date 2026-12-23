@@ -118,6 +118,11 @@ DAY, ASKED, DOWN, SILENT, MISSING, DISK, LEFT, ENDED = (
     "day", "asked", "down", "silent", "missing", "disk", "left", "ended",
 )
 
+#: Why the tiles of a run that goes on are held back (:meth:`Rules.held_back`),
+#: beside the two pauses, :data:`ASKED` and :data:`DOWN`: the service's minute
+#: is full; their requests failed and are sent again a little later.
+FULL, AGAIN = "full", "again"
+
 
 @dataclass(frozen=True)
 class Service:
@@ -133,11 +138,12 @@ class Service:
 
 @dataclass(frozen=True)
 class Why:
-    """Why a run is over, or does not start, in a *code* and numbers. *words*
-    are the service's own, or the system's for a tile that could not be
-    written; *minutes* until it is worth asking again, rounded up, None when no
-    wait helps or none is known. The day's: how many tiles were *needed*, how
-    many are *left*, and how many the day has."""
+    """Why a run is over, does not start, or is held back, in a *code* and
+    numbers. *words* are the service's own, or the system's for a tile that
+    could not be written; *minutes* until it is worth asking again, rounded up,
+    None when no wait helps or none is known. The day's: how many tiles were
+    *needed*, how many are *left*, and how many the day has. The minute's: how
+    many requests it takes."""
 
     code: str
     words: str = ""
@@ -145,6 +151,7 @@ class Why:
     needed: int | None = None
     left: int | None = None
     per_day: int | None = None
+    per_minute: int | None = None
 
 
 @dataclass(frozen=True)
@@ -441,6 +448,23 @@ class Rules:
         run.asked_at = now
         came, run.came = run.came, []
         return came
+
+    def held_back(self, run: Run, now: float) -> Why | None:
+        """Why none of the tiles a run waits for is on its way, while Curio
+        holds them back by itself: the service is paused, its minute is full,
+        or each is asked for again a little later, since its request failed.
+        None while one is on its way, and for a run that waits for nothing, or
+        only for its turn."""
+        if run.out or not run.waiting:
+            return None
+        host, service = self._host(run.photo), run.photo.service
+        if host.is_paused(now):
+            return host.pause.why(now)
+        if host.full_until(service, now) is not None:
+            return Why(FULL, per_minute=service.per_minute)
+        if all(want.not_before > now for want in run.waiting.values()):
+            return Why(AGAIN)
+        return None
 
     def end(self, run: Run, now: float) -> None:
         """A run's caller is done with it."""

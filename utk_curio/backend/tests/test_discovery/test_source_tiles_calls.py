@@ -19,7 +19,7 @@ from flask import Flask
 
 from utk_curio.backend.app.collaboration.owner_calls import TOKEN_HEADER, OwnerCallFailed
 from utk_curio.backend.app.common.asker import Asker
-from utk_curio.backend.app.discovery.application import source_tiles, tile_home
+from utk_curio.backend.app.discovery.application import source_tiles, tile_home, tile_rules
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import (
@@ -164,6 +164,13 @@ class TestFromAnywhere:
         assert source_tiles.begin(PHOTO, VISITOR, row(3)).refused == why
         assert len(service.asked) == 1
 
+    def test_a_run_whose_tiles_are_held_back_is_told_why(self, anywhere, example, service, monkeypatch):
+        example(limits={"tilesPerMinute": 1})
+        begun = source_tiles.begin(PHOTO, ONE, row(2))
+        assert source_tiles.ask(begun.run, row(2)) == Came({row(1)[0]: HELD})
+        monkeypatch.setattr(tile_home, "ASK_S", 0.05)
+        assert source_tiles.ask(begun.run) == Came(held_back=Why(tile_rules.FULL, per_minute=1))
+
     @pytest.mark.parametrize("photo, tile, words", [
         (PhotoId("source.example.none@1", "photo"), None, "no Discovery Catalog source 'source.example.none@1'"),
         (PhotoId("../secrets", "photo"), None, "../secrets"),
@@ -298,7 +305,8 @@ class TestTheRoute:
         answer = _asked(client, "ask", asked)
         assert answer.status_code == 200
         assert answer.get_json() == {
-            "ok": True, "result": {"here": {}, "none": [], "missing": {}, "over": {"code": "left"}},
+            "ok": True,
+            "result": {"here": {}, "none": [], "missing": {}, "over": {"code": "left"}, "held_back": None},
         }
         assert _asked(client, "ask", asked, token=None).status_code == 403
         assert _asked(client, "ask", asked, token="another secret").status_code == 403

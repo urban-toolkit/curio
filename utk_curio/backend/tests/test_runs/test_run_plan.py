@@ -86,6 +86,12 @@ def test_ancestors_follow_data_edges_only():
     ("curio.builtin/autk-grammar", EMPTY_DATA_SPEC, "browser"),
     ("curio.builtin/autk-grammar", DRAW_AND_LOAD_SPEC, "browser"),
     ("curio.builtin/autk-grammar", DRAW_AND_COMPUTE_SPEC, "browser"),
+    # Nobody has written it: it draws the map Curio starts it with.
+    ("curio.builtin/autk-grammar", "", "forward"),
+    ("curio.builtin/autk-grammar@1", "{}", "forward"),
+    # Its package ships its document, which it does not hold yet.
+    ("curio.media/mosaic-map", "", "browser"),
+    ("curio.media/mosaic-map", RENDER_SPEC, "forward"),
     # Its code calls the built-in package's spatial_join: a run joins.
     ("curio.builtin/spatial-join", "", "run"),
     ("curio.builtin/spatial-join@1", "from spatial_join import spatial_join\n\n"
