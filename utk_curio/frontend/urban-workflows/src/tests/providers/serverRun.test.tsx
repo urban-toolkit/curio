@@ -342,27 +342,56 @@ describe("a run started on the canvas", () => {
     expect(willRun.has("count")).toBe(true);
   });
 
-  it("keeps the inputs a step read, so a play runs its node again once it reads another output", async () => {
+  /**
+   * a, b, c and d, each feeding the next, after a Run All. *play* plays a node
+   * on the server, which runs *ran*: the nodes whose results the canvas handed
+   * over for reuse.
+   */
+  async function chainThatRan() {
     const live = stream();
-    api.start.mockResolvedValue(run("r1", [step("join"), step("reader", { level: 1 })]));
-    const edges = [{ id: "join->reader", source: "join", target: "reader" }];
-    const { hook, deps, node } = harness([{ id: "join", data: { code: "return input_0" } }, { id: "reader" }], edges);
-    await act(async () => { await hook.result.current.startRun(); });
-    const table = (path: string) => ({ path, dataType: "dataframe" });
-    live.emit({
-      kind: "step_finished", nodeId: "join", status: "ok",
-      reply: { input: { path: [table("a-1"), table("b-1")], dataType: "outputs" }, output: table("join-1") },
+    const chain = ["a", "b", "c", "d"];
+    const edges = chain.slice(1).map((target, i) => ({ id: `${chain[i]}->${target}`, source: chain[i], target }));
+    const { hook, deps, node } = harness(chain.map((id) => ({ id, data: { code: "return 1" } })), edges);
+    // As the canvas hands an output on: kept for a play to reuse, and the next node's input.
+    deps.applyNewOutput.mockImplementation((made: any) => {
+      deps.outputsRef.current = [...deps.outputsRef.current.filter((o) => o.nodeId !== made.nodeId), made];
+      edges.filter((edge) => edge.source === made.nodeId).forEach((edge) => { node(edge.target)!.data.input = made.output; });
     });
-
-    const runsAgain = (...inputs: any[]) => {
-      node("join")!.data.input = { dataType: "outputs", data: inputs };
-      return nodesToRunUpTo(
-        "reader", [node("join"), node("reader")] as any, edges as any, deps.emittedForInputRef.current,
-      ).willRun.has("join");
+    let runs = 0;
+    const play = async (target: string | undefined, ran: string[]) => {
+      runs += 1;
+      api.start.mockResolvedValue(run(`r${runs}`, ran.map((id) => step(id))));
+      await act(async () => { await hook.result.current.startRun(target); });
+      for (const nodeId of ran) {
+        live.emit({
+          kind: "step_finished", nodeId, status: "ok",
+          reply: { input: node(nodeId)!.data.input, output: { path: `${nodeId}-${runs}`, dataType: "dataframe" } },
+        });
+      }
+      expect(api.start).toHaveBeenCalledTimes(runs);
+      return Object.keys(api.start.mock.calls[runs - 1][1].reuse ?? {}).sort();
     };
-    // The second came through a Data Pool, which hands its rows on.
-    expect(runsAgain(table("a-1"), { dataType: "dataframe", data: { x: [1] }, filename: "b-1" })).toBe(false);
-    expect(runsAgain(table("a-1"), table("b-2"))).toBe(true);
+    await play(undefined, chain);
+    return { play, node };
+  }
+
+  it("hands a play every result above its node, also once a node among them ran again with nothing changed", async () => {
+    const { play } = await chainThatRan();
+    expect(await play("d", ["d"])).toEqual(["a", "b", "c"]);
+
+    expect(await play("b", ["b"])).toEqual(["a"]);
+
+    expect(await play("d", ["d"])).toEqual(["a", "b", "c"]);
+  });
+
+  it("hands a play no result made from code a node above it no longer ran, until it is made again", async () => {
+    const { play, node } = await chainThatRan();
+    node("b")!.data.code = "return 2";
+    expect(await play("b", ["b"])).toEqual(["a"]);
+
+    expect(await play("d", ["c", "d"])).toEqual(["a", "b"]);
+
+    expect(await play("d", ["d"])).toEqual(["a", "b", "c"]);
   });
 
   it("files a run's entry with the code the run started with, not code typed while it ran", async () => {

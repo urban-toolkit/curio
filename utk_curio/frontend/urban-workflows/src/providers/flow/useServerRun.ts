@@ -11,7 +11,7 @@
 // it if it is still going, and offers to finish it when it waits for a tab. An
 // open canvas follows the same way a run a program starts (`followStarted`).
 import React, { useEffect, useRef, useState } from "react";
-import type { Node, ReactFlowInstance } from "reactflow";
+import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import type { useToastContext } from "../ToastProvider";
 import { ACTIVE_RUN_STATUSES, runsApi } from "../../services/runs/runsApi";
 import type { Run, RunEvent, RunStatus } from "../../services/runs/runsApi";
@@ -19,6 +19,7 @@ import { serverWroteEnd, startOnceItEnds } from "../../services/runs/runStarts";
 import type { NodeOutput } from "../../hook/useNodeState";
 import type { DatasetInstallWarning } from "../../api/projectsApi";
 import type { IOutput } from "./flowTypes";
+import { madeFrom, type Emitted } from "./runLevels";
 import type { PlayAllState } from "./usePlayAll";
 import { useStepOutcomes, type StepOutcomes } from "./useStepOutcomes";
 import { runKeysOf } from "../../utils/references/runKeys";
@@ -65,6 +66,8 @@ interface FollowedRun {
      * follow it; a result is stamped with its node's.
      */
     runKeys: Map<string, string>;
+    /** The connections then, which say with the run keys what made a result. */
+    edges: Edge[];
     /**
      * Each node's code when the run started, which its entry in the history
      * names: typing while the run goes is the node's next change. Null for a
@@ -102,7 +105,7 @@ export function useServerRun({
     markNodeErroredRef: React.MutableRefObject<(nodeId: string) => void>;
     playNodes: PlayNodes;
     playAllStateRef: React.MutableRefObject<PlayAllState | null>;
-    emittedForInputRef: React.MutableRefObject<Map<string, unknown>>;
+    emittedForInputRef: React.MutableRefObject<Map<string, Emitted>>;
     outputsRef: React.MutableRefObject<IOutput[]>;
     workflowNameRef: React.MutableRefObject<string>;
     nodeExecProv: (...args: any[]) => void;
@@ -139,7 +142,7 @@ export function useServerRun({
     // passes none (a test) gets this hook's own.
     const own = useStepOutcomes({
         reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-        markNodeExecutedRef, markNodeErroredRef, emittedForInputRef, workflowNameRef, nodeExecProv,
+        markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
     });
     const { showOnNode, showResult, showSkipped } = outcomes ?? own;
 
@@ -154,6 +157,8 @@ export function useServerRun({
             showResult(nodeId, change, {
                 live: run.startedHere, runKey: run.runKeys.get(nodeId), code: run.codes?.get(nodeId),
             });
+            const emitted = emittedForInputRef.current;
+            emitted.set(nodeId, { ...emitted.get(nodeId), madeFrom: madeFrom(nodeId, run.edges, run.runKeys) });
         }
         else if (change.kind === "skipped") showSkipped(nodeId, change.reason);
         else showOnNode(nodeId, { code: "error", content: STOPPED_MESSAGE });
@@ -251,6 +256,7 @@ export function useServerRun({
             played,
             targets: record.targetNodeIds?.length ? record.targetNodeIds : null,
             runKeys,
+            edges: reactFlow.getEdges(),
             codes,
             controller: new AbortController(),
             done: false,

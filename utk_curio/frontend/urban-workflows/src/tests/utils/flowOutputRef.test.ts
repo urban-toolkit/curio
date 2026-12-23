@@ -1,5 +1,4 @@
 import {
-  artifactIds,
   flowOutputRefFromRaw,
   normalizeFlowInput,
   executionInputRef,
@@ -143,22 +142,6 @@ describe('sandboxArtifactId', () => {
       dataset: '1780437932988_443646f8_output.parquet',
       dataType: 'dataframe',
     })).toBe('1780437932988_443646f8_output.parquet');
-  });
-});
-
-describe('artifactIds', () => {
-  test("names the same outputs in a node's several inputs and in the reply of the run that read them", () => {
-    const rows = { dataType: 'dataframe', data: { a: [1] }, filename: 'art_2' };
-    expect(artifactIds({ dataType: 'outputs', data: [{ path: 'art_1' }, rows] })).toEqual(['art_1', 'art_2']);
-    expect(artifactIds({ dataType: 'outputs', path: [{ path: 'art_1' }, { path: 'art_2' }] }))
-      .toEqual(['art_1', 'art_2']);
-  });
-
-  test('names one output by its id, and none for inline rows or no input', () => {
-    expect(artifactIds({ path: 'art_1', dataType: 'dataframe' })).toEqual(['art_1']);
-    for (const unnamed of [{ dataType: 'geodataframe', data: {} }, '', undefined]) {
-      expect(artifactIds(unnamed)).toEqual([]);
-    }
   });
 });
 

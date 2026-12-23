@@ -300,13 +300,12 @@ function Canvas({ data }: { data: any }) {
   const [isRunActive, setIsRunActiveState] = React.useState(false);
   const [serverRunActive, setServerRunActive] = React.useState(false);
   const [, setOutputs] = React.useState<IOutput[]>([]);
-  const outputsRef = React.useRef<IOutput[]>([]);
   const playAllStateRef = React.useRef<PlayAllState | null>(null);
   const flushInstallSyncRef = React.useRef(() => {});
   const markNodeErroredRef = React.useRef((nodeId: string) => { mockMarkNodeErrored(nodeId); });
   const markNodeExecutedRef = React.useRef((_nodeId: string) => {});
   const scheduleInstallSyncRef = React.useRef((_nodeId: string) => {});
-  const emittedForInputRef = React.useRef(new Map<string, unknown>());
+  const emittedForInputRef = React.useRef(new Map());
   const reactFlow = React.useMemo(() => ({
     getNodes: () => nodesRef.current,
     getEdges: () => EDGES,
@@ -323,7 +322,7 @@ function Canvas({ data }: { data: any }) {
     markNodeErroredRef, setNodes, emittedForInputRef,
   });
   const { applyNewOutput } = useApplyOutput({
-    propagateDownstreamInputs: handedDownstream, emittedForInputRef, reactFlow, outputsRef, setOutputs,
+    propagateDownstreamInputs: handedDownstream, emittedForInputRef, reactFlow, setOutputs,
     markNodeExecutedRef, scheduleInstallSyncRef, signalNodeExecDone,
   });
   canvas.applyNewOutput = applyNewOutput;

@@ -23,6 +23,7 @@ import { useGraphEdits, type AppliedCodeDoc } from "./flow/useGraphEdits";
 import { useDashboardPins, useDashboardPinSave } from "./flow/useDashboardPins";
 import { usePlayAll } from "./flow/usePlayAll";
 import type { PlayAllState } from "./flow/usePlayAll";
+import type { Emitted } from "./flow/runLevels";
 import { useApplyOutput } from "./flow/useApplyOutput";
 import { useInteractions } from "./flow/useInteractions";
 import { useSelectionTags, type SelectionTagRoom } from "./flow/useSelectionTags";
@@ -249,10 +250,9 @@ const FlowProvider = ({
     // Data Pool never records a success on node.data.output, so this is how
     // playNodesUpTo tells it is current (#479): its input is
     // still the object it emitted for. Every delivery builds a new one.
-    // A step of a run on the server sets the input its reply names, and a load
-    // the outputs the canvas then holds: a Play runs a node again once its
-    // input names an output its result was not made from.
-    const emittedForInputRef = useRef(new Map<string, unknown>());
+    // Beside it, what made the results the node read then (runLevels.madeFrom),
+    // which a load sets too for each result it restores.
+    const emittedForInputRef = useRef(new Map<string, Emitted>());
     const markNodeExecutedRef = useRef<(nodeId: string) => void>(() => {});
     const markNodeStaleRef = useRef<(nodeId: string) => void>(() => {});
     const markNodeErroredRef = useRef<(nodeId: string) => void>(() => {});
@@ -415,7 +415,7 @@ const FlowProvider = ({
     });
 
     const { applyNewOutput, hydrateRestoredOutputs } = useApplyOutput({
-        propagateDownstreamInputs, emittedForInputRef, reactFlow, outputsRef, setOutputs,
+        propagateDownstreamInputs, emittedForInputRef, reactFlow, setOutputs,
         markNodeExecutedRef, scheduleInstallSyncRef, signalNodeExecDone,
     });
 
@@ -464,6 +464,7 @@ const FlowProvider = ({
         docBridgeRef,
         flushOutputsRef: flushInstallSyncRef,
         recordSourcesRef: savePinChangeRef,
+        emittedForInputRef,
     });
 
     markNodeExecutedRef.current = workflowOps.markNodeExecuted;
@@ -578,7 +579,7 @@ const FlowProvider = ({
     // canvas's runs and a dashboard viewer's.
     const stepOutcomes = useStepOutcomes({
         reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-        markNodeExecutedRef, markNodeErroredRef, emittedForInputRef, workflowNameRef, nodeExecProv,
+        markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
     });
     const serverRun = useServerRun({
         reactFlow, setNodes, showToast,
