@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import csv
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
 
@@ -131,18 +131,24 @@ def catalog_datasets() -> list[CatalogDataset]:
 CORPUS = Path(__file__).resolve().parent / "test_discovery" / "fixtures"
 
 
-def bucket_source(dataset: CatalogDataset):
-    """The Discovery source a committed collection's files are in, when it is
-    a bucket: read through its mount where the deployment mounts it, and once
-    **Cache files** has copied them elsewhere. None for every other dataset,
-    a folder's collection, whose files are on this machine, among them."""
+def _source_of(dataset: CatalogDataset):
+    """The Discovery source a committed collection is of. None for every other
+    dataset."""
     if dataset.manifest.format != "collection":
         return None
     from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
     from utk_curio.backend.app.discovery.infrastructure.storage import source_dir
 
-    source = load_source_manifest(source_dir((dataset.manifest.collection or {})["sourceId"]))
-    if source.provider.type == "folder" or source.is_service:
+    return load_source_manifest(source_dir((dataset.manifest.collection or {})["sourceId"]))
+
+
+def bucket_source(dataset: CatalogDataset):
+    """The Discovery source a committed collection's files are in, when it is
+    a bucket: read through its mount where the deployment mounts it, and once
+    **Cache files** has copied them elsewhere. None for every other dataset,
+    a folder's collection, whose files are on this machine, among them."""
+    source = _source_of(dataset)
+    if source is None or source.provider.type == "folder" or source.is_service:
         return None
     return source
 
@@ -150,6 +156,20 @@ def bucket_source(dataset: CatalogDataset):
 def bucket_collections() -> list[CatalogDataset]:
     """Every committed collection whose files are in a bucket (:func:`bucket_source`)."""
     return [dataset for dataset in catalog_datasets() if bucket_source(dataset) is not None]
+
+
+def photo_of(dataset: CatalogDataset):
+    """A committed photo that its service gives as map tiles, as its source's
+    manifest has it: the Discovery source, and the photo there. None for every
+    other dataset."""
+    source = _source_of(dataset)
+    photo = source.resource(dataset.manifest.collection["resource"]) if source is not None else None
+    return (source, photo) if photo is not None and photo.request is not None else None
+
+
+def committed_photos() -> list[CatalogDataset]:
+    """Every committed photo that comes as map tiles (:func:`photo_of`)."""
+    return [dataset for dataset in catalog_datasets() if photo_of(dataset) is not None]
 
 
 def recorded_bucket(source, resource: str) -> tuple[dict[str, int], set[str]]:
@@ -546,6 +566,18 @@ def _collection_expectations(data_file: Path) -> dict[str, str]:
     }
 
 
+# A photo of map tiles is one row with no file: its consumer reads the tile the
+# photo is shown by, and CURIO_E2E_READABLE is 1 once that tile's file is there.
+_PHOTO_TRANSFORM = '''import os
+
+tiles = curio_load_tiles(input_0, tiles=["{tile}"], zoom={zoom}, most=1)
+print("CURIO_E2E_ROWS=%d;" % len(input_0))
+print("CURIO_E2E_KINDS=%s;" % ",".join(sorted(set(input_0["kind"]))))
+print("CURIO_E2E_READABLE=%d;" % sum(1 for p in tiles["path"] if p and os.path.isfile(p)))
+return tiles
+'''
+
+
 # A NetCDF file's loader holds an xarray Dataset, which no node output can
 # carry, so the loader describes it: each data variable, its dimensions and
 # shape, and how many of its values are finite, proof that the values were read
@@ -711,6 +743,11 @@ def plan_for(dataset: CatalogDataset) -> FormatPlan:
         )
     if dataset.manifest.format == "geojson" and _only_points(dataset.data_file):
         return GEOJSON_POINTS_PLAN
+    if photo := photo_of(dataset):
+        from utk_curio.backend.app.discovery.domain.request_form import picture_tile
+
+        tile = picture_tile(photo[1].request.tile)
+        return replace(plan, transform_code=_PHOTO_TRANSFORM.format(tile=tile.tile_id, zoom=tile.z))
     return plan
 
 

@@ -162,7 +162,7 @@ Code Quality: GitHub's CodeQL code quality analysis runs on every push to main a
 - `scripts/sync_autk_schema.py`: vendors the Autark grammar schema from its release on npm; `--check` compares it with the release its record names.
 - `scripts/validate_trill.py`: validates dataflow JSON against `docs/schemas/trill.v1.json`.
 - Release (`publish-pip-to-pypi.yml`): the catalog files the pip package leaves out are those the dataset and model package manifests name in `downloadOnFirstUse`, read by `utk_curio/shipped.py` and fetched on first use by `utk_curio/backend/app/datasets/infrastructure/left_out_files.py`; `scripts/record_left_out_files.py` records them; `scripts/check_dist_sizes.py` fails a wheel or sdist over PyPI's 100 MiB limit; `setup.py` lists the wheel's packages, puts the shipped folders in it at `utk_curio/_shipped/` (`utk_curio/shipped.py`), copies the root `package.json` and `package-lock.json` into it (`utk_curio/sandbox/nodejs/`), and leaves the named files out of both archives (its `egg_info`).
-- Example builders: `scripts/build_example_*.py`. Test fixtures: `scripts/record_discovery_fixtures.py` and the `generate_*_fixture.py` scripts. CI helpers: `scripts/ci_*.py` and the shard balancers `e2e_*.py`, `unit_durations.py`.
+- Example builders: `scripts/build_example_*.py`; `scripts/build_photo_dataset.py` writes an aerial photo of the Discovery Catalog into `datasets/`. Test fixtures: `scripts/record_discovery_fixtures.py` and the `generate_*_fixture.py` scripts. CI helpers: `scripts/ci_*.py` and the shard balancers `e2e_*.py`, `unit_durations.py`.
 
 ## Big files
 

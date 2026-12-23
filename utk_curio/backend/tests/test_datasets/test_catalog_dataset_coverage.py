@@ -26,10 +26,12 @@ import pytest
 
 from utk_curio.backend.tests._support.left_out_files import shipped_catalog_bytes
 from utk_curio.backend.tests.dataset_catalog_coverage import (
+    CORPUS,
     CatalogDataset,
     bucket_source,
     catalog_datasets,
     expected_markers,
+    photo_of,
     plan_for,
     recorded_bucket,
 )
@@ -140,14 +142,24 @@ def test_dataset_parses_and_yields_expectations(dataset: CatalogDataset):
         import pyarrow.parquet as pq
 
         from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+        from utk_curio.backend.app.discovery.domain.request_form import picture_tile
         from utk_curio.backend.app.discovery.infrastructure.storage import source_dir, storage_root
+        from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
+        from utk_curio.backend.app.discovery.providers import build_service
 
         block = dataset.manifest.collection or {}
         table = pq.read_table(dataset.data_file, columns=["relpath", "bytes"])
         relpaths = table.column("relpath").to_pylist()
         assert relpaths, "a collection needs at least one file"
         bucket = bucket_source(dataset)
-        if bucket is None:
+        if photo := photo_of(dataset):
+            # A photo of map tiles names no file: the recorded corpus serves
+            # the tile the browser case reads.
+            source, resource = photo
+            corpus = FixtureDiscoveryTransport(CORPUS)
+            read = build_service(source, corpus).tile_address(resource, picture_tile(resource.request.tile))
+            assert read in corpus.index, f"the tile {dataset.dataset_id} is shown by was not recorded: {read}"
+        elif bucket is None:
             root = storage_root(load_source_manifest(source_dir(block["sourceId"])))
             missing = [r for r in relpaths if not (root / r).is_file()]
             assert not missing, f"{dataset.dataset_id} indexes files its source does not hold: {missing}"

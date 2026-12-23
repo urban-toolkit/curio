@@ -277,6 +277,7 @@
  "tests.test_frontend.test_dataset_catalog_datasets_e2e::test_dataset_loads_and_feeds_a_consumer[chromium-data.cityofchicago.neighborhoods]": 17.5,
  "tests.test_frontend.test_dataset_catalog_datasets_e2e::test_dataset_loads_and_feeds_a_consumer[chromium-data.cityofchicago.red-light-violations]": 15.7,
  "tests.test_frontend.test_dataset_catalog_datasets_e2e::test_dataset_loads_and_feeds_a_consumer[chromium-data.cityofchicago.speed-camera-violations]": 15.9,
+ "tests.test_frontend.test_dataset_catalog_datasets_e2e::test_dataset_loads_and_feeds_a_consumer[chromium-data.cookcounty.aerial-photo-2025]": 15.0,
  "tests.test_frontend.test_dataset_catalog_datasets_e2e::test_dataset_loads_and_feeds_a_consumer[chromium-data.curio.chicago-loop-layers]": 12.1,
  "tests.test_frontend.test_dataset_catalog_datasets_e2e::test_dataset_loads_and_feeds_a_consumer[chromium-data.curio.example-bike-route-factors]": 13.3,
  "tests.test_frontend.test_dataset_catalog_datasets_e2e::test_dataset_loads_and_feeds_a_consumer[chromium-data.curio.example-building-carbon]": 11.8,

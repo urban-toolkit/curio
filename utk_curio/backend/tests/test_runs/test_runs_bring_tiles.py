@@ -35,6 +35,7 @@ from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, linked, names_of
 from utk_curio.backend.tests._support.tile_service import PICTURE, picture_of
+from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
     alice,
@@ -65,6 +66,9 @@ from utk_curio.common.tile_grid import tile_of_id
 
 #: The bytes of the four tiles each run here reads.
 FOUR = 4 * len(PICTURE.data)
+
+#: The photos the Data Catalog ships.
+COMMITTED = committed_photos()
 
 
 @pytest.fixture()
@@ -594,6 +598,49 @@ def test_a_run_of_an_examples_photo_adds_its_tiles_to_nobodys(
     assert [body["tiles"] for body in sandbox.runs] == [examples.sent] * 2
     assert calls.askers == [_account(alice), _account(bob)] and _used(alice, bob) == [0, 0]
     assert len(service.asked) == 4, "a tile was downloaded for each account"
+
+
+@pytest.fixture(params=COMMITTED, ids=[dataset.dataset_id for dataset in COMMITTED])
+def committed(request, service, monkeypatch) -> SimpleNamespace:
+    """A photo the Data Catalog ships, whose source ships with it."""
+    monkeypatch.setenv(storage.ENV_ROOT, str(SHIPPED_ROOT))
+    dataset = request.param
+    row = {"id": dataset.dataset_id, "path": str(dataset.data_file)}
+    return _of(dataset.dataset_id, dataset.manifest.collection["sourceId"], row=row)
+
+
+def test_a_shipped_photos_tiles_come_for_everyone_and_are_added_to_nobodys(
+    client, alice, alices, guest, committed, sandbox, service, calls,
+):
+    """For an account, before and after its store has the copy that opening a
+    dataflow leaves there, for a hosted guest, and for a visitor at a
+    dashboard."""
+    from utk_curio.backend.app.datasets.seed import ensure_dataflow_datasets_installed
+
+    folder = f"{committed.id}@1"
+    dashboard = _a_dataflow(client, alices, committed.code, drawn=True)
+    _play(client, alices, committed.code)
+    ensure_dataflow_datasets_installed(
+        tile_runs.key_of(alice), {"dataflow": {"datasets": [{"datasetId": committed.id, "dirName": folder}]}})
+    assert dataset_dir(tile_runs.key_of(alice), folder).is_dir()
+    _play(client, alices, committed.code)
+    _play(client, GUESTS_TOKEN, committed.code, address=ADDRESS)
+    _shown(client, dashboard, _open(client, dashboard))
+
+    assert [body["tiles"] for body in sandbox.runs] == [committed.sent] * 4
+    assert calls.askers == [_account(alice)] * 2 + [Asker(f"address:{ADDRESS}", True)] * 2
+    assert _used(alice, guest) == [0, 0] and len(service.asked) == 4
+
+
+def test_a_run_finds_a_shipped_photo_by_its_row(client, alices, committed, sandbox, service):
+    """Which comes in on a circle."""
+    sandbox.rows["photo"] = tile_runs.row_of(committed.row)
+    code = code_of("input_0", committed.tiles)
+
+    _play(client, alices, code, input={"path": "photo", "dataType": "dataframe"})
+
+    [body] = sandbox.runs
+    assert body["tiles"] == asked_for(code, committed.id, committed.sent[committed.id]["store"], committed.tiles)
 
 
 @pytest.fixture()
