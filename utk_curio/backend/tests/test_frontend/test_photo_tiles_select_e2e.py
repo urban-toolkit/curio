@@ -76,6 +76,7 @@ from .test_photo_tiles_map_e2e import (
     _play_and_save,
     _spec,
     _tiles_lit,
+    _under_the_squares,
 )
 from .test_selection_tags_e2e import _open_tab
 from .utils import (
@@ -148,10 +149,12 @@ def _opens_on(page, tile: Tile, when: str) -> None:
         f"off, not {fits.width * fits.metres:,.0f} m about the middle of the tile {tile.tile_id}")
 
 
-def _are_lit_on_the_photo(page, photo: PhotoService, tiles: list[Tile], when: str) -> None:
+def _are_lit_on_the_photo(page, photo: PhotoService, tiles: list[Tile], when: str, *, over: tuple | list = ()) -> None:
     """*tiles*, and no other, are selected on the map of *photo* *when*: the map
     says so, and its canvas shows the photo, with the color of what is selected
-    laid over those tiles and no other."""
+    laid over those tiles and no other. Whatever else the map draws *over* the
+    photo, each named by its west, south, east and north in Web Mercator metres,
+    is left out."""
     ids, zoom = _ids(tiles), tiles[0].z
     # A pointer left over the map can light the tile under it.
     park_pointer(page, bare=True)
@@ -162,15 +165,16 @@ def _are_lit_on_the_photo(page, photo: PhotoService, tiles: list[Tile], when: st
         view = _standing(page, MAP, canvas.shape[1::-1])
         bare = photo.seen(view, drawn["tiles"]["zoom"])[..., :3]
         columns, rows = view.tiles(zoom)
+        free = ~_under_the_squares(view, over)
         shown, seen, own = [], [], []
         for y in np.unique(rows.astype(int)):
             for x in np.unique(columns.astype(int)):
                 # A tenth of the tile is left out along each of its edges, where its outline is drawn.
-                inside = np.ix_(np.abs(rows - y - 0.5) < 0.4, np.abs(columns - x - 0.5) < 0.4)
-                if canvas[inside].size >= 3 * FEWEST:
+                inside = (np.abs(rows - y - 0.5) < 0.4)[:, None] & (np.abs(columns - x - 0.5) < 0.4) & free
+                if inside.sum() >= FEWEST:
                     shown.append(Tile(zoom, int(x), int(y)))
-                    seen.append(canvas[inside].reshape(-1, 3).mean(axis=0))
-                    own.append(bare[inside].reshape(-1, 3).mean(axis=0))
+                    seen.append(canvas[inside].mean(axis=0))
+                    own.append(bare[inside].mean(axis=0))
         return _wrongly_lit(shown, np.array(seen), np.array(own), ids, drawn["highlightColor"], near=NEAR)
 
     _canvas_shows(page, MAP, wrong, when)

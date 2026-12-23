@@ -156,12 +156,14 @@ def _place(square: tuple, view: MapView) -> tuple[float, float, float, float]:
     return *view.pixel(west, north), *view.pixel(east, south)
 
 
-def _under_the_squares(view: MapView) -> np.ndarray:
-    """Which pixels of *view* a square may cover, its lines included."""
+def _under_the_squares(view: MapView, squares: tuple | list = SQUARES) -> np.ndarray:
+    """Which pixels of *view* one of *squares* may cover, its lines included."""
     covered = np.zeros((view.height, view.width), bool)
-    for square in SQUARES:
+    for square in squares:
         left, top, right, bottom = _place(square, view)
-        covered[math.floor(top) - 3:math.ceil(bottom) + 3, math.floor(left) - 3:math.ceil(right) + 3] = True
+        # One that reaches past the canvas is cut off at its edges.
+        covered[max(math.floor(top) - 3, 0):max(math.ceil(bottom) + 3, 0),
+                max(math.floor(left) - 3, 0):max(math.ceil(right) + 3, 0)] = True
     return covered
 
 
