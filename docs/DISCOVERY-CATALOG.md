@@ -25,7 +25,7 @@ This guide is in eight parts, plus operator notes:
 The unit of this catalog is a **source**. A source is not a dataset. There are five kinds:
 
 - **A portal**, such as a city's open data site. Its datasets are found live, when you search it, and you download the ones you want.
-- **A storage source**: a folder on the Curio machine, a public S3 bucket, or a Hugging Face dataset repository. Its manifest declares its **resources**, and how the files of each are organized, the way a portal's manifest declares its endpoints. Curio lists what the manifest declares and never guesses a layout.
+- **A storage source**: a folder on the Curio machine, a public S3 bucket, or a Hugging Face dataset repository. Its manifest declares its **resources**, and how the files of each are organized. Curio lists what the manifest declares and never guesses a layout.
 - **A service**, such as OpenStreetMap, Mapillary or Google Street View. It has nothing to browse: you say where (an area) and what (one of the resources its manifest declares, such as Buildings or Street-level images), and it answers with one download.
 - **An endpoint**: a photo of tiles, which is an aerial photo its service gives as map tiles, such as Cook County's. You add the whole photo in one click, which downloads nothing, and a node downloads the tiles it reads ([Aerial photos as map tiles](#aerial-photos-as-map-tiles)).
 - **A model source**, **Hugging Face models**. You search it as you search a portal, and **Add to Model Catalog** puts a model in your [Model Catalog](MODEL-CATALOG.md), for a node to run.
