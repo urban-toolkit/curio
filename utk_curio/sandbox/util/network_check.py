@@ -110,6 +110,10 @@ class _Groups:
         a, b = self.of(a), self.of(b)
         self.parent[max(a, b)] = min(a, b)
 
+    def of_each(self) -> list:
+        """The group of each line, in the lines' order."""
+        return [self.of(line) for line in range(len(self.parent))]
+
 
 class Network:
     """The lines of one layer, *own*: an array of ``LineString`` and
@@ -257,11 +261,7 @@ def problems_and_groups(network: Network, tolerance: float) -> tuple:
 
     tree = network.tree
     twins, goes = _duplicates(network, tree, tolerance)
-    groups = _Groups(len(network))
-    order = np.argsort(network.corner, kind="stable")
-    same = np.flatnonzero(np.diff(network.corner[order]) == 0)
-    for a, b in zip(network.line_of[order[same]].tolist(), network.line_of[order[same + 1]].tolist()):
-        groups.join(a, b)
+    groups = _sharing_corners(network)
     for pair in twins:
         groups.join(*pair)
 
@@ -284,8 +284,31 @@ def problems_and_groups(network: Network, tolerance: float) -> tuple:
     places = network.on_the_globe([problem.pop("xy") for problem in found])
     for problem, (lon, lat) in zip(found, places.tolist()):
         problem["at"] = [round(lon, 6), round(lat, 6)]
-    return {"problems": found, "openEnds": open_ends, "lines": len(named)}, [
-        groups.of(line) for line in range(len(network))]
+    return {"problems": found, "openEnds": open_ends, "lines": len(named)}, groups.of_each()
+
+
+def _sharing_corners(network: Network) -> _Groups:
+    """The lines of *network*, those that share a corner joined."""
+    groups = _Groups(len(network))
+    order = np.argsort(network.corner, kind="stable")
+    same = np.flatnonzero(np.diff(network.corner[order]) == 0)
+    for a, b in zip(network.line_of[order[same]].tolist(), network.line_of[order[same + 1]].tolist()):
+        groups.join(a, b)
+    return groups
+
+
+def joined(network: Network) -> list:
+    """The group each line of *network* is in, by number, where only a corner
+    two lines share joins them, or an end of one that lies on the other: not a
+    crossing, a gap or a line drawn twice, which a check takes for mended as it
+    tells the parts (:func:`problems_and_groups`)."""
+    import shapely
+
+    groups = _sharing_corners(network)
+    end, line = _pairs(network.tree, shapely.points(network.xy[network.ends]), "dwithin", distance=ON_A_LINE)
+    for a, b in zip(network.line_of[network.ends[end]].tolist(), line.tolist()):
+        groups.join(a, b)
+    return groups.of_each()
 
 
 # ── one line drawn twice ─────────────────────────────────────────────────────
@@ -525,7 +548,7 @@ def _parts(network: Network, groups: _Groups, edge) -> list:
     the longest, how far it is from that one, and between which two lines."""
     import shapely
 
-    names, group = np.unique([groups.of(line) for line in range(len(network))], return_inverse=True)
+    names, group = np.unique(groups.of_each(), return_inverse=True)
     if len(names) < 2:
         return []
     lengths = np.bincount(group, weights=network.lengths)

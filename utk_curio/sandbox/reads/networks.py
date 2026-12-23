@@ -675,7 +675,7 @@ def fix(layers: MapLayers, ask) -> dict:
     A line one adds carries the values of the line it was cut from, so none of
     them is for an agent to read. The edits go through the node's own function
     first: the layer must come out with the lines the fixes leave."""
-    from utk_curio.sandbox.util import feature_edits, feature_edits_code, network_fix
+    from utk_curio.sandbox.util import feature_edits, feature_edits_code, network_check, network_fix
 
     fixes, by = _fixes_of(ask), ask.get("by")
     if not isinstance(by, str) or not by:
@@ -716,7 +716,8 @@ def fix(layers: MapLayers, ask) -> dict:
                        skipped=max(0, skipped - layers.unmatched))
 
     after = lines.found(mending.network)
-    _hold_together(network, before["groups"], mending, after["groups"])
+    _hold_together(before["groups"], after["groups"], mending)
+    _hold_together(network_check.joined(network), network_check.joined(mending.network), mending)
     _hold_to_the_most(layers, lines, network, mending, [
         edit for edit in there if edit["op"] == "remove" and edit.get("enabled") is not False
         and str(edit.get("label") or "").startswith(f"{by}, ")])
@@ -792,10 +793,12 @@ def _same_lines(ids, shapes) -> Counter:
     return Counter(zip(map(_id_key, ids), shapely.to_wkb(list(shapes)).tolist()))
 
 
-def _hold_together(network, before, mending, after) -> None:
-    """Refuse fixes that cut lines off: of each part of *network*, *before*
-    the group of each of its lines, all must be in one of the parts the fixes
-    leave, *after* the group of each of theirs. So they leave no more parts."""
+def _hold_together(before, after, mending) -> None:
+    """Refuse fixes that cut lines off: the lines of one group *before* them,
+    the group of each line of the network, must all be in one group *after*,
+    that of each line they leave. By a check's groups they leave no more parts,
+    and by those of the lines that are joined (``network_check.joined``) they
+    take no two apart that only cross or come near each other then."""
     import numpy as np
 
     lengths, stays = np.bincount(after, weights=mending.network.lengths), {}

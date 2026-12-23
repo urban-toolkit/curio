@@ -3045,7 +3045,7 @@ the dead end {line} is {metres} m long, not under {shorter_than} m
 
 ## network-fix.cuts-off
 
-nothing changed: the fixes would cut lines off that are joined to the rest now: {lines}. Leave out the one that takes away what they hang on, or join them to the rest in the same call.
+nothing changed: the fixes would cut lines off that are joined to the rest now: {lines}. Leave out the one that takes away what they hang on, or ask in the same call, before it, for the snaps and splits that join them to the lines that stay.
 
 ## network-fix.removes-too-much
 

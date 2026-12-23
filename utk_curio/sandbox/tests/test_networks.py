@@ -1130,6 +1130,20 @@ def test_no_call_leaves_more_parts_than_there_were(tmp_path):
     assert answer["after"]["counts"]["part"] == 0
 
 
+def test_no_call_takes_apart_lines_that_are_joined(tmp_path):
+    """Three streets share their corners with the shorter of two lines drawn
+    alike and only cross the longer, so without it none is joined to another,
+    where a check, for which a crossing joins, finds no more parts."""
+    streets = [[(x, -y), (x, 0.8), (x, 40)] for x, y in ((30, 40), (60, 30), (90, 20))]
+    table = _lines([(0, 0), (120, 0)], [(2, 0.8), (30, 0.8), (60, 0.8), (90, 0.8), (118, 0.8)], *streets)
+    copy, splits = _remove("s1", "s0"), [_split(street, "s0") for street in ("s2", "s3", "s4")]
+
+    assert _refused(tmp_path, table, _fix_ask([copy]), editor=_editor()) == (422, "cuts-off", {"lines": ["s3", "s4"], "count": 2})
+    for fixes in ([*splits, copy], [copy, *splits]):
+        answer, _settings, out = _mended(tmp_path, table, *fixes)
+        assert _parts(out) == 1 and set(answer["after"]["counts"].values()) == {0}
+
+
 def test_an_agent_removes_a_tenth_of_a_network_or_three_lines_over_all_its_calls(tmp_path):
     """Its own removals are those its name labels, on the node's list still and
     switched on; a person's do not count. A tenth of a long network is more
