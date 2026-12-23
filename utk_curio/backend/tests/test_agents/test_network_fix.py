@@ -1201,7 +1201,8 @@ def test_a_save_is_undone_while_it_is_on_and_nothing_else_of_the_node_is(app, cl
     assert _undo(client, flow, card, who="bob").get_json()["status"] == "undone"
     assert (_node(flow)["content"], _node(flow)["saveOutputDataset"]) == (typed, False)
 
-    _status, _text, [card] = _fix(app, flow, SAVE)
+    status, text, [card] = _fix(app, flow, SAVE)
+    assert status == "applied", text
     _removed(flow)
     kept = _changes(flow)
     gone = _undo(client, flow, card)
