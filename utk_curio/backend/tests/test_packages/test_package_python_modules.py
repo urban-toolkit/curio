@@ -667,14 +667,14 @@ class TestACopyKeepsTheFunctionsItsCodeCalls:
         built, _ = install_draft("guest", _copy_of("curio.media@1", "mosaic-rasters", needs=needs), replace=False)
         assert built.manifest.package_deps == needs
 
-    def test_its_module_declared_as_a_library_by_an_earlier_save_is_dropped(self, tmp_curio):
+    def test_a_declared_library_named_like_its_functions_module_is_dropped(self, tmp_curio):
         from utk_curio.backend.app.packages.application.factory_install import install_draft
 
         _add_shipped("curio.builtin@1")
-        earlier = _copy_of("curio.builtin@1", "spatial-join")
-        del earlier["savedFrom"]
-        earlier["sources"]["spatial-join"]["code"] = "import numpy\n" + earlier["sources"]["spatial-join"]["code"]
-        built, _ = install_draft("guest", earlier, replace=False)
+        unnamed = _copy_of("curio.builtin@1", "spatial-join")
+        del unnamed["savedFrom"]
+        unnamed["sources"]["spatial-join"]["code"] = "import numpy\n" + unnamed["sources"]["spatial-join"]["code"]
+        built, _ = install_draft("guest", unnamed, replace=False)
         assert built.manifest.python_deps == {"numpy": "*", "spatial_join": "*"}
 
         built, _ = install_draft("guest", _copy_of("curio.builtin@1", "spatial-join"), replace=True)

@@ -14,7 +14,6 @@ from utk_curio.backend.app.packages.builder.factory import (
     FactoryError,
     build_package_archive,
     preserve_unedited_sources,
-    _OF_A_NODE,
     _STARTER_CODE_SENTINEL,
 )
 from utk_curio.backend.app.packages.application.store_install import install_package_from_archive
@@ -365,6 +364,8 @@ def test_every_key_of_a_template_is_the_nodes_or_the_packages():
     """A key added to a template's schema says which it is: one a draft always
     says, one it says where the node has it (``_OF_A_NODE``), which a saved
     node does not take over, or one only the package says, which stays."""
+    from utk_curio.backend.app.packages.builder.factory import _OF_A_NODE
+
     schema = json.loads(
         (Path(__file__).resolve().parents[4] / "docs" / "schemas" / "node-package.v4.json").read_text(encoding="utf-8"),
     )
