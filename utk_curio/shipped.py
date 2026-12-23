@@ -19,11 +19,11 @@ Every reader asks :func:`path`. The layout is decided once, by whether
 ``utk_curio/_shipped/`` exists, never folder by folder: in a pip install,
 ``datasets/`` beside ``utk_curio/`` is Hugging Face's package.
 
-The pip package leaves out the files that a manifest in ``datasets/`` or
-``packages/`` names in ``downloadOnFirstUse``, and a pip install downloads
-each the first time Curio needs it (:func:`downloaded_on_first_use`). The
-release reads them here (``setup.py``, ``scripts/record_left_out_files.py``),
-and so does a running Curio
+The pip package leaves out the files that a manifest in ``datasets/``,
+``discovery/`` or ``packages/`` names in ``downloadOnFirstUse``, and a pip
+install downloads each the first time Curio needs it
+(:func:`downloaded_on_first_use`). The release reads them here (``setup.py``,
+``scripts/record_left_out_files.py``), and so does a running Curio
 (``backend/app/datasets/infrastructure/left_out_files.py``). This module
 imports nothing but the standard library, so the build reads it by its path.
 """
@@ -44,11 +44,12 @@ IN_THE_PACKAGE = PurePosixPath("utk_curio", "_shipped")
 #: The folders Curio ships beside its code, by their name in the repository.
 FOLDERS = ("agents", "datasets", "discovery", "docs", "packages", "scripts", "skills", "vendor")
 
-#: The manifest field that names, by their paths in the folder of a dataset or
-#: model package, the files the pip package leaves out.
+#: The manifest field that names, by their paths in the folder of a dataset,
+#: Discovery Catalog source or model package, the files the pip package leaves
+#: out.
 DOWNLOAD_ON_FIRST_USE = "downloadOnFirstUse"
 #: The folders whose entries' manifests may name them.
-CATALOGS = ("datasets", "packages")
+CATALOGS = ("datasets", "discovery", "packages")
 
 
 def root(code_root=None) -> Path:
@@ -74,14 +75,14 @@ def path(repo_path, code_root=None) -> Path:
 
 def downloaded_on_first_use(folder=None, *, strict=True) -> tuple[str, ...]:
     """The repository paths the pip package leaves out: each path a manifest
-    in ``datasets/`` or ``packages/`` names in ``downloadOnFirstUse``, under
-    its entry's folder. A path names a file, or a folder whose files it
-    covers (:func:`covers`).
+    in one of :data:`CATALOGS` names in ``downloadOnFirstUse``, under its
+    entry's folder. A path names a file, or a folder whose files it covers
+    (:func:`covers`).
 
-    *folder* holds ``datasets/`` and ``packages/``: the repository, for the
-    release, or :func:`root` when None. With *strict*, a manifest that cannot
-    be read, or that names anything but paths inside its folder, raises
-    ``ValueError``; without, it names nothing."""
+    *folder* holds the :data:`CATALOGS`: the repository, for the release, or
+    :func:`root` when None. With *strict*, a manifest that cannot be read, or
+    that names anything but paths inside its folder, raises ``ValueError``;
+    without, it names nothing."""
     base = Path(root() if folder is None else folder)
     paths: list[str] = []
     for catalog in CATALOGS:
