@@ -53,7 +53,7 @@ export function useDiscoveryAcquisition({
         showToast(`${name} is already in your Model Catalog.`, "info", view);
       } else if (job.dependencies?.dependencyError) {
         showToast(
-          `Added ${name} to your Model Catalog, but its libraries did not install: ${job.dependencies.dependencyError}`,
+          `Added ${name} to your Model Catalog, but something it needs did not install: ${job.dependencies.dependencyError}`,
           "warning",
           view,
         );

@@ -11,6 +11,7 @@ from flask import Response, current_app, jsonify, request, send_file
 
 from utk_curio.common.sent_files import folder_removed_once_open
 from utk_curio.backend.app.users.dependencies import require_auth
+from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.domain.package_id import PackageIdError
 from utk_curio.backend.app.packages.repositories.archive import InstallerError
 from utk_curio.backend.app.packages.application import (
@@ -41,7 +42,8 @@ from utk_curio.backend.app.packages.schemas.responses import package_payload
 def list_installed_packages():
     """Every package in the caller's store, newest ``createdAt`` first;
     ``?kind=node`` or ``?kind=model`` keeps that kind, and ``?usage=true``
-    says on each whether a dataflow uses it (``inUse``)."""
+    says on each whether a dataflow uses it or another package of the store
+    needs it (``inUse``)."""
     kind = requests.package_kind(request.args)
     usage = requests.query_flag(request.args, "usage")
     key = user_key()
@@ -57,23 +59,24 @@ def upload_package():
     ``?replace=true`` overwrites an installed coordinate). The archive is read
     from the upload's own stream, which the server spools to disk, so a model
     package's weights never sit in memory (the installer caps a node package at
-    128 MiB uncompressed, a model package at its weights plus that). Installs
-    the manifest's declared python deps too, and says whether they import — a
-    sideloaded package's libraries used to be nobody's job."""
+    128 MiB uncompressed, a model package at its weights plus that). Refused,
+    with nothing of it in the store, when neither the store nor the catalog
+    has a package it needs (409). Installs those the store lacks and the
+    manifest's declared python deps too, and says whether they import."""
     packages_provisioning.assert_may_install()
     key = user_key()
     upload = requests.uploaded_archive(request.files)
     replace = request.args.get("replace", "false").lower() == "true"
     try:
         result = packages_store_install.install_package_from_archive(
-            key, upload.stream, replace=replace,
+            key, upload.stream, replace=replace, check_needs=True,
         )
-    except (InstallerError, PackageIdError) as exc:
+    except (InstallerError, PackageIdError, PackageServiceError) as exc:
         # Logged, not only returned. The reason reaches the browser and stops
         # there: a rejected sideload in CI left a 400 in the access log with
         # nothing to say which archive or why, and the e2e failure that
         # followed was a timeout on the NEXT request, two steps from the
-        # cause. ``_map_package_errors`` still answers the 400.
+        # cause. ``_map_package_errors`` still answers it.
         current_app.logger.warning(
             "package upload rejected: filename=%s replace=%s reason=%s",
             upload.filename, replace, exc,
@@ -89,7 +92,7 @@ def _installed_payload(key: str, result) -> dict:
         "package": package_payload(result.manifest, package_mtime_path=package_dir(key, result.manifest.dir_name)),
         "integrity": result.integrity,
         "replacedExisting": result.replaced_existing,
-        **packages_provisioning.provision_declared_deps(key, result.manifest.dir_name, result.manifest),
+        **packages_store_install.install_what_it_needs(key, result.manifest),
     }
 
 
@@ -99,7 +102,8 @@ def _installed_payload(key: str, result) -> dict:
 def remove_package(dir_name: str):
     """Uninstall from the store with the backend residue (dev/97); the builtin is refused.
     ``?unusedOnly=true`` is the catalog pages' Remove from account: a 409 while
-    a dataflow uses the package, else its defaults entry goes with it.
+    a dataflow uses the package or another package needs it, else its defaults
+    entry goes with it.
     Refused to a hosted guest."""
     refuse_a_hosted_guest("remove packages from the account")
     key = user_key()

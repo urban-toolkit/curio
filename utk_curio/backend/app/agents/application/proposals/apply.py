@@ -503,8 +503,8 @@ def _broken_library_line(import_errors, dependency_error=None) -> str:
     """
     if dependency_error:
         return (
-            f" But its libraries could not be installed: {dependency_error}."
-            " Nodes needing them will fail until they are installed."
+            f" But something it needs could not be installed: {dependency_error}."
+            " Nodes needing it will fail until it is installed."
         )
     if not import_errors:
         return ""
