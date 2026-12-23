@@ -30,6 +30,7 @@ export interface IOutput extends OutputOptions {
 }
 
 export interface IInteraction {
+    /** The view it was made in. One a view received can be its own, back (`ownRoutes`, ./interactionRoutes). */
     nodeId: string;
     details: any;
     priority: number; // used to solve conflicts of interactions 1 has more priority than 0
