@@ -400,22 +400,14 @@ export const AgentBuilderStrip: React.FC<{
         .filter((id): id is string => Boolean(id))
         .map(nodeNameOf);
       if (pausedIds.length === 0) return { kind: "added", names: added };
-      // An endpoint's add, by its entry: the ledger's state speaks of a
-      // download, and an endpoint downloads nothing.
-      const endpoints = new Set(entries.filter((n) => n.endpoint).map(idOf));
-      const waits = pausedIds.map((id) => {
-        const wait = WAIT_OF_STATE[stateOf(id) ?? ""] ?? "pick";
-        return wait === "download" && endpoints.has(id) ? "add" : wait;
-      });
+      const waits = pausedIds.map((id) => WAIT_OF_STATE[stateOf(id) ?? ""] ?? "pick");
       const kind = waits.includes("download")
         ? "download"
-        : waits.includes("add")
-          ? "add"
-          : waits.includes("install")
-            ? "install"
-            : waits.includes("pick")
-              ? "pick"
-              : "search";
+        : waits.includes("install")
+          ? "install"
+          : waits.includes("pick")
+            ? "pick"
+            : "search";
       return { kind, names: pausedIds.filter((_, i) => waits[i] === kind).map(nodeNameOf), added };
     }
     return { kind: "other", names: [], message: pauseReason.message };

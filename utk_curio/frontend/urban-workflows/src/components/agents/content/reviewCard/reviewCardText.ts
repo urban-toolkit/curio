@@ -107,9 +107,6 @@ export interface PlanNodeReviewState {
   /** The loaders whose Dataset Finder found no usable source, which wait
    *  for the person's ask in its chat for another search. */
   waitsForSearch?: string[];
-  /** The loaders whose source picked is an endpoint being added to the Data
-   *  Catalog, as the plan's pause says it. */
-  waitsForAdd?: string[];
   /** The canvas as the upstream rule reads it (`upstreamWaitOf`), which the
    *  dock hands the chat: a row waits on it. Without it no row waits on its
    *  upstream. */
@@ -125,10 +122,6 @@ export const ROW_WAIT_WORDS: Record<string, string> = {
   "awaiting-download": "Downloading its source",
   "awaiting-install": "Needs its dataset installed",
 };
-
-/** What a row says of a node whose source picked is an endpoint: it is added,
- *  and downloads nothing, though the ledger's state is a download's. */
-export const ROW_ADD_WORDS = "Adding its source";
 
 /** A built row's tick, by how its code was checked: its name and its tooltip. */
 export const ROW_CHECK: Record<string, { name: string; says: string }> = {
@@ -346,11 +339,10 @@ export type PlanRowView =
   | "done"
   /** Its source waits: for the person's pick, for the person's ask for
    *  another search (its Finder found no usable source), a download, an
-   *  endpoint's add, an install. */
+   *  install. */
   | "pick"
   | "search"
   | "download"
-  | "add"
   | "install"
   | "failed"
   /** It waits for a node upstream of it that is not ready (`upstreamWaitOf`). */
@@ -436,9 +428,7 @@ export function planNodeRowState(
           : waitsForSearch
             ? "search"
             : state === "awaiting-download"
-            ? nodeId && planNodeState?.waitsForAdd?.includes(nodeId)
-              ? "add"
-              : "download"
+            ? "download"
             : state === "awaiting-install"
               ? "install"
               : running
@@ -452,7 +442,7 @@ export function planNodeRowState(
                     : "solve";
   // Its Solve, while nothing runs over the plan: a node not built yet, one
   // whose check failed, and a loader whose source was picked and waits.
-  const solvable = ["solve", "failed", "download", "add", "install"].includes(view) && !running;
+  const solvable = ["solve", "failed", "download", "install"].includes(view) && !running;
   // Its Run, once built, waits, as Solve this node does, and says why: while
   // a build, a Solve of the whole plan or a row's Solve of another node runs
   // over the plan, then while a node upstream of it is not ready.

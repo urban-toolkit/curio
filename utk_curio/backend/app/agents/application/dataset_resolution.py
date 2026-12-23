@@ -204,50 +204,6 @@ def _picks_detail(record: dict) -> str:
     return ", ".join(n for n in names if n)[:200]
 
 
-def ways_in(rows: list[dict]) -> list[tuple[str, str]]:
-    """How each of *rows*, all on their way into the Data Catalog, comes into
-    it: the names of those that are "downloading into" it, then of the
-    endpoints, which download nothing and are "being added to" it."""
-    ways = []
-    for way, endpoint in (("downloading into", False), ("being added to", True)):
-        names = [str(row.get("name") or row.get("resourceId")) for row in rows
-                 if agents_content.is_endpoint(row) is endpoint]
-        if names:
-            ways.append((", ".join(names), way))
-    return ways
-
-
-def _on_their_way(record: dict) -> list[tuple[str, str]]:
-    """How the picks of *record* that wait for the Data Catalog come into it
-    (:func:`ways_in`). With no endpoint among the picks all of them are named;
-    with one, those still on their way, since an endpoint is there before the
-    file of a dataset picked with it."""
-    picks = [pick for pick in record.get("picks") or [] if isinstance(pick, dict)]
-    if not any(agents_content.is_endpoint(pick) for pick in picks):
-        return [(_picks_detail(record) or "the source picked for it", "downloading into")]
-    return ways_in([pick for pick in picks if pick.get("acquiring")] or picks)
-
-
-def on_its_way_said(record: dict, *, it: str | None = None) -> str:
-    """What the picks of *record* that wait for the Data Catalog do, as a
-    clause: "Chicago wards is downloading into the Data Catalog", and of an
-    endpoint "Chicago photo is being added to the Data Catalog". *it* stands
-    for picks named already, but for an endpoint picked beside another
-    source: each is named then, as they come in different ways."""
-    picks = record.get("picks") or []
-    if len(picks) > 1 and any(agents_content.is_endpoint(pick) for pick in picks):
-        it = None
-    return " and ".join(f"{it or names} is {way} the Data Catalog" for names, way in _on_their_way(record))
-
-
-def adds_alone(record: dict | None) -> bool:
-    """Whether each pick of *record* still on its way into the Data Catalog is
-    an endpoint, so that nothing said of the wait speaks of a download."""
-    picks = (record.get("picks") or []) if isinstance(record, dict) else []
-    waiting = [pick for pick in picks if isinstance(pick, dict) and pick.get("acquiring")]
-    return bool(waiting) and all(agents_content.is_endpoint(pick) for pick in waiting)
-
-
 def _counted(total: int) -> str:
     """*total* candidates in the words a person reads: "1 candidate", "3
     candidates"."""
@@ -258,7 +214,7 @@ def _pending_detail(record: dict, status: str) -> str:
     if status == STATE_AWAITING_INSTALL and any(
         p.get("acquiring") for p in record.get("picks") or [] if isinstance(p, dict)
     ):
-        return "; ".join(f"{names}: {way} the Data Catalog" for names, way in _on_their_way(record))
+        return f"{_picks_detail(record)}: downloading into the Data Catalog"
     if status == STATE_AWAITING_INSTALL:
         return f"{_picks_detail(record)}: waiting for the reviewed install"
     count = record.get("candidates")
@@ -831,13 +787,10 @@ def selection_status(picks: list[dict]) -> str:
     return STATE_RESOLVED
 
 
-def download_failed_said(name: object, error: object, *, endpoint: bool = False) -> str:
+def download_failed_said(name: object, error: object) -> str:
     """Why the download of the row *name* failed, as what comes of a pick
     says it: "the download of Chicago wards failed: hub.arcgis.com answered
-    404" (``proposals/acquire._acquisition_outcome``); of an *endpoint*, which
-    downloads nothing, why it could not be added."""
-    if endpoint:
-        return f"the endpoint {name} could not be added: {error}"
+    404" (``proposals/acquire._acquisition_outcome``)."""
     return f"the download of {name} failed: {error}"
 
 
@@ -846,8 +799,7 @@ def download_failed_next(pick: dict) -> str:
     (``acquireError``): why, and that the card waits for another pick, the
     words of a download that failed within the confirmation's wait
     (``dataset_selection._what_comes_next``)."""
-    said = download_failed_said(pick.get("name") or pick.get("resourceId"), pick.get("acquireError"),
-                                endpoint=agents_content.is_endpoint(pick))
+    said = download_failed_said(pick.get("name") or pick.get("resourceId"), pick.get("acquireError"))
     return agent_text.message("dataset.pick-download-failed", failed=sentence(said))
 
 
@@ -995,11 +947,6 @@ def source_wait(record: dict | None) -> str | None:
 #: which only she applies: the plan's ledger reads such a loader as waiting
 #: for its install.
 WAITS_FOR_REVIEW = "review"
-
-#: What a pause says of a loader that waits for an endpoint's add to the Data
-#: Catalog alone (:func:`adds_alone`): the plan's ledger reads it as waiting
-#: for a download, and an endpoint downloads nothing.
-WAITS_FOR_ADD = "add"
 
 
 def reviewer_of(record: dict | None) -> str | None:
@@ -1398,8 +1345,7 @@ def acquiring_pick(row: dict, job_id: object, *, origin: str | None = None, star
 def acquiring_jobs(spec: dict | None) -> list[tuple[str, str | None, dict]]:
     """Each download a pick of *spec* waits for: its job's id, the store of
     download jobs that ran it (None for a pick recorded before picks named
-    one) and the coordinate of its resource, with what says it is an endpoint
-    (``content.endpoint_fields``)."""
+    one) and the coordinate of its resource."""
     jobs: list[tuple[str, str | None, dict]] = []
     for record in attachments.list_attachments(spec or {}):
         state = record.get(RECORD_KEY)
@@ -1407,7 +1353,7 @@ def acquiring_jobs(spec: dict | None) -> list[tuple[str, str | None, dict]]:
             acquiring = pick.get("acquiring") if isinstance(pick, dict) else None
             if isinstance(acquiring, dict) and acquiring.get("jobId"):
                 jobs.append((str(acquiring["jobId"]), acquiring.get("start") or None,
-                             {**(pick.get("discoverySource") or {}), **agents_content.endpoint_fields(pick)}))
+                             dict(pick.get("discoverySource") or {})))
     return jobs
 
 
@@ -1461,8 +1407,7 @@ def settle_failed_downloads(spec: dict, failed: dict[str, str]) -> list[str]:
         state["status"] = selection_status(picks)
         # What came next was the download: it failed.
         state["next"] = download_failed_next(ended[0]) if state["status"] == STATE_CANDIDATES_PENDING else sentence(
-            download_failed_said(ended[0].get("name"), ended[0].get("acquireError"),
-                                 endpoint=agents_content.is_endpoint(ended[0])),
+            download_failed_said(ended[0].get("name"), ended[0].get("acquireError")),
         )
         state["recordedAt"] = _now()
         record["revision"] = int(record.get("revision", 1)) + 1

@@ -49,7 +49,7 @@ export interface AgentDatasetCandidateRow {
   discoverySource?: { sourceId?: string; resourceId?: string };
   /** A confirmed pick whose download is still running. */
   acquiring?: { jobId: string };
-  /** Why a confirmed row's download failed, or an endpoint's add. */
+  /** Why a confirmed row's download failed. */
   acquireError?: string;
   /** dev/67-4 (DEC-053): the deterministic verification verdict — external
    * rows only; runtime-probed through the egress policy, never model-claimed. */
@@ -205,14 +205,11 @@ export interface AgentDatasetSelection {
   /** Every chat that asked for the candidates and holds the same card, each
    * of which says the source is recorded too. */
   askers?: string[];
-  /** The Discovery Catalog downloads and adds the confirmation started, one per
-   * acquirable row; an endpoint's says so as its row does (`returns`). */
+  /** The Discovery Catalog downloads the confirmation started, one per acquirable row. */
   acquisitions?: {
     name?: string;
     sourceId: string;
     resourceId: string;
-    returns?: string;
-    bounds?: [number, number, number, number];
     status: "acquired" | "acquiring" | "failed" | string;
     datasetId?: string;
     jobId?: string;

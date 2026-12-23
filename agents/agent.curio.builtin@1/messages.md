@@ -795,7 +795,7 @@ Applied: {name} is in your Data Catalog.
 
 ## acquire.applied-on-its-way
 
-Applied: {name} is {way} your Data Catalog.
+Applied: {name} is downloading into your Data Catalog.
 
 ## request.not-object
 

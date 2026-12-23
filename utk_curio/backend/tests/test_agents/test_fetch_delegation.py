@@ -596,6 +596,18 @@ class TestSettlingAcquisitions:
         pick = dr.confirmed_source(spec, "n1")["picks"][0]
         assert pick["sourceId"] == CHICAGO and pick["acquirable"] is True
 
+    def test_the_builder_is_told_that_what_landed_is_an_endpoint(self):
+        """What its request answers with, where it lies, and to load it as
+        the collection it is."""
+        photo = {"name": PHOTO_NAME, "sourceId": PHOTO, "resourceId": "photo", **PHOTO_ANSWERS}
+        spec = self._spec([dr.acquiring_pick(photo, "job-1")])
+        dr.settle_acquisitions(spec, {(PHOTO, "photo"): "source.photo"})
+        confirmed = dr.confirmed_source(spec, "n1")
+        [pick] = confirmed["picks"]
+        assert pick["datasetId"] == "source.photo", pick
+        assert {key: pick.get(key) for key in PHOTO_ANSWERS} == PHOTO_ANSWERS, pick
+        assert 'one with `returns`) through curio_load_collection("<datasetId>")' in confirmed["note"], confirmed
+
 
 def _plan_session(h) -> dict:
     """The plan's ledger and pause, as the Dataflow Builder's record holds them."""
@@ -1183,49 +1195,38 @@ PHOTO_ROSTER = {**ROSTER, PHOTO: {
 
 class _ACatalogWithAPhoto(_FakeDiscovery):
     """The portal, and the service of :data:`PHOTO`. Each comes into the Data
-    Catalog by a job named after its resource, which runs until :attr:`ended`
-    says how it ended; :attr:`followed` holds who asked to be told of it."""
+    Catalog by a job named after its resource: the photo's has ended when it
+    is read, with the dataset *landed*, and the portal's download still runs."""
 
     DESCRIBED = {*_FakeDiscovery.DESCRIBED, (PHOTO, "photo")}
 
-    def __init__(self):
+    def __init__(self, landed: str):
         super().__init__()
-        self.ended: dict = {}
-        self.followed: dict = {}
+        self.landed = landed
 
     def start_acquire(self, source_id, resource_id, fmt=None, title=None):
         self.calls.append((source_id, resource_id, fmt))
         return {"jobId": resource_id, "status": "queued"}
 
     def get_job(self, job_id):
-        return self.ended.get(job_id, {"status": "running"})
-
-    def when_job_ends(self, job_id, told):
-        self.followed[job_id] = told
+        return {"status": "completed", "datasetId": self.landed} if job_id == "photo" else {"status": "running"}
 
 
-class TestAnEndpointIsAddedNotDownloaded:
+class TestAnEndpointIsPickedAsADownloadIs:
     """An endpoint of the Discovery Catalog, such as a photo its service is
     asked for tile by tile, is confirmed as a row Curio downloads is, and
-    downloads nothing. So what is said of its pick, on the Finder's record and
-    in its chat, on the loader and in the plan that waits for it, is that it
-    is added."""
-
-    @pytest.fixture(autouse=True)
-    def _six_actions_and_no_wait(self, monkeypatch):
-        monkeypatch.setattr(budgets, "SIMULATE_MAX_ACTIONS", 6)
-        monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
+    downloads nothing."""
 
     @staticmethod
-    def _offered(client, user_and_token, monkeypatch, **kw):
+    def _offered(client, user_and_token, monkeypatch):
         """A dataflow whose loader's Finder answers with the photo and the
         wards, and the catalog that holds them."""
         user, token = user_and_token
-        fake = _ACatalogWithAPhoto()
+        fake = _ACatalogWithAPhoto(routes_turns.TestDatasetFinderTools()._seed_dataset(user, filename="photo.csv"))
         roster = packages_roster._LazyRoster
         monkeypatch.setattr(packages_roster, "_LazyRoster", lambda: roster(dict(PHOTO_ROSTER)))
         _the_discovery_catalog_is(monkeypatch, fake)
-        return _Harness(client, user, token, monkeypatch, discover_replies=[PHOTO_CANDIDATES], **kw), fake
+        return _Harness(client, user, token, monkeypatch, discover_replies=[PHOTO_CANDIDATES]), fake
 
     def test_its_row_on_the_card_says_what_it_is(self, client, user_and_token, tmp_curio, monkeypatch):
         h, _fake = self._offered(client, user_and_token, monkeypatch)
@@ -1239,158 +1240,22 @@ class TestAnEndpointIsAddedNotDownloaded:
         assert {key: rows[PHOTO].get(key) for key in PHOTO_ANSWERS} == PHOTO_ANSWERS
         assert not set(PHOTO_ANSWERS) & set(rows[CHICAGO]), rows[CHICAGO]
 
-    def test_its_pick_says_that_it_is_being_added(self, client, user_and_token, tmp_curio, monkeypatch):
-        h, fake = self._offered(client, user_and_token, monkeypatch)
-        h.solve()
-        picked = h.select(PHOTO_KEY)
-        assert fake.calls == [(PHOTO, "photo", None)]
-        assert picked["status"] == dr.STATE_AWAITING_INSTALL, picked
-        for row in (picked["picks"][0], picked["acquisitions"][0]):
-            assert {key: row.get(key) for key in PHOTO_ANSWERS} == PHOTO_ANSWERS, row
-        assert picked["delegated"]["reason"] == (
-            "City photo 2025 is being added to your Data Catalog; Solve the node once it lands"
-        )
-        record = dr.source_record(h.spec(), h.load)
-        assert record["next"] == "It is being added to the Data Catalog: Solve the node once it lands."
-        assert dr.node_source_state(h.spec(), h.load)["detail"] == "City photo 2025: being added to the Data Catalog"
-        told = h.session_turns(h.finder_attachment_id())[-1]
-        assert told["text"].endswith(record["next"]), told
-        assert told["content"][0]["lines"] == ["catalog · City photo 2025 · being added"]
-
-    def test_one_that_could_not_be_added_says_so(self, client, user_and_token, tmp_curio, monkeypatch):
-        """The add ends within the pick's wait, and the first look at its job
-        finds that it failed."""
-        h, fake = self._offered(client, user_and_token, monkeypatch)
-        h.solve()
-        monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 60)
-        fake.ended["photo"] = {"status": "failed", "error": "its source is not in the catalog any more"}
-        picked = h.select(PHOTO_KEY)
-        assert picked["status"] == dr.STATE_CANDIDATES_PENDING, picked
-        assert picked["delegated"] == {
-            "status": "acquire-failed",
-            "reason": "the endpoint City photo 2025 could not be added: its source is not in the catalog any more",
-        }
-        assert dr.source_record(h.spec(), h.load)["next"] == (
-            "The endpoint City photo 2025 could not be added: its source is not in the catalog any more. "
-            "Pick another row."
-        )
-
-    @pytest.mark.parametrize("settled_by", ["its job's end", "the next Solve"])
-    def test_one_whose_add_ends_later_with_nothing_added_says_so(
-        self, client, user_and_token, tmp_curio, monkeypatch, settled_by
-    ):
-        h, fake = self._offered(client, user_and_token, monkeypatch)
-        h.solve()
-        assert h.select(PHOTO_KEY)["status"] == dr.STATE_AWAITING_INSTALL
-        fake.ended["photo"] = {"status": "cancelled"}
-        if settled_by == "its job's end":
-            fake.followed["photo"](fake.ended["photo"])
-        else:
-            acquire._settle_discovery_acquisitions(h.ukey, h.pid)
-        record = dr.source_record(h.spec(), h.load)
-        assert record["status"] == dr.STATE_CANDIDATES_PENDING, record
-        assert record["next"] == (
-            "The endpoint City photo 2025 could not be added: adding it was cancelled. Pick another row."
-        )
-
-    def test_the_dataset_it_lands_as_says_still_what_it_is(self, client, user_and_token, tmp_curio, monkeypatch):
-        """The add lands after the pick's wait, and the Data Catalog refuses
-        to add its dataset to the dataflow."""
-        from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
-        from utk_curio.backend.app.datasets.domain.errors import DatasetCatalogError
-        from utk_curio.backend.app.datasets.repositories import user_store
-
-        def refuse(self, *_args, **_kwargs):
-            raise DatasetCatalogError("the store is full")
-
-        h, _fake = self._offered(client, user_and_token, monkeypatch)
-        h.solve()
-        h.select(PHOTO_KEY)
-        monkeypatch.setattr(
-            user_store.UserDatasetRepository, "discovery_resource_index",
-            lambda self: {(PHOTO, "photo"): "source.photo"},
-        )
-        monkeypatch.setattr(DatasetCatalogService, "install_dataset", refuse)
-        monkeypatch.setattr(spec_reads, "_acting_user", lambda: h.user)
-        acquire._settle_discovery_acquisitions(h.ukey, h.pid)
-        # Its loader's builder is told what it is, where it lies, and to load
-        # it as the collection it is.
-        confirmed = dr.confirmed_source(h.spec(), h.load)
-        [pick] = confirmed["picks"]
-        assert pick["datasetId"] == "source.photo", pick
-        assert {key: pick.get(key) for key in PHOTO_ANSWERS} == PHOTO_ANSWERS, pick
-        assert 'one with `returns`) through curio_load_collection("<datasetId>")' in confirmed["note"], confirmed
-        assert dr.source_record(h.spec(), h.load)["next"] == (
-            "The endpoint City photo 2025 could not be added to the dataflow: the store is full."
-        )
-
-    def test_one_picked_beside_a_download_is_told_apart_from_it(
+    def test_one_picked_beside_a_download_that_uses_up_their_wait_is_there(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):
-        h, _fake = self._offered(client, user_and_token, monkeypatch)
+        """The picks of one confirmation share its wait. The one after a slow
+        download was recorded as on its way though it had landed, and stayed
+        so until the next Solve."""
+        monkeypatch.setattr(acquire, "_DISCOVERY_APPLY_WAIT_S", 0)
+        h, fake = self._offered(client, user_and_token, monkeypatch)
         h.solve()
-        finder = h.finder_attachment_id()
-        both = _select(h, finder, [{"lane": "external", "key": key} for key in (PHOTO_KEY, WARDS_KEY)]).get_json()
+        both = _select(
+            h, h.finder_attachment_id(), [{"lane": "external", "key": key} for key in (WARDS_KEY, PHOTO_KEY)],
+        ).get_json()
+        assert fake.calls == [(CHICAGO, "sp34-6z76", None), (PHOTO, "photo", None)]
+        wards, photo = both["picks"]
+        assert wards.get("acquiring") and not wards.get("datasetId"), wards
+        assert photo["datasetId"] == fake.landed and not photo.get("acquiring"), photo
         assert both["delegated"]["reason"] == (
-            "Chicago wards is downloading into your Data Catalog and City photo 2025 is being added to your Data "
-            "Catalog; Solve the node once it lands"
+            "Chicago wards is downloading into your Data Catalog; Solve the node once it lands"
         )
-        assert dr.source_record(h.spec(), h.load)["next"] == (
-            "Chicago wards is downloading into the Data Catalog and City photo 2025 is being added to the Data "
-            "Catalog: Solve the node once it lands."
-        )
-        assert dr.node_source_state(h.spec(), h.load)["detail"] == (
-            "Chicago wards: downloading into the Data Catalog; City photo 2025: being added to the Data Catalog"
-        )
-        assert h.session_turns(finder)[-1]["content"][0]["lines"] == [
-            "catalog · City photo 2025 · being added", "catalog · Chicago wards · downloading",
-        ]
-        # The loader waits for a download too, and its row may say so.
-        done = _solve_this_node(h, h.node_builder_attachment_id())
-        assert done["sourceWait"] == "download" and "endpoint" not in done, done
-
-    def test_a_solve_of_its_loader_says_what_it_waits_for(self, client, user_and_token, tmp_curio, monkeypatch):
-        """Solve this node, then the plan's Solve, while the add still runs."""
-        h, _fake = self._offered(client, user_and_token, monkeypatch)
-        h.solve()
-        h.select(PHOTO_KEY)
-        node_builder = h.node_builder_attachment_id()
-        done = _solve_this_node(h, node_builder)
-        assert (done["verdict"], done["sourceWait"], done["endpoint"]) == ("awaiting-source", "download", True), done
-        said = h.session_turns(node_builder)[-1]["text"]
-        assert "City photo 2025 is being added to the Data Catalog. Solve this node again once it lands." in said, said
-        assert "download" not in said, said
-        again = h.solve()["results"][h.load]
-        assert (again["status"], again["reason"]) == (
-            "pending",
-            "awaiting its source: City photo 2025 is being added to the Data Catalog; Solve again once it lands",
-        )
-
-    def test_a_plan_that_waits_for_one_says_so(self, client, user_and_token, tmp_curio, monkeypatch):
-        h, _fake = self._offered(client, user_and_token, monkeypatch)
-        h.simulate("auto")
-        h.select(PHOTO_KEY)
-        session = _plan_session(h)
-        # The ledger has one state for a source on its way into the Data
-        # Catalog; the pause and its entry say which way this one comes.
-        assert session["nodeStates"]["load"] == "awaiting-download", session
-        reason = session["pauseReason"]
-        assert reason["message"] == "Load boundaries waits for its source to be added to the Data Catalog", reason
-        assert [(node["ref"], node.get("endpoint")) for node in reason["nodes"]] == [("load", True)], reason
-
-    def test_a_plan_tells_a_loader_that_waits_for_one_from_one_that_waits_for_a_download(
-        self, client, user_and_token, tmp_curio, monkeypatch
-    ):
-        from utk_curio.backend.tests.test_agents.test_dataset_discovery_routes import TWO_LOADERS
-
-        h, _fake = self._offered(client, user_and_token, monkeypatch, plan=TWO_LOADERS)
-        h.simulate("auto")
-        nodes = h.ref_ids()
-        h.select(PHOTO_KEY, node_id=nodes["parks"])
-        h.select(WARDS_KEY, node_id=nodes["schools"])
-        reason = _plan_session(h)["pauseReason"]
-        assert reason["message"] == (
-            "Load schools waits for its source to download into the Data Catalog; "
-            "Load parks waits for its source to be added to the Data Catalog"
-        ), reason
-        assert {node["ref"]: node.get("endpoint") for node in reason["nodes"]} == {"parks": True, "schools": None}

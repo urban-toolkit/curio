@@ -1164,54 +1164,6 @@ describe("AgentBuilderStrip says who waits for you from the listing", () => {
     expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Show its sources" })).toBeNull();
   });
-
-  // An endpoint is added, and downloads nothing: the pause's entry says which
-  // loader waits for one, since the ledger's state is a download's.
-  it.each([
-    ["one", { a: "awaiting-download", b: "created" }, ["a"], /^Paused · na waits for its source to be added$/],
-    ["two", { a: "awaiting-download", b: "awaiting-download" }, ["a", "b"], /^Paused · 2 nodes wait for their sources to be added$/],
-  ])("a build that paused on %s endpoint's add keeps Resume, and speaks of no download", (_, states, refs, said) => {
-    render(
-      <AgentBuilderStrip
-        attachment={withLandedPlan(states, {
-          pauseReason: {
-            kind: "awaiting-source",
-            message: "waits for its source to be added to the Data Catalog",
-            nodes: refs.map((ref) => ({ ref, nodeId: `n${ref}`, attachmentId: `att-${ref}`, endpoint: true })),
-          },
-        })}
-        onSolve={jest.fn()}
-        onSimulate={jest.fn()}
-        onShowSources={jest.fn()}
-      />,
-    );
-    expect(words()).toHaveTextContent(said);
-    expect(screen.getByRole("button", { name: "Resume" })).toBeEnabled();
-  });
-
-  it("a loader that waits for a download is named before one that waits for an endpoint's add", () => {
-    render(
-      <AgentBuilderStrip
-        attachment={withLandedPlan(
-          { a: "awaiting-download", b: "awaiting-download" },
-          {
-            pauseReason: {
-              kind: "awaiting-source",
-              message: "b waits for its download; a waits for its source to be added to the Data Catalog",
-              nodes: [
-                { ref: "a", nodeId: "na", attachmentId: "att-a", endpoint: true },
-                { ref: "b", nodeId: "nb", attachmentId: "att-b" },
-              ],
-            },
-          },
-        )}
-        onSolve={jest.fn()}
-        onSimulate={jest.fn()}
-        onShowSources={jest.fn()}
-      />,
-    );
-    expect(words()).toHaveTextContent(/^Paused · nb waits for its download$/);
-  });
 });
 
 describe("AgentBuilderStrip's batch Stop", () => {

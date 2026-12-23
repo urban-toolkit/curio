@@ -174,25 +174,6 @@ describe("a landed plan's rows read their state from the plan's agent", () => {
     expect(state.waitsForPick).toEqual(["na", "nb"]);
   });
 
-  it("the nodes whose source picked is an endpoint being added, as the plan's pause says", () => {
-    const paused = agent({
-      builderSession: {
-        ...agent().builderSession!,
-        nodeStates: { a: "awaiting-download", b: "awaiting-download" },
-        pauseReason: {
-          kind: "awaiting-source",
-          message: "b waits for its download; a waits for its source to be added to the Data Catalog",
-          nodes: [
-            { ref: "a", nodeId: null, attachmentId: null, endpoint: true },
-            { ref: "b", nodeId: "nb", attachmentId: null },
-          ],
-        },
-      },
-    });
-    expect(planNodeStateFor(paused, card())!.waitsForAdd).toEqual(["na"]);
-    expect(planNodeStateFor(agent(), card())!.waitsForAdd).toEqual([]);
-  });
-
   it("what runs over the plan: a build at its node, a batch, a row's Solve", () => {
     const building = agent({ builderSession: { ...agent().builderSession!, currentRef: "a" } });
     const idle = planNodeStateFor(building, card(), false, { simulationActivity: "writing its code" })!;

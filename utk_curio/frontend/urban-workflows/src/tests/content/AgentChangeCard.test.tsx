@@ -971,20 +971,6 @@ describe("AgentChangeCard: dev/71 a landed plan's rows: Solve then Run", () => {
     expect(screen.getByRole("button", { name: "Solve node Load" })).toBeEnabled();
   });
 
-  it("a row whose source is an endpoint being added speaks of no download, and keeps Solve", () => {
-    renderRows({
-      appliedRefs: ["a", "b"],
-      nodeIds: { a: "na", b: "nb" },
-      nodeStates: { a: "awaiting-download", b: "awaiting-download" },
-      waitsForAdd: ["na"],
-    });
-    expect(within(row("a")).getByText("Adding its source")).toBeInTheDocument();
-    expect(within(row("a")).queryByText("Downloading its source")).toBeNull();
-    expect(screen.getByRole("button", { name: "Solve node Load" })).toBeEnabled();
-    // The other's source is a file.
-    expect(within(row("b")).getByText("Downloading its source")).toBeInTheDocument();
-  });
-
   it("Run appears on validated and approved rows and targets the ref", async () => {
     const onRun = jest.fn().mockResolvedValue(undefined);
     renderRows({ appliedRefs: ["a", "b"], nodeStates: { a: "validated", b: "approved" } }, { onRun });

@@ -92,8 +92,7 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
     The download is ``DiscoveryService.start_acquire``, the one the Discovery Catalog page
     uses, so the dataset carries its ``discoverySource`` and a resource the account
     already holds is not fetched again. It adds an endpoint too, which downloads
-    nothing, and no word of one's summary speaks of a download
-    (``content.is_endpoint``). It is named as the page's Download
+    nothing (``content.is_endpoint``). It is named as the page's Download
     names it, after the portal's own title (:func:`_portal_title`, from the
     describe *roster* asked when the row was confirmed), not after its file.
     It is not handed to a builder: the
@@ -117,7 +116,7 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
             continue
         service = service or _discovery_service()
         summary = {"name": row.get("name"), "sourceId": row["sourceId"],
-                   "resourceId": row["resourceId"], **content.endpoint_fields(row)}
+                   "resourceId": row["resourceId"]}
         try:
             started = service.start_acquire(
                 row["sourceId"], row["resourceId"], fmt=_acquire_format(row), title=_portal_title(row, roster),
@@ -144,7 +143,7 @@ def _acquire_confirmed_picks(rows: list[dict], roster: "_LazyRoster | None" = No
             rows[index] = agents_dataset_resolution.acquired_pick(row, dataset_id, origin=origin)
             summaries.append({**summary, "status": "acquired", "datasetId": dataset_id})
         elif status in ("failed", "refused", "cancelled"):
-            _download_failed(row, _why_it_ended(outcome, summary))
+            _download_failed(row, str(outcome.get("error") or f"the download was {status}"))
             summaries.append({**summary, "status": "failed", "error": row["acquireError"]})
         else:
             rows[index] = agents_dataset_resolution.acquiring_pick(
@@ -163,11 +162,9 @@ RESTARTED = "Curio restarted before it finished"
 _ENDS_WITH_NO_FILE = ("failed", "refused", "cancelled")
 
 
-def _why_it_ended(job: dict, resource: dict) -> str:
-    """Why *job*, the download of *resource*, ended with no file: of an
-    endpoint, why its add did, which downloads nothing."""
-    what = "adding it" if content.is_endpoint(resource) else "the download"
-    return str(job.get("error") or f"{what} was {job.get('status')}")
+def _why_it_ended(row: dict) -> str:
+    """Why the download job of *row*, which landed no file, ended."""
+    return str(row.get("error") or f"the download was {row.get('status')}")
 
 
 def _follow_the_downloads(user_key: str, project_id: str, acquisitions: list[dict]) -> None:
@@ -188,9 +185,9 @@ def _follow_the_downloads(user_key: str, project_id: str, acquisitions: list[dic
     for summary in running:
         job_id = str(summary["jobId"])
 
-        def _ended(row: dict, job_id: str = job_id, summary: dict = summary) -> None:
+        def _ended(row: dict, job_id: str = job_id) -> None:
             if row.get("status") in _ENDS_WITH_NO_FILE:
-                _settle_downloads_that_failed(user_key, project_id, {job_id: _why_it_ended(row, summary)})
+                _settle_downloads_that_failed(user_key, project_id, {job_id: _why_it_ended(row)})
 
         try:
             service.when_job_ends(job_id, _ended)
@@ -235,7 +232,7 @@ def _downloads_that_failed(project_id: str, spec: dict | None, held: dict) -> di
             except Exception:  # noqa: BLE001 - swept, or another account's: its end was told
                 continue
             if isinstance(row, dict) and row.get("status") in _ENDS_WITH_NO_FILE:
-                failed[job_id] = _why_it_ended(row, coordinate)
+                failed[job_id] = _why_it_ended(row)
             continue
         if owners is None:
             owners = _held_by_the_owner(project_id)
@@ -312,22 +309,19 @@ def _add_to_the_dataflow(user, project_id: str, rows: list[dict]) -> list[tuple[
 def _acquisition_outcome(acquisitions: list[dict], *,
                          once_it_lands: str = "Solve the node once it lands") -> dict | None:
     """What the confirmation says when no builder was started: a download still
-    running, or one that failed, and an endpoint's add in words of its own
-    (``dataset_resolution.ways_in``). A running download's reason ends with
-    what builds the loader once it lands (*once_it_lands*): nothing settles its
+    running, or one that failed. A running download's reason ends with what
+    builds the loader once it lands (*once_it_lands*): nothing settles its
     landing by itself, so the user's Solve of the node, or, for a loader a
     plan waits on, the plan's Resume or the node's row's Solve
     (``dataset_selection._once_it_lands``)."""
     running = [a for a in acquisitions if a.get("status") == "acquiring"]
     failed = [a for a in acquisitions if a.get("status") == "failed"]
     if running:
-        coming = " and ".join(
-            f"{names} is {way} your Data Catalog" for names, way in agents_dataset_resolution.ways_in(running)
-        )
+        names = ", ".join(str(a.get("name") or a.get("resourceId")) for a in running)
         return {
             "status": "acquiring",
             "jobIds": [a["jobId"] for a in running],
-            "reason": f"{coming}; {once_it_lands}",
+            "reason": f"{names} is downloading into your Data Catalog; {once_it_lands}",
         }
     if failed:
         first = failed[0]
@@ -335,7 +329,6 @@ def _acquisition_outcome(acquisitions: list[dict], *,
             "status": "acquire-failed",
             "reason": agents_dataset_resolution.download_failed_said(
                 first.get("name") or first.get("resourceId"), first.get("error"),
-                endpoint=content.is_endpoint(first),
             ),
         }
     return None
@@ -422,8 +415,7 @@ def _landed_downloads(spec: dict | None, held: dict) -> list[dict]:
             coordinate = pick.get("discoverySource") or {}
             dataset_id = held.get((coordinate.get("sourceId"), coordinate.get("resourceId")))
             if dataset_id and str(dataset_id) not in in_the_dataflow | {row["datasetId"] for row in rows}:
-                rows.append({"lane": "catalog", "datasetId": str(dataset_id), "name": pick.get("name"),
-                             **content.endpoint_fields(pick)})
+                rows.append({"lane": "catalog", "datasetId": str(dataset_id), "name": pick.get("name")})
     return rows
 
 
@@ -458,8 +450,7 @@ def _say_it_could_not_join(spec: dict, refused: list[tuple[dict, Exception]], *,
         if str(row["datasetId"]) in agents_dataset_resolution.held_datasets(spec):
             continue
         name = row.get("name") or row["datasetId"]
-        what = "endpoint" if content.is_endpoint(row) else "downloaded dataset"
-        said = f"The {what} {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
+        said = f"The downloaded dataset {name} could not be added to the dataflow: {str(exc)[:200].rstrip('.')}."
         finders: list[str] = []
         chats: list[tuple[str, str]] = []
         for record in attachments.list_attachments(spec):
@@ -752,9 +743,7 @@ def _apply_discovery_acquire(
         if outcome.get("status") in _ENDS_WITH_NO_FILE:
             raise agents_store._mark_stale(
                 user_key, project_id, proposal_id, spec, proposal, session_id,
-                outcome.get("error") or (
-                    "that endpoint could not be added" if content.is_endpoint(proposal) else "that download did not finish"
-                ),
+                outcome.get("error") or "that download did not finish",
             )
     dataset_id = (outcome.get("dataset") or {}).get("id")
     applied = _proposal_applied(
@@ -793,8 +782,7 @@ def _follow_the_applied(
             return
         sessions.update_proposal_status(user_key, project_id, session_id, proposal_id, "stale")
         said = agents_dataset_resolution.sentence(agents_dataset_resolution.download_failed_said(
-            proposal.get("datasetName") or proposal.get("resourceId"), _why_it_ended(row, proposal),
-            endpoint=content.is_endpoint(proposal),
+            proposal.get("datasetName") or proposal.get("resourceId"), _why_it_ended(row),
         ))
         sessions.append_turns(user_key, project_id, session_id, attachment_id, [sessions.make_turn("agent", said)])
 
@@ -832,9 +820,8 @@ def _proposal_applied(
         title = "Applied: in your Data Catalog"
         said = agent_text.message("acquire.applied", name=name)
     else:
-        [(_name, way)] = agents_dataset_resolution.ways_in([{**proposal, "name": name}])
         title = "Applied: on its way to your Data Catalog"
-        said = agent_text.message("acquire.applied-on-its-way", name=name, way=way)
+        said = agent_text.message("acquire.applied-on-its-way", name=name)
     agents_store._log_applied_turn(
         user_key, project_id, session_id, attachment_id, proposal_id, said, title,
         [name, *([dataset_id] if dataset_id else []), f"proposal {proposal_id[:8]}"],
@@ -856,16 +843,21 @@ _DISCOVERY_APPLY_WAIT_S = 20
 
 
 def _await_discovery_job(service, job_id: str | None, *, deadline: float | None = None) -> dict | None:
+    """The row of the job *job_id* once it ended, or None when it still runs
+    at the *deadline*. It is read once even past it: the picks of one
+    confirmation share a deadline, and what landed while another pick's
+    download used it up is here, not on its way."""
     if not job_id:
         return None
     if deadline is None:
         deadline = time.monotonic() + _DISCOVERY_APPLY_WAIT_S
-    while time.monotonic() < deadline:
+    while True:
         row = service.get_job(job_id)
-        if row.get("status") in ("completed", "failed", "refused", "cancelled"):
+        if row.get("status") in ("completed", *_ENDS_WITH_NO_FILE):
             return row
+        if time.monotonic() >= deadline:
+            return None
         time.sleep(0.1)
-    return None
 
 
 def _mint_row_acquirable(row: dict, roster: "_LazyRoster", budget=None) -> None:
