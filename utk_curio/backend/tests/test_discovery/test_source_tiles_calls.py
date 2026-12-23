@@ -31,7 +31,7 @@ from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
 from utk_curio.backend.tests._support import tile_sources
-from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, load
+from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, load, picture_of
 from utk_curio.backend.tests.test_collaboration._processes import as_process, as_the_one_process
 from utk_curio.backend.tests.test_discovery.conftest import write_source
 from utk_curio.common import backend_processes
@@ -141,7 +141,7 @@ class TestFromAnywhere:
         came = load(source_tiles, begun)
         here = dict.fromkeys((tile for tile in tiles if tile not in service.answers), HELD)
         assert came == Came(here, none=(tiles[3],), missing={tiles[5]: "403 Forbidden"})
-        assert tile_store.read(begun.digest, tiles[0]) == (PICTURE.data, PICTURE.ext)
+        assert picture_of(begun.digest, tiles[0]) == (PICTURE.data, PICTURE.ext)
 
         again = source_tiles.begin(PHOTO, VISITOR, tiles)
         assert again == Begun(begun.digest, run=again.run, here=here, none=(tiles[3],), new=(tiles[5],))
@@ -256,7 +256,7 @@ class TestFromAnotherProcess:
         (path,) = tile_store.root().rglob("*.jpg")
         os.utime(path, (0, 0))
         home_elsewhere.calls.clear()
-        assert tile_store.read(begun.digest, row(1)[0]) == (PICTURE.data, PICTURE.ext)
+        assert picture_of(begun.digest, row(1)[0]) == (PICTURE.data, PICTURE.ext)
         assert home_elsewhere.calls == [] and service.asked == row(1)
         assert path.stat().st_mtime > time.time() - 60
 
@@ -338,7 +338,7 @@ class TestARecordedPhoto:
         for tile, held in came.here.items():
             sent = bytearray()
             FixtureDiscoveryTransport(fixture_corpus).download(photo.address(tile), sent.extend, max_bytes=262_144)
-            assert tile_store.read(begun.digest, tile) == (bytes(sent), held.ext) and held.size == len(sent)
+            assert picture_of(begun.digest, tile) == (bytes(sent), held.ext) and held.size == len(sent)
 
 
 class TestTheSweepsTimer:

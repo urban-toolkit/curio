@@ -279,6 +279,41 @@ describe('a row held in one format (#477)', () => {
   });
 });
 
+describe('a service row that lands as a collection', () => {
+  const held = (kind: DiscoveryResource['kind']) =>
+    resource({ kind, formats: ['collection'], heldFormats: { collection: 'imported.xheld' } });
+
+  test('View endpoint opens an endpoint the account holds', () => {
+    const onViewDataset = jest.fn();
+    render(
+      <DiscoveryResourceRow
+        resource={held('rasters')} service endpoint onDownload={jest.fn()} onViewDataset={onViewDataset}
+      />
+    );
+    expect(screen.getByText('In your Data Catalog')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View endpoint' }));
+    expect(onViewDataset).toHaveBeenCalledWith('imported.xheld');
+  });
+
+  test("another service's keeps its words, held and not", () => {
+    const { rerender } = render(
+      <DiscoveryResourceRow resource={held('images')} service onDownload={jest.fn()} onViewDataset={jest.fn()} />
+    );
+    expect(screen.getByText('Every cycle route in the city.')).toBeInTheDocument();
+    expect(screen.getByText('Images')).toBeInTheDocument();
+    expect(screen.getByText('COLLECTION')).toBeInTheDocument();
+    expect(screen.getByText('In your Data Catalog as COLLECTION')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View dataset' })).toBeInTheDocument();
+
+    rerender(
+      <DiscoveryResourceRow
+        resource={{ ...held('images'), heldFormats: {} }} service onDownload={jest.fn()} onViewDataset={jest.fn()}
+      />
+    );
+    expect(screen.getByRole('button', { name: 'Download' })).toBeEnabled();
+  });
+});
+
 describe('a row that downloads part of itself (#625)', () => {
   // An optional area: the row downloads whole from Download, and part of
   // itself from Narrow….

@@ -29,7 +29,7 @@ export type DiscoveryProviderType =
 export const STORAGE_PROVIDER_TYPES: readonly DiscoveryProviderType[] = ["folder", "s3", "huggingface"];
 
 /** Matches `SERVICE_PROVIDER_TYPES`: sources told where and what, which answer
- *  with one download. */
+ *  with one download, and those of endpoints (`isEndpointSource`). */
 export const SERVICE_PROVIDER_TYPES: readonly DiscoveryProviderType[] = [
   "autark-osm",
   "mapillary",
@@ -105,7 +105,7 @@ export const DISCOVERY_PROVIDER_LABEL: Record<DiscoveryProviderType, string> = {
   mapillary: "Mapillary",
   "google-streetview": "Google Street View",
   overture: "Overture Maps",
-  request: "Request",
+  request: "Endpoint",
   "huggingface-models": "Hugging Face models",
 };
 
@@ -281,8 +281,25 @@ export function isServiceSource(source: Pick<DiscoverySourceRow, "kind">): boole
   return source.kind === "service";
 }
 
+/** A service source of endpoints: an add downloads nothing, and a node
+ *  downloads the map tiles it reads. */
+export function isEndpointSource(source: Pick<DiscoverySourceRow, "provider">): boolean {
+  return source.provider === "request";
+}
+
 export function isModelSource(source: Pick<DiscoverySourceRow, "kind">): boolean {
   return source.kind === "model";
+}
+
+/** What a source's rows are, as its card and its details say it. */
+export function sourceFormatLabels(source: Pick<DiscoverySourceRow, "provider" | "capabilities">): string[] {
+  return isEndpointSource(source) ? ["MAP TILES"] : source.capabilities.formats.map((f) => f.toUpperCase());
+}
+
+/** What the buttons and the menu row that open a source's page say. */
+export function browseSourceLabel(source: DiscoverySourceRow): string {
+  if (isLinkSource(source)) return "Add by link";
+  return isEndpointSource(source) ? "Browse endpoints" : "Browse datasets";
 }
 
 /**
@@ -492,6 +509,9 @@ export interface DiscoveryCollectionStatus {
   /** Why a bucket read in place cannot be read now. */
   mountProblem?: string | null;
   samples: { fileId: string; name: string; kind: string }[];
+  /** A photo of map tiles alone: how many of its tiles your nodes' runs
+   *  brought here, and their bytes. Null where none is kept. */
+  tilesHere?: { count: number; bytes: number } | null;
   /** Your Cache files job for it while one runs: a panel opened or reloaded
    *  meanwhile follows it. One runs at a time for a collection. */
   cacheJob?: DiscoveryAcquireJob | null;

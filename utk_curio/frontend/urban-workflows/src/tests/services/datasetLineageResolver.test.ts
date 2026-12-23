@@ -11,6 +11,7 @@ import {
   type LineageCanvasNode,
 } from "../../services/datasetLineage/datasetLineageResolver";
 import type { DatasetCatalogItem, DatasetDataflowUsageRef } from "../../services/datasetCatalog";
+import { photoOfTiles } from "../_support/photoDatasets";
 
 const DATASET_ID = "ds-1";
 
@@ -664,6 +665,7 @@ describe("formatting helpers", () => {
     expect(upstreamOriginCaption(catalogItem({ origin: "hub", format: "geojson" }))).toBe(
       "Imported · GeoJSON",
     );
+    expect(upstreamOriginCaption(photoOfTiles())).toBe("Imported · Endpoint");
   });
 });
 

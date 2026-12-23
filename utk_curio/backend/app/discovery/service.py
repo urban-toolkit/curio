@@ -1032,9 +1032,14 @@ class DiscoveryService:
         mounts its bucket (``readInPlace``, with the bucket's ``bucketHost``),
         when they are all readable too. ``mountProblem`` says why such a
         bucket cannot be read now; its copies cached before are not read.
+
+        A photo of map tiles is one file, and always here. ``tilesHere``,
+        which only a photo has, is how many tiles this account's runs brought
+        it and their bytes, or None where it keeps none (:meth:`keeps_tiles`).
         """
         import pandas as pd
 
+        from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
         from utk_curio.backend.app.discovery.application import cache_collection
         from utk_curio.sandbox.util.collections import DRAWN
 
@@ -1059,7 +1064,7 @@ class DiscoveryService:
         # reloaded meanwhile follows that job rather than offering another.
         owner = cache_collection.running_cache(self.user_key, dataset_id)
         cache_job = job_store.jobs.get(self.user_key, owner) if owner else None
-        return {
+        status = {
             "datasetId": dataset_id,
             "provider": manifest.provider.type,
             "local": local,
@@ -1080,6 +1085,12 @@ class DiscoveryService:
                 else None
             ),
         }
+        if is_photo_of_tiles(block):
+            status["tilesHere"] = None
+            if self.keeps_tiles(item):
+                count, size = cache_collection.cached_count(self.user_key, dataset_id)
+                status["tilesHere"] = {"count": count, "bytes": size}
+        return status
 
     def start_cache(self, dataset_id: str) -> dict[str, Any]:
         """Fetch a bucket collection's files to this machine, as a job.

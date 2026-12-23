@@ -2,7 +2,12 @@ import React from "react";
 
 import { requestSourceKey } from "../../components/apiSettings/apiSettingsRequest";
 import browseStyles from "../catalog/CatalogBrowseLayout.module.css";
-import { DISCOVERY_PROVIDER_LABEL, type DiscoverySourceRow } from "../../services/discoveryCatalog";
+import {
+  DISCOVERY_PROVIDER_LABEL,
+  isEndpointSource,
+  sourceFormatLabels,
+  type DiscoverySourceRow,
+} from "../../services/discoveryCatalog";
 
 /**
  * What the Discovery Catalog says about one source, for its drawer and its
@@ -28,7 +33,7 @@ export function discoverySourceInfoRows(source: DiscoverySourceRow): DiscoverySo
   const storage = source.kind === "storage";
   const rows: (DiscoverySourceFact | null)[] = [
     { label: "Provider", value: DISCOVERY_PROVIDER_LABEL[source.provider] ?? source.provider },
-    source.baseUrl ? { label: "Endpoint", value: source.baseUrl } : null,
+    source.baseUrl ? { label: "Address", value: source.baseUrl } : null,
     storage ? { label: "Resources", value: String(source.resources?.length ?? 0) } : null,
     source.homepage
       ? {
@@ -42,12 +47,10 @@ export function discoverySourceInfoRows(source: DiscoverySourceRow): DiscoverySo
       : null,
     source.license ? { label: "Licence", value: source.license } : null,
     { label: "Search", value: capabilities.search ? "Yes" : "Link only" },
-    {
-      label: "Formats",
-      value: capabilities.formats.map((f) => f.toUpperCase()).join(", ") || "None",
-    },
-    // A folder is read from this machine, so no download ceiling applies.
-    source.provider === "folder"
+    { label: "Formats", value: sourceFormatLabels(source).join(", ") || "None" },
+    // A folder is read from this machine and an endpoint's add downloads
+    // nothing, so no download ceiling applies.
+    source.provider === "folder" || isEndpointSource(source)
       ? null
       : { label: "Max download", value: bytesLabel(capabilities.maxDownloadBytes) },
   ];

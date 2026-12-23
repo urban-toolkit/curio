@@ -65,6 +65,8 @@ export interface DatasetRequest extends RequestBase {
   datasetName: string;
   /** `collection` for a collection. */
   format?: string;
+  /** Its format as people read it: `endpoint` for a photo of map tiles. */
+  shownFormat?: string;
   /** For a dataset of the owner's own Data Catalog, which an editor's pick
    * on a Dataset Finder's card asks her to add: no copy brings it. */
   ownersOwn?: boolean;
@@ -316,20 +318,21 @@ function whatItsApplyDoes(request: EditorRequest, viewer: RequestViewer | null):
       ? "Applying adds this dataset of the shared Data Catalog to this dataflow."
       : "Applying adds this dataset of the shared Data Catalog to this dataflow, for the dataflow's owner.";
   }
+  const format = request.shownFormat ?? request.format;
+  const noun = format === "collection" || format === "endpoint" ? format : "dataset";
   if (request.ownersOwn === true) {
-    const noun = request.format === "collection" ? "collection" : "dataset";
     return owner
       ? `Applying adds this ${noun} of your Data Catalog to this dataflow.`
       : `Applying adds this ${noun} of the Data Catalog of the dataflow's owner to this dataflow.`;
   }
-  if (request.format === "collection") {
+  if (noun === "collection") {
     return owner
       ? "Applying copies this collection into your Data Catalog, its files with its index, and adds it to this dataflow."
       : "Applying copies this collection into the Data Catalog of the dataflow's owner, its files with its index, and adds it to this dataflow.";
   }
   return owner
-    ? "Applying copies this dataset into your Data Catalog and adds it to this dataflow."
-    : "Applying copies this dataset into the Data Catalog of the dataflow's owner and adds it to this dataflow.";
+    ? `Applying copies this ${noun} into your Data Catalog and adds it to this dataflow.`
+    : `Applying copies this ${noun} into the Data Catalog of the dataflow's owner and adds it to this dataflow.`;
 }
 
 const CATALOG_NAME: Record<RequestCatalog, string> = {

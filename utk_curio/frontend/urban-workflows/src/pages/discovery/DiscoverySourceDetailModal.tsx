@@ -5,6 +5,7 @@ import { CatalogDetailHeader } from "../../components/catalog/CatalogDetailHeade
 import {
   DISCOVERY_AUTH_LABEL,
   DISCOVERY_PROVIDER_LABEL,
+  browseSourceLabel,
   isLinkSource,
   unsearchableReason,
   type DiscoverySourceRow,
@@ -23,7 +24,7 @@ export interface DiscoverySourceDetailModalProps {
  * "View details" for one data portal, the Discovery Catalog's answer to
  * `PackageDetailModal`, `AgentDetailModal` and `DatasetDetailModal`.
  *
- * The Discovery Catalog page was the one catalog with no details view: a source's endpoint,
+ * The Discovery Catalog page was the one catalog with no details view: a source's address,
  * licence, formats, download cap and token help were in the right-hand drawer
  * and nowhere else, and below 1100px `CatalogBrowseLayout.module.css` hides the
  * drawer column outright. The rows come from `discoverySourceFacts`, the same ones
@@ -60,7 +61,7 @@ export const DiscoverySourceDetailModal: React.FC<DiscoverySourceDetailModalProp
               className={styles.exportButton}
               onClick={() => onBrowse(source)}
             >
-              {isLinkSource(source) ? "Add by link" : "Browse datasets"}
+              {browseSourceLabel(source)}
             </button>
           )
         }

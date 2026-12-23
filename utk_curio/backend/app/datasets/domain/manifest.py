@@ -123,6 +123,13 @@ def is_photo_of_tiles(collection: dict[str, Any] | None) -> bool:
     return isinstance(collection, dict) and isinstance(collection.get("tiles"), dict)
 
 
+def shown_format(dataset_format: str | None, collection: dict[str, Any] | None) -> str | None:
+    """The format a dataset is shown, counted and filtered by: ``endpoint``
+    for a photo of map tiles, whose format is ``collection`` for node code and
+    in its manifest. The twin of the page's ``shownFormat``."""
+    return "endpoint" if is_photo_of_tiles(collection) else dataset_format
+
+
 def _require_str(raw: object, field_name: str) -> str:
     if not isinstance(raw, str) or not raw.strip():
         raise ManifestError(f"manifest.{field_name} must be a non-empty string")

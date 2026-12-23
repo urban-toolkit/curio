@@ -9,9 +9,9 @@ from __future__ import annotations
 
 import json
 import re
-import types
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import quote, quote_plus, unquote
 
 import pytest
@@ -1274,7 +1274,7 @@ class TestADownloadHeldToItsHostAndItsTime:
 
     def test_a_body_that_comes_a_byte_a_second_ends_at_the_time_it_was_given(self, wire, monkeypatch):
         now = [1000.0]
-        monkeypatch.setattr(egress, "time", types.SimpleNamespace(monotonic=lambda: now[0]))
+        monkeypatch.setattr(egress, "time", SimpleNamespace(monotonic=lambda: now[0]))
         slow = _FakeResponse(200, {"Content-Length": "5000"}, b"")
 
         def a_byte(amount=None, decode_content=None):
