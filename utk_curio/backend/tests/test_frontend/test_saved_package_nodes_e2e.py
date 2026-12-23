@@ -421,6 +421,9 @@ def test_a_shared_dataflows_saved_chart_draws_for_someone_without_its_package(
     wait_for_lit(ana, CHART, list(HEIGHTS), [], "the owner's chart")
     kept = [output.get("node_id") for output in save_dataflow(ana).get("outputs") or []]
     assert HEIGHTS_OF in kept, f"the dataflow was saved with the outputs of {kept}, not the buildings"
+    # Everyone on a canvas sees the others' pointers: hers is no part of the
+    # picture below.
+    ana.close()
 
     # Bob is no editor of it: he has its link alone, and none of her packages.
     bob = dataflow.person(dataflow.editor, "Bob")
@@ -552,7 +555,7 @@ def test_a_node_its_package_is_too_old_for_says_to_update_it_and_draws_once_it_i
         # The node is the chart, on the page as it is.
         expect(node_locator(page, CHART).locator(PLAY)).to_have_count(1, timeout=60000)
         expect(card).to_have_count(0)
-        drawer.get_by_role("button", name="Close Node Catalog drawer").click()
+        drawer.locator("header").get_by_role("button", name="Close Node Catalog drawer").click()
         wait_for_drawer_closed(page, NODE_DRAWER)
         dismiss_toasts(page)
         run_all_and_wait(page, timeout_ms=120000)
