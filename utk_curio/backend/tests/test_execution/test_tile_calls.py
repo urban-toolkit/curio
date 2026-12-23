@@ -395,10 +395,10 @@ def test_code_past_the_greatest_length_is_not_read():
     assert calls_in(code + "#") == ()
 
 
-def test_code_of_a_hundred_calls_is_read_and_code_of_one_more_is_not():
-    code = "curio_load_tiles(input_0)\n" * 100
+def test_code_of_twenty_calls_is_read_and_code_of_one_more_is_not():
+    code = "curio_load_tiles(input_0)\n" * 20
 
-    assert calls_in(code) == (Call(Input(0), key=call_key()),) * 100
+    assert calls_in(code) == (Call(Input(0), key=call_key()),) * 20
     assert calls_in(code + "curio_load_tiles(input_0)\n") == ()
 
 

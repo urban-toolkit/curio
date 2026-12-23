@@ -52,7 +52,7 @@ FUNCTION = "curio_load_tiles"
 ARGUMENTS = ("photo", "tiles", "bounds", "zoom", "most")
 
 #: The most calls of the function that one code is read for.
-MOST_CALLS = 100
+MOST_CALLS = 20
 
 #: The largest whole number that is read.
 LARGEST = 10**12
