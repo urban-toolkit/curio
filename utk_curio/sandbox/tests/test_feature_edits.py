@@ -14,6 +14,7 @@ test rather than at collection.
 """
 from __future__ import annotations
 
+import contextlib
 import datetime
 import json
 import os
@@ -27,6 +28,8 @@ import pandas as pd
 import pytest
 from packaging.version import Version
 from shapely.geometry import LineString, Point, box, mapping, shape
+
+from .conftest import _raster
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/editFeaturesCode.cases.json"
@@ -384,6 +387,21 @@ class TestRefusals:
         with pytest.raises(ValueError, match=r"Map Editor has no input"):
             _edit(None, REMOVE_1, **BUILDINGS)
 
+    @pytest.mark.parametrize("value, kind", [
+        (3, "int"), ("roads", "str"), ([], "list"), ([1, 2], "list"), ((1, 2), "tuple"), ({"count": 3}, "dict"),
+    ])
+    def test_an_input_with_nothing_a_map_draws_is_refused_alone_and_on_one_circle(self, value, kind):
+        said = rf"^Map Editor edits a layer or a table, and its input is a {kind}\. Connect a node that hands on layers or a table\.$"
+        with pytest.raises(ValueError, match=said):
+            _edit(value, REMOVE_1, **BUILDINGS)
+        with pytest.raises(ValueError, match=said):
+            _edit([_wrapper(), value], REMOVE_1, by_input=True, **BUILDINGS)
+
+    def test_an_edit_over_a_raster_alone_finds_no_layer(self, tmp_path):
+        with contextlib.closing(_raster(tmp_path, "dem.tif", 2)) as dem:
+            with pytest.raises(ValueError, match=r"^Map Editor: the input carries no layer it can edit\.$"):
+                _edit(dem, REMOVE_1, key="building_id")
+
     def test_a_condition_or_an_expression_that_is_not_one_is_refused_before_anything_runs(self):
         with pytest.raises(ValueError, match=r"Map Editor: edit 0: "):
             _edit(_records(), [{"op": "remove", "where": "height >"}], **BUILDINGS)
@@ -403,6 +421,22 @@ class TestRefusals:
         ], **BUILDINGS)
         assert _ids(out["data"][1]["data"]) == [1, 1, 3]
         assert "1 removed" in capsys.readouterr().out
+
+
+class TestGeoJsonTheMapDraws:
+    """GeoJSON the node's map draws in a form no Autark node's edited layer has
+    (those with a raster or a value are in ``mapEditsHandOn.cases.json``)."""
+
+    def test_what_a_python_node_returns_is_a_layer_by_itself_and_in_a_list(self):
+        for value in (_buildings(), [_buildings()]):
+            out = _edit(value, REMOVE_1, key="building_id", layer="input_0")
+            assert out["dataType"] == "geodataframe" and _ids(out["data"]) == [2, 3]
+
+    def test_a_layer_whose_load_found_nothing_stays_beside_the_one_edited(self):
+        nothing = {"name": "table_osm_water", "type": "water", "geojson": {"type": "FeatureCollection", "features": None}}
+        out = _edit([*_records(), nothing], REMOVE_1, **BUILDINGS)
+        assert [item["layerName"] for item in out["data"]] == ["table_osm_roads", "table_osm_buildings", "table_osm_water"]
+        assert _ids(out["data"][1]["data"]) == [2, 3] and out["data"][2]["data"]["features"] == []
 
 
 class TestNamedTables:
@@ -543,6 +577,68 @@ class TestByInput:
         out = _edit([wrapper, roads], [{"op": "remove", "layer": "input_0", "ids": [1]}], key="building_id", by_input=True)
         assert [item["layerName"] for item in out["data"]] == ["table_osm_roads", "input_0", "input_1"]
         assert _ids(out["data"][1]["data"]) == [2, 3]
+
+    @pytest.mark.parametrize("returned_by, by_input, called", [
+        ("Python", True, "input_1"), ("Python", True, "input_1_1"), ("Python", False, "input_1"),
+        ("Autark", True, "input_1_1"), ("Autark", False, "input_1"),
+    ])
+    def test_a_table_after_rows_is_called_as_the_map_calls_it_and_by_the_name_it_goes_on_under(self, returned_by, by_input, called):
+        """On one of several circles, the map passes by a table without shapes
+        in the list a Python node returns, so the table after it is the
+        circle's first there, and goes on as its second. Of those an Autark
+        node hands on, the map counts each."""
+        from utk_curio.sandbox.util import parsers, stored_inputs
+
+        roads, buildings = self._tables()
+        value = [pd.DataFrame({"building_id": [1, 2]}), buildings]
+        if returned_by == "Autark":
+            value = stored_inputs.read_stored({"dataType": "outputs", "data": [parsers.parseOutput(one) for one in value]})
+        out = _edit([roads, value] if by_input else value, [{"op": "remove", "layer": called, "ids": [1]}],
+                    key="building_id", by_input=by_input)
+        rows, left = out["data"][-2:]
+        assert (rows["dataType"], rows["data"]["building_id"]) == ("dataframe", [1, 2])
+        assert _ids(left["data"]) == [2]
+
+    @pytest.mark.parametrize("called, left", [("input_1", [[2], [1, 2]]), ("input_1_1", [[1, 2], [2]])])
+    def test_of_two_tables_after_rows_each_is_edited_by_the_name_the_nodes_list_shows(self, called, left):
+        """The node lists the two as ``input_1`` and ``input_1_1``, and hands
+        the first on as ``input_1_1``: an edit of that name is the second's."""
+        roads, buildings = self._tables()
+        value = [pd.DataFrame({"building_id": [1, 2]}), buildings, buildings.copy()]
+        out = _edit([roads, value], [{"op": "remove", "layer": called, "ids": [1]}], key="building_id", by_input=True)
+        assert [_ids(layer["data"]) for layer in out["data"][-2:]] == left
+
+    def _rows_and_a_table_that_names_itself(self):
+        roads, _ = self._tables()
+        return [roads, [pd.DataFrame({"count": [1, 2]}), _names_itself("walks", 7, 8)]]
+
+    def test_a_table_after_rows_that_names_itself_is_edited_by_its_place_among_them_too(self):
+        """As the edits of a dataflow made before call it, whatever name it
+        gives itself."""
+        out = _edit(self._rows_and_a_table_that_names_itself(), [{"op": "remove", "layer": "input_1_1", "ids": [7]}],
+                    key="osm_id", by_input=True)
+        assert [ids for *_, ids in _handed_on({"data": out["data"][-1:]})] == [[8]]
+
+    def test_a_new_layer_of_the_name_that_table_gives_itself_leaves_each_of_them_a_name(self):
+        """The rows and the table go on by their places, no two alike."""
+        drawn = {"op": "add", "layer": "walks", "id": "w1", "geometry": {"type": "Point", "coordinates": [3, 3]}}
+
+        out = _edit(self._rows_and_a_table_that_names_itself(), [drawn], new_layers=[{"name": "walks", "geometry": "Point"}],
+                    key="osm_id", crs="EPSG:3395", by_input=True)
+        assert [layer["layerName"] for layer in out["data"]] == ["input_0", "input_1", "input_1_1", "walks"]
+
+    def test_a_raster_the_map_cannot_read_takes_no_name_from_a_table(self):
+        """An Autark node hands on a Python node's raster by its artifact
+        alone when it is all one of its inputs held. The node's map reads none
+        there, so the table on the next circle is its ``input_1``."""
+        from utk_curio.sandbox.util import stored_inputs
+
+        roads, _ = self._tables()
+        layers = {"dataType": "outputs", "data": [_wrapper()["data"][0], {"dataType": "raster", "artifact": "a1", "layerName": "input_1"}]}
+        out = _edit([stored_inputs.read_stored(layers), roads], [{"op": "remove", "layer": "input_1", "ids": [7]}], key="osm_id", by_input=True)
+        assert [(layer["layerName"], layer["dataType"]) for layer in out["data"]] == [
+            ("table_osm_roads", "geodataframe"), ("input_1", "geodataframe"), ("input_1", "raster")]
+        assert [ids for *_, ids in _handed_on({"data": out["data"][1:2]})] == [[8]]
 
     def test_a_circle_with_nothing_yet_is_left_out_and_none_at_all_says_so(self):
         roads, _ = self._tables()

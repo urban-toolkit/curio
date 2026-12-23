@@ -8,9 +8,9 @@ here, and each case names why nodes keep the address-space cap.
 
 The rest is what a run's place says of it: a node stopped at its budget is
 told its budget, and a SIGKILL with no budget reached is a signal like any
-other. A zygote gives its nodes the limit the sandbox's start laid out. And a
-zygote whose children have a cgroup leaves their allocators as the sandbox
-server set them.
+other. A zygote gives its nodes the limit the sandbox's start laid out, and
+tries again for each run where that failed. And a zygote whose children have a
+cgroup leaves their allocators as the sandbox server set them.
 
 What needs a container's cgroups is in ``test_isolation_linux.py``.
 
@@ -95,11 +95,13 @@ def test_every_reason_is_short_enough_for_the_monitor():
     ("lay_out", "layout", ["lay_out"]),
     ("try_a_place", "places", ["lay_out", "try_a_place"]),
 ])
-def test_a_zygote_keeps_the_limit_the_sandboxs_start_laid_out(monkeypatch, failing, reason, tried):
+def test_a_zygotes_start_keeps_what_the_sandboxs_start_said(monkeypatch, failing, reason, tried):
     """The sandbox lays out the container's cgroups as it starts, then tries
-    a run's. A start where either failed is not tried again at a zygote's
-    start: its nodes keep the address-space cap /version said before any
-    node ran, for the reason /monitor gave."""
+    a run's. Where either failed, a zygote's start tries neither in the
+    sandbox again: /version and /monitor say the address-space cap, for the
+    reason the start gave, until a node ran in a cgroup, which the zygote
+    itself tries to make for each run
+    (:func:`test_a_zygote_with_no_places_tries_to_make_them_for_each_run`)."""
     import errno
 
     from utk_curio.sandbox.isolation import lifecycle, node_cgroups
@@ -124,6 +126,135 @@ def test_a_zygote_keeps_the_limit_the_sandboxs_start_laid_out(monkeypatch, faili
     assert lifecycle.memory_limit() == failed
     assert lifecycle._choose_node_memory(None) == failed
     assert tries == tried, f"the start and a zygote's start tried {tries}"
+
+
+def _busy_container(monkeypatch, root, seconds):
+    """A container's cgroups in the folder *root*, whose own cgroup is busy
+    for *seconds*, as while a process ends there: it is listed no more, and
+    the kernel hands no controller down yet. Meanwhile another, 42, starts
+    there. Returns what was handed down."""
+    import errno
+    import time
+
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    for folder in (root, root / node_cgroups.NODES):
+        folder.mkdir(exist_ok=True)
+        (folder / "cgroup.controllers").write_text("cpu memory pids\n")
+    (root / "cgroup.procs").write_text("")
+    ends = time.monotonic() + seconds
+    handed = {}
+
+    def enable(path, names):
+        if path == str(root) and time.monotonic() < ends:
+            (root / "cgroup.procs").write_text("42\n")
+            raise OSError(errno.EBUSY, "Device or resource busy")
+        handed[path] = names
+
+    monkeypatch.setattr(node_cgroups, "_enable", enable)
+    return handed
+
+
+def test_the_layout_waits_for_a_process_that_is_ending(monkeypatch, tmp_path):
+    """A health check that runs as the sandbox starts keeps the container's
+    own cgroup busy for a moment. The start waits for it, rather than say its
+    nodes get the address-space cap, at which a deploy stops."""
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    handed = _busy_container(monkeypatch, tmp_path, seconds=0.3)
+    node_cgroups.lay_out(str(tmp_path))
+    assert handed == {str(tmp_path): ["memory", "pids"],
+                      str(tmp_path / node_cgroups.NODES): ["memory", "pids"]}
+    assert (tmp_path / node_cgroups.SERVERS / "cgroup.procs").read_text() == "42"
+
+
+def test_the_layout_gives_up_on_a_cgroup_that_stays_busy(monkeypatch, tmp_path):
+    """The sandbox serves only once the layout ends, so the wait has an end."""
+    import errno
+
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    handed = _busy_container(monkeypatch, tmp_path, seconds=3600)
+    monkeypatch.setattr(node_cgroups, "_LAYOUT_WAIT_SECONDS", 0.05)
+    with pytest.raises(OSError) as caught:
+        node_cgroups.lay_out(str(tmp_path))
+    assert caught.value.errno == errno.EBUSY, caught.value
+    assert handed == {}
+
+
+def test_a_zygote_with_no_places_tries_to_make_them_for_each_run(monkeypatch, tmp_path, capfd):
+    """The container's own cgroup stays busy past the sandbox's start, the
+    zygote's and its first two runs. Those runs keep the address-space cap,
+    said once, and the third and every run after it get a place. No try
+    waits: the zygote keeps every other run's deadline meanwhile. A later run
+    that gets no place is said too."""
+    import errno
+
+    from utk_curio.sandbox.isolation import node_cgroups, zygote
+
+    waits, took = [], []
+
+    def lay_out(wait=None):
+        waits.append(wait)
+        if len(waits) < 4:
+            raise OSError(errno.EBUSY, "Device or resource busy")
+
+    class Places:
+        def __init__(self, memory_mb, pids_max=None):
+            if len(waits) < 4:
+                raise FileNotFoundError(errno.ENOENT, "No such file or directory", "/sys/fs/cgroup/nodes")
+
+        def take(self, memory_mb):
+            if len(took) == 4:
+                raise OSError(errno.EAGAIN, "Resource temporarily unavailable")
+            return f"a place at {memory_mb} MB"
+
+    def five_runs(self):
+        for _ in range(5):
+            took.append(self._take_place(4096))
+
+    monkeypatch.setattr(node_cgroups, "lay_out", lay_out)
+    monkeypatch.setattr(node_cgroups, "Places", Places)
+    monkeypatch.setattr(zygote.Zygote, "warm_up", lambda self: None)
+    monkeypatch.setattr(zygote.Zygote, "bind", lambda self: None)
+    monkeypatch.setattr(zygote.Zygote, "serve_forever", five_runs)
+    zygote.main(["--socket", str(tmp_path / "zygote.sock"), "--cgroup-memory-mb", "4096"])
+
+    assert took == [None, None, "a place at 4096 MB", "a place at 4096 MB", None]
+    assert waits == [0, 0, 0, 0], "its start and each run until one had a place try once, with no wait"
+    said = [line for line in capfd.readouterr().err.splitlines() if "a run got no cgroup" in line]
+    assert len(said) == 2 and "busy" in said[0] and "unavailable" in said[1], said
+
+
+def test_a_zygote_is_asked_for_places_only_where_the_container_can_hold_them(monkeypatch, tmp_path):
+    """A zygote asked for places lays out the cgroups where that is not done
+    yet, which on a host would move every process of the host. So of all the
+    reasons a start gives for the address-space cap, only the two of a setup
+    that failed on the way have the zygote try again."""
+    import subprocess
+    from types import SimpleNamespace
+
+    from utk_curio.sandbox.isolation import lifecycle, node_cgroups
+
+    config = SimpleNamespace(socket_path=str(tmp_path / "zygote.sock"), limits={"memory_mb": 4096})
+    commands = {}
+
+    def spawn(command, **_kwargs):
+        commands[lifecycle._laid_out[1]] = command
+        return SimpleNamespace(poll=lambda: None)
+
+    monkeypatch.setattr(lifecycle, "subprocess", SimpleNamespace(Popen=spawn, PIPE=subprocess.PIPE))
+    monkeypatch.setattr(lifecycle, "_wait_for_ready", lambda process, socket_path: None)
+    monkeypatch.setattr(lifecycle, "_started_with", None)
+    for reason in node_cgroups.REASONS:
+        monkeypatch.setattr(lifecycle, "_process", None)
+        monkeypatch.setattr(lifecycle, "_memory", None)
+        monkeypatch.setattr(lifecycle, "_laid_out", (node_cgroups.ADDRESS_SPACE, reason))
+        lifecycle.ensure_running(config, require_seccomp=False)
+
+    assert set(commands) == set(node_cgroups.REASONS)
+    asked = {reason for reason, command in commands.items() if "--cgroup-memory-mb" in command}
+    assert asked == {"layout", "places"}
 
 
 def test_memory_events_are_read_as_counters():

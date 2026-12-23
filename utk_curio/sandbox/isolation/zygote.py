@@ -50,7 +50,8 @@ execution:
 node's budget (``node_cgroups``): whether the run reached its budget, and its
 peak where the kernel can say it. A zygote started with
 ``--cgroup-memory-mb`` keeps its places under ``nodes/<its pid>/`` and says on
-its stdout, before it is ready, whether it could make them.
+its stdout, before it is ready, whether it could make them; while it has none,
+it tries again for each run.
 
 This process enforces ``wall_timeout`` itself, and ends a run that was stopped
 (a caller that hangs up, below), because it is the child's parent:
@@ -287,7 +288,7 @@ class Zygote:
     """Accept-and-fork loop. Single-threaded on purpose."""
 
     def __init__(self, socket_path, *, uid=None, gid=None, require_seccomp=False,
-                 places=None):
+                 places=None, budget=None):
         self.socket_path = socket_path
         self.uid = uid
         self.gid = gid
@@ -298,8 +299,10 @@ class Zygote:
         # pid -> the state of a reaped child whose place still holds processes
         # being killed: its report waits for them (_report).
         self._emptying = {}
-        # node_cgroups.Places, when each run gets a cgroup at its budget.
+        # node_cgroups.Places, when each run gets a cgroup at its budget, and
+        # what they are made with (_make_places) while there are none.
         self._places = places
+        self._budget = budget
         self._listener = None
         self._selector = None
         # Whether a child got no pidfd yet; said once (_watch).
@@ -544,10 +547,17 @@ class Zygote:
         """A place for the next run at its budget, *memory_mb* (the request's
         ``limits``), or None: when this zygote keeps none, or could not make
         one, and then the run's child keeps the address-space cap, as where
-        cgroups are not this container's to arrange. Said once."""
-        if self._places is None:
+        cgroups are not this container's to arrange. Said once.
+
+        A zygote asked for places that has none yet tries to make them for
+        each run, so a setup that failed as the sandbox started leaves the
+        nodes their cap only while it still fails."""
+        if self._places is None and self._budget is None:
             return None
         try:
+            if self._places is None:
+                self._places = _make_places(*self._budget)
+                self._told_no_place = False  # a run that gets none now is news
             return self._places.take(memory_mb if isinstance(memory_mb, int) and memory_mb > 0 else None)
         except OSError as exc:
             if not self._told_no_place:
@@ -898,13 +908,25 @@ def _resolve_execution_identity(user):
 
 def _make_places(memory_mb, pids_max=None):
     """This zygote's places at *memory_mb* each, all of them together at
-    *pids_max* processes when it is given, or None when it cannot make
-    them; its stdout says which (``node_cgroups.MEMORY_LINE``), and its log
-    why not."""
+    *pids_max* processes when it is given. Raises OSError.
+
+    The container's layout first, which the sandbox made as it started unless
+    that failed; with no wait, as the loop that asks also keeps every other
+    run's deadline."""
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    node_cgroups.lay_out(wait=0)
+    return node_cgroups.Places(memory_mb, pids_max=pids_max)
+
+
+def _first_places(memory_mb, pids_max=None):
+    """:func:`_make_places` as this zygote starts, or None when it cannot
+    make them; its stdout says which (``node_cgroups.MEMORY_LINE``), and its
+    log why not."""
     from utk_curio.sandbox.isolation import node_cgroups
 
     try:
-        places = node_cgroups.Places(memory_mb, pids_max=pids_max)
+        places = _make_places(memory_mb, pids_max)
     except OSError as exc:
         print(f"[zygote] could not make its nodes' cgroups: {exc}", file=sys.stderr, flush=True)
         said = {"limit": node_cgroups.ADDRESS_SPACE, "reason": "places"}
@@ -931,11 +953,11 @@ def main(argv=None):
 
     uid, gid = _resolve_execution_identity(args.exec_user)
 
-    places = _make_places(args.cgroup_memory_mb, args.cgroup_pids_max) if args.cgroup_memory_mb else None
+    budget = (args.cgroup_memory_mb, args.cgroup_pids_max) if args.cgroup_memory_mb else None
 
     zygote = Zygote(
         args.socket, uid=uid, gid=gid, require_seccomp=args.require_seccomp,
-        places=places,
+        places=_first_places(*budget) if budget else None, budget=budget,
     )
     zygote.warm_up()
     zygote.bind()

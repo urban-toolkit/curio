@@ -24,15 +24,19 @@ interaction edge links the two.
 5. The same network held in metres, in a UTM zone: a line added where the map
    draws a corner and a place between the lines is handed on there, and At a
    point picks the lines that meet where the map draws their corner.
+6. The same network as one item of a dict, beside a raster the map draws under
+   it: a line clicked is removed, and the raster stays. Commit edits hands the
+   dict on, and a Python node below reads both items by their names.
 
 In the node, Click ends each way of picking and Pan ends Split; nothing lies
 over the map while a tool is used. Which lines the map lights before a pick is
 read off its own pixels: its drawing tools light them, not the lines' layer.
 
 Interaction frames take both nodes before and after each tool's gesture: the
-map with what the tool shows, then with what it did. The network in UTM takes
-none: the map draws it as it draws the one in degrees. They run an Autark map,
-which needs WebGPU: without an adapter they fail.
+map with what the tool shows, then with what it did. The network in UTM and
+the one beside a raster take none: the map draws them as it draws the one in
+degrees. They run an Autark map, which needs WebGPU: without an adapter they
+fail.
 
 Run::
 
@@ -50,6 +54,7 @@ from playwright.sync_api import expect
 import pytest
 
 from .test_map_edits_e2e import (
+    _MAP_STATE_JS,
     _SHOWN_JS,
     EDIT_TYPE,
     MAP_HIGHLIGHT,
@@ -96,13 +101,14 @@ from .utils import (
     wait_for_node_still,
     wait_for_run_guard_released,
 )
+from .utils.node_drawings import _MAP_DRAWING_JS
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
 
 pytestmark = pytest.mark.accounts
 
-LOAD, EDIT, MAP = "net-load", "net-edit", "net-map"
+LOAD, EDIT, MAP, READ = "net-load", "net-edit", "net-map", "net-read"
 #: The dataflow's name, and what its map is called on the canvas.
 NAME = "Sidewalk network"
 MAP_TITLE = "Sidewalk map"
@@ -187,10 +193,39 @@ MAP_SPEC = json.dumps(
     {"map": {"layerRefs": [{"dataRef": "input_0", "isPick": True, "selectFields": [KEY]}]}}, indent=2,
 )
 
+#: The names of the lines and of the raster in the dict that holds both.
+ROADS, DEM = "roads", "dem"
+#: The raster's cells, across and down: 20 m each, from about 25 m past the lines on every side.
+CELLS = (28, 27)
+#: The same lines and that raster, each cell its own value, by those names.
+DICT_LOAD_CODE = LOAD_CODE.replace("return gpd", "roads = gpd") + (
+    "import numpy as np\n"
+    "import rasterio\n"
+    "from rasterio.transform import from_origin\n"
+    f"across, down = {CELLS}\n"
+    'path = curio_output_file("dem.tif")\n'
+    'with rasterio.open(path, "w", driver="GTiff", width=across, height=down, count=1, dtype="float32",\n'
+    '                   crs="EPSG:32616", transform=from_origin(446040, 4636950, 20, 20)) as dem:\n'
+    '    dem.write(np.arange(across * down, dtype="float32").reshape(1, down, across))\n'
+    f'return {{"{ROADS}": roads, "{DEM}": rasterio.open(path)}}\n'
+)
+#: The document of the map of both: the raster, and the lines over it.
+DICT_MAP_SPEC = json.dumps(
+    {"map": {"layerRefs": [
+        {"dataRef": DEM, "getFnv": "band_1"}, {"dataRef": ROADS, "isPick": True, "selectFields": [KEY]},
+    ]}},
+    indent=2,
+)
+#: What the Python node below reads of both: the raster's size as rasterio gives it, and the lines' ids.
+READ_CODE = (
+    f'dem, roads = input_0["{DEM}"], input_0["{ROADS}"]\n'
+    f'return f"{{type(dem).__name__}} {{dem.width}}x{{dem.height}}, lines {{roads.{KEY}.tolist()}}"\n'
+)
 
-def _spec(load_code: str = LOAD_CODE) -> dict:
+
+def _spec(load_code: str = LOAD_CODE, map_spec: str = MAP_SPEC, read_code: str = "") -> dict:
     """The loader, running *load_code*, feeding the Map Editor node, which
-    feeds the map, the two linked."""
+    feeds the map, the two linked, and with *read_code* a Python node too."""
     def node(node_id, node_type, x, content, title):
         return {
             "id": node_id, "type": node_type, "x": x, "y": 0, "content": content, "title": title,
@@ -209,22 +244,27 @@ def _spec(load_code: str = LOAD_CODE) -> dict:
             "nodes": [
                 node(LOAD, "curio.builtin/data-loading", 0, load_code, "Sidewalks"),
                 node(EDIT, EDIT_TYPE, 700, NO_EDITS, "Map Editor"),
-                node(MAP, MAP_TYPE, 1400, MAP_SPEC, MAP_TITLE),
+                node(MAP, MAP_TYPE, 1400, map_spec, MAP_TITLE),
+                *([node(READ, "curio.builtin/python-computation", 2100, read_code, "Read both")] if read_code else []),
             ],
             "edges": [
                 edge(LOAD, EDIT), edge(EDIT, MAP),
                 {"id": f"i-{EDIT}-{MAP}", "source": EDIT, "target": MAP,
                  "sourceHandle": "in/out", "targetHandle": "in/out", "type": "Interaction"},
+                *([edge(EDIT, READ)] if read_code else []),
             ],
         }
     }
 
 
-def _enter_network(page, app_frontend, current_server, username: str, load_code: str = LOAD_CODE) -> None:
-    """Sign in, open the network, which *load_code* loads, as one's own
-    dataflow and run it: the Map Editor node lists the lines, by their
-    segment_id, and edits on the map it is linked to."""
-    _enter(page, app_frontend, current_server, _spec(load_code), username, name=NAME)
+def _enter_network(
+    page, app_frontend, current_server, username: str, load_code: str = LOAD_CODE, *,
+    spec: dict | None = None, layer: str = LAYER,
+) -> None:
+    """Sign in, open the network, which *load_code* loads, or *spec*, as one's
+    own dataflow and run it: the Map Editor node lists the lines, as *layer*,
+    by their segment_id, and edits on the map it is linked to."""
+    _enter(page, app_frontend, current_server, spec or _spec(load_code), username, name=NAME)
     run_all_and_wait(page, timeout_ms=RUN_MS)
     for node_id, node_type in ((LOAD, ""), (EDIT, EDIT_TYPE), (MAP, MAP_TYPE)):
         _done(page, node_id, node_type)
@@ -232,7 +272,7 @@ def _enter_network(page, app_frontend, current_server, username: str, load_code:
     frame_nodes(page, [EDIT, MAP])
     _open_tab(page, EDIT, "output")
     _assert_linked(page, EDIT, MAP, MAP_TITLE)
-    card = node_locator(page, EDIT).get_by_test_id(f"interaction-layer-{LAYER}")
+    card = node_locator(page, EDIT).get_by_test_id(f"interaction-layer-{layer}")
     expect(card).to_contain_text(f"{len(NETWORK)} lines")
     expect(card).to_contain_text("properties: f_type, length_m")
     expect(card).not_to_contain_text("no id column")
@@ -696,3 +736,55 @@ def test_on_a_network_in_utm_a_line_is_added_and_lines_are_picked_where_the_map_
     handed = {segment: line["geometry"]["coordinates"] for segment, line in _handed_lines(page).items()}
     kept = {segment: corners for segment, corners in held.items() if segment not in meeting}
     assert handed == {**kept, NEXT_ID: [start, end]}, f"Commit edits handed on the lines {handed}"
+
+
+def _shows_both(page, lines: int, when: str) -> None:
+    """The map draws *lines* lines, and under them the raster with every cell's value."""
+    layers = (page.evaluate(_MAP_DRAWING_JS, MAP) or {}).get("layers", [])
+    raster = next((layer["raster"] for layer in layers if layer["id"] == DEM), None)
+    assert raster, f"{when}, the map draws no raster {DEM}, only {[layer['id'] for layer in layers]}"
+    assert (raster["width"], raster["height"]) == CELLS, f"{when}, the map draws the raster as {raster}"
+    assert sorted(raster["values"] or []) == list(range(CELLS[0] * CELLS[1])), f"{when}, the map draws the raster as {raster}"
+    drawn = (page.evaluate(_MAP_STATE_JS, MAP) or {}).get(ROADS, {}).get("drawn")
+    assert drawn == lines, f"{when}, the map draws {drawn} lines, not {lines}"
+
+
+def _reads(page) -> str:
+    """What the Python node below the Map Editor node read in its last run."""
+    return load_artifact_as_dict(page.evaluate(_OUTPUT_ARTIFACT_JS, READ))["data"]
+
+
+def test_a_line_removed_from_a_dict_that_holds_a_raster_leaves_the_raster_on_the_map_and_below(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    """The network and a raster in one dict, both on the map. Line 102,
+    clicked and removed, goes from the map at once, and the raster stays.
+    Commit edits hands the dict on: the Python node below reads the raster
+    with rasterio and the lines without line 102, each by its name."""
+    spec = _spec(DICT_LOAD_CODE, DICT_MAP_SPEC, READ_CODE)
+    _enter_network(page, app_frontend, current_server, "map_network_raster_e2e", spec=spec, layer=ROADS)
+    _done(page, READ)
+    size = f"DatasetReader {CELLS[0]}x{CELLS[1]}"
+    assert _reads(page) == f"{size}, lines {list(LINES)}"
+    _shows_both(page, len(LINES), "before any edit")
+
+    edit = node_locator(page, EDIT)
+    _open(page, EDIT, "remove", ROADS)
+    expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "select")
+    frame_nodes(page, [EDIT, MAP])
+    dismiss_toasts(page)
+    wait_for_node_still(page, MAP)
+    page.mouse.click(*_shown_at(page, MIDDLES[102], "line 102"))
+    expect(edit).to_contain_text("1 line picked.")
+    remove = edit.get_by_test_id("interaction-remove-picked")
+    expect(remove).to_have_text("Remove 1 line")
+    keep_drawing(page, _map(MAP))
+    remove.click()
+    _code, keywords = _wait_for_edits(page, EDIT, [{"op": "remove", "ids": [102]}], "Remove 1 line")
+    assert (keywords.get("key"), keywords.get("layer")) == (KEY, ROADS), keywords
+    _wait_for_redraw(page, MAP, "Remove 1 line")
+    _shows_both(page, len(LINES) - 1, "after Remove 1 line")
+
+    _commit(page, EDIT, [EDIT, READ], [MAP], below=2)
+    _shows_both(page, len(LINES) - 1, "after Commit edits")
+    assert _reads(page) == f"{size}, lines {[segment for segment in LINES if segment != 102]}"
