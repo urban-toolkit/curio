@@ -870,9 +870,14 @@ whose code is its only state: one call of `curio_edit_features`
   map does. An edit calls a layer as the map shows it (`_call_by_place` in
   `feature_edits.py`, the twin of `autkSourcesFrom`): by its name, or by its
   place where the map shows none, as of a table that names itself in its
-  `metadata` (`stored_inputs.shown_name`), and an input's only layer by that
-  input's name too. Of two layers with one name, an edit changes the first that
-  the map draws.
+  `metadata` (`stored_inputs.shown_name`), and an input's only layer, not
+  counting those drawn in a Map Editor, by that input's name too. Of two layers
+  with one name, an edit changes the first that the map draws.
+- A run says beside a geo table the name its map shows it by, where a map below
+  would show another, and whether the table is a new layer (`curioMapEditor` in
+  the table's `metadata` on the wire, kept apart from it in Python), so a
+  document below, on a dashboard too, reads the table by that name as well
+  (`autkSourcesFrom`).
 - Rules (`where`) and `expr` edits are one expression language written twice,
   `edit_expr.py` for runs and `editExpr.ts` for the body, neither through
   `eval`; both read `editExpr.cases.json`.
@@ -1482,7 +1487,7 @@ The `autk-grammar` node consumes upstream data differently from Python nodes: it
 
 A layer chip on such an input writes the same name, whatever layer it names: one frame is that layer, as `curio_layer` reads it in code. The resolver (`isOneFrameInput` in `codeReferences.ts`, `_is_one_frame_input` in `code_references.py`) knows an input is one frame from its data type, a DataFrame, a GeoDataFrame or a raster, with no layers listed, since a spec is written before the run, often before the input's columns are read. When the input's value names its frame's layer (`layerName`, as a layer a Data Pool passes on inline does), the chip must name that layer, as in code (`knownLayers`, `_known_layers`), and still writes `input_<k>`, which a one-layer input answers to (case 2). A layer chip on any other input writes the layer's name: the layer array an Autark data node hands on arrives as a `list`, and the single layer an Autark compute step hands on as a `dict`, both read by their layers' names. The same holds for a Vega-Lite spec, whose datasets are `input_<k>`. A GeoDataFrame that names its layer only in its `metadata` is named in code alone: the reference does not carry that name, so a spec reads such a frame whatever the chip names.
 
-**2. Layer array, named layer references.** A multi-layer array (emitted by an upstream data-only `autk-grammar` node, e.g. one whose `data` block loads an OSM/PBF stack with `autoLoadLayers`) exposes each layer under its own table name, so the spec can target layers individually, with layer chips (`[!! input_0:table_osm_roads !!]`) or by name. An input holding one named layer also answers to `input_<k>`, always with its own layer. A name two inputs bring is the first input's layer; the second input's is still its `input_<k>` when it is that input's only layer, and is left out otherwise, as the node's message says:
+**2. Layer array, named layer references.** A multi-layer array (emitted by an upstream data-only `autk-grammar` node, e.g. one whose `data` block loads an OSM/PBF stack with `autoLoadLayers`) exposes each layer under its own table name, so the spec can target layers individually, with layer chips (`[!! input_0:table_osm_roads !!]`) or by name. An input holding one named layer, not counting those drawn in a Map Editor, also answers to `input_<k>`, always with its own layer, and a table that went through a Map Editor to the name that node's map shows it by. A name two inputs bring is the first input's layer; the second input's is still its `input_<k>` when it is that input's only layer, and is left out otherwise, as the node's message says:
 
 ```json
 "map": { "layerRefs": [{ "dataRef": "table_osm_buildings" }, { "dataRef": "table_osm_roads" }] }
