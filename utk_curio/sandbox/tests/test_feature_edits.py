@@ -599,6 +599,15 @@ class TestByInput:
         assert (rows["dataType"], rows["data"]["building_id"]) == ("dataframe", [1, 2])
         assert _ids(left["data"]) == [2]
 
+    @pytest.mark.parametrize("called, left", [("input_1", [[2], [1, 2]]), ("input_1_1", [[1, 2], [2]])])
+    def test_of_two_tables_after_rows_each_is_edited_by_the_name_the_nodes_list_shows(self, called, left):
+        """The node lists the two as ``input_1`` and ``input_1_1``, and hands
+        the first on as ``input_1_1``: an edit of that name is the second's."""
+        roads, buildings = self._tables()
+        value = [pd.DataFrame({"building_id": [1, 2]}), buildings, buildings.copy()]
+        out = _edit([roads, value], [{"op": "remove", "layer": called, "ids": [1]}], key="building_id", by_input=True)
+        assert [_ids(layer["data"]) for layer in out["data"][-2:]] == left
+
     def test_a_circle_with_nothing_yet_is_left_out_and_none_at_all_says_so(self):
         roads, _ = self._tables()
         out = _edit([None, roads], [], by_input=True)
