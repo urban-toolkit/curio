@@ -15,6 +15,9 @@ reads the numbers a map filled in and finds the tile whose edges they are.
 straight down (:class:`MapView`) shows them, and :func:`unlike_the_photo` says
 where a map's canvas shows something else.
 
+A node's run reads tiles of its own, never from the page:
+:meth:`PhotoService.of_a_run` is the picture it gets of each.
+
 A map of an image that Curio's own server gives the tiles of asks no service:
 :func:`no_host_but_the_stacks` holds a page to that.
 
@@ -27,9 +30,10 @@ import contextlib
 import math
 import os
 import re
+import zipfile
 from collections.abc import Iterator
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from io import BytesIO
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -173,6 +177,25 @@ class PhotoService:
         piece = whole.crop((left, top, left + side, top + side)).resize(whole.size, Image.BICUBIC)
         piece.save(held := BytesIO(), "JPEG", quality=85)
         return held.getvalue()
+
+    @cached_property
+    def shipped(self) -> dict[str, tuple[bytes, str]]:
+        """The tiles of the photo that come with Curio, by their files' ids:
+        each picture and its file's ending."""
+        from utk_curio.backend.app.discovery.domain.request_form import request_digest
+        from utk_curio.backend.app.discovery.infrastructure.tile_store import shipped_zip
+
+        path = shipped_zip(Path(REPO_ROOT) / "discovery" / self.source, request_digest(self.base, self._photo.request))
+        if not path.is_file():
+            return {}
+        with zipfile.ZipFile(path) as kept:
+            return {name.partition(".")[0]: (kept.read(name), name.partition(".")[2]) for name in kept.namelist()}
+
+    def of_a_run(self, tile: Tile) -> tuple[bytes, str]:
+        """The picture a node's run reads of *tile* here, and its file's ending:
+        the one that comes with Curio, else the one the stand-ins plant
+        (:meth:`enlarged`)."""
+        return self.shipped.get(tile.file_id) or (self.enlarged(tile), "jpg")
 
     def answer(self, route) -> None:
         """Answer *route*, a request of the page to a host outside the stack.

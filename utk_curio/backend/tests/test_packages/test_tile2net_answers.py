@@ -2,9 +2,8 @@
 suite runs the package where its model is not.
 
 The package's module runs here with them in its network's place, as it does on
-an e2e stack, and on the tiles that suite gives it: cut from the recorded tiles
-of the photo two zooms out, and enlarged (``PhotoService.enlarged``). Every area
-that has a zip is tested.
+an e2e stack, and on the tiles a run there reads (``PhotoService.of_a_run``).
+Every area that has a zip is tested.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from utk_curio.backend.app.execution.code_references import resolve_references
 from utk_curio.backend.tests._support import tile2net_answers
 from utk_curio.backend.tests._support.tile2net_answers.record import pack
 from utk_curio.backend.tests._support.tile2net_answers.session import FARTHEST
-from utk_curio.backend.tests._support.tile_pictures import block, recorded, tiles_in
+from utk_curio.backend.tests._support.tile_pictures import tiles_in
 from utk_curio.backend.tests._support.tiny_tile2net import MODULE, SOURCES
 from utk_curio.backend.tests.test_frontend.utils.photos import PhotoService
 from utk_curio.common.tile_files import file_name
@@ -77,15 +76,17 @@ def _recording_node(classes, confidence):
 
 @pytest.mark.parametrize("area", AREAS, ids=lambda path: path.stem)
 def test_a_run_on_a_recorded_area_gives_what_the_model_said_of_it(area, seg, model, tmp_path):
-    """Recording that run gives the area's zip again: the picture of each window,
-    the class of each of its pixels, and the confidence in its 16 levels."""
+    """Every window is known by the tiles a run reads, and recording that run gives
+    the area's zip again: the picture of each window, the class of each of its
+    pixels, and the confidence in its 16 levels."""
     with zipfile.ZipFile(area) as kept:
         source, answers = kept.comment.decode("utf-8"), _pixels(kept)
     windows = sorted({name.rpartition("/")[0] for name in answers})
     photo, pictures = PhotoService(source), tmp_path / "tiles"
     pictures.mkdir()
     for tile in tiles_of_ids(windows, 19).listed(16 * len(windows)):
-        (pictures / file_name(tile, "jpg")).write_bytes(photo.enlarged(tile))
+        picture, ext = photo.of_a_run(tile)
+        (pictures / file_name(tile, ext)).write_bytes(picture)
 
     run = seg.segment(tiles_in(pictures), model, tmp_path.joinpath, max_windows=len(windows))
 
@@ -110,11 +111,19 @@ def test_no_recorded_window_looks_like_another():
     assert len(pictures) > 1 and alike == []
 
 
-def test_a_window_that_was_not_recorded_is_refused_by_name(seg, model, tmp_path):
-    """The photo's own tiles of zoom 19, as its service sends them, are none the
-    answers were recorded on."""
-    pictures = recorded("cookcounty", tmp_path / "tiles", block(134528, 194864))
+@pytest.mark.parametrize(("window", "picture", "nearest"), [
+    ("17/33632/48715", lambda photo, tile: photo.picture(tile)[0], r"17/33633/48718, is 0\.18\d"),
+    ("17/33632/48716", lambda photo, tile: photo.enlarged(tile), r"17/33632/48716, is 0\.05\d"),
+], ids=["another-window", "another-picture-of-one"])
+def test_a_window_that_was_not_recorded_is_refused_by_name(window, picture, nearest, seg, model, tmp_path):
+    """The window north of the recorded ones, in the tiles its service sends, is
+    none of them. Nor is one of theirs in other tiles than a run reads, those
+    enlarged from the photo's tile two zooms out."""
+    photo, pictures = PhotoService("source.cookcounty.aerial-imagery-2025@1"), tmp_path / "tiles"
+    pictures.mkdir()
+    for tile in tiles_of_ids([window], 19).listed(16):
+        (pictures / file_name(tile, "jpg")).write_bytes(picture(photo, tile))
 
-    with pytest.raises(ValueError, match=r"was not recorded: the nearest recorded window, 17/33632/48716, is 0\.05\d "
-                                         r"away, and 0\.02 is the farthest\. .*tile2net_answers/record\.py says how"):
+    with pytest.raises(ValueError, match=rf"was not recorded: the nearest recorded window, {nearest} away, and 0\.02 "
+                                         r"is the farthest\. .*tile2net_answers/record\.py says how"):
         seg.segment(tiles_in(pictures), model, tmp_path.joinpath)

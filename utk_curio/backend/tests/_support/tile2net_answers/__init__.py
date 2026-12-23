@@ -9,7 +9,7 @@ names the photo's source in ``discovery/``, with three PNGs of each window of
 17 (``17/33632/48718/``):
 
 - ``photo.png``: the window's picture in 16 by 16 pixels, by which it is known,
-  made from its recorded tile of zoom 17;
+  made from the tiles a run of the tests reads there (``PhotoService.of_a_run``);
 - ``classes.png``: the class of each pixel, in 2 bits;
 - ``confidence.png``: the model's confidence in 16 levels, in 128 by 128 pixels.
 
