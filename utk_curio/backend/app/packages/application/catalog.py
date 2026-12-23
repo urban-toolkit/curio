@@ -13,6 +13,7 @@ from utk_curio.backend.app.packages.domain.catalog_family import (
     catalog_release_collision_groups,
     families_summary,
 )
+from utk_curio.backend.app.packages.application import package_dependencies as packages_dependencies
 from utk_curio.backend.app.packages.application import prune as packages_prune
 from utk_curio.backend.app.packages.application import templates as packages_templates
 from utk_curio.backend.app.packages.application.model_packages import weights_on_first_use
@@ -59,8 +60,11 @@ def installed_package_payloads(user_key: str, kind: str | None = None, *, usage:
     template's flags include those the catalog's copy declares
     (:func:`_with_catalog_flags`). With *usage*, each payload says ``inUse``:
     whether one of the user's dataflows uses it (``prune.packages_in_use``),
-    which reads every project's spec."""
+    which reads every project's spec, or another package of the store, of
+    either kind, needs it (``package_dependencies.needed_by``): what refuses
+    Remove from account."""
     out: list[dict] = []
+    store: dict[str, PackageManifest] = {}
     # Enumeration + manifests + mtimes under ONE seed-lock hold (memo dev/99):
     # the payloads are detached dicts, so nothing live leaves the lock.
     with package_seed_lock(user_key, shared=True):
@@ -70,6 +74,7 @@ def installed_package_payloads(user_key: str, kind: str | None = None, *, usage:
             except ManifestError as exc:
                 log.warning("Skipping malformed package %s: %s", package_path.name, exc)
                 continue
+            store[package_path.name] = manifest
             if kind is not None and manifest.kind != kind:
                 continue
             out.append(_with_catalog_flags(_listing_payload(manifest, package_path)))
@@ -79,8 +84,10 @@ def installed_package_payloads(user_key: str, kind: str | None = None, *, usage:
     )
     if usage:
         in_use = packages_prune.packages_in_use(user_key)
+        needs = packages_dependencies.needs_of_each(store)
         for payload in out:
-            payload["inUse"] = payload.get("dirName") in in_use
+            dir_name = payload["dirName"]
+            payload["inUse"] = dir_name in in_use or bool(packages_dependencies.needed_by(dir_name, needs))
     return out
 
 

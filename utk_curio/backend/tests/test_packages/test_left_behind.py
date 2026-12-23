@@ -226,10 +226,6 @@ _LISTED = {
     ("application/libraries.py", "give_way_after_a_removal", frozenset({"give_way_to_the_image"})):
         "a give-way after a removal: what it could not take out stays in front of the image's copies, and the "
         "next start gives way",
-    ("application/model_downloads.py", "install_downloaded_model_deps", frozenset({"bring_needed_packages"})):
-        "an add of the packages a downloaded model needs: a failed add takes back the copies it made before it "
-        "raises (store_install._copy_from_catalog), each with its libraries or their entry in the record, and "
-        "the failure is reported",
     ("application/model_downloads.py", "upgrade_downloaded_models", frozenset({"bring_needed_packages"})):
         "an add of the packages a model's node needs: a failed add takes back the copies it made before it "
         "raises, and the model stays as it was downloaded",
@@ -244,6 +240,10 @@ _LISTED = {
     ("application/store_install.py", "hold_the_overlay_for_its_new_copy", frozenset({"holding_tree"})):
         "a hold taken for a new copy before its swap: the copy goes in place without it, and the take-back after "
         "the swap meets the same lock and records the overlay (backend_runtime.take_back_overlay)",
+    ("application/store_install.py", "install_what_it_needs", frozenset({"bring_needed_packages"})):
+        "an add of the packages an imported package or a downloaded model needs: a failed add takes back the "
+        "copies it made before it raises (_copy_from_catalog), each with its libraries or their entry in the "
+        "record, and the failure is reported",
 }
 #: The take-backs the record names as its reach, and the writer each calls.
 _THE_REACH = {
@@ -1159,6 +1159,31 @@ class TestAPruneWhoseHoldCannotBeTaken:
             with_library.dir_name}
         assert uninstall_calls == []
         lock.rmdir()
+
+    def test_one_with_no_libraries_stays_while_the_one_that_stays_needs_it(
+        self, in_process, launch_tree, install_package, manifest_dict, pip_that_installs, uninstall_calls,
+        client, user_and_token,
+    ):
+        """Main pruned it, and the nodes of the package that stayed lost the
+        modules they import."""
+        from utk_curio.backend.app.packages.application import prune
+
+        user_key, _token = envs._the_account_of(user_and_token)
+        needed = install_package(user_key, manifest_dict("ai.test.no-library")).manifest.dir_name
+        needer = install_package(user_key, manifest_dict(
+            PROBE, python_deps={LIBRARY: ""}, package_deps={needed: "*"},
+        )).manifest
+        provisioning.provision_python_deps(user_key, needer.dir_name, needer)
+        assert LIBRARY in pip_that_installs, "the install never ran pip"
+        lock = envs._no_lock_can_be_taken_on_this_interpreters_libraries()
+
+        result = prune.prune_unreferenced_packages(user_key, [needer.dir_name, needed])
+        lock.rmdir()
+        assert result["pruned"] == set(), result
+
+        result = prune.prune_unreferenced_packages(user_key, [needer.dir_name, needed])
+        assert result["pruned"] == {needer.dir_name, needed}, result
+        assert uninstall_calls == [("host", [LIBRARY], None)], uninstall_calls
 
 
 class TestAPruneOfAPackageWhoseLibrariesDoNotRead:

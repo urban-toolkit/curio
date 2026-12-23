@@ -5,7 +5,8 @@ from its input (``hook/useStarterSpec``).
 
 1. **Run All right after a chart and a map are dropped and wired.** Nothing has
    run, so the cells and the run reach each node together, before its starter is
-   chosen. The run waits for the starter and draws it
+   chosen: the page holds the read each starter is chosen from until the run has
+   reached both. The run waits for the starter and draws it
    (``components/editing/NodeEditor``): each node ends done, and each is still
    saved with no document.
 2. **A Play of a node below a map.** The map only hands its cells on, so the
@@ -25,6 +26,7 @@ Run::
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
@@ -65,6 +67,36 @@ COUNT_CODE = "print(f'<<cells {len(input_0)}>>')\nreturn len(input_0)\n"
 #: The mark a node's header shows once it ran, which a node out of date has not.
 EXECUTED = '[data-tooltip="Executed"]'
 
+#: Before the app's own scripts: every preview of an output is held in the page
+#: until the run has reached both nodes the loader feeds (their ``triggerExec``
+#: goes up), and half a second more, but no longer than HOLD_MS. A server that
+#: answers a preview quickly has the starters chosen before the run comes. Held
+#: here, not with ``page.route``, which this thread could not answer while it
+#: waits for the run.
+HOLD_MS = 60000
+_RUN_COMES_FIRST_JS = r"""(loader, holdMs) => {
+    if (window.top !== window) return;
+    const realFetch = window.fetch.bind(window);
+    const state = window.__curioTestRunComesFirst = { heldReads: 0, timedOut: false };
+    const pause = (ms) => new Promise((next) => setTimeout(next, ms));
+    const reachedBoth = () => {
+        const flow = window.__curio_reactFlow;
+        const nodes = flow ? flow.getNodes() : [];
+        return nodes.filter(({ id, data }) => id !== loader && data && data.triggerExec > 0).length >= 2;
+    };
+    window.fetch = async (input, init) => {
+        const url = typeof input === 'string' ? input : String((input && input.url) || input || '');
+        if (/\/get-preview\?/.test(url)) {
+            state.heldReads += 1;
+            const until = Date.now() + holdMs;
+            while (!reachedBoth() && Date.now() < until) await pause(50);
+            if (!reachedBoth()) state.timedOut = true;
+            await pause(500);
+        }
+        return realFetch(input, init);
+    };
+}"""
+
 
 def _spec(name: str, *chain: tuple[str, str, str], at: tuple[float, float] = (0, 0)) -> dict:
     """The nodes of *chain*, each an id, a type and its content, one feeding the next."""
@@ -92,6 +124,7 @@ def test_run_all_draws_a_chart_and_a_map_just_dropped_and_wired(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
     cells = "first-run-cells"
+    page.add_init_script(f"({_RUN_COMES_FIRST_JS})({json.dumps(cells)}, {HOLD_MS});")
     session = _open(page, app_frontend, current_server, username="first_run_dropped",
                     spec=_spec("First run", (cells, LOADER, GRID_CODE), at=(LOADER_AT[0] / ZOOM, LOADER_AT[1] / ZOOM)))
     require_webgpu(page)
@@ -109,6 +142,8 @@ def test_run_all_draws_a_chart_and_a_map_just_dropped_and_wired(
 
     run_all_and_wait(page, timeout_ms=240000)
 
+    held = page.evaluate("() => window.__curioTestRunComesFirst")
+    assert held["heldReads"] >= 2 and not held["timedOut"], f"a starter was chosen before the run came: {held}"
     _is_done(page, chart, "the chart")
     _is_done(page, mapped, "the map")
     frame_nodes(page, [chart])

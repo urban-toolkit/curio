@@ -2828,7 +2828,8 @@ anything you have typed or anything written into the node for you, and it
 never runs the node. The map draws it when you run the node, alone or with
 **Run All**, and the first time you run a node it feeds, which you may do before
 the starter shows. A dataflow you open again draws the starter from the node's
-input, as it draws a document you wrote. Columns are classified as for the Vega-Lite starter.
+input, as it draws a document you wrote. Columns are classified as for the
+Vega-Lite starter.
 
 The first matching rule wins:
 

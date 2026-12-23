@@ -44,8 +44,9 @@ export function useStarterSpec(opts: {
 }): { starter: string | undefined; choosing: boolean } {
   const { input, buffer, written, enabled = true, read, choose } = opts;
   const [generated, setGenerated] = useState<string | null>(null);
-  // The input that gave no starter: the ladder has none for it, or it could
-  // not be read.
+  // The input that gave no starter, known by the output it names, if it names
+  // one: the ladder has none for it, or it could not be read.
+  const named = (input as { path?: unknown } | null | undefined)?.path || input;
   const [nothingFor, setNothingFor] = useState<unknown>(undefined);
   const filledRef = useRef(false);
   const shownRef = useRef(false);
@@ -56,7 +57,7 @@ export function useStarterSpec(opts: {
   if (generated != null && !editorIsEmpty) shownRef.current = true;
   // Worked out as the node renders: its input and a run can land in one render.
   const choosing = enabled && !writtenElsewhere && hasInput && editorIsEmpty
-    && (generated == null ? nothingFor !== input : !shownRef.current);
+    && (generated == null ? nothingFor !== named : !shownRef.current);
 
   useEffect(() => {
     if (!enabled || filledRef.current || !bufferIsEmpty || writtenElsewhere) return;
@@ -70,13 +71,13 @@ export function useStarterSpec(opts: {
           filledRef.current = true;
           setGenerated(text);
         } else {
-          setNothingFor(input);
+          setNothingFor(named);
         }
       })
       .catch(() => {
         // A default is a convenience. Failing to pick one leaves the editor
         // empty, which is the honest state anyway.
-        if (!cancelled) setNothingFor(input);
+        if (!cancelled) setNothingFor(named);
       });
     return () => {
       cancelled = true;

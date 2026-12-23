@@ -154,8 +154,9 @@ jest.mock("../../registry/registryReadiness", () => ({
   isRegistryReady: () => true,
   subscribeToRegistryReady: () => () => undefined,
 }));
-/** Each document the node's editor handed its behavior to draw, in order. */
+/** Each document the node's editor handed its behavior to draw, in order, and the drawing of each. */
 const mockHanded: string[] = [];
+const mockDrawings: Array<Promise<void>> = [];
 jest.mock("../../registry/nodeRegistry", () => {
   // The two nodes, each with the behavior the canvas registers for it
   // (registry/builtinBehaviors): the same hook on every render.
@@ -174,7 +175,9 @@ jest.mock("../../registry/nodeRegistry", () => {
           ...result,
           applyGrammar: (text: string, redraw: unknown) => {
             mockHanded.push(text);
-            return result.applyGrammar(text, redraw);
+            const drawing = result.applyGrammar(text, redraw);
+            mockDrawings.push(drawing);
+            return drawing;
           },
         };
       },
@@ -270,10 +273,17 @@ function Canvas({ initial }: { initial: Record<string, unknown> }) {
 
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
-/** Do *what* and let everything that follows from it run. */
+/** Do *what* and let everything that follows from it run, each drawing to its end. */
 async function settle(what: () => void = () => undefined) {
   await act(async () => what());
-  for (let round = 0; round < 8; round++) await act(async () => nextTask());
+  // A map draws once the page has drawn two frames, which takes longer than the rounds here.
+  for (let awaited = -1; awaited !== mockDrawings.length;) {
+    awaited = mockDrawings.length;
+    await act(async () => {
+      await Promise.all(mockDrawings);
+    });
+    for (let round = 0; round < 8; round++) await act(async () => nextTask());
+  }
 }
 
 /** The id suffix of the tab pane the node shows, e.g. "grammar" or "output". */
@@ -367,6 +377,7 @@ afterEach(() => unstubWebGpu());
 function startAgain() {
   mockReads.length = 0;
   mockHanded.length = 0;
+  mockDrawings.length = 0;
   mockSignal.mockClear();
   mockFlow = {
     nodes: [

@@ -47,6 +47,7 @@ from typing import Any, Callable, Mapping, Protocol
 
 from utk_curio.backend.app.common.egress_policy import on_base
 from utk_curio.backend.app.execution.code_references import references_as_names
+from utk_curio.backend.app.packages.application import package_dependencies as packages_dependencies
 from utk_curio.backend.app.packages.application import python_modules as packages_python_modules
 from utk_curio.backend.app.packages.builder.models import PackageBuildRequest
 from utk_curio.backend.app.packages.domain.dependency_scanner import scan_imports_for_filename
@@ -681,9 +682,13 @@ def review_package_dependencies(
     user_key: str,
     *,
     installed: Mapping[str, Any] | None = None,
+    target: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[Finding]]:
-    """Check ``dependencies.packages`` against the installed store: each dep
-    must be installed at a version inside the declared range.
+    """Check ``dependencies.packages`` against the installed store: each dep,
+    ``<packageId>@<major>`` or a bare id, must be installed at a version
+    inside the declared range, and must not need *target*, the package the
+    build is of: the Add review, which resolves every package of the account,
+    would refuse every later add.
 
     ``installed`` is the :func:`installed_manifests` snapshot; omitted, one is
     taken here."""
@@ -691,11 +696,12 @@ def review_package_dependencies(
     rows: list[dict[str, Any]] = []
     if installed is None:
         installed = installed_manifests(user_key)
+    needs = packages_dependencies.needs_of_each(installed)
     by_package_id: dict[str, Any] = {m.package_id: m for m in installed.values()}
     for name in sorted(package_deps):
         constraint = package_deps[name]
         row: dict[str, Any] = {"name": name, "constraint": constraint}
-        m = by_package_id.get(name)
+        m = installed.get(name) or by_package_id.get(name)
         if m is None:
             row["status"] = "missing"
             findings.append(Finding(
@@ -725,6 +731,12 @@ def review_package_dependencies(
                     "block", "package-dep-version",
                     f"package dependency {name!r} requires {constraint!r} but "
                     f"{m.version} is installed",
+                ))
+            if target in needs.get(m.dir_name, ()):
+                findings.append(Finding(
+                    "block", "package-dep-cycle",
+                    f"package dependency {name!r} needs {target}, the package of this "
+                    "build: neither could be added before the other",
                 ))
         rows.append(row)
     return rows, findings
@@ -763,7 +775,7 @@ def resolve_dependencies(
         python_entries, user_key, installed=installed,
     )
     package_rows, pkg_findings = review_package_dependencies(
-        request.dependencies.get("packages") or {}, user_key, installed=installed,
+        request.dependencies.get("packages") or {}, user_key, installed=installed, target=request.target,
     )
     return DependencyReport(
         python=tuple(python_rows),
