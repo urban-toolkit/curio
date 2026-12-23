@@ -755,7 +755,7 @@ there is no Discovery Catalog source {source_id} here; this deployment connects 
 
 ## acquire.service-source-not-offered
 
-{name} downloads for an area set on its page in the Discovery Catalog
+{name} is a service source; download or add its resources from its page in the Discovery Catalog
 
 ## acquire.model-source-not-datasets
 
