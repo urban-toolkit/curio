@@ -33,6 +33,7 @@ from utk_curio.sandbox.util.db import (
 # from parsers keep working (worker.py seeds detect_kind into every node's
 # namespace, and test_sandbox_namespace.py pins that).
 from utk_curio.sandbox.util.codec import (
+    MAP_EDITOR,
     NOT_KEPT_NOW,
     PARQUET_DECODE_SIDECAR_SUFFIX,
     PART_LABEL,
@@ -66,6 +67,7 @@ from utk_curio.sandbox.util.codec import (
     kept_geo_table_metadata,
     kept_table_metadata,
     make_json_safe,
+    restore_geo_table_metadata,
     restore_table_metadata,
     rows_numbered_from_0,
     safe_json_loads,
@@ -115,16 +117,14 @@ def parse_geodataframe(data_value):
     # gdf = gpd.GeoDataFrame(df, geometry='geometry')
     gdf = frame_of_features(data_value["features"])
     # Its layer's name, Autark layer type and workspace, which parseOutput
-    # hands on, and the label of the bundle part it was read from.
+    # hands on, the label of the bundle part it was read from, and what a Map
+    # Editor says of it.
     sent = data_value.get('metadata')
     kept = (
-        {key: sent[key] for key in ('name', 'layerType', 'workspace', PART_LABEL) if key in sent}
+        {key: sent[key] for key in ('name', 'layerType', 'workspace', PART_LABEL, MAP_EDITOR) if key in sent}
         if isinstance(sent, dict) else {}
     )
-    if kept:
-        gdf.__dict__['metadata'] = kept
-
-    return gdf
+    return restore_geo_table_metadata(gdf, kept)
 
 
 def js_value_to_saveable_frame(value):
@@ -234,7 +234,7 @@ def load_dataset_parquet(path):
     if isinstance(frame_metadata, dict):
         # In ``__dict__``: an attribute set on a table names a column, and
         # would take the place of one called ``metadata``.
-        frame.__dict__['metadata'] = frame_metadata
+        restore_geo_table_metadata(frame, frame_metadata)
 
     return frame
 
@@ -592,17 +592,16 @@ def parseOutput(output, stored_levels=None):
         # have to know which branch it is on to read them.
         json_output['schema'] = _frame_schema(output)
         json_output['columns'] = _frame_columns(output)
-        # The frame's own name, Autark layer type and workspace, and the label
-        # of the bundle part it was read from, as the Arrow path sends them in
-        # its X-Curio-Frame-Metadata header.
+        # The frame's own name, Autark layer type and workspace, the label of
+        # the bundle part it was read from, and what a Map Editor says of it,
+        # as the Arrow path sends them in its X-Curio-Frame-Metadata header.
         frame_metadata = getattr(output, 'metadata', None)
-        if isinstance(frame_metadata, dict):
-            kept = {
-                key: frame_metadata[key]
-                for key in ('name', 'layerType', 'workspace', PART_LABEL) if key in frame_metadata
-            }
-            if kept:
-                json_output['data']['metadata'] = kept
+        sent = {**(frame_metadata if isinstance(frame_metadata, dict) else {})}
+        if MAP_EDITOR in vars(output):
+            sent[MAP_EDITOR] = vars(output)[MAP_EDITOR]
+        kept = {key: sent[key] for key in ('name', 'layerType', 'workspace', PART_LABEL, MAP_EDITOR) if key in sent}
+        if kept:
+            json_output['data']['metadata'] = kept
     # A DatasetReader can only exist if user code already imported rasterio,
     # so the sys.modules guard is exact without importing the optional lib.
     elif 'rasterio' in sys.modules and isinstance(output, sys.modules['rasterio'].io.DatasetReader):
@@ -1219,8 +1218,7 @@ def load_from_duckdb(art_id, session_id=None):
                 geometry_col=active_geometry_name(result),
             )
             # Restore the .metadata attribute stashed at save time (see save_to_duckdb).
-            if frame_meta:
-                result.__dict__['metadata'] = frame_meta
+            restore_geo_table_metadata(result, frame_meta)
         elif kind == 'raster':
             from utk_curio.sandbox.reads import geo_open
 

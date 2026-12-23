@@ -1259,6 +1259,45 @@ def test_tiles_below_a_step_that_fails_name_it_with_no_node_to_open(
         visitor.close()
 
 
+#: The second step with a Scale it fails on.
+FAILING_SCALE_CODE = (
+    "if [!! scale !!] == 'ten':\n"
+    "    raise ValueError('No such scale.')\n"
+    "return input_0\n"
+)
+
+
+@pytest.mark.accounts
+def test_a_change_whose_step_fails_is_told_while_the_tiles_keep_their_last_results(
+    app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
+):
+    """A visitor picks a value a step fails on. The tiles below the step go on
+    showing the rows from before, so the page names the step that failed."""
+    spec = _controls_spec()
+    shaper = next(node for node in spec["dataflow"]["nodes"] if node["id"] == SHAPER)
+    shaper["content"] = FAILING_SCALE_CODE
+    session = _pinned_and_saved(page, app_frontend, current_server, prefix="dash_change", spec=spec)
+    project_id = session["project"]["id"]
+    page.goto("about:blank")
+    hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
+
+    visitor = _Visitor(browser, current_server)
+    try:
+        visitor.opens(hosted, project_id)
+        visitor.waits_for("the saved tiles", lambda: _saved_tiles_drew(visitor.page))
+        told = visitor.page.locator(".toast").filter(
+            has_text=re.compile(r'"[^"]+" failed\. The views that use it keep the results they had\.'),
+        )
+        expect(told).to_have_count(0)
+
+        _pick(visitor.page, SHAPER, "ten").check()
+        visitor.waits_for("the step that failed", lambda: expect(told).to_have_count(1, timeout=60000))
+        visitor.waits_for_runs(1)
+        _saved_tiles_drew(visitor.page)
+    finally:
+        visitor.close()
+
+
 # ---------------------------------------------------------------------------
 # A pinned node's own widgets are its tile's controls (#1117)
 # ---------------------------------------------------------------------------

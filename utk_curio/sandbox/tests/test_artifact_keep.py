@@ -32,6 +32,8 @@ store's connection no longer, and the stop goes on. A geo table keeps its own
 metadata, its numpy numbers as numbers, and never a column named metadata in
 its place: that column stays a column where the table holds it, in the
 store, from a run in a process of its own and in the shared data folder.
+What a Map Editor says of the table is kept beside that metadata, and read
+back apart from it.
 """
 from __future__ import annotations
 
@@ -942,3 +944,19 @@ def test_a_geo_table_saved_into_the_shared_data_folder_keeps_its_own_metadata(wo
         "encoded_object_columns": [], "crs": "EPSG:4326",
     }, own)
     assert own == (["a", "geometry"] if metadata == "numpy-numbers" else ["a", "geometry", "metadata"])
+
+
+def test_what_a_map_editor_says_of_a_geo_table_is_read_back_apart_from_its_metadata(workspace):
+    """From the store and from the shared data folder. The page is sent it
+    with the metadata, and a node's output that holds the table it read keeps
+    the metadata alone."""
+    from utk_curio.sandbox.util import parsers
+
+    table = _a_geo_table()
+    table.__dict__["metadata"] = said = {"name": "zones", "curioMapEditor": {"name": "districts"}}
+    saved = parsers._shared_data_dir() / str(parsers.save_dataset_parquet(table, "geodataframe"))
+
+    for read in (parsers.load_from_duckdb(parsers.save_to_duckdb(table)), parsers.load_dataset_parquet(saved)):
+        assert (vars(read)["metadata"], parsers.parseOutput(read)["data"]["metadata"]) == ({"name": "zones"}, said)
+        again = parsers.load_from_duckdb(parsers.save_to_duckdb(read))
+        assert parsers.parseOutput(again)["data"]["metadata"] == {"name": "zones"}

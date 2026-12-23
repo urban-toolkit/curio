@@ -276,6 +276,51 @@ describe("a change", () => {
         expect(hook.result.current.active).toBe(false);
     });
 
+    const gridFails = (run: ReturnType<typeof followed>) => {
+        run.emit({
+            kind: "step_finished", nodeId: "grid", status: "error",
+            output: { path: "", dataType: "str" }, stderrTail: "KeyError: 'count'",
+        });
+        run.emit({ kind: "run_finished", status: "failed", ok: 0, failed: 1, skipped: 1, waiting: 0 });
+    };
+
+    test("a change whose step fails is told on the page too, since a tile that shows an output keeps it", async () => {
+        mockStart.mockResolvedValue({ runId: "r1", token: "t1", joined: false, nodeIds: ["grid", "chart"] });
+        const { hook, showToast } = setUp();
+        await act(async () => { hook.result.current.opened("dash-1"); });
+        await act(async () => { await hook.result.current.start(); });
+
+        gridFails(followed());
+
+        expect(showToast.mock.calls).toEqual([
+            ['"grid" failed. The views that use it keep the results they had.', "error"],
+        ]);
+    });
+
+    test("a change whose run the server stopped is told on the page too", async () => {
+        mockStart.mockResolvedValue({ runId: "r1", token: "t1", joined: false, nodeIds: ["grid", "chart"] });
+        const { hook, showToast } = setUp();
+        await act(async () => { hook.result.current.opened("dash-1"); });
+        await act(async () => { await hook.result.current.start(); });
+
+        followed().emit({ kind: "run_finished", status: "interrupted", ok: 0, failed: 0, skipped: 0, waiting: 0 });
+
+        expect(showToast.mock.calls).toEqual([
+            ["This dashboard's run was interrupted. Change a control to run it again.", "warning"],
+        ]);
+    });
+
+    test("a step that fails as the page opens is told by the tiles alone", async () => {
+        mockStart.mockResolvedValue({ runId: "r1", token: "t1", joined: false, nodeIds: ["grid", "chart"] });
+        const { hook, showToast } = setUp({ saved: [] });
+        await act(async () => { hook.result.current.opened("dash-1"); });
+
+        gridFails(followed());
+
+        expect(hook.result.current.stopped).toBe('"grid" failed.');
+        expect(showToast).not.toHaveBeenCalled();
+    });
+
     test("a run that succeeds sets no reason", async () => {
         mockStart.mockResolvedValue({ runId: "r1", token: "t1", joined: false, nodeIds: ["grid", "chart"] });
         const { hook } = setUp();
