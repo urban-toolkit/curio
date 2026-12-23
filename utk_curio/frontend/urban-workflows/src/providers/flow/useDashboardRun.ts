@@ -110,6 +110,9 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     const startingRef = useRef(false);
     const followedRef = useRef<FollowedDashboardRun | null>(null);
     const savedRef = useRef<Saved | null>(null);
+    // Whether the last start was the page's own, on opening: no control has
+    // changed since, so no tile shows the results of other values.
+    const openingRef = useRef(false);
     // The nodes showing an output a viewer's run made.
     const changedRef = useRef(new Set<string>());
 
@@ -192,12 +195,18 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     /**
      * A run that ended short of the tiles: a step failed on the server, or the
      * run was stopped. What a tile left with nothing says, naming the step and
-     * no node to open, where "Computing..." would wait for nothing.
+     * no node to open, where "Computing..." would wait for nothing. A tile
+     * that shows an output keeps it, so after a change the page says it too.
      */
     const showEndedShort = (run: FollowedDashboardRun, status: string) => {
-        if (run.failed.length > 0) setStopped(`"${stepName(run.failed[0])}" failed.`);
-        else if (status === "cancelled" || status === "interrupted") {
-            setStopped("This dashboard's run was interrupted. Change a control to run it again.");
+        if (run.failed.length > 0) {
+            const failed = `"${stepName(run.failed[0])}" failed.`;
+            setStopped(failed);
+            if (!openingRef.current) showToast(`${failed} The views that use it still show the last results.`, "error");
+        } else if (status === "cancelled" || status === "interrupted") {
+            const interrupted = "This dashboard's run was interrupted. Change a control to run it again.";
+            setStopped(interrupted);
+            if (!openingRef.current) showToast(interrupted, "warning");
         }
     };
 
@@ -333,10 +342,11 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
      * run of those values already going. Nothing to run (the values are the
      * saved ones): every node shows its saved output again.
      */
-    const start = async () => {
+    const start = async (opening = false) => {
         const projectId = projectIdRef.current;
         if (!enabled || !projectId || followedRef.current || startingRef.current) return;
         startingRef.current = true;
+        openingRef.current = opening;
         setActive(true);
         setStopped(null);
         setDownloads({});
@@ -375,7 +385,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             outputs: new Map(outputsRef.current.map((output) => [output.nodeId, output])),
         };
         const sources = dashboardSourceNodeIds(nodes, reactFlow.getEdges());
-        if ([...sources].some((nodeId) => !savedRef.current?.outputs.has(nodeId))) void start();
+        if ([...sources].some((nodeId) => !savedRef.current?.outputs.has(nodeId))) void start(true);
     };
 
     // Leaving the page stops following; what the runs made is not read again,
