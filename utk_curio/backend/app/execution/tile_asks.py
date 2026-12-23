@@ -1,10 +1,10 @@
 """Which map tiles the calls of ``curio_load_tiles`` in a node's code come to,
 or what is wrong with what they ask for.
 
-``tile_calls.py`` reads the calls and hands over whatever their arguments hold.
-Here each is known to be about a photo of map tiles, so its arguments are looked
-at, its tiles are counted by arithmetic, and only a run within its limits has
-them listed: a call about the whole world costs no more than one about a street.
+``tile_calls.py`` reads the calls. Here each is known to be about a photo of map
+tiles, so its arguments are looked at, its tiles are counted by arithmetic, and
+only a run within its limits has them listed: a call about the whole world costs
+no more than one about a street.
 
 Nothing here reads a file or asks a service.
 """

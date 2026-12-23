@@ -2,8 +2,7 @@
 
 Each function, or constant, is one message, the node's error word for word.
 What a message names is the photo's own: its source's name, its zooms, its
-limits, where it lies, and as an example an id of its own, which works when it
-is copied into the code.
+limits and where it lies.
 
 What the code asks for is looked at in ``tile_asks.py`` and what came of the
 downloads in ``run_tiles.py``, which choose among these.
