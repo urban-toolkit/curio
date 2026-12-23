@@ -195,6 +195,9 @@ def test_each_kind_of_problem_is_found_the_same_in_each_coordinate_system(crs):
         [[(0, 0), (50, 0)], [(0, 0.5), (49, 0.5)], [(0, -0.5), (48, -0.5)], [(50, 0), (50, 40)]],
         [("duplicate", 1, 0), ("duplicate", 2, 0)], 0, id="of-three-alike-the-longest-stays"),
     pytest.param(
+        [[(0, 0), (90, 0)], [(20, 0.5), (48, 0.5), (50, -0.5)], [(0, -40), (0, 0), (0, 40)]],
+        [("duplicate", 1, 0)], 1, id="a-double-that-crosses-its-line-near-its-end"),
+    pytest.param(
         [[(0, 0), (50, 0), (90, 0)], [(50, 60), (50, 1.8), (50, 1.8)]],
         [("end", 1, 0)], 0, id="an-end-written-twice-stops-short"),
     pytest.param(
