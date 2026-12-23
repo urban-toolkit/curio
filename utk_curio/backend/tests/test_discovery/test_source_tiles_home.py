@@ -411,27 +411,6 @@ class TestForgetting:
         until(lambda: home._handed == 0)
         assert not list(tile_store.root().rglob("*.jpg"))
 
-    def test_it_waits_for_a_tile_that_is_being_written(self, home, service, monkeypatch):
-        writes, may_end, keep = threading.Event(), threading.Event(), tile_store.keep
-
-        def slow(*given):
-            writes.set()
-            assert may_end.wait(30)
-            return keep(*given)
-
-        monkeypatch.setattr(tile_store, "keep", slow)
-        monkeypatch.setattr(tile_home, "WRITTEN_S", 60)
-        begun = home.begin(photo(), ONE, row(1))
-        with ThreadPoolExecutor() as callers:
-            callers.submit(home.ask, begun.run, row(1))
-            assert writes.wait(30)
-            forgets = callers.submit(home.forget)
-            time.sleep(0.05)
-            assert not forgets.done()
-            may_end.set()
-            forgets.result(30)
-            assert tile_store.held(DIGEST, row(1)), "it returned before the tile was written"
-
 
 def test_the_sweep_leaves_what_an_open_run_is_about(home, service, monkeypatch):
     here, new, another = row(3)

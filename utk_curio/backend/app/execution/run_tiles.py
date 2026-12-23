@@ -41,13 +41,12 @@ from utk_curio.backend.app.discovery.application.photo_links import Links, Photo
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
 from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound, SourceNotFound
-from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
 from utk_curio.backend.app.execution import tile_calls, tile_words
 from utk_curio.backend.app.execution.tile_asks import Asked, Refused, tiles_for
 from utk_curio.backend.app.execution.tile_calls import Call, Dataset
 from utk_curio.backend.app.execution.tile_words import Count, Photo
-from utk_curio.common.tile_grid import Tile, tile_of_id
+from utk_curio.common.tile_grid import Tile
 from utk_curio.sandbox.util.collections import TILES_EXT
 
 log = logging.getLogger(__name__)
@@ -162,15 +161,6 @@ def look(code: str, *, first_row: FirstRow, photos: Photos | None) -> Looked:
     except Refused as refused:
         return Looked(refused)
     return Looked(None, tiles_of, found, photos.started_by)
-
-
-def mark_used(tiles: Mapping[str, dict] | None) -> None:
-    """Mark the *tiles* a run's request holds (:attr:`Brought.tiles`) as used
-    now, for a run that waited for its place since they came: the store takes
-    out what nobody used for a while when it is full (``tile_store.sweep``)."""
-    for photo in (tiles or {}).values():
-        here = {tile_of_id(name) for asked in photo["calls"].values() for name, ext in asked if ext}
-        tile_store.held(photo["store"], here)
 
 
 class _Stopped(Exception):
@@ -289,7 +279,7 @@ def _in_the_catalog(user, dataflow_id: str | None, started_by: Asker | None, dat
     try:
         source = service.source_of(item)
     except SourceNotFound:
-        raise _refused(tile_words.source_gone(block.get("sourceName") or block["sourceId"])) from None
+        raise _refused(tile_words.no_longer_offered(block.get("sourceName") or block["sourceId"])) from None
     photo = Photo.of(source, block.get("resource") or block.get("resourceId"))
     if photo is None:
         raise _refused(tile_words.no_longer_offered(source.name))
@@ -318,12 +308,6 @@ def _downloaded(
     every = list(downloads.values())
     try:
         _load(every, asker, stopped)
-        lost = [each for each in every if each.has_lost_a_tile()]
-        if lost:
-            # Taken out of the store since they came: asked for once more.
-            _load(lost, asker, stopped)
-            if any(each.has_lost_a_tile() for each in lost):
-                raise _refused(tile_words.NOT_NOW)
     finally:
         for each in every:
             each.close()
@@ -419,14 +403,13 @@ class _Download:
     def begin(self, asker: Asker) -> None:
         """Learn which tiles are here, and begin a run of the queue for the
         others."""
-        self._end()
         with _asking(self.photo):
             begun = source_tiles.begin(_id_of(self.photo), asker, self._tiles)
         self._digest, self._run = begun.digest, begun.run
-        self.here, self.none, self.missing = dict(begun.here), set(begun.none), {}
+        self.here, self.none = dict(begun.here), set(begun.none)
         if begun.refused is not None:
             raise _refused(tile_words.stopped(self.photo, begun.refused, self.count))
-        self._left, self._waiting = list(begun.new), 0
+        self._left = list(begun.new)
 
     def ask(self) -> None:
         """Ask for as many more tiles as may wait at once, and take what came."""
@@ -462,11 +445,6 @@ class _Download:
         if len(self.none) == len(self._tiles):
             raise _refused(tile_words.no_picture(self.photo, len(self._tiles)))
 
-    def has_lost_a_tile(self) -> bool:
-        """Mark every tile that is here as used now, so that it stays for the
-        run, and say whether one is gone."""
-        return len(tile_store.held(self._digest, self.here)) < len(self.here)
-
     def as_request(self, calls: Mapping[str, list[Tile]]) -> dict:
         """The tiles of a dataset's *calls* as the request holds them: each with
         its file's ending, or None where the service has no picture."""
@@ -479,25 +457,20 @@ class _Download:
         }
 
     def close(self) -> None:
-        """Let go of the datasets' folders, and end the run of the queue."""
+        """Let go of the datasets' folders, and end the run of the queue, over or
+        not. One that cannot be told ends by itself (``tile_rules.LEFT_BEHIND_S``)."""
         for _entry, _named, links in self._datasets:
             if links is not None:
                 links.close()
-        self._end()
-
-    def _end(self) -> None:
-        """End the run of the queue, over or not. One that cannot be told ends by
-        itself (``tile_rules.LEFT_BEHIND_S``)."""
-        run, self._run = self._run, None
-        if run is None:
+        if self._run is None:
             return
         try:
-            source_tiles.end(run)
+            source_tiles.end(self._run)
         except (DiscoveryError, OwnerCallFailed) as exc:
             log.warning("Could not end a run of the map tiles of %s: %s", self.photo.source, exc)
 
 
 __all__ = [
-    "Brought", "FIRST_ROW_MAX_BYTES", "InCatalog", "Looked", "Photos", "look", "mark_used", "photos_for",
-    "read_first_row", "stored_on",
+    "Brought", "FIRST_ROW_MAX_BYTES", "InCatalog", "Looked", "Photos", "look", "photos_for", "read_first_row",
+    "stored_on",
 ]

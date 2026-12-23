@@ -92,10 +92,6 @@ MAX_VALUE_CHARS = 2000
 _FIELDS = ("path", "query", "returns", "tile")
 _TILE_FIELDS = ("size", "zoom", "minZoom", "maxZoom", "bounds")
 
-#: The placeholders of the form a request had before: one GeoTIFF of a box a
-#: person drew.
-_OLD_PLACEHOLDER_RE = re.compile(r"\{(?:area\.[A-Za-z]*|width|height)\}")
-
 
 class RequestFormError(ValueError):
     """A manifest describes its request badly. Raised while reading it."""
@@ -139,7 +135,6 @@ def parse_request(raw: object, *, where: str) -> RequestSpec:
         raise RequestFormError(
             f"{where} must be an object: the request that asks for one tile, with {', '.join(_FIELDS)}"
         )
-    _refuse_the_old_form(raw, where)
     unknown = sorted(set(raw) - set(_FIELDS))
     if unknown:
         raise RequestFormError(f"{where} has no field {', '.join(unknown)}; it takes {', '.join(_FIELDS)}")
@@ -168,26 +163,6 @@ def parse_request(raw: object, *, where: str) -> RequestSpec:
             "from the north, the second when it counts from the south"
         )
     return RequestSpec(path=path, query=query, returns=RETURNS, tile=_parse_tile(raw.get("tile"), f"{where}.tile"))
-
-
-def _refuse_the_old_form(raw: dict, where: str) -> None:
-    """Refuse a request written in the form it had before, one GeoTIFF of a box
-    a person drew, in words that say what takes its place."""
-    query = raw.get("query")
-    texts = [raw.get("path"), *(query.values() if isinstance(query, dict) else ())]
-    old = ["largestImage"] if "largestImage" in raw else []
-    old += dict.fromkeys(
-        found for text in texts if isinstance(text, str) for found in _OLD_PLACEHOLDER_RE.findall(text)
-    )
-    if raw.get("returns") == "geotiff":
-        old.append("returns geotiff")
-    if old:
-        raise RequestFormError(
-            f"{where} holds {', '.join(old)}: the form of a request changed, and it asks for one map tile now, "
-            'not for one image of an area. Write "returns": "tiles", a tile with its size, zoom, minZoom, '
-            f"maxZoom and bounds, and {BOX}, or "
-            "{tile.z}, {tile.x} and {tile.y}, where the area was. docs/DISCOVERY-CATALOG.md shows one"
-        )
 
 
 def _parse_path(raw: object, where: str) -> str:

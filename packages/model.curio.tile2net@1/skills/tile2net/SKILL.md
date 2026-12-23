@@ -48,7 +48,7 @@ photo = curio_load_tiles(input_0, bounds=(-87.6269, 41.8758, -87.6243, 41.8777),
 
 - Change nothing else of the line. Curio reads it before the node runs, to download the tiles, so write the ids or the box out, never code that works them out.
 - A window is one tile of zoom 17. The box above holds the 16 tiles of `17/33632/48716`. An id of zoom 19, such as `19/134528/194864`, names one tile.
-- Name at least 12 of a window's 16 tiles: Tile2Net draws no polygon and no line in a window when more than a quarter of it is black or has no picture. A box cuts the windows at its edge, so make it 0.003 degrees wider than the area on each side, about a window, and every window of the area is whole.
+- Name whole windows: Tile2Net draws no polygon and no line in a window when more than a quarter of it is black or has no picture, so one black pixel is enough where 4 of its 16 tiles are missing. A box cuts the windows at its edge, so make it 0.003 degrees wider than the area on each side, about a window, and every window of the area is whole.
 - The tiles may lie apart, in a box of at most 768 windows, about 40 km² at Chicago's latitude. Only the windows that hold a picture are run and count against `max_windows`.
 - A GeoTIFF comes out of the line as it went in, so its code needs no change.
 
@@ -261,7 +261,7 @@ A Simple View wired from it shows those photos.
 - *The installed Tile2Net weights do not match the pinned checksum*, or *The Tile2Net checkpoint holds something other than the network's weights*: the file in place is not the one Tile2Net's authors publish, and is not loaded; whoever runs this Curio fetches the weights again as above.
 - *Tile2Net loads its weights with torch 2.6 or later*: this Curio's torch is older, and whoever runs it upgrades torch.
 - *Load a georeferenced RGB GeoTIFF with a defined CRS*, *The orthophoto needs a valid georeferencing transform*, *Load an RGB GeoTIFF with identifiable red, green and blue bands*, or *Load an 8-bit RGB GeoTIFF for the pinned Tile2Net model*: the input is not such a photo; load an aerial photo as above.
-- Curio stops a node before it runs when its line of `curio_load_tiles` names no tile, too many, or a zoom the photo does not have, and says what to write there. For too many in Extract Sidewalks, name fewer, or raise `max_windows`, which `most` follows.
+- Curio stops a node before it runs when its line of `curio_load_tiles` names no tile, too many, or a zoom the photo does not have, and says what to write there. For too many in Extract Sidewalks, name fewer, or raise `max_windows`, which `most` follows, up to the 125 windows one run takes.
 - *Tile2Net reads an RGB GeoTIFF, or the tiles curio_load_tiles gives, and this table is neither*: the code has no line of `curio_load_tiles`, or hands the function `input_0` in place of what that line gives. Write the line above, and hand `photo` to the function. When it is there, the input is no photo: wire in the photo's Data Loading node.
 - *Tile2Net reads tiles of zoom 19, and these are of zoom N*: write `zoom=19` in the line of `curio_load_tiles`.
 - *The orthophoto CRS could not be projected to the Tile2Net grid*, *The mapped area must lie within one continuous Web Mercator extent*, *The selected area contains no Tile2Net tiles*, or *The selected orthophoto contains no usable RGB coverage on the Tile2Net grid*: the photo covers no area of the map Tile2Net reads, or no tile the code names has a picture: name tiles that lie on the photo.
@@ -269,8 +269,8 @@ A Simple View wired from it shows those photos.
 - *The selected tiles fall in N Tile2Net windows of 4 by 4 tiles, and this run reads at most M*: name tiles that lie closer together, so that they fill fewer windows, or set `max_windows` to N or more where the run's time allows.
 - *The selected tiles lie in a box of N Tile2Net windows, and this node reads a box of at most 768*: name tiles that lie closer together, and read the others with a second Extract Sidewalks node.
 - *Tile 19/x/y is no 8-bit picture with red, green and blue*: the photo has no color pictures Tile2Net can read; use another photo of the place.
-- *No such file or directory*, of a tile's picture: the input holds tiles another node read, whose pictures are there only while that node runs. Wire in the photo's Data Loading node, and name the tiles in this node's own line.
-- *Tile2Net note: 2 of the 5 windows draw no polygon and no line*, which a run prints and does not stop at: those windows have too few tiles with a picture. Name at least 12 of the 16 tiles of each window that matters, or its id of zoom 17. For a box, it counts the windows at its edge.
+- *The pictures of these tiles are gone*: the input holds tiles another node read, whose pictures are there only while that node runs. Wire in the photo's Data Loading node, and name the tiles in this node's own line.
+- *Tile2Net note: 2 of the 5 windows draw no polygon and no line*, which a run prints and does not stop at: those windows have too few tiles with a picture. Name each window that matters whole, by its id of zoom 17. For a box, it counts the windows at its edge.
 - *The orthophoto window is too large to resample for a single tile*: the photo is far finer than 0.3 m a pixel; load it resampled to about 0.3 m.
 - *max_windows is a whole number of windows, 1 or more*: set the widget to such a number.
 - Screen Tiles' *Need six fresh check blocks and at least one discovery block*: the area holds fewer than seven full blocks of 3 by 3 tiles the screen may use; screen a larger area, or keep fewer tiles out.

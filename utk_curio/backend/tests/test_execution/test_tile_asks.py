@@ -7,7 +7,6 @@ place or an id written into the code instead of read from the photo shows."""
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 
@@ -125,6 +124,16 @@ def test_the_tiles_off_the_photo_are_left_out(photos, name, west, north):
 
 # ---- What is wrong with a call ----
 
+
+def not_read(argument: str, kind: str) -> dict[str, str]:
+    """What the node says of an argument that was not read, which must be
+    *kind*: the same for each photo."""
+    return dict.fromkeys((county, harbor), (
+        f"{argument} must be {kind} in the code, or a name given one on a line above. Curio reads it before the node "
+        "runs, so it cannot be worked out by the code."
+    ))
+
+
 #: What the code gives ``curio_load_tiles`` beside the photo, and what the node
 #: then says, for each photo.
 OF_ONE_CALL = {
@@ -137,36 +146,14 @@ OF_ONE_CALL = {
     "both ways": ("tiles=['0/0/0'], bounds=(-180, -85, 180, 85)", dict.fromkeys(
         (county, harbor), "Give curio_load_tiles either tiles or bounds, not both.",
     )),
-    "a list the code works out": ("tiles=sorted(['0/0/0'])", dict.fromkeys(
-        (county, harbor),
-        "tiles must be a list in the code, or a name given one on a line above. Curio reads it before the node runs, "
-        "so it cannot be worked out by the code.",
-    )),
-    "a box the code works out": ("bounds=table.total_bounds", dict.fromkeys(
-        (county, harbor),
-        "bounds must be a box in the code, or a name given one on a line above. Curio reads it before the node runs, "
-        "so it cannot be worked out by the code.",
-    )),
-    "a zoom the code works out": ("zoom=10 + 9", dict.fromkeys(
-        (county, harbor),
-        "zoom must be a number in the code, or a name given one on a line above. Curio reads it before the node runs, "
-        "so it cannot be worked out by the code.",
-    )),
-    "a limit the code works out": ("most=len(rows)", dict.fromkeys(
-        (county, harbor),
-        "most must be a number in the code, or a name given one on a line above. Curio reads it before the node runs, "
-        "so it cannot be worked out by the code.",
-    )),
-    "arguments in a dict": ("**options", dict.fromkeys(
-        (county, harbor),
-        "curio_load_tiles takes photo, tiles, bounds, zoom and most, each written once in the call. "
-        "This node's code gives it **kwargs.",
-    )),
-    "an argument twice": ("['0/0/0'], tiles=['0/0/0']", dict.fromkeys(
-        (county, harbor),
-        "curio_load_tiles takes photo, tiles, bounds, zoom and most, each written once in the call. "
-        "This node's code gives it tiles, given twice.",
-    )),
+    "a list the code works out": ("tiles=sorted(['0/0/0'])", not_read("tiles", "a list")),
+    "a box the code works out": ("bounds=table.total_bounds", not_read("bounds", "a box")),
+    "a zoom the code works out": ("zoom=10 + 9", not_read("zoom", "a whole number")),
+    "a limit the code works out": ("most=len(rows)", not_read("most", "a whole number")),
+    "arguments in a dict": ("**options", not_read("tiles", "a list")),
+    "one id, in no list": ("tiles='12/0/0'", not_read("tiles", "a list")),
+    "a zoom that is a text": ("tiles=['0/0/0'], zoom='12'", not_read("zoom", "a whole number")),
+    "a zoom between two": ("tiles=['0/0/0'], zoom=12.5", not_read("zoom", "a whole number")),
     "a zoom the photo has not": ("tiles=['0/0/0'], zoom=21", {
         county: "Cook County Aerial Imagery 2025 has tiles of zooms 8 to 20, and this node's code asks for zoom 21. "
                 "Write a zoom it has in curio_load_tiles, or, if the node needs zoom 21, use a photo that has it.",
@@ -179,45 +166,30 @@ OF_ONE_CALL = {
         harbor: "Harbor Photos 1998 has tiles of zooms 5 to 16, and this node's code asks for zoom 4. "
                 "Write a zoom it has in curio_load_tiles, or, if the node needs zoom 4, use a photo that has it.",
     }),
-    "a zoom that is a text": ("tiles=['0/0/0'], zoom='12'", {
-        county: "zoom must be a whole number, such as 19, and this node's code gives \"12\".",
-        harbor: "zoom must be a whole number, such as 15, and this node's code gives \"12\".",
-    }),
-    "a zoom between two": ("tiles=['0/0/0'], zoom=12.5", {
-        county: "zoom must be a whole number, such as 19, and this node's code gives 12.5.",
-        harbor: "zoom must be a whole number, such as 15, and this node's code gives 12.5.",
-    }),
-    "a limit of none": ("tiles=['0/0/0'], most=0", dict.fromkeys(
-        (county, harbor), "most must be a whole number of 1 or more, and this node's code gives 0.",
+    "a limit of none": ("tiles=['0/0/0'], zoom=8, most=0", dict.fromkeys(
+        (county, harbor),
+        "The code names 65,536 tiles, and this node takes at most 0 (most in its code). Select fewer, or raise that "
+        "limit. Nothing was downloaded.",
     )),
-    "one id, in no list": ("tiles='12/0/0'", {
-        county: 'tiles must be a list of tile ids, such as ["19/134140/194997"], and this node\'s code gives "12/0/0".',
-        harbor: 'tiles must be a list of tile ids, such as ["15/30148/19663"], and this node\'s code gives "12/0/0".',
-    }),
-    "a text that is no id": ("tiles=['0/0/0', '12/7']", {
-        county: 'tiles must hold the ids of tiles, each its zoom/column/row, such as "19/134140/194997", and this '
-                'node\'s code gives "12/7".',
-        harbor: 'tiles must hold the ids of tiles, each its zoom/column/row, such as "15/30148/19663", and this '
-                'node\'s code gives "12/7".',
-    }),
-    "a column past the last of its zoom": ("tiles=['3/8/0']", {
-        county: 'tiles must hold the ids of tiles, each its zoom/column/row, such as "19/134140/194997", and this '
-                'node\'s code gives "3/8/0".',
-        harbor: 'tiles must hold the ids of tiles, each its zoom/column/row, such as "15/30148/19663", and this '
-                'node\'s code gives "3/8/0".',
-    }),
-    "a box with its sides out of order": ("bounds=(20, 10, -20, -10)", {
-        county: "bounds must be a box in degrees as (west, south, east, north), such as "
-                "(-87.8934, 41.8092, -87.8927, 41.8097), and this node's code gives (20, 10, -20, -10).",
-        harbor: "bounds must be a box in degrees as (west, south, east, north), such as "
-                "(151.2158, -33.8704, 151.2268, -33.8613), and this node's code gives (20, 10, -20, -10).",
-    }),
-    "a box past the end of the world": ("bounds=(-181, 10, 20, 30)", {
-        county: "bounds must be a box in degrees as (west, south, east, north), such as "
-                "(-87.8934, 41.8092, -87.8927, 41.8097), and this node's code gives (-181, 10, 20, 30).",
-        harbor: "bounds must be a box in degrees as (west, south, east, north), such as "
-                "(151.2158, -33.8704, 151.2268, -33.8613), and this node's code gives (-181, 10, 20, 30).",
-    }),
+    "a text that is no id": ("tiles=['0/0/0', '12/7']", dict.fromkeys(
+        (county, harbor),
+        "In curio_load_tiles, '12/7' is not a map tile's id, which is its zoom/column/row, such as 19/134528/194864.",
+    )),
+    "a column past the last of its zoom": ("tiles=['3/8/0']", dict.fromkeys(
+        (county, harbor),
+        "In curio_load_tiles, '3/8/0' is not a map tile's id, which is its zoom/column/row, such as 19/134528/194864: "
+        "a column of zoom 3 is a whole number from 0 to 7, not 8.",
+    )),
+    "a box with its sides out of order": ("bounds=(20, 10, -20, -10)", dict.fromkeys(
+        (county, harbor),
+        "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
+        "(-87.64, 41.87, -87.62, 41.88), not (20, 10, -20, -10).",
+    )),
+    "a box past the end of the world": ("bounds=(-181, 10, 20, 30)", dict.fromkeys(
+        (county, harbor),
+        "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
+        "(-87.64, 41.87, -87.62, 41.88), not (-181, 10, 20, 30).",
+    )),
     "a list past the code's own limit": ("tiles=['0/0/0'], zoom=8, most=768", {
         county: "The code names 65,536 tiles, and this node takes at most 768 (most in its code). Select fewer, or "
                 "raise that limit. Nothing was downloaded.",
@@ -278,18 +250,12 @@ def test_a_zoom_the_photo_has_not_is_told_before_a_tile_is_asked_for(photos):
 
 
 @pytest.mark.parametrize("name", [county, harbor])
-@pytest.mark.parametrize("given, example", [
-    ("", r"tiles=(\[.*?\])"),
-    ("tiles=[7]", r"such as (\".*?\"),"),
-    ("bounds=(1, 2, 3)", r"such as (\(.*?\)),"),
-])
-def test_the_example_a_message_shows_works_in_the_code(photos, name, given, example):
-    """What it shows is an id or a box of the photo it is about."""
-    said = refused(asked(photos[name], f"curio_load_tiles(input_0, {given})"))
-    shown = ast.literal_eval(re.search(example, said)[1])
-    right = f"bounds={shown}" if isinstance(shown, tuple) else f"tiles={shown if isinstance(shown, list) else [shown]}"
+def test_the_example_a_message_shows_works_in_the_code(photos, name):
+    """What it shows is an id of the photo it is about."""
+    said = refused(asked(photos[name], "curio_load_tiles(input_0)"))
+    shown = re.search(r"tiles=\[.*?\]", said)[0]
 
-    assert photos[name].middle in only(asked(photos[name], f"curio_load_tiles(input_0, {right})"))
+    assert only(asked(photos[name], f"curio_load_tiles(input_0, {shown})")) == [photos[name].middle]
 
 
 # ---- How many tiles a run takes ----
@@ -322,8 +288,21 @@ def test_the_calls_of_a_run_keep_to_its_limit_over_all_sources(photos):
     assert tiles_for(of_a_source[0]) and tiles_for(of_a_source[1])
 
     assert refused(of_a_source[0] + of_a_source[1]) == (
-        "The code names 2,048 tiles of 2 photos, and a run takes at most 2,000. Select fewer. Nothing was downloaded."
+        "The code names 2,048 tiles, and Cook County Aerial Imagery 2025 gives at most 2,000 in a run. Select fewer. "
+        "Nothing was downloaded."
     )
+
+
+def test_the_calls_of_a_run_keep_to_the_smallest_limit_of_their_photos(photos):
+    of_the_county = asked(photos[county], f"curio_load_tiles(input_0, tiles=['{SIXTEEN[county]}'])", "one")
+    of_the_harbor = asked(photos[harbor], f"curio_load_tiles(input_0, tiles=['{SIXTEEN[harbor]}', '13/7538/4915'])")
+    assert tiles_for(of_the_county) and tiles_for(of_the_harbor)
+
+    for calls in (of_the_county + of_the_harbor, of_the_harbor + of_the_county):
+        assert refused(calls) == (
+            "The code names 48 tiles, and Harbor Photos 1998 gives at most 40 in a run. Select fewer. Nothing was "
+            "downloaded."
+        )
 
 
 def test_a_call_written_twice_counts_once(photos):
@@ -434,7 +413,7 @@ def test_a_photo_with_no_picture_for_any_tile_says_so(photos, name):
     assert tile_words.no_picture(photos[name], 1) == f"{photos[name].name} has no picture for the selected tile {tail}"
 
 
-def test_a_photo_deleted_or_let_go_says_where_to_add_it_again(photos):
+def test_a_photo_deleted_or_let_go_says_what_to_do(photos):
     assert tile_words.deleted(Count(65, 42)) == (
         "This photo was deleted while its tiles were coming, so the run stopped at 42 of 65. Add it again from its "
         "source's page."
@@ -443,7 +422,7 @@ def test_a_photo_deleted_or_let_go_says_where_to_add_it_again(photos):
         "This photo is not in the Data Catalog any more. Add it again from its source's page."
     )
     assert tile_words.no_longer_offered(photos[harbor].name) == (
-        "Harbor Photos 1998 no longer offers this photo. Add it again from its source's page."
+        "Harbor Photos 1998 no longer offers this photo. Use another photo."
     )
 
 
@@ -492,4 +471,4 @@ def test_a_source_without_the_photo_has_none(tmp_path):
 def test_a_long_text_in_the_code_is_quoted_short(photos):
     said = refused(asked(photos[county], f"curio_load_tiles(input_0, tiles=['{'1' * 5000}'])"))
 
-    assert said.endswith(f'and this node\'s code gives "{"1" * 60}...".')
+    assert said.startswith("In curio_load_tiles, '111111111111...1111111111111' is not a map tile's id, ")

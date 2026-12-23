@@ -280,10 +280,13 @@ def code_problems(code: str, rule: Rule) -> list[str]:
             )
     problems += [f"{at(second)}: a node's code has one line of map tiles" for second in of_map_tiles[1:]]
     if of_map_tiles:
-        # Each chip stands for a number, which the reader takes in any place.
+        # Each chip stands for a number, but in the place of a list or a box for none.
+        filled = REFERENCE_RE.sub(
+            lambda chip: "None" if chip.string[:chip.start()].endswith(("tiles=", "bounds=")) else "1", code,
+        )
         problems += [
             f"{at(of_map_tiles[0])}: Curio cannot read {tiles.unread} from the code before the node runs"
-            for tiles in calls_in(REFERENCE_RE.sub("1", code)) if tiles.unread is not None
+            for tiles in calls_in(filled) if tiles.unread is not None
         ]
     call = last.value
     if not (isinstance(call, ast.Call) and isinstance(call.func, ast.Name)):

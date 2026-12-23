@@ -2,8 +2,7 @@
 
 Each function, or constant, is one message, the node's error word for word.
 What a message names is the photo's own: its source's name, its zooms, its
-limits, where it lies, and as an example an id or a box of its own, which works
-when it is copied into the code.
+limits and where it lies.
 
 What the code asks for is looked at in ``tile_asks.py`` and what came of the
 downloads in ``run_tiles.py``, which choose among these.
@@ -12,19 +11,13 @@ downloads in ``run_tiles.py``, which choose among these.
 from __future__ import annotations
 
 import json
-import reprlib
 from dataclasses import dataclass
-from typing import Any
 
 from utk_curio.backend.app.discovery.application import tile_rules
 from utk_curio.backend.app.discovery.application.tile_rules import Why
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
 from utk_curio.backend.app.discovery.domain.request_form import TileSpec
-from utk_curio.common import tile_files
-from utk_curio.common.tile_grid import Tile, tile_at
-
-#: The longest text of the code a message quotes whole.
-_LONGEST_QUOTED = 60
+from utk_curio.common.tile_grid import Tile, TileError, tile_at
 
 
 @dataclass(frozen=True)
@@ -68,16 +61,8 @@ NOT_NOW = "Curio could not ask for this photo's tiles now. Run this node again."
 
 
 def no_longer_offered(source_name: str) -> str:
-    """The photo's source has it no more."""
-    return f"{source_name} no longer offers this photo. Add it again from its source's page."
-
-
-def source_gone(source_name: str) -> str:
-    """The photo's source is gone, so nothing says what to ask for."""
-    return (
-        f"{source_name} is not in the Discovery Catalog any more, so Curio cannot ask for its tiles. "
-        "Use another photo."
-    )
+    """The photo's source has it no more, or is gone itself."""
+    return f"{source_name} no longer offers this photo. Use another photo."
 
 
 # -- what the code writes in the call -----------------------------------------
@@ -85,19 +70,13 @@ def source_gone(source_name: str) -> str:
 BOTH = "Give curio_load_tiles either tiles or bounds, not both."
 
 #: What the code must hold for each argument.
-_WRITTEN = {"tiles": "a list", "bounds": "a box", "zoom": "a number", "most": "a number"}
+_WRITTEN = {"tiles": "a list", "bounds": "a box", "zoom": "a whole number", "most": "a whole number"}
 
 
 def unread(argument: str) -> str:
-    """What is in the way of reading a call (``tile_calls.Call.unread``)."""
-    kind = _WRITTEN.get(argument)
-    if kind is None:
-        return (
-            "curio_load_tiles takes photo, tiles, bounds, zoom and most, each written once in the call. "
-            f"This node's code gives it {argument}."
-        )
+    """An argument that was not read (``tile_calls.Call.unread``)."""
     return (
-        f"{argument} must be {kind} in the code, or a name given one on a line above. "
+        f"{argument} must be {_WRITTEN[argument]} in the code, or a name given one on a line above. "
         "Curio reads it before the node runs, so it cannot be worked out by the code."
     )
 
@@ -110,30 +89,9 @@ def none_named(photo: Photo) -> str:
     )
 
 
-def no_list(photo: Photo, read: Any) -> str:
-    """``tiles`` is something else than a list."""
-    return f"tiles must be a list of tile ids, such as {_ids(photo)}, and this node's code gives {_quoted(read)}."
-
-
-def no_id(photo: Photo, read: Any) -> str:
-    """What ``tiles`` holds that is no tile's id."""
-    return (
-        "tiles must hold the ids of tiles, each its zoom/column/row, such as "
-        f"{_quoted(photo.middle.tile_id)}, and this node's code gives {_quoted(read)}."
-    )
-
-
-def no_box(photo: Photo, read: Any) -> str:
-    """``bounds`` is no box: not four numbers, out of order, or outside the world."""
-    return (
-        "bounds must be a box in degrees as (west, south, east, north), such as "
-        f"{tuple(round(side, 4) for side in photo.middle.degrees)}, and this node's code gives {_quoted(read)}."
-    )
-
-
-def no_whole_zoom(photo: Photo, read: Any) -> str:
-    """``zoom`` is no whole number."""
-    return f"zoom must be a whole number, such as {photo.tile.zoom}, and this node's code gives {_quoted(read)}."
+def names_no_tile(wrong: TileError) -> str:
+    """``tiles`` holds what is no id, or ``bounds`` is no box: *wrong* shows a right one."""
+    return f"In curio_load_tiles, {wrong}."
 
 
 def no_such_zoom(photo: Photo, zoom: int) -> str:
@@ -144,11 +102,6 @@ def no_such_zoom(photo: Photo, zoom: int) -> str:
         f"{photo.name} has tiles of {zooms}, and this node's code asks for zoom {zoom}. Write a zoom it has in "
         f"curio_load_tiles, or, if the node needs zoom {zoom}, use a photo that has it."
     )
-
-
-def no_limit(read: Any) -> str:
-    """``most`` lets the node take no tile."""
-    return f"most must be a whole number of 1 or more, and this node's code gives {_quoted(read)}."
 
 
 # -- how many tiles it comes to -----------------------------------------------
@@ -163,17 +116,9 @@ def more_than_the_node_takes(count: int, most: int, *, box: bool) -> str:
 
 
 def more_than_the_source_gives(photo: Photo, count: int, *, box: bool) -> str:
-    """The calls about a source's photos come to more tiles than it gives a run."""
+    """The calls of a run come to more tiles than *photo*'s source gives it."""
     return (
         f"{_named(count, box)}, and {photo.name} gives at most {photo.per_run:,} in a run. "
-        "Select fewer. Nothing was downloaded."
-    )
-
-
-def more_than_a_run_takes(count: int, photos: int) -> str:
-    """The calls about photos of several sources come to more than a run takes."""
-    return (
-        f"The code names {count:,} tiles of {photos} photos, and a run takes at most {tile_files.MOST_A_RUN:,}. "
         "Select fewer. Nothing was downloaded."
     )
 
@@ -295,13 +240,6 @@ def _ids(photo: Photo) -> str:
     return json.dumps([photo.middle.tile_id])
 
 
-def _quoted(read: Any) -> str:
-    """A value the code holds, as code writes it, cut when it is long."""
-    if isinstance(read, str):
-        return json.dumps(read if len(read) <= _LONGEST_QUOTED else f"{read[:_LONGEST_QUOTED]}...", ensure_ascii=False)
-    return reprlib.repr(read)
-
-
 def _coverage(bounds: tuple[float, float, float, float]) -> str:
     """Where a photo lies, from its *bounds*: ``10.0000 to 12.5000 north and
     3.0000 west to 4.5000 east``."""
@@ -318,8 +256,7 @@ def _from_to(low: float, high: float, below: str, above: str) -> str:
 
 
 __all__ = [
-    "BOTH", "Count", "NOBODY_KNOWN", "NOT_NOW", "NOT_THERE", "Photo", "deleted", "more_than_a_run_takes",
-    "more_than_the_node_takes", "more_than_the_source_gives", "no_box", "no_id", "no_limit", "no_list",
-    "no_longer_offered", "no_picture", "no_such_zoom", "no_whole_zoom", "none_named", "none_on_the_photo",
-    "not_every_tile", "source_gone", "stopped", "unread",
+    "BOTH", "Count", "NOBODY_KNOWN", "NOT_NOW", "NOT_THERE", "Photo", "deleted", "more_than_the_node_takes",
+    "more_than_the_source_gives", "names_no_tile", "no_longer_offered", "no_picture", "no_such_zoom", "none_named",
+    "none_on_the_photo", "not_every_tile", "stopped", "unread",
 ]

@@ -426,6 +426,13 @@ def _with_no_tile(folder):
     return tiles_in(keep(folder, {(X, Y): ground((X, Y))})).iloc[:0]
 
 
+def _another_node_named(folder):
+    """Tiles whose files went when the run that asked for them ended."""
+    photo = tiles_in(keep(folder, {(X, Y): ground((X, Y))}))
+    shutil.rmtree(folder)
+    return photo
+
+
 NOT_READ = f"Tile 19/{X}/{Y} is no 8-bit picture with red, green and blue, which Tile2Net reads."
 
 
@@ -438,7 +445,10 @@ NOT_READ = f"Tile 19/{X}/{Y} is no 8-bit picture with red, green and blue, which
     (_of_16_bits, NOT_READ),
     (_with_no_picture, NO_COVERAGE),
     (_with_no_tile, NO_COVERAGE),
-], ids=["another-zoom", "the-photo-itself", "gray", "16-bits", "no-picture", "no-tile"])
+    (_another_node_named,
+     "The pictures of these tiles are gone: they are there only while the node that named them runs. Give this node "
+     "the photo itself, and name the tiles in its own curio_load_tiles."),
+], ids=["another-zoom", "the-photo-itself", "gray", "16-bits", "no-picture", "no-tile", "another-node-named"])
 def test_a_run_stops_first_at_what_it_cannot_read(t2n, words_of_a_stop, tmp_path, function, photo_in, words):
     assert words_of_a_stop(getattr(t2n, function), photo_in(tmp_path / "tiles")) == words
 
@@ -462,37 +472,46 @@ def test_a_run_stops_first_at_tiles_too_far_apart(t2n, words_of_a_stop, tmp_path
 # ---------------------------------------------------------------------------
 
 
-def _named(*counts, dark=0):
+def _named(*counts, dark=0, black_pixel=False):
     """Pictures of so many tiles in each of the windows, side by side, the
-    first *dark* of the first window black but for a pixel."""
+    first *dark* of the first window black but for a pixel, or its first one
+    with a *black_pixel*."""
     pictures = {tile: ground(tile) for number, count in enumerate(counts) for tile in block(X + 4 * number, Y)[:count]}
     for tile in block(X, Y)[:dark]:
         pictures[tile][:] = 0
         pictures[tile][0, 0] = 90
+    if black_pixel:
+        pictures[X, Y][0, 0] = 0
     return pictures
 
 
-A_WINDOW = "A window is one tile of zoom 17: name at least 12 of its 16 tiles.\n"
+A_WINDOW = "A window is one tile of zoom 17: name at least 13 of its 16 tiles.\n"
+IN_THE_ONE_WINDOW = (
+    "Tile2Net note: the one window draws no polygon and no line, because a quarter or more of it has no picture. "
+    f"{A_WINDOW}"
+)
 
 
-@pytest.mark.parametrize("counts, dark, empty, note", [
-    ((11, 12, 16, 11, 12), 0, 2,
-     "Tile2Net note: 2 of the 5 windows draw no polygon and no line, because more than a quarter of each has no "
+@pytest.mark.parametrize("counts, black, empty, note", [
+    ((11, 12, 16, 11, 12), {}, 2,
+     "Tile2Net note: 2 of the 5 windows draw no polygon and no line, because a quarter or more of each has no "
      f"picture. {A_WINDOW}"),
-    ((16, 11), 0, 1,
-     "Tile2Net note: 1 of the 2 windows draws no polygon and no line, because more than a quarter of it has no "
+    ((16, 11), {}, 1,
+     "Tile2Net note: 1 of the 2 windows draws no polygon and no line, because a quarter or more of it has no "
      f"picture. {A_WINDOW}"),
-    ((11,), 0, 1,
-     "Tile2Net note: the one window draws no polygon and no line, because more than a quarter of it has no picture. "
-     f"{A_WINDOW}"),
-    ((12,), 0, 0, ""),
-    ((16,), 5, 1, ""),
-], ids=["11-of-16-in-two-of-five", "in-one-of-two", "in-the-only-one", "12-of-16", "a-photo-that-is-black-there"])
+    ((11,), {}, 1, IN_THE_ONE_WINDOW),
+    ((12,), {"black_pixel": True}, 1, IN_THE_ONE_WINDOW),
+    ((12,), {}, 0, ""),
+    ((13,), {"black_pixel": True}, 0, ""),
+    ((16,), {"dark": 5}, 1, ""),
+], ids=["11-of-16-in-two-of-five", "in-one-of-two", "in-the-only-one", "12-of-16-and-a-black-pixel", "12-of-16",
+        "13-of-16-and-a-black-pixel", "a-photo-that-is-black-there"])
 def test_a_run_says_how_many_windows_draw_nothing_for_want_of_pictures(
-        seg, network, tmp_path, capsys, counts, dark, empty, note):
+        seg, network, tmp_path, capsys, counts, black, empty, note):
     """Tile2Net draws nothing in a window that is black on more than a quarter
-    of it. Where that is for want of pictures, and there alone, the run says so."""
-    made = segmented(seg, tiles_in(keep(tmp_path / "tiles", _named(*counts, dark=dark))), tmp_path / "run")
+    of it. Where that is for want of pictures, and there alone, the run says so:
+    4 tiles without one are a quarter, and a black pixel makes it more."""
+    made = segmented(seg, tiles_in(keep(tmp_path / "tiles", _named(*counts, **black))), tmp_path / "run")
 
     assert capsys.readouterr().out == UNDATED + note
     assert made.recipe["inference"]["skipped_vector_contexts"] == len(made.skipped) == empty
@@ -665,14 +684,17 @@ def test_one_pixel_or_one_tile_changes_the_digest_and_a_tile_with_no_picture_doe
     [tile] = block(EAST + 1, SOUTH, 1, 1)
     changed = ground(tile)
     changed[7, 9, 1] += 1
+    hidden = np.dstack([ground(tile), np.full((256, 256), 255, dtype=np.uint8)])
+    hidden[7, 9, 3] = 0
 
     whole = digest_of(tiles_in(folder))
     another_pixel = digest_of(tiles_in(keep(folder, {tile: changed})))
+    a_transparent_pixel = digest_of(tiles_in(keep(folder, {tile: hidden})))
     file_of(folder, tile).unlink()
     a_tile_fewer = digest_of(tiles_in(folder))
 
     assert whole == recipe_of(six_windows.of_tiles)["imagery"]["sha256"]
-    assert len({whole, another_pixel, a_tile_fewer}) == 3
+    assert len({whole, another_pixel, a_transparent_pixel, a_tile_fewer}) == 4
     assert digest_of(tiles_in(folder, without=[tile])) == a_tile_fewer
 
 

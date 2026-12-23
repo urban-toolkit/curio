@@ -22,7 +22,6 @@ when it was last used.
 from __future__ import annotations
 
 import contextlib
-import heapq
 import os
 import re
 import stat
@@ -54,7 +53,7 @@ IN_HAND_S = 10 * 60
 #: gone.
 LEFT_BEHIND_S = 60 * 60
 
-_FILE_RE = re.compile(r"([0-9a-f]{16})\.(?:%s)" % "|".join(EXTS))
+_FILE_RE = re.compile(r"[0-9a-f]{16}\.(?:%s)" % "|".join(EXTS))
 
 #: How the name of an unfinished file ends.
 _PART = ".part"
@@ -173,43 +172,34 @@ def sweep(
     many went. A file with more names, a tile used in the last
     :data:`IN_HAND_S`, and one *in_use* says yes to by its digest and file id
     stay. Unfinished files of a process that is gone go too."""
-    limit = cap_bytes() if limit is None else limit
+    over = -(cap_bytes() if limit is None else limit)
     now = time.time() if now is None else now
-    over = -limit
-    for _digest, path, status in _files():
+
+    def may_go(path: Path, status: os.stat_result) -> bool:
+        return (
+            status.st_nlink == 1 and now - status.st_mtime >= IN_HAND_S
+            and not in_use(path.parent.parent.name, path.stem)
+        )
+
+    found: list[tuple[float, str, int]] = []
+    for path, status in _files():
         if _FILE_RE.fullmatch(path.name):
             over += status.st_size if status.st_nlink == 1 else 0
+            if may_go(path, status):
+                found.append((status.st_mtime, str(path), status.st_size))
         elif path.name.endswith(_PART) and now - status.st_mtime >= LEFT_BEHIND_S:
             with contextlib.suppress(OSError):
                 path.unlink()
-    if over <= 0:
-        return 0
-
-    def may_go(digest: str, path: Path, status: os.stat_result) -> bool:
-        named = _FILE_RE.fullmatch(path.name)
-        return (
-            named is not None and status.st_nlink == 1 and now - status.st_mtime >= IN_HAND_S
-            and not in_use(digest, named[1])
-        )
-
-    # The oldest that make room enough, the newest of them first in the heap,
-    # so the list never holds more than what goes.
-    oldest: list[tuple[float, str, int]] = []
-    room = 0
-    for digest, path, status in _files():
-        if not may_go(digest, path, status):
-            continue
-        heapq.heappush(oldest, (-status.st_mtime, str(path), status.st_size))
-        room += status.st_size
-        while room - oldest[0][2] >= over:
-            room -= heapq.heappop(oldest)[2]
     removed = 0
-    for _used, name, _size in oldest:
+    for _used, name, size in sorted(found):
+        if over <= 0:
+            break
         path = Path(name)
         with contextlib.suppress(OSError):  # gone already, or it stays until the next sweep
             # Looked at again: it may have been used, or given a name, since.
-            if may_go(path.parent.parent.name, path, os.stat(path)):
+            if may_go(path, os.stat(path)):
                 path.unlink()
+                over -= size
                 removed += 1
     return removed
 
@@ -234,9 +224,9 @@ def _mark_used(path: Path, status: os.stat_result, now: float) -> None:
             os.utime(path, (now, now))
 
 
-def _files() -> Iterator[tuple[str, Path, os.stat_result]]:
-    """Every file here with the digest it is under and its status, one at a
-    time. What cannot be read is left out."""
+def _files() -> Iterator[tuple[Path, os.stat_result]]:
+    """Every file here with its status, one at a time. What cannot be read is
+    left out."""
     for digest in _entries(root()):
         for place in _entries(digest.path):
             for entry in _entries(place.path):
@@ -244,7 +234,7 @@ def _files() -> Iterator[tuple[str, Path, os.stat_result]]:
                     # Not the entry's own status, which counts no names on Windows.
                     status = os.stat(entry.path, follow_symlinks=False)
                     if stat.S_ISREG(status.st_mode):
-                        yield digest.name, Path(entry.path), status
+                        yield Path(entry.path), status
 
 
 def _entries(path) -> Iterator[os.DirEntry]:

@@ -15,6 +15,7 @@ held to a run's limit and read for the photo's digest.
 
 from contextlib import contextmanager
 import math
+import os
 from typing import NamedTuple
 import warnings
 from xml.sax.saxutils import escape
@@ -127,8 +128,8 @@ class Tiles:
         which = "the one window draws"
         if len(self.windows) > 1:
             which = f"{part:,} of the {len(self.windows):,} windows {'draws' if part == 1 else 'draw'}"
-        return (f"Tile2Net note: {which} no polygon and no line, because more than a quarter of "
-                f"{'it' if part == 1 else 'each'} has no picture. A window is one tile of zoom 17: name at least 12 of "
+        return (f"Tile2Net note: {which} no polygon and no line, because a quarter or more of "
+                f"{'it' if part == 1 else 'each'} has no picture. A window is one tile of zoom 17: name at least 13 of "
                 "its 16 tiles.")
 
     def raster_text(self):
@@ -169,6 +170,9 @@ def _picture(path, tile):
     same: one that is transparent all over, or of one color. So a picture is a
     photo when two of its pixels that can be seen differ.
     """
+    if not os.path.isfile(path):
+        raise ValueError("The pictures of these tiles are gone: they are there only while the node that named them "
+                         "runs. Give this node the photo itself, and name the tiles in its own curio_load_tiles.")
     with rasterio.open(path) as picture:
         if tuple(picture.colorinterp) not in (RGB, (*RGB, ColorInterp.alpha)) or set(picture.dtypes) != {"uint8"}:
             raise ValueError(f"Tile {seg.ZOOM}/{tile[0]}/{tile[1]} is no 8-bit picture with red, green and blue, which "

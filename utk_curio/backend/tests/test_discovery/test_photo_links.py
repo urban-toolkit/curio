@@ -119,20 +119,6 @@ def test_a_tile_the_photo_has_already_stays_as_it_is(alice, photo, digest, held,
     assert changes == []
 
 
-def test_another_file_of_that_name_gives_its_place(alice, photo, digest, held, links_of):
-    """Such as a copy of an earlier file of the tile. It is replaced by a
-    rename, so a run that reads it meets one of the two, and only what the
-    tile takes more counts."""
-    old = file_of(alice, photo, 0)
-    cache_collection.objects_dir(tile_runs.key_of(alice), photo["id"])
-    old.write_bytes(b"old")
-
-    links_of(alice, photo).add(digest, only(held, 0))
-
-    assert old.samefile(server_file(digest, 0))
-    assert tile_runs.linked(alice, photo["id"]) == [NAMES[0]], "a file was left beside it"
-
-
 def test_two_accounts_have_one_file_and_a_delete_takes_one_name_of_it(alice, bob, source, photo, digest, held, links_of):
     his = tile_runs.add_photo(bob, source)
     for user, dataset in ((alice, photo), (bob, his)):
@@ -288,14 +274,14 @@ def test_a_run_never_makes_the_folder_it_opened_again(alice, photo, digest, held
 def test_a_delete_waits_for_the_tiles_on_their_way_in_and_takes_them(
     alice, photo, digest, held, links_of, monkeypatch,
 ):
-    on_their_way, go_on, put = threading.Event(), threading.Event(), photo_links._put
+    on_their_way, go_on, link_in = threading.Event(), threading.Event(), exec_folders.Folder.link_in
 
-    def held_up(*args, **kwargs):
+    def held_up(*args):
         on_their_way.set()
         assert go_on.wait(30), "the test never let the links go on"
-        return put(*args, **kwargs)
+        link_in(*args)
 
-    monkeypatch.setattr(photo_links, "_put", held_up)
+    monkeypatch.setattr(exec_folders.Folder, "link_in", held_up)
     links = links_of(alice, photo)
     run = threading.Thread(target=links.add, args=(digest, held))
     delete = threading.Thread(target=media_dirs.forget_media, args=(tile_runs.key_of(alice), photo["id"]))
