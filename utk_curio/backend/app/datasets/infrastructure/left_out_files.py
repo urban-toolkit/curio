@@ -1,10 +1,11 @@
 """The catalog files the pip package leaves out, fetched from GitHub on first use.
 
-The repository holds every file of the Data Catalog (``datasets/``) and of the
-model packages (``packages/<dir>/models/``). PyPI takes no file over 100 MiB,
-so the pip package (the sdist, and the wheel built from it) leaves out the big
-ones: the data file of a dataset, or the weights of a model package, that its
-manifest names in ``downloadOnFirstUse``
+The repository holds every file of the Data Catalog (``datasets/``), of the
+model packages (``packages/<dir>/models/``) and of the map tiles that come with
+the Discovery Catalog's photos (``discovery/<dir>/tiles/``). PyPI takes no file
+over 100 MiB, so the pip package (the sdist, and the wheel built from it) leaves
+out the big ones: the data file of a dataset, the weights of a model package, or
+the zips of a source's tiles, that its manifest names in ``downloadOnFirstUse``
 (``packages/domain/download_on_first_use.py``); ``setup.py`` leaves them out.
 The small files of its folder (the manifest, a parquet's decode sidecar, a
 license, a package's code) still ship, so a pip install reads the same
@@ -60,7 +61,9 @@ fails with them (``execution/node_exec``). A long run of work, a plan's Solve,
 keeps its failures for the rest of its run (:func:`keeping`): a download a
 failure is kept for is not asked for again, and fails at once with that
 failure, until its file is in place, saved by hand where the failure says,
-which a reader then reads (:func:`appeared` says which files came).
+which a reader then reads (:func:`appeared` says which files came). A zip of map
+tiles that cannot be had fails no run: the photo's service is asked for the tiles
+(``discovery/application/source_tiles.fetch_shipped``).
 
 The weights a shipped model package's ``fetch`` names download the first time
 a node needs them through the same code: :func:`download_checked`,
@@ -95,9 +98,9 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common.file_locks import exclusive_lock
 from utk_curio.backend.app.common.user_storage import curio_root
 
-#: The folder that holds the ``datasets/`` and ``packages/`` whose manifests
-#: name the files the pip package leaves out; ``None`` is Curio's own
-#: (``root()`` in ``utk_curio/shipped.py``). Tests set it.
+#: The folder that holds the ``datasets/``, ``discovery/`` and ``packages/``
+#: whose manifests name the files the pip package leaves out; ``None`` is
+#: Curio's own (``root()`` in ``utk_curio/shipped.py``). Tests set it.
 SHIPPED_ROOT: Path | None = None
 #: What the release build recorded of them. A checkout has none.
 RECORD_PATH = Path(__file__).with_name("left_out_files.record.json")
@@ -511,7 +514,23 @@ def appeared(kept: dict) -> dict:
     return came
 
 
-def fetch(repo_path: str, shipped: Path, *, expected_sha256: str | None = None) -> Path:
+def placed(repo_path: str, shipped: Path) -> Path | None:
+    """The file :func:`fetch` gives for *repo_path* when it is here: the
+    package's own, or its fetched copy. None when it is not, and nothing is
+    downloaded."""
+    if shipped.is_file():
+        return shipped
+    try:
+        record = read_record()
+    except ValueError:
+        return None
+    if record is None:
+        return None
+    copy = fetched_root(record.commit) / repo_path
+    return copy if copy.is_file() else None
+
+
+def fetch(repo_path: str, shipped: Path, *, expected_sha256: str | None = None, what: str | None = None) -> Path:
     """The file to read for *repo_path*, a path in the repository.
 
     *shipped* is where the package holds it. When it is there it is the
@@ -519,7 +538,8 @@ def fetch(repo_path: str, shipped: Path, *, expected_sha256: str | None = None) 
     package leaves out, and the answer is its fetched copy, downloaded now
     when this is the first read. *expected_sha256*, when given, is a second
     digest the download must have besides the record's: the one a model
-    package's ``integrity.json`` names for its weight. Raises
+    package's ``integrity.json`` names for its weight. *what* is what the
+    download's progress names, *repo_path* unless given. Raises
     :class:`LeftOutFileUnavailable`. In a block that keeps a run's failures
     (:func:`keeping`), a file whose download failed in that run is not
     downloaded again, until it is in place.
@@ -562,7 +582,9 @@ def fetch(repo_path: str, shipped: Path, *, expected_sha256: str | None = None) 
             _fail_if_kept(repo_path)
             _remove_other_releases(record.commit)
             remove_stale_partials(root / ".partial")
-            _download(repo_path, entry, record.commit, Path(shipped), target, expected_sha256=expected_sha256)
+            _download(
+                repo_path, entry, record.commit, Path(shipped), target, expected_sha256=expected_sha256, what=what,
+            )
     return target
 
 
@@ -863,7 +885,7 @@ def _remove_other_releases(commit: str) -> None:
 
 def _download(
     repo_path: str, entry: RecordedFile, commit: str, shipped: Path, target: Path,
-    *, expected_sha256: str | None = None,
+    *, expected_sha256: str | None = None, what: str | None = None,
 ) -> None:
     url = source_url(commit, repo_path)
     root = fetched_root(commit)
@@ -895,13 +917,13 @@ def _download(
         # The file's lock makes this download the one writer of its partial
         # file, which the next goes on from when this one stops.
         partial_name=f"{_path_key(repo_path)}{RESUMABLE_SUFFIX}",
-        what=repo_path,
+        what=what or repo_path,
     )
 
 
 def _copy_folder(repo_path: str, shipped: Path, root: Path, partial_dir: Path) -> None:
     """Copy the files of *repo_path*'s catalog folder that the package holds
-    (``datasets/<dir>``, ``models/<dir>`` or ``packages/<dir>``) to the same
+    (``datasets/<dir>``, ``discovery/<dir>`` or ``packages/<dir>``) to the same
     place under *root*, so the folder there reads as the folder in a clone."""
     parts = PurePosixPath(repo_path).parts
     folder = PurePosixPath(*parts[:2]).as_posix()

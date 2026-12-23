@@ -17,18 +17,26 @@ tile that is not on the photo or at a zoom it is not offered at. Its answers
 sentence. What cannot be asked raises a :class:`DiscoveryError` with its status,
 and a home process that cannot be reached
 :class:`~utk_curio.backend.app.collaboration.owner_calls.OwnerCallFailed`.
+
+The tiles that come with Curio are in a zip, which the pip package leaves out
+(``datasets/infrastructure/left_out_files.py``). On a pip install a run has it
+downloaded before it begins (:func:`fetch_shipped`), and home finds it there.
 """
 
 from __future__ import annotations
 
+import logging
 from functools import partial
-from typing import Iterable, NamedTuple
+from pathlib import Path
+from typing import Collection, Iterable, NamedTuple
 
 from flask import Blueprint, jsonify, request
 
+from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.collaboration import owner_calls
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.common.egress_policy import url_host
+from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.discovery import providers
 from utk_curio.backend.app.discovery.application import tile_home
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
@@ -41,12 +49,19 @@ from utk_curio.backend.app.discovery.infrastructure.transport import build_trans
 from utk_curio.common import backend_processes
 from utk_curio.common.tile_grid import Tile, tile_of_id
 
+log = logging.getLogger(__name__)
+
 #: Where home answers another process's calls.
 PREFIX = "/internal/source-tiles"
 
 #: How long another process waits for home's answer to each call: a little more
 #: than home takes for it, so that a home that answers is heard.
 ANSWERED_WITHIN_S = {"begin": 30, "ask": tile_home.ASK_S + 5, "end": 10}
+
+#: How long a run waits for the zip of a photo's tiles that come with Curio
+#: (:func:`fetch_shipped`). What came of it by then stays, for the next run to go
+#: on from.
+ZIP_WITHIN_S = 120
 
 source_tiles_bp = Blueprint("source_tiles", __name__, url_prefix=PREFIX)
 
@@ -71,6 +86,24 @@ class CallRefused(DiscoveryError):
 
 
 # -- the calls ----------------------------------------------------------------
+
+
+def fetch_shipped(source: str, digest: str, tiles: Collection[Tile], *, name: str) -> None:
+    """On a pip install, download the zip of a photo's tiles that come with
+    Curio, unless it is here or all of *tiles* are: the photo of the source in the
+    folder *source* whose tiles are kept under *digest*, which the node's progress
+    calls *name*. A run does so before it begins, in its own process: home, which
+    takes the tiles out, answers sooner than a download may take. A zip that
+    cannot be had fails no run: the log says why, and the photo's service is asked
+    for the tiles."""
+    repo_path, shipped = _shipped(source, digest)
+    if left_out_files.recorded_size(repo_path) is None or len(tile_store.held(digest, tiles)) == len(tiles):
+        return
+    try:
+        with left_out_files.failures(), egress.deadline_of(ZIP_WITHIN_S):
+            left_out_files.fetch(repo_path, shipped, what=name)
+    except (left_out_files.LeftOutFileUnavailable, OSError) as exc:
+        log.warning("Asking the service of %s for the map tiles that come with Curio: %s", name, exc)
 
 
 def begin(photo: PhotoId, asker: Asker, tiles: Iterable[Tile]) -> Begun:
@@ -151,7 +184,16 @@ def _photo(named: PhotoId, tiles: list[Tile]) -> tile_home.Photo:
         digest=digest,
         service=Service(url_host(base), limits.at_once, limits.per_minute, limits.per_day),
         name=manifest.name, size=spec.request.tile.size, address=partial(service.tile_address, spec),
-        shipped=tile_store.shipped_zip(storage.source_dir(named.source), digest),
+        shipped=left_out_files.placed(*_shipped(named.source, digest)),
+    )
+
+
+def _shipped(source: str, digest: str) -> tuple[str, Path]:
+    """The zip of a photo's tiles that come with Curio, when some do: its path in
+    the repository, and where it is unless the pip package left it out."""
+    return (
+        tile_store.shipped_zip(Path("discovery", source), digest).as_posix(),
+        tile_store.shipped_zip(storage.source_dir(source), digest),
     )
 
 
@@ -186,5 +228,6 @@ def forget() -> None:
 
 
 __all__ = [
-    "ANSWERED_WITHIN_S", "Begun", "Came", "CallRefused", "PhotoId", "ask", "begin", "end", "forget", "source_tiles_bp",
+    "ANSWERED_WITHIN_S", "Begun", "Came", "CallRefused", "PhotoId", "ZIP_WITHIN_S", "ask", "begin", "end",
+    "fetch_shipped", "forget", "source_tiles_bp",
 ]

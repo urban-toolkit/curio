@@ -316,9 +316,13 @@ def _id_of(photo: Photo) -> PhotoId:
 
 
 def _load(downloads: list[_Download], asker: Asker, stopped: Callable[[], bool]) -> None:
-    """Bring every tile of *downloads* that is not here. All of them begin before
-    any asks, so a photo that is refused stops the others with nothing asked for;
-    then each asks in its turn, so that none is left for long."""
+    """Bring every tile of *downloads* that is not here. On a pip install, the zips
+    of those that come with Curio are downloaded before the first of them begins.
+    All of them begin before any asks, so a photo that is refused stops the others
+    with nothing asked for; then each asks in its turn, so that none is left for
+    long."""
+    for each in downloads:
+        each.fetch_shipped()
     for each in downloads:
         each.begin(asker)
     tell = _progress([each for each in downloads if each.is_going])
@@ -398,6 +402,11 @@ class _Download:
     def is_going(self) -> bool:
         """Whether a tile is yet to be asked for, or to come."""
         return bool(self._left or self._waiting)
+
+    def fetch_shipped(self) -> None:
+        """Have the photo's tiles that come with Curio on this machine
+        (``source_tiles.fetch_shipped``)."""
+        source_tiles.fetch_shipped(self.photo.source, self.photo.digest, self._tiles, name=self.photo.name)
 
     def begin(self, asker: Asker) -> None:
         """Learn which tiles are here, and begin a run of the queue for the

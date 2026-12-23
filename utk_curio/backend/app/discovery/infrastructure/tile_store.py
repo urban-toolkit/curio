@@ -18,8 +18,10 @@ runs' outputs removes its file too (:func:`sweep`). When a tile was fetched is
 its file's modification time.
 
 Tiles that come with Curio are in a zip beside their source's manifest
-(:func:`shipped_zip`). A run that reads one which is not here has it taken out of
-there (:func:`unpack`) and not fetched. From then on it is a tile like any other.
+(:func:`shipped_zip`), which a pip install downloads before the first run that
+needs it (``application/source_tiles.fetch_shipped``). A run that reads one which
+is not here has it taken out of there (:func:`unpack`) and not fetched. From then
+on it is a tile like any other.
 """
 
 from __future__ import annotations

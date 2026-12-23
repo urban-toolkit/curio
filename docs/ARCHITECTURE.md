@@ -2491,10 +2491,12 @@ quoted path. See [DATA-CATALOG.md](DATA-CATALOG.md) for the authoring view.
 ### Files the pip package leaves out
 
 PyPI takes no file over 100 MiB, so the pip package (the sdist, and the wheel
-built from it) leaves out the biggest catalog files: each data file or model
-package weight that its dataset's or model package's manifest names in
-`downloadOnFirstUse` ([DATA-CATALOG.md](DATA-CATALOG.md#7-the-manifest),
-[MODEL-CATALOG.md](MODEL-CATALOG.md#6-the-manifest)). A path there names a
+built from it) leaves out the biggest catalog files: each data file, model
+package weight or zip of a photo's map tiles that the manifest of its dataset,
+model package or Discovery source names in `downloadOnFirstUse`
+([DATA-CATALOG.md](DATA-CATALOG.md#7-the-manifest),
+[MODEL-CATALOG.md](MODEL-CATALOG.md#6-the-manifest),
+[DISCOVERY-CATALOG.md](DISCOVERY-CATALOG.md#8-the-manifest)). A path there names a
 file, or a folder whose files it covers. The small files of their folders,
 the manifests among them, still ship.
 [`utk_curio/shipped.py`](../utk_curio/shipped.py) `downloaded_on_first_use`
@@ -2512,9 +2514,11 @@ reads the manifests, for the release and for a running Curio.
 3. A reader that finds a left-out file missing calls
    [`left_out_files.fetch`](../utk_curio/backend/app/datasets/infrastructure/left_out_files.py):
    `PathResolver._resolve_item_path` (preview, download, extent and
-   execution paths), `install_dataset_from_catalog` (install and seeding) and
+   execution paths), `install_dataset_from_catalog` (install and seeding),
    `packages/application/model_packages.weights_folder` (a node's
-   `curio_load_model`, and an export). `left_out_files.is_left_out` reads the
+   `curio_load_model`, and an export) and
+   `discovery/application/source_tiles.fetch_shipped` (a run that reads a
+   photo's map tiles, below). `left_out_files.is_left_out` reads the
    shipped manifests. The registry gives a left-out file's recorded size
    before it is fetched.
 4. `fetch` downloads
@@ -2620,6 +2624,13 @@ reads the manifests, for the release and for a running Curio.
    of the plan's card (`useAgentSolve`'s notices, `useAgentSimulation`), and a
    plan row's Solve and Run on a line under the row (`PlanNodeRow`, handed by
    the dock's `downloadLines`).
+
+The zip of a photo's map tiles downloads in the process of the run that reads
+the photo, before the run begins at home ([Photos of map tiles](#photos-of-map-tiles)),
+unless every tile the run asks for is in the store. The node names it by the
+photo's name. The run waits for it at most `source_tiles.ZIP_WITHIN_S`. A zip
+that does not come fails no node: the log says why, and home asks the photo's
+service for the tiles.
 
 The weights a shipped model package's `fetch` names download on first use
 through the same functions (`download_checked`, `one_download_at_a_time`,
@@ -3628,7 +3639,7 @@ A `request` source gives an aerial photo as map tiles: JPEG or PNG pictures on t
 - **The dataset.** `ServiceAcquire._add_photo` makes it from the manifest alone and asks the service for nothing. Its one row (`index_collection.photo_row`) names no file: its `file_id` is that of the tile shown as the photo's picture, its `ext` is `tiles`, and it holds the zoom nodes read and the photo's outline. `tiles` in its `collection` block (`size`, `zoom`, `minZoom`, `maxZoom`) tells it from any other collection (`is_photo_of_tiles`). Its `format` is `collection`, which the Data Catalog shows, counts and filters as `endpoint` (`shown_format`).
 - **Before the code runs**, `look` of [`execution/run_tiles.py`](../utk_curio/backend/app/execution/run_tiles.py) reads the calls out of its text and runs none of it ([`tile_calls.py`](../utk_curio/backend/app/execution/tile_calls.py): at most 20 calls in at most 200,000 characters of code, each argument written in the call or a name given one on a line above). It finds each call's photo by the first row of the stored input on its circle, or by the id in `curio_load_collection`, and counts the tiles by arithmetic against the call's `most` and the source's `tilesPerRun` ([`tile_asks.py`](../utk_curio/backend/app/execution/tile_asks.py)). A node whose call cannot be read, or asks for too many, fails with nothing downloaded, in the words of [`tile_words.py`](../utk_curio/backend/app/execution/tile_words.py). The dataset files and the model weights the node needs are downloaded next, and the tiles last (`Looked.bring`).
 - **Which runs.** Play, a run on the server, Solve, an agent's Run node and its tries of a dashboard's steps bring tiles, and so does a dashboard viewer's step, before it takes its slot (`node_exec.with_its_tiles`). A JavaScript node and a notebook's import bring none. Each run names who started it (`NodeRun.started_by`, an `Asker` made by [`run_starter.py`](../utk_curio/backend/app/execution/run_starter.py)): an account, or the address the request of a hosted guest or of a dashboard's visitor came from, never the dashboard's owner. It takes that person's turn and day, and a run started by nobody known is refused.
-- **One queue.** Any process reads the tiles that are here. The home process alone asks the services and writes the store: a run begins, asks for a few tiles at a time and ends there ([`source_tiles.py`](../utk_curio/backend/app/discovery/application/source_tiles.py)), from another process by calls over 127.0.0.1 signed with the start's secret. As a run begins, home puts into the store those of its tiles that come with Curio and are not there (`tile_store.unpack`): the service is not asked for them, and they count toward nobody's day. [`tile_home.py`](../utk_curio/backend/app/discovery/application/tile_home.py) sends the requests, each followed on the service's own host alone and over within 15 seconds, and [`tile_rules.py`](../utk_curio/backend/app/discovery/application/tile_rules.py) says which goes next:
+- **One queue.** Any process reads the tiles that are here. The home process alone asks the services and writes the store: a run begins, asks for a few tiles at a time and ends there ([`source_tiles.py`](../utk_curio/backend/app/discovery/application/source_tiles.py)), from another process by calls over 127.0.0.1 signed with the start's secret. As a run begins, home puts into the store those of its tiles that come with Curio and are not there (`tile_store.unpack`): the service is not asked for them, and they count toward nobody's day. On a pip install the run first downloads their zip ([Files the pip package leaves out](#files-the-pip-package-leaves-out)). [`tile_home.py`](../utk_curio/backend/app/discovery/application/tile_home.py) sends the requests, each followed on the service's own host alone and over within 15 seconds, and [`tile_rules.py`](../utk_curio/backend/app/discovery/application/tile_rules.py) says which goes next:
   - A host takes at most the source's `tilesAtOnce` requests at once and `tilesPerMinute` in any 60 seconds, from the whole Curio. Visitors' runs hold at most two of those places together. The person served longest ago goes next, and a tile several runs ask for is sent for once.
   - A person has the source's `tilesPerDay` new tiles of a host, which come back evenly over 24 hours. A run takes its number as it begins and gives back what was not sent for.
   - A request with no answer, a 429 or a 5xx is sent again after 5 and then 30 seconds. A 404 says there is no picture, and is not asked again for an hour. A run that misses five tiles in a row ends.
