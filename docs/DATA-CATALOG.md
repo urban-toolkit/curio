@@ -221,7 +221,7 @@ tiles["brightness"] = [ImageStat.Stat(Image.open(path).convert("L")).mean[0] for
 return tiles
 ```
 
-The photo is an input of the node, or `curio_load_collection("<datasetId>")`. `bounds` is a box: its west, south, east and north in degrees. In its place, `tiles` takes a list of tile ids, each a zoom, a column and a row, such as `tiles=["19/134528/194864"]`. `zoom` names another zoom than the one the photo's details say nodes read: one lower covers the same box with about a quarter as many tiles, whose pixels are twice as wide. Write each argument in the call, or as a name given its value once on a line above, since Curio reads it before the node runs. [Functions node code calls](../skills/node-functions/SKILL.md) lists every argument.
+The photo is an input of the node, or `curio_load_collection("<datasetId>")`. `bounds` is a box: its west, south, east and north in degrees. In its place, `tiles` takes a list of tile ids, each a zoom, a column and a row, such as `tiles=["19/134528/194864"]`, or the tiles you [select on a map](USAGE.md#select-tiles-on-a-map), `tiles=[!! selection tiles !!]`. `zoom` names another zoom than the one the photo's details say nodes read: one lower covers the same box with about a quarter as many tiles, whose pixels are twice as wide. Write each argument in the call, or as a name given its value once on a line above, since Curio reads it before the node runs. [Functions node code calls](../skills/node-functions/SKILL.md) lists every argument.
 
 The call returns a GeoDataFrame in longitude and latitude with one row per tile, from the north and, in each line of tiles, from the west:
 
