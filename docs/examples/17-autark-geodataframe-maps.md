@@ -143,10 +143,10 @@ and `input_1`.
 ## A chart linked to the map
 
 The bar chart and the first Autark map are joined by an interaction edge, with no
-Data Pool between them. Hover a bar and its ZIP lights up on the map; pick a ZIP
-on the map and its bar turns red. Both read the loader's rows, so a selection
-lands on the same row at either end, and neither view is redrawn for it. See
-[Linking charts](../USAGE.md#linking-charts).
+Data Pool between them. Hover a bar: it turns red, and its ZIP lights up on the
+map. Pick a ZIP on the map and its bar turns red. Both read the loader's rows,
+so a selection lands on the same row at either end, and neither view is redrawn
+for it. See [Linking charts](../USAGE.md#linking-charts).
 
 ## Good to know
 

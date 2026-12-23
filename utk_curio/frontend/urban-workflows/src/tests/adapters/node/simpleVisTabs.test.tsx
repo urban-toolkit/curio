@@ -87,6 +87,7 @@ const played = (range: [number, number] | null) => ({
     data: range ? { t_s: range } : {},
     priority: 1,
     source: NodeType.VIS_SIMPLE,
+    forOthers: true,
   },
 });
 

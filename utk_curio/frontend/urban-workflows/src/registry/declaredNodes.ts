@@ -60,6 +60,14 @@ export function isAutarkNodeType(nodeType: string | null | undefined): boolean {
   return declaresBehavior(nodeType, AUTK_GRAMMAR_BEHAVIORS, AUTK_GRAMMAR_NODE_TYPES);
 }
 
+const SIMPLE_VIEW_BEHAVIORS: ReadonlySet<string> = new Set(['simple-vis']);
+const SIMPLE_VIEW_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.VIS_SIMPLE]);
+
+/** Whether a node of *nodeType* is the Simple View, or a package's that behaves as it. */
+export function isSimpleViewNodeType(nodeType: string | null | undefined): boolean {
+  return declaresBehavior(nodeType, SIMPLE_VIEW_BEHAVIORS, SIMPLE_VIEW_NODE_TYPES);
+}
+
 /**
  * Whether a node of *nodeType* brings the dataset it names into its dataflow,
  * as the Data Loading node does: its template declares `loadsDataset`, the
