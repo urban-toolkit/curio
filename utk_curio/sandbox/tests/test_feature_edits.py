@@ -599,6 +599,13 @@ class TestTheNameItsMapShowsALayerBy:
         assert [layer["layerName"] for layer in out["data"]] == ["lanes", "walks", "trees"]
         assert _through_the_store(out)[1] == [{"name": name} for name in ("input_0", "input_1", "input_1_1")]
 
+    def test_a_table_whose_metadata_is_no_dict_goes_on_and_is_said_to_be_shown_by_its_place(self, workspace):
+        """A Python node may set any (``table.metadata = "walked in May"``), and the store keeps it."""
+        table = _names_itself("walks", 7)
+        table.__dict__["metadata"] = "walked in May"
+        out = _edit([_names_itself("lanes", 7), [pd.DataFrame({"osm_id": [7]}), table]], [], by_input=True)
+        assert _through_the_store(out)[1] == [{"name": "input_0"}, None, {"name": "input_1"}]
+
     def test_nothing_is_said_of_a_layer_that_goes_on_under_that_name_or_of_a_table_no_map_shows_one_of(self, workspace):
         edited = _edit(self._layers(self.BOTH), REMOVE_1, **BUILDINGS)
         assert [layer["layerName"] for layer in edited["data"]] == list(self.BOTH)

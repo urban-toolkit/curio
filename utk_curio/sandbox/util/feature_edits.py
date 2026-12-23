@@ -1374,8 +1374,8 @@ def _noted(value, shown, said=None, note=None):
         note.pop("name", None)
     if not note:
         return value
-    noted = value.copy(deep=False)
-    noted.__dict__["metadata"] = {**(vars(value).get("metadata") or {}), MAP_EDITOR: note}
+    noted, own = value.copy(deep=False), vars(value).get("metadata")
+    noted.__dict__["metadata"] = {**(own if isinstance(own, dict) else {}), MAP_EDITOR: note}
     return noted
 
 
