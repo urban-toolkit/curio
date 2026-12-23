@@ -7,7 +7,8 @@
  * an edit making the node and every node below it out of date, the map among
  * them; Commit edits running them; a rule's matches and what it does; code
  * the node cannot read; and a layer with no column that identifies its
- * features.
+ * features. A node saved as a package's opens with the edits it was saved
+ * with, handed the circles of the node it is now.
  */
 import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -27,6 +28,11 @@ jest.mock("../../../utils/autkInput", () => ({
 jest.mock("../../../api/historyApi", () => ({
   historyApi: { entries: jest.fn(), writeCode: jest.fn(), noteEdit: jest.fn() },
 }));
+// The starters feed: the text each package's template opens a node with.
+let mockStarters: Array<{ type: string; name: string; code: string }> = [];
+jest.mock("../../../providers/StarterProvider", () => ({
+  useStarterContext: () => ({ getStarters: (type: string) => mockStarters.filter((s) => s.type === type) }),
+}));
 const mockShowToast = jest.fn();
 jest.mock("../../../providers/ToastProvider", () => ({
   ...jest.requireActual("../../../providers/ToastProvider"),
@@ -34,12 +40,15 @@ jest.mock("../../../providers/ToastProvider", () => ({
 }));
 
 import { useEditFeaturesBehavior } from "../../../adapters/node/editFeaturesBehavior";
+import { withPackageStarter } from "../../../adapters/node/packageNodeBehavior";
+import { clearPackageNodes } from "../../../registry/nodeRegistry";
 import { upstreamLabels } from "../../../components/editFeatures/EditFeaturesBody";
 import ProvenanceProvider, { useProvenanceContext, type NodeExecRecord } from "../../../providers/ProvenanceProvider";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { historyApi } from "../../../api/historyApi";
 import { setServerHistory } from "../../../providers/history/serverHistory";
 import { AUTARK_TEMPLATE, clearAutarkTemplate, registerAutarkTemplate } from "../../_support/autarkTemplate";
+import { registerSavedNode } from "../../_support/savedNode";
 
 const NODE = "edit-1";
 const MAP = "map";
@@ -512,6 +521,71 @@ test("a layer that comes through a map is called by the node that feeds the map,
   } finally {
     clearAutarkTemplate();
   }
+});
+
+describe("a new node of a Map Editor saved as a package's", () => {
+  /** As packagesClient composes the behavior of a template that ships a source. */
+  const useSavedBehavior = withPackageStarter(useEditFeaturesBehavior);
+  /** The saved template, whose package keeps its code in *source*. */
+  const registerSaved = (source?: string) => registerSavedNode("towers", { behavior: "edit-features" }, source);
+
+  /** A node of *nodeType* just dropped and fed by *edges*, its editor taking in
+   *  the code the node opens with. Returns the code it opens with and holds. */
+  function dropNew(nodeType: string, edges: unknown[]) {
+    const held: { opensWith?: string; code: string } = { code: "" };
+    const data: any = { nodeId: NODE, nodeType, input: INPUT };
+    function Host() {
+      const [code, setCode] = React.useState("");
+      React.useEffect(() => {
+        data.code = code;
+        held.code = code;
+      }, [code]);
+      const behavior = useSavedBehavior(data as NodeBehaviorData, { ...nodeState(), code, setCode } as UseNodeStateReturn);
+      const opens = behavior.defaultValueOverride;
+      React.useEffect(() => {
+        if (opens === undefined || held.opensWith !== undefined) return;
+        held.opensWith = opens;
+        setCode(opens);
+      }, [opens]);
+      return null;
+    }
+    const flow = { nodes: [{ id: NODE, type: nodeType, data }], edges, updateDataNode: jest.fn(), markDirty: jest.fn() };
+    render(
+      <ProvenanceProvider>
+        <mockFlowContext.Provider value={flow}>
+          <Host />
+        </mockFlowContext.Provider>
+      </ProvenanceProvider>,
+    );
+    return { ...held, markDirty: flow.markDirty };
+  }
+
+  beforeEach(() => {
+    // Saved from a node that two circles fed.
+    mockStarters = [{ type: "ai.test.saved/towers@1", name: "towers", code: editFeaturesCode(LOG, 2) }];
+  });
+
+  afterEach(() => {
+    mockStarters = [];
+    clearPackageNodes();
+  });
+
+  test("opens with the edits it was saved with, and one saved with no code, as a built-in one, with an empty list", () => {
+    expect(dropNew(registerSaved("sources/towers.py"), LINKED.edges)).toMatchObject({
+      opensWith: editFeaturesCode(LOG, 2), code: editFeaturesCode(LOG, 2),
+    });
+    cleanup();
+    expect(dropNew(registerSaved(), LINKED.edges).opensWith).toBe(editFeaturesCode(undefined, 2));
+    cleanup();
+    expect(dropNew("curio.builtin/edit-features", LINKED.edges).opensWith).toBe(editFeaturesCode(undefined, 2));
+  });
+
+  test("its code is handed the circles that feed the new node, with no change to save", () => {
+    const one = dropNew(registerSaved("sources/towers.py"), LINKED.edges.filter((edge) => edge.id !== "d2"));
+    expect(one.opensWith).toBe(editFeaturesCode(LOG, 2));
+    expect(one.code).toBe(editFeaturesCode(LOG, 1));
+    expect(one.markDirty).not.toHaveBeenCalled();
+  });
 });
 
 // Compare Scenarios is gone (step 6.4 of the plan answering komar41's review

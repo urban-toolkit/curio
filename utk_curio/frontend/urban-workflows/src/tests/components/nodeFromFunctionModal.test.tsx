@@ -272,6 +272,9 @@ describe("New node from a Python function", () => {
     expect(envelope.manifest.dependencies.packages).toEqual({});
     expect(envelope.manifest.dependencies.python).toEqual({ numpy: "*" });
     expect(envelope.manifest.templates.map((t: { id: string }) => t.id)).toEqual(["caller", "scale-it"]);
+    // The node it made, all of it: nothing of one it replaces stays. It is a
+    // copy of no other package's node.
+    expect([envelope.saved, envelope.savedFrom]).toEqual(["scale-it", undefined]);
     expect(mockInstallToProject).toHaveBeenCalledWith("project-1", SOURCE_DIR);
   });
 

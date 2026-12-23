@@ -56,6 +56,7 @@ import type {
   NodeCategory,
   NodeDescriptor,
   PortDef,
+  TemplateView,
 } from './types';
 import { backendUrl } from '../utils/backendUrl';
 import { normalizeWidgets } from '../utils/widgets/widgetModel';
@@ -98,6 +99,10 @@ interface RawPackageTemplate {
   /** Whether a node of this template shows only its controls on its Widgets
    *  tab, and opens there. */
   opensOnControls?: boolean;
+  /** Whether the starter is a node's whole content. */
+  starterIsContent?: boolean;
+  /** The view a node of this template draws for the agents, or null. */
+  view?: TemplateView | null;
 }
 
 interface RawPackage {
@@ -289,6 +294,7 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
       ...(installMsMaybe !== undefined ? { installUpdatedAtMs: installMsMaybe } : {}),
     },
     category: asCategory(template.category),
+    engine: template.engine,
     label: template.label,
     icon,
     inputPorts,
@@ -307,6 +313,8 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
     ...(template.behavior ? { behavior: template.behavior } : {}),
     ...(template.loadsDataset === true ? { loadsDataset: true } : {}),
     ...(template.opensOnControls === true ? { opensOnControls: true } : {}),
+    ...(template.starterIsContent === true ? { starterIsContent: true } : {}),
+    ...(template.view ? { view: template.view } : {}),
     ...(template.badge ? { badge: template.badge } : isBuiltin ? {} : { badge: 'PACKAGE' as const }),
     adapter: {
       handles,
@@ -514,9 +522,9 @@ function dirNameOf(pkg: RawPackage): string {
  * (`getOpenedFromLink`): its owner's copies, read-only, from
  * `GET /api/packages/dataflows/<id>`, each marked `ownersCopy`. The canvas
  * draws their nodes as it does any other: an invited editor's runs use the
- * owner's copy, and a watcher's canvas has no Play for them
- * (`UniversalNode`). None on the account's own dataflow, and none when the
- * listing fails.
+ * owner's copy, and a watcher's canvas has no Play for them, but for a chart,
+ * a map or another that runs without its package (`UniversalNode`). None on
+ * the account's own dataflow, and none when the listing fails.
  */
 async function packagesOfTheOpenedDataflow(own: RawPackage[]): Promise<RawPackage[]> {
   try {

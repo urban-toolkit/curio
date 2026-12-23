@@ -173,6 +173,59 @@ describe('the canvas rules that read what a template declares', () => {
   });
 });
 
+/**
+ * What the canvas alone asks of a node: whether it is a Data Pool or a Map
+ * Editor, whether its code is JavaScript, and whether it runs with nothing of
+ * its package, as a chart, a map, a Simple View or a Data Pool does.
+ */
+describe('a copy of a built-in node is that node to the canvas, and one named like it is not', () => {
+  const asked = (nodeType: string | null | undefined) => {
+    const {
+      isDataPoolNodeType,
+      isMapEditorNodeType,
+      runsJavaScript,
+      runsWithoutItsPackage,
+    } = require('../../registry/declaredNodes');
+    return Object.entries({
+      'a Data Pool': isDataPoolNodeType(nodeType),
+      'a Map Editor': isMapEditorNodeType(nodeType),
+      'runs JavaScript': runsJavaScript(nodeType),
+      'needs nothing of its package': runsWithoutItsPackage(nodeType),
+    }).filter(([, is]) => is).map(([name]) => name);
+  };
+
+  test.each([
+    ['curio.builtin/data-pool@1', ['a Data Pool', 'needs nothing of its package']],
+    ['acme.tools/pool@1', ['a Data Pool', 'needs nothing of its package']],
+    ['acme.tools/data-pool@1', []],
+    ['curio.builtin/edit-features@1', ['a Map Editor']],
+    ['acme.tools/retouch@1', ['a Map Editor']],
+    ['curio.builtin/js-computation@1', ['runs JavaScript']],
+    ['acme.tools/script@1', ['runs JavaScript']],
+    ['curio.builtin/vis-vega@1', ['needs nothing of its package']],
+    ['curio.builtin/vis-simple@1', ['needs nothing of its package']],
+    ['curio.builtin/autk-grammar@1', ['needs nothing of its package']],
+    ['acme.tools/chart@1', ['needs nothing of its package']],
+    ['acme.tools/table@1', ['needs nothing of its package']],
+    ['acme.tools/map@1', ['needs nothing of its package']],
+    ['acme.tools/vis-vega@1', []],
+    ['acme.tools/download@1', []],
+    ['curio.builtin/data-summary@1', []],
+    ['curio.builtin/note@1', []],
+    ['acme.tools/bare@1', []],
+    ['acme.tools/missing@1', []],
+  ])('%s: %j', (nodeType, is) => {
+    expect(asked(nodeType)).toEqual(is);
+  });
+
+  test('a type no template answers for is the built-in node by its id', () => {
+    expect(asked('curio.builtin/data-pool@7')).toEqual(['a Data Pool']);
+    expect(asked('curio.builtin/edit-features')).toEqual(['a Map Editor']);
+    expect(asked('curio.builtin/js-computation@7')).toEqual(['runs JavaScript']);
+    for (const none of [null, undefined, '']) expect(asked(none)).toEqual([]);
+  });
+});
+
 describe.each(CASES)('$name', (c) => {
   test('the canvas decides it as the backend does', () => {
     const { isPassThroughNode } = require('../../utils/dashboardLayout');

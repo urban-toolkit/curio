@@ -23,7 +23,7 @@ import {
 } from '../adapters/node';
 import { selectionInTheMountedView } from '../utils/references/agentSelections';
 import { pictureOfTheMountedView } from '../utils/viewPictures';
-import { registerBehavior } from './behaviorRegistry';
+import { registerBehavior, sealCuriosBehaviors } from './behaviorRegistry';
 
 registerBehavior('code', useCodeNodeBehavior);
 registerBehavior('data-export', useDataExportBehavior);
@@ -43,6 +43,8 @@ registerBehavior('edit-features', useEditFeaturesBehavior);
 // curio.builtin@1 note node: a title and simple markdown on a color, written
 // by a person or by the Researcher; no port, nothing to run.
 registerBehavior('note', useNoteBehavior);
+// These are Curio's own (`isCuriosBehavior`).
+sealCuriosBehaviors();
 //
 // A package's own behaviors are NOT registered here: they ship as a
 // pre-built `behaviors.js` bundle inside the package directory and
