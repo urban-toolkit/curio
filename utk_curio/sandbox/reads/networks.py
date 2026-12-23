@@ -232,7 +232,10 @@ class MapLayers:
                 name, index = layer.shown or layer.place, at if count == 1 else len(drawn)
                 one = _Drawn(name if count > 1 else layer.shown, layer.workspace, layer.fc, layer.frame, index, index,
                              len(layers) > 1, own=layer.own, note=layer.note)
-                one.held = _InEditor(at, name, frozenset({name, *layer.names}), at >= len(done.layers))
+                # The names it goes on under mean it too, but another's of the map's (``feature_edits._pick_layer``).
+                others = {called for each in layers if each.placed and each is not layer for called in each.names}
+                names = {name, *layer.names, *{layer.name, layer.turn} - others}
+                one.held = _InEditor(at, name, frozenset(names), at >= len(done.layers))
                 drawn.append(one)
         for one in drawn:
             one.key = feature_edits.NEW_LAYER_KEY if one.held.made else keys.get(one.held.name) or self.settings.get("key")
