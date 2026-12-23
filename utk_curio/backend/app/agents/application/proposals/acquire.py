@@ -29,8 +29,8 @@ log = logging.getLogger(__name__)
 
 def _acquire_format(row: dict) -> str | None:
     """The format to download a confirmed row as, when it can be named: a
-    ``direct`` row's from the content type the probe saw, unless that is
-    JSON, a connector row's from its own ``format`` when that is one the
+    ``direct`` row's from the content type the probe saw, JSON apart, a
+    connector row's from its own ``format`` when that is one the
     Discovery Catalog accepts, else from its link's extension when the link
     names the row's resource, as a portal's coordinate minted from a link has
     it: Chicago's ``/resource/x8fc-8rcq.geojson`` downloads as GeoJSON, where
@@ -40,15 +40,20 @@ def _acquire_format(row: dict) -> str | None:
     stands for a link to its data (``verify._refine_with``), is JSON whatever
     the file is, and many a server sends GeoJSON as JSON. Such a ``direct``
     row names no format, and its download reads one from the link's
-    extension, else from the file's own name, content type and first bytes."""
+    extension, else from the file's own name, content type and first bytes.
+    But a link that answered JSON itself under another extension, as an API's
+    ``/contents/trees.csv`` does, is JSON."""
     from utk_curio.backend.app.discovery.domain import formats
     from utk_curio.backend.app.discovery.domain.manifest import DISCOVERY_ACQUIRABLE_FORMATS
 
+    checked = row.get("verification") or {}
     probed = formats.CONTENT_TYPE_FORMATS.get(formats.content_type_of(
-        {"Content-Type": str((row.get("verification") or {}).get("contentType") or "")}
+        {"Content-Type": str(checked.get("contentType") or "")}
     ))
     if probed and row.get("resourceId") == row.get("url"):
-        return None if probed == "json" else probed
+        if probed == "json" and (checked.get("provider") or formats.link_format(row["url"]) in (None, "geojson")):
+            return None
+        return probed
     named = str(row.get("format") or "").strip().lower()
     if named in DISCOVERY_ACQUIRABLE_FORMATS:
         return named
@@ -247,6 +252,28 @@ def _downloads_that_failed(project_id: str, spec: dict | None, held: dict) -> di
     return failed
 
 
+def _landed_as(spec: dict | None) -> dict:
+    """The dataset each download a pick of *spec* waits for landed as, by the
+    ``(sourceId, resourceId)`` of the pick, for the jobs of the request's user
+    this process still holds. The same bytes are one dataset, so it can be one
+    the account holds from another resource, which that resource alone finds
+    (:func:`_held_discovery_resources`): a layer of ArcGIS Hub under its id
+    from before, or a file another portal lists too."""
+    from utk_curio.backend.app.discovery.application import jobs as discovery_jobs
+
+    landed: dict = {}
+    for job_id, start, coordinate in agents_dataset_resolution.acquiring_jobs(spec):
+        if start != discovery_jobs.START:
+            continue
+        try:
+            row = _discovery_service().get_job(job_id)
+        except Exception:  # noqa: BLE001 - swept, or another account's
+            continue
+        if isinstance(row, dict) and row.get("status") == "completed" and row.get("datasetId"):
+            landed[(coordinate.get("sourceId"), coordinate.get("resourceId"))] = str(row["datasetId"])
+    return landed
+
+
 def _held_by_the_owner(project_id: str) -> dict | None:
     """What the dataflow's owner holds from the Discovery Catalog, by
     ``(sourceId, resourceId)``: her pick's download lands in her store,
@@ -379,7 +406,7 @@ def _settle_discovery_acquisitions(user_key: str, project_id: str, *, keeps_the_
         if agents_dataset_resolution.searches_ended(spec, listed):
             agents_simulation.follow_ended_searches(user_key, project_id, keeps_the_pause=keeps_the_pause)
         return
-    held = _held_discovery_resources(project_id) if downloading else {}
+    held = {**_landed_as(spec), **_held_discovery_resources(project_id)} if downloading else {}
     landed = _landed_downloads(spec, held)
     refused = _add_to_the_dataflow(agents_spec_reads._acting_user(), project_id, landed) if landed else []
     # A download that landed no file, and one an earlier start ran, which a

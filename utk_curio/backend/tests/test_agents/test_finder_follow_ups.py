@@ -850,6 +850,30 @@ class TestAPicksDownloadIsNamedAndJoinsTheDataflow:
         assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_RESOLVED
         assert landed in _held_by_the_dataflow(h), _held_by_the_dataflow(h)
 
+    def test_a_download_that_lands_as_a_dataset_held_from_another_resource_joins_it(
+        self, client, user_and_token, tmp_curio, monkeypatch
+    ):
+        """The same bytes are one dataset, so a download can land as one the
+        account holds from another resource, as a layer of ArcGIS Hub under
+        its id from before. The pick was looked for by its own resource
+        alone, and its loader read "Downloading its source" at every Solve."""
+        user, token = user_and_token
+        _the_portals(monkeypatch)
+        _downloads(monkeypatch)
+        h = _a_libraries_card(client, user, token, monkeypatch)
+        picked = _select(h, h.finder_attachment_id(), [{"lane": "external", "key": f"{CHICAGO}/{LIBRARIES}"}])
+        assert picked.status_code == 200, picked.get_data(as_text=True)
+        assert (picked.get_json().get("delegated") or {}).get("status") == "acquiring", picked.get_json()
+        held = _a_dataset(user, LIBRARIES_NAME)
+        _settle_as(h, user, monkeypatch)
+        assert dr.source_record(h.spec(), h.load)["status"] == dr.STATE_AWAITING_INSTALL, "it still runs"
+        monkeypatch.setattr(DiscoveryService, "get_job",
+                            lambda self, job_id: {"status": "completed", "datasetId": held, "alreadyPresent": True})
+        _settle_as(h, user, monkeypatch)
+        record = dr.source_record(h.spec(), h.load)
+        assert (record["status"], [pick.get("datasetId") for pick in record["picks"]]) == (dr.STATE_RESOLVED, [held]), record
+        assert held in _held_by_the_dataflow(h), _held_by_the_dataflow(h)
+
     def test_a_download_that_landed_but_could_not_join_the_dataflow_says_so(
         self, client, user_and_token, tmp_curio, monkeypatch
     ):

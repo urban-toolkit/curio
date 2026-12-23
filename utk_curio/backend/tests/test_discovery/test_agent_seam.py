@@ -802,8 +802,8 @@ class TestALinkLandsAsTheFileItServes:
     portal's metadata stands for a link to its data, and so did ArcGIS Hub's,
     which also sends its GeoJSON files as JSON. A CSV was then a JSON dataset
     nothing can load, and a map plain JSON. The first four links send the
-    type and the file name here that they sent on 12-23; the last, an API's,
-    names no file, and stays JSON."""
+    type and the file name here that they sent on 12-23. The last two are an
+    API's, which answers JSON, whatever file its address names."""
 
     CSV = b"name,city\nHarold Washington,Chicago\n"
     GEOJSON = json.dumps({"type": "FeatureCollection", "features": [{
@@ -822,7 +822,9 @@ class TestALinkLandsAsTheFileItServes:
         (f"{FILES}/855a63a958ec4eb9b39b89c11edb1b8a_0/downloads/data?format=geojson&spatialRefId=4326",
          "application/json", "Chicago_zip_code_boundary.geojson", GEOJSON, "geojson"),
         ("https://data.example.org/branches?limit=10", "application/json", None, b'[{"name": "Harold"}]', "json"),
-    ], ids=["socrata-csv", "socrata-geojson", "arcgis-hub-csv", "arcgis-hub-geojson", "an-api"])
+        ("https://data.example.org/contents/branches.csv?ref=main", "application/json", None,
+         b'[{"name": "branches.csv", "size": 20}]', "json"),
+    ], ids=["socrata-csv", "socrata-geojson", "arcgis-hub-csv", "arcgis-hub-geojson", "an-api", "an-api-of-files"])
     def test_a_confirmed_row_lands_as_its_links_file(
         self, alice, tmp_path, monkeypatch, link, sent_as, named, body, kind,
     ):
