@@ -105,7 +105,11 @@ _WRITING_AS_IT_IMPORTS = [
 def _a_library_in_the_tree(user_key: str, name: str, code: str) -> None:
     """The library *name* 1.0 in the account *user_key*'s tree, as pip puts
     one there, its module *code*."""
-    tree = rt.make_user_node_overlay_dir(user_key)
+    _a_library_in(rt.make_user_node_overlay_dir(user_key), name, code)
+
+
+def _a_library_in(tree, name: str, code: str) -> None:
+    """The same in the folder *tree*."""
     info = tree / f"{name}-1.0.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n", encoding="utf-8")
@@ -2504,8 +2508,9 @@ class TestOpeningADataflowLooksWhereItsLibrariesAre:
         self, in_process, pip_calls, tmp_curio, launch_tree, tmp_path, monkeypatch, make_archive, manifest_dict,
     ):
         """Only the package's handlers import it, so the shared interpreter
-        does not hold it, and is not asked whether it imports. Once the
-        overlay is gone, the package is not ready."""
+        does not hold it, and is not asked whether it imports. The package
+        is not ready while its overlay does not hold the library, as after
+        an install that was cut short, nor once the overlay is gone."""
         import shutil
 
         from utk_curio.backend.app.packages.infrastructure import pip_runner
@@ -2514,6 +2519,10 @@ class TestOpeningADataflowLooksWhereItsLibrariesAre:
             "7", tmp_path, monkeypatch, make_archive, manifest_dict)
         monkeypatch.setattr(pip_runner, "import_failures", lambda deps: {d: f"{d} is not installed" for d in deps})
 
+        assert not list(overlay.glob("*.dist-info")), "the overlay already records its library"
+        assert self._opened("7", name) == {"packages": [name], "broken": []}
+
+        _a_library_in(overlay, "ovl_dep", "")
         assert self._opened("7", name) == {"packages": [], "broken": []}
 
         shutil.rmtree(overlay)

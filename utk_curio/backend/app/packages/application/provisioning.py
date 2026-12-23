@@ -182,15 +182,12 @@ def failures_in_node_code(user_key: str, failures: dict[str, str]) -> dict[str, 
     return failures
 
 
-def node_code_finds(user_key: str):
-    """``finds(name, spec)``: whether *user_key*'s node code finds the library
-    *name* at a version the range *spec* accepts, where it imports it from:
-    the shared interpreter, and under fork isolation the account's own tree
-    in front of it, as :func:`_node_import_failures` asks whether it imports.
-    The tree is read once, here, for every library asked about."""
-    in_tree: dict[str, str] = {}
-    if packages_backend_runtime.per_user_node_envs():
-        in_tree = packages_pip_runner.tree_versions(packages_backend_runtime.user_node_overlay_dir(user_key))
+def _found_with(tree):
+    """``finds(name, spec)``: whether code that imports from the shared
+    interpreter, with the folder *tree* in front of it when there is one,
+    finds the library *name* at a version the range *spec* accepts. The
+    folder is read once, here, for every library asked about."""
+    in_tree = {} if tree is None else packages_pip_runner.tree_versions(tree)
 
     def finds(name: str, spec: str) -> bool:
         version = packages_pip_runner.version_in_front(name, None, in_tree)
@@ -199,21 +196,30 @@ def node_code_finds(user_key: str):
     return finds
 
 
+def node_code_finds(user_key: str):
+    """:func:`_found_with` for *user_key*'s node code, which under fork
+    isolation has the account's own tree in front, as
+    :func:`_node_import_failures` asks whether it imports."""
+    return _found_with(packages_backend_runtime.user_node_overlay_dir(user_key)
+                       if packages_backend_runtime.per_user_node_envs() else None)
+
+
 def missing_libraries(user_key: str, dir_name: str, py_deps: dict, destination: str, finds) -> set[str]:
     """The names of *py_deps*, the python libraries the package *dir_name*
     declares, that are not there where its install put them, which
     *destination* says (:func:`backend_runtime.dep_destinations`): all of
-    them while the overlay its handlers import from is not built, and each
-    one its nodes' code does not find (*finds*, :func:`node_code_finds`).
+    them while the overlay its handlers import from is not built, else each
+    one the handlers do not find with it, as after an install that was cut
+    short; and each one its nodes' code does not find (*finds*,
+    :func:`node_code_finds`).
 
     An overlay is not asked about where this Curio runs no package's server
-    code, as no install builds one there. One that is built holds every
-    library the package's copy declares, since it is built from that copy's
-    declaration whole and goes with the copy."""
+    code, as no install builds one there."""
     missing: set[str] = set()
-    if (destination in ("overlay", "both") and packages_server_code.runs_here()
-            and packages_backend_runtime.built_overlay(user_key, dir_name) is None):
-        missing.update(py_deps)
+    if destination in ("overlay", "both") and packages_server_code.runs_here():
+        overlay = packages_backend_runtime.built_overlay(user_key, dir_name)
+        handlers_find = overlay and _found_with(overlay)
+        missing.update(name for name, spec in py_deps.items() if not (handlers_find and handlers_find(name, spec)))
     if destination in ("host", "both"):
         missing.update(name for name, spec in py_deps.items() if not finds(name, spec))
     return missing
