@@ -204,6 +204,9 @@ export function UnresolvedNode({
     () => undefined,
   );
   const update = useUpdateWithType(nodeType, registryReady ? held : undefined);
+  // From the click on Install until the shared catalog says which drawer lists
+  // the package.
+  const [opening, setOpening] = useState(false);
   const { requests, viewer } = useHeldEditorRequests();
   const waiting = waitedOn(requests, nodeId, packageId, major);
 
@@ -249,6 +252,7 @@ export function UnresolvedNode({
         <button
           type="button"
           className="nodrag"
+          disabled={opening}
           onClick={(event) => {
             event.stopPropagation();
             help.onClick();
@@ -263,7 +267,7 @@ export function UnresolvedNode({
             fontSize: 11,
             fontWeight: 700,
             padding: "4px 10px",
-            cursor: "pointer",
+            cursor: opening ? "default" : "pointer",
           }}
         >
           {help.label}
@@ -372,13 +376,17 @@ export function UnresolvedNode({
   }
 
   const name = packageDisplayName(packageId);
-  const openItsCatalog = async () =>
-    openCatalogOn(packageId, (await sharedCatalog()).find((pkg) => pkg.packageId === packageId));
+  const openItsCatalog = async () => {
+    setOpening(true);
+    const packages = await sharedCatalog();
+    setOpening(false);
+    openCatalogOn(packageId, packages.find((pkg) => pkg.packageId === packageId));
+  };
   return amberCard(
     "Missing node package",
     <>This node needs <strong>{name}</strong>, which is not available in this
       dataflow.</>,
-    { label: `Install ${name}…`, onClick: () => void openItsCatalog() },
+    { label: opening ? "Opening the catalog…" : `Install ${name}…`, onClick: () => void openItsCatalog() },
     { "data-testid": "unresolved-node" },
   );
 }

@@ -294,6 +294,21 @@ describe("UnresolvedNode", () => {
     expect(mockOpenModels).not.toHaveBeenCalled();
   });
 
+  it("says it opens the catalog until the listing is read, and takes no second click", async () => {
+    let answer!: (listing: unknown) => void;
+    mockCatalog.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    render(<UnresolvedNode nodeId="n1" nodeType="curio.nowhere/thing" registryReady />);
+    await userEvent.click(screen.getByRole("button", { name: "Install Nowhere…" }));
+    const button = screen.getByRole("button", { name: "Opening the catalog…" });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(mockOpenDrawer).not.toHaveBeenCalled();
+
+    await act(async () => answer({ packages: [] }));
+    expect(mockOpenDrawer).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Install Nowhere…" })).toBeEnabled();
+  });
+
   it("renders a handle for every port its edges reference", () => {
     // The missing-connections half of #233. React Flow reads port bounds from
     // `.react-flow__handle` children; with none, EdgeRenderer logs error008
