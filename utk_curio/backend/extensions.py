@@ -19,7 +19,8 @@ from sqlalchemy.exc import DBAPIError, OperationalError, SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 
-db = SQLAlchemy()
+# The text of a failed statement's error names none of the values it was sent with.
+db = SQLAlchemy(engine_options={"hide_parameters": True})
 migrate = Migrate()
 
 
