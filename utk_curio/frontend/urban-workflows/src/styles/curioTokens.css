@@ -242,6 +242,12 @@
   --curio-format-netcdf-bg: #E3E7F7;
   --curio-format-netcdf-on-tint: #34449A;
 
+  /* Endpoint: a photo read from its source as map tiles, in the colour of the
+     Discovery Catalog's sources. */
+  --curio-format-endpoint-fg: var(--curio-kind-source-fg);
+  --curio-format-endpoint-bg: var(--curio-kind-source-bg);
+  --curio-format-endpoint-on-tint: var(--curio-kind-source-on-tint);
+
   /* ── Node category palette ─────────────────────────────────────────────
      One colour per node category, the category a node's template declares.
 
@@ -352,9 +358,10 @@
      already claimed: red is danger, yellow-olive will not hold contrast at
      fill weight, and everything from 137 to 282 is formats and categories.
      21deg from computation purple and from shp mauve, which is tighter than
-     ideal - the mitigation is that neither of those ever appears on a surface
-     with this one, and no surface asks a viewer to tell two source colours
-     apart. 6.5:1 on white, and 6.3:1 for the white strip label over the fill. */
+     ideal - the mitigation is that only an endpoint in the Data Catalog wears
+     this one beside them, always with its format's name, and no surface asks a
+     viewer to tell two source colours apart. 6.5:1 on white, and 6.3:1 for the
+     white strip label over the fill. */
   --curio-kind-source-fg: #953790;
   --curio-kind-source-bg: #F6DFF5;
   --curio-kind-source-on-tint: #742570;

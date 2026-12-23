@@ -644,7 +644,7 @@ def test_capacity_uses_best_lattice_and_keeps_seven_blocks(city):
     assert lattice["capacity"]["1,0"] == plan["frameBlocks"] == 7
     assert len(checks) == 6 and len(explore) == 1 and not stream
     assert not plan["formalCapacity"]
-    with pytest.raises(ValueError, match="six fresh"):
+    with pytest.raises(ValueError, match="at least 7 whole blocks of 3 by 3 tiles with sidewalks, and this area has 6"):
         city.partition(rows, (1, 1), ["3_8"], 709)
     with pytest.raises(ValueError, match="array"):
         city.partition(rows, (1, 1), {"7_8": "manual answer"}, 709)
@@ -841,6 +841,7 @@ def test_the_screen_tiles_node_screens_the_photo_on_its_first_circle_and_the_ext
     ``tile_id`` is left out as by ``x_y`` at zoom 19, which changes the
     screen, and an entry that names no tile is refused."""
     from utk_curio.backend.app.execution.code_references import resolve_references
+    from utk_curio.sandbox.util.collections import make_collection_helpers
     from utk_curio.sandbox.util.input_names import call_as_node
 
     manifest = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
@@ -852,7 +853,7 @@ def test_the_screen_tiles_node_screens_the_photo_on_its_first_circle_and_the_ext
         code, problems = resolve_references(source, widgets)
         assert problems == [], problems
         body = "\n".join("    " + line for line in code.splitlines())
-        return call_as_node(body, {}, [orthophoto, extraction], [0, 1])
+        return call_as_node(body, make_collection_helpers(None, {}, None), [orthophoto, extraction], [0, 1])
 
     monkeypatch.setattr(seg, "_session", lambda _: FixtureSession())
     imagery = _striped(seg, tmp_path, 3072, 2048)

@@ -1,5 +1,5 @@
 /**
- * Every key of autk-grammar 5.7.4's maps, plots, compute passes and
+ * Every key of autk-grammar 5.7.5's maps, plots, compute passes and
  * workspaces, as a node runs it, from the documents of
  * fixtures/autk-every-key.json, on the tables an upstream Autark node hands
  * on: `lines`, in the default workspace and in `east`, and `towers`, buildings
@@ -13,8 +13,9 @@
  *   `colorMapCategoryColors`, plots of every mark of width `'auto'`, maps
  *   that hide their legend or their layer menu alone (a `showUi` object),
  *   maps of every map, layer and camera key 5.7.4 adds that a node runs, a
- *   plot linked to a map by a link that highlights it, and plots of every mark
- *   with every plot key 5.7.4 adds, the marks it adds among them: the
+ *   plot linked to a map by a link that highlights it, plots of every mark
+ *   with every plot key 5.7.4 adds, the marks it adds among them, and a map
+ *   whose basemap's tiles people select, by every basemap key 5.7.5 adds: the
  *   node hands the grammar each key as the document writes it, whatever it
  *   adds (a plot's size, the tables it reads), but for the table a map's trips
  *   are read from, which it makes of the trips in the one the document names.

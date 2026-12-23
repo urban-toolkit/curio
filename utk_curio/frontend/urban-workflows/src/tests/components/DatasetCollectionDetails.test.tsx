@@ -1,9 +1,11 @@
 /**
  * A collection's details: what its files are, where they are, and Cache files
- * for a bucket's. A table combined from a storage source's files says so.
+ * for a bucket's. A photo of map tiles says which tiles its service gives, how
+ * many are here, and where a map asks for them. A table combined from a storage
+ * source's files says so.
  */
 import React from "react";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { MemoryRouter } from "react-router-dom";
 
@@ -38,6 +40,7 @@ jest.mock("../../components/datasets/catalog/DatasetDataflowUsage", () => ({
 
 import { DatasetDetailPanel } from "../../components/datasets/catalog/DatasetDetailPanel";
 import type { DatasetCatalogItem } from "../../services/datasetCatalog";
+import { photoDownloadedWhole, photoOfTiles } from "../_support/photoDatasets";
 
 const { apiFetch } = require("../../utils/authApi") as { apiFetch: jest.Mock };
 
@@ -347,6 +350,141 @@ describe("a collection's details", () => {
     expect(screen.queryByRole("button", { name: "Cache files" })).toBeNull();
     expect(screen.queryByText("On this machine")).toBeNull();
     expect(screen.queryByText(/Read in place from/)).toBeNull();
+  });
+});
+
+describe("a photo of map tiles", () => {
+  const PHOTO = "Cook County aerial photo 2025";
+  const KEPT = "A node downloads the tiles it reads, and they stay here for its next runs.";
+  const NOT_KEPT = "A node downloads the tiles it reads.";
+  /** An index with footprints, by which a collection has a Footprints row. */
+  const schema = { fields: [], crs: "EPSG:4326" };
+
+  function photoStatus(over: Record<string, unknown> = {}) {
+    return status({
+      provider: "request",
+      local: true,
+      fileCount: 1,
+      totalBytes: 0,
+      cachedFiles: 1,
+      samples: [{ fileId: "0d000082f0000be6", name: PHOTO, kind: "raster" }],
+      ...over,
+    });
+  }
+
+  /** The rows of the info section *name*, in their order, as they read. */
+  function rowsOf(name: string): (string | null)[][] {
+    const section = screen.getByText(name, { selector: "p" }).parentElement!;
+    return Array.from(section.querySelectorAll("dl > div"), (row) => [
+      row.querySelector("dt")!.textContent,
+      row.querySelector("dd")!.textContent,
+    ]);
+  }
+
+  /** The badges under the dataset's title. */
+  function badges(): (string | null)[] {
+    return Array.from(document.querySelector(".inspectorMeta")!.children, (one) => one.textContent).slice(0, 3);
+  }
+
+  it.each([
+    ["with none here yet", { tilesHere: { count: 0, bytes: 0 } }, "0", KEPT],
+    ["with 65 here", { tilesHere: { count: 65, bytes: 1153433 } }, "65 (1.1 MB)", KEPT],
+    ["with more than a thousand here", { tilesHere: { count: 1024, bytes: 18153433 } }, "1,024 (17.3 MB)", KEPT],
+    ["where none is kept", { tilesHere: null }, null, NOT_KEPT],
+    ["before its status is read", null, null, NOT_KEPT],
+  ])("says what its service answers with, %s", async (_when, answer, here, note) => {
+    apiFetch.mockReturnValue(answer ? Promise.resolve(photoStatus(answer)) : new Promise(() => {}));
+    await renderPanel(photoOfTiles({ schema }));
+
+    expect(rowsOf("Endpoint")).toEqual([
+      ["Answers with", "Map tiles"],
+      ["From", `Cook County Aerial Imagery 2025 · ${PHOTO}`],
+      ...(here ? [["Tiles downloaded", here]] : []),
+      ["Zooms", "8 to 20, nodes read 19"],
+      ["Tile size", "256 pixels"],
+      ["CRS", "EPSG:3857"],
+      ["Coverage", "41.4410, -88.2942 to 42.1782, -87.4912"],
+      ["Added", "Dec 22, 2026"],
+    ]);
+    expect(screen.getByText(/^A node downloads/).textContent).toBe(note);
+    expect(screen.getByRole("link", { name: "Cook County Aerial Imagery 2025" })).toHaveAttribute(
+      "href",
+      "/catalog/discovery/source.example.aerial-photos%401",
+    );
+    expect(screen.queryByText("Collection", { selector: "p" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cache files" })).toBeNull();
+  });
+
+  it("gives the address a map asks its service at, whole, after the Endpoint section, and copies it", async () => {
+    const address = "https://maps.example.org/ImageServer/exportImage?bbox={bbox-epsg-3857}&size=256%2C256&f=image";
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    apiFetch.mockResolvedValue(photoStatus({ tilesHere: null, mapAddress: address }));
+    await renderPanel(photoOfTiles());
+
+    const labels = Array.from(document.querySelectorAll(".infoSectionLabel"), (one) => one.textContent);
+    expect(labels[labels.indexOf("Endpoint") + 1]).toBe("Address for maps");
+    const section = within(screen.getByText("Address for maps").closest(".infoSection") as HTMLElement);
+    expect(section.getByText(address, { selector: "code" })).toBeInTheDocument();
+    expect(section.getByText("Maps stream it straight from its service.")).toBeInTheDocument();
+
+    const copy = section.getByRole("button", { name: "Copy address for maps" });
+    expect(copy).toHaveTextContent(/^Copy$/);
+    await act(async () => {
+      fireEvent.click(copy);
+    });
+    expect(writeText).toHaveBeenCalledWith(address);
+    expect(copy).toHaveTextContent(/^Copied$/);
+  });
+
+  it.each([
+    ["whose source has it no more", photoOfTiles, { tilesHere: null, mapAddress: null }],
+    ["downloaded whole", photoDownloadedWhole, {}],
+  ])("gives no address for maps of one %s", async (_which, photo, answer) => {
+    apiFetch.mockResolvedValue(photoStatus(answer));
+    await renderPanel(photo());
+    expect(screen.queryByText("Address for maps")).toBeNull();
+    expect(screen.queryByText(/^Maps stream it/)).toBeNull();
+  });
+
+  it("is an endpoint in its header, one of map tiles, and a collection in node code", async () => {
+    apiFetch.mockResolvedValue(photoStatus({ tilesHere: null }));
+    await renderPanel(photoOfTiles());
+    expect(badges()).toEqual(["Imported", "Endpoint", "Map tiles"]);
+    expect(screen.getByText("Endpoint", { selector: ".inspectorMeta span" })).toHaveClass("format_endpoint");
+    expect(screen.getByText("Format").nextElementSibling).toHaveTextContent("Endpoint");
+    expect(screen.getByText('curio_load_collection("imported.xtiles")')).toBeInTheDocument();
+  });
+
+  it("shows one tile as its picture, or the box of every picture that does not load", async () => {
+    apiFetch.mockResolvedValue(photoStatus({ tilesHere: null }));
+    await renderPanel(photoOfTiles());
+    const strip = screen.getByRole("group", { name: "Map tiles" });
+    expect(strip.children).toHaveLength(1);
+    expect(await within(strip).findByRole("img", { name: `${PHOTO} has no preview` })).toHaveAttribute(
+      "data-tooltip",
+      `${PHOTO} has no preview`,
+    );
+  });
+
+  it("downloaded whole, as one GeoTIFF, keeps a collection's rows, badges and strip", async () => {
+    apiFetch.mockResolvedValue(photoStatus({ totalBytes: 4096, cachedBytes: 4096 }));
+    await renderPanel(photoDownloadedWhole({ schema }));
+    expect(rowsOf("Collection")).toEqual([
+      ["Kind", "Rasters"],
+      ["Indexed from", `Cook County Aerial Imagery 2025 · ${PHOTO}`],
+      ["Files", "1 raster"],
+      ["Total size", "4.0 KB"],
+      ["Footprints", "EPSG:4326"],
+      ["Raster CRS", "EPSG:32616"],
+      ["Coverage", "41.4410, -88.2942 to 42.1782, -87.4912"],
+      ["Positions", "No"],
+      ["Indexed", expect.any(String)],
+    ]);
+    expect(badges()).toEqual(["Imported", "Collection", "Rasters"]);
+    expect(screen.getByRole("group", { name: "Files in this collection" })).toBeInTheDocument();
+    expect(screen.queryByText("Endpoint")).toBeNull();
+    expect(screen.queryByText(/^A node downloads/)).toBeNull();
   });
 });
 

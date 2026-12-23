@@ -19,9 +19,10 @@ Curio's state directory.
   where it was placed; a wrong sha256, a refused address, a dropped
   connection or a checkout without a record places nothing; a dropped
   connection keeps what came, which the next read goes on from, checking
-  the whole file; a download says how far it has come; a file the
-  package holds is never fetched; two readers fetch a file once; the fetched
-  folder is its owner's alone; a download removes other releases' files.
+  the whole file; a download says how far it has come, in bytes, and a
+  run's map tiles in tiles; a file the package holds is never fetched; two
+  readers fetch a file once; the fetched folder is its owner's alone; a
+  download removes other releases' files.
 - The readers: the Data Catalog's details, preview, download and install, and
   a node's ``curio_load_data``, on a catalog laid out as a pip install has it.
 
@@ -690,6 +691,31 @@ def test_a_download_says_how_far_it_has_come(pip_tree, monkeypatch):
     assert [progress.done for progress in seen] == sorted(progress.done for progress in seen)
     assert 3 <= len(seen) <= 101, len(seen)
     assert SIDEWALK in seen[-1].message and "100%" in seen[-1].message, seen[-1].message
+
+
+def test_a_photos_map_tiles_say_how_many_are_here_and_not_how_many_bytes():
+    """The map tiles a node's code asks for come one by one: whoever waits is
+    told how many are here, at the first word, at each new whole percent and
+    at the last tile, with the percent rounded down."""
+    m = _module()
+    seen = []
+
+    with m.reporting(seen.append):
+        meter = m.tile_meter("City photo", 1065)
+        for here in (27, 28, 28, 40, 1064, 1065):
+            meter.at(here)
+        m.tile_meter("City photo", 65).at(27)
+        m.tile_meter("City photo", 1).at(0)
+
+    assert [progress.message for progress in seen] == [
+        "Downloading City photo: 27 of 1,065 tiles (2%)",
+        "Downloading City photo: 40 of 1,065 tiles (3%)",
+        "Downloading City photo: 1,064 of 1,065 tiles (99%)",
+        "Downloading City photo: 1,065 of 1,065 tiles (100%)",
+        "Downloading City photo: 27 of 65 tiles (41%)",
+        "Downloading City photo: 0 of 1 tile (0%)",
+    ]
+    assert m.progress_fields(seen[1]) == {"message": seen[1].message, "done": 40, "total": 1065}
 
 
 def test_two_readers_fetch_a_file_once(pip_tree, monkeypatch):

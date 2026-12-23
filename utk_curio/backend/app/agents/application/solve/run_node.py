@@ -111,6 +111,7 @@ def _run_inputs(user_key: str, project_id: str, spec: dict, node_id: str) -> dic
     from utk_curio.backend.app.discovery.application.exec_collections import (
         resolve_spec_collections,
     )
+    from utk_curio.backend.app.execution import run_starter, run_tiles
     from utk_curio.backend.app.execution.node_exec import exec_user_key
 
     # The models are looked up on the worker thread, so it gets the account
@@ -131,6 +132,9 @@ def _run_inputs(user_key: str, project_id: str, spec: dict, node_id: str) -> dic
         "acting_user": acting_user,
         "collections": collections,
         "media_dir": media_dir,
+        # The photos whose map tiles a node's code asks for are looked up on
+        # that thread too, and their downloads are of whoever asked.
+        "photos": run_tiles.photos_for(acting_user, project_id, run_starter.of(acting_user)).carried(),
         # The dataflow's template roster, which Solve's runs classify its
         # nodes by: without it, a node of a package the dataflow's store
         # holds and the catalog does not read as one with no code to run.

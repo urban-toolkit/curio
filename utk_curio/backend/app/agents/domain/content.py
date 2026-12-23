@@ -641,6 +641,28 @@ def _parse_dataset_candidates(raw: object) -> dict | None:
     return {"type": "datasetCandidates", "lanes": lanes}
 
 
+#: What a row of an endpoint of the Discovery Catalog says beside the other
+#: rows' fields: what its request answers with (``tiles``), and where it lies:
+#: west, south, east and north, in degrees.
+ENDPOINT_FIELDS = ("returns", "bounds")
+
+
+def is_endpoint(row: object) -> bool:
+    """Whether *row* (a search's, a card's, a pick, or what a pick started) is
+    of an endpoint of the Discovery Catalog: a resource whose files its service
+    is asked for as they are used. Adding one to the Data Catalog downloads
+    nothing, so nothing said of it speaks of a download. The runtime writes
+    what tells one, from the source's manifest, never the model
+    (``acquire._mint_row_acquirable``)."""
+    return isinstance(row, dict) and bool(row.get("returns"))
+
+
+def endpoint_fields(row: dict | None) -> dict:
+    """The :data:`ENDPOINT_FIELDS` of *row*, for a row made from it; empty for
+    a row of no endpoint."""
+    return {key: row[key] for key in ENDPOINT_FIELDS if row.get(key) is not None} if is_endpoint(row) else {}
+
+
 #: The fit a candidate row needs to be offered: a row its finder rates under it
 #: is no source of the node's data (the map's context, a neighbour of the data),
 #: and is never offered as one. A row with no fit is kept: the floor is the
@@ -673,10 +695,11 @@ def drop_under_the_fit_floor(part: dict) -> int:
     return dropped
 
 
-#: What can be done with a candidate row, best first: Curio downloads it, code
-#: fetches it, the dataflow holds it, the Data Catalog holds it, a person
-#: downloads it from a portal's page, or nothing is known of it. The external
-#: rows' access is the probe's (``verify.classify_access``).
+#: What can be done with a candidate row, best first: Curio downloads it (or
+#: adds it, an endpoint), code fetches it, the dataflow holds it, the Data
+#: Catalog holds it, a person downloads it from a portal's page, or nothing is
+#: known of it. The external rows' access is the probe's
+#: (``verify.classify_access``).
 _ROW_RANKS = {"downloadable": 0, "fetchable": 1, "installed": 2, "catalog": 3, "manual-download": 4}
 _UNKNOWN_RANK = 5
 

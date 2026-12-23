@@ -10,6 +10,7 @@ import {
 } from "../../components/catalog/catalogCardActions";
 import { useDatasetDetails } from "../../components/datasets/catalog/datasetDetailsContext";
 import {
+  browseSourceLabel,
   isStorageSource,
   partialFailureMessage,
   scanningMessage,
@@ -210,10 +211,9 @@ export const DiscoveryCatalogBrowse: React.FC = () => {
           count={searching ? results.data.resources.length : sources.length}
           intro={
             <>
-              Data portals and storage this deployment can reach. Type to search{" "}
-              <strong>all of them at once</strong>, or open one to browse it. What you
-              download lands in your <strong>Data Catalog</strong> and behaves like any
-              other dataset.
+              Data portals, storage and endpoints this deployment can reach. Type to search{" "}
+              <strong>all of them at once</strong>, or open one to browse it. What you add
+              or download lands in your <strong>Data Catalog</strong>.
             </>
           }
           viewTools={
@@ -338,6 +338,7 @@ export const DiscoveryCatalogBrowse: React.FC = () => {
           items={discoverySourceCardActions({
             browsable: unsearchableReason(contextMenu.source) == null,
             byLink: isLinkSource(contextMenu.source),
+            label: browseSourceLabel(contextMenu.source),
           })}
           onSelect={(id) => runSourceAction(id as CatalogCardActionId, contextMenu.source)}
           onDismiss={() => setContextMenu(null)}

@@ -171,6 +171,7 @@ def try_(spec: dict, params: dict, *, user_key: str, project_id: str, reader) ->
     to change; a refused call runs nothing."""
     from flask import has_request_context
 
+    from utk_curio.backend.app.execution import run_starter
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
     from utk_curio.backend.app.runs import viewer
@@ -186,7 +187,7 @@ def try_(spec: dict, params: dict, *, user_key: str, project_id: str, reader) ->
     # Raises when the store cannot be listed: nothing runs then.
     keys = askers.saved_key_values(keys_of)
     rows = _Rows()
-    trial = viewer.Try(*agent_jobs.counted_as(keys_of), rows)
+    trial = viewer.Try(*agent_jobs.counted_as(keys_of), rows, run_starter.of(asker))
     try:
         started = viewer.start_viewer_run(_dashboard_of(asker, project_id), values, address="", trial=trial)
     except RunError as exc:

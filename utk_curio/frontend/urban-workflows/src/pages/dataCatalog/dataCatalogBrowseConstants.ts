@@ -1,10 +1,10 @@
-import type { DatasetFormat, DatasetOrigin } from "../../services/datasetCatalog";
+import type { DatasetOrigin, DatasetShownFormat } from "../../services/datasetCatalog";
 
 /** Browse rail: two provenance buckets (API maps ``imported`` filter to hub/imported/source_node). */
 export const ORIGIN_FILTERS: DatasetOrigin[] = ["computed", "imported"];
 
 /**
- * Every ``DatasetFormat``, in the order the rail shows them.
+ * Every ``DatasetShownFormat``, in the order the rail shows them.
  *
  * It used to list six of the eight (#348). ``bundle`` (a computed multi-output
  * node's result) and ``osm`` (a synthetic OSM PBF layer group) were left out
@@ -16,7 +16,7 @@ export const ORIGIN_FILTERS: DatasetOrigin[] = ["computed", "imported"];
  * Both already have a label (``DATASET_FORMAT_LABEL``) and dot/chip/card colour
  * tokens, so nothing else was needed to show them.
  */
-export const FORMAT_FILTERS: DatasetFormat[] = [
+export const FORMAT_FILTERS: DatasetShownFormat[] = [
   "geojson",
   "csv",
   "json",
@@ -28,6 +28,7 @@ export const FORMAT_FILTERS: DatasetFormat[] = [
   "gpkg",
   "gtfs",
   "collection",
+  "endpoint",
   "onnx",
   "netcdf",
 ];
@@ -52,8 +53,8 @@ export const FORMAT_FILTERS: DatasetFormat[] = [
  * very row you are filtering by vanish.
  */
 export function quickFormatFilters(
-  counts: Partial<Record<DatasetFormat, number>>,
-  active: DatasetFormat | "" = "",
-): DatasetFormat[] {
+  counts: Partial<Record<DatasetShownFormat, number>>,
+  active: DatasetShownFormat | "" = "",
+): DatasetShownFormat[] {
   return FORMAT_FILTERS.filter((fmt) => (counts[fmt] ?? 0) > 0 || fmt === active);
 }

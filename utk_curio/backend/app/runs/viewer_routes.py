@@ -43,7 +43,7 @@ def start(project_id: str):
         return jsonify({"error": "'values' must map node ids to their widgets' values"}), 400
     try:
         started = viewer.start_viewer_run(
-            project_id, values, address=request.remote_addr or "unknown",
+            project_id, values, address=request.remote_addr or "",
             token=_token(), browser_outputs=body.get("browserOutputs"),
         )
     except RunError as exc:

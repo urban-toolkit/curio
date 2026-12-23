@@ -95,15 +95,17 @@ export function discoverySourceCardActions(state: {
   browsable: boolean;
   /** A link-only source (Direct URL): its page takes a link instead. */
   byLink?: boolean;
+  /** What its drawer's button to its page says: `browseSourceLabel`. */
+  label: string;
 }): CatalogCardAction[] {
   // A source that cannot be searched gets a sentence in the drawer's primary
   // slot, not a button, so the menu offers no primary either - the same rule
   // as an installed, current package. A link-only source has a page to open
   // all the same: the one that takes the link.
   const primary: CatalogCardAction[] = state.byLink
-    ? [{ id: "add-by-link", label: "Add by link" }]
+    ? [{ id: "add-by-link", label: state.label }]
     : state.browsable
-      ? [{ id: "browse-datasets", label: "Browse datasets" }]
+      ? [{ id: "browse-datasets", label: state.label }]
       : [];
   return [...primary, VIEW_DETAILS];
 }

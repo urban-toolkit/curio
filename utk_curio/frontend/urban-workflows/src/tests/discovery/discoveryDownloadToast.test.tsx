@@ -161,6 +161,39 @@ test('a download that kept only some of its files says how many could not be fet
   );
 });
 
+// An endpoint's add downloads nothing: the finished job's dataset says it is
+// one, a photo of map tiles.
+test('an endpoint is said to be added, not downloaded', async () => {
+  const answer = apiFetch.getMockImplementation() as (path: string) => Promise<unknown>;
+  apiFetch.mockImplementation((path: string) => {
+    if (path.includes('/api/discovery/jobs/')) {
+      return Promise.resolve(
+        job({
+          status: 'completed',
+          datasetId: 'imported.xphoto',
+          dataset: {
+            title: 'County aerial photo',
+            format: 'collection',
+            collection: { kind: 'rasters', tiles: { size: 256, zoom: 19, minZoom: 8, maxZoom: 20 } },
+          },
+        })
+      );
+    }
+    return answer(path);
+  });
+  await downloadBikeRoutes();
+
+  await waitFor(
+    () =>
+      expect(mockShowToast).toHaveBeenCalledWith(
+        'Added County aerial photo to your Data Catalog.',
+        'success',
+        { action: expect.objectContaining({ label: 'View details' }) }
+      ),
+    { timeout: 4000 }
+  );
+});
+
 // What a loaded CI runner did to the first case: the row landed after
 // Testing Library's default wait. Its own time limit, since it spends a
 // second more than the others on purpose.

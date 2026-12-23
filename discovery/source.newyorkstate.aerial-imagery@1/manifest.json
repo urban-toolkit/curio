@@ -1,0 +1,42 @@
+{
+  "id": "source.newyorkstate.aerial-imagery",
+  "name": "New York State Aerial Imagery",
+  "version": "1.0.0",
+  "compatibility": { "major": 1 },
+  "description": "Aerial photos of New York State, the most recent of each place, flown from 2022 to 2025 at about 0.3 m (12 inch) pixels, as map tiles of 256 pixels in Web Mercator. A newer photo takes an older one's place at the same address.",
+  "publisher": "New York State Office of Information Technology Services",
+  "homepage": "https://gis.ny.gov/orthoimagery",
+  "license": "No license is named. The state's page on its aerial photos, https://gis.ny.gov/orthoimagery-faqs, says “the results are available at no cost”. The photo's own service, https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer/info/iteminfo, says: “The User accepts the Data provided “as is” with no guarantees that it is error free, complete, accurate, current or fit for any particular purpose and assumes all risks associated with its use.” Credit: NYS ITS Geospatial Services.",
+  "credit": "NYS ITS Geospatial Services",
+  "tags": ["new york", "united states", "aerial", "orthoimagery", "imagery"],
+  "provider": {
+    "type": "request",
+    "baseUrl": "https://orthos.its.ny.gov/arcgis/rest/services/wms/Latest/MapServer"
+  },
+  "auth": { "mode": "public" },
+  "limits": { "tilesAtOnce": 4, "tilesPerMinute": 600, "tilesPerRun": 2000, "tilesPerDay": 20000 },
+  "resources": [
+    {
+      "id": "photo", "name": "New York State aerial photo", "kind": "rasters",
+      "description": "The whole state.",
+      "request": {
+        "path": "export",
+        "query": {
+          "bbox": "{tile.west},{tile.south},{tile.east},{tile.north}",
+          "bboxSR": "3857",
+          "imageSR": "3857",
+          "size": "{tile.size},{tile.size}",
+          "format": "jpg",
+          "f": "image"
+        },
+        "returns": "tiles",
+        "tile": {
+          "size": 256, "zoom": 19, "minZoom": 8, "maxZoom": 19,
+          "bounds": [-79.7992, 40.4888, -71.8388, 45.0358]
+        }
+      }
+    }
+  ],
+  "createdAt": "2026-12-22T00:00:00Z",
+  "updatedAt": "2026-12-22T00:00:00Z"
+}

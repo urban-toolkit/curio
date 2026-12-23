@@ -1065,7 +1065,7 @@ describe("the In-project cards share one body shape", () => {
     expect(pkg).toContain("pkg.templates.length");
     expect(pkg).toContain("pkg.channel");
     const data = read("components/datasets/catalog/DatasetCard.tsx");
-    expect(data).toContain("DATASET_FORMAT_LABEL[dataset.format]");
+    expect(data).toContain("DATASET_FORMAT_LABEL[shownFormat(dataset)]");
     expect(data).toContain("version");
   });
 

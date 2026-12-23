@@ -34,9 +34,10 @@ route reaches the home process, since it names no dataflow. A route whose
 change lives in a process's memory makes it in every process of the start
 (``every_process.py``): the record clock, Curio's own LLM endpoints, the run
 hold, pip's behaviour, the wheelhouse's pip settings, a broken library's
-import path and the monitor's histories written now (``monitor-flush``); and
-``reset-db`` closes every process's door before it deletes,
-and opens every one after. Users, projects, the shared catalog and the
+import path and the monitor's histories written now (``monitor-flush``).
+``discovery-requests`` reads in every process what it asked of the recorded
+Discovery corpus, and ``reset-db`` closes every process's door before it
+deletes, and opens every one after. Users, projects, the shared catalog and the
 package stores are the database and the disk, which every process reads, so
 those routes act once. The scripted model's queues are the dataflow's own
 process's, so ``agent-script`` is sent there by its dataflow's key.
@@ -62,6 +63,7 @@ from utk_curio.backend.app.agents.domain import pictures as agent_pictures
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.agents.infrastructure import testing_provider
 from utk_curio.backend.app.agents.infrastructure.providers import Picture
+from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.extensions import db
 from utk_curio.backend.app.testing import every_process
 from utk_curio.backend.app.testing.in_flight import REFUSAL, RESET_WAIT_SECONDS, InFlightRequests
@@ -516,10 +518,13 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
     (``agent_jobs.waits_running``); a job registered that never started is
     taken back, as none may start any more (``agent_jobs.take_back_unstarted``);
     and the jobs, what their ends already started, and the runs are waited
-    for, all within ``RESET_WAIT_SECONDS``. What it waited for and what is
-    still going, by name (:data:`_WAIT_LISTS`), a wait still running among
-    the agent jobs by its thread's name, and how long it waited. The door
-    stays closed until ``reset.open``."""
+    for, all within ``RESET_WAIT_SECONDS``. What the process knows of map
+    tiles is forgotten twice (``source_tiles.forget``): first, so that no call
+    waits for one any more, and once all has ended, for what was asked for
+    meanwhile. What it waited for and what is still going, by name
+    (:data:`_WAIT_LISTS`), a wait still running among the agent jobs by its
+    thread's name, and how long it waited. The door stays closed until
+    ``reset.open``."""
     in_flight = _in_flight()
     waited_for = in_flight.close()
     try:
@@ -529,6 +534,7 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
         # A hold a failed test left standing would stop the next test's runs,
         # and a held run's stream would hold this reset for the whole wait.
         run_jobs.set_hold(False)
+        source_tiles.forget()
         solves, turns = _agent_jobs_stopped([], [])
         if waited_for:
             log.info("reset-db waits for %d request(s) in flight: %s",
@@ -555,6 +561,7 @@ def _closed_for_a_reset(_arguments: dict) -> dict:
         stopped_jobs = solves + turns
         jobs_still_running = sorted(_wait_for_jobs(stopped_jobs, _left()) + waits_still_running)
         runs_still_going = _wait_for_runs(runs, _left())
+        source_tiles.forget()
         waited_seconds = round(time.monotonic() - started, 3)
     except BaseException:
         agent_jobs.a_reset_ends()
@@ -986,6 +993,40 @@ def monitor_flush():
     except every_process.NotEveryProcess as exc:
         return _not_every_process(exc)
     return jsonify(answers[backend_processes.this_process()]), 200
+
+
+@every_process.step("discovery-requests")
+def _discovery_requests_here(_arguments: dict) -> dict:
+    """Every URL this process asked the recorded Discovery corpus for, in
+    order."""
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    return {"requests": list(transport.RECORDED_CALLS)}
+
+
+@testing_bp.route("/discovery-requests", methods=["GET"])
+def discovery_requests():
+    """Every URL the backend asked the services of the Discovery Catalog for
+    since it started, whichever of its processes asked, so a test tells what
+    the backend asked a service from what a page asked it itself, such as the
+    tiles of an aerial photo.
+
+    The recorded corpus hears them (``CURIO_DISCOVERY_FIXTURES``), a URL it
+    holds no answer to among them.
+
+    Response: ``{"requests": [<URL>, ...]}``, each process's in order; 409 on
+    a backend that asks the services themselves, which keeps no such list; 502
+    naming a process that did not say what it asked.
+    """
+    from utk_curio.backend.app.discovery.infrastructure import transport
+
+    if transport.fixture_root() is None:
+        return jsonify({"error": f"this backend reads no recorded corpus: {transport.ENV_FIXTURES} is not set"}), 409
+    try:
+        answers = every_process.everywhere("discovery-requests")
+    except every_process.NotEveryProcess as exc:
+        return _not_every_process(exc)
+    return jsonify({"requests": [url for number in sorted(answers) for url in answers[number]["requests"]]}), 200
 
 
 @testing_bp.route("/monitor-status", methods=["POST"])

@@ -265,8 +265,8 @@ MEDIA, MOSAIC_MAP = "curio.media@1", "curio.media/mosaic-map@1"
 MOSAIC_DOCUMENT = Path(REPO_ROOT, "packages", MEDIA, "sources", "mosaic-map.json").read_text(encoding="utf-8")
 #: Why the map of someone who may not have a collection's files leaves them out.
 LEFT_OUT = (
-    "The imagery of input_0 is in files that only this dataflow's owner and the editors they invited can read. "
-    "A dashboard card that draws it shows it to everyone who opens the dashboard.")
+    "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
+    "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.")
 
 
 def _shows_the_photos(pixels: np.ndarray, *, photos: bool = True, footprints: bool = True) -> None:

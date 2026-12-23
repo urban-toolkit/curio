@@ -72,7 +72,11 @@ def source_row(
             else "model" if manifest.is_model else "portal"
         ),
         "resources": [
-            declared_resource_row(spec, source_parameters=manifest.parameters)
+            declared_resource_row(
+                spec,
+                source_parameters=manifest.parameters,
+                offered_to_agents=manifest.offered_to_agents(spec.id),
+            )
             for spec in manifest.resources
         ],
         # What a person answers before an add, for every resource of the
@@ -84,9 +88,17 @@ def source_row(
 
 
 def declared_resource_row(
-    spec: ResourceSpec, *, source_parameters: tuple[P.ParameterSpec, ...] = ()
+    spec: ResourceSpec,
+    *,
+    source_parameters: tuple[P.ParameterSpec, ...] = (),
+    offered_to_agents: bool = False,
 ) -> dict[str, Any]:
-    """What a manifest says about one declared resource, before any scan."""
+    """What a manifest says about one declared resource, before any scan.
+
+    ``returns`` and ``bounds`` are an endpoint's alone, a resource whose files
+    its service is asked for as they are used: what its request answers with,
+    and where it lies: west, south, east and north, in degrees. They are null
+    on every other row, here and on a search's (:func:`resource_row`)."""
     return {
         "resourceId": spec.id,
         "name": spec.name,
@@ -104,6 +116,10 @@ def declared_resource_row(
             for capture in (spec.template.captures if spec.template else ())
         ],
         "parameters": [P.parameter_row(p) for p in P.merge(source_parameters, spec.parameters)],
+        "returns": spec.request.returns if spec.request else None,
+        "bounds": list(spec.request.tile.bounds) if spec.request else None,
+        # Whether an agent may find it and propose to add it.
+        "offeredToAgents": offered_to_agents,
     }
 
 
@@ -152,6 +168,8 @@ def resource_row(
         "samples": list(resource.samples),
         # A model row's twin of alreadyHeldDatasetId: held in the Model Catalog.
         "alreadyHeldModelId": already_held_model_id,
+        "returns": resource.returns,
+        "bounds": list(resource.bounds) if resource.bounds else None,
     }
 
 

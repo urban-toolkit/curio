@@ -10,9 +10,11 @@
  * number) apart from its `id` (a string): `autk_selection@1` is the view whose
  * `id` is "1", `autk_selection#1` the view without one at place 1.
  *
- * Each select names the table it was made on (`layerRef`). Every reader of an
- * Autark selection reads it here: the Data Pool's buckets by layer, the
- * selection tags, the Autark node's own highlights and the Map Editor's picks.
+ * Each select names the table it was made on (`layerRef`), but one made on a
+ * map's tiles, which are rows of no table: it says their zoom (`tileZoom`,
+ * references/tileSelections). Every reader of an Autark selection reads it
+ * here: the Data Pool's buckets by layer, the selection tags, the Autark node's
+ * own highlights and the Map Editor's picks.
  */
 import interactionEdges from "../contracts/interactionEdges.json";
 import { sameRows, type SelectDetail, type TableRows } from "./selectionMatch";
@@ -20,8 +22,8 @@ import { sameRows, type SelectDetail, type TableRows } from "./selectionMatch";
 /** The key a node of one view sends its select under. */
 export const AUTK_SELECTION = "autk_selection";
 
-/** An Autark select: a select, with the table it was made on, the node type that sent it, and whether a draw told it (`DRAWN_AGAIN`, references/selectionTags). */
-export type AutkSelect = SelectDetail & { source?: string; layerRef?: string; drawnAgain?: boolean };
+/** An Autark select: a select, with the table it was made on, or the zoom of the tiles it picks, the node type that sent it, and whether a draw told it (`DRAWN_AGAIN`, references/selectionTags). */
+export type AutkSelect = SelectDetail & { source?: string; layerRef?: string; tileZoom?: number; drawnAgain?: boolean };
 
 /** What a view's key starts with when it names the view by its `id`. */
 const BY_ID = `${AUTK_SELECTION}${interactionEdges.viewMark}`;
@@ -75,8 +77,8 @@ function layerOf(select: AutkSelect | undefined): string | undefined {
  */
 export function newestAutkSelect(details: unknown): AutkSelect | undefined {
   const selects = autkSelects(details).map(({ select }) => select);
-  const holds = (select: AutkSelect) => (Array.isArray(select.data) ? select.data.length > 0 : !!select.data
-    && typeof select.data === "object" && Object.keys(select.data).length > 0);
+  const holds = (select: AutkSelect) => (select.count ?? 0) > 0 || (Array.isArray(select.data) ? select.data.length > 0
+    : !!select.data && typeof select.data === "object" && Object.keys(select.data).length > 0);
   return selects.find((select) => select.priority === 1) ?? selects.find(holds) ?? selects[0];
 }
 

@@ -2,11 +2,10 @@
 
     python scripts/generate_true_color_fixture.py
 
-Both have the form of the GeoTIFFs a request source of orthophotos hands on:
-three bands of bytes read as red, green and blue (PHOTOMETRIC=RGB), LZW
-compression, no nodata value and no alpha band, in UTM zone 16N (EPSG:32616).
-Their pixels are synthetic, 10 m each, 52 across and 36 down, over the Chicago
-Loop:
+Both have the form of an orthophoto: three bands of bytes read as red, green
+and blue (PHOTOMETRIC=RGB), LZW compression, no nodata value and no alpha band,
+in UTM zone 16N (EPSG:32616). Their pixels are synthetic, 10 m each, 52 across
+and 36 down, over the Chicago Loop:
 
 - ``autark_true_color_utm16n.tif``, an image of four colors, one to each
   quarter (``TRUE_COLOR_QUARTERS``), which a map draws in true color through

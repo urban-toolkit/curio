@@ -215,6 +215,15 @@ class CatalogRef:
     installed: bool = False
     computed: bool = False
 
+    @property
+    def use_line(self) -> str:
+        """The line that reads the dataset by its id. A collection's own file
+        only lists its files: read by its path, it gives rows that do not say
+        which collection they are of, which a map of them needs."""
+        if self.format == "collection":
+            return f'collection = curio_load_collection("{self.dataset_id}")'
+        return f'dataset_path = curio_data_path("{self.dataset_id}")'
+
 
 @dataclass(frozen=True)
 class SecretRef:

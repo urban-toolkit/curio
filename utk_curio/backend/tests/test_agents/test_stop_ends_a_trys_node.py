@@ -5,8 +5,9 @@ Grid's code runs in the sandbox. The turn ends at once, as before, and the
 sandbox is told to stop Grid's run, by the key its request carried: bob's
 place comes back when the run has ended, and nothing of the try is kept. One
 stop ends every step the try has in the sandbox, and one that finds none there
-tells it nothing. The builders' check, which runs its node as a try, ends so
-too, however its turn ends. A sandbox that does not answer the stop, or
+tells it nothing, such as the stop of a try whose map tiles still come, which
+asks for no more of them. The builders' check, which runs its node as a try,
+ends so too, however its turn ends. A sandbox that does not answer the stop, or
 refuses it, holds no turn back: Grid's run then goes on to its own end.
 
 The sandbox and the dataflow are ``test_dataflow_try``'s: a fake sandbox
@@ -18,6 +19,7 @@ import threading
 
 import pytest
 
+from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.run_stops import every_stop_told
 from utk_curio.backend.tests.test_agents.test_builders_check_run import (  # noqa: F401 - builder is a fixture
     LAST,
@@ -44,6 +46,12 @@ from utk_curio.backend.tests.test_agents.test_dataflow_try import (  # noqa: F40
     shown,
 )
 from utk_curio.backend.tests.test_agents.test_turn_jobs import WAIT_S, _eventually, _Model
+from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
+    calls,
+    service,
+    source,
+    sources,
+)
 
 #: The longest a held step waits for its stop: past every wait of a test that
 #: holds one, which lets it go itself once it has looked.
@@ -279,3 +287,42 @@ def test_a_stop_while_what_a_try_made_is_read_tells_the_sandbox_nothing(people, 
     every_stop_told()
     assert sandbox.stops == []
     assert _eventually(lambda: _tries(people.bob_key), lambda left: not left) == []
+
+
+def test_a_try_stopped_while_its_map_tiles_come_asks_for_no_more_and_keeps_those_that_came(
+        client, people, sandbox, source, service, calls, monkeypatch):
+    """Aerial reads 32 map tiles of a photo of alice's, and she stops its try
+    once the first of them came. No tile is asked for after that. Those that
+    came stay in her photo, and Aerial's code never reaches the sandbox, which
+    is told nothing."""
+    from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
+    from utk_curio.backend.app.execution import node_exec
+
+    photo, tiles = tile_runs.add_photo(people.alice, source)["id"], tile_runs.tiles_of(source, 32)
+    pid = _dataflow(client, people, [_node("aerial", tile_runs.code_of(photo, tiles))])
+    pressed, stops, came, by_then = threading.Event(), [], [], []
+    execute = node_exec._execute
+
+    def noted(user, session_token, run, *, language):
+        stops.append(run.stop)
+        return execute(user, session_token, run, language=language)
+
+    def after(call, answer):
+        if call == "ask" and answer.here:
+            came.extend(answer.here)
+            by_then.extend(calls.made)
+            pressed.set()
+            stops[0].wait(WAIT_S)
+
+    monkeypatch.setattr(node_exec, "_execute", noted)
+    calls.after = after
+
+    status, text = _try(people, pid, {"nodeIds": ["aerial"]}, asker=people.alice, stopping=pressed.is_set)
+
+    assert (status, str(text)) == ("error", _message("dataflow-try.stopped-while-running"))
+    assert _eventually(lambda: _tries(people.alice_key), lambda left: not left) == [], "the try never ended"
+    assert calls.made == [*by_then, "end"], "tiles were asked for after the stop"
+    assert set(service.asked) <= set(tiles[:WAITING_OF_A_RUN])
+    assert came and tile_runs.linked(people.alice, photo) == tile_runs.names_of(came)
+    every_stop_told()
+    assert (sandbox.ran(), sandbox.stops) == ([], [])
