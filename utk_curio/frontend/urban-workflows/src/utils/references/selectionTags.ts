@@ -256,11 +256,12 @@ export function writtenBy(tag: SelectionTag, tab: number | null): SelectionTag {
   return tab === null || (Array.isArray(tag.ids) && tag.ids.length === 0) ? rest : { ...rest, tab };
 }
 
-/** Whether two tags hold the same ids (or the same count in their place). */
+/** Whether two tags hold the same ids, in whatever order (or the same count in their place). */
 export function sameState(a: SelectionTag, b: SelectionTag): boolean {
   if (Array.isArray(a.ids) !== Array.isArray(b.ids)) return false;
   if (!Array.isArray(a.ids) || !Array.isArray(b.ids)) return a.count === b.count;
-  return a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids![i]);
+  const held = new Set(a.ids);
+  return a.ids.length === b.ids.length && b.ids.every((id) => held.has(id));
 }
 
 /** Whether *details* hold a selection the user just made: a select at
