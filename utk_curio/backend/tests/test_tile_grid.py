@@ -8,6 +8,7 @@ half the side of its square is 20037508.342789243076588... m.
 from __future__ import annotations
 
 import ast
+import json
 import sys
 from pathlib import Path
 
@@ -22,6 +23,11 @@ COUNTY = (-88.2942, 41.4410, -87.4912, 42.1782)
 
 #: Every tile of zoom 19: 4 to the 19th.
 EVERY_TILE_AT_19 = 274_877_906_944
+
+#: The tiles lists of ids stand for, which a map's selection is read by too
+#: (``tilesAt`` in ``utils/references/tileSelections.ts``).
+SELECTED = (Path(__file__).resolve().parents[2] / "frontend" / "urban-workflows" / "src" / "utils" / "references"
+            / "tileSelections.cases.json")
 
 
 @pytest.fixture
@@ -255,6 +261,18 @@ def test_ids_of_mixed_zooms_are_added_up_and_one_inside_another_counts_once():
     assert tiles.count == 17
     assert tiles.blocks == (Block(134528, 194864, 134531, 194867), Block(134540, 194864, 134540, 194864))
     assert tiles_of_ids(list(reversed(named)), 19) == tiles_of_ids(tuple(named), 19) == tiles
+
+
+@pytest.mark.parametrize("case", [
+    pytest.param(case, id=case["name"]) for case in json.loads(SELECTED.read_text(encoding="utf-8"))["cases"]
+])
+def test_a_node_reads_the_tiles_a_map_selects_by_the_same_ids(case):
+    """``src/tests/utils/tileSelections.test.ts`` runs the same cases through the map's own reading."""
+    tiles = tiles_of_ids(case["ids"], case["zoom"])
+
+    assert tiles.count == case["count"]
+    if case["tiles"] is not None:
+        assert [tile.tile_id for tile in tiles.listed(case["count"])] == case["tiles"]
 
 
 def test_no_id_stands_for_no_tile():

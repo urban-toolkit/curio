@@ -353,11 +353,14 @@ export interface AgentChangePart
    *  "network.fix". */
   tool: string;
   /** What a node's code reads (a code change, a new node), or where a
-   *  selection took its values from; null for a selection taken off. */
+   *  selection took its values from; null for a selection taken off, and for
+   *  one of a map's tiles, which are rows of no data. */
   source?: AgentProposalSource | AgentSelectionSource | null;
   /** A selection's view: `*` for its node's one view, else an Autark view's id. */
   view?: string;
-  /** The key field a selection's values are of, and how many values it holds. */
+  /** The key field a selection's values are of, and how many values it holds:
+   *  of a map's tiles, how many tiles its values stand for, absent when the
+   *  map's document does not say their zoom. */
   field?: string;
   count?: number;
   kind: AgentChangeKind | string;

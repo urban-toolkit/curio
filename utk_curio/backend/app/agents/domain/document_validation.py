@@ -425,7 +425,7 @@ def validate_autk_grammar(
                 "why": _detail(f"the Autark schema could not be read: {exc}")}
 
     def said(applied: dict) -> list[str]:
-        errors = validator_class(applied).iter_errors(payload)
+        errors = _told(list(validator_class(applied).iter_errors(payload)))
         return list(dict.fromkeys(message for err in errors for message in _messages(err, jsonschema)))
 
     messages = said(schema)
@@ -443,6 +443,34 @@ def validate_autk_grammar(
 #: JSON type names, for a value that fits none of a field's forms.
 _JSON_TYPES = {dict: "object", list: "array", str: "string", bool: "boolean",
                int: "number", float: "number", type(None): "null"}
+
+
+def _told(errors: list) -> list:
+    """Those of *errors*, the ones a value's schema finds in it, that a
+    document is told. A value of another JSON type is told that alone, whatever
+    else its schema says of it, and a missing field is told as missing, not
+    also of the value it cannot have (``_barred``)."""
+    mistyped = {tuple(error.absolute_path) for error in errors if error.validator == "type"}
+    missing = {(*error.absolute_path, name) for error in errors if error.validator == "required"
+               for name in error.validator_value if name not in (error.instance or {})}
+
+    def said_beside(error) -> bool:
+        path, barred = tuple(error.absolute_path), _barred(error)
+        return (path in mistyped and error.validator != "type") or (barred is not None and (*path, barred[0]) in missing)
+
+    return [error for error in errors if not said_beside(error)]
+
+
+def _barred(error) -> tuple[str, object] | None:
+    """The field *error* says cannot have a value, and that value
+    (``{"not": {"properties": {"isPick": {"const": false}}}}``), or None for
+    any other error."""
+    rule = error.validator_value if error.validator == "not" else None
+    fields = rule["properties"] if isinstance(rule, dict) and list(rule) == ["properties"] else {}
+    if len(fields) != 1:
+        return None
+    [(key, held)] = fields.items()
+    return (key, held["const"]) if isinstance(held, dict) and list(held) == ["const"] else None
 
 
 def _messages(error, jsonschema) -> list[str]:
@@ -479,7 +507,7 @@ def _messages(error, jsonschema) -> list[str]:
             [agent_text.message("document.autk-one-of", choices=_or(dict.fromkeys(choice)))] if choice else [])
         return [f"{_where(error)}: missing " + ", and ".join(needs)]
     best = jsonschema.exceptions.best_match([sub for subs in branches.values() for sub in subs])
-    return [m for sub in branches[_branch_of(best, branches)] for m in _messages(sub, jsonschema)]
+    return [m for sub in _told(branches[_branch_of(best, branches)]) for m in _messages(sub, jsonschema)]
 
 
 def _branches(error) -> dict[tuple, list]:
@@ -565,6 +593,10 @@ def _schema_message(error) -> str:
             described = properties.get(name, {}).get("description")
             named.append(f'"{name}"' + (f" ({described})" if described else ""))
         return f"{where}: missing " + _and(named)
+    barred = _barred(error)
+    if barred is not None:
+        key, value = barred
+        return agent_text.message("document.autk-barred-value", where=where, key=key, value=json.dumps(value))
     described = error.schema.get("description") if isinstance(error.schema, dict) else None
     return f"{where}: {error.message}" + (f" ({described})" if described else "")
 

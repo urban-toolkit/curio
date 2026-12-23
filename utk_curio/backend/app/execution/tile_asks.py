@@ -25,7 +25,7 @@ class Refused(Exception):
     """A run that does not get its map tiles, with what its node then says
     (``tile_words.py``). *in_code* tells whether other code may get them: it may
     where a call asks for too much or names no dataset there is, not where a
-    service does not answer."""
+    service does not answer or a person has selected no tile yet."""
 
     def __init__(self, words: str, *, in_code: bool) -> None:
         super().__init__(words)
@@ -86,7 +86,7 @@ def _named_by(photo: Photo, call: Call) -> Tiles:
     if not photo.tile.min_zoom <= zoom <= photo.tile.max_zoom:
         raise _wrong(tile_words.no_such_zoom(photo, zoom))
     if not call.tiles and not call.bounds:
-        raise _wrong(tile_words.none_named(photo))
+        raise _wrong(tile_words.NONE_NAMED) if call.tiles is None else Refused(tile_words.NONE_SELECTED, in_code=False)
     try:
         if call.tiles:
             return tiles_of_ids(call.tiles, zoom, such_as=photo.middle.tile_id)
@@ -101,12 +101,18 @@ def _keep_to_the_limits(named: list[_Named]) -> None:
     for each in named:
         call, count = each.asked.call, each.tiles.count
         if call.most is not None and count > call.most:
-            raise _wrong(tile_words.more_than_the_node_takes(count, call.most, box=call.tiles is None))
+            raise _wrong(tile_words.more_than_the_node_takes(count, call.most, by=_by([each])))
     photo = min((each.asked.photo for each in named), key=lambda photo: photo.per_run)
     count = sum(each.tiles.count for each in named)
     if count > photo.per_run:
-        box = len(named) == 1 and named[0].asked.call.tiles is None
-        raise _wrong(tile_words.more_than_the_source_gives(photo, count, box=box))
+        raise _wrong(tile_words.more_than_the_source_gives(photo, count, by=_by(named)))
+
+
+def _by(named: list[_Named]) -> str:
+    """What holds the tiles of *named*, as a message says it."""
+    if len(named) > 1:
+        return tile_words.CODE
+    return tile_words.BOX if named[0].asked.call.tiles is None else tile_words.SELECTION
 
 
 def _wrong(words: str) -> Refused:

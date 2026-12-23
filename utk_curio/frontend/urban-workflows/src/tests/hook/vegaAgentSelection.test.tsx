@@ -162,6 +162,7 @@ import { resetViewSelections } from "../../utils/references/viewSelections";
 import {
   AGENT_CHANGE,
   NODE_VIEW,
+  agentSelectionAwaited,
   agentSelectionStatus,
   resetAgentSelections,
   showAgentSelection,
@@ -510,12 +511,15 @@ describe("the tags on a chart that shows an agent's selection", () => {
     });
     await wait(150);
     expect(setNodes).not.toHaveBeenCalled();
+    // The tag holds an older selection until then, which no view drawn meanwhile takes for a newer one.
+    expect(agentSelectionAwaited("chart", NODE_VIEW, "change-1")).toBe(true);
 
     withEntry(shared([1002]));
     page.rerender(<Flow spec={PICK_BY_ID} selections={nodes[0].data.sharedSelections} />);
     await settle();
     await wait(250);
     await settle();
+    expect(agentSelectionAwaited("chart", NODE_VIEW, "change-1")).toBe(false);
     expect(counterTag().ids).toEqual([1002]);
     expect(stale).toHaveBeenCalledTimes(1);
   });

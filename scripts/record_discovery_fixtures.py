@@ -746,11 +746,12 @@ def record_places(slug_filter: str | None, index: dict) -> None:
 #: and the coarser tile that covers them, 4 more of their first row to the
 #: east, the tile shown as the photo's picture, and one inside the photo's
 #: bounds but off the county; then what an Autark map asks for besides, the
-#: tiles in view and those one zoom out, to draw those 16 or the whole county,
-#: some of which lie off the photo. Of every other photo: 4 of a city and the
-#: coarser tile that covers them, then the picture, then one inside the
-#: photo's bounds where nothing was photographed, which its service answers
-#: with a JPEG of one color. The USGS answers 404 there, so its photo has none.
+#: tiles in view and those one zoom out, to draw those 16, also from two zooms
+#: farther out with what lies around them, or the whole county, some of which
+#: lie off the photo. Of every other photo: 4 of a city and the coarser tile
+#: that covers them, then the picture, then one inside the photo's bounds where
+#: nothing was photographed, which its service answers with a JPEG of one color.
+#: The USGS answers 404 there, so its photo has none.
 #: Whose each photo is and what its license asks stand in its source's manifest.
 TILE_PLAN = {
     "source.cookcounty.aerial-imagery-2025@1": {
@@ -763,6 +764,9 @@ TILE_PLAN = {
             "13/2095/3046",
             "19/133620/195659",
             *(f"18/{column}/{row}" for row in (97432, 97433) for column in (67264, 67265)),
+            *(f"17/{column}/{row}" for row in range(48715, 48718) for column in range(33631, 33634)
+              if (column, row) != (33632, 48716)),
+            *(f"16/{column}/{row}" for row in (24357, 24358) for column in (16815, 16816)),
             *(f"9/{column}/{row}" for row in range(189, 192) for column in range(129, 133)),
             *(f"8/{column}/{row}" for row in (94, 95) for column in (64, 65, 66)),
         ],

@@ -4,12 +4,14 @@
  * order of `map`, then its plots in the order of `plot`, the order
  * autk-grammar's `arrangeViews` gives their panes. Each with its `id`, when it
  * has one, and the table it is picked or brushed on: a map's first layer that
- * picks (`isPick`), else its first, and a plot's `dataRef`.
+ * picks (`isPick`), else its first, and a plot's `dataRef`. A map whose tiles
+ * people select (`autkTilePicks`) is picked on them, and on no table.
  *
  * Light, so the canvas reads it without the grammar: an Autark node's dots
  * (one per view with an `id`, adapters/node/autkGrammarBehavior) and the views
  * a selection tag can name (hook/useSelectionViews).
  */
+import { autkTableNamed, autkTilePicks } from "../contracts/autkGrammar";
 import { withChipPlaceholders } from "./references/codeReferences";
 
 export type DocumentView = {
@@ -19,6 +21,8 @@ export type DocumentView = {
   id?: string;
   /** The table the view is picked or brushed on. */
   table?: string;
+  /** Whether people select the map's tiles, in place of a table's rows. */
+  tiles?: true;
 };
 
 /** *value* as a list: none is an empty list, and one object a list of one. */
@@ -27,21 +31,13 @@ function asList(value: unknown): any[] {
   return Array.isArray(value) ? value : [value];
 }
 
-/** A table a document names, its chip, `[!! input 0 !!]` or `[!! input_0 !!]`, read as the table it stands for. */
-function tableNamed(ref: unknown): string | undefined {
-  if (typeof ref !== "string" || ref.trim() === "") return undefined;
-  const chip = /^\[!!\s*(.*?)\s*!!\]$/.exec(ref.trim());
-  const name = chip ? chip[1].replace(/^input\s+(\d+)$/, "input_$1") : ref.trim();
-  return name === "" ? undefined : name;
-}
-
 const idOf = (entry: any): string | undefined =>
   typeof entry?.id === "string" && entry.id !== "" ? entry.id : undefined;
 
 /** The table a map is picked on: its first layer that picks, else its first. */
 function pickTableOf(entry: any): string | undefined {
   const refs: any[] = Array.isArray(entry?.layerRefs) ? entry.layerRefs : [];
-  return tableNamed((refs.find((ref) => ref?.isPick) ?? refs[0])?.dataRef);
+  return autkTableNamed((refs.find((ref) => ref?.isPick) ?? refs[0])?.dataRef);
 }
 
 /** The views of the document *written*, maps first; null when it does not read as a document, as while it is typed. */
@@ -55,11 +51,14 @@ export function documentViews(written: unknown): DocumentView[] | null {
   }
   if (!spec || typeof spec !== "object" || Array.isArray(spec)) return null;
   const views: DocumentView[] = [];
+  const ofTiles = new Set(autkTilePicks(spec).map(({ index }) => index));
   asList(spec.map).forEach((entry, index) => {
-    views.push({ kind: "map", index, ...(idOf(entry) ? { id: idOf(entry) } : {}), ...(pickTableOf(entry) ? { table: pickTableOf(entry) } : {}) });
+    const table = pickTableOf(entry);
+    const picked = ofTiles.has(index) ? { tiles: true as const } : table ? { table } : {};
+    views.push({ kind: "map", index, ...(idOf(entry) ? { id: idOf(entry) } : {}), ...picked });
   });
   asList(spec.plot).forEach((entry, index) => {
-    const table = tableNamed(entry?.dataRef);
+    const table = autkTableNamed(entry?.dataRef);
     views.push({ kind: "plot", index, ...(idOf(entry) ? { id: idOf(entry) } : {}), ...(table ? { table } : {}) });
   });
   return views;

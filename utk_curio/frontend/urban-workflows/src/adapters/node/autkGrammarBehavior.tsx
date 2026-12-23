@@ -9,6 +9,7 @@ import { useStarterSpec } from '../../hook/useStarterSpec';
 import { opensWithPackageStarter } from '../../registry/packageStarter';
 import { autkStarterText } from '../../utils/autkDefaultSpec';
 import { useFlowContext } from '../../providers/FlowProvider';
+import type { TagRead } from '../../providers/flow/flowContextTypes';
 import type { OutputOptions } from '../../providers/flow/flowTypes';
 import { useProvenanceContext } from '../../providers/ProvenanceProvider';
 import { formatDate, mapTypes } from '../../utils/formatters';
@@ -25,7 +26,7 @@ import { withExtensionRetry } from './duckdbExtensionRetry';
 import { RunCancelled, isRunCancelled, newAutkDb, runDatabase } from './autkDbClose';
 import { awaitMapDevice } from './autkMapDevice';
 import { AutkSpecKind, autkOnlyDrawsItsInput, classifyAutkSpec, classifyAutkSpecString } from '../../utils/autkSpecKind';
-import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkViewProblem } from '../../contracts/autkGrammar';
+import { autkKeyProblem, autkMapTiles, autkMapTilesOnly, autkRasterPassProblem, autkTilePicks, autkViewProblem } from '../../contracts/autkGrammar';
 import {
     autkReadsInput, autkSourcesFrom, documentTableRefs, drawnRows, heightUses, heightsAtUse, inputRow, keyValues,
     loadableSource, madeTables, ownTableNames, passesAtHand, readAutkInput, selectFieldsOf, selectFieldsProblem, tableKeyOf, tablePositions,
@@ -40,8 +41,8 @@ import { EDIT_SELECTION, type SentSelection } from '../../utils/editFeatures/map
 import {
     AGENT_CHANGE,
     NODE_VIEW,
-    agentChangeOfSelect,
     agentChangeWasShown,
+    agentSelectionAwaited,
     agentSelectionEntries,
     agentSelectionStatus,
     onShowAgentSelection,
@@ -51,7 +52,8 @@ import {
     type AgentSelectionEntry,
 } from '../../utils/references/agentSelections';
 import { AUTK_SELECTION, autkSelectionKey, byAutkLayer, type AutkSelect } from '../../utils/autkSelects';
-import { DRAWN_AGAIN } from '../../utils/references/selectionTags';
+import { DRAWN_AGAIN, SELECTION_ID_CAP, tagsOnView } from '../../utils/references/selectionTags';
+import { isTileSelect } from '../../utils/references/tileSelections';
 import { provideViewRows } from '../../utils/references/viewSelections';
 import { providePicture } from '../../utils/viewPictures';
 import { withChipPlaceholders } from '../../utils/references/codeReferences';
@@ -94,12 +96,14 @@ import {
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
 import { checkedPasses } from './autkComputeScopes';
-import { attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, sizedOffCanvas, sizeMapsToCanvas, type MapView } from './autkMapView';
+import {
+    attachSpecCameras, frameMaps, keepMapViews, mapViews, showFramedViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas, type MapView,
+} from './autkMapView';
 import { NO_TILES, tilesForRun } from './autkMapTileLinks';
 import { basemapsDrawn, countedWithBasemaps, keepTilesOpen, runWithTiles, tilesSettled } from './autkMapTiles';
 import { destroyFailedGrammar, grammarMaps, mapPicture, plotPicture, trackMaps } from './autkMapDrawing';
 import {
-    layOutPanes, lightViews, linksAtHand, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
+    layOutPanes, lightViews, linksAtHand, litKey, mapEntries, mapIndexOf, mapLayerRefs, pickLayerOf, plotEntries, plotEntryOf, plotKey,
     receivedByView, viewElementId, viewTargets, workspaceOfLayer, type DrawnView, type LaidOutViews, type LitView, type ViewPanes,
 } from './autkViews';
 import { viewDots } from './handleHelpers';
@@ -109,9 +113,13 @@ import type { ViewArrangement } from '@urban-toolkit/autk-grammar';
 import { mapSession, onMapSession, registerEditMap } from '../../utils/editFeatures/mapEditBus';
 import {
     drawnFeatureAt, drawnTablesOf, featurePositions, handedFeaturesOf, layerIdFor, mapDrawingOf, mapLayerOf, mapStateOf, pickOn,
-    restoreMapLayers, showForEdits, snapshotBeforeSolo, snapshotMapLayers, type DrawnTables, type EditsView,
+    restoreMapLayers, showForEdits, snapshotBeforeSolo, snapshotMapLayers, tilesPickedOn, type DrawnTables, type EditsView,
     type HandedFeature, type MapDrawing, type MapLayerState, type MapTableState,
 } from './autkMapState';
+import {
+    agentTilesOn, emptiedSelect, selectsAfterDraw, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit,
+    tilesPutBack, tilesTold, type AgentTiles, type TileMap,
+} from './autkTileSelection';
 import {
     drawnInput, editFeedsOf, editedMapView, fedByInteraction, feedsVersion, newLayerTables, type EditFeed,
 } from '../../utils/editFeatures/mapEditsPreview';
@@ -190,9 +198,13 @@ function selectionKeyOf(panes: ViewPanes | null, view: Pick<DrawnView, 'kind' | 
     return autkSelectionKey(typeof id === 'string' && id !== '' ? id : at);
 }
 
-/** Whether *select* holds a selection: a pick or a brush of rows, or of key values. */
+/**
+ * Whether *select* holds a selection: a pick or a brush of rows, of key values
+ * or of map tiles, or only how many it picks (`count`), when they are too many
+ * to name.
+ */
 function holdsSelection(select: AutkSelect | undefined): boolean {
-    return Array.isArray(select?.data) && select!.data.length > 0;
+    return (select?.count ?? 0) > 0 || (Array.isArray(select?.data) && select!.data.length > 0);
 }
 
 /**
@@ -371,12 +383,25 @@ export type AutkBehaviorOptions = {
      * it was.
      */
     keepsView?: boolean;
+    /**
+     * Told once a run, with what the selection tags on the node that keep what
+     * they hold read it by, and the report of the selection the node shows
+     * (*told*): as it draws, those whose map tiles it put back, with the
+     * report it told of them, before that report is read; as it ends, when it
+     * failed before it drew, those that hold map tiles, which the next draw
+     * puts back, with the last report when the maps drawn before it stay; none
+     * for a run that has nothing to draw. Null from a run asked for while a
+     * drawing is under way: that of its own document tells. A redraw for a Map
+     * Editor node's edit tells nothing, and neither does a drawing another
+     * replaced.
+     */
+    onTagsKept?: (kept: readonly TagRead[] | null, told?: unknown) => void;
 };
 
 export const useAutkGrammarBehavior = (
     data: NodeBehaviorData,
     nodeState: UseNodeStateReturn,
-    { marksNodeErrored = true, recordsProvenance = true, keepsView = false }: AutkBehaviorOptions = {},
+    { marksNodeErrored = true, recordsProvenance = true, keepsView = false, onTagsKept }: AutkBehaviorOptions = {},
 ): NodeBehaviorResult => {
     const toasts = useToastContext();
     const wrapperRef = useRef<HTMLDivElement>(null);
@@ -421,10 +446,18 @@ export const useAutkGrammarBehavior = (
     // param. Kept until the node is drawn again, which empties those that
     // held a selection.
     const heldSelectsRef = useRef<Map<string, AutkSelect>>(new Map());
+    // What the linked views had sent the node when a person last picked tiles
+    // on each of its maps, by the key of the map's select: all of it is older
+    // than that pick (`lightTiles`).
+    const receivedAtPickRef = useRef(new Map<string, unknown>());
     // The empty selects a draw tells of the picks it lost, while it puts the
     // agents' selections back: the flow reads the last report of a moment, so
     // each of those holds them too.
     const lostSelectsRef = useRef<Array<[string, AutkSelect]>>([]);
+    // The report the node told last, and who hears what its tags keep.
+    const toldRef = useRef<unknown>(undefined);
+    const onTagsKeptRef = useRef(onTagsKept);
+    onTagsKeptRef.current = onTagsKept;
     // Disposer for the map canvas's window-bound pointer listeners (the
     // press guard), cleared and re-populated on
     // each applyGrammar run with a map, and on unmount.
@@ -514,6 +547,12 @@ export const useAutkGrammarBehavior = (
         handedInputRef.current = input;
         handOn(input, { ranNothing: true });
     };
+    // What the node tells the flow it selects, kept as the last it told.
+    const tell = useCallback((report: Record<string, unknown>) => {
+        toldRef.current = report;
+        const d = dataRef.current;
+        d.interactionsCallback?.(report, d.nodeId);
+    }, []);
     // The node's own selection, sent as its view's: a pick or a brush of
     // autk-map's or autk-plot's, in the view that made it, or a pick a Map
     // Editor node's tools make on the map it edits. A node of one
@@ -521,8 +560,9 @@ export const useAutkGrammarBehavior = (
     // view's select it holds, as a Vega-Lite chart sends its params, each
     // under its view's key, the one made now at priority 1 and the others at
     // 0, oldest first (utils/autkSelects). Each is kept, so a draw that is
-    // not an edit's says each selection is gone (below). One a draw puts back
-    // (*drawnAgain*) is marked so in that report alone.
+    // not an edit's says each selection is gone (below), but the map tiles a
+    // tag holds. One a draw puts back (*drawnAgain*) is marked so in that
+    // report alone.
     // The sync whose rows light: the last asked, which reads the newest selections.
     const syncTurnRef = useRef(0);
     // What the node last asked a grammar to light on each view, by the view's
@@ -542,9 +582,8 @@ export const useAutkGrammarBehavior = (
         const details = key === AUTK_SELECTION
             ? selection
             : Object.fromEntries([...lostSelectsRef.current, ...held].map(([k, select]) => [k, { ...select, priority: k === key ? 1 : 0 }]));
-        const d = dataRef.current;
-        d.interactionsCallback?.(drawnAgain ? { ...details, [key]: { ...details[key], [DRAWN_AGAIN]: true } } : details, d.nodeId);
-    }, []);
+        tell(drawnAgain ? { ...details, [key]: { ...details[key], [DRAWN_AGAIN]: true } } : details);
+    }, [tell]);
     // The document as written, its chips unresolved: what a run's record
     // holds, since the provenance drawer puts a run's code back in the editor.
     // Read as a run starts, so a run queued behind another reads its own.
@@ -681,6 +720,9 @@ export const useAutkGrammarBehavior = (
         edges?: any[];
         dashboardOn?: boolean;
     };
+    // The canvas's nodes as they are now, whose tags on this node a draw reads.
+    const flowNodesRef = useRef(flowNodes);
+    flowNodesRef.current = flowNodes;
     // Without WebGPU a dashboard raises no toast: a pinned map's tile says so
     // in its panel, and the tiles below a step the visitor cannot see name
     // that step (useDashboardRun). The canvas toasts, as the node is there.
@@ -730,8 +772,11 @@ export const useAutkGrammarBehavior = (
     // input holds, on the layer whose key columns (`selectFields`) name the
     // entry's field: lit as a pick on those rows lights (`syncHighlights`),
     // and sent as the view's own selection, as the pick would send it, marked
-    // as the agent's (utils/references/agentSelections). A person's pick in
-    // the view takes its place in this tab alone, until Show; taken off, the
+    // as the agent's (utils/references/agentSelections). One on `tile_id`, on
+    // a map whose tiles people select, stands for tiles of that map, which no
+    // row holds (autkTileSelection `agentTilesOn`). A person's pick in
+    // the view takes its place in this tab alone, until Show, and so do the
+    // tiles its tags hold instead (`letTaggedTilesStay`); taken off, the
     // view goes back to what its select held before. None on the dashboard.
     const agentEntriesRef = useRef<Record<string, AgentSelectionEntry>>({});
     agentEntriesRef.current = dashboardOn ? {} : agentSelectionEntries((data as any).sharedSelections);
@@ -752,9 +797,8 @@ export const useAutkGrammarBehavior = (
     };
     const agentMark = (change: string | null) => ({ [AGENT_CHANGE]: change }) as Record<string, string | null>;
 
-    /** The entry key of *view*: `*` for a node of one view, else the view's `id`; null for a view without one. */
-    const agentKeyOfView = (view: Pick<DrawnView, 'kind' | 'index'>): string | null => {
-        const panes = panesRef.current ?? [];
+    /** The entry key of *view*, among *panes*: `*` for a node of one view, else the view's `id`; null for a view without one. */
+    const agentKeyOfView = (view: Pick<DrawnView, 'kind' | 'index'>, panes: ViewPanes = panesRef.current ?? []): string | null => {
         if (panes.length <= 1) return NODE_VIEW;
         const pane = panes.find((p) => p.kind === view.kind && p.index === view.index);
         return typeof pane?.id === 'string' && pane.id !== '' ? pane.id : null;
@@ -795,6 +839,38 @@ export const useAutkGrammarBehavior = (
         const picked = rowsOfAgentSelection(entry, rows);
         return { features, picked, here: valuesHere(entry, rows, picked) };
     };
+    /** The map tiles *entry* stands for on *view*, and their zoom: null for a view that is no map whose tiles people select, and for an entry on a layer's rows. */
+    const agentTilesIn = (view: Pick<DrawnView, 'kind' | 'index'>, entry: AgentSelectionEntry): (AgentTiles & { zoom: number }) | null => {
+        const map = view.kind === 'map'
+            ? tileMapsOf(grammarRef.current, specRef.current, panesRef.current).find(({ index }) => index === view.index)
+            : undefined;
+        const tiles = agentTilesOn(map, entry);
+        return map && tiles ? { ...tiles, zoom: map.zoom } : null;
+    };
+    /**
+     * What *entry* selects in *view*: the select a pick of it sends, on the
+     * map's tiles or on the rows of the layer `agentLayerOf` finds, and how
+     * many of its values are there; for tiles, how many the map selects of
+     * those it stands for (*count*). Null when the view holds neither.
+     */
+    const agentSelectIn = (view: DrawnView & { workspace: string | undefined }, entry: AgentSelectionEntry): { select: AutkSelect; here: number; count?: number } | null => {
+        const tiles = agentTilesIn(view, entry);
+        if (tiles) return { select: tilesTold(tiles.numbers, tiles.zoom), here: tiles.numbers.length, count: tiles.count };
+        const layer = agentLayerOf(view, entry);
+        if (!layer) return null;
+        const { features, picked, here } = agentRowsOf(entry, layer.layer, view.workspace);
+        const values = keyValues(picked, features, layer.fields);
+        return {
+            select: {
+                type: values.length > 0 ? VisInteractionType.POINT : VisInteractionType.UNDETERMINED,
+                data: values,
+                priority: 1,
+                source: NodeType.AUTK_GRAMMAR,
+                layerRef: rowsTableOf(layer.layer, view.workspace),
+            },
+            here,
+        };
+    };
     /** A person's own pick or brush in *view*: it takes the agent's place there, in this tab alone. */
     const personPicked = (view: Pick<DrawnView, 'kind' | 'index'>) => {
         const key = agentKeyOfView(view);
@@ -815,37 +891,22 @@ export const useAutkGrammarBehavior = (
         agentShownRef.current.delete(key);
         agentBeforeRef.current.delete(key);
         if (before && holdsSelection(before)) agentRestoredRef.current.set(key, before);
-        const select: AutkSelect = before && holdsSelection(before)
-            ? { ...before, priority: 1 }
-            : { type: VisInteractionType.UNDETERMINED, data: [], priority: 1, source: NodeType.AUTK_GRAMMAR, layerRef: held?.layerRef };
+        const select: AutkSelect = before && holdsSelection(before) ? { ...before, priority: 1 } : emptiedSelect(held);
         sendOwnSelection({ [EDIT_SELECTION]: { ...select, ...agentMark(null) } }, view);
     };
     /**
-     * Puts *entry*'s selection, the input rows *picked* of *layer*, into
-     * *view*, sent as a pick on them sends it, marked, and as a draw's too when
-     * one puts it back (*drawnAgain*).
+     * Puts *entry*'s selection into *view*, sent as *select*, as a pick of it
+     * sends it (`agentSelectIn`), marked, and as a draw's too when one puts it
+     * back (*drawnAgain*).
      */
-    const putAgentIn = (
-        key: string, view: DrawnView & { workspace: string | undefined }, entry: AgentSelectionEntry,
-        layer: { layer: string; fields: string[] }, features: readonly any[], picked: number[], drawnAgain: boolean,
-    ) => {
+    const putAgentIn = (key: string, view: DrawnView, entry: AgentSelectionEntry, select: AutkSelect, drawnAgain: boolean) => {
         if (!agentShownRef.current.has(key)) {
             agentBeforeRef.current.set(key, heldSelectsRef.current.get(selectionKeyOf(panesRef.current, view)));
         }
         agentShownRef.current.set(key, entry.changeId);
         agentDismissedRef.current.delete(key);
         agentRestoredRef.current.delete(key);
-        const values = keyValues(picked, features, layer.fields);
-        sendOwnSelection({
-            [EDIT_SELECTION]: {
-                type: values.length > 0 ? VisInteractionType.POINT : VisInteractionType.UNDETERMINED,
-                data: values,
-                priority: 1,
-                source: NodeType.AUTK_GRAMMAR,
-                layerRef: rowsTableOf(layer.layer, view.workspace),
-                ...agentMark(entry.changeId),
-            },
-        }, view, drawnAgain);
+        sendOwnSelection({ [EDIT_SELECTION]: { ...select, ...agentMark(entry.changeId) } }, view, drawnAgain);
     };
     /**
      * Brings each view of the last draw to the entries the dataflow holds now:
@@ -873,24 +934,24 @@ export const useAutkGrammarBehavior = (
                 tellAgentStatus(key, null);
                 continue;
             }
-            const layer = view ? agentLayerOf(view, entry) : null;
-            if (!view || !layer) {
+            const selected = view ? agentSelectIn(view, entry) : null;
+            if (!view || !selected) {
                 if (agentShownRef.current.has(key) && view) takeAgentOff(key, view);
                 agentShownRef.current.delete(key);
                 relight = true;
                 tellAgentStatus(key, { changeId: entry.changeId, state: 'gone', here: null, kind });
                 continue;
             }
-            const { features, picked, here } = agentRowsOf(entry, layer.layer, view.workspace);
+            const { select, ...held } = selected;
             if (agentDismissedRef.current.get(key) === entry.changeId) {
-                tellAgentStatus(key, { changeId: entry.changeId, state: 'dismissed', here, kind });
+                tellAgentStatus(key, { changeId: entry.changeId, state: 'dismissed', ...held, kind });
                 continue;
             }
             if (agentShownRef.current.get(key) !== entry.changeId) {
-                putAgentIn(key, view, entry, layer, features, picked, drawn && agentChangeWasShown(data.nodeId, key, entry.changeId));
+                putAgentIn(key, view, entry, select, drawn && agentChangeWasShown(data.nodeId, key, entry.changeId));
                 relight = true;
             }
-            tellAgentStatus(key, { changeId: entry.changeId, state: 'shown', here, kind });
+            tellAgentStatus(key, { changeId: entry.changeId, state: 'shown', ...held, kind });
         }
         if (relight) syncHighlightsNow();
     };
@@ -900,7 +961,8 @@ export const useAutkGrammarBehavior = (
      * The rows each view lights of an agent's selection it shows, or of the
      * select it went back to when one was taken off, by the view
      * (`map:<index>`, `plot:<index>`) and the key of the table they land on:
-     * rows of the input table *layers* holds for it.
+     * rows of the input table *layers* holds for it. One on map tiles has none
+     * (`lightTiles`).
      */
     const agentLitRows = (layers: readonly any[]): Map<string, Map<string, number[]>> => {
         const lit = new Map<string, Map<string, number[]>>();
@@ -916,7 +978,7 @@ export const useAutkGrammarBehavior = (
         for (const [key, changeId] of agentShownRef.current) {
             const entry = agentEntriesRef.current[key];
             const view = agentViewOf(key);
-            const layer = view && entry?.changeId === changeId ? agentLayerOf(view, entry) : null;
+            const layer = view && entry?.changeId === changeId && !agentTilesIn(view, entry) ? agentLayerOf(view, entry) : null;
             if (view && entry && layer) add(view, layer.layer, (fc) => rowsOfAgentSelection(entry, featureRows(fc)));
         }
         for (const [key, select] of agentRestoredRef.current) {
@@ -929,6 +991,92 @@ export const useAutkGrammarBehavior = (
             if (table) add(view, table, (fc) => matchSelections([{ details: { [EDIT_SELECTION]: select }, priority: 1 }], featureRows(fc)));
         }
         return lit;
+    };
+
+    // The map tiles people select on this node's maps, by their basemaps
+    // (autkTileSelection): what a draw puts back, and what each map lights.
+    /**
+     * The tiles of *map*, among the views of *panes*, that the agent's
+     * selection the dataflow holds for it stands for: null once a person's own
+     * took its place in this tab.
+     */
+    const agentTilesFor = (map: TileMap, panes: ViewPanes | null): AgentTiles | null => {
+        const key = agentKeyOfView({ kind: 'map', index: map.index }, panes ?? []);
+        const entry = key === null ? undefined : agentEntriesRef.current[key];
+        if (key === null || !entry || agentDismissedRef.current.get(key) === entry.changeId) return null;
+        return agentTilesOn(map, entry);
+    };
+    /**
+     * On each map *grammar* drew of *spec* in *panes*, a person's tiles that
+     * the tags on the node put back (`tilesPutBack`) take the place of an
+     * agent's selection that this tab has yet to show there, as a person's
+     * pick in this tab would: a page opened again shows what the next run
+     * reads. Not while this tab waits to write that selection into the tags
+     * (`awaitAgentSelection`), which hold an older one until then.
+     */
+    const letTaggedTilesStay = (grammar: unknown, spec: any, panes: ViewPanes) => {
+        for (const { map, change } of tilesBackOn(grammar, spec, panes).putBack.back) {
+            const key = agentKeyOfView({ kind: 'map', index: map.index }, panes);
+            const agents = agentTilesFor(map, panes);
+            if (change !== null || key === null || !agents || agentShownRef.current.get(key) === agents.change) continue;
+            if (!agentSelectionAwaited(data.nodeId, key, agents.change)) agentDismissedRef.current.set(key, agents.change);
+        }
+    };
+    /**
+     * What a draw does of the tags on the node, given the maps *grammar* drew
+     * of *spec* in *panes*: the tags, the tiles they put back (`tilesPutBack`),
+     * and the tiles each map shows then, an agent's in place of a person's.
+     */
+    const tilesBackOn = (grammar: unknown, spec: any, panes: ViewPanes) => {
+        const tags = tagsOnView(flowNodesRef.current ?? [], data.nodeId);
+        const maps = tileMapsOf(grammar, spec, panes);
+        const before = new Map([...heldSelectsRef.current].flatMap(([key, select]) => {
+            const map = maps.find(({ index }) => selectionKeyOf(panes, { kind: 'map', index }) === key);
+            return map ? [[map.index, select] as const] : [];
+        }));
+        const agentTiles = (map: TileMap) => agentTilesFor(map, panes);
+        const putBack = tilesPutBack(tags, maps, { ofOneView: panes.length <= 1, agentTiles, before });
+        const shown = maps.flatMap((map) => {
+            const numbers = agentTiles(map)?.numbers ?? putBack.back.find((back) => back.map === map)?.numbers ?? [];
+            return numbers.length > 0 ? [{ map, numbers }] : [];
+        });
+        return { tags, putBack, shown };
+    };
+    /**
+     * Light the tiles each map of the last draw shows selected (`tilesLit`):
+     * they are rows of no table, so they need no input. What a map receives
+     * counts only while it is newer than the map's own selection: not when no
+     * linked view sent anything since a person picked tiles there, nor when the
+     * map holds tiles and every linked view told its selection by itself.
+     */
+    const lightTiles = () => {
+        const grammar = grammarRef.current;
+        const panes = panesRef.current;
+        const maps = tileMapsOf(grammar, specRef.current, panes);
+        if (maps.length === 0) return;
+        const incoming = (dataRef.current as any).interactions;
+        const { whole, byView } = receivedByView<IncomingSelection & { toView?: string; byItself?: boolean }>(
+            Array.isArray(incoming) ? incoming : [], panes,
+        );
+        if (litRef.current.grammar !== grammar) litRef.current = { grammar, lit: new Map() };
+        const { lit } = litRef.current;
+        lightViews(grammar, maps.flatMap((map): LitView[] => {
+            const view = { kind: 'map' as const, index: map.index };
+            const key = selectionKeyOf(panes, view);
+            const own = heldSelectsRef.current.get(key);
+            const received = [...whole, ...(byView.get(`map:${map.index}`) ?? [])];
+            const older = receivedAtPickRef.current.get(key) === incoming
+                || (isTileSelect(own) && holdsSelection(own) && received.every(({ byItself }) => byItself));
+            const agents = agentTilesFor(map, panes);
+            const positions = tilesLit(map, {
+                agents: agents && agentShownRef.current.get(agentKeyOfView(view) ?? '') === agents.change ? agents : null,
+                received: older ? [] : received,
+                own,
+            });
+            const tiles: LitView = { kind: 'tiles', index: map.index, title: map.title, positions: positions ?? [] };
+            // A selection too large to name stays as it was picked, until another is lit in its place.
+            return positions === null && !lit.has(litKey(tiles)) ? [] : [tiles];
+        }), lit);
     };
 
     // The entries put in, replaced or taken off as the dataflow's doc brings
@@ -1089,10 +1237,11 @@ export const useAutkGrammarBehavior = (
     // (`cancelled`), and whether it let the node's last drawing go as it
     // started (`letLastGo`), as one that ends so lets its own go. Whether it
     // still waits for the links to its map tiles (`awaitsTiles`), and whether
-    // a stop ended it there (`stopped`, setOutputFromOutside).
+    // a stop ended it there (`stopped`, setOutputFromOutside). Whether it told
+    // what the node's tags keep, as a drawing does as it draws (`tagsTold`).
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
-        letLastGo: boolean; awaitsTiles: boolean; stopped: boolean;
+        letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean;
     };
     const drawingRef = useRef<Drawing | null>(null);
     // A drawing no longer wanted: its node left the page, or a document that
@@ -2044,6 +2193,9 @@ export const useAutkGrammarBehavior = (
                 // place: while it waits for the device it holds no place
                 // (autkMapDevice).
                 if (maps.length > 0) await awaitMapDevice(signal);
+                // What places the tiles selected again on a map in its CRS,
+                // for the map to be framed on them (below).
+                const core = autkTilePicks(spec).length > 0 ? await import('@urban-toolkit/autk-core') : null;
                 // A node that left the page while its data loaded has no
                 // canvas to draw on: its run ends here (see mountedRef).
                 if (leftPage()) return;
@@ -2172,13 +2324,19 @@ export const useAutkGrammarBehavior = (
                 // A raster whose edges cannot be bled is drawn as autk-map drew
                 // it, and the person is told.
                 bleedRasterEdges(grammar, spec, reportMapProblem);
-                // Each map is framed on its layers, then turned by the camera
+                // Each map is framed on its layers and the map tiles this draw
+                // selects on it again, then turned by the camera
                 // its own entry writes, through the grammar's applyCamera,
                 // and plays its camera's tour from there, through the
                 // grammar's playCameraMotion (autkMapView). What fails later,
                 // on a map's R key or once a hidden map is shown, is told to
                 // the person (reportMapProblem).
                 attachSpecCameras(grammar, spec, applyCamera, playCameraMotion);
+                if (!preview) letTaggedTilesStay(grammar, spec, panes);
+                // The tiles the tags put back, while each map has the click its
+                // document gives it: a Map Editor node at work takes it below,
+                // and those tiles light once the node gives it back.
+                const { tags, putBack, shown } = tilesBackOn(grammar, spec, panes);
                 try {
                     // The node's resize may have come while the run loaded,
                     // when it saw only the last run's maps: each map of this
@@ -2186,6 +2344,10 @@ export const useAutkGrammarBehavior = (
                     // a map in terrain mode whose fit may be for another size
                     // is marked to be fit again (autkMapView).
                     sizeMapsToCanvas(grammar, resizedWhileLoading);
+                    for (const { map, numbers } of core ? shown : []) {
+                        const drawn = grammarMaps(grammar)[map.index];
+                        showsTilesIn(drawn, core!.reprojectBounds(tilesBounds(numbers, map.zoom), 'EPSG:4326', drawn.workspaceCrs));
+                    }
                     if (keepView && keptViewsRef.current) keepMapViews(grammar, keptViewsRef.current, panes, reportMapProblem);
                     else frameMaps(grammar, reportMapProblem);
                 } catch (err) {
@@ -2302,11 +2464,21 @@ export const useAutkGrammarBehavior = (
 
                     // A pick is on the layer it names, by its title, else its
                     // table, on the map its `mapId` names, whichever layer
-                    // picks by then. One on a layer the document does not
-                    // list, a basemap's tiles, selects nothing (autkMapState
-                    // `pickOn`). A brush is the plot's its `plotId` names; one
-                    // that names none is the first plot's.
+                    // picks by then. One on a basemap names map tiles, which
+                    // are rows of no table: its select holds their ids
+                    // (autkMapState `tilesPickedOn`). One on any other layer
+                    // the document does not list selects nothing (`pickOn`).
+                    // A brush is the plot's its `plotId` names; one that
+                    // names none is the first plot's.
                     const off1 = grammar.interactions.on('map:picking', ({ mapId, layerId, selection }) => {
+                        const tiles = tilesPickedOn(grammar, spec, mapId, layerId, panes);
+                        if (tiles) {
+                            const view = { kind: 'map' as const, index: tiles.index };
+                            receivedAtPickRef.current.set(selectionKeyOf(panes, view), (dataRef.current as any).interactions);
+                            personPicked(view);
+                            sendOwnSelection({ [EDIT_SELECTION]: tilesTold(selection, tiles.zoom) }, view);
+                            return;
+                        }
                         const picked = pickOn(grammar, spec, mapId, layerId, panes);
                         if (picked) emitInteraction(selection, picked.table, { kind: 'map', index: picked.index, entry: picked.entry });
                     });
@@ -2322,42 +2494,56 @@ export const useAutkGrammarBehavior = (
                 // The map or plot drawn again shows none of the pick or brush
                 // this node sent before: it says so, as a Vega chart does when
                 // it compiles (hook/useVega.ts), so the views linked to it stop
-                // showing that selection too. A draw for a Map Editor node's
-                // edit keeps it: the pick stays to edit again, and lights up
+                // showing that selection too. The map tiles that the tags on
+                // the node hold come back selected (autkTileSelection
+                // `tilesPutBack`), as a chart's point selection does, and it
+                // says those too. A draw for a Map Editor node's edit keeps
+                // every selection: the pick stays to edit again, and lights up
                 // on the new map below.
-                // Each view's: every select that held a selection is sent
-                // empty, under the key it was sent under, marked as the draw's
-                // (DRAWN_AGAIN).
+                // One report tells each view's: the tiles put back, and every
+                // other select that held a selection empty, under the key it
+                // was sent under, marked as the draw's (DRAWN_AGAIN).
                 // An agent's selection one held is told so marked, as no
                 // person's: the draw puts it back below (settleAgentSelections).
-                const lost = preview ? [] : [...heldSelectsRef.current].filter(([, select]) => holdsSelection(select));
-                const emptied = lost.map(([key, select]): [string, AutkSelect] => [key, {
-                    type: VisInteractionType.UNDETERMINED,
-                    data: [],
-                    priority: 1,
-                    source: NodeType.AUTK_GRAMMAR,
-                    layerRef: select.layerRef,
-                    [DRAWN_AGAIN]: true,
-                    ...(agentChangeOfSelect(select) !== null ? agentMark(null) : {}),
-                }]);
-                if (!preview) heldSelectsRef.current = new Map();
-                if (emptied.length > 0) {
-                    const d = dataRef.current;
-                    d.interactionsCallback?.(Object.fromEntries(emptied), d.nodeId);
-                }
-                // The new views show no agent's selection yet, nor the select
-                // one went back to: each entry goes back in them, and a
-                // person's pick that took its place is gone with the draw.
-                if (!preview) {
+                const keys = panes.map((pane) => selectionKeyOf(panes, pane));
+                const after = preview ? null : selectsAfterDraw(
+                    heldSelectsRef.current, putBack, keys, ({ index }) => selectionKeyOf(panes, { kind: 'map', index }),
+                );
+                if (after) {
+                    // What the linked views sent before a pick counts again
+                    // where this draw lost the pick.
+                    for (const [key, select] of heldSelectsRef.current) {
+                        if (holdsSelection(select) && !after.held.has(key)) receivedAtPickRef.current.delete(key);
+                    }
+                    heldSelectsRef.current = after.held;
+                    if (after.emptied.length > 0 || after.held.size > 0) tell(after.told);
+                    // More tiles than a select names light here: from then on
+                    // it says how many they are, and not which.
+                    for (const { map, numbers } of putBack.back) {
+                        if (numbers.length > SELECTION_ID_CAP) grammarMaps(grammar)[map.index]?.setSelection?.(map.title, numbers);
+                    }
+                    // The new views show no agent's selection yet, nor the select
+                    // one went back to: each entry goes back in them. A person's
+                    // pick of rows that took its place is gone with the draw,
+                    // and one of map tiles keeps it, as on a chart.
                     agentShownRef.current.clear();
                     agentBeforeRef.current.clear();
-                    agentDismissedRef.current.clear();
+                    for (const key of [...agentDismissedRef.current.keys()]) {
+                        const view = agentViewOf(key), entry = agentEntriesRef.current[key];
+                        if (!view || !entry || !agentTilesIn(view, entry)) agentDismissedRef.current.delete(key);
+                    }
                     agentRestoredRef.current.clear();
+                    lostSelectsRef.current = after.emptied.filter(([key]) => keys.includes(key));
                 }
-                const keys = panes.map((pane) => selectionKeyOf(panes, pane));
-                lostSelectsRef.current = emptied.filter(([key]) => keys.includes(key));
                 settleAgentRef.current(true);
                 lostSelectsRef.current = [];
+                // The tags that hold what came back stay as they are, and the
+                // others are emptied (autkViewBehavior), in the same moment as
+                // the flow is told, so no node reads a tag without its tiles.
+                if (after) {
+                    if (drawing) drawing.tagsTold = true;
+                    onTagsKeptRef.current?.(tileReadsKept(tags, after.told), toldRef.current);
+                }
 
                 // A node that only draws its input hands on what it was fed, as
                 // it came: the edits a Map Editor node feeding it made, as its
@@ -2695,6 +2881,8 @@ export const useAutkGrammarBehavior = (
                 ? queued
                 : { spec: text, preview: preview && (queued?.preview ?? true) };
             pendingSpecRef.current = pending;
+            // What the node's tags keep is that run's own drawing's to tell.
+            if (!preview) onTagsKeptRef.current?.(null);
             // The drawing under way is no longer wanted when a run's document
             // waits behind it, or a redraw's behind a redraw, that will draw
             // in its place: one that passes the checks the run makes before
@@ -2715,10 +2903,11 @@ export const useAutkGrammarBehavior = (
         runningRef.current = true;
         inputProblemRef.current = null;
         let settled = false;
+        let failed = false;
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
-            letLastGo: false, awaitsTiles: false, stopped: false,
+            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: false,
         };
         drawingRef.current = drawing;
         // The run as the provenance drawer lists it, once, as it ends (#860). A
@@ -2738,6 +2927,7 @@ export const useAutkGrammarBehavior = (
             // no longer wanted (supersede), whatever it had done by then.
             if (leftPage() || drawing.cancelled || drawing.cancel.signal.aborted) return;
             if (o.code === 'success' || o.code === 'error') settled = true;
+            if (o.code === 'error') failed = true;
             if (preview) return;
             // Nor does a drawing a run reached the node during: the drawing
             // that run's document starts gives the node its outcome, and is
@@ -2775,6 +2965,17 @@ export const useAutkGrammarBehavior = (
             if (drawing.cancelled || drawing.cancel.signal.aborted) {
                 listRun(drawing.stopped ? 'error' : 'replaced');
                 if (drawing.letLastGo && !leftPage()) letLastDrawingGo(keepsView || editFedRef.current);
+            }
+            // A drawing that told nothing of the node's tags as it drew tells
+            // it now, but one a newer run replaced, whose own drawing does.
+            // When it failed, or a stop ended it, the tags that hold map tiles
+            // stay, for the next draw to put back: a document it refuses, or a
+            // browser without WebGPU, takes nobody's tiles. Maps drawn before
+            // it that it left on the page show what the node told last.
+            const replaced = !drawing.stopped && (drawing.cancelled || drawing.cancel.signal.aborted);
+            if (!preview && !drawing.tagsTold && !replaced && !leftPage()) {
+                const tags = failed || drawing.stopped ? tagsOnView(flowNodesRef.current ?? [], data.nodeId) : [];
+                onTagsKeptRef.current?.(tileReadsHeld(tags), drawing.letLastGo ? undefined : toldRef.current);
             }
         } finally {
             runningRef.current = false;
@@ -2822,7 +3023,8 @@ export const useAutkGrammarBehavior = (
     // the map's other layers, and the layer an action works on, or the one
     // shown alone, is the one that picks, so the map lights the node's pick
     // and a rule's matches there. Each layer is back as it was when the node
-    // stops asking.
+    // stops asking, and the map tiles picked before with it, which autk-map
+    // lets go of as another layer picks.
     useEffect(() => {
         if (!editFed) return;
         const apply = () => {
@@ -2837,6 +3039,7 @@ export const useAutkGrammarBehavior = (
                 ?? (solo !== null || picking !== null ? snapshotBeforeSolo(grammarRef.current, index) : null);
             soloRef.current = solo !== null || picking !== null ? { solo, picking, before } : null;
             showAsEditsAsk(grammarMaps(grammarRef.current)[index], { map: mapEntries(specRef.current)[index] }, current, before);
+            lightTiles();
         };
         apply();
         return onMapSession(data.nodeId, apply);
@@ -2882,7 +3085,11 @@ export const useAutkGrammarBehavior = (
     // carries it on to the views the node's `links` join it to. So the grammar
     // is asked only for the views whose rows changed, every clear before any
     // light (autkViews `lightViews`).
+    //
+    // The map tiles a map shows selected are no rows: they light first, on a
+    // node with no input too (`lightTiles`).
     const syncHighlights = async () => {
+        lightTiles();
         const grammar = grammarRef.current;
         const spec    = specRef.current;
         const current = dataRef.current;

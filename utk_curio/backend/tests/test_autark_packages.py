@@ -24,7 +24,7 @@ package of its own.
 The Autark packages, all but autk-grammar, which is released on its own, are
 one release, 5.0.0, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
 map on demand (adapters/node/autkMapDrawing). autk-grammar is one exact
-release, 5.7.4, which drives autk-map and autk-db by their Autark 5 names
+release, 5.7.5, which drives autk-map and autk-db by their Autark 5 names
 (``setSelection``, ``activeClickLayer``, ``MapEvent.CLICK``, a workspace's
 ``crs``), takes 5.0.0 through its range, ``^5.0.0``, and whose maps'
 ``showUi`` takes an object, which hides a map's legend or its layer menu
@@ -49,10 +49,12 @@ frontend for the public calls Curio's map node and compute step use in place
 of the grammar's private fields: a host's own adapters around a run's
 (``wrapComputeAdapter``, ``wrapDataAdapter``), the steps of a run on a
 database the host owns (``createComputeSteps``) and what a run handed each map
-layer (``mapLayer``'s ``collection``); and 5.7.4 or later, in both trees, whose
+layer (``mapLayer``'s ``collection``); 5.7.4 or later, in both trees, whose
 map layers draw three bands of a raster in true color (``rgbBands``), whose
 camera reads a ``zoom`` as a web map's zoom level, and whose ``osm`` sources
-read their tag sets from an extract too.
+read their tag sets from an extract too; and 5.7.5 or later, in both trees,
+whose basemaps hand autk-map a layer's selection keys (``isPick``,
+``pickedComps``) and the zoom of the tiles a pick selects (``pickZoom``).
 """
 from __future__ import annotations
 
@@ -89,7 +91,7 @@ AUTARK_VERSION = "5.0.0"
 #: The one release of autk-grammar, in both trees: it drives autk-map and
 #: autk-db by their Autark 5 names, takes ``AUTARK_VERSION`` through
 #: its range (``^5.0.0``), and its maps' ``showUi`` takes an object.
-GRAMMAR_VERSION = "5.7.4"
+GRAMMAR_VERSION = "5.7.5"
 
 #: The Autark packages Curio vendors until Autark releases their changes:
 #: autk-db 5.0.0-curio.1, release 5.0.0 with urban-toolkit/autark#161, and
@@ -200,6 +202,11 @@ GRAMMAR_HOST_CALLS_RELEASE = (5, 6, 0)
 #: the distance Curio's zoom e2e tests measure, and whose ``osm`` sources read
 #: their tag sets from a ``.osm.pbf`` extract as well as from Overpass.
 GRAMMAR_TRUE_COLOR_RELEASE = (5, 7, 4)
+
+#: The first autk-grammar release whose basemaps take the keys people select a
+#: map's tiles by, and hand them to autk-map: ``isPick``, ``pickedComps`` and
+#: ``pickZoom``.
+GRAMMAR_TILE_PICKS_RELEASE = (5, 7, 5)
 
 
 def _read(path: Path) -> dict:
@@ -497,6 +504,40 @@ def test_the_grammar_draws_true_color_and_reads_a_zoom_as_a_web_maps(tree):
             f"is the first that does"
         )
     assert spec == version, f"the {tree} package.json takes autk-grammar {spec}, its lockfile {version}"
+
+
+@pytest.mark.parametrize("tree", sorted(TREES))
+def test_the_grammar_takes_the_keys_people_select_a_basemaps_tiles_by(tree):
+    """Both trees take autk-grammar 5.7.5 or later, the same release: a node's
+    basemap says that people select its tiles (``isPick``), which are selected
+    as the map is drawn (``pickedComps``), and their zoom (``pickZoom``)."""
+    root, _packages = TREES[tree]
+    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
+    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    for what, held in (("package.json", spec), ("lockfile", version)):
+        assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_TILE_PICKS_RELEASE, (
+            f"the {tree} {what} takes autk-grammar {held!r}, whose basemaps take no isPick, pickedComps or pickZoom: "
+            f"5.7.5 is the first whose do"
+        )
+    assert spec == version, f"the {tree} package.json takes autk-grammar {spec}, its lockfile {version}"
+
+
+def test_the_grammar_draws_with_the_one_copy_of_autk_map_whose_tiles_can_be_selected():
+    """autk-grammar's own range of autk-map, ``^5.0.0``, takes the 5.0.0 on
+    npm, whose tiles cannot be selected: with it a run refuses ``isPick`` on a
+    basemap. The copy the frontend's lockfile gives the grammar, one in the
+    grammar's own ``node_modules`` before the tree's, is the vendored one, and
+    the tree holds no other."""
+    entries = _read(FRONTEND / "package-lock.json")["packages"]
+    trees = "node_modules/@urban-toolkit/autk-map"
+    grammars = f"node_modules/@urban-toolkit/{GRAMMAR}/{trees}"
+    taken = entries.get(grammars) or entries.get(trees) or {}
+    vendored = VENDORED["autk-map"]
+    assert (taken.get("version"), taken.get("integrity")) == (vendored["version"], vendored["integrity"]), (
+        f"the frontend lockfile gives autk-grammar autk-map {taken.get('version')}, not the vendored {vendored['version']}: "
+        f"the grammar would refuse isPick on a basemap"
+    )
+    assert _autark_copies(entries)["autk-map"] == [trees]
 
 
 def test_the_frontend_keeps_only_the_vendored_packages_and_their_readme():

@@ -6,7 +6,9 @@
  * features by the layer's id column, and is read back by it.
  */
 import { mapSession, onMapSession, publishMapSession, type MapEditSession } from "../../utils/editFeatures/mapEditBus";
+import { autkSelectionKey } from "../../utils/autkSelects";
 import { editSelection, selectedIdsIn, toggledIds } from "../../utils/editFeatures/mapEditSelection";
+import { tileSelect } from "../../utils/references/tileSelections";
 
 const session = (interactionId: string): MapEditSession => ({
   interactionId,
@@ -50,4 +52,21 @@ test("a selection names the picked features by the layer's id column, on the map
   // A shift-click adds, or takes out.
   expect(toggledIds([119], 136)).toEqual([119, 136]);
   expect(toggledIds([119, 136], 119)).toEqual([136]);
+});
+
+test("a pick of the map's tiles picks no feature, and clears none, though the features hold the ids of tiles", () => {
+  const features = ["3/1/0", "3/2/0"].map((id) => ({ id, properties: { tile_id: id } }));
+  const anyLayer = () => true;
+  const map = (details: object) => [{ nodeId: "map", details, priority: 1 }];
+  // As a pick on the features' own layer picks them.
+  expect(selectedIdsIn(map(editSelection(["3/1/0"], "tile_id", "tiles")), anyLayer, features)).toEqual(["3/1/0"]);
+  for (const numbers of [[1], []]) {
+    expect(selectedIdsIn(map({ autk_selection: { ...tileSelect(numbers, 3), priority: 1 } }), anyLayer, features)).toBeNull();
+  }
+  // Of a map of several views, the pick on another view's features is read beside it.
+  const views = {
+    [autkSelectionKey("photo")]: { ...tileSelect([2], 3), priority: 1 },
+    [autkSelectionKey("tiles")]: { ...editSelection(["3/1/0"], "tile_id", "tiles").autk_selection, priority: 0 },
+  };
+  expect(selectedIdsIn(map(views), anyLayer, features)).toEqual(["3/1/0"]);
 });

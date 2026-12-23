@@ -3,7 +3,8 @@
  * agent that reads `externalSelection` carries, for each view on screen that
  * holds a selection, its node, its view, the field that names its rows, how
  * many rows and up to 200 of their keys (`viewSelections.liveSelections`),
- * from the latest selection each view made, read over the rows it holds.
+ * from the latest selection each view made, read over the rows it holds. On a
+ * map whose tiles people select, how many tiles, and up to 200 of their ids.
  */
 jest.mock("../../registry/nodeRegistry", () => ({
   getPaletteNodeTypes: () => [],
@@ -13,6 +14,7 @@ jest.mock("../../registry/nodeRegistry", () => ({
 import { NodeType, VisInteractionType } from "../../constants";
 import { composeAgentRunContext, type AgentAttachment } from "../../services/agents";
 import { objectRows } from "../../utils/selectionMatch";
+import { tileSelect } from "../../utils/references/tileSelections";
 import {
   LIVE_SELECTION_KEYS,
   liveSelections,
@@ -111,6 +113,52 @@ describe("each view's live selection", () => {
   });
 });
 
+describe("the live selection of a map's tiles", () => {
+  /** *count* tiles of zoom 17 in one row, from its first, and the select a pick of them makes. */
+  const tiles = (count: number) => Array.from({ length: count }, (_, x) => `17/${x}/0`);
+  const picked = (count: number, more: object = {}) => ({
+    ...tileSelect(Array.from({ length: count }, (_, x) => x), 17), priority: 1, source: NodeType.AUTK_GRAMMAR, ...more,
+  });
+
+  beforeEach(() => {
+    // A map that draws no layer hands over no rows.
+    provideViewRows("photo", () => null);
+  });
+
+  test("says how many there are and names the first, by tile_id, though the map holds no rows", async () => {
+    recordViewSelection("photo", { autk_selection: picked(3) });
+    expect(await liveSelections()).toEqual([{ node: "photo", field: "tile_id", tiles: 3, keys: tiles(3) }]);
+    recordViewSelection("photo", { autk_selection: picked(LIVE_SELECTION_KEYS + 50) });
+    expect(await liveSelections()).toEqual([
+      { node: "photo", field: "tile_id", tiles: LIVE_SELECTION_KEYS + 50, keys: tiles(LIVE_SELECTION_KEYS) },
+    ]);
+  });
+
+  test("says how many there are when they are too many to name", async () => {
+    recordViewSelection("photo", { autk_selection: picked(16384) });
+    expect(await liveSelections()).toEqual([{ node: "photo", field: "tile_id", tiles: 16384, keys: [] }]);
+  });
+
+  test("stands beside the rows selected in another view of the node", async () => {
+    recordViewSelection("views", {
+      "autk_selection@photo": picked(2, { priority: 0 }),
+      "autk_selection@greens": autarkPick("parks", [0, 1], 1),
+    });
+    expect(await liveSelections()).toEqual([
+      { node: "views", view: "photo", field: "tile_id", tiles: 2, keys: tiles(2) },
+      { node: "views", view: "greens", field: "osm_id", rows: 2, keys: [201, 202] },
+    ]);
+  });
+
+  test("is none when no tile is selected, on a map no longer on the canvas, or an agent's", async () => {
+    recordViewSelection("photo", { autk_selection: picked(0) });
+    recordViewSelection("gone", { autk_selection: picked(3) });
+    expect(await liveSelections()).toEqual([]);
+    recordViewSelection("photo", { autk_selection: picked(3, { agentChange: "change-1" }) });
+    expect(await liveSelections()).toEqual([]);
+  });
+});
+
 describe("the message's context", () => {
   const attachment = (reads: string[]): AgentAttachment => ({
     attachmentId: "a1",
@@ -135,6 +183,10 @@ describe("the message's context", () => {
 
     expect(composeAgentRunContext(attachment(["externalSelection"]), { ...canvas, selections })).toBe(
       'Selections in the user\'s views: [{"node":"chart","field":"zip","rows":1,"keys":["60602"]}]',
+    );
+    const photo = [{ node: "photo", field: "tile_id", tiles: 16384, keys: [] }];
+    expect(composeAgentRunContext(attachment(["externalSelection"]), { ...canvas, selections: photo })).toBe(
+      'Selections in the user\'s views: [{"node":"photo","field":"tile_id","tiles":16384,"keys":[]}]',
     );
     expect(composeAgentRunContext(attachment(["externalSelection"]), { ...canvas, selections: [] })).toBeNull();
     expect(composeAgentRunContext(attachment(["externalSelection"]), canvas)).toBeNull();

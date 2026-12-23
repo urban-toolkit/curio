@@ -2,7 +2,7 @@
  * Choosing a starter Autark document from the input: the counterpart of the
  * Vega-Lite ladder, offered the same way (hook/useStarterSpec).
  */
-import { autkMapTiles } from "../../contracts/autkGrammar";
+import { autkMapTiles, autkTilePicks } from "../../contracts/autkGrammar";
 import {
   AUTK_STARTER_RULES,
   autkStarterText,
@@ -109,8 +109,8 @@ describe("autkStarterText", () => {
 
 describe("the starter of a photo its service gives as map tiles", () => {
   const box = { type: "Polygon", coordinates: [[[-88, 41], [-87, 41], [-87, 42], [-88, 42], [-88, 41]]] };
-  /** The one row of such a photo: the box it covers, its finest zoom, and no file. */
-  const ROW = { relpath: "county", name: "county", ext: "tiles", kind: "raster", zoom: 19, bytes: 0 };
+  /** The one row of such a photo: the box it covers, the zoom nodes read it at, and no file. */
+  const ROW = { relpath: "county", name: "county", ext: "tiles", kind: "raster", zoom: 17, bytes: 0 };
   const rows = (...properties: Record<string, unknown>[]) => ({
     type: "FeatureCollection",
     features: properties.map((each) => ({ type: "Feature", geometry: box, properties: each })),
@@ -120,9 +120,9 @@ describe("the starter of a photo its service gives as map tiles", () => {
     schema: { relpath: "str", name: "str", ext: "str", kind: "str", zoom: "int64", bytes: "int64", geometry: "geometry" },
     ...over,
   });
-  /** The map of the photo *input* brings. */
-  const mapOf = (input: string) => ({
-    map: { basemap: { source: { urlTemplate: input, attribution: "" } }, layerRefs: [] },
+  /** The map of the photo *input* brings, whose tiles people select at *zoom*. */
+  const mapOf = (input: string, zoom = 17) => ({
+    map: { basemap: { source: { urlTemplate: input, attribution: "" }, isPick: true, pickZoom: zoom }, layerRefs: [] },
   });
   const colored = [expect.objectContaining({ dataRef: "input_0", getFnv: "zoom" })];
 
@@ -131,6 +131,21 @@ describe("the starter of a photo its service gives as map tiles", () => {
     expect(doc(text)).toEqual(mapOf("input_0"));
     expect(text).toBe(JSON.stringify(mapOf("input_0"), null, 2));
     expect(autkMapTiles(doc(text))).toEqual([{ path: "map", input: "input_0" }]);
+  });
+
+  test("lets people select its tiles, at the zoom its row says", () => {
+    const written = doc(autkStarterText({ frames: [photo({ payload: rows({ ...ROW, zoom: 16 }) })] }));
+    expect(written).toEqual(mapOf("input_0", 16));
+    expect(autkTilePicks(written)).toEqual([{ index: 0, zoom: 16 }]);
+  });
+
+  test("leaves the zoom of its tiles to the photo when its row says none", () => {
+    const { zoom: _zoom, ...unsaid } = ROW;
+    for (const row of [unsaid, { ...ROW, zoom: null }, { ...ROW, zoom: "17" }, { ...ROW, zoom: 17.5 }]) {
+      const written = doc(autkStarterText({ frames: [photo({ payload: rows(row) })] }));
+      expect(written.map).toEqual({ basemap: { source: { urlTemplate: "input_0", attribution: "" }, isPick: true }, layerRefs: [] });
+      expect(autkTilePicks(written)).toEqual([{ index: 0, zoom: null }]);
+    }
   });
 
   test("names the photo's input, whatever its layer is called and wherever it is among the inputs", () => {
@@ -143,7 +158,7 @@ describe("the starter of a photo its service gives as map tiles", () => {
   test("is told by the row alone: another file's row, several rows and one row of a longer table are layers", () => {
     for (const payload of [
       rows({ ...ROW, ext: "tif", name: "tiles", kind: "tiles" }),
-      rows({ relpath: "tiles", zoom: 19 }),
+      rows({ relpath: "tiles", zoom: 17 }),
       rows(ROW, ROW),
     ]) {
       expect(doc(autkStarterText({ frames: [photo({ payload })] }))).toEqual({ map: { layerRefs: colored } });
@@ -177,7 +192,10 @@ describe("the starter of a photo its service gives as map tiles", () => {
     ];
     for (const [others, layerRefs] of cases) {
       expect(doc(autkStarterText({ frames: others }))).toEqual({ map: { layerRefs } });
-      expect(doc(autkStarterText({ frames: [photo(at(0)), ...others] }))).toEqual(under(layerRefs));
+      const written = doc(autkStarterText({ frames: [photo(at(0)), ...others] }));
+      expect(written).toEqual(under(layerRefs));
+      // None of them takes the picks from the photo's tiles.
+      expect(autkTilePicks(written)).toEqual([{ index: 0, zoom: 17 }]);
     }
     expect(doc(autkStarterText({ frames: [zones(0), photo(at(1))] }))).toEqual(under([byPop], "input_1"));
   });
