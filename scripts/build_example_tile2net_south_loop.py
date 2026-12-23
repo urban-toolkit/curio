@@ -51,7 +51,7 @@ OSM = "loop-osm"
 AGAINST = "against-osm"
 OSM_MAP = "osm-map"
 BY_LINE = "loop-labels"
-WALK = "walk"
+WALK = "loop-walk"
 NETWORK = "network-map"
 EXPORT = "network-file"
 
@@ -436,7 +436,7 @@ assert SIDEWALKS_CODE.count("tiles=None") == 1, "Extract Sidewalks names its til
 SIDEWALKS_CODE = SIDEWALKS_CODE.replace("tiles=None", "tiles=[!! selection blocks !!]")
 EXPORT_CODE = (REPO / "packages" / "curio.builtin@1" / "sources" / "data-export.py").read_text(encoding="utf-8")
 EXPORT_WIDGETS = [
-    {"name": "file_name", "type": "text", "label": "File name", "default": "south-loop-sidewalks"},
+    {"name": "file_name", "type": "text", "label": "File name", "default": "south-loop"},
     {"name": "part", "type": "text", "label": "Part", "default": ""},
 ]
 

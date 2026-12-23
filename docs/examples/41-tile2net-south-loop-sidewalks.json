@@ -454,7 +454,7 @@
         "title": "Labels by line"
       },
       {
-        "id": "walk",
+        "id": "loop-walk",
         "type": "curio.builtin/python-computation",
         "x": 1935,
         "y": 2620,
@@ -545,7 +545,7 @@
               "name": "file_name",
               "type": "text",
               "label": "File name",
-              "default": "south-loop-sidewalks"
+              "default": "south-loop"
             },
             {
               "name": "part",
@@ -637,10 +637,10 @@
         "targetHandle": "in"
       },
       {
-        "id": "reactflow__edge-sidewalksout-walkin",
+        "id": "reactflow__edge-sidewalksout-loop-walkin",
         "source": "sidewalks",
         "sourceHandle": "out",
-        "target": "walk",
+        "target": "loop-walk",
         "targetHandle": "in"
       },
       {
@@ -665,8 +665,8 @@
         "targetHandle": "in_2"
       },
       {
-        "id": "reactflow__edge-walkout-network-mapin_3",
-        "source": "walk",
+        "id": "reactflow__edge-loop-walkout-network-mapin_3",
+        "source": "loop-walk",
         "sourceHandle": "out",
         "target": "network-map",
         "targetHandle": "in_3"
