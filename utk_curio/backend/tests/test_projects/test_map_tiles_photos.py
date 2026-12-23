@@ -164,6 +164,14 @@ def _got(client, sandbox, route: str, name: str, **how) -> dict:
     return answer.get_json()
 
 
+def _on_its_page(client, token: str, item: dict):
+    """The address for maps the page of the dataset *item* shows, read under
+    the sign-in *token*."""
+    told = client.get(f"/api/discovery/collections/{item['id']}", headers=tiles.auth(token))
+    assert told.status_code == 200, told.get_data(as_text=True)
+    return told.get_json()["mapAddress"]
+
+
 def _refused(client, sandbox, route: str, name: str, **how) -> tuple:
     """What the page is refused with for the table *name*."""
     return _refusal(_with_no_file_opened(client, sandbox, route, name, **how))
@@ -190,7 +198,8 @@ def test_a_map_gets_the_services_own_address(client, alice, flow, sandbox, sourc
 
 @pytest.mark.parametrize("source", sorted(ASKED_AT))
 def test_every_photo_of_the_catalog_is_drawn_from_its_own_service(client, alice, flow, sandbox, monkeypatch, source):
-    """A map asks it for the very picture a node downloads."""
+    """A map asks it for the very picture a node downloads, at the address the
+    photo's page shows."""
     monkeypatch.setenv(discovery_storage.ENV_ROOT, str(tiles.REPO / "discovery"))
     user, token = alice
     folder = discovery_storage.discovery_root() / source
@@ -202,8 +211,10 @@ def test_every_photo_of_the_catalog_is_drawn_from_its_own_service(client, alice,
 
     said = _got(client, sandbox, _canvas(flow), "photo", token=token)
 
+    address = said.pop("urlTemplate")
+    assert _on_its_page(client, token, photo) == address
     tile_id, by_a_node = ASKED_AT[source]
-    by_a_map = S.autark_asks(said.pop("urlTemplate"), tile_id)
+    by_a_map = S.autark_asks(address, tile_id)
     assert S.asks_alike(by_a_map, by_a_node), by_a_map
     assert said == {
         "bounds": tile["bounds"], "minZoom": tile["minZoom"], "maxZoom": tile["maxZoom"], "tileSize": tile["size"],
@@ -328,6 +339,7 @@ def test_an_examples_photo_draws_for_everyone(client, guest, carol, example, san
         (_dashboard(example), VISITOR_A), (_dashboard(example), None),
     ):
         assert _got(client, sandbox, route, saved, token=signed_in) == DRAWN, (route, signed_in)
+    assert _on_its_page(client, VISITOR_A, photo) == BY_ITS_EDGES
 
 
 def test_a_photo_a_guest_added_draws_for_them_alone(client, guest, example, sandbox):
@@ -481,6 +493,7 @@ def test_a_photo_that_left_the_catalog_is_not_available(client, alice, carol, fl
         shutil.rmtree(discovery_storage.instance_root() / photo["collection"]["sourceId"])
     else:
         _source(S.photo_source(resource={"id": "another"}))
+        assert _on_its_page(client, token, photo) is None
 
     assert _refused(client, sandbox, _canvas(flow), table, token=carols) == NOT_READABLE
     tiles.pin(client, token, flow, True)

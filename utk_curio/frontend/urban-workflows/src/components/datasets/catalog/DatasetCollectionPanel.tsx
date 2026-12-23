@@ -15,6 +15,7 @@ import {
 } from "../../../services/discoveryCatalog";
 import { collectionMediaPath } from "../../../utils/collectionMedia";
 import { useAuthedObjectUrl } from "../../../utils/useAuthedObjectUrl";
+import { CopyButton } from "../../CopyButton";
 import { DetailLink } from "./DetailLink";
 import { absoluteDate, formatBytes } from "./datasetDetailHelpers";
 import styles from "./DatasetDetailPanel.module.css";
@@ -31,7 +32,8 @@ import stripStyles from "./DatasetCollectionPanel.module.css";
  * then, and the section says from where, or why the bucket cannot be read.
  *
  * A photo of map tiles has an Endpoint section in its place: which tiles its
- * service gives, and how many of them nodes brought here.
+ * service gives, and how many of them nodes brought here. The address a map
+ * asks that service at has a section of its own after it.
  */
 
 const COUNT_NOUN: Record<string, [string, string]> = {
@@ -229,8 +231,8 @@ export const CollectionStrip: React.FC<{
   );
 };
 
-/** The Collection section of the info column, or the Endpoint section of a
- *  photo of map tiles. */
+/** The Collection section of the info column, or, of a photo of map tiles, the
+ *  Endpoint section and its address for maps. */
 export const CollectionInfoSection: React.FC<{
   dataset: DatasetCatalogItem;
   status: DiscoveryCollectionStatus | null;
@@ -270,25 +272,37 @@ export const CollectionInfoSection: React.FC<{
       ["Added", dayLabel(dataset.createdAt ?? dataset.updatedAt)],
     ];
     return (
-      <div className={styles.infoSection}>
-        <p className={styles.infoSectionLabel}>Endpoint</p>
-        <dl className={styles.infoRows}>
-          {rows.map(([name, value]) =>
-            value ? (
-              <div key={name}>
-                <dt>{name}</dt>
-                <dd>{value}</dd>
-              </div>
-            ) : null,
-          )}
-        </dl>
-        <p className={stripStyles.inPlaceNote}>
-          {here
-            ? "A node downloads the tiles it reads, and they stay here for its next runs."
-            : "A node downloads the tiles it reads."}
-        </p>
-        {statusError}
-      </div>
+      <>
+        <div className={styles.infoSection}>
+          <p className={styles.infoSectionLabel}>Endpoint</p>
+          <dl className={styles.infoRows}>
+            {rows.map(([name, value]) =>
+              value ? (
+                <div key={name}>
+                  <dt>{name}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ) : null,
+            )}
+          </dl>
+          <p className={stripStyles.inPlaceNote}>
+            {here
+              ? "A node downloads the tiles it reads, and they stay here for its next runs."
+              : "A node downloads the tiles it reads."}
+          </p>
+          {statusError}
+        </div>
+        {status?.mapAddress ? (
+          <div className={styles.infoSection}>
+            <div className={stripStyles.addressHead}>
+              <p className={styles.infoSectionLabel}>Address for maps</p>
+              <CopyButton value={status.mapAddress} label="Copy address for maps" variant="labelled" text="Copy" />
+            </div>
+            <code className={styles.addressCode}>{status.mapAddress}</code>
+            <p className={stripStyles.inPlaceNote}>Maps stream it straight from its service.</p>
+          </div>
+        ) : null}
+      </>
     );
   }
 

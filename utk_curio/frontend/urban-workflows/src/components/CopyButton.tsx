@@ -15,6 +15,9 @@ export interface CopyButtonProps {
   label: string;
   /** `icon` — a bare square for a dense row; `labelled` — icon plus text. */
   variant?: "icon" | "labelled";
+  /** The text of a `labelled` one whose heading already names what is copied:
+   *  "Copy". Left out, it is *label*. */
+  text?: string;
   className?: string;
 }
 
@@ -34,6 +37,7 @@ export const CopyButton = memo(function CopyButton({
   value,
   label,
   variant = "icon",
+  text = label,
   className,
 }: CopyButtonProps) {
   const [status, setStatus] = useState<CopyStatus>("idle");
@@ -66,7 +70,8 @@ export const CopyButton = memo(function CopyButton({
     }, FEEDBACK_MS);
   }, [value, label]);
 
-  const name = status === "copied" ? "Copied" : status === "failed" ? `${label} failed` : label;
+  const says = (what: string) => (status === "copied" ? "Copied" : status === "failed" ? `${what} failed` : what);
+  const name = says(label);
   const icon =
     status === "copied" ? faCheck : status === "failed" ? faTriangleExclamation : faCopy;
 
@@ -89,7 +94,7 @@ export const CopyButton = memo(function CopyButton({
       }}
     >
       <FontAwesomeIcon icon={icon} aria-hidden />
-      {variant === "labelled" ? <span className={styles.text}>{name}</span> : null}
+      {variant === "labelled" ? <span className={styles.text}>{says(text)}</span> : null}
     </button>
   );
 });

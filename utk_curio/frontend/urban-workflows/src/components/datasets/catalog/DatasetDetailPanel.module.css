@@ -645,6 +645,15 @@
     color: var(--curio-text-primary);
 }
 
+/* A photo's address for maps: one long line, broken wherever it must be, so all
+   of it shows. */
+.addressCode {
+    composes: referenceCode;
+    display: block;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
 .referenceLocation {
     margin: 6px 0 0;
     /* Informational: the machine-specific location, which is exactly what
