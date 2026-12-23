@@ -1103,11 +1103,12 @@ export function autkSourcesFrom(
   // Editor's map shows it by goes where it does on that map, and an OSM load's
   // surface, which is known by its name, has that name read or not.
   const refs = new Set([...documentTableRefs(spec), ...sectionInputRefs(spec)]);
-  for (const { frame, also, shown } of [
-    ...read.frames.map((frame) => ({ frame, also: inputOf(frame), shown: false })),
-    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name, shown: true })),
+  for (const { frame, also } of [
+    ...read.frames.map((frame) => ({ frame, also: inputOf(frame) })),
+    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name })),
   ]) {
     const alias = aliasOf(frame, also);
+    const shown = also === frame.mapEditor?.name;
     const key = alias === null ? null : autkTableKey(frame.workspace, alias);
     const kept = became.get(frame);
     if (!alias || !key || !kept || !(refs.has(key) || (shown && frame.layerType === OSM_SURFACE))) continue;

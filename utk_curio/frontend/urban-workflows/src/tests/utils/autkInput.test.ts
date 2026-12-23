@@ -310,6 +310,9 @@ describe("autkSourcesFrom", () => {
       const on = ran.map((one, index) => ({ ...one, name: `input_${index}`, circle: 1 }));
       expect(loaded([frame({ fromBundle: true }), ...on], "input_0"))
         .toEqual(["table_osm_surface", "input_0", "table_osm_roads", "table_osm_buildings"]);
+      // Handed on under the names they give themselves, which no map shows.
+      const own = ["input_0", "input_1"].map((name, index) => shown(name, { index, circle: index, name: `own_${index}` }));
+      expect(loaded(own, "input_0", "input_1")).toEqual(["input_0", "input_1"]);
     });
   });
 
