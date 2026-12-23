@@ -21,7 +21,7 @@
  * same way (*onSelection*). Every action becomes an entry of the node's edit
  * log, through *onEdit*.
  */
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SelectionId } from "../../utils/references/selectionTags";
 import {
   NEW_LAYER_KEY,
@@ -58,7 +58,7 @@ import {
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
 import { useLayerPlacings } from "../../utils/editFeatures/layerCoordinates";
 import {
-  editMap, editMapLayer, editMapLayerId, publishMapSession, type MapEditMode, type ReshapedPart,
+  editMap, editMapLayer, editMapLayerId, onMapSession, publishMapSession, type MapEditMode, type ReshapedPart,
 } from "../../utils/editFeatures/mapEditBus";
 import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
@@ -410,12 +410,18 @@ export default function LayerWorkbench({
   const partsToRemove = pickedRows.some((row) => partsOf(row.geometry).length > 1);
   // A line drawn in Add ends on the corners near its ends, unless Snap ends to corners is off.
   const snapping = action === "add" && kind === "lines" && snap;
-  /** The table each surface's map draws the layer worked on under. */
-  const tables = active ? surfaces.map((surface) => mapTableName(
-    active.table ?? active.name, !!active.newLayer || !!active.ownName, { ...surface, circles }, frames,
-    (name) => editMapLayer(editMap(surface.mapId), editMapLayerId(surface.mapId, name)) !== null,
-  )) : [];
-  const tablesKey = JSON.stringify(tables);
+  /** The table each surface's map draws the layer worked on under, read again when one of the maps draws. */
+  const tablesKey = useSyncExternalStore(
+    (listener) => {
+      const ends = surfaces.map((surface) => onMapSession(surface.mapId, listener));
+      return () => ends.forEach((end) => end());
+    },
+    () => JSON.stringify(active ? surfaces.map((surface) => mapTableName(
+      active.table ?? active.name, !!active.newLayer || !!active.ownName, { ...surface, circles }, frames,
+      (name) => editMapLayer(editMap(surface.mapId), editMapLayerId(surface.mapId, name)) !== null,
+    )) : []),
+  );
+  const tables: string[] = JSON.parse(tablesKey);
 
   // A pick on a map: the map's selection, which the interaction edge carries
   // here, replaces the pick, read on the layer worked on by its id column; a

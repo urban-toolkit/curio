@@ -341,12 +341,30 @@ test("on a map's second circle, the table after one with no shapes is picked and
   }));
 });
 
+/** The linked map, drawn: its one layer draws the table *table*. */
+const mapDraws = (table: string) => act(() => registerEditMap("map", {
+  layerManager: { searchByLayerId: (id: string) => (id === table ? { layerInfo: { id } } : undefined) },
+}));
+
 test("a layer with a name, which the map's document reads by its input's name, is picked and lit by that one", async () => {
   mockSources = [{ ...BUILDINGS, frame: { circle: 0 } }];
-  const drawn = { layerInfo: { id: "input_0" } };
-  act(() => registerEditMap("map", { layerManager: { searchByLayerId: (id: string) => (id === "input_0" ? drawn : undefined) } }));
+  mapDraws("input_0");
   try {
     await pickedAs("table_osm_buildings", "input_0", mountLive());
+  } finally {
+    act(() => registerEditMap("map", null));
+  }
+});
+
+test("a layer whose tools are open before the map draws is worked on by the name the map then draws it under", async () => {
+  mockSources = [{ ...BUILDINGS, frame: { circle: 0 } }];
+  mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_buildings"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  expect(mapSession("map")?.active?.table).toBe("table_osm_buildings");
+  mapDraws("input_0");
+  try {
+    expect(mapSession("map")?.active?.table).toBe("input_0");
   } finally {
     act(() => registerEditMap("map", null));
   }
