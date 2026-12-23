@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import logging
 import os
-import uuid
 from pathlib import Path
 from typing import Mapping
 
@@ -96,26 +95,22 @@ class Links:
             folder = self._opened()
             for tile, held in batch:
                 name = file_name(tile, held.ext)
+                if folder.stat_entry(name) is not None:
+                    continue
+                if self._left is None:
+                    new.append((tile, held))
+                    continue
+                if held.size > self._left:
+                    self._end("the account's cached files take all the room they may")
+                    return []
                 try:
-                    store = tile_store.folder(digest, tile)
+                    with tile_store.folder(digest, tile) as store:
+                        folder.link_in(store, name, name)
                 except FileNotFoundError:
-                    continue  # no longer the server's: the run asks for it again
-                with store:
-                    kept = store.stat_entry(name)
-                    if kept is None:
-                        continue
-                    there = folder.stat_entry(name)
-                    if there is not None and (there.st_dev, there.st_ino) == (kept.st_dev, kept.st_ino):
-                        continue
-                    if self._left is None:
-                        new.append((tile, held))
-                        continue
-                    more = kept.st_size - (there.st_size if there is not None else 0)
-                    if more > self._left:
-                        self._end("the account's cached files take all the room they may")
-                        return []
-                    if _put(folder, store, name, in_place_of=there):
-                        self._left -= more
+                    if not tile_store.held(digest, [tile]):
+                        continue  # no longer the server's
+                    raise PhotoDeleted from None
+                self._left -= held.size
         return new
 
     def _opened(self):
@@ -127,27 +122,6 @@ class Links:
         if self._folder is None:
             self._folder = media_dirs.media_folder(self._user_key, "objects", self._dataset_id, create=True)
         return self._folder
-
-
-def _put(folder, store, name: str, *, in_place_of) -> bool:
-    """Give the file *name* of the folder *store* the same name in *folder*,
-    by a rename where another file has it (*in_place_of*). False when *store*
-    no longer has it; :class:`PhotoDeleted` when *folder* is no longer
-    there."""
-    # A name that ends in .part is left out of the size of the cached files.
-    first = name if in_place_of is None else f"{name}.{uuid.uuid4().hex[:8]}.part"
-    try:
-        folder.link_in(store, name, first)
-        if first != name:
-            folder.rename_entry(first, folder, name)
-    except FileNotFoundError:
-        if store.stat_entry(name) is None:
-            return False
-        raise PhotoDeleted from None
-    finally:
-        if first != name:
-            folder.remove(first)
-    return True
 
 
 __all__ = ["BATCH", "Links", "PhotoDeleted"]
