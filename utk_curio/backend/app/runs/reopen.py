@@ -7,7 +7,7 @@ dataflow gives its step: its code as a run sends it, its input as the nodes
 above it are restored, the owner's packages and the datasets its code reads.
 An editor sees the newest his own runs kept, keyed as they keep them: with
 the owner's packages and his own (``kept.packages_key``) and the datasets as
-his runs read them.
+his runs read them. Her saved outputs are told by the ones her runs read.
 
 A key names the inputs its run read, which a node above run again names anew,
 and it holds Curio's version and every package, so a result nothing in the
@@ -21,7 +21,8 @@ The nodes are walked in a run's order (``run_engine.plan_run``), so a node's
 input is what the nodes above it show: one a run forwards hands its input on,
 and one only the browser makes (an Autark compute node, or an Autark map or
 plot that also loads data or runs a pass) hands on its saved output, if it has
-one. Nothing runs and nothing is written.
+one, to a canvas alone: what made that one is not known. Nothing runs and
+nothing is written.
 """
 from __future__ import annotations
 
@@ -75,7 +76,8 @@ def last_results(
     result, marked out of date, and the nodes below are told by that result:
     one made from it is not out of date itself, as on the canvas that was
     left. Without it, as an agent reads the dataflow and tries it, such a node
-    shows nothing, nor does one whose result was made from what it showed."""
+    shows nothing, nor does one whose result was made from what it showed, or
+    from what only a browser makes."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import (
         PlanError,
@@ -123,9 +125,18 @@ def last_results(
         by_key.setdefault(entry.step_key, entry)
         by_made.setdefault(entry.made_from, entry)
         last.setdefault(entry.node_id, entry)
-    # Every kept output by its name: the owner's too for an editor, whose dataflow opens with her saved ones.
-    by_name = {entry.output_path: entry for entry in (*owners, *entries)}
+    # Every kept output by each name its run gave it, since a JavaScript node's saved output is its table: the
+    # owner's too for an editor, whose dataflow opens with her saved ones.
+    by_name = {
+        name: entry for entry in (*owners, *entries)
+        for name in (entry.output_path, *json.loads(entry.artifact_ids or "[]"))
+    }
     made = {name: entry.made_from for name, entry in by_name.items()}
+    # What tells what a run now would make: the package stores and the datasets it reads, and what made its inputs. The
+    # keyer's run, and for an editor the owner's too, whose runs made her saved outputs.
+    runs = [((user_key, keyer_key), datasets, made)]
+    if editor is not None:
+        runs.append(((user_key,), _datasets_by_node(codes, project_id, owner), dict(made)))
     saved_by_node = {ref.node_id: ref for ref in saved}
     outputs: dict = {}
     shown: dict = {}
@@ -138,16 +149,21 @@ def last_results(
                 if input_ref is not None:
                     outputs[node_id] = input_ref
                 continue
-            entry = now = None
+            entry, now = None, [None]
             # A node waiting on a missing input has nothing to key.
             if node_id in sent and (input_ref is not None or reads_no_input(step) or not plan.spec.upstream_nodes(node_id)):
                 call = kept.step_call(plan, step, sent[node_id], input_ref)
-                terms = {"node_type": step.node_type, "datasets": datasets[node_id]}
-                named = kept.packages_named(f"{step.node_type} {call.code}", user_key, keyer_key)
-                now = kept.made_from(call, packages=named, made=made, **terms)
-                entry = by_key.get(kept.call_key(call, packages=packages, **terms)) or by_made.get(now)
-            if entry is None and ref is not None and not kept.changed(made.get(ref.filename), now):
-                outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
+                now = [
+                    kept.made_from(
+                        call, packages=kept.packages_named(f"{step.node_type} {call.code}", *stores),
+                        node_type=step.node_type, datasets=read[node_id], made=known,
+                    ) for stores, read, known in runs
+                ]
+                key = kept.call_key(call, packages=packages, node_type=step.node_type, datasets=datasets[node_id])
+                entry = by_key.get(key) or by_made.get(now[0])
+            if entry is None and ref is not None and not all(kept.changed(made.get(ref.filename), by) for by in now):
+                if stale or step.role == "run":
+                    outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
                 continue
             old = entry is None
             if old and stale and step.role == "run":
@@ -155,8 +171,10 @@ def last_results(
             if entry is None:
                 # It shows nothing: the nodes below it are told by what a run of it now would make.
                 left_out.add(node_id)
-                if now:
-                    outputs[node_id], made[now] = {"path": now}, now
+                if now[0]:
+                    outputs[node_id] = {"path": now[0]}
+                    for (_stores, _read, known), by in zip(runs, now):
+                        known[now[0]] = by
                 continue
             output = json.loads(entry.output or "{}")
             shown[node_id] = OutputRef(

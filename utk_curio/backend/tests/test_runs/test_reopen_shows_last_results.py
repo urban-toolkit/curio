@@ -10,7 +10,8 @@ output; else its last result, marked out of date (``stale``). Without
 with.
 
 The sandbox is a fake: each run answers an artifact named after its node and
-its turn. A play is posted as the canvas posts it: its code indented as
+its turn, and a JavaScript node's, as one that saves its output does, its
+table's too. A play is posted as the canvas posts it: its code indented as
 ``PythonInterpreter.ts`` indents it, its type with its version, its input as
 ``executionInputRef`` sends it, and its wired circles.
 """
@@ -66,14 +67,18 @@ def sandbox(monkeypatch):
         node = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
         with lock:
             state["runs"].append(node)
-            made = f"art-{node}-{len(state['runs'])}"
+            made = [f"art-{node}-{len(state['runs'])}"]
+            output = {"path": made[0], "dataType": "dataframe"}
+            if path == "/execJs":
+                made.append(f"{made[0]}-table")
+                output = {"path": made[0], "dataType": "list", "dataset": made[1]}
             state["made"][body["session_id"]] = made
-        return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
+        return _Reply({"stdout": [], "stderr": "", "output": output})
 
     def sessions(method, path, **kwargs):
         named = json.loads(kwargs["data"])["sessionIds"]
         if path.endswith("/describe"):
-            return _Reply({"sessions": {s: {"bytes": 10, "ids": [state["made"].get(s, "")]} for s in named}})
+            return _Reply({"sessions": {s: {"bytes": 10, "ids": state["made"].get(s, [])} for s in named}})
         return _Reply({"forgotten": len(named)})
 
     monkeypatch.setattr(node_exec, "sandbox_request", run)
@@ -169,6 +174,16 @@ def _chain(client, token, *nodes: str) -> tuple[str, dict]:
     return project_id, made
 
 
+def _given(user, project_id, nodes, edges) -> dict:
+    """``{node: the output an agent reads}``, of those it is given."""
+    from utk_curio.backend.app.projects.output_reads import node_output
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    spec = {"dataflow": {"name": "Reopen", "nodes": list(nodes), "edges": list(edges)}}
+    read = {n["id"]: node_output(user, _user_dir_key(user), project_id, spec, n["id"]).ref for n in nodes}
+    return {node: ref["path"] for node, ref in read.items() if ref}
+
+
 def _past_its_days(project_id, node):
     from utk_curio.backend.extensions import db
 
@@ -178,9 +193,9 @@ def _past_its_days(project_id, node):
     db.session.commit()
 
 
-def _package(user, package_id, *, version="1.0.0", needs=()):
+def _package(user, package_id, *, version="1.0.0", needs=(), says=""):
     """The package *package_id* in *user*'s store, as an install or an upgrade
-    leaves it, with one node type, ``depth``."""
+    leaves it, with one node type, ``depth``, and *says* its description."""
     from utk_curio.backend.app.packages.repositories.store import user_packages_dir
     from utk_curio.backend.app.projects.services import _user_dir_key
 
@@ -189,6 +204,7 @@ def _package(user, package_id, *, version="1.0.0", needs=()):
     (folder / "sources" / "depth.py").write_text("return 1\n", encoding="utf-8")
     (folder / "manifest.json").write_text(json.dumps({
         "id": package_id, "version": version, "name": package_id, "publisher": "Test", "license": "MIT",
+        "description": says,
         "compatibility": {"major": 1},
         "dependencies": {"packages": {f"{name}@1": "*" for name in needs}, "python": {}, "js": {}},
         "templates": [{
@@ -299,10 +315,10 @@ def test_every_result_shows_after_curio_changes_version(client, user_and_token, 
 
 def test_a_package_a_node_does_not_use_leaves_its_result_and_one_it_uses_marks_it(client, user_and_token, sandbox):
     """The package of the node's type, and one its package depends on, whose
-    functions its code calls too."""
+    functions its code calls too; not one its package only speaks of."""
     user, token = user_and_token
     _package(user, "test.depth-base")
-    _package(user, "test.depth-tools", needs=["test.depth-base"])
+    _package(user, "test.depth-tools", needs=["test.depth-base"], says="Maps the depths test.other-tools samples.")
     depth = {**_node("b"), "type": "test.depth-tools/depth"}
     project_id = _create(client, token, [_node("a"), depth], packages=["test.depth-base@1", "test.depth-tools@1"])
     made = {
@@ -356,6 +372,26 @@ def test_the_saved_output_of_a_node_whose_code_changed_since_is_out_of_date(clie
     assert _opens(client, token, project_id) == (made, ["b"])
 
 
+def test_the_saved_table_of_a_javascript_node_whose_code_changed_since_is_out_of_date(client, user_and_token, sandbox):
+    """Its saved output is its table, which its run made beside its value."""
+    user, token = user_and_token
+    script = {"id": "a", "type": "curio.builtin/js-computation", "content": "// # node a\nreturn [{ tree: 1 }];"}
+    project_id = _create(client, token, [script])
+    resp = client.post("/processJavaScriptCode", data=json.dumps({
+        "code": script["content"], "nodeType": f"{script['type']}@1", "nodeId": "a", "dataflowId": project_id,
+        "input": "", "saveOutputDataset": False,
+    }), headers=auth_headers(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    output = resp.get_json()["output"]
+    _record_as_saved(user, project_id, "a", output["dataset"])
+    made = {"a": output["path"]}
+    assert _opens(client, token, project_id) == (made, [])
+
+    _resave(client, token, project_id, [{**script, "content": script["content"].replace("1", "2")}])
+
+    assert _opens(client, token, project_id) == (made, ["a"])
+
+
 def test_a_saved_output_past_its_days_marks_nothing_made_from_it(client, user_and_token, sandbox):
     """What made it is no longer known, and nothing says it changed."""
     user, token = user_and_token
@@ -370,6 +406,8 @@ def test_a_saved_output_past_its_days_marks_nothing_made_from_it(client, user_an
 
 
 def test_a_node_below_a_saved_step_only_a_browser_makes_shows_its_result(client, user_and_token, sandbox):
+    """On a canvas. An agent is given nothing of it: what made the step's
+    saved output is not known."""
     import pandas as pd
 
     from utk_curio.sandbox.util.parsers import save_to_duckdb
@@ -382,6 +420,7 @@ def test_a_node_below_a_saved_step_only_a_browser_makes_shows_its_result(client,
     made = {"gpu": from_the_tab, "b": _play(client, token, project_id, "b", inputs=[from_the_tab])}
 
     assert _opens(client, token, project_id) == (made, [])
+    assert _given(user, project_id, [shader, _node("b")], [_edge("gpu", "b")]) == {}
 
 
 def test_a_result_kept_before_outputs_told_what_made_them_shows_by_its_key(client, user_and_token, sandbox):
@@ -402,17 +441,12 @@ def test_a_result_kept_before_outputs_told_what_made_them_shows_by_its_key(clien
 def test_an_agent_is_given_no_result_out_of_date_nor_one_made_from_it(client, user_and_token, sandbox):
     """What an agent reads, and what its tries start from, is what a run of
     the dataflow now would make, a saved output too."""
-    from utk_curio.backend.app.projects.output_reads import node_output
-    from utk_curio.backend.app.projects.services import _user_dir_key
-
     user, token = user_and_token
     project_id, made = _chain(client, token, "a", "b", "c")
     _record_as_saved(user, project_id, "b", made["b"])
 
     def given(*nodes) -> dict:
-        spec = {"dataflow": {"name": "Reopen", "nodes": list(nodes), "edges": [_edge("a", "b"), _edge("b", "c")]}}
-        read = {n: node_output(user, _user_dir_key(user), project_id, spec, n).ref for n in ("a", "b", "c")}
-        return {n: ref["path"] for n, ref in read.items() if ref}
+        return _given(user, project_id, nodes, [_edge("a", "b"), _edge("b", "c")])
 
     assert given(_node("a"), _node("b"), _node("c")) == made
     assert given(_node("a"), _node("b"), _edited("c")) == {"a": made["a"], "b": made["b"]}

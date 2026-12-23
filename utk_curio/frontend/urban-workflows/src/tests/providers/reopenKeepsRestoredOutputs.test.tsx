@@ -409,7 +409,8 @@ describe('a restored result something changed since', () => {
     )));
     expect(api.nodes.find((n: any) => n.id === stale)?.data?.output)
       .toMatchObject({ code: 'success', content: `Saved to file: art_${stale}` });
-    expect(api.nodeExecStatus).toEqual({ table: 'executed', joined: 'executed', [stale]: 'stale' });
+    // The report, which opens with no result, waits for a run.
+    expect(api.nodeExecStatus).toEqual({ table: 'executed', joined: 'executed', report: 'stale', [stale]: 'stale' });
 
     const { body } = await playOnServer('report');
     expect(Object.keys(body.reuse)).toEqual(reused);

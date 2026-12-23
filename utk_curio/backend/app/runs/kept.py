@@ -163,9 +163,9 @@ def packages_fingerprint(user_key: str) -> str:
 def packages_named(text: str, *user_keys: Optional[str]) -> dict:
     """``{folder: digest}`` of the packages *text*, a step's type and its
     code, names, its own and those of the models it runs, and of the packages
-    the manifest of each of those names in turn, whose functions its code may
-    call too: each in the first store of *user_keys* that holds it. The
-    built-in one, which comes with Curio, is left out."""
+    each of those depends on in turn (``dependencies.packages``), whose
+    functions its code may call too: each in the first store of *user_keys*
+    that holds it. The built-in one, which comes with Curio, is left out."""
     from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID
 
     folders: dict = {}
@@ -179,7 +179,11 @@ def packages_named(text: str, *user_keys: Optional[str]) -> dict:
             package_id = name.partition("@")[0]
             if name not in named and package_id != BUILTIN_PACKAGE_ID and package_id in text:
                 named[name] = hashlib.sha256(_package_file(folder, "integrity.json", "manifest.json")).hexdigest()
-                texts.append(_package_file(folder, "manifest.json").decode("utf-8", "replace"))
+                try:
+                    texts.append(" ".join(json.loads(_package_file(folder, "manifest.json"))["dependencies"]["packages"]))
+                except (ValueError, KeyError, TypeError):
+                    # A manifest that names none.
+                    continue
     return named
 
 
