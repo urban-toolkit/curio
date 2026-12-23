@@ -79,6 +79,14 @@ function declared(template: any): any {
   return Object.fromEntries(Object.entries(template).filter(([key]) => !NOT_COPIED.includes(key)));
 }
 
+/** What a new node of *template* holds on the canvas: its starter, and the
+ *  widgets that come with it. A template with no starter, a Simple View's,
+ *  leaves its node none until one is set. */
+function dropped(manifest: any, template: any): Record<string, unknown> {
+  const opensWithAStarter = template.source || manifest.kind === "model";
+  return { code: shippedSource(manifest, template), widgets: opensWithAStarter ? template.widgets : undefined };
+}
+
 beforeAll(() => {
   registerPackageTemplates(shippedManifests().map(listedPackage));
 });
@@ -86,9 +94,7 @@ beforeAll(() => {
 afterAll(() => clearPackageNodes());
 
 test.each(SHIPPED)("a copy of %s declares all that its node does", (nodeType, manifest, template) => {
-  // As a new node of it is on the canvas: its starter, and its widgets.
-  const data = { code: shippedSource(manifest, template), widgets: template.widgets };
-  const [copy] = saved(nodeType, data).templates;
+  const [copy] = saved(nodeType, dropped(manifest, template)).templates;
   // A Python Computation with nothing in it is saved with starter code, in a file of its own.
   if (!template.source) delete copy.source;
   expect(declared(copy)).toEqual(declared(template));
@@ -98,7 +104,7 @@ test("a copy takes every key a template may declare but the ones said here", () 
   const schema = JSON.parse(fs.readFileSync(path.join(PACKAGES, "../docs/schemas/node-package.v4.json"), "utf8"));
   const keys = Object.keys(schema.$defs.template.properties);
   const inACopy = new Set(SHIPPED.flatMap(([nodeType, manifest, template]) =>
-    Object.keys(saved(nodeType, { code: shippedSource(manifest, template), widgets: template.widgets }).templates[0])));
+    Object.keys(saved(nodeType, dropped(manifest, template)).templates[0])));
   expect(keys.filter((key) => !inACopy.has(key) && !NOT_COPIED.includes(key))).toEqual([]);
 });
 
@@ -170,6 +176,46 @@ test("a behavior a package brings stays in that package, whose script a page nee
   expect(saved("ai.acme.dials/dial@1", { code: "return 1;" }, acme).templates[0].behavior).toBe("acme-dial");
 });
 
+test("a package's step that names no behavior runs its code, and only that package's backend runs what it names", () => {
+  const says = { containerStyle: { nodeWidth: 640 }, hasProvenance: false };
+  const acme = {
+    id: "ai.acme.steps", version: "1.0.0", name: "Steps", publisher: "Acme", compatibility: { major: 1 },
+    templates: [{
+      id: "count", label: "Count", category: "computation", engine: "python", editor: "code",
+      hasCode: true, inputPorts: [], outputPorts: [{ types: ["VALUE"], cardinality: "1" }],
+      backendHandler: "word-count", ...says,
+    }],
+  };
+  registerPackageTemplates([listedPackage(acme)]);
+
+  const [elsewhere] = saved("ai.acme.steps/count@1", { code: "return 1" }).templates;
+  expect(elsewhere).toMatchObject({ behavior: "code", ...says });
+  expect(elsewhere).not.toHaveProperty("backendHandler");
+  const [again] = saved("ai.acme.steps/count@1", { code: "return 1" }, acme).templates;
+  expect(again).toMatchObject({ behavior: "code", backendHandler: "word-count", ...says });
+});
+
+describe("a node's widgets", () => {
+  const VIEW = "curio.builtin/vis-simple@1";
+  const [ITS_TIME_COLUMN] = shippedManifest("curio.builtin@1").templates.find(({ id }: any) => id === "vis-simple").widgets;
+
+  test("a Simple View's Time column is its copy's, and a new node of the copy hands it on again", () => {
+    const set = [{ ...ITS_TIME_COLUMN, value: "walked_s" }];
+    const manifest = saved(VIEW, { code: undefined, widgets: set });
+    const walked = [{ ...ITS_TIME_COLUMN, default: "walked_s" }];
+    expect(manifest.templates[0].widgets).toEqual(walked);
+
+    // A new node of the copy holds none of its own until its field is set.
+    const [copy] = registerPackageTemplates([listedPackage(manifest)]);
+    expect(saved(copy.id, { code: undefined }, manifest).templates[0].widgets).toEqual(walked);
+  });
+
+  test("a loader whose code names a dataset itself is saved with none", () => {
+    const [copy] = saved("curio.builtin/data-loading@1", { code: 'return curio_load_dataset("a.b@1")' }).templates;
+    expect(copy).not.toHaveProperty("widgets");
+  });
+});
+
 describe("a node saved into a package that holds another", () => {
   const LOADER = "curio.builtin/data-loading@1";
 
@@ -198,6 +244,22 @@ describe("a node saved into a package that holds another", () => {
     expect(note).toMatchObject({ id: "data-loading", label: "stops", behavior: "note", source: "sources/data-loading.md" });
     expect(note).not.toHaveProperty("loadsDataset");
     expect(sent.sources).toEqual({ "data-loading": { filename: "data-loading.md", code: "# Stops" } });
+  });
+
+  test.each([
+    ["a loader", LOADER, { code: "return [!! n !!]", widgets: [{ name: "n", type: "number", default: 3 }] }],
+    ["a chart", "curio.builtin/vis-vega@1", { code: '{"mark": "bar"}' }],
+    ["a Note", "curio.builtin/note@1", { code: "# Stops" }],
+  ])("%s with nothing in it leaves the text of the template it is of there", (_name, nodeType, data) => {
+    const first = payload(nodeType, data);
+    const [stops] = registerPackageTemplates([listedPackage(first.manifest)]);
+    const sent = payload(stops.id, { code: "" }, first.manifest);
+    // It names its file and sends no text: the server keeps the installed one.
+    expect(sent.manifest.templates).toEqual(first.manifest.templates);
+    expect(sent.sources).toEqual({});
+    // Saved anywhere else, it takes none of it.
+    const [elsewhere] = payload(stops.id, { code: "" }).manifest.templates;
+    expect(elsewhere).not.toHaveProperty("widgets");
   });
 });
 

@@ -79,6 +79,8 @@ export interface TemplateDraft {
   containerStyle?: NonNullable<PackageTemplatePayload["containerStyle"]>;
   /** The template's `hasProvenance`: whether a node of it has that tab. */
   hasProvenance?: boolean;
+  /** The template's `backendHandler`: what of its package's backend runs a node of it. */
+  backendHandler?: string;
 }
 
 export interface Draft {
@@ -234,6 +236,7 @@ export function toApiPayload(d: Draft): {
       if (k.view) entry.view = k.view;
       if (k.containerStyle) entry.containerStyle = k.containerStyle;
       if (typeof k.hasProvenance === "boolean") entry.hasProvenance = k.hasProvenance;
+      if (k.backendHandler) entry.backendHandler = k.backendHandler;
       return entry;
     }),
   };
@@ -255,9 +258,11 @@ export function toApiPayload(d: Draft): {
     };
   }
 
+  // A template that names a file and holds no text leaves the installed one
+  // there: the backend reads it back.
   const sources: Record<string, { filename: string; code: string }> = {};
   for (const k of d.templates) {
-    if (k.sourceFilename) {
+    if (k.sourceFilename && k.sourceCode) {
       sources[k.id] = { filename: k.sourceFilename, code: k.sourceCode };
     }
   }

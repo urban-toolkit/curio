@@ -47,6 +47,7 @@ import { useViewportMotionHint } from "../hook/useViewportMotionHint";
 import { useFlowInSight } from "../hook/useFlowInSight";
 import UniversalNode from "./UniversalNode";
 import BiDirectionalEdge from "./edges/BiDirectionalEdge";
+import type { CreateCodeNodeOptions } from "../hook/codeNodes";
 import { useCode } from "../hook/useCode";
 import { ToolsMenu, UpMenu } from "components/menus";
 import UniDirectionalEdge from "./edges/UniDirectionalEdge";
@@ -127,15 +128,17 @@ type CanvasDrop =
     | { kind: "agent"; agentCoord: string; target: AgentDropTarget }
     | { kind: "node"; type: NodeType; position: XYPosition; at: XYPosition };
 
-/** The text a new node of a template with no code editor opens with, such as
- *  a note saved as a package's node. An editor takes its template's starter in
- *  as it opens, and such a node has none, so it is made with it. */
-function textWithNoEditor(
+/** What a new node of a template with no code editor opens with, such as a
+ *  note saved as a package's node: its template's starter, and the widgets
+ *  declared beside it. An editor takes both in as it opens, and such a node
+ *  has none, so it is made with them. */
+function starterWithNoEditor(
     nodeType: string,
     getStarters: Parameters<typeof packageStarterCode>[1],
-): string | undefined {
+): Pick<CreateCodeNodeOptions, "code" | "widgets"> {
     const descriptor = tryGetNodeDescriptor(nodeType as NodeType);
-    return descriptor?.editor === "none" ? packageStarterCode(descriptor, getStarters) : undefined;
+    const code = descriptor?.editor === "none" ? packageStarterCode(descriptor, getStarters) : undefined;
+    return code === undefined ? {} : { code, widgets: descriptor?.widgets?.map((widget) => ({ ...widget })) };
 }
 
 const FILL_STYLE: React.CSSProperties = { width: "100%", height: "100%" };
@@ -596,7 +599,7 @@ export function MainCanvas() {
         const starter = node.model ? packageStarterCode(descriptor, getStarters) : undefined;
         const created = createCodeNode(node.nodeType as NodeType, {
             position,
-            code: textWithNoEditor(node.nodeType, getStarters),
+            ...starterWithNoEditor(node.nodeType, getStarters),
             ...packageCardNodeOptions(node, starter, descriptor?.widgets),
         });
         revealCreated(created);
@@ -771,7 +774,7 @@ export function MainCanvas() {
             case "node":
                 revealCreated(createCodeNode(drop.type, {
                     position: drop.position,
-                    code: textWithNoEditor(drop.type, getStarters),
+                    ...starterWithNoEditor(drop.type, getStarters),
                 }));
                 markDirty();
         }

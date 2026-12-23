@@ -5,6 +5,7 @@ import { NodeDescriptor } from "../registry/types";
 import { NodeTemplateId } from "../registry/types";
 import { tryGetNodeDescriptor } from "../registry/nodeRegistry";
 import { BUILTIN_PACKAGE_ID } from "../registry/packageKeys";
+import { packageStarterName } from "../registry/packageStarter";
 import { getFlowNodeCanonicalType } from "./flowNodeCanonicalType";
 import { nodeDisplayLabel } from "./nodeDisplayLabel";
 import { normalizePortTypes } from "../constants/supportedPortTypes";
@@ -99,6 +100,13 @@ function sourceEnding(editor: Editor, engine: Engine): string {
   return engine === "javascript" ? ".js" : ".py";
 }
 
+/** The source file of *desc*'s own template, when *templateId* is its id. */
+function ownSourceFile(desc: NodeDescriptor, templateId: string): string | undefined {
+  return templateId === canonicalTemplateSlugForDescriptor(desc)
+    ? desc.package?.source?.split("/").pop()?.trim()
+    : undefined;
+}
+
 /**
  * The source file of the template *templateId* saved from a node of *desc*:
  * the node's own template's file name when the copy has its id and holds the
@@ -111,9 +119,7 @@ function sourceEnding(editor: Editor, engine: Engine): string {
  */
 function sourceFilenameFor(desc: NodeDescriptor, templateId: string, editor: Editor, engine: Engine): string {
   const ending = sourceEnding(editor, engine);
-  const own = templateId === canonicalTemplateSlugForDescriptor(desc)
-    ? desc.package?.source?.split("/").pop()?.trim()
-    : undefined;
+  const own = ownSourceFile(desc, templateId);
   return own?.toLowerCase().endsWith(ending) ? own : `${templateId}${ending}`;
 }
 
@@ -231,7 +237,8 @@ function containerStyleOf(desc: NodeDescriptor): TemplateDraft["containerStyle"]
 /**
  * What the copy of a node does with its content: the node's own behavior, with
  * what its template declares beside it, so the copy of a chart, a map, a
- * Simple View, a Data Pool, a Map Editor or a Note is one too.
+ * Simple View, a Data Pool, a Map Editor or a Note is one too. A template that
+ * names no behavior runs its nodes' code.
  *
  * Every page has the behaviors Curio ships. One a package brings needs that
  * package's script, so only a node saved back into its own package
@@ -239,10 +246,11 @@ function containerStyleOf(desc: NodeDescriptor): TemplateDraft["containerStyle"]
  * copy of a node whose settings gave it another editor.
  */
 function behaviorOfTheCopy(desc: NodeDescriptor, configured: TemplateDraft, intoItsPackage: boolean): Partial<TemplateDraft> {
-  const keeps = configured.editor === desc.editor && (intoItsPackage || isCuriosBehavior(desc.behavior));
-  if (!desc.behavior || !keeps) return { behavior: "code" };
+  const behavior = desc.behavior ?? "code";
+  const keeps = configured.editor === desc.editor && (intoItsPackage || isCuriosBehavior(behavior));
+  if (!keeps) return { behavior: "code" };
   return {
-    behavior: desc.behavior,
+    behavior,
     grammarId: desc.grammarId,
     view: desc.view,
     starterIsContent: desc.starterIsContent,
@@ -271,20 +279,29 @@ function templateDraftFromCanvasNode(
   const config = readCanvasTemplateConfig(node);
   const configured = applyCanvasTemplateConfigToTemplateDraft(base, config, label);
   const copy: TemplateDraft = { ...configured, ...behaviorOfTheCopy(desc, configured, intoItsPackage) };
-  // A node with nothing in it is saved with no source: starter code would be a
-  // chart's document or a Note's words.
-  const sourceCode = content || (runsPython(copy) ? STARTER_CODE : "");
-  const draft: TemplateDraft = {
+  // A node with nothing in it, saved over the template it is of, leaves the
+  // template's source there: its text may never have come to the node.
+  const left = !content && intoItsPackage && copy.editor === desc.editor && copy.engine === engineOf(desc)
+    ? ownSourceFile(desc, copy.id)
+    : undefined;
+  // Any other node with nothing in it is saved with no source: starter code
+  // would be a chart's document or a Note's words.
+  const sourceCode = content || (runsPython(copy) && !left ? STARTER_CODE : "");
+  // #662: the node's widgets travel with its code, so the package's source
+  // resolves its references. Set values become the template's defaults. A node
+  // that holds none has its template's beside the source it leaves there, and
+  // where no starter brings them: a Simple View's Time column until it is set.
+  const own = normalizeWidgets(node.data?.widgets);
+  const held = own.length === 0 && (left || !packageStarterName(desc)) ? desc.widgets ?? [] : own;
+  const widgets = held.map(({ value, ...w }) => (value !== undefined ? { ...w, default: value } : w));
+  return {
     ...copy,
     sourceCode,
-    sourceFilename: sourceCode ? sourceFilenameFor(desc, copy.id, copy.editor, copy.engine) : "",
+    sourceFilename: sourceCode ? sourceFilenameFor(desc, copy.id, copy.editor, copy.engine) : left ?? "",
+    ...(widgets.length > 0 ? { widgets } : {}),
+    // A handler runs the nodes of the package whose backend it is.
+    ...(intoItsPackage && desc.backendHandler ? { backendHandler: desc.backendHandler } : {}),
   };
-  // #662: the node's widgets travel with its code, so the package's source
-  // resolves its references. Set values become the template's defaults.
-  const widgets = normalizeWidgets(node.data?.widgets).map(({ value, ...w }) =>
-    value !== undefined ? { ...w, default: value } : w,
-  );
-  return widgets.length > 0 ? { ...draft, widgets } : draft;
 }
 
 function categoryFromPackageTemplate(cat: string): Category {
@@ -394,11 +411,12 @@ export type TemplateSaveTarget =
   | { kind: "installed"; package: PackagePayload };
 
 /** *template* with a source file none of *others* has: its own name, else one
- *  named for its id. Compared in lower case, as some disks do. */
+ *  named for its id. Compared in lower case, as some disks do. A file it only
+ *  leaves there keeps its name. */
 function withItsOwnSourceFile(template: TemplateDraft, others: readonly TemplateDraft[]): TemplateDraft {
   const taken = new Set(others.map((other) => other.sourceFilename.toLowerCase()));
   let name = template.sourceFilename;
-  if (!name || !taken.has(name.toLowerCase())) return template;
+  if (!template.sourceCode || !taken.has(name.toLowerCase())) return template;
   const ending = name.slice(name.lastIndexOf("."));
   name = `${template.id}${ending}`;
   for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${template.id}-${n}${ending}`;

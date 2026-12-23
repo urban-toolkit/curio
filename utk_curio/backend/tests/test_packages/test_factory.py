@@ -260,16 +260,16 @@ _ALWAYS_SAID = {
     "hasCode", "hasWidgets", "hasGrammar", "inputPorts", "outputPorts",
 }
 #: What only the package says of a template: no node on a canvas holds it.
-_OF_THE_PACKAGE = {"badge", "iconRef", "paletteOrder", "dataflowCategories", "backendHandler"}
+_OF_THE_PACKAGE = {"badge", "iconRef", "paletteOrder", "dataflowCategories"}
 
 
 def _installed(root, manifest, files):
     """The package folder of *manifest*, as an install leaves it, with *files*."""
     folder = root / "ai.test.demo@1"
-    (folder / "sources").mkdir(parents=True)
-    (folder / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
-    for name, body in files.items():
-        (folder / name).write_text(body, encoding="utf-8")
+    for name, body in {"manifest.json": json.dumps(manifest), **files}.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
     return folder
 
 
@@ -358,6 +358,51 @@ def test_a_node_saved_with_its_starter_code_keeps_it(tmp_path):
     })
     _manifest, files = _built_onto(installed, draft)
     assert files == {"sources/demo-kind.py": _STARTER_CODE_SENTINEL, "sources/other-kind.py": "return 'other'\n"}
+
+
+@pytest.mark.parametrize("others_file", ["other-kind.py", "demo-kind.py"], ids=["its own file", "a file two templates name"])
+def test_a_saved_node_that_names_its_file_and_sends_no_text_leaves_the_file_there(tmp_path, others_file):
+    """A node with nothing in it, saved over the template it is of: its text
+    may never have come to the page, so the package keeps the one it has."""
+    both = _draft()["manifest"]
+    [first] = both["templates"]
+    both["templates"].append({**first, "id": "other-kind", "source": f"sources/{others_file}"})
+    kept = {"sources/demo-kind.py": "return 'mine'\n", f"sources/{others_file}": "return 'mine'\n"}
+    installed = _installed(tmp_path, both, kept)
+
+    draft = _draft(manifest=both, saved="demo-kind", sources={
+        "other-kind": {"filename": others_file, "code": _STARTER_CODE_SENTINEL},
+    })
+    manifest, files = _built_onto(installed, draft)
+    assert manifest["templates"] == both["templates"]
+    assert files == kept
+
+
+def test_a_handler_of_the_packages_backend_is_the_nodes_that_names_it(tmp_path):
+    """The backend runs a node of a template that names a handler. A code node
+    saved in its place runs its own code, and the backend stays the package's."""
+    counter = _draft(sources={})
+    counter["manifest"].update(
+        permissions=["server-code"],
+        backend={"entry": "backend/handler.py", "handlers": [{"name": "word-count", "timeoutClass": "quick"}]},
+    )
+    template = counter["manifest"]["templates"][0]
+    template.update(editor="none", hasCode=False, backendHandler="word-count")
+    del template["source"]
+    handler = {"backend/handler.py": "def handle(payload):\n    return {'ok': True}\n"}
+    installed = _installed(tmp_path, counter["manifest"], handler)
+
+    # A node of it, saved again.
+    manifest, files = _built_onto(installed, {**counter, "saved": "demo-kind"})
+    assert manifest["templates"] == [template]
+    assert files == handler
+
+    code = _draft(saved="demo-kind")
+    code["manifest"]["permissions"] = ["server-code"]
+    manifest, files = _built_onto(installed, code)
+    assert manifest["templates"] == _draft()["manifest"]["templates"]
+    assert manifest["backend"] == counter["manifest"]["backend"]
+    assert files == {**handler, "sources/demo-kind.py": code["sources"]["demo-kind"]["code"]}
 
 
 def test_every_key_of_a_template_is_the_nodes_or_the_packages():

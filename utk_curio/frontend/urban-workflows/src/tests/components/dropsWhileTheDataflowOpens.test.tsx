@@ -38,7 +38,7 @@ const mockImport = jest.fn(async (_madeBy: string, _files: string[]) => null);
 const mockAsk = jest.fn(async (_madeBy: string, _datasetId: string, _how?: unknown) => true);
 const mockMotionHint = { onMoveStart: jest.fn(), onMove: jest.fn(), onMoveEnd: jest.fn() };
 /** The templates of the account's packages, each with the text a node of it opens with. */
-let mockTemplates: Record<string, { editor: string; text: string }> = {};
+let mockTemplates: Record<string, { editor: string; text: string; widgets: object[] }> = {};
 
 jest.mock("react-router-dom", () => ({
   useParams: () => ({ id: mockRouteId }),
@@ -365,9 +365,11 @@ test("a node dropped while the owner's dataflow opens is made once the dataflow 
 
 test("a note saved as a package's is made with its text, from its tile and from its package's card; a node with an editor leaves its text to that", async () => {
   const [NOTE, STEP] = ["ai.test.saved/reading@1", "ai.test.saved/steps@1"];
+  // Its text may name a widget, which comes with it.
+  const widgets = [{ name: "day", type: "text", default: "Monday" }];
   mockTemplates = {
-    [NOTE]: { editor: "none", text: "## Read me first" },
-    [STEP]: { editor: "code", text: "return input_0" },
+    [NOTE]: { editor: "none", text: "## Read me on [!! day !!]", widgets },
+    [STEP]: { editor: "code", text: "return [!! day !!]", widgets },
   };
   const load = heldLoad();
   mockFlow.loadProject.mockReturnValue(load.promise);
@@ -385,10 +387,10 @@ test("a note saved as a package's is made with its text, from its tile and from 
   drop(target, packageCardDrag(NOTE));
   await settle();
 
-  expect(mockCreateCodeNode.mock.calls.map(([type, options]) => [type, (options as any)?.code])).toEqual([
-    [NOTE, "## Read me first"],
-    [STEP, undefined],
-    [NOTE, "## Read me first"],
+  expect(mockCreateCodeNode.mock.calls.map(([type, { code, widgets }]: any[]) => [type, code, widgets])).toEqual([
+    [NOTE, "## Read me on [!! day !!]", widgets],
+    [STEP, undefined, undefined],
+    [NOTE, "## Read me on [!! day !!]", widgets],
   ]);
 });
 

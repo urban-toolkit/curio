@@ -193,6 +193,7 @@ def preserve_unedited_sources(
 _OF_A_NODE = frozenset({
     "source", "widgets", "loadsDataset", "opensOnControls", "starterIsContent",
     "behavior", "grammarId", "bidirectional", "view", "containerStyle", "hasProvenance",
+    "backendHandler",
 })
 
 
