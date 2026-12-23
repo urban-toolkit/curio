@@ -139,7 +139,6 @@ MENDED = {
     "it names no tile": lambda photo, tiles, asked: (
         code_of(photo, []).replace("tiles=[]", "tiles=None"), tile_words.NONE_NAMED,
     ),
-    "no tile is selected": lambda photo, tiles, asked: (code_of(photo, []), tile_words.NONE_SELECTED),
     "it names no dataset there is": lambda photo, tiles, asked: (
         code_of("data.example.not-there", tiles), tile_words.NOT_THERE,
     ),
@@ -157,6 +156,18 @@ def test_a_call_other_code_would_put_right_fails_the_node_as_its_own_error(
     failed = report["nodes"]["node-1"]
     assert (report["blocker"], failed["status"], failed["stderrTail"]) == ("node-1", "error", words)
     assert "downloadFailed" not in failed, "its author was not asked for other code"
+    assert sandbox.runs == [] and calls.made == []
+
+
+def test_a_call_with_no_tile_selected_fails_the_node_and_its_author_is_asked_for_no_other_code(
+    alice, photo, sandbox, calls,
+):
+    """A person selects the tiles, on the map."""
+    report = _through(alice, _chain(code_of(photo, [])))
+
+    failed = report["nodes"]["node-1"]
+    said = (report["blocker"], failed["status"], failed["stderrTail"], failed["downloadFailed"])
+    assert said == ("node-1", "error", tile_words.NONE_SELECTED, True)
     assert sandbox.runs == [] and calls.made == []
 
 

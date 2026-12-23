@@ -385,7 +385,8 @@ def test_a_call_that_cannot_have_its_tiles_ends_the_run_with_nothing_asked(
     looked = look(code, run_tiles.photos_for(alice, None, run_starter.of(alice)))
 
     assert str(looked.refused) == said(looked.bring()) == words
-    assert looked.refused.in_code, "other code would get its tiles"
+    # Other code would get its tiles, unless a person has selected none.
+    assert looked.refused.in_code is (wrong != "no tile selected")
     assert calls.made == [] and service.asked == []
 
 

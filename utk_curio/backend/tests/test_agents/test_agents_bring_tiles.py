@@ -4,10 +4,10 @@ Each runs the dataflow through a node for whoever asked the agent. An account's
 own photo keeps the tiles; an editor the owner invited and a hosted guest add
 them to nobody's, and a hosted guest is counted by the address their request
 came from. A Solve hands the agent the words of a call that other code would put
-right, and stops at a service that does not give the tiles. How such a run
-brings them is ``test_execution/test_runner_tiles.py``'s. An agent's tries of a
-dataflow and of a dashboard are in ``test_dataflow_try.py`` and
-``test_dashboard_try.py``, and the stop of one in
+right, and stops at a service that does not give the tiles, or with no tile
+selected. How such a run brings them is ``test_execution/test_runner_tiles.py``'s.
+An agent's tries of a dataflow and of a dashboard are in ``test_dataflow_try.py``
+and ``test_dashboard_try.py``, and the stop of one in
 ``test_stop_ends_a_trys_node.py``.
 """
 
@@ -234,30 +234,35 @@ def test_a_solve_hands_the_agent_the_words_of_a_call_other_code_would_put_right(
     photo, tiles = tile_runs.add_photo(alice, source)["id"], tile_runs.tiles_of(source)
     code = code_of(photo, tiles)
     builder.replies = [code]
-    project = _under_an_agent(client, alice, token, code_of(photo, []))
+    names_none = code_of(photo, []).replace("tiles=[]", "tiles=None")
+    project = _under_an_agent(client, alice, token, names_none)
 
     said = _asked(client, token, project, "Solve this node")
 
     [asked] = builder.asked
-    assert json.dumps(tile_words.NONE_SELECTED).strip('"') in asked, asked[-2000:]
+    assert json.dumps(tile_words.NONE_NAMED).strip('"') in asked, asked[-2000:]
     assert [heard["verdict"] for event, heard in said if event == "round_verdict"] == ["fail", "pass"]
     assert [body["tiles"] for body in sandbox.runs] == [
         asked_for(code, photo, tile_runs.digest_of(source), tiles),
     ]
 
 
-def test_a_solve_stops_at_a_service_that_does_not_give_the_tiles(client, people, source, sandbox, service, builder):
-    """No other code would bring them, so the agent is not asked for any."""
+@pytest.mark.parametrize("selected", [True, False], ids=["a service that does not give the tiles", "no tile selected"])
+def test_a_solve_stops_where_no_other_code_would_bring_the_tiles(
+    client, people, source, sandbox, service, builder, selected,
+):
+    """The agent is asked for none."""
     alice, token = people.alice, people.tokens["alice"]
     photo, tiles = tile_runs.add_photo(alice, source)["id"], tile_runs.tiles_of(source)
     service.answers[tiles[0]] = Answer(REFUSED, status=403, words="403 Forbidden")
-    project = _under_an_agent(client, alice, token, code_of(photo, tiles))
+    not_given = tile_words.not_every_tile(photo_of(source), Count(4, 3), "403 Forbidden")
+    project = _under_an_agent(client, alice, token, code_of(photo, tiles if selected else []))
 
     event, done = _asked(client, token, project, "Solve this node")[-1]
 
     assert (event, done["verdict"], done["rounds"]) == ("done", "fail", 1), done
     [attempt] = done["attempts"]
-    assert attempt["stderrTail"] == tile_words.not_every_tile(photo_of(source), Count(4, 3), "403 Forbidden")
+    assert attempt["stderrTail"] == (not_given if selected else tile_words.NONE_SELECTED)
     assert builder.asked == [] and sandbox.runs == []
 
 

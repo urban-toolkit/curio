@@ -25,7 +25,7 @@ class Refused(Exception):
     """A run that does not get its map tiles, with what its node then says
     (``tile_words.py``). *in_code* tells whether other code may get them: it may
     where a call asks for too much or names no dataset there is, not where a
-    service does not answer."""
+    service does not answer or a person has selected no tile yet."""
 
     def __init__(self, words: str, *, in_code: bool) -> None:
         super().__init__(words)
@@ -91,7 +91,7 @@ def _named_by(photo: Photo, call: Call) -> Tiles:
     if call.most is not None and not (isinstance(call.most, int) and call.most >= 1):
         raise _wrong(tile_words.no_limit(call.most))
     if call.tiles in (None, ()) and call.bounds in (None, ()):
-        raise _wrong(tile_words.NONE_NAMED if call.tiles is None else tile_words.NONE_SELECTED)
+        raise _wrong(tile_words.NONE_NAMED) if call.tiles is None else Refused(tile_words.NONE_SELECTED, in_code=False)
     return _of_the_box(photo, call.bounds, zoom) if call.tiles is None else _of_the_ids(photo, call.tiles, zoom)
 
 

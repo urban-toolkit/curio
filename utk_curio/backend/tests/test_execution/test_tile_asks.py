@@ -51,12 +51,13 @@ def asked(photo: Photo, code: str, dataset: str = "a.photo") -> list[Asked]:
 
 
 def refused(calls: list[Asked]) -> str:
-    """What the node says of *calls*, which come to no tile: always something
-    other code would put right."""
+    """What the node says of *calls*, which come to no tile: something other
+    code would put right, unless it is that no tile is selected."""
     with pytest.raises(Refused) as caught:
         tiles_for(calls)
-    assert caught.value.in_code
-    return str(caught.value)
+    said = str(caught.value)
+    assert caught.value.in_code is (said != tile_words.NONE_SELECTED)
+    return said
 
 
 def only(calls: list[Asked]) -> list:
