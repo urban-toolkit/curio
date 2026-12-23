@@ -19,7 +19,7 @@ from flask import Flask
 
 from utk_curio.backend.app.collaboration.owner_calls import TOKEN_HEADER, OwnerCallFailed
 from utk_curio.backend.app.common.asker import Asker
-from utk_curio.backend.app.discovery.application import source_tiles, tile_home
+from utk_curio.backend.app.discovery.application import source_tiles, tile_home, tile_rules
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import (
@@ -164,6 +164,13 @@ class TestFromAnywhere:
         assert source_tiles.begin(PHOTO, VISITOR, row(3)).refused == why
         assert len(service.asked) == 1
 
+    def test_a_run_whose_tiles_are_held_back_is_told_why(self, anywhere, example, service, monkeypatch):
+        example(limits={"tilesPerMinute": 1})
+        begun = source_tiles.begin(PHOTO, ONE, row(2))
+        assert source_tiles.ask(begun.run, row(2)) == Came({row(1)[0]: HELD})
+        monkeypatch.setattr(tile_home, "ASK_S", 0.05)
+        assert source_tiles.ask(begun.run) == Came(held_back=Why(tile_rules.FULL, per_minute=1))
+
     @pytest.mark.parametrize("photo, tile, words", [
         (PhotoId("source.example.none@1", "photo"), None, "no Discovery Catalog source 'source.example.none@1'"),
         (PhotoId("../secrets", "photo"), None, "../secrets"),
@@ -298,7 +305,8 @@ class TestTheRoute:
         answer = _asked(client, "ask", asked)
         assert answer.status_code == 200
         assert answer.get_json() == {
-            "ok": True, "result": {"here": {}, "none": [], "missing": {}, "over": {"code": "left"}},
+            "ok": True,
+            "result": {"here": {}, "none": [], "missing": {}, "over": {"code": "left"}, "held_back": None},
         }
         assert _asked(client, "ask", asked, token=None).status_code == 403
         assert _asked(client, "ask", asked, token="another secret").status_code == 403
@@ -327,11 +335,13 @@ class TestTheRoute:
 class TestARecordedPhoto:
     """Cook County's, whose tiles its service answered once, for the tests."""
 
-    #: One in downtown Chicago, and one off the county, a blank picture.
-    TILES = [tile_of_id("19/134528/194864"), tile_of_id("19/133620/195659")]
+    #: One in downtown Chicago that does not come with Curio, and one off the
+    #: county, a blank picture.
+    TILES = [tile_of_id("19/134528/194860"), tile_of_id("19/133620/195659")]
 
     def test_its_tiles_are_kept_as_its_service_sent_them(self, anywhere, shipped_root, fixture_corpus):
         begun = source_tiles.begin(COOK_COUNTY, ONE, self.TILES)
+        assert begun.new == tuple(self.TILES)
         came = load(source_tiles, begun)
         assert sorted(held.ext for held in came.here.values()) == ["jpg", "png"] and not came.missing
         photo = source_tiles._photo(COOK_COUNTY, self.TILES)
@@ -340,3 +350,15 @@ class TestARecordedPhoto:
             sent = bytearray()
             FixtureDiscoveryTransport(fixture_corpus).download(photo.address(tile), sent.extend, max_bytes=262_144)
             assert picture_of(begun.digest, tile) == (bytes(sent), held.ext) and held.size == len(sent)
+
+    def test_one_that_comes_with_curio_is_here_as_its_service_sent_it_with_nothing_asked(
+        self, anywhere, shipped_root, fixture_corpus,
+    ):
+        """The home process finds its zip, whichever process begins the run."""
+        tile, sent = tile_of_id("19/134528/194864"), bytearray()
+        begun = source_tiles.begin(COOK_COUNTY, ONE, [tile])
+        FixtureDiscoveryTransport(fixture_corpus).download(
+            source_tiles._photo(COOK_COUNTY, [tile]).address(tile), sent.extend, max_bytes=262_144,
+        )
+        assert begun == Begun(begun.digest, here={tile: tile_store.Held("jpg", len(sent))})
+        assert picture_of(begun.digest, tile) == (bytes(sent), "jpg")

@@ -2,10 +2,12 @@ import { Node, Edge } from 'reactflow';
 
 import { NodeType } from '../constants';
 import { declaresBehavior, isAutarkNodeType } from '../registry/declaredNodes';
+import { opensWithPackageStarter } from '../registry/packageStarter';
 import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { autkOnlyDrawsItsInputString } from './autkSpecKind';
 import { getFlowNodeCanonicalType } from './flowNodeCanonicalType';
 import { hideNode } from './hiddenNodes';
+import { isEmptySpecBuffer } from './starterSpec';
 
 interface NodeWithPosition extends Node {
   position: { x: number; y: number };
@@ -266,7 +268,10 @@ export const PASS_THROUGH_NODE_TYPES: ReadonlySet<string> = new Set([
  * input (``map``/``plot``, no data source and no pass: utils/autkSpecKind
  * `autkOnlyDrawsItsInput`). Its data and compute forms produce layers, and so
  * does one that draws and also loads or computes, which hands on what it loads
- * and computes: each is a source. Mirrors `passes_through` in
+ * and computes: each is a source. One whose document nobody has written draws
+ * the one Curio starts it with for its input (utils/autkDefaultSpec), which
+ * only draws it, but not where its package ships the document, which says what
+ * the node does once it holds it. Mirrors `passes_through` in
  * `projects/dashboard_payload.py`.
  */
 export function isPassThroughNode(node: { type?: string | null; data?: any }): boolean {
@@ -278,8 +283,9 @@ export function isPassThroughNode(node: { type?: string | null; data?: any }): b
     return true;
   }
   if (isAutarkNodeType(nodeType)) {
-    const spec = node.data?.code ?? node.data?.defaultCode;
-    return autkOnlyDrawsItsInputString(spec);
+    // An editor reads empty for a moment before it takes the node's document, which `defaultCode` holds.
+    const spec = isEmptySpecBuffer(node.data?.code) ? node.data?.defaultCode : node.data?.code;
+    return isEmptySpecBuffer(spec) ? !opensWithPackageStarter(nodeType) : autkOnlyDrawsItsInputString(spec);
   }
   return false;
 }

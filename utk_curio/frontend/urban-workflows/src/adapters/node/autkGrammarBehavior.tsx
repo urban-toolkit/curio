@@ -3365,7 +3365,7 @@ export const useAutkGrammarBehavior = (
     // written in from outside nor for a node that opens with its package's
     // starter. A bundle is read the way the run reads it, so it downloads
     // once; a single frame needs only its preview.
-    const starterSpec = useStarterSpec({
+    const { starter: starterSpec, choosing: choosingStarter } = useStarterSpec({
         input: data.input,
         buffer: nodeState.code,
         written: data.defaultCode,
@@ -3632,6 +3632,7 @@ export const useAutkGrammarBehavior = (
         defaultValueOverride: starterSpec,
         // And it is a starter, not the map's document, until someone edits it.
         ...(starterSpec !== undefined ? { defaultValueIsStarter: true } : {}),
+        ...(choosingStarter ? { choosingStarter: true } : {}),
         setOutputCallbackOverride: setOutputFromOutside,
     };
 };

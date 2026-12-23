@@ -21,8 +21,9 @@ from utk_curio.backend.app.collaboration.owner_calls import OwnerCallFailed
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.datasets.service import DatasetCatalogService
-from utk_curio.backend.app.discovery.application import cache_collection
-from utk_curio.backend.app.discovery.application.tile_rules import NONE, REFUSED, Answer
+from utk_curio.backend.app.discovery.application import cache_collection, source_tiles
+from utk_curio.backend.app.discovery.application.tile_answers import Came
+from utk_curio.backend.app.discovery.application.tile_rules import ASKED, NONE, REFUSED, Answer, Why
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.execution import run_starter, run_tiles, tile_words
 from utk_curio.backend.app.execution.run_tiles import Brought, InCatalog, Looked, Photos
@@ -717,6 +718,63 @@ def test_a_run_whose_tiles_are_all_here_tells_of_no_download(alice, photo, tiles
     assert told == []
 
 
+def hold_back(monkeypatch, whys, *, whose=lambda run: True) -> None:
+    """Have the queue answer the runs *whose* says that their tiles are held
+    back, once for each of *whys*, before it is asked for them."""
+    ask, later = source_tiles.ask, []
+
+    def held_back_first(run, more=()):
+        if not whose(run):
+            return ask(run, more)
+        later.extend(more)
+        if (why := next(whys, None)) is not None:
+            return Came(held_back=why)
+        now, later[:] = list(later), []
+        return ask(run, now)
+
+    monkeypatch.setattr(source_tiles, "ask", held_back_first)
+
+
+def please_wait(minutes: int) -> Why:
+    return Why(ASKED, words="429 Too Many Requests", minutes=minutes)
+
+
+def test_while_its_tiles_are_held_back_it_tells_why_after_the_count(alice, source, photo, tiles, monkeypatch):
+    """Once for each reason, and no more once a tile comes."""
+    hold_back(monkeypatch, iter([please_wait(2), please_wait(2), please_wait(1)]))
+    told = []
+
+    with left_out_files.reporting(told.append):
+        assert bring(alice, code_of(photo, tiles)).tiles
+
+    name = photo_of(source).name
+    none = f"Downloading {name}: 0 of 4 tiles (0%)"
+    assert [each.message for each in told[:3]] == [
+        none, f"{none}. {tile_words.held_back(please_wait(2))}", f"{none}. {tile_words.held_back(please_wait(1))}",
+    ]
+    assert told[-1].message == f"Downloading {name}: 4 of 4 tiles (100%)"
+    assert not any(each.note for each in told[3:])
+
+
+def test_of_two_photos_it_tells_why_only_once_the_other_is_here(alice, both, calls, monkeypatch):
+    runs, told = [], []
+    calls.after = lambda name, answer: runs.append(answer.run) if name == "begin" else None
+
+    def until_it_is_told():
+        for _ in range(100):
+            if any(each.note for each in told):
+                return
+            yield please_wait(1)
+
+    hold_back(monkeypatch, until_it_is_told(), whose=lambda run: run == runs[0])
+
+    with left_out_files.reporting(told.append):
+        assert bring(alice, of_both(both)).tiles
+
+    assert [each.done for each in told if each.note] == [4], "it said so while the other photo's tiles came"
+    assert (told[-1].done, told[-1].note) == (8, "")
+
+
 # ── the output an input is ─────────────────────────────────────────────────
 
 
@@ -788,6 +846,14 @@ def test_the_first_row_of_an_input_is_read_as_the_run_reads_it(sandbox, saved):
         "account": "7",
         "owners": ["9"],
     })]
+
+
+@pytest.mark.parametrize("rows", [1, 2])
+def test_a_row_that_must_be_alone_is_none_of_a_table_of_several(sandbox, rows):
+    sandbox.answer = tile_runs.answered({"count": rows, "row": 0, "cells": {"ext": "tiles"}})
+
+    assert first_row_of("photo") == {"ext": "tiles"}
+    assert first_row_of("photo", alone=True) == ({"ext": "tiles"} if rows == 1 else None)
 
 
 @pytest.mark.parametrize("status, error", [

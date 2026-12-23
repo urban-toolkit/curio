@@ -38,6 +38,7 @@ type ManifestTemplate = {
   hasGrammar?: boolean;
   hasWidgets?: boolean;
   loadsDataset?: boolean;
+  source?: string;
   inputPorts: Array<{ types: string[]; cardinality?: string }>;
   outputPorts: Array<{ types: string[]; cardinality?: string }>;
 };
@@ -84,7 +85,7 @@ function listed(manifest: Manifest) {
       loadsDataset: Boolean(t.loadsDataset),
       inputPorts: t.inputPorts,
       outputPorts: t.outputPorts,
-      source: null,
+      source: t.source ?? null,
       bidirectional: false,
       containerStyle: null,
       hasProvenance: null,

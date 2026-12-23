@@ -117,6 +117,7 @@ import { useScenarioActions } from '../../components/scenarios/useScenarioAction
 import { CURIO_UNIVERSAL_NODE_TYPE, NodeType, SupportedType } from '../../constants';
 import { registerNode } from '../../registry/nodeRegistry';
 import type { NodeDescriptor } from '../../registry/types';
+import { isRestoredInput } from '../../utils/restoredInput';
 
 const PROJECT_ID = '5f0c7a2e-91d4-4b6a-8c3e-2d7f1a9b4e60';
 
@@ -357,6 +358,78 @@ describe('a load hands each restored output to each node below it once', () => {
     await settle();
 
     expectEachRestoredOutputOnce();
+  });
+});
+
+// A chart or a map nobody wrote draws the starter it fills with only when a load
+// brought its input (`utils/restoredInput`, components/UniversalNode).
+describe('what a load hands down can be told from what a person wires', () => {
+  /** Whether a load brought what each node holds now. */
+  const restored = (...ids: string[]) =>
+    Object.fromEntries(ids.map((id) => [id, isRestoredInput(dataOf(id)?.input)]));
+  /** *id* hands on rows of its own, as a node that drew or fetched does. */
+  const handsOn = (id: string) => act(async () => {
+    api.applyNewOutput({ nodeId: id, output: { path: `art_${id}`, dataType: 'dataframe' } });
+  });
+
+  test.each(['dataflow', 'dashboard'] as const)('in the %s opened', async (page) => {
+    open(page);
+    await settle();
+
+    expect(restored(POOL, SUMMARY, JOIN)).toEqual({ [POOL]: true, [SUMMARY]: true, [JOIN]: true });
+  });
+
+  test('a connection somebody draws hands down the same output unmarked', async () => {
+    open('dataflow');
+    await settle();
+    await addPythonNode(ADDED);
+    await connect(PRODUCER, ADDED);
+
+    expect(dataOf(ADDED).input).toEqual(FRAME);
+    expect(restored(ADDED, SUMMARY)).toEqual({ [ADDED]: false, [SUMMARY]: true });
+  });
+
+  test('nor a connection from a node that handed on several of them', async () => {
+    open('dataflow');
+    await settle();
+    // A Data Pool's output is what it was handed: here both, as the load brought them.
+    const { input } = dataOf(JOIN);
+    await act(async () => {
+      api.applyNewOutput({ nodeId: POOL, output: input });
+    });
+    await addPythonNode(ADDED);
+    await connect(POOL, ADDED);
+
+    expect(dataOf(ADDED).input).toEqual(input);
+    expect(restored(ADDED, JOIN)).toEqual({ [ADDED]: false, [JOIN]: true });
+  });
+
+  test("a Data Pool that hands its rows on hands them on as the load's", async () => {
+    open('dataflow');
+    await settle();
+    expect(deliveriesTo(CHART)).toEqual([]);
+
+    await handsOn(POOL);
+
+    expect(deliveriesTo(CHART)).toHaveLength(1);
+    expect(restored(CHART)).toEqual({ [CHART]: true });
+  });
+
+  test('a node that ran hands on what is new', async () => {
+    open('dataflow');
+    await settle();
+    await addPythonNode(ADDED);
+    await connect(SUMMARY, ADDED);
+
+    await handsOn(SUMMARY);
+
+    expect(deliveriesTo(ADDED)).toHaveLength(1);
+    expect(restored(SUMMARY, ADDED)).toEqual({ [SUMMARY]: true, [ADDED]: false });
+
+    // And the pool, once what feeds it ran again.
+    await handsOn(PRODUCER);
+    await handsOn(POOL);
+    expect(restored(POOL, CHART)).toEqual({ [POOL]: false, [CHART]: false });
   });
 });
 

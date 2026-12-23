@@ -1,0 +1,34 @@
+import base64
+import io
+
+import numpy as np
+import pandas as pd
+from PIL import Image
+from rasterio.windows import Window
+
+classes, confidence = [!! input_0:classes !!], [!! input_0:confidence !!]
+# The width of a window and half that of the web map's square, in meters.
+span, half = 1024 * classes.transform.a, 20037508.342789244
+
+
+def png(pixels, bits):
+    held = io.BytesIO()
+    # Gray to palette keeps each number, and a palette picture takes 2 or 4 bits a pixel.
+    Image.fromarray(pixels).convert("P").save(held, "PNG", optimize=True, bits=bits)
+    return base64.b64encode(held.getvalue()).decode("ascii")
+
+
+rows = []
+for top in range(0, classes.height, 1024):
+    for left in range(0, classes.width, 1024):
+        window = Window(left, top, 1024, 1024)
+        found, sure = classes.read(1, window=window), confidence.read(1, window=window)
+        if (found == 255).all():
+            continue
+        west, _south, _east, north = classes.window_bounds(window)
+        rows.append({
+            "window": f"17/{round((west + half) / span)}/{round((half - north) / span)}",
+            "classes": png(np.where(found == 255, 3, found).astype(np.uint8), 2),
+            "confidence": png(sure[::8, ::8] // 17, 4),
+        })
+return pd.DataFrame(rows)

@@ -4,8 +4,8 @@
 which ``src/tests/utils/autkSpecKindCases.test.ts`` runs through the canvas's
 own ``classifyAutkSpecString`` and ``isPassThroughNode``. Each case says the
 role a run gives its node: a run runs a node whose document only loads data,
-forwards one that only draws its input, and leaves the rest to the browser, a
-node that draws and also loads or computes among them.
+forwards one that only draws its input, and one nobody has written, and leaves
+the rest to the browser, a node that draws and also loads or computes among them.
 ``autk_spec_kind`` and ``run_plan`` are imported inside each test, so a
 checkout without them fails each test on its own.
 """
@@ -43,12 +43,14 @@ def test_a_document_has_the_kind_the_canvas_gives_it(case):
 ])
 def test_a_run_runs_only_the_autark_nodes_that_only_load_data(case, node_type):
     """And forwards only those that only draw their input: the role each case
-    says, for the built-in node and for a shipped package's."""
+    says, for the built-in node and for a shipped package's. Mosaic Map ships
+    its document: a node of it that holds none yet is not taken for a map."""
     assert case is not None, f"{CASES_FILE} is missing"
     from utk_curio.backend.app.execution.run_plan import node_role
 
     node = {"id": "n", "type": node_type, "content": case["spec"]}
-    assert node_role(node) == case["role"]
+    waits_for_its_own = node_type == "curio.media/mosaic-map@1" and case["spec"].strip() in ("", "{}")
+    assert node_role(node) == ("browser" if waits_for_its_own else case["role"])
 
 
 def test_a_data_section_in_another_kind_of_node_is_not_an_autark_load():

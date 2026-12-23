@@ -173,6 +173,18 @@ def test_a_node_with_several_inputs_reopens_with_its_result(client, user_and_tok
     assert _open(client, token, project_id)["c"] == (made_c, "dataframe")
 
 
+@pytest.mark.parametrize("content", ["", "{}"], ids=["empty", "dropped"])
+def test_a_node_below_a_map_nobody_has_written_reopens_with_its_result(client, user_and_token, sandbox, content):
+    user, token = user_and_token
+    unwritten = {"id": "map", "type": "curio.builtin/autk-grammar", "content": content}
+    project_id = _create(client, token, [_node("a"), unwritten, _node("b")], [_edge("a", "map"), _edge("map", "b")])
+    made_a = _play(client, token, project_id, "a")
+    # The map hands on the rows it draws, under the name they have.
+    made_b = _play(client, token, project_id, "b", inputs=[made_a])
+
+    assert _open(client, token, project_id) == {"a": (made_a, "dataframe"), "b": (made_b, "dataframe")}
+
+
 def test_a_load_without_last_results_shows_the_saved_outputs_only(client, user_and_token, sandbox):
     user, token = user_and_token
     project_id = _create(client, token, [_node("a")])

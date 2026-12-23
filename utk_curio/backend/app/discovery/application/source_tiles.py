@@ -36,6 +36,7 @@ from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_rules import Service
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.request_form import request_digest
+from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
 from utk_curio.backend.app.discovery.infrastructure.transport import build_transport
 from utk_curio.common import backend_processes
 from utk_curio.common.tile_grid import Tile, tile_of_id
@@ -144,11 +145,13 @@ def _photo(named: PhotoId, tiles: list[Tile]) -> tile_home.Photo:
         if not spec.request.tile.offers(tile):
             raise ResourceNotFound(f"{spec.name} has no tile {tile.tile_id}")
     base = manifest.provider.base_url
+    digest = request_digest(base, spec.request)
     service = providers.build_service(manifest, build_transport())
     return tile_home.Photo(
-        digest=request_digest(base, spec.request),
+        digest=digest,
         service=Service(url_host(base), limits.at_once, limits.per_minute, limits.per_day),
         name=manifest.name, size=spec.request.tile.size, address=partial(service.tile_address, spec),
+        shipped=tile_store.shipped_zip(storage.source_dir(named.source), digest),
     )
 
 

@@ -161,6 +161,21 @@ class TestWhichOutputsAreNeeded:
 
         assert dashboard_source_node_ids(spec) == {"data"}
 
+    def test_a_map_nobody_has_written_is_walked_through_as_the_one_curio_starts_it_with_is(self):
+        # The save holds no document: neither a map read from an empty editor
+        # nor one with no content at all makes the rows a tile below it draws.
+        spec = spec_of(
+            [
+                node("py", "curio.builtin/python-computation"),
+                node("first", "curio.builtin/autk-grammar", code="", dashboardPinned=True),
+                node("second", "curio.builtin/autk-grammar", dashboardPinned=True),
+                node("chart", "curio.builtin/vis-vega", dashboardPinned=True),
+            ],
+            [edge("py", "first"), edge("first", "second"), edge("second", "chart")],
+        )
+
+        assert dashboard_source_node_ids(spec) == {"py"}
+
     def test_a_compute_node_is_a_producer(self):
         spec = spec_of(
             [

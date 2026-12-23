@@ -9,6 +9,7 @@ import {
   chooseAutkStarter,
   starterLayer,
 } from "../../utils/autkDefaultSpec";
+import { autkOnlyDrawsItsInput } from "../../utils/autkSpecKind";
 import type { GrammarFrame } from "../../utils/grammarInput";
 
 const point = { type: "Point", coordinates: [0, 0] };
@@ -42,6 +43,23 @@ describe("AUTK_STARTER_RULES", () => {
       "geometry+nominal",
       "geometry",
     ]);
+  });
+
+  test("each rule's document only draws its input, which is what a node nobody has written is taken for", () => {
+    // `isPassThroughNode` and `passes_through` in the backend hand on the input
+    // of such a node. A rule whose document loads data or runs a pass breaks that.
+    const layer = {
+      name: "input_0",
+      input: "input_0",
+      row: { ext: "tiles", zoom: 17 },
+      columns: { geometry: ["geometry"], temporal: ["built"], quantitative: ["pop"], nominal: ["zone"] },
+    };
+    for (const rule of AUTK_STARTER_RULES) {
+      expect({ rule: rule.id, onlyDraws: autkOnlyDrawsItsInput(rule.build([layer, layer])) }).toEqual({
+        rule: rule.id,
+        onlyDraws: true,
+      });
+    }
   });
 });
 

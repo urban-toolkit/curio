@@ -36,16 +36,27 @@ from utk_curio.backend.app.discovery.providers.request import check_tile
 from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.tile_service import KEPT_S, fetched_ago, load
+from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos
 from utk_curio.backend.tests.test_datasets.test_carry_published_copy import ENTRY, _from_catalog, _into
 from utk_curio.backend.tests.test_discovery.test_media_pictures import STORAGE
-from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT, SOURCE, TILE, recorded
+from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT as EACH_ASKED_AT
+from utk_curio.backend.tests.test_discovery.test_request_sources import SOURCE, recorded
 from utk_curio.backend.tests.test_discovery.test_storage_media import a_runs_folder, collection, kept_of
 from utk_curio.common.tile_grid import tile_of_id
 from utk_curio.sandbox.util.collections import make_collection_helpers, media_url
 
-#: A tile of the county's photo that lies off the county, which its service
-#: sends as a blank PNG. Its others are JPEGs.
-BLANK = "19/133620/195659"
+#: A tile of the county's photo that does not come with Curio, so a run asks for
+#: it, and one that lies off the county, which its service sends as a blank PNG.
+#: Its others are JPEGs.
+TILE, BLANK = "19/134528/194860", "19/133620/195659"
+#: A tile of each photo and what its service is asked for it, the county's
+#: worked out by hand as the others.
+ASKED_AT = {**EACH_ASKED_AT, SOURCE: (
+    TILE,
+    "https://gis.cookcountyil.gov/imagery/rest/services/CookOrtho2025/ImageServer/exportImage"
+    "?bbox=-9754587.801641%2C5142912.574112%2C-9754511.364613%2C5142989.01114&bboxSR=3857&imageSR=3857"
+    "&size=256%2C256&bandIds=0%2C1%2C2&format=jpgpng&f=image",
+)}
 
 
 def file_of(tile_id: str) -> str:
@@ -122,9 +133,12 @@ def page(request, client, alice, signed_in):
 
 
 def bring(user, tile_id: str, source: str = SOURCE) -> None:
-    """A run of *user*'s brings the tile, which is then on this machine."""
+    """A run of *user*'s brings the tile from its service, and it is then on this
+    machine."""
     asker = Asker(f"account:{tile_runs.key_of(user)}", False)
-    load(source_tiles, source_tiles.begin(PhotoId(source, "photo"), asker, [tile_of_id(tile_id)]))
+    begun = source_tiles.begin(PhotoId(source, "photo"), asker, [tile_of_id(tile_id)])
+    assert begun.new, f"the service is not asked for {tile_id}"
+    load(source_tiles, begun)
 
 
 def drawn_over(user, photo: str, tile_id: str) -> dict:
@@ -347,9 +361,10 @@ def test_a_photo_of_tiles_is_counted_and_filtered_as_an_endpoint(client, alice, 
     given = {shown: listing(format=shown)["items"] for shown in ("endpoint", "collection")}
     assert {shown: counts[shown] for shown in given} == {shown: len(items) for shown, items in given.items()}
 
-    [endpoint] = given["endpoint"]
-    assert (endpoint["id"], endpoint["format"]) == (photo, "collection")
-    assert endpoint["tags"][:3] == ["cook county", "chicago", "illinois"]
+    endpoints = {item["id"]: item for item in given["endpoint"]}
+    assert set(endpoints) == {photo, *(shipped.dataset_id for shipped in committed_photos())}
+    assert endpoints[photo]["format"] == "collection"
+    assert endpoints[photo]["tags"][:3] == ["cook county", "chicago", "illinois"]
     for typed in ("illinois", "endpoint"):
         assert photo in {item["id"] for item in listing(q=typed)["items"]}
     collections = {item["id"]: item for item in given["collection"]}

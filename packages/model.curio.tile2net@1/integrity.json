@@ -2,10 +2,10 @@
   "sha256": {
     "README.md": "ba73989711038c7c8f588eab00e56ea91d7ebf0777a06650aa8db43f69fe3e37",
     "manifest.json": "2b1b0c9c9313a4f62c5cebd9e78445e0ddd7c4163508bfadc94fe224f0a92084",
-    "skills/tile2net/SKILL.md": "5f73e644445079aa32122b2cf8e89b478b61a0f497b7717209e7d9d6ae0b2c98",
+    "skills/tile2net/SKILL.md": "cf4c0c14977d3bbe230193f2f10f1d36a71337400ebbf2f6105cacba654fe76a",
     "skills/tile2net/evals/evals.json": "ecf747dea9765a6706024dad55dea7abcb8d505fe6553c021a620c95017c70b8",
     "skills/tile2net/evals/files/west-loop.json": "582d8ec4ba3be12161047ddd25c111b2a3241302de7a38ab5556741864804f3e",
-    "skills/tile2net/evals/truth.json": "a6b9fccb3012ad99cce1f3d6272bbb0c0fc42a4e1a12dd7e21737075622cce9e",
+    "skills/tile2net/evals/truth.json": "9c663235cb5b866028e6ed863efd7a961781b586fd7e384ea83d90669d56f2d5",
     "sources/extract-sidewalks.py": "5635fad6b3681ddd3989a98d15a6897c3a84de5a27208e30b021edf4df861355",
     "sources/screen-tiles.py": "4a8eee47bee0205220e2c82339906745b3bb1eaa5a6250234d78196fc2a88513",
     "sources/tile2net_sidewalks/__init__.py": "d576f01d71e2f90ba7ea8be7fc73d9a34c02b2508b90e3c02c23263daa44c2ca",

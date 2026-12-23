@@ -20,6 +20,9 @@ import { isEmptySpecBuffer } from "../utils/starterSpec";
  *
  * It never runs the node. `useMonacoExternalValue` no-ops when the value is
  * unchanged, so offering it again is safe for the cursor and undo stack.
+ * A run that reaches the node while its starter is being chosen (`choosing`:
+ * from the render its input lands in until the editor holds the starter, or
+ * there is none for that input) draws that starter (`NodeEditor`).
  *
  * Nor is it the node's code: the behavior hands it on as a starter
  * (`defaultValueIsStarter`), which the dataflow's doc does not take until
@@ -38,16 +41,27 @@ export function useStarterSpec(opts: {
   read: (input: unknown) => Promise<GrammarInput>;
   /** The node's ladder: the spec text for this input, or null. */
   choose: (read: GrammarInput) => string | null;
-}): string | undefined {
+}): { starter: string | undefined; choosing: boolean } {
   const { input, buffer, written, enabled = true, read, choose } = opts;
   const [generated, setGenerated] = useState<string | null>(null);
+  // The input that gave no starter, known by the output it names, if it names
+  // one: the ladder has none for it, or it could not be read.
+  const named = (input as { path?: unknown } | null | undefined)?.path || input;
+  const [nothingFor, setNothingFor] = useState<unknown>(undefined);
   const filledRef = useRef(false);
+  const shownRef = useRef(false);
   const writtenElsewhere = !isEmptySpecBuffer(written);
-  const bufferIsEmpty = isEmptySpecBuffer(buffer) && generated == null;
+  const editorIsEmpty = isEmptySpecBuffer(buffer);
+  const bufferIsEmpty = editorIsEmpty && generated == null;
+  const hasInput = input != null && input !== "";
+  if (generated != null && !editorIsEmpty) shownRef.current = true;
+  // Worked out as the node renders: its input and a run can land in one render.
+  const choosing = enabled && !writtenElsewhere && hasInput && editorIsEmpty
+    && (generated == null ? nothingFor !== named : !shownRef.current);
 
   useEffect(() => {
     if (!enabled || filledRef.current || !bufferIsEmpty || writtenElsewhere) return;
-    if (input == null || input === "") return;
+    if (!hasInput) return;
     let cancelled = false;
     read(input)
       .then((result) => {
@@ -56,11 +70,14 @@ export function useStarterSpec(opts: {
         if (text) {
           filledRef.current = true;
           setGenerated(text);
+        } else {
+          setNothingFor(named);
         }
       })
       .catch(() => {
         // A default is a convenience. Failing to pick one leaves the editor
         // empty, which is the honest state anyway.
+        if (!cancelled) setNothingFor(named);
       });
     return () => {
       cancelled = true;
@@ -68,5 +85,5 @@ export function useStarterSpec(opts: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [input, bufferIsEmpty, writtenElsewhere, enabled]);
 
-  return !enabled || writtenElsewhere ? undefined : generated ?? undefined;
+  return { starter: !enabled || writtenElsewhere ? undefined : generated ?? undefined, choosing };
 }

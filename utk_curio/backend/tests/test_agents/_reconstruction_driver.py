@@ -5,7 +5,8 @@ create a project, install and attach the Dataflow Builder, send one turn, apply
 the installs that came back, Solve, read the persisted spec -- through the Flask test client,
 with the provider and the sandbox replaced the way every agent test replaces
 them (``services.run_chat_turn`` and ``runner._http_exec``, with the runner's
-read of a circle a dataset widget is picked by, ``runner._picked_values``). The weights a
+read of a circle a dataset widget is picked by, ``runner._picked_values``, and a run's
+read of an input's first row, ``run_tiles.read_first_row``). The weights a
 model package's ``fetch`` names, which a node's first run downloads and no test
 may, are a stand-in planted where Curio reads them, as example 31's e2e plants
 its tiny SAM 3 (``/api/testing/fetched-weights``); the faked sandbox reads none.
@@ -24,8 +25,10 @@ different choices from run to run measures nothing:
 3. Apply a dataset, package or project install proposal ONLY when the fixture
    required that resource; anything else is left pending and recorded.
 4. Add no correction rounds of our own; the runtime's bound is the bound.
-5. Solve every pending node once, with verification on.
-6. Read the persisted spec, canonicalize, compare, score.
+5. Add the selection tags the example's nodes hold to the nodes built for them,
+   as only a user can, before Solve writes the code that reads them.
+6. Solve every pending node once, with verification on.
+7. Read the persisted spec, canonicalize, compare, score.
 """
 
 from __future__ import annotations
@@ -410,12 +413,17 @@ class InProcessDriver:
         """Every execution succeeds, reporting the kind the caller chooses,
         and a circle a dataset widget is picked by holds the value that picks
         the widget's first choice (:func:`first_choice_reads`), which a run
-        reads of the sandbox before it writes the node's code.
+        reads of the sandbox before it writes the node's code. A run that
+        brings a photo's map tiles reads the photo's one row first, which
+        names its dataset: here the one that the code of the node loads.
 
         The deterministic suite is not testing the sandbox -- ``test_execution``
         and the browser matrix do that. It is testing that verified content
         reaches the persisted spec.
         """
+        from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
+        from utk_curio.sandbox.util.collections import TILES_EXT
+
         payloads = self.exec_payloads
 
         def _exec(endpoint, payload):
@@ -430,11 +438,18 @@ class InProcessDriver:
         def _picked(spec, node, outputs, session_id, *, account, owners=()):
             return first_choice_reads(spec, node)
 
+        def _first_row(name, **_asked):
+            loaded = dataset_ids_in_code(payloads[int(name.removeprefix("art-")) - 1].get("code"))
+            return {"ext": TILES_EXT, "dataset_id": loaded[0]} if loaded else None
+
         self.monkeypatch.setattr(
             "utk_curio.backend.app.execution.runner._http_exec", _exec
         )
         self.monkeypatch.setattr(
             "utk_curio.backend.app.execution.runner._picked_values", _picked
+        )
+        self.monkeypatch.setattr(
+            "utk_curio.backend.app.execution.run_tiles.read_first_row", _first_row
         )
 
     # ── the turn, the review, the run ──────────────────────────────────────
@@ -493,6 +508,28 @@ class InProcessDriver:
                 continue
             applied.append((decision.tool, self.apply(proposal)))
         return applied
+
+    def add_selection_tags(self, nodes: Iterable, titles: Mapping) -> None:
+        """Give the built nodes the selection tags the example's *nodes* hold,
+        as the user adds one in a node's Widgets tab: no agent can
+        (``skills/selection-chips/SKILL.md``), and code that reads a tag its
+        node does not have is refused. *titles* is the title each example
+        node, by its id, was planned under; a tag names its view's built node."""
+        from utk_curio.backend.app.collaboration import dataflow_docs
+
+        tags = {
+            titles[node["id"]]: held for node in nodes
+            if (held := (node.get("metadata") or {}).get("selections"))
+        }
+        if not tags:
+            return
+        user = dataflow_docs.person(self.user_key, "edit")
+        with dataflow_docs.writing(self.user_key, self.project_id, user) as spec:
+            built = {node["title"]: node for node in spec["dataflow"]["nodes"]}
+            for title, held in tags.items():
+                built[title].setdefault("metadata", {})["selections"] = [
+                    {**tag, "node": built[titles[tag["node"]]]["id"]} for tag in held
+                ]
 
     def solve(self, node_ids: Iterable | None = None, *, verify: bool = True) -> SolveResult:
         body: dict = {"verify": verify}
@@ -797,6 +834,10 @@ def oracle_attempt(
     try:
         turn = driver.run_turn(fixture.prompt, fixture.context)
         applied = driver.apply_under_policy(turn, required=fixture.required)
+        if not turn.refused:
+            driver.add_selection_tags(
+                raw_nodes, {node_id_of_ref[node["ref"]]: node["title"] for node in plan.nodes}
+            )
         solve_result = driver.solve() if solve else None
     finally:
         driver.remove_fetched_weights(planted)

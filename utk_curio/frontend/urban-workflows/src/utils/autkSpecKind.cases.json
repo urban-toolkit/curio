@@ -1,5 +1,5 @@
 {
-  "description": "What kind of step an Autark document describes, from the text an Autark node holds, and the role a run on the server gives its node. Read by src/tests/utils/autkSpecKindCases.test.ts (classifyAutkSpecString, and isPassThroughNode: a node that only draws its input passes it through) and by backend/tests/test_runs/test_autk_spec_kind.py (execution/autk_spec_kind.classify_autk_spec_string, and run_plan.node_role: a run on the server runs a node whose document only loads data, forwards one that only draws its input, a map or a plot with no data source and no pass, and leaves the rest to the browser, a node that draws and also loads or computes among them).",
+  "description": "What kind of step an Autark document describes, from the text an Autark node holds, and the role a run on the server gives its node. Read by src/tests/utils/autkSpecKindCases.test.ts (classifyAutkSpecString, and isPassThroughNode: a node that only draws its input passes it through) and by backend/tests/test_runs/test_autk_spec_kind.py (execution/autk_spec_kind.classify_autk_spec_string, and run_plan.node_role: a run on the server runs a node whose document only loads data, forwards one that only draws its input, a map or a plot with no data source and no pass, and one nobody has written, whose starting document only draws its input, and leaves the rest to the browser, a node that draws and also loads or computes among them).",
   "cases": [
     {
       "name": "an OSM extract only loads",
@@ -119,19 +119,19 @@
       "name": "an empty document",
       "spec": "{}",
       "kind": "unknown",
-      "role": "browser"
+      "role": "forward"
     },
     {
       "name": "an empty editor",
       "spec": "",
       "kind": "unknown",
-      "role": "browser"
+      "role": "forward"
     },
     {
       "name": "an editor holding only blanks",
       "spec": "  \n\t ",
       "kind": "unknown",
-      "role": "browser"
+      "role": "forward"
     },
     {
       "name": "a document cut short",

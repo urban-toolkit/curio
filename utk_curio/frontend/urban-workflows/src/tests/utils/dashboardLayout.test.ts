@@ -349,6 +349,40 @@ describe("dashboardSourceNodeIds", () => {
     expect([...sources]).toEqual(["load"]);
   });
 
+  test("a map nobody has written is walked through, as the one Curio starts it with is", () => {
+    // Its editor shows a map chosen from its input, which is not its document
+    // until someone edits it: the save holds none.
+    const nodes = [
+      node("py", NodeType.PYTHON_COMPUTATION),
+      node("map1", NodeType.AUTK_GRAMMAR, { code: "", defaultCode: "" }),
+      node("map2", NodeType.AUTK_GRAMMAR, { code: "{}" }),
+      node("map3", NodeType.AUTK_GRAMMAR),
+      node("chart", NodeType.VIS_VEGA, { dashboardPinned: true }),
+    ];
+
+    const sources = dashboardSourceNodeIds(nodes, [
+      edge("py", "map1"), edge("map1", "map2"), edge("map2", "map3"), edge("map3", "chart"),
+    ]);
+
+    expect([...sources]).toEqual(["py"]);
+  });
+
+  test("a node whose editor has not taken its document yet is what that document makes it", () => {
+    // The editor mounts on `{}` and takes the saved document a moment later (#711).
+    const nodes = [
+      node("load", NodeType.AUTK_GRAMMAR, { code: "{}", defaultCode: DATA_SPEC }),
+      node("compute", NodeType.AUTK_GRAMMAR, { code: "{}", defaultCode: COMPUTE_SPEC }),
+      node("map1", NodeType.AUTK_GRAMMAR, { code: "{}", defaultCode: RENDER_SPEC }),
+      node("map2", NodeType.AUTK_GRAMMAR, { code: "{}", defaultCode: RENDER_SPEC, dashboardPinned: true }),
+    ];
+
+    const sources = dashboardSourceNodeIds(nodes, [
+      edge("load", "compute"), edge("compute", "map1"), edge("map1", "map2"),
+    ]);
+
+    expect([...sources]).toEqual(["compute"]);
+  });
+
   test("a versioned node type is recognised", () => {
     // Palette-dragged nodes carry `@1`; comparing the raw string silently
     // matches nothing (#169).

@@ -800,6 +800,18 @@ def _record_cannot_be_read(monkeypatch, dist_info) -> set:
     return refused
 
 
+def test_a_library_put_in_within_the_tick_its_tree_was_last_read_in_is_there(tmp_path):
+    """A folder's time moves by ticks of the disk's clock, and Python keeps
+    its list of a folder's libraries by that time."""
+    assert pip_runner.tree_versions(tmp_path) == {}
+    read_at = tmp_path.stat()
+    dist_info = _dist(tmp_path, "humanize", "4.0", {"humanize/__init__.py": "X = 1\n"})
+    os.utime(tmp_path, ns=(read_at.st_atime_ns, read_at.st_mtime_ns))
+
+    assert pip_runner.tree_versions(tmp_path) == {"humanize": "4.0"}
+    assert pip_runner._target_dist_infos(tmp_path, "humanize") == [dist_info]
+
+
 class TestUninstallFromTarget:
     """Removing one distribution from a ``--target`` tree.
 
