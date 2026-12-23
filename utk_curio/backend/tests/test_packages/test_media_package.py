@@ -9,6 +9,10 @@ which Media names in ``dependencies.packages``. Both are staged for each run
 as the sandbox stages a node's modules (the ``package_modules`` fixture). Its
 settings are its template's widgets, whose chips a run writes in as their
 values (``resolve_references``): their defaults, or what a test sets.
+
+Mosaic Map holds no code: its source is an Autark document, checked here as
+the agents check one, and drawn by a browser in
+``test_frontend/test_map_tiles_e2e.py``.
 """
 
 from __future__ import annotations
@@ -215,12 +219,14 @@ def folder_collection(tmp_path, package_modules):
     return rows_over
 
 
-def test_the_manifest_validates_and_names_four_nodes():
+def test_the_manifest_validates_and_names_five_nodes():
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
 
     manifest = load_package_manifest(PACKAGE)
     raw = json.loads((PACKAGE / "manifest.json").read_text(encoding="utf-8"))
-    assert [t["id"] for t in raw["templates"]] == ["video-frames", "split-audio", "split-video", "mosaic-rasters"]
+    assert [t["id"] for t in raw["templates"]] == [
+        "video-frames", "split-audio", "split-video", "mosaic-rasters", "mosaic-map",
+    ]
     assert manifest.python_deps["av"] and manifest.python_deps["rasterio"]
 
 
@@ -1080,3 +1086,92 @@ def test_mosaic_rasters_names_a_tile_that_is_not_georeferenced(folder_collection
     tiles, helpers = folder_collection(root, {"id": "t", "name": "Tiles", "kind": "rasters", "path": "*.tif"})
     with pytest.raises(ValueError, match="plain.tif cannot be placed on a map: not georeferenced"):
         run_node("mosaic-rasters", tiles, helpers)
+
+
+# ---------------------------------------------------------------------------
+# Mosaic Map
+# ---------------------------------------------------------------------------
+
+MOSAIC_MAP = "curio.media/mosaic-map"
+#: What a template declares of the node it is: what makes Mosaic Map the
+#: Autark node to the canvas, a run and the agents.
+AUTARK_FIELDS = (
+    "behavior", "engine", "editor", "grammarId", "view", "bidirectional", "category", "badge",
+    "hasCode", "hasGrammar", "hasWidgets",
+)
+
+
+def _template(package: Path, template_id: str) -> dict:
+    """Template *template_id* of the package at *package*, as its manifest writes it."""
+    raw = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+    (template,) = [t for t in raw["templates"] if t["id"] == template_id]
+    return template
+
+
+def _document() -> str:
+    """Mosaic Map's source, the document a new node opens with."""
+    return (PACKAGE / "sources" / "mosaic-map.json").read_text(encoding="utf-8")
+
+
+def test_mosaic_map_is_an_autark_node_beside_mosaic_rasters():
+    """Mosaic Map declares what the built-in Autark template does. It takes
+    the rows Mosaic Rasters takes, or one raster, and hands on what it takes;
+    its document is its whole content, set by no widget."""
+    template = _template(PACKAGE, "mosaic-map")
+    autark = _template(REPO / "packages" / "curio.builtin@1", "autk-grammar")
+    assert {name: template.get(name) for name in AUTARK_FIELDS} == {name: autark.get(name) for name in AUTARK_FIELDS}
+    (takes,), (gives,) = template["inputPorts"], template["outputPorts"]
+    (rows,) = _template(PACKAGE, "mosaic-rasters")["inputPorts"]
+    assert takes == gives == {"cardinality": "1", "types": [*rows["types"], "RASTER"]}
+    assert (template["source"], template["starterIsContent"]) == ("sources/mosaic-map.json", True)
+    assert "widgets" not in template
+
+
+def test_mosaic_maps_document_only_draws_its_input_as_map_tiles():
+    """Its document is one map with no layer, whose basemap names the input:
+    the node loads none of the input, whatever its size, and hands it on as it
+    came. The agents' check takes it as it is written."""
+    from utk_curio.backend.app.agents.domain import contracts, document_validation
+    from utk_curio.backend.app.execution.autk_spec_kind import only_draws_its_input_string
+
+    text = _document()
+    document = json.loads(text)
+    assert list(document) == ["map"] and document["map"]["layerRefs"] == [], document
+    assert contracts.autk_map_tiles(document) == [{"path": "map", "input": "input_0"}]
+    assert contracts.autk_map_tiles_only(document) == ["input_0"]
+    assert only_draws_its_input_string(text)
+    checked = document_validation.validate(
+        MOSAIC_MAP, text, grammar_id="autk-grammar", content_kind="grammar", inputs=["input_0"],
+    )
+    assert checked == {"status": document_validation.STATUS_VALID}
+
+
+def test_a_run_and_the_e2e_suite_read_mosaic_map_as_the_autark_node():
+    """A template with the ``autk-grammar`` behavior and a grammar editor is
+    the Autark node to the runner's offline tables and to the e2e suite
+    (``workflow_spec``), as a package's code node is a Python Computation
+    (``test_runs/test_autk_spec_kind.py`` checks what a run does with it)."""
+    from utk_curio.backend.app.execution.workflow_spec import (
+        classify_node, content_kind, grammar_id_of, normalize_type, package_code_types,
+    )
+
+    for node_type in (MOSAIC_MAP, f"{MOSAIC_MAP}@1"):
+        assert normalize_type(node_type) == normalize_type("curio.builtin/autk-grammar") == "AUTK_GRAMMAR", node_type
+        assert classify_node(normalize_type(node_type)) == content_kind(node_type) == "grammar", node_type
+        assert grammar_id_of(node_type) == "autk-grammar", node_type
+    # It is no code node, and Media's four code nodes still are.
+    assert {name for name in package_code_types() if name.startswith("curio.media/")} == {
+        f"curio.media/{template}" for template in STARTERS
+    }
+
+
+def test_a_new_mosaic_map_opens_with_its_document(tmp_curio):
+    """The canvas fills a dropped node from the starters feed, the document as
+    the package ships it."""
+    from utk_curio.backend.app.packages.application.starters import generate_package_starters
+    from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
+
+    for package in (RASTERIZATION, PACKAGE):
+        install_package_from_directory("guest", package)
+    starters = {starter["type"]: starter["code"] for starter in generate_package_starters("guest")}
+    assert starters.get(f"{MOSAIC_MAP}@1") == _document(), sorted(starters)

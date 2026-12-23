@@ -1,8 +1,9 @@
 {
   "sha256": {
-    "README.md": "9b4ed081d04b5042b8318e91d1e118874b216b242f1953eeb661683babf2affd",
-    "manifest.json": "e06f3d1dcfe612bf06334d5f3897150de165af0bc23785897f8588aa9c49b638",
+    "README.md": "a5d308996df9bdcb1b6e3576f652c1c0292ae795b1d61fb25498db96022ce57e",
+    "manifest.json": "b61f9269b6bb379a4e9c587d0d74bc9e6e01b1693916e9cde548a0c9cabf28ba",
     "sources/media_collections.py": "799e1667b7a40f4197bcbdcf40741ba6a6aa9720476e1530052058d47a97ec0e",
+    "sources/mosaic-map.json": "6c4976e05d6e9fab55b73209ffc77f60c6074a4f7acb3cf48b9699d8fd921b18",
     "sources/mosaic-rasters.py": "85a006f4cd4b3f328f0647b07fc57e3cccece6bdc89fde040f2ed1bcdc8805bb",
     "sources/split-audio.py": "1436d3e92e74259709208e8c8d577502bf1bda756050b1631d00457ad189706f",
     "sources/split-video.py": "39f0d687fbfeebcbbd5782d0d888d9cfd3e18a9866d30919e4c74a8a7201797d",

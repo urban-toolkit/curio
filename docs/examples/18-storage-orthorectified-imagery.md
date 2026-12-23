@@ -136,6 +136,11 @@ the map credits the source the collection was added from. The files must share
 their CRS, cell size, bands, number type and no-data value. See
 [Large rasters as map tiles](../USAGE.md#large-rasters-as-map-tiles).
 
+The [Media package](../../packages/curio.media@1/README.md) has a node for
+each use of a collection's photos: **Mosaic Map** opens with the map of the
+photos alone already written, and **Mosaic Rasters** joins them into one raster,
+for a node that reads one.
+
 ## The mean of each band
 
 A node that computes on the photos reads their files one at a time, each from
