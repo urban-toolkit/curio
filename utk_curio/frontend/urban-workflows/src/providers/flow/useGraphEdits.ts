@@ -22,7 +22,7 @@ import { renumberInputReferences } from "../../utils/references/codeReferences";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
-import { markRestored } from "../../utils/restoredInput";
+import { markRestored, unmarkedCopy } from "../../utils/restoredInput";
 import { nodeCodeWriter } from "../../utils/nodeCodeWriters";
 import { nodeCode } from "../../utils/editFeatures/mapLayerEdits";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
@@ -253,7 +253,7 @@ export function useGraphEdits({
         const entry = outputsRef.current.find((opt: any) => opt.nodeId === outId);
         const raw = entry?.output;
         const normalized =
-            raw != null && raw !== "" ? normalizeFlowInput(raw) : "";
+            raw != null && raw !== "" ? unmarkedCopy(normalizeFlowInput(raw)) : "";
 
         setNodes((nds: any) =>
             nds.map((node: any) => {

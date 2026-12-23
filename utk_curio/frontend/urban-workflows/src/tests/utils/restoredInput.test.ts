@@ -1,5 +1,5 @@
 /** Which inputs a load brought: each value it hands down, and a bundle of nothing else. */
-import { isRestoredInput, markRestored } from "../../utils/restoredInput";
+import { isRestoredInput, markRestored, unmarkedCopy } from "../../utils/restoredInput";
 
 const frame = (path: string) => ({ path, dataType: "dataframe" });
 const brought = (path: string) => {
@@ -42,5 +42,26 @@ describe("an input a load brought", () => {
       expect(() => markRestored(empty)).not.toThrow();
       expect(isRestoredInput(empty)).toBe(false);
     }
+  });
+});
+
+describe("the copy for a node somebody wires to it", () => {
+  test("says the same, and no load brought it", () => {
+    const whole = bundle(frame("art_a"), frame("art_b"));
+    markRestored(whole);
+    const inParts = bundle(brought("art_a"), bundle(brought("art_b")));
+
+    for (const input of [brought("art_a"), whole, inParts]) {
+      const copy = unmarkedCopy(input);
+      expect(copy).toEqual(input);
+      expect(isRestoredInput(copy)).toBe(false);
+      // The nodes the load handed it to keep theirs.
+      expect(isRestoredInput(input)).toBe(true);
+    }
+  });
+
+  test("an empty input and a bare list stay as they are", () => {
+    for (const input of ["", null, undefined, 0, [1, 2]]) expect(unmarkedCopy(input)).toBe(input);
+    expect(unmarkedCopy(bundle([1, 2]))).toEqual(bundle([1, 2]));
   });
 });

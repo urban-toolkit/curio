@@ -389,6 +389,21 @@ describe('what a load hands down can be told from what a person wires', () => {
     expect(restored(ADDED, SUMMARY)).toEqual({ [ADDED]: false, [SUMMARY]: true });
   });
 
+  test('nor a connection from a node that handed on several of them', async () => {
+    open('dataflow');
+    await settle();
+    // A Data Pool's output is what it was handed: here both, as the load brought them.
+    const { input } = dataOf(JOIN);
+    await act(async () => {
+      api.applyNewOutput({ nodeId: POOL, output: input });
+    });
+    await addPythonNode(ADDED);
+    await connect(POOL, ADDED);
+
+    expect(dataOf(ADDED).input).toEqual(input);
+    expect(restored(ADDED, JOIN)).toEqual({ [ADDED]: false, [JOIN]: true });
+  });
+
   test("a Data Pool that hands its rows on hands them on as the load's", async () => {
     open('dataflow');
     await settle();

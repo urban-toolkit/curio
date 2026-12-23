@@ -19,6 +19,15 @@ export function markRestored(input: unknown): void {
   if (isObject(input)) restored.add(input);
 }
 
+/** *input* for a node somebody wires up now: a copy no load brought. The parts
+ *  of a bundle, which keep their marks, are copied too. */
+export function unmarkedCopy<T>(input: T): T {
+  if (!isObject(input) || Array.isArray(input)) return input;
+  const { dataType, data } = input as { dataType?: unknown; data?: unknown };
+  const parts = dataType === "outputs" && Array.isArray(data) ? { data: data.map(unmarkedCopy) } : {};
+  return { ...input, ...parts };
+}
+
 /** Whether a load brought *input*. Several inputs arrive as one bundle, rebuilt
  *  on every delivery: a load brought it when it brought every one of them. */
 export function isRestoredInput(input: unknown): boolean {
