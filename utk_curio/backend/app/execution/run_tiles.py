@@ -279,7 +279,7 @@ def _in_the_catalog(user, dataflow_id: str | None, started_by: Asker | None, dat
     try:
         source = service.source_of(item)
     except SourceNotFound:
-        raise _refused(tile_words.source_gone(block.get("sourceName") or block["sourceId"])) from None
+        raise _refused(tile_words.no_longer_offered(block.get("sourceName") or block["sourceId"])) from None
     photo = Photo.of(source, block.get("resource") or block.get("resourceId"))
     if photo is None:
         raise _refused(tile_words.no_longer_offered(source.name))

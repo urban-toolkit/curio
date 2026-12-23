@@ -11,12 +11,12 @@ is the photo: an input of the node, ``curio_load_collection`` with a dataset's
 id, or a name for one of them. A name stands for what it was given when the
 whole code gives it a value once, by a plain ``name = value`` on a line above,
 outside any function, loop, branch, ``try`` or ``with``. Anything else is known
-only once the code runs, and the call says which argument that is
-(:attr:`Call.unread`).
+only once the code runs, and the call says which argument that is, or which is
+of another kind than the function takes (:attr:`Call.unread`).
 
-A value is handed over as the code has it. Whether it makes sense is for who
-asks to say, once the photo is known to be one of map tiles: any other photo
-passes through the function whatever its arguments hold.
+Whether the values make sense is for who asks to say, once the photo is known to
+be one of map tiles: any other photo passes through the function whatever its
+arguments hold.
 
 The function looks its tiles up by the arguments it was really called with
 (``tile_grid.call_key``), so a list the code changes after the line it was
@@ -102,23 +102,21 @@ class Dataset:
 class Call:
     """One call of ``curio_load_tiles``.
 
-    *photo* is None when only the code can tell which one it is. *tiles* and
-    *bounds* are tuples, *zoom* and *most* whole numbers, each None when it is
-    left out, and each what the code writes when that is something else. *key*
-    is what a run's request holds the call's tiles under.
+    *photo* is None when only the code can tell which one it is, and for a call
+    Python refuses. *tiles* and *bounds* are tuples, *zoom* and *most* whole
+    numbers, each None when it is left out. *key* is what a run's request holds
+    the call's tiles under.
 
     *unread* is None for a call that was read whole. Any other has no *key*,
-    and *unread* names the first thing in the way: one of :data:`ARGUMENTS`;
-    ``*args`` or ``**kwargs``; the name of an argument the function does not
-    have; ``a 6th argument``; or, for one, ``tiles, given twice``. The argument
-    itself is then None.
+    and *unread* names the first of :data:`ARGUMENTS` that was not read, which
+    is then None.
     """
 
     photo: Input | Dataset | None
-    tiles: Any = None
-    bounds: Any = None
-    zoom: Any = None
-    most: Any = None
+    tiles: tuple | None = None
+    bounds: tuple | None = None
+    zoom: int | None = None
+    most: int | None = None
     key: str | None = None
     unread: str | None = None
 
@@ -183,37 +181,26 @@ class Reader:
 
     def _call(self, node: ast.Call) -> Call:
         """What one call asks for."""
-        given: dict[str, ast.expr] = {}
-        wrong = None
-        for position, argument in enumerate(node.args):
-            if isinstance(argument, ast.Starred):
-                wrong = "*args"
-                break
-            if position == len(ARGUMENTS):
-                wrong = "a 6th argument"
-                break
-            given[ARGUMENTS[position]] = argument
-        for keyword in node.keywords:
-            if keyword.arg is None:
-                wrong = wrong or "**kwargs"
-            elif keyword.arg not in ARGUMENTS:
-                wrong = wrong or keyword.arg[:_LONGEST_NUMBER]
-            elif keyword.arg in given:
-                wrong = wrong or f"{keyword.arg}, given twice"
-            else:
-                given[keyword.arg] = keyword.value
-
+        given = dict(zip(ARGUMENTS, node.args))
+        named = {keyword.arg: keyword.value for keyword in node.keywords}
+        options = named.pop(None, None)
+        if len(node.args) > len(ARGUMENTS) or given.keys() & named or named.keys() - ARGUMENTS:
+            return Call(None, unread="photo")  # Python refuses it too, in its own words
+        given |= named
         held = {name: self._value(given[name], node.lineno) if name in given else None for name in ARGUMENTS}
-        photo = held.pop("photo")
+        if options is not None:
+            held["tiles"] = _UNREAD
+
+        photo, unread = held.pop("photo"), None
         if not isinstance(photo, (Input, Dataset)):
-            photo, wrong = None, wrong or "photo"
-        for name in ("zoom", "most"):
-            if isinstance(held[name], float) and held[name].is_integer():
-                held[name] = _number(int(held[name]))
+            photo, unread = None, "photo"
         for name, value in held.items():
-            if value is _UNREAD or isinstance(value, (Input, Dataset)) or not self._may_write(value):
-                held[name], wrong = None, wrong or name
-        return Call(photo, **held, key=None if wrong else tile_grid.call_key(**held), unread=wrong)
+            if isinstance(value, float) and value.is_integer():
+                value = held[name] = _number(int(value))
+            kind = tuple if name in ("tiles", "bounds") else int
+            if not (value is None or isinstance(value, kind) and self._may_write(value)):
+                held[name], unread = None, unread or name
+        return Call(photo, **held, key=None if unread else tile_grid.call_key(**held), unread=unread)
 
     def _value(self, node: ast.expr, line: int, depth: int = 0) -> Any:
         """What *node* holds, in a statement or a call that starts on *line*: a

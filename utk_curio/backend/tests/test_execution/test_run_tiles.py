@@ -411,19 +411,13 @@ def test_a_photo_its_source_let_go_is_said_to_be_gone(alice, source, photo, tile
     manifest = next(each for each in PHOTOS.values() if source.startswith(each["id"]))
     [resource] = manifest["resources"]
     another = {**manifest, "resources": [{**resource, "id": "another-photo"}]}
-    tile_runs.a_catalog(monkeypatch, tmp_path / "later", another)
-
-    assert said(bring(alice, code_of(photo, tiles))) == (
-        f"{manifest['name']} no longer offers this photo. Add it again from its source's page."
-    )
-
     others = [each for each in PHOTOS.values() if each is not manifest]
-    tile_runs.a_catalog(monkeypatch, tmp_path / "later still", *others)
+    words = f"{manifest['name']} no longer offers this photo. Use another photo."
 
-    assert said(bring(alice, code_of(photo, tiles))) == (
-        f"{manifest['name']} is not in the Discovery Catalog any more, so Curio cannot ask for its tiles. "
-        "Use another photo."
-    )
+    tile_runs.a_catalog(monkeypatch, tmp_path / "its source without it", another)
+    assert said(bring(alice, code_of(photo, tiles))) == words
+    tile_runs.a_catalog(monkeypatch, tmp_path / "no such source", *others)
+    assert said(bring(alice, code_of(photo, tiles))) == words
     assert calls.made == []
 
 

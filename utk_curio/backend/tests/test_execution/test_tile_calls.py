@@ -52,17 +52,13 @@ def only_call(code: str) -> Call:
     ("most", "int(16 * 48)", 768),
     ("zoom", "19", 19),
     ("zoom", "19.0", 19),
-    ("zoom", "19.5", 19.5),
-    ("zoom", "'19'", "19"),
     ("tiles", "None", None),
     ("tiles", "[]", ()),
     ("tiles", PICKED, IDS),
     ("tiles", "('19/134528/194864',)", ("19/134528/194864",)),
-    ("tiles", "'19/134528/194864'", "19/134528/194864"),
     ("tiles", "[7, -7.5, 2 * 3, 'a']", (7, -7.5, 6, "a")),
     ("bounds", "(-87.64, 41.87, -87.62, 41.88)", BOX),
     ("bounds", "[-88, 41.87, 1e1, int('42')]", (-88, 41.87, 10.0, 42)),
-    ("bounds", "3", 3),
 ])
 def test_a_value_the_code_writes_out_is_read(argument, written, held):
     call = only_call(f"rows = curio_load_tiles(input_0, {argument}={written})")
@@ -72,13 +68,24 @@ def test_a_value_the_code_writes_out_is_read(argument, written, held):
     assert call == Call(Input(0), **{argument: held}, key=call_key(**{argument: held}))
 
 
+@pytest.mark.parametrize("argument, written", [
+    ("tiles", "'19/134528/194864'"), ("tiles", "19"), ("bounds", "'a box'"), ("bounds", "3"),
+    ("zoom", "'19'"), ("zoom", "19.5"), ("zoom", "[19]"), ("most", "'48'"), ("most", "1e999"), ("most", "()"),
+    # A whole number, past a million million.
+    ("most", "1e13"),
+])
+def test_a_value_of_another_kind_than_the_argument_takes_is_not_read(argument, written):
+    assert only_call(f"rows = curio_load_tiles(input_0, {argument}={written})") == Call(Input(0), unread=argument)
+
+
+@pytest.mark.parametrize("argument, place", [("most", "{}"), ("tiles", "{}"), ("tiles", "[{}]")])
 @pytest.mark.parametrize("written", [
     # A list holds numbers and texts, and nothing else.
     "[[1, 2], [3, 4]]", "[(1, 2)]", "[None]", "[True]", "[1, *more]",
     # Neither a number nor a text.
     "True", "b'19'", "f'{19}'", "...", "1j", "{1}", "{1: 2}", "lambda: 1",
     # Past a million million, at the end or on the way there.
-    "1_000_000_000_001", "-1_000_000_000_001", "1e13", "1_000_000 * 1_000_001", "1_000_000 * 1_000_001 * 0",
+    "1_000_000_000_001", "-1_000_000_000_001", "1_000_000 * 1_000_001", "1_000_000 * 1_000_001 * 0",
     # Sums and calls the reader does not work out.
     "+1", "~1", "1 + 1", "10 ** 3", "10 / 2", "2.0 * 3", "'a' * 3", "[1] * 3",
     "int()", "int('many')", "int([1])", "int(None)", "int(48, 10)", "int(x=48)", "int(1e999)", f"int('{'0' * 40}1')",
@@ -86,10 +93,10 @@ def test_a_value_the_code_writes_out_is_read(argument, written, held):
     # Names of no value, or of a photo.
     "unknown", "input_0", "curio_load_collection('a.photo')",
 ])
-def test_a_value_only_the_code_can_work_out_is_not_read(written):
-    call = only_call(f"rows = curio_load_tiles(input_0, zoom=19, most={written})")
+def test_a_value_only_the_code_can_work_out_is_not_read(written, argument, place):
+    call = only_call(f"rows = curio_load_tiles(input_0, zoom=19, {argument}={place.format(written)})")
 
-    assert call == Call(Input(0), zoom=19, unread="most")
+    assert call == Call(Input(0), zoom=19, unread=argument)
 
 
 def test_a_value_is_followed_through_thirty_operations_and_no_more():
@@ -254,22 +261,29 @@ def test_every_call_is_read_in_the_order_of_the_code_wherever_it_stands():
 
 
 @pytest.mark.parametrize("arguments, unread", [
-    ("*photos", "*args"),
-    ("input_0, *more", "*args"),
-    ("input_0, **more", "**kwargs"),
-    ("input_0, None, None, 19, 48, 1", "a 6th argument"),
-    ("input_0, tile=3", "tile"),
-    (f"input_0, {'t' * 60}=3", "t" * 40),
-    ("input_0, None, tiles=None", "tiles, given twice"),
-    ("input_0, zoom=1, zoom=2", "zoom, given twice"),
-    ("input_0, photo=input_1", "photo, given twice"),
+    ("*photos", "photo"),
+    ("input_0, *more", "tiles"),
+    ("input_0, None, *more", "bounds"),
+    ("input_0, **more", "tiles"),
+    (f"input_0, zoom=19.5, tiles={PICKED}, **more", "tiles"),
     ("input_0, bounds=a_box, tiles=picked", "tiles"),
     ("aerial, tiles=picked", "photo"),
 ])
-def test_a_call_that_is_not_read_whole_names_the_first_thing_in_the_way_and_has_no_key(arguments, unread):
+def test_a_call_that_is_not_read_whole_names_the_first_argument_in_the_way_and_has_no_key(arguments, unread):
     call = only_call(f"rows = curio_load_tiles({arguments})")
 
     assert (call.unread, call.key) == (unread, None)
+
+
+@pytest.mark.parametrize("arguments", [
+    "input_0, None, None, 19, 48, 1", "input_0, tile=3", "input_0, None, tiles=None", "input_0, photo=input_0",
+])
+def test_a_call_python_refuses_is_not_read_and_the_node_fails_in_pythons_words(arguments):
+    code = f"rows = curio_load_tiles({arguments})"
+
+    assert only_call(code) == Call(None, unread="photo")
+    with pytest.raises(TypeError, match=r"curio_load_tiles\(\)"):
+        run_after_its_calls_are_read(code)
 
 
 def test_a_call_has_the_key_of_the_arguments_it_is_made_with_and_no_other():
@@ -341,9 +355,9 @@ def run_after_its_calls_are_read(code: str) -> dict:
     "rows = curio_load_tiles(photo=input_0, tiles=picked, zoom=int(19.5), most=16 * windows)",
     f"box = {BOX}\nrows = curio_load_tiles(input_0, bounds=box)",
     f"rows = curio_load_tiles(input_0, None, {list(BOX)}, 19)",
-    "rows = curio_load_tiles(input_0, bounds=[-88, 41.87, 1e1, 2 * 21], zoom=19.5, most=--3)",
+    "rows = curio_load_tiles(input_0, bounds=[-88, 41.87, 1e1, 2 * 21], zoom=19, most=--3)",
     "rows = curio_load_tiles(input_0, tiles=[7, -7.5, 1e3], most=0)",
-    "same = input_0\nrows = curio_load_tiles(same, tiles='19/134528/194864', zoom='19')",
+    "same = input_0\nrows = curio_load_tiles(same, tiles=('19/134528/194864',), zoom=int('19'))",
 ])
 def test_the_function_finds_each_call_by_what_was_read_of_it(code):
     assert run_after_its_calls_are_read(code)["rows"]["tile_id"].tolist() == ["16/0/0"]
