@@ -149,7 +149,8 @@ def test_a_change_sent_again_changes_nothing(kept):
     ({"edges": [{"id": "e", "source": "loader", "target": "chart"}]}, "edges/e: its input has a connection already"),
     ({"scenarios": [{"id": name, "name": name, "color": "#1d3557", "nodes": ["loader"]} for name in ("one", "two")]},
      "Node loader is in two scenarios"),
-    ("nodes", "Send the parts of the dataflow"),
+    ("nodes", "Send the parts of spec.dataflow"),
+    ({"dataflow": {"task": "Shade in summer"}}, "Send the parts of spec.dataflow"),
 ])
 def test_a_change_no_dataflow_can_take_lands_nothing_and_says_why(kept, wanted, why):
     """A node field the doc has no place for, such as ``widgets``, would leave

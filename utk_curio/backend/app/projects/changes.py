@@ -27,8 +27,8 @@ def landed(was: Any, wanted: Any, now: dict) -> dict:
     """The dataflow *now* with what *wanted* changes in *was*: only the parts
     *wanted* holds. Refused whole: 409 when someone changed one of them after
     *was* was read, 400 when it is no change a dataflow can take."""
-    if not isinstance(was, dict) or not isinstance(wanted, dict):
-        raise HistoryError("Send the parts of the dataflow as you read them (from) and as you want them (to).")
+    if not isinstance(was, dict) or not isinstance(wanted, dict) or "dataflow" in wanted:
+        raise HistoryError("Send the parts of spec.dataflow as you read them (from) and as you want them (to).")
     flow, stale = dict(now), []
     for name, value in wanted.items():
         if name in LEFT_ALONE or value == was.get(name, MISSING):

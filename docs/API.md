@@ -93,7 +93,7 @@ Your open canvas shows the run as it goes, and draws its charts and maps. A run 
 ## What a change does
 
 - Only the parts `to` holds can change. Curio makes what differs between them and `from` on the dataflow as it is now, so what someone else changed meanwhile stays.
-- To remove a node or a connection, send it in `from` whole, as you read it, and leave it out of the `nodes` or `edges` of `to`. A node's connections go with it.
+- A node or a connection that `from` holds and the `nodes` or `edges` of `to` leaves out is removed, and a node's connections go with it. So to change one node, send only that node in both. To remove one, send it in `from` whole, as you read it.
 - A change is made whole or not at all. The answer holds the dataflow after it, or an `error` that says why it was not made: status 409 when someone changed the same part after you read it, so read the dataflow again, and 400 when a dataflow cannot take it.
 - Each change is a version in the dataflow's [Provenance](USAGE.md#provenance), named by its `label`.
 - The dataflow's name, categories, packages, datasets, agents and **Run stale nodes automatically** setting stay as they are.
@@ -111,6 +111,7 @@ Your open canvas shows the run as it goes, and draws its charts and maps. A run 
 | `GET /api/projects` | Lists your dataflows |
 | `POST /api/projects` | Makes one: `{"name", "spec"}` |
 | `GET /api/projects/<id>` | Reads one, in `spec.dataflow` |
+| `GET /api/projects/<id>/shared` | Reads one you were invited to edit |
 | `POST /api/projects/<id>/changes` | Changes it: `{"from", "to", "label"}` |
 | `PUT /api/projects/<id>` | Renames it: `{"name"}` |
 | `DELETE /api/projects/<id>` | Deletes it |
