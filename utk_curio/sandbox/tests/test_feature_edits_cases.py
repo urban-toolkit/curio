@@ -4,6 +4,10 @@ Jest runs through the one module the browser applies the log with, which the
 map the node feeds draws before Commit edits (``tests/utils/mapEditsApply.test.ts``).
 The layer each case expects is the one a run hands on, so this pins it.
 
+What a run hands on of an input of several layers, rasters and values, on the
+cases of ``mapEditsHandOn.cases.json``, which Jest runs through what the map
+the node feeds draws of one (``tests/utils/mapEditsHandOn.test.ts``).
+
 And a feature drawn on the map over tables: the new layer it lands in is in
 the coordinates the map drew the tables in. A shape redrawn on a layer in
 metres, beside one in degrees, is read in its own layer's CRS, which its edit
@@ -20,8 +24,11 @@ from pathlib import Path
 
 import pytest
 
+from .conftest import _raster
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/editFeaturesApply.cases.json"
+HAND_ON_CASES = REPO_ROOT / "utk_curio/frontend/urban-workflows/src/utils/editFeatures/mapEditsHandOn.cases.json"
 
 
 def _cases():
@@ -44,6 +51,109 @@ def test_a_run_hands_on_the_layer_the_case_expects(case):
     assert out["data"] == case["expected"]
     # The input is never changed.
     assert layer == case["input"]
+
+
+def _hand_on_cases():
+    """The cases of an input of several layers, rasters and values."""
+    try:
+        return json.loads(HAND_ON_CASES.read_text(encoding="utf-8"))["cases"]
+    except FileNotFoundError:
+        return [{"name": "mapEditsHandOn.cases.json is missing", "inputs": None}]
+
+
+def _thing(folder, one):
+    """What the case file calls *one* thing an input holds, as a Python node
+    returns it; a number is itself."""
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import LineString
+
+    if one == "raster":
+        return _raster(folder, f"raster-{len(list(folder.glob('*.tif')))}.tif", 2)
+    if one == "rows":
+        return pd.DataFrame({"id": [1, 2]})
+    if not isinstance(one, str):
+        return one
+    table = gpd.GeoDataFrame({"id": [1, 2]}, geometry=[LineString([(0, y), (1, y)]) for y in (1, 2)], crs=4326)
+    if one == "table in east":
+        table.__dict__["metadata"] = {"workspace": "east"}
+    return table
+
+
+def _returned(folder, given):
+    """An input of the case file, as a Python node returns it."""
+    if not isinstance(given, dict):
+        return _thing(folder, given)
+    [(form, items)] = given.items()
+    if form == "dict":
+        return {key: _thing(folder, one) for key, one in items.items()}
+    return {"tuple": tuple, "list": list}[form](_thing(folder, one) for one in items)
+
+
+def _in_the_files_words(answer):
+    """What the page is answered for an output (``/get``), as the case file
+    calls it."""
+    kind, data = answer["dataType"], answer["data"]
+    if kind == "dict":
+        return {"dict": {key: _in_the_files_words(one) for key, one in data.items()}}
+    if kind in ("outputs", "list"):
+        return {"tuple" if kind == "outputs" else "list": [_in_the_files_words(one) for one in data]}
+    if kind == "geodataframe":
+        return "table in east" if (data.get("metadata") or {}).get("workspace") == "east" else "table"
+    return {"dataframe": "rows", "raster": "raster"}.get(kind, data)
+
+
+def _handed_on(out):
+    """What *out*, an output of the node, hands on, in the case file's words."""
+    import geopandas as gpd
+    from utk_curio.sandbox.util.rasters import is_dataset
+
+    def words(one, name=None):
+        ids, names = None, {}
+        if is_dataset(one):
+            kind = "raster"
+        elif isinstance(one, gpd.GeoDataFrame):
+            kind, ids, names = "table", one["id"].tolist(), getattr(one, "metadata", None) or {}
+        elif isinstance(one, dict):  # a layer as an Autark node hands one on
+            kind, name, names = "rows" if one.get("dataType") == "dataframe" else "table", one.get("layerName") or one.get("name"), one
+            if kind == "table":
+                ids = [feature["properties"]["id"] for feature in (one.get("geojson") or one["data"])["features"]]
+        else:
+            return None
+        said = {"name": name, "workspace": names.get("workspace"), "kind": kind, "ids": ids}
+        return {key: value for key, value in said.items() if value}
+
+    if isinstance(out, dict) and out.get("dataType") == "outputs":
+        out = out["data"]
+    return [words(one, name) for name, one in out.items()] if isinstance(out, dict) else [words(one) for one in out]
+
+
+@pytest.mark.parametrize("case", _hand_on_cases(), ids=lambda c: c["name"])
+def test_a_run_hands_on_the_layers_the_case_expects_in_their_places(case, workspace):
+    """Each input as the run reads it from the store, and what the node hands
+    on as a node below reads it there."""
+    from utk_curio.sandbox.util import envelopes, parsers
+    from utk_curio.sandbox.util.feature_edits import edit_features
+    from utk_curio.sandbox.util.rasters import close_datasets
+
+    assert case["inputs"] is not None, case["name"]
+
+    def stored(value):
+        art_id = parsers.save_to_duckdb(value)
+        close_datasets(value)
+        return parsers.load_from_duckdb(art_id)
+
+    inputs = [stored(_returned(workspace, given)) for given in case["inputs"]]
+    # The page, whose side Jest checks, is answered each input as the file calls it.
+    assert [_in_the_files_words(json.loads(envelopes.envelope_json(parsers.parseOutput(value)))) for value in inputs] == case["inputs"]
+
+    several = len(inputs) > 1
+    out = stored(edit_features(
+        inputs if several else inputs[0], case["edits"], key="id", new_layers=case.get("newLayers"), by_input=several))
+    try:
+        assert _handed_on(out) == case["handsOn"]
+    finally:
+        close_datasets(out)
 
 
 #: A layer the node makes, and a point drawn into it on the map, in the

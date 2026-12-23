@@ -19,6 +19,7 @@
 import { NodeType, VisInteractionType } from "../constants";
 import { FOR_OTHERS } from "./references/selectionTags";
 import type { SelectDetail } from "./selectionMatch";
+import type { WidgetDef } from "./widgets/widgetModel";
 
 /** The time in a video or a recording, in seconds, as Curio's media nodes
  *  write it: a played row's own start in the file it was cut from, and the
@@ -30,17 +31,11 @@ export const TIME_COLUMN_WIDGET = "time_column";
 
 /**
  * The column a Simple View's player's range names in the views linked to it:
- * the value of its Time column widget among *widgets*, the node's, or `t_s`
- * when the node holds no such widget (one saved before it had the setting)
- * or its value is empty.
+ * the value of *widget*, its Time column, or `t_s` when it has none or its
+ * value is empty.
  */
-export function timeColumnOf(widgets: unknown): string {
-  const held = Array.isArray(widgets)
-    ? widgets.find((widget) => (widget as { name?: unknown } | null)?.name === TIME_COLUMN_WIDGET)
-    : undefined;
-  if (!held) return PLAYED_TIME_COLUMN;
-  const { value, default: initial } = held as { value?: unknown; default?: unknown };
-  const named = value !== undefined ? value : initial;
+export function timeColumnOf(widget: Pick<WidgetDef, "value" | "default"> | undefined): string {
+  const named = widget?.value !== undefined ? widget.value : widget?.default;
   return typeof named === "string" && named.trim() ? named.trim() : PLAYED_TIME_COLUMN;
 }
 

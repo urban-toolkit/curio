@@ -298,9 +298,11 @@ def raster_from_envelope(envelope, directory):
     return geo_open.raster(path)
 
 
-def rasters_for_python(value, directory):
+def rasters_for_python(value, directory, several=False):
     """A Python node's input with each Autark raster envelope in it, at the top
     or one of its parts, made a rasterio dataset; anything else as it came.
+    With *several*, *value* is the list of a node's inputs, each read so: an
+    Autark node's layers are one of them, a list of their own.
     The dataset keeps the name, the layer type and the workspace its envelope
     gives it in its ``metadata``, as a table an Autark node hands on does
     (``stored_inputs.keep_layer_identity``), so a layer chip finds it by its
@@ -310,6 +312,12 @@ def rasters_for_python(value, directory):
     called only when there is one to write.
     """
     from utk_curio.sandbox.util.stored_inputs import keep_layer_identity
+
+    if several and isinstance(value, (list, tuple)):
+        read = [rasters_for_python(item, directory) for item in value]
+        if all(now is came for now, came in zip(read, value)):
+            return value
+        return tuple(read) if isinstance(value, tuple) else read
 
     def folder():
         return directory() if callable(directory) else directory

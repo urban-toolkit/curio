@@ -72,6 +72,19 @@ def test_manifest_serializes_to_a_catalog_payload(package_root: Path):
 
 
 @pytest.mark.parametrize("package_root", PACKAGE_DIRS, ids=IDS)
+def test_the_listing_says_all_a_template_declares(package_root: Path):
+    """The canvas draws a node, and Save as package node writes its copy, from
+    what the listing says of its template: a key left out is missing from
+    both. The one left out is what a dataflow is filed under, which the
+    server alone reads."""
+    raw = json.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
+    listed = {row["templateId"]: row for row in package_payload(load_package_manifest(package_root))["templates"]}
+    for template in raw["templates"]:
+        declared = {key: value for key, value in template.items() if key not in ("id", "dataflowCategories")}
+        assert {key: listed[template["id"]].get(key) for key in declared} == declared, template["id"]
+
+
+@pytest.mark.parametrize("package_root", PACKAGE_DIRS, ids=IDS)
 def test_dir_name_matches_the_declared_id_and_major(package_root: Path):
     raw = json.loads((package_root / "manifest.json").read_text(encoding="utf-8"))
     expected = f"{raw['id']}@{raw['compatibility']['major']}"

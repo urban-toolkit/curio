@@ -146,14 +146,14 @@ def _module_sources(
     return sources
 
 
-def dependency_module_names(user_key: str, package_deps: object) -> frozenset[str]:
+def dependency_modules(user_key: str, package_deps: object) -> dict[str, str]:
     """The modules the packages in *package_deps* (a draft's
-    ``dependencies.packages``) and their own dependencies ship: a template of
-    the dependent package imports them, so nobody installs them with pip."""
+    ``dependencies.packages``) and their own dependencies ship, by name, each
+    with the installed ``<packageId>@<major>`` that ships it."""
     if not isinstance(package_deps, dict) or not package_deps:
-        return frozenset()
+        return {}
     majors_by_pkg = packages_store_reads._installed_majors_by_pkg(user_key)
-    names: set[str] = set()
+    modules: dict[str, str] = {}
     with package_seed_lock(user_key, shared=True):
         for dir_name in dependency_dirs(package_deps, majors_by_pkg):
             try:
@@ -161,8 +161,14 @@ def dependency_module_names(user_key: str, package_deps: object) -> frozenset[st
             except ManifestError:
                 continue
             for source in _module_sources(user_key, dir_name, manifest, majors_by_pkg):
-                names.update(source["names"])
-    return frozenset(names)
+                modules.update(dict.fromkeys(source["names"], Path(source["root"]).parent.name))
+    return modules
+
+
+def dependency_module_names(user_key: str, package_deps: object) -> frozenset[str]:
+    """The names of :func:`dependency_modules`: a template of the dependent
+    package imports them, so nobody installs them with pip."""
+    return frozenset(dependency_modules(user_key, package_deps))
 
 
 def _node_dir_name(user_key: str | None, node_type: object, project_id: str | None) -> str | None:

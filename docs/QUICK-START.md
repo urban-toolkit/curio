@@ -54,3 +54,6 @@ If your Python node returns a **GeoDataFrame**, the same node draws it as a map:
 write `{"mark": "geoshape"}` and Curio wires the geometry column and picks a
 projection for you. See [the Vega-Lite node](USAGE.md#vega-lite-node) and the
 [worked example](examples/12-vega-lite-geodataframe-maps.md).
+
+To write your nodes' code in your own editor and run the dataflow from the
+terminal, see [Building dataflows from the terminal](CLI.md).
