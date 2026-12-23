@@ -69,7 +69,7 @@ a node needs them through the same code: :func:`download_checked`,
 
 The map tiles a node's code asks for download before it runs as well
 (``execution/run_tiles.py``). They say how far they have come to the same
-reporter, counted in tiles (:func:`tile_meter`).
+reporter, counted in tiles, and why while they wait (:func:`tile_meter`).
 """
 
 from __future__ import annotations
@@ -184,19 +184,22 @@ class Progress:
     person reads it, the bytes *done*, the *total*, None when the source
     names no size, and *resumed*, the bytes an earlier download had left,
     which this one goes on from. With *tiles*, *done* and *total* are numbers
-    of map tiles, not of bytes."""
+    of map tiles, not of bytes. *note* is a sentence on why *done* stands
+    still."""
 
     what: str
     done: int
     total: int | None
     resumed: int = 0
     tiles: bool = False
+    note: str = ""
 
     @property
     def message(self) -> str:
         """What the node that reads it says while it downloads:
         ``Downloading <what>: 1.21 of 3.44 GB (35%)``, or, of map tiles,
-        ``Downloading <what>: 27 of 65 tiles (41%)``."""
+        ``Downloading <what>: 27 of 65 tiles (41%)``, with the *note* after
+        it."""
         if self.total:
             part = _tiles_text(self.done, self.total) if self.tiles else _part_text(self.done, self.total)
             text = f"Downloading {self.what}: {part} ({self.done * 100 // self.total}%)"
@@ -204,7 +207,7 @@ class Progress:
             text = f"Downloading {self.what}: {size_text(self.done)} so far"
         if self.resumed:
             text += f", going on from the {size_text(self.resumed)} an earlier download left"
-        return text
+        return f"{text}. {self.note}" if self.note else text
 
 
 def progress_fields(progress: Progress | None) -> dict:
@@ -284,31 +287,33 @@ class _Meter:
         self.tiles = tiles
         self.total: int | None = self.max_bytes if tiles else None
         self.resumed = 0
-        self.last: tuple[int, int] | None = None
+        self.last: tuple[int, int, str] | None = None
 
     def start(self, total: int | None, resumed: int) -> None:
         self.total, self.resumed, self.last = total, resumed, None
         self.at(resumed)
 
-    def at(self, done: int, *, end: bool = False) -> None:
+    def at(self, done: int, *, end: bool = False, note: str = "") -> None:
         """Report *done* bytes, or tiles: the first time, at each whole percent
-        not reported yet, and with *end* unless that count was just reported."""
+        not reported yet, with *end* unless that count was just reported, and
+        whenever the *note* is not the one that was."""
         if self.reporter is None:
             return
         whole = done * 100 // (self.total or self.max_bytes)
         if self.last is not None:
-            last_whole, last_done = self.last
-            if done == last_done or (whole == last_whole and not end):
+            last_whole, last_done, last_note = self.last
+            if note == last_note and (done == last_done or (whole == last_whole and not end)):
                 return
-        self.last = (whole, done)
-        self.reporter.send(Progress(self.what, done, self.total, self.resumed, self.tiles))
+        self.last = (whole, done, note)
+        self.reporter.send(Progress(self.what, done, self.total, self.resumed, self.tiles, note))
 
 
 def tile_meter(what: str, total: int) -> _Meter:
     """The meter of a run's *total* map tiles, those that were here before it
     among them: ``at(done)`` reports that *done* of them are here, to the
     reporter of the thread this is called on (:func:`reporting`), as a
-    download reports its bytes."""
+    download reports its bytes, and ``at(done, note=...)`` why the others do
+    not come for now."""
     return _Meter(what, total, tiles=True)
 
 

@@ -173,12 +173,14 @@ class Home:
             run.wake = news.notify_all
             self._look_again()
             news.wait_for(lambda: run.came or run.over or not run.waiting, ASK_S)
-            came = rules.heard_from(run, time.monotonic())
+            now = time.monotonic()
+            came = rules.heard_from(run, now)
             return Came(
                 here={tile: answer.held for tile, answer in came if answer.how == KEPT},
                 none=tuple(tile for tile, answer in came if answer.how == NONE),
                 missing={tile: answer.words for tile, answer in came if answer.is_missing},
                 over=run.over,
+                held_back=None if came else rules.held_back(run, now),
             )
 
     def end(self, run_id: str) -> None:

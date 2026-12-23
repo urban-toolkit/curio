@@ -1,6 +1,8 @@
-"""What a node says when it cannot have the map tiles its code asks for.
+"""What a node says when it cannot have the map tiles its code asks for, and
+while it waits for them.
 
-Each function, or constant, is one message, the node's error word for word.
+Each function, or constant, is one message, the node's error word for word;
+:func:`held_back` alone is what a download that goes on says after its count.
 What a message names is the photo's own: its source's name, its zooms, its
 limits and where it lies.
 
@@ -203,6 +205,20 @@ def deleted(count: Count) -> str:
     )
 
 
+def held_back(why: Why) -> str:
+    """None of the tiles a run waits for is on its way
+    (``tile_rules.Rules.held_back``), so its count stands still for a while."""
+    if why.code == tile_rules.FULL:
+        tiles = "1 tile" if why.per_minute == 1 else f"{why.per_minute:,} tiles"
+        return f"It goes on within a minute: Curio asks the photo's service for at most {tiles} a minute."
+    if why.code == tile_rules.AGAIN:
+        return "Curio asks again within a minute: the photo's service did not give the tiles it was asked for."
+    soon = f"within {_minutes(why.minutes)}"
+    if why.code == tile_rules.ASKED:
+        return f"It goes on {soon}: the photo's service asked Curio to wait{_in_brackets(why.words)}."
+    return f"Curio asks again {soon}: the photo's service does not answer{_in_brackets(why.words)}."
+
+
 def _day_used_up(photo: Photo, why: Why) -> str:
     """The person may not download so many new tiles of the source for now."""
     needed = "1 tile that is" if why.needed == 1 else f"{why.needed:,} tiles that are"
@@ -259,6 +275,6 @@ def _from_to(low: float, high: float, below: str, above: str) -> str:
 
 __all__ = [
     "BOTH", "BOX", "CODE", "Count", "NOBODY_KNOWN", "NONE_NAMED", "NONE_SELECTED", "NOT_NOW", "NOT_THERE", "Photo",
-    "SELECTION", "deleted", "more_than_the_node_takes", "more_than_the_source_gives", "names_no_tile",
+    "SELECTION", "deleted", "held_back", "more_than_the_node_takes", "more_than_the_source_gives", "names_no_tile",
     "no_longer_offered", "no_picture", "no_such_zoom", "none_on_the_photo", "not_every_tile", "stopped", "unread",
 ]

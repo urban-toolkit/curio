@@ -426,6 +426,32 @@ def test_the_tiles_with_no_picture_are_told_apart_from_the_missing_ones(photos):
     )
 
 
+def test_a_count_that_stands_still_says_why_and_when_it_goes_on():
+    for why, said in (
+        (
+            Why(tile_rules.FULL, per_minute=1200),
+            "It goes on within a minute: Curio asks the photo's service for at most 1,200 tiles a minute.",
+        ),
+        (
+            Why(tile_rules.FULL, per_minute=1),
+            "It goes on within a minute: Curio asks the photo's service for at most 1 tile a minute.",
+        ),
+        (
+            Why(tile_rules.AGAIN),
+            "Curio asks again within a minute: the photo's service did not give the tiles it was asked for.",
+        ),
+        (
+            Why(tile_rules.ASKED, words="429 Too Many Requests", minutes=1),
+            "It goes on within 1 minute: the photo's service asked Curio to wait (429 Too Many Requests).",
+        ),
+        (
+            Why(tile_rules.DOWN, words="no answer in 15 seconds", minutes=2),
+            "Curio asks again within 2 minutes: the photo's service does not answer (no answer in 15 seconds).",
+        ),
+    ):
+        assert tile_words.held_back(why) == said
+
+
 @pytest.mark.parametrize("name", [county, harbor])
 def test_a_photo_with_no_picture_for_any_tile_says_so(photos, name):
     tail = "(404 Not Found). Select tiles elsewhere. If they have none either, the service may have moved."

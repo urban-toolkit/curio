@@ -718,6 +718,28 @@ def test_a_photos_map_tiles_say_how_many_are_here_and_not_how_many_bytes():
     assert m.progress_fields(seen[1]) == {"message": seen[1].message, "done": 40, "total": 1065}
 
 
+def test_a_count_that_stands_still_says_why_until_it_goes_on():
+    """While a photo's map tiles are held back, the count is told again with
+    the reason after it, once for each reason, and without one as soon as a
+    tile comes, though the percent is the same."""
+    m = _module()
+    seen = []
+
+    with m.reporting(seen.append):
+        meter = m.tile_meter("City photo", 767)
+        meter.at(599)
+        for note in ("It waits.", "It waits.", "It waits a little."):
+            meter.at(599, note=note)
+        meter.at(600)
+
+    assert [progress.message for progress in seen] == [
+        "Downloading City photo: 599 of 767 tiles (78%)",
+        "Downloading City photo: 599 of 767 tiles (78%). It waits.",
+        "Downloading City photo: 599 of 767 tiles (78%). It waits a little.",
+        "Downloading City photo: 600 of 767 tiles (78%)",
+    ]
+
+
 def test_two_readers_fetch_a_file_once(pip_tree, monkeypatch):
     """While one reader downloads a file, a second waits for it rather than
     downloading it again, then reads what the first placed."""
