@@ -231,6 +231,9 @@ class TestReachability:
             # Extract Sidewalks' windows, the walk's two places and the
             # export's file name and part.
             "41-tile2net-south-loop-sidewalks",
+            # Extract Sidewalks' windows, Screen Tiles' seed and tiles left
+            # out, and the export's file name and part.
+            "42-west-loop-sidewalk-review",
         }
         for fixture in with_widgets:
             example = _example(fixture)

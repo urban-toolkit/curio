@@ -138,6 +138,8 @@ EXAMPLE_VALUES = {
     },
     # Example 41's Tile2Net, made with its template's widget, at its default.
     ("41-tile2net-south-loop-sidewalks.json", "sidewalks"): {"max_windows": 48},
+    ("42-west-loop-sidewalk-review.json", "west-loop-sidewalks"): {"max_windows": 120},
+    ("42-west-loop-sidewalk-review.json", "tile-screen"): {"seed": 709, "excluded": []},
 }
 
 

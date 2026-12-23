@@ -73,6 +73,7 @@ NOT_SCANNED = {
     "scripts/build_example_sideseeing_corners.py": "builds the West Loop's street corners dataset from its extract",
     "scripts/build_example_storage.py": "builds the example storage datasets",
     "scripts/build_example_tile2net_south_loop.py": "builds the South Loop's sidewalks example from its datasets and model",
+    "scripts/build_example_west_loop_sidewalk_review.py": "builds the West Loop's sidewalk review example from its dataset and model",
     "scripts/build_flood_vulnerability_datasets.py": "builds the flood vulnerability datasets",
     "scripts/build_scout_flood_datasets.py": "builds SCOUT's flood datasets",
     "scripts/scout/crop_routing_data.py": "cuts SCOUT's weather into datasets and its roads into the Weather GNN's fixture",
