@@ -8,6 +8,7 @@
  */
 import {
   NODE_EMPTY_COPY,
+  emptyReasonMessage,
   hasIncomingEdge,
   incomingSourceIds,
   isTabularPayload,
@@ -44,6 +45,10 @@ describe("resolveNodeEmptyReason", () => {
       resolveNodeEmptyReason({ connected: true, hasInput: false, tabular: false, rowCount: 0 }),
     ).toBe("upstream-not-run");
   });
+});
+
+test("a run that ends for a reason says the words of that empty state", () => {
+  expect(emptyReasonMessage("no-spec")).toBe("No spec yet: Write a spec, or connect an input to generate one.");
 });
 
 describe("an errored upstream is not an unrun one (#347)", () => {

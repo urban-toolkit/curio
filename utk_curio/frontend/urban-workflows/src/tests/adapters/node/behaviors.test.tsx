@@ -223,6 +223,7 @@ const BEHAVIOR_RESULT_KEYS: (keyof NodeBehaviorResult)[] = [
   'sendCodeOverride',
   'setSendCodeCallbackOverride',
   'untilHandedOn',
+  'choosingStarter',
   'showLoading',
   'contentComponent',
   'viewRows',

@@ -538,6 +538,10 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     nodeState.templateData.code;
   // A starter the node chose here is shown, and is not its code until edited.
   const starter = behavior.defaultValueIsStarter ? behavior.defaultValueOverride : undefined;
+  // Told to what reads the node's data, as its code is (`nobodyHasWritten`).
+  useEffect(() => {
+    data.starter = starter;
+  }, [data, starter]);
   const readOnly =
     nodeState.templateData.custom != undefined && nodeState.templateData.custom === false;
 
@@ -703,6 +707,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
             customWidgetsCallback={behavior.customWidgetsCallback}
             defaultValue={defaultValue}
             starter={starter}
+            choosingStarter={behavior.choosingStarter}
+            editorText={nodeState.code}
             readOnly={readOnly}
             floatCode={nodeState.setCode}
             contentComponent={behavior.contentComponent}

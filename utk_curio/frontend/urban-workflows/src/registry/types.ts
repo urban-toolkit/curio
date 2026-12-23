@@ -184,6 +184,12 @@ export interface NodeBehaviorResult {
    * template's own starter, which is the node's code.
    */
   defaultValueIsStarter?: boolean;
+  /**
+   * The node is choosing the starter of its empty editor from an input that
+   * has landed (hook/useStarterSpec). A run that reaches it meanwhile waits
+   * for that starter and draws it (NodeEditor).
+   */
+  choosingStarter?: boolean;
   /** Replace the default "play" action with a custom send-code routine. */
   sendCodeOverride?: any;
   /** Replace the `setSendCodeCallback` wiring between NodeEditor and the play button. */
