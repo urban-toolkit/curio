@@ -276,6 +276,34 @@ describe("trillToNotebook", () => {
     }
   });
 
+  it("keeps a package's Autark map as it keeps the Autark node's, its chips read as the document's", () => {
+    // Media's Mosaic Map behaves as the Autark node: its document is JSON a
+    // Python kernel cannot run, and the export says so of both alike.
+    const { AUTARK_TEMPLATE, registerAutarkTemplate, clearAutarkTemplate } = require("./_support/autarkTemplate");
+    const exported = (type: string) => {
+      const nb = trillToNotebook(
+        spec(
+          [
+            { id: "photos", type: NodeType.DATA_LOADING, content: "return photos\n" },
+            { id: "map", type, content: '{"map": {"basemap": {"source": {"urlTemplate": "[!! input_0 !!]", "attribution": ""}}}}' },
+          ],
+          [["photos", "map"]],
+        ),
+      );
+      return nb.cells[nb.cells.length - 1].source;
+    };
+    registerAutarkTemplate();
+    try {
+      const map = exported(AUTARK_TEMPLATE);
+
+      expect(map).toContain("An Autark grammar specification.");
+      expect(map).toContain('"urlTemplate": "input_0"');
+      expect(map.split("\n\n").slice(1)).toEqual(exported(NodeType.AUTK_GRAMMAR).split("\n\n").slice(1));
+    } finally {
+      clearAutarkTemplate();
+    }
+  });
+
   it("does not lose a node that sits in a cycle", () => {
     const nb = trillToNotebook(
       spec(

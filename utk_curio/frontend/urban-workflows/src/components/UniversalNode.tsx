@@ -30,7 +30,6 @@ import {
   DASHBOARD_TILE_DEFAULT_HEIGHT,
   DASHBOARD_TILE_DEFAULT_WIDTH,
 } from '../utils/dashboardLayout';
-import { NodeType } from '../constants';
 import { NodeBehaviorHook, TIconCardinality } from '../registry/types';
 import { useFlowContext } from '../providers/FlowProvider';
 import { NodeAgentBadges } from './agents/attach/NodeAgentBadges';
@@ -372,10 +371,11 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   dashboardStoppedRef.current = dashboardStopped;
   // The grammar nodes that draw from their input on their own, by one rule: a
   // Vega chart (a package's too, registry/vegaLiteNodes), and an Autark
-  // document that renders (a map or a plot). An Autark data or compute step
-  // stays on Play.
+  // document that renders (a map or a plot), in a package's Autark node too
+  // (registry/declaredNodes). An Autark data or compute step stays on Play.
   const vegaChart = isVegaLiteNodeType(kind);
-  const autarkRender = kind === NodeType.AUTK_GRAMMAR && classifyAutkSpecString(nodeState.code) === "render";
+  const autarkNode = isAutarkNodeType(kind);
+  const autarkRender = autarkNode && classifyAutkSpecString(nodeState.code) === "render";
   const drawsFromInput = vegaChart || autarkRender;
   // What lands while the node draws, a new input or a new value of its own
   // widgets, is drawn once that draw ends (below). What lands while that draw
@@ -429,7 +429,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     });
   };
   useEffect(() => {
-    if (!vegaChart && kind !== NodeType.AUTK_GRAMMAR) return;
+    if (!vegaChart && !autarkNode) return;
     // An input that lands while the buffer is still empty belongs to a node
     // somebody is wiring up right now: `vegaBehavior` fetches a preview and
     // fills the buffer with a spec guessed from that input's columns a moment
@@ -460,7 +460,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     if (starterFillInputRef.current === data.input) return;
     if (lastRenderedInputRef.current === data.input) return;
     draw();
-  }, [kind, drawsFromInput, autarkRender, sendCode, disablePlay, specIsEmpty, writtenSpecIsEmpty, hasInput, data.input, runInFlight, drawing, dashboardOn]);
+  }, [vegaChart, autarkNode, drawsFromInput, autarkRender, sendCode, disablePlay, specIsEmpty, writtenSpecIsEmpty, hasInput, data.input, runInFlight, drawing, dashboardOn]);
 
   // A wired Autark render tile draws by the rule above when its input lands. An
   // unwired one never receives an input, so it is drawn once here, on the
@@ -469,9 +469,8 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const autoRenderedRef = useRef(false);
   const isPinnedAutarkTile =
     dashboardOn
-    && kind === NodeType.AUTK_GRAMMAR
     && !!data.dashboardPinned
-    && classifyAutkSpecString(nodeState.code) === "render";
+    && autarkRender;
   useEffect(() => {
     if (!isPinnedAutarkTile || autoRenderedRef.current) return;
     if (!sendCode || disablePlay || specIsEmpty) return;
@@ -537,7 +536,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const allHandles = behavior.handlesOverride
     ?? [...baseHandles, ...(behavior.dynamicHandles ?? [])];
   // Nothing lies over an Autark map: the node's error line goes under it.
-  const outcomeUnderBody = isAutarkNodeType(data.nodeType);
+  const outcomeUnderBody = autarkNode;
 
   return (
     // ``display: contents`` keeps the wrapper invisible to ReactFlow's

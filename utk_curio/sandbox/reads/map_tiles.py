@@ -48,8 +48,8 @@ FIRST_LEVEL_OPTIONS = {"TILED": "YES", "BIGTIFF": "IF_SAFER"}
 _CREDIT_TAGS = ("TIFFTAG_COPYRIGHT", "COPYRIGHT", "ATTRIBUTION", "CREDIT")
 _MOST_CREDIT_CHARS = 300
 
-#: What a table that names no raster file is refused with, as an output that
-#: is no raster is.
+#: What an output that is no raster is refused with, a table of anything but a
+#: collection's files among them.
 _NOT_A_RASTER = "it is neither a raster nor the rows of a raster collection"
 
 
@@ -96,7 +96,7 @@ def _files_named(frame) -> dict:
         if collections._ID_RE.match(dataset_id) and collections._FILE_ID_RE.match(file_id):
             files[(places.setdefault(dataset_id, len(places)), file_id)] = None
     if not files:
-        raise RasterRefused(422, "not-a-raster", _NOT_A_RASTER)
+        raise RasterRefused(422, "not-a-raster", sources.NO_FILE)
     if len(places) > sources.MOST_COLLECTIONS:
         raise RasterRefused(422, "too-large", (
             f"its files are of {len(places)} collections, more than the {sources.MOST_COLLECTIONS} that are "

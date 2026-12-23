@@ -65,6 +65,10 @@ export interface TemplateDraft {
   /** The template's `opensOnControls`: a node of it shows only its controls
    *  on its Widgets tab, and opens there. */
   opensOnControls?: boolean;
+  /** The template's `grammarId`: the grammar of the document a node of it draws. */
+  grammarId?: string;
+  /** The template's `bidirectional`: a node of it has an interaction dot. */
+  bidirectional?: boolean;
 }
 
 export interface Draft {
@@ -204,6 +208,8 @@ export function toApiPayload(d: Draft): {
       if (k.widgets && k.widgets.length > 0) entry.widgets = k.widgets;
       if (k.loadsDataset) entry.loadsDataset = true;
       if (k.opensOnControls) entry.opensOnControls = true;
+      if (k.grammarId) entry.grammarId = k.grammarId;
+      if (k.bidirectional) entry.bidirectional = true;
       return entry;
     }),
   };

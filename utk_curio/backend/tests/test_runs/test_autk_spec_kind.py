@@ -38,9 +38,12 @@ def test_a_document_has_the_kind_the_canvas_gives_it(case):
 
 
 @pytest.mark.parametrize("case", _cases())
-@pytest.mark.parametrize("node_type", ["curio.builtin/autk-grammar", "curio.builtin/autk-grammar@1"])
+@pytest.mark.parametrize("node_type", [
+    "curio.builtin/autk-grammar", "curio.builtin/autk-grammar@1", "curio.media/mosaic-map@1",
+])
 def test_a_run_runs_only_the_autark_nodes_that_only_load_data(case, node_type):
-    """And forwards only those that only draw their input: the role each case says."""
+    """And forwards only those that only draw their input: the role each case
+    says, for the built-in node and for a shipped package's."""
     assert case is not None, f"{CASES_FILE} is missing"
     from utk_curio.backend.app.execution.run_plan import node_role
 

@@ -526,10 +526,9 @@ class TestDev118NotExecutableTarget:
                      "curio.builtin/js-computation", "DATA_LOADING",
                      "curio.builtin/data-export@1", "curio.builtin/data-export", "DATA_EXPORT"):
             assert is_executable_kind(kind) is True, kind
-        # Merge Flow is gone (#662): an old spec that still names it must not
-        # run it either.
+        # A type Builtin does not have runs no more than one that draws.
         for kind in ("curio.builtin/vis-vega", "curio.builtin/autk-grammar@1", "curio.builtin/data-pool",
-                     "curio.builtin/merge-flow", "curio.builtin/vis-simple",
+                     "curio.builtin/no-such-node", "curio.builtin/vis-simple",
                      "some.pkg/custom-node@1", "", None):
             assert is_executable_kind(kind) is False, kind
 

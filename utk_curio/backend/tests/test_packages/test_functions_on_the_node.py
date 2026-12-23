@@ -257,7 +257,8 @@ def test_the_header_lists_what_accumulated_shadows_code_can_call(client, user_an
 def test_mosaic_rasters_lists_medias_module_then_rasterizations_whose_mosaic_its_code_calls(client, user_and_token):
     """A Media node is handed Media's module, then Rasterization's, which Media
     names in dependencies.packages: Mosaic Rasters' code returns
-    ``mosaic_collection``'s call, under ``scout_rasters.mosaic``."""
+    ``mosaic_collection``'s call, under ``scout_rasters.mosaic``. Mosaic Map,
+    beside it, holds a document and no code, so it lists nothing to call."""
     from utk_curio.backend.app.packages.application.store_install import install_package_from_directory
 
     user, token = user_and_token
@@ -279,6 +280,9 @@ def test_mosaic_rasters_lists_medias_module_then_rasterizations_whose_mosaic_its
         ("mosaic_collection", "mosaic_collection(tiles, output_file)"),
     ]
     assert all(f["doc"] for row in listed["modules"] for f in row["functions"]), listed["modules"]
+
+    on_a_map = _get(client, token, "?nodeType=curio.media/mosaic-map")
+    assert (on_a_map.status_code, on_a_map.get_json()) == (200, {"engine": None, "curio": [], "modules": []})
 
 
 def test_sam3s_nodes_list_its_modules_then_medias_whose_reader_track_objects_calls_and_none_of_rasterizations(

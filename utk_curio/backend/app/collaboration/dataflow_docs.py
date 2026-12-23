@@ -2476,15 +2476,15 @@ def writing(user_key: str, project_id: str, actor: Actor, *,
 
 
 def put(user_key: str, project_id: str, spec: dict, *, over: Optional[Live], actor: Actor,
-        backfilled: Iterable[str] = ()) -> Written:
-    """The whole-dataflow PUT (scripts, tests, the Projects page), the one
+        backfilled: Iterable[str] = (), point: Optional[dict] = None) -> Written:
+    """The whole-dataflow PUT (scripts, tests, the Projects page, a program's change), the one
     write that is not a writer's change and so the deliberate exception: one
     transaction makes the doc match *spec*, from *over*, the dataflow as the
     PUT read it under the spec lock (:func:`live`), so what changed in the doc
     since stays wherever *spec* leaves it alone; the history sections *spec*
     holds go on record. The loss rule is the caller's
     (``concurrency.assert_save_keeps_server_work``), checked against *over*.
-    *backfilled* is :func:`write`'s. A dataflow with no spec, *over*
+    *backfilled* and *point* are :func:`write`'s. A dataflow with no spec, *over*
     ``None``, is made by it (:func:`create`). Each node's agents' selections
     are the ones *over* holds: whatever *spec* holds of them, the doc keeps
     its own (:func:`_selections_of`)."""
@@ -2493,7 +2493,8 @@ def put(user_key: str, project_id: str, spec: dict, *, over: Optional[Live], act
         return Written(True)
     spec = _selections_of(over.base, spec)
     history = {key: spec[key] for key in storage.HISTORY_KEYS if key in spec}
-    written = _write(str(user_key), project_id, over.base, spec, actor, history=history, backfilled=backfilled)
+    written = _write(str(user_key), project_id, over.base, spec, actor, history=history, backfilled=backfilled,
+                     point=point)
     if written.wrote:
         _tell_attachments(project_id, _attachments_of(over.base), _attachments_of(spec))
     return written

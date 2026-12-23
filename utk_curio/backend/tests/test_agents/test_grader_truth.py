@@ -268,6 +268,7 @@ def _plan_view_refuses(dataflow: str):
             if plan_topology.interaction_view_errors(
                 plan,
                 lambda end: planned.get(end) or (nodes.get(end) or {}).get("type"),
+                _templates(),
                 lambda end: (nodes.get(end) or {}).get("content"),
             ):
                 return True

@@ -78,6 +78,9 @@ export interface Run {
 /** A run that has not ended. */
 export const ACTIVE_RUN_STATUSES: ReadonlySet<RunStatus> = new Set(["queued", "running"]);
 
+/** The room's word that a program started a run (`runs/routes.py`): `{projectId, runId, userId}`. */
+export const RUN_STARTED_EVENT = "run_started";
+
 /** The stream's events (`run_engine.run_events`, after the leading `run`). */
 export type RunEvent =
   | { kind: "run"; run: Run }

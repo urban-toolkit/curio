@@ -589,6 +589,9 @@ opens them again.
 
 **Run All** runs every node. A node's **Play** button, or Ctrl+Enter (Cmd+Enter
 on a Mac), runs that node and the nodes above it whose output is out of date.
+An output is out of date once something that made it changed: the code, a widget
+value, a selection or a connection of its node or of a node above it. A node run
+again with nothing changed leaves the outputs below it in use.
 
 A code node whose code, inputs, packages and the datasets it reads are those of
 a result you ran it to in the last 7 days, on the same version of Curio, shows
@@ -2191,7 +2194,9 @@ service stands otherwise:
 ```
 
 The image lies under all the map's layers, and the map opens framed on both. To
-draw the image alone, write `"layerRefs": []`. The input is one of:
+draw the image alone, write `"layerRefs": []`; the **Mosaic Map** node of the
+[Media package](../packages/curio.media@1/README.md) opens with that map
+written. The input is one of:
 
 - a raster a node returns, as a `rasterio` dataset;
 - a GeoTIFF of the Data Catalog, from its Data Loading node;

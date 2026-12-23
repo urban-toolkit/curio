@@ -265,8 +265,7 @@ class TemplateGrammars:
 
     def provides(self, node_type: object) -> bool:
         """Whether a manifest the places hold has *node_type*'s template: a
-        package that no longer holds it (a saved Compare Scenarios node's)
-        does not provide it."""
+        package without that template does not provide it."""
         return self.node(node_type).flags is not None
 
     def model(self, model_id: object) -> Declared:

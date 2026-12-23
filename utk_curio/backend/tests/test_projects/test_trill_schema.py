@@ -691,21 +691,21 @@ WRITER_SHAPES = {
              "collapsed": True, "box": {"x": 1, "y": 302}},
         ],
     ),
-    # A dataflow saved with a Compare Scenarios node fed by two scenarios, its
-    # code, its labels and its chart: no package provides its type any more,
-    # and the file is still a dataflow, which opens with it as such a node.
-    "canvas save with a Compare Scenarios node": _flow(
+    # A node of a type no package provides, fed by two scenarios, with its code
+    # and settings Curio does not know: the file is still a dataflow, which
+    # opens with it as such a node.
+    "canvas save with a node of an unknown type": _flow(
         nodes=[
             AGENT_NODE,
             {**AGENT_NODE, "id": "n1-copy", "metadata": {"copiedFrom": [AGENT_NODE["id"]]}},
             {
-                "id": "cmp",
-                "type": "curio.builtin/compare-scenarios@1",
+                "id": "unknown",
+                "type": "curio.builtin/no-such-node@1",
                 "x": 700,
                 "y": 0,
-                "content": "return curio_stack_scenarios([])\n",
+                "content": "return [!! input_0 !!]\n",
                 "metadata": {
-                    "compareScenarios": {
+                    "noSuchSettings": {
                         "inputs": [
                             {"scenario": "s1", "name": "Baseline", "color": "#2a9d8f"},
                             {"scenario": "s2", "name": "Twice as tall", "color": "#e76f51"},
@@ -716,8 +716,8 @@ WRITER_SHAPES = {
             },
         ],
         edges=[
-            {"id": "e1", "source": AGENT_NODE["id"], "target": "cmp", "sourceHandle": "out", "targetHandle": "in"},
-            {"id": "e2", "source": "n1-copy", "target": "cmp", "sourceHandle": "out", "targetHandle": "in_1"},
+            {"id": "e1", "source": AGENT_NODE["id"], "target": "unknown", "sourceHandle": "out", "targetHandle": "in"},
+            {"id": "e2", "source": "n1-copy", "target": "unknown", "sourceHandle": "out", "targetHandle": "in_1"},
         ],
         scenarios=[
             {"id": "s1", "name": "Baseline", "color": "#2a9d8f", "nodes": [AGENT_NODE["id"]]},

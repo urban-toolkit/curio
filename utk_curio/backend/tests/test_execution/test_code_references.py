@@ -715,16 +715,14 @@ class TestLayerChips:
 
 class TestANameThatStartsWithAt:
     """``[!! @name !!]`` names no widget: a value several nodes read is a
-    widget on one node that returns it, wired into each reader. A saved node
-    of the removed ``curio.builtin/parameter`` type changes nothing."""
+    widget on one node that returns it, wired into each reader. A widget of
+    that name on another node changes nothing."""
 
     def test_it_fails_the_node_without_the_sandbox(self, tmp_curio):
         rec = _RecordingExec()
-        saved = {
-            "id": "p", "type": "curio.builtin/parameter@1", "content": "",
-            "metadata": {"widgets": [{"name": "factor", "type": "number", "default": 2, "value": 5}]},
-        }
-        spec = _spec([saved, _node("a", "return [!! @factor !!] - [!! factor !!]", FACTOR)])
+        other = _node("p", "return [!! factor !!]",
+                      [{"name": "factor", "type": "number", "default": 2, "value": 5}])
+        spec = _spec([other, _node("a", "return [!! @factor !!] - [!! factor !!]", FACTOR)])
         report = runner.run_through_node(KEY, PID, spec, "a", exec_fn=rec)
         assert rec.calls == []
         assert report["ok"] is False and report["blocker"] == "a"
