@@ -129,7 +129,8 @@ def test_a_zygote_keeps_the_limit_the_sandboxs_start_laid_out(monkeypatch, faili
 def _busy_container(monkeypatch, root, seconds):
     """A container's cgroups in the folder *root*, whose own cgroup is busy
     for *seconds*, as while a process ends there: it is listed no more, and
-    the kernel hands no controller down yet. Returns what was handed down."""
+    the kernel hands no controller down yet. Meanwhile another, 42, starts
+    there. Returns what was handed down."""
     import errno
     import time
 
@@ -144,6 +145,7 @@ def _busy_container(monkeypatch, root, seconds):
 
     def enable(path, names):
         if path == str(root) and time.monotonic() < ends:
+            (root / "cgroup.procs").write_text("42\n")
             raise OSError(errno.EBUSY, "Device or resource busy")
         handed[path] = names
 
@@ -162,6 +164,7 @@ def test_the_layout_waits_for_a_process_that_is_ending(monkeypatch, tmp_path):
     node_cgroups.lay_out(str(tmp_path))
     assert handed == {str(tmp_path): ["memory", "pids"],
                       str(tmp_path / node_cgroups.NODES): ["memory", "pids"]}
+    assert (tmp_path / node_cgroups.SERVERS / "cgroup.procs").read_text() == "42"
 
 
 def test_the_layout_gives_up_on_a_cgroup_that_stays_busy(monkeypatch, tmp_path):

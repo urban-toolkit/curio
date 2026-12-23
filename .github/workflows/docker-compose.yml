@@ -1905,6 +1905,7 @@ jobs:
       - name: 📋 Capture sandbox/backend logs
         if: always()
         run: |
+          mkdir -p ci-report
           docker compose -p curio-ci-iso logs --no-color --tail=8000 > ci-report/container-logs.txt 2>&1 || true
           docker run --rm --pull=never -v "$PWD:/w" -w /w curio-ci-iso-curio sh -c \
             'cat .curio/messages.log 2>/dev/null' > ci-report/curio-messages.txt 2>&1 || true
