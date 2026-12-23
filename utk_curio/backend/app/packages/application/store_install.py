@@ -50,7 +50,7 @@ from utk_curio.backend.app.packages.infrastructure import backend_runtime as pac
 from utk_curio.backend.app.packages.infrastructure import pip_runner as packages_pip_runner
 from utk_curio.backend.app.packages.infrastructure import server_code as packages_server_code
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
-from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError
+from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError, PipSpecError
 from utk_curio.backend.app.packages.application import (
     libraries as packages_libraries,
     model_packages as packages_model_packages,
@@ -754,8 +754,8 @@ def _copy_from_catalog(user_key: str, dir_names: list[str], *, libraries: bool =
 
 def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = True) -> InstallOutcome:
     """Copy *dir_name* from the shared catalog and install the python deps its
-    manifest declares, unless *libraries* is false; when pip fails, the copy
-    is taken back."""
+    manifest declares, unless *libraries* is false; when pip fails, or one is
+    declared in a way it does not read, the copy is taken back."""
     src = _catalog_copy(dir_name)
     try:
         result = install_package_from_directory(user_key, src, replace=False)
@@ -766,7 +766,7 @@ def _copy_one_from_catalog(user_key: str, dir_name: str, *, libraries: bool = Tr
         return InstallOutcome()
     try:
         return packages_provisioning.provision_python_deps(user_key, dir_name, result.manifest)
-    except (PipInstallError, packages_backend_runtime.BackendRuntimeError) as exc:
+    except (PipInstallError, PipSpecError, packages_backend_runtime.BackendRuntimeError) as exc:
         # Roll the just-installed files back so the user-store doesn't show a
         # package that's unusable. Best-effort: log + continue on cleanup
         # failure (the original error is the one we surface).

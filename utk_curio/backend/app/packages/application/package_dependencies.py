@@ -1,4 +1,4 @@
-"""The packages an add brings, read from the user's store and the shared catalog: the one closure (``domain/package_closure.required_packages``) every path that adds a package asks. And the packages those of a store need there, which every path that removes one asks (:func:`needs_of_each`).
+"""The packages an add brings, read from the user's store and the shared catalog: the one closure (``domain/package_closure.required_packages``) every path that adds a package asks. And the packages those of a store need there (:func:`needs_of_each`), which the catalog pages' removals, the prune and the guests' packages ask before one goes.
 
 Application layer of the packages package. It reaches nothing above the store
 reads, so the store installer, the seeder, the resolver, the dataflow check
@@ -203,6 +203,18 @@ def needed_by(dir_name: str, needs: Mapping[str, set[str]]) -> list[str]:
     return sorted(other for other, needed in needs.items() if dir_name in needed and other not in its_own)
 
 
+def needs_back(user_key: str, needed: str, dir_name: str) -> bool:
+    """Whether the package *needed* of *user_key*'s store needs *dir_name*,
+    what the store lacks of its needs read from the shared catalog, as an add
+    brings it (:func:`packages_to_add`). When one of them is nowhere to be
+    had, the store's copies alone say."""
+    try:
+        return dir_name in packages_to_add(user_key, needed)
+    except PackageServiceError:
+        needs = needs_of_each(packages_store_reads._locked_store_index(user_key))
+        return dir_name in needs.get(needed, ())
+
+
 def needers_first(dir_names: Iterable[str], needs: Mapping[str, set[str]]) -> list[str]:
     """*dir_names* in the order they can go: a package before those it needs.
     It needs what each of them needs too, so it has the most."""
@@ -215,11 +227,12 @@ def refuse_while_needed(user_key: str, dir_name: str, place: str, among: Abstrac
     another package there needs it: a :class:`PackageServiceError` (409) that
     names each one, for its node would lose the modules it imports."""
     store = packages_store_reads._locked_store_index(user_key)
-    needers = [
+    # Two majors of one package have one name.
+    needers = list(dict.fromkeys(
         getattr(store[other], "name", None) or other
         for other in needed_by(dir_name, needs_of_each(store, among or frozenset()))
         if among is None or other in among
-    ]
+    ))
     if not needers:
         return
     name = getattr(store.get(dir_name), "name", None) or dir_name

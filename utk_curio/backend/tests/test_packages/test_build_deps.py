@@ -469,6 +469,18 @@ class TestPackageDeps:
         assert rows[0]["status"] == "missing"
         assert [finding.code for finding in findings] == ["package-dep-missing"]
 
+    @pytest.mark.parametrize("name", ["ai.test.top", "ai.test.top@1"])
+    def test_one_that_needs_the_package_of_the_build_blocks(self, tmp_curio, install_package, manifest_dict, name):
+        """Neither could be added before the other, and the Add review would
+        refuse every later add. Main took the bare id, and called the other
+        missing."""
+        install_package("guest")  # ai.test.demo@1, the package of the build
+        install_package("guest", manifest=manifest_dict("ai.test.top", package_deps={"ai.test.demo@1": "*"}))
+        report = resolve_dependencies("guest", _request(dependencies={"packages": {name: "*"}}), fetcher=None,
+                                      policy=DependencyPolicy())
+        assert _codes(report.findings) == ["package-dep-cycle"]
+        assert report.blocked is True
+
     def test_missing_blocks(self, tmp_curio):
         rows, findings = review_package_dependencies({"ai.test.ghost": "^1.0.0"}, "guest")
         assert rows[0]["status"] == "missing"

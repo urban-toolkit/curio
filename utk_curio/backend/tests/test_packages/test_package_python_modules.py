@@ -754,6 +754,24 @@ class TestACopyKeepsTheFunctionsItsCodeCalls:
         )
         assert load_package_manifest(package_dir("guest", "ai.test.heights@1")).package_deps == {}
 
+    def test_and_refused_when_a_package_of_the_catalog_between_the_two_needs_it(self, tmp_curio, tmp_path, monkeypatch):
+        """The account lacks that package, and the save would bring it."""
+        from utk_curio.backend.app.packages.application.factory_install import install_draft
+        from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+
+        catalog = tmp_path / "catalog"
+        between = _dependent_archive("ai.test.between", {"ai.test.heights@1": "*"})
+        with zipfile.ZipFile(io.BytesIO(between)) as archive:
+            archive.extractall(catalog / "ai.test.between@1")
+        monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(catalog))
+        install_package_from_archive("guest", _archive("ai.test.heights", modules=HEIGHTS))
+        install_package_from_archive("guest", _dependent_archive(
+            "ai.test.labels", {"ai.test.between@1": "*"}, modules=LABELS,
+        ))
+        draft = _saved_into("ai.test.heights", "from height_labels import label\nreturn label(1)\n", "ai.test.labels@1")
+        with pytest.raises(PackageServiceError, match="which needs ai.test.heights, so it cannot be saved into"):
+            install_draft("guest", draft, replace=True)
+
     def test_one_that_needs_it_already_still_takes_a_node(self, tmp_curio):
         """The save adds no need, so it is not what stands in the way."""
         from utk_curio.backend.app.packages.application.factory_install import install_draft

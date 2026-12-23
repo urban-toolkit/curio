@@ -133,10 +133,9 @@ def refuse_a_need_both_ways(user_key: str, draft: dict, existing_dir: Path | Non
     target = existing_dir.name
     store = packages_store_reads._locked_store_index(user_key)
     majors = packages_store_reads._installed_majors_by_pkg(user_key)
-    held = packages_dependencies.dependency_dirs(getattr(store.get(target), "package_deps", None), majors)
-    needs = packages_dependencies.needs_of_each(store)
+    held = {target, *packages_dependencies.dependency_dirs(getattr(store.get(target), "package_deps", None), majors)}
     for dir_name in packages_dependencies.dependency_dirs(named, majors):
-        if dir_name not in held and target in needs.get(dir_name, ()):
+        if dir_name not in held and packages_dependencies.needs_back(user_key, dir_name, target):
             its_name = packages_package_skills.package_name(user_key, dir_name)
             target_name = packages_package_skills.package_name(user_key, target)
             raise PackageServiceError(

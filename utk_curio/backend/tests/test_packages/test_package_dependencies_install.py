@@ -36,11 +36,15 @@ import pytest
 from utk_curio.backend.app.packages import service as packages_services
 from utk_curio.backend.app.packages.application import provisioning, store_install
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
-from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError
+from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError, PipSpecError
 from utk_curio.backend.app.packages.repositories import defaults as defaults_io
 from utk_curio.backend.app.packages.repositories.store import package_dir, user_packages_dir
 from utk_curio.backend.app.projects import services as projects_services
 from utk_curio.backend.app.projects import storage as projects_storage
+
+#: A package's library that does not install: pip's run fails, or pip does not
+#: read the version its manifest asks for.
+WHAT_PIP_DOES = pytest.mark.parametrize("failure", [PipInstallError, PipSpecError])
 
 
 def _manifest(package_id: str, major: int, version: str, needs: dict, python: dict) -> dict:
@@ -278,7 +282,9 @@ class TestAMissingPackageRefusesTheWholeAdd:
         assert not {base, top} & _store(account.key)
         assert _lockfile(account.key, account.project) == []
 
-    def test_a_failure_part_way_takes_back_the_packages_the_add_copied(self, catalog, account, monkeypatch):
+    @WHAT_PIP_DOES
+    def test_a_failure_part_way_takes_back_the_packages_the_add_copied(self, catalog, account, monkeypatch, failure):
+        """Main left the copy of one that declares a library pip cannot read."""
         base = _publish(catalog, "ai.test.base", modules=_helpers("base_helpers"))
         top = _publish(catalog, "ai.test.top", needs={base: "*"})
         copied: list[str] = []
@@ -291,7 +297,7 @@ class TestAMissingPackageRefusesTheWholeAdd:
 
         def _fails_for_top(user_key, dir_name, manifest):
             if dir_name == top:
-                raise PipInstallError("no wheel for the test library")
+                raise failure("no wheel for the test library")
             return provision(user_key, dir_name, manifest)
 
         monkeypatch.setattr(provisioning, "provision_python_deps", _fails_for_top)
@@ -583,8 +589,9 @@ class TestAnImportBringsThePackagesItNeeds:
         assert not {base, top} & _store(account.key)
         _an_add_still_opens(client, account, catalog)
 
+    @WHAT_PIP_DOES
     def test_one_whose_libraries_do_not_install_is_named_and_the_package_stays(
-        self, catalog, account, client, monkeypatch,
+        self, catalog, account, client, monkeypatch, failure,
     ):
         """As when the archive's own do not: its files are in, and adding it
         to a dataflow brings what is missing."""
@@ -594,7 +601,7 @@ class TestAnImportBringsThePackagesItNeeds:
 
         def _fails_for_base(user_key, dir_name, manifest):
             if dir_name == base:
-                raise PipInstallError("no wheel for the test library")
+                raise failure("no wheel for the test library")
             return provision(user_key, dir_name, manifest)
 
         with monkeypatch.context() as patch:
@@ -751,6 +758,17 @@ class TestAPackageAnotherOneNeedsStays:
         assert _in_use(client, account)[base] is False
         assert _remove_from_account(client, account, base).status_code == 204
         assert not {base, top} & _store(account.key)
+
+    def test_two_majors_of_what_needs_it_are_named_once(self, catalog, account, client):
+        base = _publish(catalog, "ai.test.base", name="Base", modules=_helpers("base_helpers"))
+        for major in (1, 2):
+            top = _publish(catalog, "ai.test.top", major=major, version=f"{major}.0.0", name="Top", needs={base: "*"})
+            packages_services.install_to_store(account.key, top)
+
+        refused = _remove_from_account(client, account, base)
+
+        assert refused.status_code == 409, refused.get_data(as_text=True)
+        assert refused.get_json()["error"] == "Top needs Base. Remove Top from your account first."
 
     def test_of_two_that_need_each_other_one_goes_then_the_other(self, catalog, account, client):
         """Neither could go first otherwise, and the two would stay for good."""
