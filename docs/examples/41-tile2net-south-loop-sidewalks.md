@@ -84,8 +84,9 @@ return collection
 
 The example opens with 256 tiles selected, a square of about 910 m from LaSalle Street to Grant Park,
 between Jackson Boulevard and 11th Street. A double-click on the map drops the selected tiles under the
-pointer, or adds them when some are missing, and `sidewalks` then asks for a run. Every map of the photo
-opens at the same `camera`, so that they can be compared.
+pointer, or adds them when some are missing, and `sidewalks` then asks for a run. As the map opens, one
+double-click takes 64 tiles, a quarter of the square, or 16 on a screen with twice the pixels; zoom in to
+take fewer. Every map of the photo opens at the same `camera`, so that they can be compared.
 
 ## Step 2: Find the sidewalks (`sidewalks`)
 
@@ -247,7 +248,8 @@ It prints:
 ```
 
 `osm-map`, **Only in Tile2Net, or only in OpenStreetMap**, draws those lines on the photo, over a dark
-outline that carries them on roofs, trees and streets alike.
+outline that carries them on roofs, trees and streets alike. A line is drawn whole when less than half of
+it lies near the other's lines, so some yellow runs beside a piece that Tile2Net did find.
 
 ```json
 "map": {
@@ -259,8 +261,9 @@ outline that carries them on roofs, trees and streets alike.
 }
 ```
 
-- **Tile2Net only**, in blue: 246 lines, 4.8 km. 3.9 km of them are paths of Grant Park, most of which
-  OpenStreetMap maps as footways without calling them sidewalks.
+- **Tile2Net only**, in blue: 246 lines, 4.8 km. 3.3 km of them follow paths of Grant Park, which
+  OpenStreetMap maps as footways without calling them sidewalks. A few follow no walkway at all: 77 m of
+  them run beside the railway's tracks, east of Michigan Avenue.
 - **OpenStreetMap only**, in yellow: 133 lines, 6.4 km. 5.8 km of them run among the buildings, three
   meters in ten of what OpenStreetMap maps there. Follow Federal Street south from Van Buren Street: it
   lies in the towers' shadow from end to end, and Tile2Net misses 735 of its 1,020 m of sidewalk. South
@@ -424,11 +427,11 @@ double-click on it starts no run: to read other blocks, pick them on the canvas 
 
 - **What it gets right.** Three quarters of its length lies where OpenStreetMap maps a sidewalk or a
   crossing too, and it finds 92% of those along State Street and 93% along Clark Street. It also draws
-  3.9 km of Grant Park's paths, which OpenStreetMap's sidewalks lack.
+  3.3 km of Grant Park's paths, which OpenStreetMap's sidewalks lack.
 - **What it gets wrong.** It misses sidewalks in the shade of towers and under trees, whole blocks of
-  them on Federal Street, and its confidence does not say so. Its lines break: a gap of 5 m on State
-  Street parts the network in two, and a crosswalk drawn in two halves on Michigan Avenue makes a walk
-  of 121 m one of 423 m.
+  them on Federal Street, and its confidence does not say so. It draws a few where nobody walks, such as
+  the two beside the railway's tracks. Its lines break: a gap of 5 m on State Street parts the network in
+  two, and a crosswalk drawn in two halves on Michigan Avenue makes a walk of 121 m one of 423 m.
 - **Whose findings they are.** Those gaps are the model's, not the city's. The sidewalks are there, on
   the photo and in OpenStreetMap, and so is the crosswalk. Before a number of such a network is read as
   one of the city, its gaps have to be looked at and closed.
