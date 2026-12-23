@@ -130,12 +130,15 @@ REVIEW_SPEC = {
 #: A plot that people brush takes its colors from Autark's own list, in the
 #: order of ``colorMapDomain``. The first is a blue too near ``LIT``, so a word no
 #: tile holds takes it; a flagged tile's line takes the second, amber, and the
-#: other tiles' lines stay gray.
+#: other tiles' lines stay gray. The tiles the screen could not measure are left
+#: out: they have no value on the last measures' axes, where a brush would light
+#: them all the same.
 PLOT_SPEC = {
     "plot": {
         "mark": "parallel-coordinates",
         "title": "Pixels of each map tile",
         "dataRef": "[!! input_0 !!]",
+        "filter": [{"attribute": "unresolved", "op": "==", "value": 0}],
         "axis": ["sidewalk_pixels", "uncertain_pixels", "strip_pixels", "unsupported_pixels", "flagged"],
         "axisLabels": ["Sidewalk", "Uncertain", "Strip", "Unsupported", "Flagged"],
         "color": "flagged",
@@ -183,12 +186,14 @@ NODES = [
     (AREAS, PYTHON, "Areas", "Take the areas of the sidewalks and crosswalks, in the map's own coordinates.",
      AREAS_CODE, 1402, 860, None, None, {}),
     (EDITOR, "curio.builtin/edit-features", "Sidewalk network, fixed",
-     "Keep a person's findings on the tiles, and their fixes of the network's lines.",
+     "Add a person's findings on the tiles, each with a verdict and an observation, in a layer of their own. More "
+     "findings, and fixes of the network's lines, can be made here before Commit edits.",
      EDITOR_CODE, 2715, 325, 680, 560, {}),
     (REVIEW, AUTARK, "Review the tiles",
      "Draw the tiles, the areas, the findings and the network on the photo.",
      grammar(REVIEW_SPEC), 3515, 558, 680, 700, {}),
-    (PLOT, AUTARK, "The tiles' measures", "Plot each tile's measures, and light the brushed ones on the map.",
+    (PLOT, AUTARK, "The tiles' measures",
+     "Plot the measures of each tile the screen could measure, and light the brushed ones on the map.",
      grammar(PLOT_SPEC), 2715, 965, 680, 640, {}),
     (LINES, PYTHON, "Fixed lines", "Take the network as fixed, in longitude and latitude.", LINES_CODE, 3592, 128, None, None, {}),
     (EXPORT, "curio.builtin/data-export", "Export", "Hand on the fixed network as a GeoJSON file.", EXPORT_CODE, 4315, 128, None, None,
@@ -239,7 +244,7 @@ def build(photo: str = PHOTO) -> dict:
         "description": (
             "Tile2Net draws the sidewalks and crosswalks of Chicago's West Loop from Cook County's aerial photo of 2025, "
             "which the map streams from the county's service, and a person reviews what it drew. A screen names the map "
-            "tiles where the model's mask and its lines disagree. A parallel coordinates plot shows each tile's "
+            "tiles where the model's mask and its lines disagree. A parallel coordinates plot shows the tiles' "
             "measures, and a brush in it lights its tiles on the photo. A Map Editor keeps a judgment of each place, "
             "four of them written already, and the fixes of the network's lines, saves its output to the Data Catalog at "
             "each run, and hands the fixed network on to a GeoJSON file. The map and the plot are pinned to the "
