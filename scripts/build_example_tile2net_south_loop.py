@@ -197,14 +197,13 @@ CHART_SPEC = {
         {"calculate": "['Longest part', 'Second part', 'The other ' + (datum.parts - 2)][datum.rank - 1]", "as": "of"},
     ],
     "encoding": {
-        "y": {"field": "of", "type": "nominal", "title": None, "sort": {"field": "rank"}, "axis": {"labelFontSize": 12}},
+        "y": {"field": "of", "type": "nominal", "title": None, "sort": {"field": "rank", "op": "min"}, "axis": {"labelFontSize": 12}},
     },
     "layer": [
         {
             "mark": {"type": "bar", "height": {"band": 0.62}},
             "encoding": {
-                "x": {"aggregate": "sum", "field": "length_m", "type": "quantitative", "title": "Length (m)",
-                      "scale": {"domainMax": 12000}},
+                "x": {"aggregate": "sum", "field": "length_m", "type": "quantitative", "title": "Length (m)"},
                 "color": {"field": "f_type", "type": "nominal", "title": "Kind of line",
                           "scale": {"domain": list(KINDS), "range": list(KINDS.values())},
                           "legend": {"orient": "top"}},
@@ -221,9 +220,13 @@ CHART_SPEC = {
                 {"aggregate": [{"op": "sum", "field": "length_m", "as": "m"}, {"op": "max", "field": "all", "as": "all"}],
                  "groupby": ["of", "rank"]},
                 {"calculate": "format(datum.m, ',.0f') + ' m, ' + format(datum.m / datum.all, '.0%')", "as": "label"},
+                {"calculate": "datum.m * 1.3", "as": "room"},
             ],
-            "mark": {"type": "text", "align": "left", "dx": 6, "fontSize": 12},
-            "encoding": {"x": {"field": "m", "type": "quantitative"}, "text": {"field": "label"}},
+            "encoding": {"x": {"field": "m", "type": "quantitative"}},
+            "layer": [
+                {"mark": {"type": "text", "align": "left", "dx": 6, "fontSize": 12}, "encoding": {"text": {"field": "label"}}},
+                {"mark": {"type": "rule", "opacity": 0}, "encoding": {"x2": {"field": "room"}}},
+            ],
         },
     ],
 }
@@ -355,15 +358,21 @@ for piece in shapely.get_parts(shapely.union_all(lines.to_crs(utm).geometry.valu
 corners = list(graph.nodes)
 xy = np.array(corners)
 ends = gpd.GeoSeries(gpd.points_from_xy(*zip(PLACES[walk_from], PLACES[walk_to])), crs=4326).to_crs(utm)
-start, end = (corners[int(np.argmin(np.hypot(xy[:, 0] - p.x, xy[:, 1] - p.y)))] for p in ends)
-# Two places that no line joins have no walk: a table with no steps, which the map leaves out.
-path = nx.shortest_path(graph, start, end, weight="length_m") if nx.has_path(graph, start, end) else []
+away = [np.hypot(xy[:, 0] - p.x, xy[:, 1] - p.y) for p in ends]
+start, end = (corners[int(np.argmin(meters))] for meters in away)
+
+# Two places that no line joins, or one with no line near it, have no walk: a
+# table with no steps, which the map leaves out.
+off = [name for name, meters in zip((walk_from, walk_to), away) if meters.min() > 50]
+path = nx.shortest_path(graph, start, end, weight="length_m") if not off and nx.has_path(graph, start, end) else []
 steps = [graph.edges[a, b] for a, b in zip(path, path[1:])]
 if steps:
     length = sum(step["length_m"] for step in steps)
     print(f"{walk_from} to {walk_to}: {length:.0f} m, {length / np.hypot(start[0] - end[0], start[1] - end[1]):.2f} times the straight line")
-elif path:
+elif walk_from == walk_to:
     print("Choose two different places for a walk.")
+elif off:
+    print(f"No line lies within 50 m of {' or '.join(off)}: pick the blocks around it.")
 else:
     print(f"No walk joins {walk_from} and {walk_to}: they are on two parts of the network that do not meet.")
 return gpd.GeoDataFrame(
@@ -386,19 +395,19 @@ NETWORK_SPEC = {
         "layerRefs": [
             {"dataRef": "[!! input_0:coverage !!]", "title": "Blocks", "color": "#e2e8f0", "stroke": False},
             {"dataRef": "[!! input_1:osm_sidewalks_polylines !!]", "title": "OpenStreetMap", "color": OSM_COLOR,
-             "opacity": 0.5, "width": 16},
+             "opacity": 0.5, "width": 18},
             {
                 "dataRef": "[!! input_2 !!]",
                 "title": "Lines",
                 "getFnv": "f_type",
                 "colorMapDomain": list(LINES),
                 "colorMapCategoryColors": list(LINES.values()),
-                "width": 6,
+                "width": 9,
                 "isPick": True,
                 "selectFields": ["segment_id"],
                 "legend": True,
             },
-            {"dataRef": "[!! input_3 !!]", "title": "Walk", "color": WALK_COLOR, "width": 14},
+            {"dataRef": "[!! input_3 !!]", "title": "Walk", "color": WALK_COLOR, "width": 16},
         ],
     },
     "plot": {
