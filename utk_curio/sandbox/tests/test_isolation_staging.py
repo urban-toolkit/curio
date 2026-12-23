@@ -442,6 +442,22 @@ def test_a_geodataframe_output_keeps_its_crs(workspace, scratch):
     assert loaded.geometry.iloc[0].x == 3
 
 
+def test_what_a_map_editor_says_of_a_table_goes_through_an_isolated_run_apart_from_its_metadata(workspace, scratch):
+    """The next node, isolated too, reads the metadata as the table gives it."""
+    art_id = _run_and_persist(
+        "    from shapely.geometry import Point\n"
+        "    table = gpd.GeoDataFrame({'a': [1]}, geometry=[Point(3, 4)], crs='EPSG:4326')\n"
+        "    table.__dict__['metadata'] = {'name': 'zones', 'curioMapEditor': {'name': 'districts'}}\n"
+        "    return table\n",
+        scratch,
+    )
+    downstream = scratch.parent / "scratch2"
+    downstream.mkdir()
+
+    read = child.rebuild_input(staging.stage_input(art_id, downstream), downstream)
+    assert (read.__dict__["metadata"], read.__dict__.get("curioMapEditor")) == ({"name": "zones"}, {"name": "districts"})
+
+
 def test_a_tuple_output_round_trips(workspace, scratch):
     art_id = _run_and_persist("    return (1, 'two')\n", scratch)
     loaded = load_from_duckdb(art_id)

@@ -6,7 +6,8 @@ The layer each case expects is the one a run hands on, so this pins it.
 
 What a run hands on of an input of several layers, rasters and values, on the
 cases of ``mapEditsHandOn.cases.json``, which Jest runs through what the map
-the node feeds draws of one (``tests/utils/mapEditsHandOn.test.ts``).
+the node feeds draws of one (``tests/utils/mapEditsHandOn.test.ts``), and
+which of it a map reads by its input's name.
 
 And a feature drawn on the map over tables: the new layer it lands in is in
 the coordinates the map drew the tables in. A shape redrawn on a layer in
@@ -109,23 +110,35 @@ def _handed_on(out):
     from utk_curio.sandbox.util.rasters import is_dataset
 
     def words(one, name=None):
-        ids, names = None, {}
+        ids, names, noted = None, {}, {}
         if is_dataset(one):
             kind = "raster"
         elif isinstance(one, gpd.GeoDataFrame):
-            kind, ids, names = "table", one["id"].tolist(), getattr(one, "metadata", None) or {}
+            kind, ids, names, noted = "table", one["id"].tolist(), getattr(one, "metadata", None) or {}, vars(one)
         elif isinstance(one, dict):  # a layer as an Autark node hands one on
             kind, name, names = "rows" if one.get("dataType") == "dataframe" else "table", one.get("layerName") or one.get("name"), one
             if kind == "table":
-                ids = [feature["properties"]["id"] for feature in (one.get("geojson") or one["data"])["features"]]
+                features = one.get("geojson") or one["data"]
+                ids, noted = [feature["properties"]["id"] for feature in features["features"]], features.get("metadata") or {}
         else:
             return None
-        said = {"name": name, "workspace": names.get("workspace"), "kind": kind, "ids": ids}
+        said = {"name": name, "workspace": names.get("workspace"), "kind": kind, "ids": ids,
+                "made": (noted.get("curioMapEditor") or {}).get("made")}
         return {key: value for key, value in said.items() if value}
 
     if isinstance(out, dict) and out.get("dataType") == "outputs":
         out = out["data"]
     return [words(one, name) for name, one in out.items()] if isinstance(out, dict) else [words(one) for one in out]
+
+
+def _stored(value):
+    """*value* as a node reads it from the store."""
+    from utk_curio.sandbox.util import parsers
+    from utk_curio.sandbox.util.rasters import close_datasets
+
+    art_id = parsers.save_to_duckdb(value)
+    close_datasets(value)
+    return parsers.load_from_duckdb(art_id)
 
 
 @pytest.mark.parametrize("case", _hand_on_cases(), ids=lambda c: c["name"])
@@ -137,23 +150,46 @@ def test_a_run_hands_on_the_layers_the_case_expects_in_their_places(case, worksp
     from utk_curio.sandbox.util.rasters import close_datasets
 
     assert case["inputs"] is not None, case["name"]
-
-    def stored(value):
-        art_id = parsers.save_to_duckdb(value)
-        close_datasets(value)
-        return parsers.load_from_duckdb(art_id)
-
-    inputs = [stored(_returned(workspace, given)) for given in case["inputs"]]
+    inputs = [_stored(_returned(workspace, given)) for given in case["inputs"]]
     # The page, whose side Jest checks, is answered each input as the file calls it.
     assert [_in_the_files_words(json.loads(envelopes.envelope_json(parsers.parseOutput(value)))) for value in inputs] == case["inputs"]
 
     several = len(inputs) > 1
-    out = stored(edit_features(
+    out = _stored(edit_features(
         inputs if several else inputs[0], case["edits"], key="id", new_layers=case.get("newLayers"), by_input=several))
     try:
         assert _handed_on(out) == case["handsOn"]
     finally:
         close_datasets(out)
+
+
+def test_what_input_1_is_on_a_map_whose_second_input_the_node_feeds(workspace):
+    """As an agent reads that map (``map.network``), with the edits the node's
+    code holds before Commit edits, then with what its run handed on."""
+    from utk_curio.sandbox.reads.networks import MapLayers
+    from utk_curio.sandbox.util.feature_edits import edit_features
+    from utk_curio.sandbox.util.rasters import close_datasets
+
+    def input_1(value, options):
+        layer = MapLayers(value, options).table_of({"table": "input_1"})[1]
+        if layer is None:
+            return None
+        return "raster" if layer.fc is None and layer.frame is None else layer.table()["id"].tolist()
+
+    expected, found = {}, {}
+    for case in _hand_on_cases():
+        if "input_1" not in case:
+            continue
+        value = _stored(_returned(workspace, *case["inputs"]))
+        settings = {"key": "id", "edits": case["edits"], "newLayers": case["newLayers"]}
+        before = {"slots": [0], "oneTable": [False], "editor": {"settings": settings, "circles": 1}, "several": True, "place": 1}
+        out = _stored(edit_features(value, case["edits"], key="id", new_layers=case["newLayers"]))
+        after = {"slots": [0, 1], "dataType": "outputs", "oneTable": [False, False]}
+        expected[case["name"]] = [case["input_1"]] * 2
+        found[case["name"]] = [input_1(value, before), input_1([None, out], after)]
+        close_datasets(value)
+        close_datasets(out)
+    assert found and found == expected
 
 
 #: A layer the node makes, and a point drawn into it on the map, in the

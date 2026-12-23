@@ -548,6 +548,29 @@ return [table("walks"), table("trails")]
                     self.assertEqual(self._both(edited, output["path"], output["dataType"]), [
                         [after[0], "walks", 1 if at == 0 else 2], [after[1], "trails", 1 if at == 1 else 2]])
 
+    def test_a_map_editor_tells_the_page_the_names_its_map_shows_and_the_next_node_nothing_new(self):
+        """With no edit it hands an Autark node's layers on as tables, which a
+        map after it calls by their places: each goes with the name the node's
+        own map shows it by, for that map. A Python node reads them on both
+        paths as it does without the Map Editor."""
+        from utk_curio.sandbox.app.worker import execute_code
+        from utk_curio.sandbox.util import envelopes, parsers
+
+        layers = self._stored_by_autark(several_layers())
+        result = execute_code("    return curio_edit_features(input_0, [])", layers["path"], "curio.builtin/edit-features",
+                              layers["dataType"], session_id=SESSION, save_dataset=False, input_slots=[0])
+        self.assertEqual(result["stderr"], "", result["stderr"])
+        output = result["output"]
+
+        answer = json.loads(envelopes.envelope_json(parsers.parseOutput(
+            parsers.load_from_duckdb(output["path"], session_id=SESSION))))
+        self.assertEqual([table["data"]["metadata"] for table in answer["data"]], [
+            {**ROADS_READ["metadata"], "curioMapEditor": {"name": "table_osm_roads"}},
+            {**BUILDINGS_READ["metadata"], "curioMapEditor": {"name": "table_osm_buildings"}},
+        ])
+        self.assertEqual(self._both(READ_INPUT_0, output["path"], output["dataType"]),
+                         {"container": "list", "items": [ROADS_READ, BUILDINGS_READ]})
+
     def test_the_layers_a_map_editor_hands_on_with_no_rows_are_read_as_layers(self):
         """A Map Editor whose edits remove every road, and whose new layer has
         nothing drawn in it yet: the nodes after it read both beside the

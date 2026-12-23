@@ -1246,6 +1246,36 @@ def test_a_fix_is_written_under_the_name_the_nodes_own_map_shows(tmp_path, table
         assert (answer["layer"], answer["editor"]["layer"], settings["layer"]) == (tables[-1], written, written)
 
 
+def test_a_map_after_a_run_reads_a_layer_by_the_name_the_nodes_map_showed_it_by(tmp_path, workspace):
+    """And by its place, and the name it gives itself, as it does with none.
+    A table of that very name goes before it."""
+    from utk_curio.sandbox.util.feature_edits import edit_features
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+
+    handed_on = edit_features([_names_itself("walks", "lanes"), _names_itself("trails", "paths")], [])
+    out = load_from_duckdb(_stored(handed_on), session_id="mine")
+    for table in ("lanes", "input_0", "walks"):
+        answer = _checked(tmp_path, out, one_table=(False,), layers=[{"table": table, "selects": "segment_id"}])
+        assert (answer["layer"], answer["lines"]) == (table, 4)
+    lanes = [{"name": "lanes", "type": "polylines", "geojson": _features(_table(_streets()[:2]))}]
+    both = {"slots": (0, 1), "one_table": (False, False), "layers": [{"table": "lanes", "selects": "segment_id"}]}
+    assert _checked(tmp_path, [out, lanes], **both)["lines"] == 2
+
+
+def test_an_edit_under_the_name_a_layer_goes_on_under_is_one_of_the_layers(tmp_path):
+    """A table after one with no shapes, on one of two circles, is ``input_1``
+    on the node's map and goes on as ``input_1_1``. An edit under either is
+    applied to it, so the column that edit tells the lines apart by is its."""
+    import pandas as pd
+
+    table = _lines([(0, 0), (100, 0)], [(25, 2), (25, 40)], osm=[1, 2])
+    how = {"slots": (0, 1), "one_table": (True, False), "layers": [{"table": "input_1", "selects": "segment_id"}]}
+    for name in ("input_1", "input_1_1"):
+        editor = _editor({"op": "remove", "layer": name, "ids": [9]}, circles=2, key="osm")
+        assert _refused(tmp_path, [_table(), [pd.DataFrame({"count": [1]}), table]], _fix_ask([_snap("s1", "s0")], key="segment_id"),
+                        editor=editor, **how) == (400, "other-key", {"key": "segment_id", "editorKey": "osm"})
+
+
 @pytest.mark.parametrize("brought, table, slots", [
     pytest.param(lambda dem: {"count": 3, "walks": _table(), "dem": dem}, "walks", (0,), id="in-a-dict"),
     pytest.param(lambda dem: (dem, _table()), "input_1", (0,), id="after-a-raster"),
