@@ -585,7 +585,8 @@ describe('DiscoveryCatalogBrowse: a source of endpoints', () => {
     const photo = rowOf('photo');
     expect(
       photo.getByText(
-        'The whole county. Adding it downloads nothing: a node downloads only the tiles it reads.'
+        'The whole county. Adding it downloads nothing: maps stream it straight from its service, ' +
+          'and a node downloads only the tiles it reads.'
       )
     ).toBeInTheDocument();
     expect(photo.getByText('Map tiles')).toBeInTheDocument();

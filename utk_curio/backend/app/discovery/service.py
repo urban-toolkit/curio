@@ -1033,9 +1033,12 @@ class DiscoveryService:
         when they are all readable too. ``mountProblem`` says why such a
         bucket cannot be read now; its copies cached before are not read.
 
-        A photo of map tiles is one file, and always here. ``tilesHere``,
-        which only a photo has, is how many tiles this account's runs brought
-        it and their bytes, or None where it keeps none (:meth:`keeps_tiles`).
+        A photo of map tiles is one file, and always here. Only a photo has
+        ``mapAddress``, the one address a map asks its service at for any tile
+        (``RequestService.map_address``), or None when its source has the
+        photo no more, and ``tilesHere``, how many tiles this account's runs
+        brought it and their bytes, or None where it keeps none
+        (:meth:`keeps_tiles`).
         """
         import pandas as pd
 
@@ -1086,6 +1089,9 @@ class DiscoveryService:
             ),
         }
         if is_photo_of_tiles(block):
+            photo = manifest.resource(block.get("resource"))
+            offered = photo is not None and photo.request is not None
+            status["mapAddress"] = self._service_for(manifest).map_address(photo) if offered else None
             status["tilesHere"] = None
             if self.keeps_tiles(item):
                 count, size = cache_collection.cached_count(self.user_key, dataset_id)

@@ -7,7 +7,7 @@ photo's service really sent.
 What only a browser settles here:
 
 * the source's row adds the photo at once and opens its page, which counts none
-  of its tiles as here;
+  of its tiles as here, and shows the whole address a map asks its service at;
 * that page draws a tile all the same. The server hands out the tile's address,
   and the page asks the photo's service for it: the test answers that one
   address in the page, with the tile recorded under it, and refuses every other
@@ -35,6 +35,7 @@ from playwright.sync_api import expect
 from .test_discovery_catalog import _goto_discovery, _require_recorded_corpus
 from .utils import (
     REPO_ROOT,
+    PhotoService,
     api_json,
     node_locator,
     require_owner_view,
@@ -124,6 +125,7 @@ def test_an_added_photo_draws_a_tile_and_counts_those_a_node_reads(
     view = row.get_by_role("button", name="View endpoint")
     expect(view).to_be_visible(timeout=120000)
     expect(row.get_by_text("In your Data Catalog", exact=True)).to_be_visible()
+    expect(row).to_contain_text("maps stream it straight from its service")
     save_workflow_test_screenshot(page, STEM, test_name="row-after-the-add", fit_reactflow=False, sweep_toasts=True)
 
     view.click()
@@ -132,6 +134,9 @@ def test_an_added_photo_draws_a_tile_and_counts_those_a_node_reads(
     tile = details.get_by_role("group", name="Map tiles").locator("img")
     expect(here).to_have_text("0", timeout=30000)
     expect(tile).to_have_js_property("naturalWidth", 256, timeout=30000)
+    for_maps = details.get_by_text(PhotoService(SOURCE).address, exact=True)
+    expect(for_maps).to_be_visible()
+    assert for_maps.evaluate("(box) => box.scrollWidth <= box.clientWidth"), "the address for maps is cut"
 
     # The photo is the one endpoint of the account's Data Catalog.
     [photo] = api_json(f"{current_server}/api/datasets/catalog?format=endpoint", token)["items"]
@@ -153,7 +158,8 @@ def test_an_added_photo_draws_a_tile_and_counts_those_a_node_reads(
     page.goto(f"{app_frontend.base_url}/catalog/data/{quote(photo['id'], safe='')}")
     expect(here).to_have_text(HERE, timeout=60000)
     expect(tile).to_have_js_property("naturalWidth", 256, timeout=30000)
-    details.get_by_text("Tile size", exact=True).evaluate("(row) => row.scrollIntoView({ block: 'center' })")
+    # From the row that counts them to the address for maps.
+    details.get_by_text("Tiles downloaded", exact=True).evaluate("(row) => row.scrollIntoView({ block: 'start' })")
     save_workflow_test_screenshot(page, STEM, test_name="page-with-tiles-here", fit_reactflow=False, sweep_toasts=True)
 
     # The tiles the view shows came from the server, and the photo's page asked

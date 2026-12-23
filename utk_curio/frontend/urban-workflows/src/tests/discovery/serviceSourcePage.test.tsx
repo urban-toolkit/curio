@@ -358,7 +358,8 @@ describe('an endpoint, a photo its service gives as map tiles', () => {
   function expectItsWords() {
     expect(
       within(row()).getByText(
-        'The whole county. Adding it downloads nothing: a node downloads only the tiles it reads.',
+        'The whole county. Adding it downloads nothing: maps stream it straight from its service, ' +
+          'and a node downloads only the tiles it reads.',
       ),
     ).toBeInTheDocument();
     expect(within(row()).getByText('Map tiles')).toBeInTheDocument();
