@@ -1181,6 +1181,8 @@ PHOTO_ANSWERS = {"returns": "tiles", "bounds": [-87.94, 41.64, -87.52, 42.03]}
 PHOTO_CANDIDATES = json.dumps({"datasetCandidates": {"lanes": {
     "external": [{
         "name": PHOTO_NAME, "sourceType": "discovery", "sourceId": PHOTO, "resourceId": "photo",
+        # The photo needs nothing, and the prompt asks for an empty requirement then.
+        "requirement": "",
     }, {
         "name": "Chicago wards", "sourceType": "discovery", "sourceId": CHICAGO, "resourceId": "sp34-6z76",
     }],

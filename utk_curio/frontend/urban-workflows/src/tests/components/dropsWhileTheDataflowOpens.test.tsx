@@ -10,6 +10,8 @@
  * waits: an owner's until the load is in, an invited editor's until the room
  * has named him too, whichever comes last. A watcher's canvas makes nothing of
  * it, as of any drop there, and a dataflow that cannot be opened says why once.
+ * Kept or not, a drop of a node with no editor, such as a note saved as a
+ * package's, is made with its template's text, which no editor would take in.
  *
  * MainCanvas is drawn under the real ProjectLoader, whose load the test holds
  * until it lets it land; React Flow is real, and the canvas's providers, menus
@@ -35,6 +37,8 @@ const mockLoadTrill = jest.fn(() => ({ nodes: [], edges: [] }));
 const mockImport = jest.fn(async (_madeBy: string, _files: string[]) => null);
 const mockAsk = jest.fn(async (_madeBy: string, _datasetId: string, _how?: unknown) => true);
 const mockMotionHint = { onMoveStart: jest.fn(), onMove: jest.fn(), onMoveEnd: jest.fn() };
+/** The templates of the account's packages, each with the text a node of it opens with. */
+let mockTemplates: Record<string, { editor: string; text: string; widgets: object[] }> = {};
 
 jest.mock("react-router-dom", () => ({
   useParams: () => ({ id: mockRouteId }),
@@ -142,11 +146,13 @@ jest.mock("../../services/agents", () => ({
   resolveAgentDropTarget: jest.fn(),
   hasAgentDrag: () => false,
 }));
-jest.mock("../../adapters/node/packageNodeBehavior", () => ({ packageStarterCode: jest.fn() }));
+jest.mock("../../adapters/node/packageNodeBehavior", () => ({
+  packageStarterCode: (template?: { text: string }) => template?.text,
+}));
 jest.mock("../../registry/nodeRegistry", () => ({
   getAllNodeTypes: () => [],
   getPaletteNodeTypes: () => [],
-  tryGetNodeDescriptor: () => undefined,
+  tryGetNodeDescriptor: (type: string) => mockTemplates[type],
 }));
 jest.mock("../../registry/packageKeys", () => ({ packageKeyFromCanonicalNodeType: () => null }));
 jest.mock("../../registry/packageRegistryBootstrap", () => ({
@@ -178,6 +184,7 @@ import { CURIO_UNIVERSAL_NODE_TYPE } from "../../constants";
 import { MainCanvas } from "../../components/MainCanvas";
 import { ProjectLoader } from "../../components/ProjectLoader";
 import { clearCurrentProject } from "../../registry/projectPackagesStore";
+import { PACKAGE_CARD_DRAG_MIME } from "../../services/packages/packageCardDrag";
 
 // jsdom polyfills React Flow needs (as in mainCanvasShiftDrag).
 class ResizeObserverStub {
@@ -191,6 +198,7 @@ if (!(global as any).DOMMatrixReadOnly) {
 }
 
 const TILE = "curio.builtin/python-computation";
+const SAVED_PACKAGE = "ai.test.saved@1";
 const LOADED = { spec: { dataflow: { name: "Bus plan", nodes: [], edges: [] } }, outputs: [] };
 
 /** A load the test lets land, or fail, when it chooses. */
@@ -206,12 +214,22 @@ function heldLoad() {
 
 const notFound = () => Object.assign(new Error("not found"), { status: 404 });
 
-/** A built-in node's tile, dragged from the rail. */
-function tileDrag() {
+/** A node's tile, dragged from the rail: a built-in one's, or *nodeType*'s. */
+function tileDrag(nodeType = TILE) {
   return {
     types: ["application/reactflow"],
     files: [],
-    getData: (type: string) => (type === "application/reactflow" ? TILE : ""),
+    getData: (type: string) => (type === "application/reactflow" ? nodeType : ""),
+  };
+}
+
+/** The card of a package the dataflow uses, whose one node is *nodeType*. */
+function packageCardDrag(nodeType: string) {
+  const card = JSON.stringify({ dirName: SAVED_PACKAGE, name: "Saved nodes", nodes: [{ nodeType, label: "Reading" }] });
+  return {
+    types: [PACKAGE_CARD_DRAG_MIME],
+    files: [],
+    getData: (type: string) => (type === PACKAGE_CARD_DRAG_MIME ? card : ""),
   };
 }
 
@@ -287,6 +305,7 @@ beforeEach(() => {
   clearCurrentProject();
   mockCollab = {};
   mockScenarioBoxes = [];
+  mockTemplates = {};
   mockFlow = {
     nodes: [],
     edges: [],
@@ -342,6 +361,37 @@ test("a node dropped while the owner's dataflow opens is made once the dataflow 
     whileOpening: NOTHING,
     opened: { ...NOTHING, nodes: [TILE] },
   });
+});
+
+test("a note saved as a package's is made with its text, from its tile and from its package's card; a node with an editor leaves its text to that", async () => {
+  const [NOTE, STEP] = ["ai.test.saved/reading@1", "ai.test.saved/steps@1"];
+  // Its text may name a widget, which comes with it.
+  const widgets = [{ name: "day", type: "text", default: "Monday" }];
+  mockTemplates = {
+    [NOTE]: { editor: "none", text: "## Read me on [!! day !!]", widgets },
+    [STEP]: { editor: "code", text: "return [!! day !!]", widgets },
+  };
+  const load = heldLoad();
+  mockFlow.loadProject.mockReturnValue(load.promise);
+  mockFlow.packages = [SAVED_PACKAGE];
+  const { target } = drawCanvas();
+  await waitFor(() => expect(mockFlow.loadProject).toHaveBeenCalled());
+  // The first waits for the dataflow, the others are made as they are dropped.
+  drop(target, tileDrag(NOTE));
+  await act(async () => {
+    load.land(LOADED);
+  });
+  await waitFor(() => expect(mockLoadTrill).toHaveBeenCalled());
+  await settle();
+  drop(target, tileDrag(STEP));
+  drop(target, packageCardDrag(NOTE));
+  await settle();
+
+  expect(mockCreateCodeNode.mock.calls.map(([type, { code, widgets }]: any[]) => [type, code, widgets])).toEqual([
+    [NOTE, "## Read me on [!! day !!]", widgets],
+    [STEP, undefined, undefined],
+    [NOTE, "## Read me on [!! day !!]", widgets],
+  ]);
 });
 
 test("a node dropped while a dataflow with a node opens lands clear of that node", async () => {

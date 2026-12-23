@@ -9,7 +9,9 @@
 import { autkSourcesFrom } from "../../utils/autkInput";
 import type { GrammarFrame, GrammarInput } from "../../utils/grammarInput";
 import { editFeaturesCode } from "../../utils/editFeatures/editFeatures";
-import { drawnInput, editedOutput, editFeedsOf, fedByInteraction, feedsVersion, mapTableName, newLayerTables } from "../../utils/editFeatures/mapEditsPreview";
+import { drawnInput, editedMapView, editedOutput, editFeedsOf, fedByInteraction, feedsVersion, mapTableName, newLayerTables } from "../../utils/editFeatures/mapEditsPreview";
+import { clearPackageNodes } from "../../registry/nodeRegistry";
+import { registerSavedNode } from "../_support/savedNode";
 
 const square = (x: number) => ({ type: "Polygon", coordinates: [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1], [x, 0]]] });
 const fc = (ids: number[], key = "building_id") => ({
@@ -60,6 +62,23 @@ test("the circles Map Editor nodes feed, each with the edits its code holds; a n
   // An edit is a new version of what the map draws.
   const edited = canvas(editFeaturesCode({ key: "building_id", layer: "input_0", edits: [{ op: "remove", ids: [2] }] }), REMOVE_7);
   expect(feedsVersion(editFeedsOf("map", edited.nodes, edited.edges))).not.toBe(feedsVersion(feeds));
+});
+
+test("a Map Editor saved as a package's node feeds and edits a map as the built-in one", () => {
+  const { nodes, edges } = canvas(REMOVE_1, REMOVE_7);
+  // Linked to one view of the map, which is the one it is edited in.
+  const inView = edges.map((edge) => (edge.type ? { ...edge, targetHandle: "in/out@heights" } : edge));
+  const read = (type: string) => {
+    const these = nodes.map((node) => (node.id === "a" ? { ...node, type } : node));
+    return [fedByInteraction("map", these.filter((node) => node.id !== "b"), edges), editFeedsOf("map", these, edges), editedMapView("map", these, inView)];
+  };
+  try {
+    const saved = read(registerSavedNode("towers", { behavior: "edit-features" }));
+    expect(saved[0]).toBe(true);
+    expect(saved).toEqual(read("curio.builtin/edit-features"));
+  } finally {
+    clearPackageNodes();
+  }
 });
 
 test("a map fed by two Map Editor nodes takes each one's edits on the circle it feeds, the loader's as it came", async () => {
@@ -126,6 +145,21 @@ test("a node's run hands on its input as it came with no edits, one unnamed tabl
     },
   });
   expect(newLayerTables([{ nodeId: "a", position: 0, several: false, input: null, circles: 1, settings: { newLayers: [{ name: "cooling_centers", geometry: "Point" }] } }])).toEqual(["cooling_centers"]);
+});
+
+test("a map still reads its trips from a table with no shapes beside the layer edited", async () => {
+  const own: GrammarInput = { frames: [
+    frame(fc([1, 2]), { name: "roads", fromBundle: true }),
+    frame({ ox: [0], oy: [0], dx: [1], dy: [1] }, { name: "rides", dataType: "dataframe", fromBundle: true, index: 1, circle: 1 }),
+  ] };
+  const settings = { key: "building_id", layer: "roads", edits: [{ op: "remove" as const, ids: [1] }] };
+
+  const drawn = await drawnInput(own, [{ nodeId: "a", position: 0, several: false, input: BUILDINGS_IN, circles: 1, settings }], async () => own);
+
+  const flowData = { dataRef: "rides", origin: ["ox", "oy"], destination: ["dx", "dy"] };
+  const { sources, trips } = autkSourcesFrom(drawn, { map: { flowData, layerRefs: [{ dataRef: "roads" }] } });
+  expect(sources.map((source) => source.geojsonObject.features.length)).toEqual([1]);
+  expect(trips?.get("rides")?.slice()).toEqual([{ ox: 0, oy: 0, dx: 1, dy: 1 }]);
 });
 
 test("a node not fed yet, or whose input cannot be read, leaves its circle as the map was fed", async () => {

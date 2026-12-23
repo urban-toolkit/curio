@@ -23,6 +23,8 @@
         {"id": "fetch-parcels", "label": "A loader of its own", "category": "data", "engine": "python", "editor": "code", "behavior": "code", "hasCode": true, "loadsDataset": true, "inputPorts": [], "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}]},
         {"id": "fetch-roads", "label": "A data template that declares no loader", "category": "data", "engine": "python", "editor": "code", "behavior": "code", "hasCode": true, "inputPorts": [], "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}]},
         {"id": "geocode", "label": "A loader that takes an input", "category": "computation", "engine": "python", "editor": "code", "behavior": "code", "hasCode": true, "loadsDataset": true, "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}], "outputPorts": [{"types": ["GEODATAFRAME"], "cardinality": "1"}]},
+        {"id": "retouch", "label": "A map editor of its own", "category": "data", "engine": "python", "editor": "code", "behavior": "edit-features", "hasCode": true, "inputPorts": [{"types": ["GEODATAFRAME"], "cardinality": "[1,n]"}], "outputPorts": [{"types": ["GEODATAFRAME"], "cardinality": "[1,n]"}]},
+        {"id": "script", "label": "JavaScript of its own", "category": "computation", "engine": "javascript", "editor": "code", "behavior": "code", "hasCode": true, "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}], "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}]},
         {"id": "bare", "label": "A template with no behavior", "category": "computation", "engine": "python", "editor": "code", "hasCode": true, "inputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}], "outputPorts": [{"types": ["DATAFRAME"], "cardinality": "1"}]}
       ]
     }
@@ -44,6 +46,8 @@
     {"name": "a package template that declares loadsDataset", "type": "acme.tools/fetch-parcels@1", "passThrough": false, "nonProducing": false, "loadsData": true},
     {"name": "a package template that declares loadsDataset and takes an input", "type": "acme.tools/geocode@1", "passThrough": false, "nonProducing": false, "loadsData": true},
     {"name": "a package template in the data category with no input port that declares no loadsDataset", "type": "acme.tools/fetch-roads@1", "passThrough": false, "nonProducing": false, "loadsData": false},
+    {"name": "a package template that declares the Map Editor's behavior", "type": "acme.tools/retouch@1", "passThrough": false, "nonProducing": false, "loadsData": false},
+    {"name": "a package template whose code is JavaScript", "type": "acme.tools/script@1", "passThrough": false, "nonProducing": false, "loadsData": false},
     {"name": "a package template that declares no behavior", "type": "acme.tools/bare@1", "passThrough": false, "nonProducing": false, "loadsData": false},
     {"name": "a template its package does not hold", "type": "acme.tools/missing@1", "passThrough": false, "nonProducing": false, "loadsData": false},
     {"name": "the built-in Vega-Lite node", "type": "curio.builtin/vis-vega@1", "content": "{}", "passThrough": true, "nonProducing": true, "loadsData": false},
