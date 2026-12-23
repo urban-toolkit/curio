@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -658,6 +659,12 @@ def _undo(client, flow, card, who="alice", **asks):
                        json=asks, headers=_signed_in(flow, who))
 
 
+def _cards_in_the_chat(client, flow) -> list:
+    """The cards of the agent's changes its chat keeps, which the page draws."""
+    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/session", headers=_signed_in(flow))
+    return [part for turn in session.get_json()["turns"] for part in turn.get("content") or [] if part["type"] == "change"]
+
+
 def _not_undone(client, flow, card, message, who="alice", status=409, **asks) -> None:
     """The Undo is refused with *message* and changes nothing."""
     held, kept = _node(flow), _changes(flow)
@@ -854,6 +861,19 @@ def test_an_undo_writes_over_no_code_the_node_does_not_read(app, client, flow):
     _not_undone(client, flow, card, "Someone changed this node after; nothing was undone.", fix=5)
 
 
+def test_an_undo_writes_no_list_that_holds_a_value_the_node_would_not_read_back(app, client, flow):
+    """``1e16`` typed by hand, which the node reads and writes as a whole
+    number too large to read."""
+    card = _all_seven(app, client, flow, [{**WIDENED, "ids": ["d1"], "value": 5}])
+    held = _node(flow)["content"]
+    typed = held.replace('"value": 5', '"value": 1e16')
+    assert typed != held
+    _join(flow, content={"edit-1": typed})
+
+    _not_undone(client, flow, card, "the list of this node holds a value Curio cannot write back as it is, such as a whole "
+                "number over 9007199254740991; nothing was undone. Change it in the node's code first.", fix=5)
+
+
 def test_an_undo_of_fixes_whose_node_is_gone_says_so(app, client, flow):
     card = _all_seven(app, client, flow)
     _removed(flow)
@@ -875,8 +895,7 @@ def test_the_chats_card_the_history_and_the_next_turn_say_which_fix_was_undone(c
 
     answer = _undo(client, flow, card, fix=5).get_json()
 
-    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/session", headers=_signed_in(flow))
-    [kept] = [part for turn in session.get_json()["turns"] for part in turn.get("content") or [] if part["type"] == "change"]
+    [kept] = _cards_in_the_chat(client, flow)
     title = "Joined f1 to a1, 9 m away"
     lines = [_message("network-fix.line-undone", title=line) if line == title else line for line in card["lines"]]
     assert (kept["status"], answer["network"]["edits"]) == ("applied", 10)
@@ -888,6 +907,49 @@ def test_the_chats_card_the_history_and_the_next_turn_say_which_fix_was_undone(c
     _config, messages = script.calls[-1]
     line = f"[{card['summary']}: {'; '.join(lines)}]"
     assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
+
+
+def test_of_two_undos_of_one_card_at_the_same_moment_each_says_what_it_undid(app, client, flow, script, monkeypatch):  # noqa: F811
+    """alice undoes one fix and bob the other. His edits leave the list after
+    hers, and he goes on to tell the change and its card so while she does."""
+    from utk_curio.backend.app.agents.application.proposals import network_fixes
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    _saved_for_everyone(flow)
+    body = _turn(client, flow, script, flow.att, ("network.fix", {"nodeId": "map", "fixes": [SNAP, FIXES[4]]}), "Done.", who="bob")
+    [card] = [part for part in body["content"] if part["type"] == "change"]
+    take_out, write, taken, telling, answers = (
+        network_fixes._taken_out, dataflow_docs.write, threading.Event(), threading.Event(), {})
+    his = threading.Thread(target=lambda: answers.update(his=_undo(app.test_client(), flow, card, "bob", fix=1)), daemon=True)
+
+    def taken_out(*args):
+        out = take_out(*args)
+        if threading.current_thread() is his:
+            taken.set()
+            assert telling.wait(10), "alice's Undo never told what it undid"
+        else:
+            his.start()
+            assert taken.wait(10), "bob's edits never left the list"
+        return out
+
+    def written(*args, **kwargs):
+        if taken.is_set() and threading.current_thread() is not his:
+            telling.set()
+            # Time for him to tell his in between, which the lock she holds keeps him from.
+            his.join(1)
+        return write(*args, **kwargs)
+
+    monkeypatch.setattr(network_fixes, "_taken_out", taken_out)
+    monkeypatch.setattr(dataflow_docs, "write", written)
+    hers = _undo(client, flow, card, fix=2)
+    his.join(10)
+
+    assert (hers.status_code, answers["his"].status_code, _edits(flow)) == (200, 200, [])
+    [change] = _changes(flow)
+    assert (change["status"], [fix["status"] for fix in change["fixes"]]) == ("undone", ["undone", "undone"])
+    [kept] = _cards_in_the_chat(client, flow)
+    assert (kept["status"], kept["network"]["edits"]) == ("undone", 0)
+    assert [fix["status"] for fix in kept["network"]["fixes"]] == ["undone", "undone"]
 
 
 def test_an_undo_is_for_the_owner_and_her_editors(app, client, flow):
@@ -1160,8 +1222,7 @@ def test_a_save_after_the_fixes_is_a_change_of_its_own_in_the_chat(client, flow,
 
     assert _undo(client, flow, card).get_json()["status"] == "undone"
     assert _edits(flow) == edits
-    session = client.get(f"/api/agents/projects/{flow.pid}/attachments/{flow.att}/session", headers=_signed_in(flow))
-    cards = [part for turn in session.get_json()["turns"] for part in turn.get("content") or [] if part["type"] == "change"]
+    cards = _cards_in_the_chat(client, flow)
     assert [one["status"] for one in cards] == ["applied", "undone"]
     assert cards[1] == {**card, "status": "undone"}
     _turn(client, flow, script, flow.att, "It is off.")
