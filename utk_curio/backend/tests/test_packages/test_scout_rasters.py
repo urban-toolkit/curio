@@ -309,11 +309,12 @@ def test_every_shipped_dataflow_with_a_raster_node_declares_the_package():
     assert with_a_node == with_a_raster_node, with_a_node
     assert declaring == with_a_node | with_a_dependents_node, (declaring, with_a_node, with_a_dependents_node)
     assert {
-        "docs/examples/18-storage-orthorectified-imagery.json",
         "docs/examples/21-storage-photos-and-videos.json",
         "docs/examples/22-storage-audio-recordings.json",
         "docs/examples/31-sideseeing-objects-along-a-walk.json",
     } <= with_a_dependents_node, sorted(with_a_dependents_node)
+    # Its map draws its photos as map tiles, with no node of a package.
+    assert "docs/examples/18-storage-orthorectified-imagery.json" not in declaring
 
 
 # ---------------------------------------------------------------------------
