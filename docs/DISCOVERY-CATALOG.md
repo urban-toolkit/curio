@@ -608,7 +608,7 @@ The source's `limits` say how many tiles its service is asked for. Each is a who
 | Limit | Default | What it counts |
 |---|---|---|
 | `tilesAtOnce` | 4 | The requests its host gets at one time. |
-| `tilesPerMinute` | 600 | The requests its host gets in a minute. |
+| `tilesPerMinute` | 600 | The requests its host gets in a minute. A redirect that stays on the host is part of the request it answers. |
 | `tilesPerRun` | 2,000 | The tiles one run of a node takes, those downloaded before among them. |
 | `tilesPerDay` | 20,000 | The new tiles one person downloads in a day. |
 
