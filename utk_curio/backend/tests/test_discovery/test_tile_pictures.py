@@ -36,6 +36,7 @@ from utk_curio.backend.app.discovery.providers.request import check_tile
 from utk_curio.backend.app.discovery.service import DiscoveryService
 from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.tile_service import load
+from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos
 from utk_curio.backend.tests.test_datasets.test_carry_published_copy import ENTRY, _from_catalog, _into
 from utk_curio.backend.tests.test_discovery.test_media_pictures import STORAGE
 from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT, SOURCE, TILE, recorded
@@ -332,9 +333,10 @@ def test_a_photo_of_tiles_is_counted_and_filtered_as_an_endpoint(client, alice, 
     given = {shown: listing(format=shown)["items"] for shown in ("endpoint", "collection")}
     assert {shown: counts[shown] for shown in given} == {shown: len(items) for shown, items in given.items()}
 
-    [endpoint] = given["endpoint"]
-    assert (endpoint["id"], endpoint["format"]) == (photo, "collection")
-    assert endpoint["tags"][:3] == ["cook county", "chicago", "illinois"]
+    endpoints = {item["id"]: item for item in given["endpoint"]}
+    assert set(endpoints) == {photo, *(shipped.dataset_id for shipped in committed_photos())}
+    assert endpoints[photo]["format"] == "collection"
+    assert endpoints[photo]["tags"][:3] == ["cook county", "chicago", "illinois"]
     for typed in ("illinois", "endpoint"):
         assert photo in {item["id"] for item in listing(q=typed)["items"]}
     collections = {item["id"]: item for item in given["collection"]}
