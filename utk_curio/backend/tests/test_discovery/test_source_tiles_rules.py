@@ -63,7 +63,7 @@ class Desk:
         self._ids = itertools.count(1)
 
     def begin(self, a_photo, asker, tiles):
-        return self.rules.begin(f"run {next(self._ids)}", a_photo, asker, tiles, tiles, self.now)
+        return self.rules.begin(f"run {next(self._ids)}", a_photo, asker, tiles, self.now)
 
     def run(self, a_photo, asker, tiles):
         """A run that asks for the first of its tiles, as many as may wait."""
@@ -908,6 +908,64 @@ class TestInAPause:
         assert runs[1].over == over
 
 
+class TestHeldBack:
+    """Why none of a run's tiles is on its way, while Curio holds them back."""
+
+    def test_a_minute_that_is_full_with_its_number(self):
+        desk = Desk()
+        run = desk.run(photo(per_minute=2), person("a"), row(3))
+        assert desk.send() == row(2)
+        assert desk.rules.held_back(run, desk.now) is None  # two are on their way
+        for tile in row(2):
+            desk.back(tile)
+        for desk.now in (0, 59.5):
+            assert desk.rules.held_back(run, desk.now) == Why(rules.FULL, per_minute=2)
+        desk.now = 60
+        assert desk.rules.held_back(run, desk.now) is None
+
+    def test_a_pause_with_the_services_words_and_the_minutes_that_are_left(self):
+        desk = Desk()
+        run = desk.run(photo(), person("a"), row(1))
+        desk.send()
+        desk.back(Tile(18, 0, 0), refused(429, "429 Too Many Requests", wait_s=90))
+        for desk.now, minutes in ((0, 2), (29, 2), (31, 1), (89.5, 1)):
+            assert desk.rules.held_back(run, desk.now) == Why(ASKED, words="429 Too Many Requests", minutes=minutes)
+        desk.now = 90
+        assert desk.rules.held_back(run, desk.now) is None
+
+    def test_a_service_that_is_down_with_what_it_answered(self):
+        desk = Desk()
+        for _ in range(4):
+            desk.fail(takes=10)
+        down = desk.fail()
+        run = desk.run(photo(), person("a"), row(1))
+        assert desk.rules.held_back(run, desk.now) == down == Why(DOWN, words="503 Service Unavailable", minutes=2)
+
+    def test_tiles_that_are_all_asked_for_again_a_little_later(self):
+        first, second = row(2)
+        desk = Desk()
+        run = desk.run(photo(at_once=1), person("a"), [first, second])
+        assert desk.send() == [first]
+        desk.back(first, BROKEN)
+        assert desk.rules.held_back(run, desk.now) is None  # the other may go
+        assert desk.send() == [second]
+        desk.back(second, BROKEN)
+        for desk.now in (0, 4.5):
+            assert desk.rules.held_back(run, desk.now) == Why(rules.AGAIN)
+        desk.now = 5
+        assert desk.rules.held_back(run, desk.now) is None
+
+    def test_a_run_that_waits_for_its_turn_or_for_nothing_is_not(self):
+        desk = Desk()
+        desk.run(photo(at_once=1), person("a"), row(1))
+        assert desk.send() == row(1)
+        run = desk.run(photo(at_once=1), person("b"), row(1, y=1))
+        assert desk.send() == []
+        assert desk.rules.held_back(run, desk.now) is None
+        desk.rules.end(run, desk.now)
+        assert desk.rules.held_back(run, desk.now) is None
+
+
 class TestTwoMinutesOut:
     def test_only_the_time_with_a_request_out_counts(self):
         desk = Desk()
@@ -1031,15 +1089,6 @@ class TestTheEndOfARun:
         for run in runs:
             desk.rules.end(run, desk.now)
         assert [desk.rules.run(run.id) for run in runs] == [None, *runs[1:]]
-
-    def test_an_open_run_names_its_tiles_those_that_were_here_too(self):
-        here, new, another = row(3)
-        desk = Desk()
-        run = desk.rules.begin("a run", photo(), person("a"), [here, new], [new], desk.now)
-        assert [desk.rules.names("photo", tile) for tile in (here, new, another)] == [True, True, False]
-        assert not desk.rules.names("another photo", here)
-        desk.rules.end(run, desk.now)
-        assert not desk.rules.names("photo", here)
 
     def test_a_run_has_at_most_16_waiting_and_asks_only_for_its_own_new_tiles_once(self):
         desk = Desk()

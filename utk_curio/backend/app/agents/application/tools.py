@@ -69,6 +69,7 @@ from utk_curio.backend.app.agents.domain import labels
 from utk_curio.backend.app.agents.domain import skills as skill_format
 from utk_curio.backend.app.collaboration import shared_selections
 from utk_curio.backend.app.common import service_checks
+from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
 from utk_curio.backend.app.execution.code_references import WIDGET_KINDS
 
 _EFFECTS = ("read", "mutate")
@@ -1889,9 +1890,19 @@ def _discovery_offers(*, user=None) -> list[dict]:
     ]
 
 
+def _credential_said(auth: dict) -> str:
+    """What an agent reads of the credential a source takes, *auth* its row's:
+    in words, never the credential. Words, since an agent took a plain yes,
+    of a source that needs none, for a credential the account holds. One that
+    reads ``missing`` can say the source is unusable instead of proposing
+    it."""
+    if auth.get("present"):
+        return "in place"
+    return "missing" if auth.get("required") else "none needed"
+
+
 def _discovery_source_row(source: dict) -> dict:
     """What an agent reads of a *source* of the roster."""
-    auth = source.get("auth") or {}
     return {
         "sourceId": source.get("dirName"),
         "name": source.get("name"),
@@ -1900,9 +1911,7 @@ def _discovery_source_row(source: dict) -> dict:
         "description": (source.get("description") or "")[:_DISCOVERY_DESC_MAX_CHARS],
         "formats": (source.get("capabilities") or {}).get("formats") or [],
         "searchable": bool((source.get("capabilities") or {}).get("search")),
-        # Whether a token will be sent, never the token. A model that
-        # knows a source is unusable can say so instead of proposing it.
-        "credentialReady": not auth.get("required") or bool(auth.get("present")),
+        "credential": _credential_said(source.get("auth") or {}),
     }
 
 
@@ -2167,7 +2176,12 @@ def execute_read_tool(
             if ran is not None and render is not None:
                 record["render"] = render
             executed_sha = record.get("executedCodeSha256")
-            current_sha = runtime_journal.normalized_code_sha256(str(node.get("content") or ""))
+            content = node.get("content")
+            # A chart or a map nobody has written reports no content, whatever
+            # it drew (``hook/useNodeState.ts``), and may hold an empty document.
+            if ran is None and is_unwritten(content):
+                content = ""
+            current_sha = runtime_journal.normalized_code_sha256(str(content or ""))
             # Best-effort staleness signal: the run predates the current content.
             record["contentChangedSinceRun"] = bool(executed_sha) and executed_sha != current_sha
             return "ok", _truncate(json.dumps(record, ensure_ascii=False))

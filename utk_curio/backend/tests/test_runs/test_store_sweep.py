@@ -103,6 +103,7 @@ def test_the_six_hour_sweep_sweeps_the_store_after_the_kept_outputs(app, monkeyp
     monkeypatch.setattr(kept, "forget_gone_nodes_quietly", lambda: done.append("nodes that are gone"))
     monkeypatch.setattr(kept, "sweep_store_quietly", lambda: done.append("store"))
     monkeypatch.setattr(kept, "sweep_kept_media_quietly", lambda: done.append("runs' folders"))
+    monkeypatch.setattr(kept, "sweep_tiles_quietly", lambda: done.append("map tiles"))
     monkeypatch.setattr(media_grants, "open_saved_outputs_quietly", lambda: done.append("saved outputs"))
     monkeypatch.setattr(kept, "_prune_timer", None)
     monkeypatch.setattr(kept.threading, "Timer", Timer)
@@ -117,7 +118,9 @@ def test_the_six_hour_sweep_sweeps_the_store_after_the_kept_outputs(app, monkeyp
     sweep()
 
     assert first_after == 60
-    assert done == ["kept outputs", "nodes that are gone", "store", "runs' folders", "saved outputs"]
+    assert done == [
+        "kept outputs", "nodes that are gone", "store", "runs' folders", "map tiles", "saved outputs",
+    ]
     assert timers[1][0] == kept.PRUNE_INTERVAL_HOURS * 3600
 
 
@@ -131,3 +134,17 @@ def test_a_sweep_the_sandbox_cannot_take_is_logged_and_left_to_the_next(app, mon
         kept.sweep_store_quietly()
 
     assert "could not sweep the store's artifacts" in caplog.text
+
+
+def test_a_sweep_of_the_map_tiles_that_fails_is_logged_and_left_to_the_next(monkeypatch, caplog):
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+
+    def unreadable():
+        raise OSError("the disk is gone")
+
+    monkeypatch.setattr(tile_store, "sweep", unreadable)
+
+    with caplog.at_level("ERROR", logger=kept.log.name):
+        kept.sweep_tiles_quietly()
+
+    assert "could not sweep the map tiles" in caplog.text

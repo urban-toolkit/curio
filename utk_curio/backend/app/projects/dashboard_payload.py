@@ -250,6 +250,16 @@ def tile_loads_its_own_data(node: dict, packages: "TemplateGrammars") -> bool:
     return is_pinned(node) and _is_autark_node(node, packages) and _autark_spec_has_data_sources(node)
 
 
+def draws_a_starter(node: dict, packages: "TemplateGrammars") -> bool:
+    """Whether *node*, a chart or a map, draws the document Curio starts it with
+    for its input, since nobody has written it one
+    (``autk_spec_kind.is_unwritten``). Not where its template ships the document
+    (``Declared.source``), which says what the node does once it holds it."""
+    from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
+
+    return is_unwritten(node.get("content")) and packages.node(node.get("type")).source is None
+
+
 def passes_through(node: dict, packages: Optional["TemplateGrammars"] = None) -> bool:
     """Whether a saved *node* shows what reaches it rather than making rows:
     a node whose template declares a Vega-Lite chart's, a Simple View's or a
@@ -258,8 +268,9 @@ def passes_through(node: dict, packages: Optional["TemplateGrammars"] = None) ->
     its input, a map or a plot with no data source and no pass
     (``autk_spec_kind.only_draws_its_input``), as ``isPassThroughNode`` reads
     it. An Autark node that draws and also loads or computes hands on what it
-    loads and computes, so it makes rows. *packages* reads the manifests
-    (``TemplateGrammars.for_account()`` when None)."""
+    loads and computes, so it makes rows. The document Curio starts one with
+    (:func:`draws_a_starter`) only draws its input. *packages* reads the
+    manifests (``TemplateGrammars.for_account()`` when None)."""
     from utk_curio.backend.app.execution.autk_spec_kind import only_draws_its_input_string
     from utk_curio.backend.app.projects.template_grammars import (
         TemplateGrammars,
@@ -273,7 +284,7 @@ def passes_through(node: dict, packages: Optional["TemplateGrammars"] = None) ->
             or draws_with_vega_lite(node_type, packages)):
         return True
     if _is_autark_node(node, packages):
-        return only_draws_its_input_string(node.get("content"))
+        return draws_a_starter(node, packages) or only_draws_its_input_string(node.get("content"))
     return False
 
 

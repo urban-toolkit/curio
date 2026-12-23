@@ -355,7 +355,7 @@ describe("a collection's details", () => {
 
 describe("a photo of map tiles", () => {
   const PHOTO = "Cook County aerial photo 2025";
-  const KEPT = "A node downloads the tiles it reads, and they stay here for its next runs.";
+  const KEPT = "A node downloads the tiles it reads, and they stay here for 7 days.";
   const NOT_KEPT = "A node downloads the tiles it reads.";
   /** An index with footprints, by which a collection has a Footprints row. */
   const schema = { fields: [], crs: "EPSG:4326" };
@@ -390,7 +390,7 @@ describe("a photo of map tiles", () => {
     ["with none here yet", { tilesHere: { count: 0, bytes: 0 } }, "0", KEPT],
     ["with 65 here", { tilesHere: { count: 65, bytes: 1153433 } }, "65 (1.1 MB)", KEPT],
     ["with more than a thousand here", { tilesHere: { count: 1024, bytes: 18153433 } }, "1,024 (17.3 MB)", KEPT],
-    ["where none is kept", { tilesHere: null }, null, NOT_KEPT],
+    ["whose source has it no more", { tilesHere: null }, null, NOT_KEPT],
     ["before its status is read", null, null, NOT_KEPT],
   ])("says what its service answers with, %s", async (_when, answer, here, note) => {
     apiFetch.mockReturnValue(answer ? Promise.resolve(photoStatus(answer)) : new Promise(() => {}));
@@ -419,7 +419,7 @@ describe("a photo of map tiles", () => {
     const address = "https://maps.example.org/ImageServer/exportImage?bbox={bbox-epsg-3857}&size=256%2C256&f=image";
     const writeText = jest.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });
-    apiFetch.mockResolvedValue(photoStatus({ tilesHere: null, mapAddress: address }));
+    apiFetch.mockResolvedValue(photoStatus({ tilesHere: { count: 0, bytes: 0 }, mapAddress: address }));
     await renderPanel(photoOfTiles());
 
     const labels = Array.from(document.querySelectorAll(".infoSectionLabel"), (one) => one.textContent);

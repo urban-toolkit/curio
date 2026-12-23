@@ -229,10 +229,6 @@ OUTSIDE = {
     (MEDIA_DIRS, "_open_homes"): "the folders that hold runs' folders, for a deleted dataset's removal",
     (MEDIA_DIRS, "_open_media"): "opens an account's media folder for the start's removal of the guests' folders",
     (MEDIA_DIRS, "_removed_in"): "removes a deleted dataset's files from one folder",
-    (MEDIA_DIRS, "_remove_objects"): (
-        "removes the one folder of a deleted dataset's cached files, held while it goes, so no run links a map tile "
-        "into it meanwhile: a failure there is the answer of the delete, or of the start's drop, that asked for it"
-    ),
     (MEDIA_DIRS, "forget_media"): (
         "removes what a delete, or the start's drop of the hosted guests' uploads, names: one dataset's cached "
         "files and what runs derived of it. A failure there is that caller's answer: a delete answers 503 and "

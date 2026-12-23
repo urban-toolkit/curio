@@ -20,10 +20,17 @@
     },
     "status": 200
   },
-  "https://hub.arcgis.com/api/v3/datasets?page[size]=1&q=bike&fields[datasets]=name,description,owner,orgName,modified": {
+  "https://hub.arcgis.com/api/search/v1/collections/all/items?recordId=855a63a958ec4eb9b39b89c11edb1b8a&fields=layers": {
+    "file": "hub.arcgis.com-2.json",
+    "headers": {
+      "Content-Type": "application/geo+json; charset=utf-8"
+    },
+    "status": 200
+  },
+  "https://hub.arcgis.com/api/search/v1/collections/dataset/items?limit=1&startindex=1&type=Feature%20Service&q=bike": {
     "file": "hub.arcgis.com-1.json",
     "headers": {
-      "Content-Type": "application/json; charset=utf-8"
+      "Content-Type": "application/geo+json; charset=utf-8"
     },
     "status": 200
   },

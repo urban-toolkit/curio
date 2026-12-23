@@ -118,6 +118,11 @@ DAY, ASKED, DOWN, SILENT, MISSING, DISK, LEFT, ENDED = (
     "day", "asked", "down", "silent", "missing", "disk", "left", "ended",
 )
 
+#: Why the tiles of a run that goes on are held back (:meth:`Rules.held_back`),
+#: beside the two pauses, :data:`ASKED` and :data:`DOWN`: the service's minute
+#: is full; their requests failed and are sent again a little later.
+FULL, AGAIN = "full", "again"
+
 
 @dataclass(frozen=True)
 class Service:
@@ -133,11 +138,12 @@ class Service:
 
 @dataclass(frozen=True)
 class Why:
-    """Why a run is over, or does not start, in a *code* and numbers. *words*
-    are the service's own, or the system's for a tile that could not be
-    written; *minutes* until it is worth asking again, rounded up, None when no
-    wait helps or none is known. The day's: how many tiles were *needed*, how
-    many are *left*, and how many the day has."""
+    """Why a run is over, does not start, or is held back, in a *code* and
+    numbers. *words* are the service's own, or the system's for a tile that
+    could not be written; *minutes* until it is worth asking again, rounded up,
+    None when no wait helps or none is known. The day's: how many tiles were
+    *needed*, how many are *left*, and how many the day has. The minute's: how
+    many requests it takes."""
 
     code: str
     words: str = ""
@@ -145,6 +151,7 @@ class Why:
     needed: int | None = None
     left: int | None = None
     per_day: int | None = None
+    per_minute: int | None = None
 
 
 @dataclass(frozen=True)
@@ -215,15 +222,11 @@ class Run:
     None before. *wake*, which whoever waits for either sets, is called when
     there is news."""
 
-    def __init__(self, run_id: str, photo, asker: Asker, named: Iterable[Tile], new: Iterable[Tile],
-                 now: float) -> None:
+    def __init__(self, run_id: str, photo, asker: Asker, new: Iterable[Tile], now: float) -> None:
         self.id = run_id
         self.photo = photo
         self.asker = asker
         self.wake: Callable[[], None] = _nobody
-        #: Every tile it is about, those that were here already too: the store
-        #: keeps them while the run is open.
-        self.named = frozenset(named)
         #: Its tiles that were not here and are not asked for yet.
         self.new = set(new)
         #: Those asked for with no answer yet, in the order they were.
@@ -393,13 +396,11 @@ class Rules:
         """Those of *tiles* the service is known to have no picture for."""
         return [tile for tile in tiles if self._has_none((photo.digest, tile), now)]
 
-    def begin(self, run_id: str, photo, asker: Asker, named: Iterable[Tile], new: Iterable[Tile],
-              now: float) -> Run | Why:
-        """A run about the tiles *named*, of which *new* are to be asked for:
-        their whole number is taken from the person's day. Or why it does not
-        start: the day has too few left, or the service is paused for longer
-        than a run waits."""
-        run = Run(run_id, photo, asker, named, new, now)
+    def begin(self, run_id: str, photo, asker: Asker, new: Iterable[Tile], now: float) -> Run | Why:
+        """A run that is to ask for the tiles *new*: their whole number is taken
+        from the person's day. Or why it does not start: the day has too few
+        left, or the service is paused for longer than a run waits."""
+        run = Run(run_id, photo, asker, new, now)
         host = self._host(photo)
         day = self._day(photo, asker, now)
         wait = day.seconds_until(now, run.taken)
@@ -447,6 +448,23 @@ class Rules:
         run.asked_at = now
         came, run.came = run.came, []
         return came
+
+    def held_back(self, run: Run, now: float) -> Why | None:
+        """Why none of the tiles a run waits for is on its way, while Curio
+        holds them back by itself: the service is paused, its minute is full,
+        or each is asked for again a little later, since its request failed.
+        None while one is on its way, and for a run that waits for nothing, or
+        only for its turn."""
+        if run.out or not run.waiting:
+            return None
+        host, service = self._host(run.photo), run.photo.service
+        if host.is_paused(now):
+            return host.pause.why(now)
+        if host.full_until(service, now) is not None:
+            return Why(FULL, per_minute=service.per_minute)
+        if all(want.not_before > now for want in run.waiting.values()):
+            return Why(AGAIN)
+        return None
 
     def end(self, run: Run, now: float) -> None:
         """A run's caller is done with it."""
@@ -544,10 +562,6 @@ class Rules:
             times += [full for service in services if (full := host.full_until(service, now)) is not None]
         soonest = min(times, default=math.inf)
         return None if soonest == math.inf else soonest
-
-    def names(self, digest: str, tile: Tile) -> bool:
-        """Whether an open run is about a tile, which the store then keeps."""
-        return any(run.photo.digest == digest and tile in run.named for run in self._runs.values())
 
     def close(self, now: float) -> None:
         """End every run."""
@@ -668,7 +682,7 @@ class Rules:
             want.runs.pop(run, None)
             self._drop_if_left(want)
         run.day.give_back(now, run.taken - len(run.paid))
-        run.waiting, run.new, run.paid, run.named = {}, set(), set(), frozenset()
+        run.waiting, run.new, run.paid = {}, set(), set()
         run.out = 0
         del self._runs[run.id], self._host(run.photo).runs[run.id]
         self._over[run.id] = run

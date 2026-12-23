@@ -10,8 +10,13 @@ package is handed the modules of the packages it needs (``modules_for_node``).
 
 Every path that adds a package is here: Add to project (a card dropped from a
 drawer takes it after the Add review), Add to all projects, opening a dataflow
-whose lockfile names the package, and the examples' seeding. The Add review's
-probe, and the agents', resolve the packages a package needs from the catalog.
+whose lockfile names the package, the examples' seeding and an import of an
+archive. The Add review's probe, and the agents', resolve the packages a
+package needs from the catalog.
+
+A package another one needs then stays while that one does: Remove from
+project and Remove from account name what needs it, and a removal nothing
+refuses keeps the copy a package of the account needs.
 
 The packages are this module's own, in a catalog of its own, so the rule is
 pinned on them and on no package Curio ships. The last test reads the shipped
@@ -20,7 +25,9 @@ catalog and names no package in it.
 
 from __future__ import annotations
 
+import io
 import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,11 +36,15 @@ import pytest
 from utk_curio.backend.app.packages import service as packages_services
 from utk_curio.backend.app.packages.application import provisioning, store_install
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
-from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError
+from utk_curio.backend.app.packages.infrastructure.pip_runner import PipInstallError, PipSpecError
 from utk_curio.backend.app.packages.repositories import defaults as defaults_io
 from utk_curio.backend.app.packages.repositories.store import package_dir, user_packages_dir
 from utk_curio.backend.app.projects import services as projects_services
 from utk_curio.backend.app.projects import storage as projects_storage
+
+#: A package's library that does not install: pip's run fails, or pip does not
+#: read the version its manifest asks for.
+WHAT_PIP_DOES = pytest.mark.parametrize("failure", [PipInstallError, PipSpecError])
 
 
 def _manifest(package_id: str, major: int, version: str, needs: dict, python: dict) -> dict:
@@ -73,15 +84,15 @@ def _publish(
     needs: dict | None = None,
     python: dict | None = None,
     modules: dict | None = None,
+    name: str | None = None,
 ) -> str:
     """Write the package ``<package_id>@<major>`` into *catalog*, a node and the
     modules given beside it in ``sources/``. Answers its dirName."""
     dir_name = f"{package_id}@{major}"
     root = catalog / dir_name
     (root / "sources").mkdir(parents=True, exist_ok=True)
-    (root / "manifest.json").write_text(
-        json.dumps(_manifest(package_id, major, version, needs or {}, python or {})), encoding="utf-8",
-    )
+    manifest = _manifest(package_id, major, version, needs or {}, python or {})
+    (root / "manifest.json").write_text(json.dumps({**manifest, "name": name or package_id}), encoding="utf-8")
     (root / "sources" / "caller.py").write_text("return 1\n", encoding="utf-8")
     for relative, text in (modules or {}).items():
         (root / "sources" / relative).write_text(text, encoding="utf-8")
@@ -271,7 +282,9 @@ class TestAMissingPackageRefusesTheWholeAdd:
         assert not {base, top} & _store(account.key)
         assert _lockfile(account.key, account.project) == []
 
-    def test_a_failure_part_way_takes_back_the_packages_the_add_copied(self, catalog, account, monkeypatch):
+    @WHAT_PIP_DOES
+    def test_a_failure_part_way_takes_back_the_packages_the_add_copied(self, catalog, account, monkeypatch, failure):
+        """Main left the copy of one that declares a library pip cannot read."""
         base = _publish(catalog, "ai.test.base", modules=_helpers("base_helpers"))
         top = _publish(catalog, "ai.test.top", needs={base: "*"})
         copied: list[str] = []
@@ -284,7 +297,7 @@ class TestAMissingPackageRefusesTheWholeAdd:
 
         def _fails_for_top(user_key, dir_name, manifest):
             if dir_name == top:
-                raise PipInstallError("no wheel for the test library")
+                raise failure("no wheel for the test library")
             return provision(user_key, dir_name, manifest)
 
         monkeypatch.setattr(provisioning, "provision_python_deps", _fails_for_top)
@@ -509,6 +522,264 @@ class TestTheReviewsResolveThePackagesAPackageNeeds:
 
         assert [package["dirName"] for package in report["packages"]] == [top]
         assert report["conflicts"] == []
+
+
+def _an_add_still_opens(client, account, catalog: Path) -> None:
+    """The Add review of a package that needs none opens, beside every package
+    the account holds: the review resolves them all."""
+    other = _publish(catalog, "ai.test.other")
+    probe = client.post(
+        "/api/packages/resolve", data=json.dumps({"packages": sorted({*_store(account.key), other})}),
+        headers=account.auth,
+    )
+    assert probe.status_code == 200, probe.get_data(as_text=True)
+
+
+# ---------------------------------------------------------------------------
+# An import of an archive
+# ---------------------------------------------------------------------------
+
+def _import_from_a_file(client, account, catalog: Path, dir_name: str):
+    """Import package of *dir_name*'s archive, which *catalog* then no longer
+    holds: a package someone sent."""
+    archive = store_install.export_package_archive(account.key, dir_name, catalog_root=catalog)
+    shutil.rmtree(catalog / dir_name)
+    return client.post(
+        "/api/packages/upload", data={"file": (io.BytesIO(archive), f"{dir_name}.curio.zip")},
+        headers={"Authorization": account.auth["Authorization"]}, content_type="multipart/form-data",
+    )
+
+
+class TestAnImportBringsThePackagesItNeeds:
+    """Main put the archive's package in the account alone: its node lacked
+    the modules it needs until something else brought them, and, when nothing
+    could, the Add review refused every later add."""
+
+    def test_the_catalogs_come_with_it(self, catalog, account, client, monkeypatch):
+        from utk_curio.backend.app.packages.infrastructure import pip_runner
+
+        monkeypatch.setattr(
+            pip_runner, "install_python_deps",
+            lambda deps: pip_runner.InstallReport(installed=sorted(deps or {}), skipped=[]),
+        )
+        base = _publish(catalog, "ai.test.base", python={"curio-test-unimportable": "*"},
+                        modules=_helpers("base_helpers"))
+        top = _publish(catalog, "ai.test.top", needs={base: "*"})
+
+        imported = _import_from_a_file(client, account, catalog, top)
+
+        assert imported.status_code == 201, imported.get_data(as_text=True)
+        assert packages_services.modules_for_node(account.key, "ai.test.top/caller") == (
+            _sources(account.key, base, "base_helpers")
+        )
+        # Its answer says what their libraries did, as an install's from the catalog does.
+        body = imported.get_json()
+        assert "curio-test-unimportable" in body["restartRecommended"]["libs"], body
+        assert "curio-test-unimportable" in body["importErrors"], body
+
+    def test_one_that_cannot_be_had_refuses_it_and_nothing_lands(self, catalog, account, client):
+        base = _publish(catalog, "ai.test.base", modules=_helpers("base_helpers"))
+        top = _publish(catalog, "ai.test.top", needs={base: "*", "ai.test.absent@1": "*"})
+
+        refused = _import_from_a_file(client, account, catalog, top)
+
+        assert refused.status_code == 409, refused.get_data(as_text=True)
+        error = refused.get_json()["error"]
+        assert "ai.test.absent@1" in error and top in error, error
+        assert not {base, top} & _store(account.key)
+        _an_add_still_opens(client, account, catalog)
+
+    @WHAT_PIP_DOES
+    def test_one_whose_libraries_do_not_install_is_named_and_the_package_stays(
+        self, catalog, account, client, monkeypatch, failure,
+    ):
+        """As when the archive's own do not: its files are in, and adding it
+        to a dataflow brings what is missing."""
+        base = _publish(catalog, "ai.test.base", modules=_helpers("base_helpers"))
+        top = _publish(catalog, "ai.test.top", needs={base: "*"})
+        provision = provisioning.provision_python_deps
+
+        def _fails_for_base(user_key, dir_name, manifest):
+            if dir_name == base:
+                raise failure("no wheel for the test library")
+            return provision(user_key, dir_name, manifest)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(provisioning, "provision_python_deps", _fails_for_base)
+            imported = _import_from_a_file(client, account, catalog, top)
+
+        assert imported.status_code == 201, imported.get_data(as_text=True)
+        assert "no wheel for the test library" in imported.get_json()["dependencyError"], imported.get_json()
+        assert top in _store(account.key) and base not in _store(account.key), _store(account.key)
+
+        added = packages_services.install_to_project(account.key, account.project, top)
+        assert added["packages"] == [base, top]
+
+
+# ---------------------------------------------------------------------------
+# A package another one needs stays while that one does
+# ---------------------------------------------------------------------------
+
+def _remove_from_project(client, account, dir_name: str):
+    """The drawer's Remove from project."""
+    return client.delete(f"/api/packages/projects/{account.project}/{dir_name}", headers=account.auth)
+
+
+def _remove_from_account(client, account, dir_name: str):
+    """The catalog page's Remove from account."""
+    return client.delete(f"/api/packages/{dir_name}?unusedOnly=true", headers=account.auth)
+
+
+def _in_use(client, account) -> dict[str, bool]:
+    """What the catalog page reads before it offers Remove from account: it
+    offers it for a package that is not in use."""
+    listed = client.get("/api/packages?usage=true", headers=account.auth)
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+    return {row["dirName"]: row["inUse"] for row in listed.get_json()["packages"]}
+
+
+def _write_lockfile(account, dir_names: list[str]) -> None:
+    spec = projects_storage.read_spec(account.key, account.project)
+    spec["dataflow"]["packages"] = dir_names
+    projects_storage.write_spec(account.key, account.project, spec)
+
+
+class TestAPackageAnotherOneNeedsStays:
+    """Main took it away: a node of the package that needs it lost its
+    modules, and, when no catalog held the package, as none holds one made
+    with Save as package node, the Add review refused every later add."""
+
+    def test_remove_from_project_names_what_needs_it_and_changes_nothing(self, catalog, account, client):
+        base = _publish(catalog, "ai.test.base", name="Base", modules=_helpers("base_helpers"))
+        mid = _publish(catalog, "ai.test.mid", name="Middle", needs={base: "*"}, modules=_helpers("mid_helpers"))
+        top = _publish(catalog, "ai.test.top", name="Top", needs={mid: "*"})
+        packages_services.install_to_project(account.key, account.project, top)
+
+        for dir_name, words in (
+            (base, "Middle and Top need Base. Remove them from this project first."),
+            (mid, "Top needs Middle. Remove Top from this project first."),
+        ):
+            refused = _remove_from_project(client, account, dir_name)
+            assert refused.status_code == 409, refused.get_data(as_text=True)
+            assert refused.get_json()["error"] == words
+        assert {base, mid, top} <= _store(account.key), _store(account.key)
+        assert _lockfile(account.key, account.project) == [base, mid, top]
+
+        # Each goes once nothing needs it.
+        for dir_name in (top, mid, base):
+            removed = _remove_from_project(client, account, dir_name)
+            assert removed.status_code == 200, removed.get_data(as_text=True)
+            assert removed.get_json()["pruned"] == [dir_name]
+        assert _lockfile(account.key, account.project) == []
+
+    def test_after_a_remove_of_one_no_catalog_holds_an_add_still_opens(self, catalog, account, client):
+        base = _publish(catalog, "ai.test.base", modules=_helpers("base_helpers"))
+        top = _publish(catalog, "ai.test.top", needs={base: "*"})
+        packages_services.install_to_project(account.key, account.project, top)
+        shutil.rmtree(catalog / base)
+
+        _remove_from_project(client, account, base)
+
+        _an_add_still_opens(client, account, catalog)
+
+    def test_it_names_only_what_the_project_has(self, catalog, account, client):
+        """The middle one, which the project's drawer cannot remove, is left
+        out, and what it needs in turn still counts."""
+        base = _publish(catalog, "ai.test.base", name="Base", modules=_helpers("base_helpers"))
+        mid = _publish(catalog, "ai.test.mid", name="Middle", needs={base: "*"}, modules=_helpers("mid_helpers"))
+        top = _publish(catalog, "ai.test.top", name="Top", needs={mid: "*"})
+        packages_services.install_to_project(account.key, account.project, top)
+        _write_lockfile(account, [base, top])
+
+        refused = _remove_from_project(client, account, base)
+
+        assert refused.status_code == 409, refused.get_data(as_text=True)
+        assert refused.get_json()["error"] == "Top needs Base. Remove Top from this project first."
+
+    def test_with_two_majors_the_one_the_project_records_is_needed(self, catalog, account, client):
+        base_1 = _publish(catalog, "ai.test.base", major=1, version="1.0.0", modules=_helpers("base_helpers"))
+        base_2 = _publish(catalog, "ai.test.base", major=2, version="2.0.0", modules=_helpers("base_helpers"))
+        for dir_name in (base_1, base_2):
+            store_install.install_package_from_directory(account.key, catalog / dir_name)
+        top = _publish(catalog, "ai.test.top", needs={"ai.test.base": "^1.0"})
+        packages_services.install_to_project(account.key, account.project, top)
+
+        refused = _remove_from_project(client, account, base_1)
+
+        assert refused.status_code == 409, refused.get_data(as_text=True)
+        assert _lockfile(account.key, account.project) == [base_1, top]
+
+    def test_one_a_package_of_no_project_needs_leaves_the_project_and_stays_in_the_account(
+        self, catalog, account, client,
+    ):
+        base = _publish(catalog, "ai.test.base", modules=_helpers("base_helpers"))
+        top = _publish(catalog, "ai.test.top", needs={base: "*"})
+        packages_services.install_to_store(account.key, top)
+        packages_services.install_to_project(account.key, account.project, base)
+
+        removed = _remove_from_project(client, account, base)
+
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        assert (removed.get_json()["packages"], removed.get_json()["pruned"]) == ([], [])
+        assert packages_services.modules_for_node(account.key, "ai.test.top/caller") == (
+            _sources(account.key, base, "base_helpers")
+        )
+
+    @pytest.mark.parametrize("new_projects_get_top", [False, True])
+    def test_new_projects_stop_getting_it_unless_they_get_what_needs_it(
+        self, catalog, account, client, new_projects_get_top,
+    ):
+        base = _publish(catalog, "ai.test.base", modules=_helpers("base_helpers"))
+        top = _publish(catalog, "ai.test.top", needs={base: "*"})
+        packages_services.install_to_store(account.key, top)
+        packages_services.install_to_project(account.key, account.project, base)
+        defaults_io.save_defaults(account.key, {base, top} if new_projects_get_top else {base})
+
+        removed = _remove_from_project(client, account, base)
+
+        assert removed.status_code == 200, removed.get_data(as_text=True)
+        assert base in _store(account.key), _store(account.key)
+        assert removed.get_json()["removedFromDefaults"] == ([] if new_projects_get_top else [base])
+        assert defaults_io.load_defaults(account.key) == ({base, top} if new_projects_get_top else set())
+
+    def test_remove_from_account_names_what_needs_it_and_the_page_does_not_offer_it(self, catalog, account, client):
+        base = _publish(catalog, "ai.test.base", name="Base", modules=_helpers("base_helpers"))
+        top = _publish(catalog, "ai.test.top", name="Top", needs={base: "*"})
+        packages_services.install_to_store(account.key, top)
+
+        in_use = _in_use(client, account)
+        assert (in_use[base], in_use[top]) == (True, False)
+        refused = _remove_from_account(client, account, base)
+        assert refused.status_code == 409, refused.get_data(as_text=True)
+        assert refused.get_json()["error"] == "Top needs Base. Remove Top from your account first."
+        assert base in _store(account.key), _store(account.key)
+
+        assert _remove_from_account(client, account, top).status_code == 204
+        assert _in_use(client, account)[base] is False
+        assert _remove_from_account(client, account, base).status_code == 204
+        assert not {base, top} & _store(account.key)
+
+    def test_two_majors_of_what_needs_it_are_named_once(self, catalog, account, client):
+        base = _publish(catalog, "ai.test.base", name="Base", modules=_helpers("base_helpers"))
+        for major in (1, 2):
+            top = _publish(catalog, "ai.test.top", major=major, version=f"{major}.0.0", name="Top", needs={base: "*"})
+            packages_services.install_to_store(account.key, top)
+
+        refused = _remove_from_account(client, account, base)
+
+        assert refused.status_code == 409, refused.get_data(as_text=True)
+        assert refused.get_json()["error"] == "Top needs Base. Remove Top from your account first."
+
+    def test_of_two_that_need_each_other_one_goes_then_the_other(self, catalog, account, client):
+        """Neither could go first otherwise, and the two would stay for good."""
+        first = _publish(catalog, "ai.test.first", needs={"ai.test.second@1": "*"}, modules=_helpers("first_helpers"))
+        second = _publish(catalog, "ai.test.second", needs={"ai.test.first@1": "*"}, modules=_helpers("second_helpers"))
+        packages_services.install_to_project(account.key, account.project, first)
+
+        for dir_name in (first, second):
+            removed = _remove_from_project(client, account, dir_name)
+            assert removed.status_code == 200, removed.get_data(as_text=True)
+            assert removed.get_json()["pruned"] == [dir_name]
 
 
 def test_every_shipped_package_names_only_packages_the_shipped_catalog_holds():

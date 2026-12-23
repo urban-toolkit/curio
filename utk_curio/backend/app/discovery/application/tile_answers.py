@@ -23,7 +23,7 @@ class Begun:
     for, in the order they were named. *run* is the id to ask with: None when
     there is no new one, or when the run was *refused*, which says why.
     *digest* names the folder of the store its tiles are in
-    (``tile_store.folder``)."""
+    (``common/tile_files.py``)."""
 
     digest: str
     run: str | None = None
@@ -51,18 +51,20 @@ class Came:
     """What came of a run's tiles since it was last asked about: those that are
     *here* now, those the service has no picture for (*none*), and those this
     run does not get (*missing*), each with what was answered. *over* is why
-    the run ended, None while it goes on."""
+    the run ended, None while it goes on. *held_back*, when nothing came, is
+    why none of its tiles is on its way (``tile_rules.Rules.held_back``)."""
 
     here: dict[Tile, Held] = field(default_factory=dict)
     none: tuple[Tile, ...] = ()
     missing: dict[Tile, str] = field(default_factory=dict)
     over: Why | None = None
+    held_back: Why | None = None
 
     def to_json(self) -> dict:
         return {
             "here": _held_to_json(self.here), "none": _ids(self.none),
             "missing": {tile.tile_id: words for tile, words in self.missing.items()},
-            "over": _why_to_json(self.over),
+            "over": _why_to_json(self.over), "held_back": _why_to_json(self.held_back),
         }
 
     @classmethod
@@ -70,7 +72,7 @@ class Came:
         return cls(
             here=_held_from_json(doc["here"]), none=_tiles(doc["none"]),
             missing={tile_of_id(tile_id): words for tile_id, words in doc["missing"].items()},
-            over=_why_from_json(doc["over"]),
+            over=_why_from_json(doc["over"]), held_back=_why_from_json(doc["held_back"]),
         )
 
 

@@ -7,6 +7,7 @@ import { useFlowContext } from '../providers/FlowProvider';
 import { reportFromNodeOutput, reportNodeRuntime } from '../services/nodeRuntimeReport';
 import { OUT_OF_DATE, runKeyOf } from '../utils/references/runKeys';
 import { noteCodeEdit } from '../utils/references/codeEdits';
+import { nobodyHasWritten } from '../utils/starterSpec';
 
 export interface NodeOutput {
   code: string;
@@ -74,6 +75,11 @@ export function useNodeState(data: any, nodeType: NodeTemplateId) {
     noteCodeEdit();
   }, [data]);
 
+  // The content the last run ran. New rows draw a chart again with no run, and
+  // what was typed since is not what it drew. The starter Curio drew is not
+  // the node's content, which stays empty.
+  const ranRef = useRef<{ code?: string; running: boolean }>({ running: false });
+
   // Mirrored by direct mutation rather than setNodes, deliberately: a setNodes
   // per keystroke re-rendered the whole canvas (dev/70). reactFlow.getNodes()
   // still sees these, which is what lets playNodesUpTo read them.
@@ -103,10 +109,15 @@ export function useNodeState(data: any, nodeType: NodeTemplateId) {
     // a kind added later is covered by construction. Fire and forget: nothing
     // is awaited, a repeat is deduplicated, and a failed report is silent. A
     // restored result that is out of date says nothing of the node as it is.
+    const ran = ranRef.current;
+    if (output?.code === 'exec') ran.running = true;
+    else if (ran.running || ran.code === undefined) {
+      ranRef.current = { code: nobodyHasWritten({ ...data, code }) ? '' : code, running: false };
+    }
     const report = output?.runKey === OUT_OF_DATE ? null : reportFromNodeOutput(output, {
       dataflowId: projectId ?? '',
       nodeId: data?.nodeId ?? '',
-      code,
+      code: ranRef.current.code,
     });
     if (report) void reportNodeRuntime(report);
   }, [output]);

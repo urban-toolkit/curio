@@ -135,6 +135,12 @@ export const NODE_EMPTY_COPY: Record<NodeEmptyReason, NodeEmptyCopy> = {
   },
 };
 
+/** A reason's copy as one line, for a run that ends for it. */
+export function emptyReasonMessage(reason: NodeEmptyReason): string {
+  const { title, hint } = NODE_EMPTY_COPY[reason];
+  return `${title}: ${hint}`;
+}
+
 /**
  * The "upstream-errored" copy as one line, naming the node that failed when its
  * name is known. A node that did not run because of it shows this as its

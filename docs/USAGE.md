@@ -88,9 +88,8 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--catalog-root PATH` | `<repo_root>/datasets/` | Where the shared Data Catalog is read from and published to |
 | `--discovery-root PATH` | `<repo_root>/discovery/` | Where the shipped Discovery Catalog sources are read from. Your own sources stay in `.curio/discovery/` |
 | `--discovery-max-download-mb MB` | `1024` | The largest file the Discovery Catalog downloads, or adds from a bucket. A source's manifest may set a lower limit for itself |
-| `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files, downloaded street-level images and the map tiles its aerial photos keep for it |
+| `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files and downloaded street-level images |
 | `--media-cache-max-file-gb GB` | `4` | The largest file **Cache files** copies from a bucket. A collection holding a larger file is refused before any file is copied |
-| `--source-tiles-max-gb GB` | `2` | How much the map tiles of aerial photos, which nodes download, may take in `.curio/source-tiles/`, for every account together. Past it, the least recently used are removed, and downloaded again when a node reads them. A tile an account's photo keeps stays and does not count |
 | `--packages-root PATH` | `<repo_root>/packages/` | Where the shared Node Catalog is read from and published to. Start it from a copy of `packages/`: the built-in nodes are installed from it |
 | `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output dataset** toggle starts on. Users can still flip it on each node |
 | `--allow-publish` / `--no-allow-publish` | on | Whether the node, model, data, agent and skill catalogs allow Publish/Unpublish |
@@ -1590,9 +1589,12 @@ A newly dropped `Vega-Lite` node opens **empty**. When an input arrives, and
 only while the spec buffer is still empty, the editor fills with a complete
 starter spec chosen from the input's column types. It never overwrites anything
 you have typed or anything written into the node for you (by an agent, or by
-dropping a dataset on it), and it never runs the node: you still run it.
-Until you edit it, the starter is not the node's saved spec: an agent that
-writes the node, Solve included, replaces it.
+dropping a dataset on it), and it never runs the node: you still run it, alone
+or with **Run All**. You may do so before the starter shows, such as right after
+you wire the node to one that has not run yet: the chart then draws the starter
+as soon as it is chosen. Until you edit it, the starter is not the node's saved
+spec: an agent that writes the node, Solve included, replaces it. A dataflow you
+open again draws the starter from the node's input, as it draws a spec you wrote.
 
 Connecting an edge is not enough on its own. An edge carries no column types
 until the upstream node has actually produced output, so a connected-but-unrun
@@ -2823,7 +2825,11 @@ A newly dropped `Autark` node opens **empty**, like a `Vega-Lite` node, and
 fills itself the same way: when an input arrives, and only while the editor is
 still empty, it fills with a complete starter document. It never overwrites
 anything you have typed or anything written into the node for you, and it
-never runs the node. Columns are classified as for the Vega-Lite starter.
+never runs the node. The map draws it when you run the node, alone or with
+**Run All**, and the first time you run a node it feeds, which you may do before
+the starter shows. A dataflow you open again draws the starter from the node's
+input, as it draws a document you wrote. Columns are classified as for the
+Vega-Lite starter.
 
 The first matching rule wins:
 

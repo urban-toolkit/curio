@@ -12,12 +12,8 @@ its node, a model's weights among it, so a run that is refused for what its code
 asks has downloaded nothing. The tiles come last (:meth:`Looked.bring`). What
 differs between runs is who started one, the Data Catalog it reads
 (:class:`Photos`), and what comes in on its circles (:func:`stored_on`,
-:func:`read_first_row`).
-
-A run also links its tiles into the photo's dataset when whoever started it may
-delete that dataset (``discovery/application/photo_links.py``), so they stay
-until it is deleted. Any other run reads the server's own files and adds nothing
-to any account.
+:func:`read_first_row`). Every run reads the server's own files, and adds
+nothing to any account.
 """
 
 from __future__ import annotations
@@ -33,13 +29,12 @@ from typing import Any
 
 from utk_curio.backend.app.collaboration.owner_calls import OwnerCallFailed
 from utk_curio.backend.app.common import job_registry
-from utk_curio.backend.app.common.asker import ACCOUNT, Asker
+from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.datasets.domain.manifest import is_photo_of_tiles
 from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.discovery.application import source_tiles
-from utk_curio.backend.app.discovery.application.photo_links import Links, PhotoDeleted
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
-from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN
+from utk_curio.backend.app.discovery.application.tile_rules import WAITING_OF_A_RUN, Why
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError, ResourceNotFound, SourceNotFound
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
 from utk_curio.backend.app.execution import tile_calls, tile_words
@@ -63,15 +58,12 @@ FirstRow = Callable[[int], Mapping[str, Any] | None]
 @dataclass(frozen=True)
 class InCatalog:
     """A photo of map tiles as a run finds it in the Data Catalog: the id of its
-    *dataset*; the *photo*, as its source has it now; the file of the dataset's
-    one row (*index*), which is gone once the dataset is deleted; and the key of
-    the store whose dataset keeps the tiles the run brings (*keeper*), None for
-    a run that adds them to nobody's."""
+    *dataset*; the *photo*, as its source has it now; and the file of the
+    dataset's one row (*index*), which is gone once the dataset is deleted."""
 
     dataset: str
     photo: Photo
     index: Path
-    keeper: str | None = None
 
 
 @dataclass(frozen=True)
@@ -230,19 +222,21 @@ def stored_on(slot: int, file_path: Any, data_type: str, input_slots: Sequence[i
 
 def read_first_row(
     name: str, *, session_id: str | None, saved_path: str | None = None, account: str | None,
-    owners: Iterable[str] = (),
+    owners: Iterable[str] = (), alone: bool = False,
 ) -> Mapping[str, Any] | None:
     """The first row of the stored table *name*, its cells by column, read under
     *session_id*, or from *saved_path*, for *account* and *owners*, as a run
     reads that input (``node_exec.read_artifact_value``). None for a raster, a
-    list, an empty table, or anything else the sandbox gives no row of."""
+    list, an empty table, or anything else the sandbox gives no row of, and,
+    for a row that must be *alone*, for a table of several."""
     from utk_curio.backend.app.projects.output_reads import MatchRefused, OutputRead, OutputTooLarge, output_rows
 
     read = OutputRead(file_name=name, session=session_id, saved_path=saved_path, owners=list(owners))
     try:
-        return output_rows(read, {"at": 0}, FIRST_ROW_MAX_BYTES, account=account).get("cells")
+        answer = output_rows(read, {"at": 0}, FIRST_ROW_MAX_BYTES, account=account)
     except (MatchRefused, OutputTooLarge):
         return None
+    return None if alone and answer.get("count") != 1 else answer.get("cells")
 
 
 # -- the photo in the Data Catalog --------------------------------------------
@@ -254,12 +248,12 @@ def photos_for(user, dataflow_id: str | None, started_by: Asker | None) -> Photo
     (``exec_collections.resolve_collections``)."""
 
     def look_up(dataset_id: str) -> InCatalog | None:
-        return _in_the_catalog(user, dataflow_id, started_by, dataset_id)
+        return _in_the_catalog(user, dataflow_id, dataset_id)
 
     return Photos(started_by, look_up)
 
 
-def _in_the_catalog(user, dataflow_id: str | None, started_by: Asker | None, dataset_id: str) -> InCatalog | None:
+def _in_the_catalog(user, dataflow_id: str | None, dataset_id: str) -> InCatalog | None:
     """A photo of map tiles as :attr:`Photos.look_up` gives it."""
     from utk_curio.backend.app.discovery.service import DiscoveryService
     from utk_curio.backend.app.execution.node_exec import exec_user_key
@@ -285,9 +279,7 @@ def _in_the_catalog(user, dataflow_id: str | None, started_by: Asker | None, dat
     photo = Photo.of(source, block.get("resource") or block.get("resourceId"))
     if photo is None:
         raise _refused(tile_words.no_longer_offered(source.name))
-    # A dashboard's step runs for the dashboard's owner, whoever started it.
-    keeps = started_by == Asker(ACCOUNT + user_key, False) and service.keeps_tiles(item)
-    return InCatalog(dataset_id, photo, Path(item["path"]), user_key if keeps else None)
+    return InCatalog(dataset_id, photo, Path(item["path"]))
 
 
 # -- the downloads ------------------------------------------------------------
@@ -331,8 +323,6 @@ def _load(downloads: list[_Download], asker: Asker, stopped: Callable[[], bool])
         each.begin(asker)
     tell = _progress([each for each in downloads if each.is_going])
     tell()
-    for each in downloads:
-        each.keep(each.here)
     while going := [each for each in downloads if each.is_going]:
         for each in going:
             if stopped():
@@ -345,12 +335,19 @@ def _load(downloads: list[_Download], asker: Asker, stopped: Callable[[], bool])
 
 def _progress(coming: list[_Download]) -> Callable[[], None]:
     """What tells how many tiles are here of the photos *coming*, which have some
-    to come. It tells nothing when there are none."""
+    to come, and why the count stands still, while those that are left are all
+    held back. It tells nothing when there are none."""
     if not coming:
         return lambda: None
     names = " and ".join(dict.fromkeys(each.photo.name for each in coming))
     meter = left_out_files.tile_meter(names, sum(each.count.total for each in coming))
-    return lambda: meter.at(sum(each.count.answered for each in coming))
+
+    def tell() -> None:
+        held = [each.held_back for each in coming if each.is_going]
+        note = tile_words.held_back(held[0]) if held and all(held) else ""
+        meter.at(sum(each.count.answered for each in coming), note=note)
+
+    return tell
 
 
 @contextmanager
@@ -378,20 +375,20 @@ class _Download:
         self._digest = ""
         #: Every tile, once, in the order the code names them.
         self._tiles: dict[Tile, None] = {}
-        #: The photo's datasets, each with the tiles its own calls name and, when
-        #: it keeps them, its links.
-        self._datasets: list[tuple[InCatalog, frozenset[Tile], Links | None]] = []
+        #: The photo's datasets.
+        self._datasets: list[InCatalog] = []
         #: The queue's run, the tiles it is yet to be asked for, and how many it
         #: was asked for and has not answered.
         self._run: str | None = None
         self._left: list[Tile] = []
         self._waiting = 0
+        #: Why none of those is on its way, as the queue last answered.
+        self.held_back: Why | None = None
 
     def read_from(self, entry: InCatalog, tiles: list[Tile]) -> None:
         """Add the *tiles* that the calls about the dataset *entry* name."""
         self._tiles.update(dict.fromkeys(tiles))
-        links = Links(entry.keeper, entry.dataset, entry.index) if entry.keeper else None
-        self._datasets.append((entry, frozenset(tiles), links))
+        self._datasets.append(entry)
 
     @property
     def count(self) -> Count:
@@ -412,6 +409,7 @@ class _Download:
         if begun.refused is not None:
             raise _refused(tile_words.stopped(self.photo, begun.refused, self.count))
         self._left = list(begun.new)
+        self._still_there()
 
     def ask(self) -> None:
         """Ask for as many more tiles as may wait at once, and take what came."""
@@ -420,24 +418,18 @@ class _Download:
         with _asking(self.photo):
             came = source_tiles.ask(self._run, more)
         self._waiting += len(more) - len(came.here) - len(came.none) - len(came.missing)
+        self.held_back = came.held_back
         self.here.update(came.here)
         self.none.update(came.none)
         self.missing.update(came.missing)
-        self.keep(came.here)
+        self._still_there()
         if came.over is not None:
             raise _refused(tile_words.stopped(self.photo, came.over, self.count))
 
-    def keep(self, tiles: Mapping[Tile, Held]) -> None:
-        """Link *tiles*, which are here, into each dataset that keeps them. A
-        dataset that was deleted meanwhile ends the run, whoever's it is."""
-        for entry, named, links in self._datasets:
-            try:
-                if links is not None:
-                    links.add(self._digest, {tile: held for tile, held in tiles.items() if tile in named})
-                if not os.path.exists(entry.index):
-                    raise PhotoDeleted
-            except PhotoDeleted:
-                raise _refused(tile_words.deleted(self.count)) from None
+    def _still_there(self) -> None:
+        """End the run when a dataset of the photo was deleted meanwhile."""
+        if not all(os.path.exists(entry.index) for entry in self._datasets):
+            raise _refused(tile_words.deleted(self.count))
 
     def check(self) -> None:
         """See that every tile came that has a picture, and that one has."""
@@ -459,11 +451,8 @@ class _Download:
         }
 
     def close(self) -> None:
-        """Let go of the datasets' folders, and end the run of the queue, over or
-        not. One that cannot be told ends by itself (``tile_rules.LEFT_BEHIND_S``)."""
-        for _entry, _named, links in self._datasets:
-            if links is not None:
-                links.close()
+        """End the run of the queue, over or not. One that cannot be told ends by
+        itself (``tile_rules.LEFT_BEHIND_S``)."""
         if self._run is None:
             return
         try:

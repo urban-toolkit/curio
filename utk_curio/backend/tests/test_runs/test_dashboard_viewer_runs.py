@@ -986,6 +986,7 @@ class TestKeptOutputsGo:
         monkeypatch.setattr(kept, "prune", prune)
         monkeypatch.setattr(kept, "sweep_store_quietly", lambda: done.append("store"))
         monkeypatch.setattr(kept, "sweep_kept_media_quietly", lambda: done.append("runs' folders"))
+        monkeypatch.setattr(kept, "sweep_tiles_quietly", lambda: done.append("map tiles"))
         monkeypatch.setattr(media_grants, "open_saved_outputs_quietly", lambda: done.append("saved outputs"))
         # The scheduler starts only outside the test rig. The flag also picks
         # the state folder (``curio_root``), so it is off only while the
@@ -999,7 +1000,7 @@ class TestKeptOutputsGo:
             first.cancel()
             first.function()
             assert swept == [None]
-            assert done == ["kept outputs", "store", "runs' folders", "saved outputs"]
+            assert done == ["kept outputs", "store", "runs' folders", "map tiles", "saved outputs"]
             assert kept._prune_timer.interval == kept.PRUNE_INTERVAL_HOURS * 3600 == 6 * 3600
         finally:
             kept._prune_timer.cancel()

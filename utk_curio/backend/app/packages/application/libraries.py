@@ -69,8 +69,9 @@ class LibraryEntry:
     spec: str  # PEP 440 / npm-ish spec, or "" for "latest"
     kind: str  # "python" or "js"
     source: str  # "standalone" or "<packageId>@<major>"
-    # Whether the library is actually present in the interpreter at the
-    # declared spec. ``None`` for ``js`` (no runtime check). A package can
+    # Whether the library is actually present at the declared spec where the
+    # package's install puts it (``provisioning.missing_libraries``). ``None``
+    # for ``js`` (no runtime check). A package can
     # *declare* a dep that was never installed (or was later pip-uninstalled),
     # so the modal must distinguish "declared" from "actually installed".
     installed: bool | None = None
@@ -198,25 +199,28 @@ def package_derived(user_key: str) -> list[LibraryEntry]:
     # Snapshot the declarations under the seed lock (memo dev/99); the
     # presence probes below are importlib-metadata work, not store reads, and
     # run after release so the hold stays bounded to local manifest I/O.
-    declared: list[tuple[str, dict[str, str], dict[str, str]]] = []
+    declared: list[tuple[str, dict[str, str], dict[str, str], str]] = []
     with package_seed_lock(user_key, shared=True):
         for package_path in list_user_packages(user_key):
             try:
                 m = load_package_manifest(package_path)
             except ManifestError:
                 continue
-            declared.append(
-                (package_path.name, dict(m.python_deps or {}), dict(m.js_deps or {}))
-            )
+            declared.append((
+                package_path.name, dict(m.python_deps or {}), dict(m.js_deps or {}),
+                packages_backend_runtime.dep_destinations(m)[0],
+            ))
 
     out: list[LibraryEntry] = []
-    for source, python_deps, js_deps in declared:
+    finds = packages_provisioning.node_code_finds(user_key)
+    for source, python_deps, js_deps, destination in declared:
+        missing = packages_provisioning.missing_libraries(user_key, source, python_deps, destination, finds)
         for name, spec in python_deps.items():
             # A package can declare a dep that isn't actually present (never
             # installed, or pip-uninstalled later) - surface real state.
             out.append(LibraryEntry(
                 name=name, spec=spec, kind="python", source=source,
-                installed=packages_pip_runner.is_satisfied(name, spec),
+                installed=name not in missing,
             ))
         for name, spec in js_deps.items():
             out.append(LibraryEntry(name=name, spec=spec, kind="js", source=source))

@@ -781,6 +781,10 @@ there is no Discovery Catalog source {source_id} here; this deployment connects 
 
 {name} could not describe {resource_id}: {exc}
 
+## acquire.no-download
+
+{name} has no download of {resource_id}: {reason}
+
 ## acquire.format-not-offered
 
 that resource is not offered as {fmt}; it offers {offered}

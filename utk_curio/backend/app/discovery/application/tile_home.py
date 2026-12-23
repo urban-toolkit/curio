@@ -35,7 +35,7 @@ from utk_curio.backend.app.discovery.infrastructure.transport import (
     DiscoveryTransportError, answered, build_transport,
 )
 from utk_curio.backend.app.discovery.providers.request import MAX_BYTES_A_PIXEL, NoTile, check_tile
-from utk_curio.common.tile_grid import Tile, tile_of_file
+from utk_curio.common.tile_grid import Tile
 
 log = logging.getLogger(__name__)
 
@@ -150,7 +150,7 @@ class Home:
             begun = Begun(photo.digest, here=here, none=none, new=new)
             if not new:
                 return begun
-            run = self._rules.begin(uuid.uuid4().hex, photo, asker, tiles, new, now)
+            run = self._rules.begin(uuid.uuid4().hex, photo, asker, new, now)
             if isinstance(run, Why):
                 return Begun(photo.digest, here=here, none=none, new=new, refused=run)
             self._look_again()
@@ -173,12 +173,14 @@ class Home:
             run.wake = news.notify_all
             self._look_again()
             news.wait_for(lambda: run.came or run.over or not run.waiting, ASK_S)
-            came = rules.heard_from(run, time.monotonic())
+            now = time.monotonic()
+            came = rules.heard_from(run, now)
             return Came(
                 here={tile: answer.held for tile, answer in came if answer.how == KEPT},
                 none=tuple(tile for tile, answer in came if answer.how == NONE),
                 missing={tile: answer.words for tile, answer in came if answer.is_missing},
                 over=run.over,
+                held_back=None if came else rules.held_back(run, now),
             )
 
     def end(self, run_id: str) -> None:
@@ -187,11 +189,6 @@ class Home:
             run = self._rules.run(run_id)
             if run is not None:
                 self._rules.end(run, time.monotonic())
-
-    def names(self, digest: str, file_id: str) -> bool:
-        """Whether an open run is about a tile (``tile_store.sweep``)."""
-        with self._lock:
-            return self._rules.names(digest, tile_of_file(file_id))
 
     def forget(self) -> None:
         """End every run and remember nothing: no day, no pause, no 404. What a

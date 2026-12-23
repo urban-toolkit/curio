@@ -51,7 +51,8 @@ One the owner's keys made, or one made from it, is the owner's alone
 The same sweep empties the sandbox's store of what it made more than
 :data:`KEPT_DAYS` ago that no kept output holds (:func:`sweep_store`), so the
 shared data directory holds at most that many days of results, and each node's
-last.
+last, and removes the map tiles the runs fetched that long ago
+(:func:`sweep_tiles_quietly`).
 """
 from __future__ import annotations
 
@@ -1451,6 +1452,17 @@ def sweep_store_quietly() -> None:
         log.exception("could not sweep the store's artifacts")
 
 
+def sweep_tiles_quietly() -> None:
+    """Remove the map tiles fetched more than :data:`KEPT_DAYS` ago
+    (``tile_store.sweep``), logging a failure rather than raising it."""
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+
+    try:
+        tile_store.sweep()
+    except Exception:  # noqa: BLE001 - the next sweep tries again
+        log.exception("could not sweep the map tiles")
+
+
 _prune_timer: Optional[threading.Timer] = None
 
 
@@ -1476,6 +1488,7 @@ def start_prune_scheduler(app) -> None:
                 forget_gone_nodes_quietly()
                 sweep_store_quietly()
                 sweep_kept_media_quietly()
+                sweep_tiles_quietly()
                 media_grants.open_saved_outputs_quietly()
         finally:
             _schedule(PRUNE_INTERVAL_HOURS * 3600)

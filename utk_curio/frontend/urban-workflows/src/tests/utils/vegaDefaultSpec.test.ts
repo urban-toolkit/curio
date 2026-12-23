@@ -12,7 +12,7 @@ import {
   chooseDefaultSpec,
   defaultSpecText,
 } from "../../utils/vegaDefaultSpec";
-import { classifyColumns, isEmptySpecBuffer } from "../../utils/starterSpec";
+import { classifyColumns, isEmptySpecBuffer, nobodyHasWritten } from "../../utils/starterSpec";
 
 const roles = (cols: ReturnType<typeof classifyColumns>) =>
   Object.fromEntries(cols.map((c) => [c.name, c.role]));
@@ -262,6 +262,23 @@ describe("DEFAULT_SPEC_RULES", () => {
       "one-quantitative",
       "one-nominal",
     ]);
+  });
+});
+
+describe("nobodyHasWritten", () => {
+  const starter = '{"mark": "bar"}';
+
+  test("an empty editor, and one that shows the starter Curio chose", () => {
+    expect(nobodyHasWritten({})).toBe(true);
+    expect(nobodyHasWritten({ code: "", defaultCode: "" })).toBe(true);
+    expect(nobodyHasWritten({ code: "{}", defaultCode: "{}" })).toBe(true);
+    expect(nobodyHasWritten({ code: starter, defaultCode: "", starter })).toBe(true);
+  });
+
+  test("not a document typed, edited or written from outside, a starter's own text included", () => {
+    expect(nobodyHasWritten({ code: starter })).toBe(false);
+    expect(nobodyHasWritten({ code: '{"mark": "line"}', starter })).toBe(false);
+    expect(nobodyHasWritten({ code: starter, defaultCode: starter, starter })).toBe(false);
   });
 });
 

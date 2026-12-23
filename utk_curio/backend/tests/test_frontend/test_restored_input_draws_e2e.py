@@ -7,6 +7,10 @@ the node took it for an author wiring an empty node and never drew it. Here a
 Python node feeds the node directly, its output saved; the dataflow runs, is
 saved, left and reopened, and the node must draw with nobody pressing Play.
 
+A map or a chart that nobody has written shows the document Curio starts it with
+for its input, and is saved with none. Reopened, it must draw that document just
+as well, and still be saved with none.
+
 A map that also loads data or runs a pass has a result of its own, which its
 run stores, and a reopened one draws that: all of a map with nothing wired in,
 and the layer an input's map loads itself. A compute step, which only a browser
@@ -39,6 +43,7 @@ from .test_keyed_selection_between_charts_e2e import (
 from .test_pick_lights_its_own_table_e2e import MAP_ID, PICKED, VIEW_ID, _pick_the_unit, _Tabs
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
+    api_json,
     assert_autark_map_drawn,
     assert_vega_canvas_rendered,
     frame_nodes,
@@ -47,6 +52,7 @@ from .utils import (
     require_owner_view,
     require_webgpu,
     run_all_and_wait,
+    run_node_and_wait,
     save_dataflow,
     stub_login_and_enter_workflow,
     wait_for_changes_kept,
@@ -182,6 +188,25 @@ def _open(page, app_frontend, current_server, *, username: str, spec: dict) -> d
 def _run_save_and_reopen(page, app_frontend, session: dict, producer_id: str) -> None:
     """Run the dataflow, save it with the producer's output, leave and reopen it."""
     run_all_and_wait(page, timeout_ms=240000)
+    _save_and_reopen(page, app_frontend, session, producer_id)
+
+
+def _play_save_and_reopen(page, app_frontend, session: dict, producer_id: str) -> None:
+    """Play the producer alone, save the dataflow with its output, leave and
+    reopen it."""
+    run_node_and_wait(page, producer_id, node_type="DATA_LOADING", timeout_ms=120000)
+    _save_and_reopen(page, app_frontend, session, producer_id)
+
+
+def _is_saved_with_no_document(current_server: str, session: dict, node_id: str, when: str) -> None:
+    """Nobody has written *node_id*, and the dataflow says so *when*."""
+    saved = api_json(f"{current_server}/api/projects/{session['project']['id']}", session["token"])
+    content = next(n.get("content") or "" for n in saved["spec"]["dataflow"]["nodes"] if n["id"] == node_id)
+    assert content.strip() in ("", "{}"), f"{when}, {node_id} holds a document that nobody wrote: {content}"
+
+
+def _save_and_reopen(page, app_frontend, session: dict, producer_id: str) -> None:
+    """Save the dataflow with the producer's output, leave and reopen it."""
     saved = save_dataflow(page)
     outputs = [o.get("node_id") for o in (saved.get("outputs") or [])]
     assert producer_id in outputs, f"the save did not record {producer_id}'s output: {outputs}"
@@ -256,6 +281,25 @@ def test_reopened_maps_draw_what_they_loaded_and_computed_and_ask_for_no_run(
     assert asked == [], f"opening the dataflow again asked the server to run {asked}"
 
 
+def test_a_reopened_map_that_nobody_has_written_draws_what_curio_starts_it_with(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    producer, drawer = "starter-grid", "starter-map"
+    session = _open(page, app_frontend, current_server, username="restored_starter_map",
+                    spec=_spec("Restored map nobody wrote", (producer, GRID_CODE),
+                               (drawer, "curio.builtin/autk-grammar", "")))
+    require_webgpu(page)
+
+    _play_save_and_reopen(page, app_frontend, session, producer)
+    _is_saved_with_no_document(current_server, session, drawer, "before the reopen")
+
+    frame_nodes(page, [drawer])
+    _assert_drawn_with_no_play(page, drawer)
+
+    save_dataflow(page)
+    _is_saved_with_no_document(current_server, session, drawer, "once drawn after the reopen")
+
+
 def test_a_reopened_chart_draws_from_its_saved_input(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
@@ -268,3 +312,21 @@ def test_a_reopened_chart_draws_from_its_saved_input(
 
     frame_nodes(page, [drawer])
     assert_vega_canvas_rendered(page, drawer, timeout=90000)
+
+
+def test_a_reopened_chart_that_nobody_has_written_draws_what_curio_starts_it_with(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    producer, drawer = "starter-table", "starter-chart"
+    session = _open(page, app_frontend, current_server, username="restored_starter_chart",
+                    spec=_spec("Restored chart nobody wrote", (producer, TABLE_CODE),
+                               (drawer, "curio.builtin/vis-vega", "")))
+
+    _play_save_and_reopen(page, app_frontend, session, producer)
+    _is_saved_with_no_document(current_server, session, drawer, "before the reopen")
+
+    frame_nodes(page, [drawer])
+    assert_vega_canvas_rendered(page, drawer, timeout=90000)
+
+    save_dataflow(page)
+    _is_saved_with_no_document(current_server, session, drawer, "once drawn after the reopen")

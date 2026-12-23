@@ -18,7 +18,8 @@ What the flag gave, the store copies a start's add made and the defaults
 entries it wrote, is recorded (``repositories/guest_record.py``), and a later
 start takes off what the flag no longer names: never a copy the store held
 before the flag named it, the built-in, a package the shipped examples need or
-one a dataflow of the account uses. A store copy taken off gets what a
+one a dataflow of the account uses, and one that another package of the
+account needs only once none does. A store copy taken off gets what a
 removal gets: the libraries its install put where node code imports from,
 which the launch before that start put in the guest's own tree under
 isolation, leave when nothing asks for them now, and the tree gives way to
@@ -40,6 +41,7 @@ from utk_curio.backend.app.packages.repositories.store import list_user_packages
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.application import (
     libraries as packages_libraries,
+    package_dependencies as packages_dependencies,
     prune as packages_prune,
     seeding as packages_seeding,
     store_install as packages_store_install,
@@ -129,15 +131,24 @@ def _take_off(user_key: str, gone: dict[str, guest_record.GivenPackage]) -> dict
     be taken, the copy, its libraries and its defaults entry stay
     (``test_user_node_envs.py``'s ``TestARemovalWhoseLibrariesCannotBeLocked``,
     ``test_left_behind.py``'s ``TestAGuestPackagesTakeOff``). Answers what
-    could not be taken off, for a later start to take off."""
+    could not be taken off, for a later start to take off, among it a copy
+    a package that stays needs (``package_dependencies.needed_by``)."""
+    if not gone:
+        return {}
     examples_need: set[str] | None = None
     left: dict[str, guest_record.GivenPackage] = {}
-    for dir_name, entry in sorted(gone.items()):
+    needs = packages_dependencies.needs_of_each(packages_store_reads._locked_store_index(user_key))
+    for dir_name in packages_dependencies.needers_first(gone, needs):
+        entry = gone[dir_name]
         try:
             if entry.store:
                 if examples_need is None:
                     examples_need = set(packages_seeding.example_dep_package_ids())
-                if not _kept_for_another_reason(user_key, dir_name, examples_need):
+                if _kept_for_another_reason(user_key, dir_name, examples_need):
+                    pass
+                elif packages_dependencies.needed_by(dir_name, needs):
+                    left[dir_name] = guest_record.GivenPackage(store=True)
+                else:
                     # Read before its files go.
                     its_libraries = packages_libraries.node_libraries_of(user_key, dir_name)
                     with packages_libraries.holding_for_a_take_back(user_key, dir_name, its_libraries):
@@ -145,6 +156,7 @@ def _take_off(user_key: str, gone: dict[str, guest_record.GivenPackage]) -> dict
                         log.info("Took %s off the shared guest's account: --guest-packages no longer names it",
                                  dir_name)
                         _take_back_its_libraries(user_key, dir_name, its_libraries)
+                    needs.pop(dir_name, None)
             # Only after the copy's take-off: a hold that cannot be taken keeps
             # both, and a copy kept for another reason stays while its entry goes.
             if entry.defaults:
