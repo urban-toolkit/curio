@@ -487,7 +487,7 @@ class TestTheRosterExecutor:
         assert row["credential"] == said
 
     def test_every_public_source_needs_none(self, app, shipped_root):
-        public = {source for source, manifest in SHIPPED.items() if manifest["auth"]["mode"] == "public"}
+        public = {s["dirName"] for s in tools._discovery_service().list_catalog(auth="public")["sources"]}
         said = {row["sourceId"]: row["credential"] for row in _roster() if row["sourceId"] in public}
         assert set(said.values()) == {"none needed"}, said
         assert {source for source, _resource_id in ENDPOINTS} <= set(said)
