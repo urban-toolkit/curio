@@ -36,7 +36,7 @@ Read one node's LAST execution outcome: status, error traceback tail, stdout tai
 
 ## node.read
 
-Read one node whole, its code included, from the dataflow as it is now, an agent's selection in one of its views given as agentSelections: its view, field and count, never its values. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). A chart or a map whose content is empty is not blank: once played, or once its dataflow is opened again, it draws the document Curio starts it with for its input, which is its content only after someone edits it.
+Read one node whole, its code included, from the dataflow as it is now, an agent's selection in one of its views given as agentSelections: its view, field and count, never its values. Params: {"nodeId": "..."} (defaults to the node this agent is attached to). A chart or a map whose content is empty is not blank: once run, or once its dataflow is opened again, it draws the document Curio starts it with for its input, which is its content only after someone edits it.
 
 ## node.history.read
 
