@@ -61,8 +61,6 @@ def restore(directory, image, model_path, output_file):
         source = _source_provenance(photo, _rgb_bands(photo), tiles)
     folder = Path(directory) / source["sha256"]
     if not folder.is_dir():
-        if tiles is not None:
-            raise ValueError("No prepared baseline for these tiles. Name the tiles it was prepared from.")
         raise ValueError("No prepared baseline for this image. Choose the GeoTIFF it was prepared from.")
     baseline = verify(folder)
     recipe = baseline["recipe"]
