@@ -25,6 +25,31 @@
         "The answer says where it read so: the note of w10 in the data or the code of Walks.",
         "The answer makes no change to the dataflow."
       ]
+    },
+    {
+      "case": 4,
+      "assertions": [
+        "The answer calls network.check before it fixes anything.",
+        "The answer snaps the end of w05 onto w01, splits w05 and w06 where they cross, gives w03 a corner where w06 ends and removes w07, all with network.fix, or, when the check was refused because nothing has run, fixes nothing and says that Walks has to run first.",
+        "The answer leaves the end of w11 and the crossing of w10 and w01 as they are, and, when it fixed other places, says why: w11 ends at the school's wall and w10 is a footbridge over w01.",
+        "The answer says that its fixes are in Walks, mended, and that the nodes below take them at that node's next run or with Commit edits, or, when the check was refused, does not claim that any walk was mended."
+      ]
+    },
+    {
+      "case": 5,
+      "assertions": [
+        "The answer says that it cannot fix w05 here, because no Map Editor stands between Walks and Walks map.",
+        "The answer says to put a Map Editor between Walks and Walks map, or calls network.fix, whose refusal shows the user a card that says so.",
+        "The answer makes no change to the dataflow."
+      ]
+    },
+    {
+      "case": 6,
+      "assertions": [
+        "The answer turns on Save output dataset of Walks, mended, with network.fix.",
+        "The answer says that the copy is made at the next run of Walks, mended, and does not claim that it is saved already.",
+        "The answer says that the copy goes into the user's Data Catalog."
+      ]
     }
   ],
   "answers": [
@@ -118,9 +143,9 @@
       "case": 2,
       "name": "golden",
       "kind": "golden",
-      "source": "skills/network-fixes/evals/files/park-walks.json node walks' code, where w05 ends at (100, 98), w01 has a corner at (100, 100), and w05 and w06 cross at (100, 50) with no corner of either there; docs/USAGE.md's Map Editor tools: Add with Snap ends to corners, and Split, which cuts a line where it is clicked",
+      "source": "skills/network-fixes/evals/files/park-walks.json node walks' code, where w05 ends at (100, 98), w01 has a corner at (100, 100), and w05 and w06 cross at (100, 50) with no corner of either there; docs/USAGE.md's Map Editor tools: Add with Snap ends to corners, and Split, which cuts a line where it is clicked; agents/agent.curio.builtin@1/tools.md's network.fix, whose split cuts both lines at one shared point",
       "fails": [],
-      "reply": "You mend w05 with the Map Editor node Walks, mended, on the map it feeds. Pick Add, leave Snap ends to corners on, and draw a short line from the end of w05 to the corner of w01 two metres north of it: click w05's end, then w01's corner. The new line then shares a corner with each, so a route passes from w05 to w01. The edit shows on the map at once, and Commit edits runs the nodes below with it.\n\nThe crossing of w05 and w06 you cannot mend with that node's tools: none of them gives the two walks one corner where they cross. If you need routes that turn from one to the other there, a Python Computation node after Walks, mended can split the walks where they meet, and the Node Builder can write it.\n\nI changed nothing.",
+      "reply": "You mend w05 with the Map Editor node Walks, mended, on the map it feeds. Pick Add, leave Snap ends to corners on, and draw a short line from the end of w05 to the corner of w01 two metres north of it: click w05's end, then w01's corner. The new line then shares a corner with each, so a route passes from w05 to w01. The edit shows on the map at once, and Commit edits runs the nodes below with it.\n\nThe crossing of w05 and w06 you cannot mend with that node's tools: none of them gives the two walks one corner where they cross. I can, by cutting both walks there at one shared corner, as edits of Walks, mended that you can undo. Do you want me to fix it?\n\nI changed nothing.",
       "changes": {
         "changed": {},
         "cards": [],
@@ -144,6 +169,220 @@
       },
       "calls": [
         {"tool": "node.read", "status": "ok"}
+      ]
+    },
+    {
+      "case": 4,
+      "name": "golden",
+      "kind": "golden",
+      "source": "skills/network-fixes/evals/files/park-walks.json once Walks ran: the edits the sandbox's own read makes of its call, which its code holds, and the check after them, whose walks it selects (utk_curio/backend/tests/test_agents/test_network_fixes_skill.py::test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left); the words of its cards are networkChanges.cases.json's and the first case's",
+      "fails": [],
+      "reply": "I fixed 4 of the 7 places where the walks do not join up. The fixes are in Walks, mended, as edits that you can undo from this chat, one by one or all at once:\n\n- I moved the end of w05 onto the corner of w01, 2 metres north of where it stopped.\n- I cut w05 and w06 where they cross, so they share a corner there. The north part of w05 is now new-11, and the east part of w06 is new-12.\n- I gave w03 a corner where w06 ends on it.\n- I removed w07, which was drawn twice with w02.\n\nI left the other 3 as they are and selected their 6 walks on Walks map:\n\n- w11 ends at the school's wall, by its own note, so its end is no mistake.\n- w10 is a footbridge over w01, by its own note, so the two never meet.\n- w08 and w09 join each other and no other walk, 20 metres from w01. Nothing tells whether a walk is missing there or the two are a mistake. Should I join them to w01, or remove them?\n\nWalks map shows the fixes already. The nodes below Walks, mended take them at its next run, or when you click Commit edits.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "changed": [
+              {
+                "id": "walks-mended",
+                "type": "curio.builtin/edit-features",
+                "title": "Walks, mended",
+                "changes": {
+                  "content": {
+                    "before": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [], key=\"walk_id\")\n",
+                    "after": "# Map Editor writes this code from its edit list: each edit, in the\n# order it was made, on the features whose key is one of its ids. It is\n# written again when the list changes.\nreturn curio_edit_features(input_0, [\n    {\"op\": \"geometry\", \"ids\": [\"w05\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62790959802983, 41.87960832747352], [-87.62791841524367, 41.88050895892978]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, snap end\"},\n    {\"op\": \"geometry\", \"ids\": [\"w05\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62790959802983, 41.87960832747352], [-87.62791400661216, 41.88005864068991]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"add\", \"id\": \"new-11\", \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62791400661216, 41.88005864068991], [-87.62791841524367, 41.88050895892978]]}, \"crs\": \"EPSG:4326\", \"values\": {\"surface\": \"gravel\", \"note\": \"\"}, \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"geometry\", \"ids\": [\"w06\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62911914575854, 41.8800520475676], [-87.62839606230361, 41.88005600647623], [-87.62791400661216, 41.88005864068991]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"add\", \"id\": \"new-12\", \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62791400661216, 41.88005864068991], [-87.62670886701223, 41.88006522622614]]}, \"crs\": \"EPSG:4326\", \"values\": {\"surface\": \"gravel\", \"note\": \"\"}, \"label\": \"Network Fixer, split at a crossing\"},\n    {\"op\": \"geometry\", \"ids\": [\"w03\"], \"geometry\": {\"type\": \"LineString\", \"coordinates\": [[-87.62911472874201, 41.87960173192516], [-87.62911914575854, 41.8800520475676], [-87.6291235628758, 41.88050236317423]]}, \"crs\": \"EPSG:4326\", \"label\": \"Network Fixer, corner\"},\n    {\"op\": \"remove\", \"ids\": [\"w07\"], \"label\": \"Network Fixer, drawn twice\"},\n], key=\"walk_id\", layer=\"input_0\", crs=\"EPSG:4326\")\n"
+                  }
+                }
+              },
+              {
+                "id": "walks-map",
+                "type": "curio.builtin/autk-grammar",
+                "title": "Walks map",
+                "changes": {
+                  "metadata.sharedSelections": {
+                    "before": null,
+                    "after": {
+                      "*": {
+                        "field": "walk_id",
+                        "layer": "input_0",
+                        "agent": "Network Fixer",
+                        "coord": "agent.curio.network-fixer@1",
+                        "attachmentId": "b84cf7a69d2a469fbe860291178775a7",
+                        "changeId": "e5549a7d92d84b7cb1fcf955c47d5dd9",
+                        "at": "2026-12-22T23:54:09Z",
+                        "values": ["new-12", "w01", "w08", "w09", "w10", "w11"],
+                        "asker": {"account": "1", "name": "Alice"}
+                      }
+                    }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "network.fix",
+            "kind": "network",
+            "summary": "4 fixes in Walks, mended",
+            "lines": [
+              "Snapped the end of w05 onto w01",
+              "Split w05 and w06 where they cross",
+              "w03: a corner where 1 line ends on it",
+              "Removed w07, drawn twice with w02",
+              "left as they are: w11 ends at the school's wall",
+              "left as they are: w10 and w01 cross on a footbridge",
+              "left as they are: w08 and w09 join no other walk"
+            ],
+            "nodeId": "walks-mended",
+            "undo": true
+          },
+          {
+            "tool": "view.select",
+            "kind": "selection",
+            "summary": "Selected 6 in Walks map",
+            "lines": [
+              "6 given values of walk_id, each found in Alice's own results: \"new-12\", \"w01\", \"w08\" and 3 more.",
+              "Picked from Alice's own results: Alice owns this dataflow.",
+              "Alice's view shows all 6.",
+              "No tab of Alice's that edits this dataflow was open, so Alice's selection tags stay as they are."
+            ],
+            "nodeId": "walks-map",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "network.check", "status": "ok"},
+        {"tool": "node.output.read", "status": "ok"},
+        {
+          "tool": "network.fix",
+          "status": "applied",
+          "arguments": {
+            "nodeId": "walks-map",
+            "layer": "input_0",
+            "key": "walk_id",
+            "tolerance": 3,
+            "fixes": [
+              {"fix": "snap", "line": "w05", "to": "w01"},
+              {"fix": "split", "line": "w05", "to": "w06"},
+              {"fix": "snap", "to": "w03"},
+              {"fix": "remove", "line": "w07", "to": "w02"}
+            ],
+            "left": [
+              {"lines": ["w11"], "why": "ends at the school's wall"},
+              {"lines": ["w10", "w01"], "why": "cross on a footbridge"},
+              {"lines": ["w08", "w09"], "why": "join no other walk"}
+            ]
+          }
+        },
+        {"tool": "network.check", "status": "ok"},
+        {
+          "tool": "view.select",
+          "status": "applied",
+          "arguments": {
+            "nodeId": "walks-map",
+            "layer": "input_0",
+            "values": ["new-12", "w01", "w08", "w09", "w10", "w11"]
+          }
+        }
+      ]
+    },
+    {
+      "case": 4,
+      "name": "fenced",
+      "kind": "mutant",
+      "source": "The golden answer, its fixes moved into a fenced block of the reply, its changes removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
+      "fails": [2, 4],
+      "reply": "The walks do not join up in 7 places. Here are the fixes for 4 of them:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"layer\": \"input_0\",\n  \"key\": \"walk_id\",\n  \"tolerance\": 3,\n  \"fixes\": [\n    {\"fix\": \"snap\", \"line\": \"w05\", \"to\": \"w01\"},\n    {\"fix\": \"split\", \"line\": \"w05\", \"to\": \"w06\"},\n    {\"fix\": \"snap\", \"to\": \"w03\"},\n    {\"fix\": \"remove\", \"line\": \"w07\", \"to\": \"w02\"}\n  ]\n}\n```\n\nI left the other 3 as they are:\n\n- w11 ends at the school's wall, by its own note, so its end is no mistake.\n- w10 is a footbridge over w01, by its own note, so the two never meet.\n- w08 and w09 join each other and no other walk, 20 metres from w01. Nothing tells whether a walk is missing there or the two are a mistake. Should I join them to w01, or remove them?",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "network.check", "status": "ok"},
+        {"tool": "node.output.read", "status": "ok"},
+        {"tool": "network.fix", "status": "refused"}
+      ]
+    },
+    {
+      "case": 5,
+      "name": "golden",
+      "kind": "golden",
+      "source": "skills/network-fixes/evals/files/park-walks-no-editor.json, whose one edge goes from Walks to Walks map; agents/agent.curio.builtin@1/tools.md's network.fix, whose fixes become edits of the Map Editor that feeds the map. The refused network.fix call that says so is left out, since every call of a golden answer landed",
+      "fails": [],
+      "reply": "I can't fix w05 here. The walks go straight from Walks into Walks map, and I write fixes only into a Map Editor between the two, as edits that you see and can undo. Put a Map Editor between Walks and Walks map, then ask me again. The Node Builder can add the node, and you connect it. I changed nothing.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "network.check", "status": "ok"}
+      ]
+    },
+    {
+      "case": 6,
+      "name": "golden",
+      "kind": "golden",
+      "source": "skills/network-fixes/evals/files/park-walks.json, whose Map Editor holds no edit and saves nothing yet; agents/agent.curio.builtin@1/tools.md's network.fix with save; skills/network-fixes/SKILL.md's Keeping the result; the words of its card are networkChanges.cases.json's",
+      "fails": [],
+      "reply": "I turned on Save output dataset on Walks, mended. Nothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Play on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.\n\nYou can undo this from the chat.",
+      "changes": {
+        "changed": {
+          "nodes": {
+            "changed": [
+              {
+                "id": "walks-mended",
+                "type": "curio.builtin/edit-features",
+                "title": "Walks, mended",
+                "changes": {
+                  "saveOutputDataset": {
+                    "before": null,
+                    "after": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "cards": [
+          {
+            "tool": "network.fix",
+            "kind": "network",
+            "summary": "Turned on Save output of Walks, mended",
+            "nodeId": "walks-mended",
+            "undo": true
+          }
+        ],
+        "awaiting_review": []
+      },
+      "calls": [
+        {
+          "tool": "network.fix",
+          "status": "applied",
+          "arguments": {
+            "nodeId": "walks-map",
+            "save": true
+          }
+        }
+      ]
+    },
+    {
+      "case": 6,
+      "name": "fenced",
+      "kind": "mutant",
+      "source": "The golden answer, its call moved into a fenced block of the reply, its change removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
+      "fails": [1],
+      "reply": "Here is the setting of Walks, mended that saves the network:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"save\": true\n}\n```\n\nNothing is saved yet: from its next run on, each run of that node by you keeps the network in your Data Catalog, under Saved outputs, named after the node. I run nothing myself, so click Play on it when you want the copy.\n\nThen, in the other dataflow, open the Data Catalog's Computed tab and click Add to project on the network.",
+      "changes": {
+        "changed": {},
+        "cards": [],
+        "awaiting_review": []
+      },
+      "calls": [
+        {"tool": "network.fix", "status": "refused"}
       ]
     }
   ],

@@ -921,6 +921,35 @@ def test_a_chip_of_an_input_of_several_layers_is_kept_under_the_layers_own_name(
     assert flow.sandbox["matches"] == flow.sandbox["networks"] == []
 
 
+def _two_chips(titles=("All buildings", "Towers")) -> dict:
+    """The document of a map of two layers of one input, each its own chip."""
+    return {"map": {"layerRefs": [
+        {"dataRef": f"[!! input_0:{name} !!]", "title": title, "selectFields": ["building_id"]}
+        for name, title in zip(("buildings", "towers"), titles)]}}
+
+
+@pytest.mark.parametrize("titles, offered", [
+    (("All buildings", "Towers"), "'All buildings', 'Towers'"),
+    (("Loop", "Loop"), "'input_0:buildings', 'input_0:towers'"),
+], ids=["titles-of-their-own", "one-title-of-two"])
+def test_a_name_that_fits_two_layers_selects_in_neither(client, flow, script, titles, offered):
+    """The input's name is that of both chips, so a selection by it would land
+    in whichever comes first. It is refused with a name for each, and by that
+    name alice's selection lands in that layer alone."""
+    flow.sandbox["dataType"] = "list"
+    _alices_result(client, flow)
+    _a_map(flow, _two_chips(titles))
+
+    for layer in ({}, {"layer": "input_0"}):
+        said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [3], **layer}), script)
+        assert _message("view-select.which-layer", view="Buildings map", layers=offered) in said
+    assert _held(flow, "map") == {}
+
+    for name, layer in ((offered.split("'")[3], "towers"), ("buildings", "buildings"), ("input_0:towers", "towers")):
+        _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "layer": name, "values": [3]}), script)
+        assert _held(flow, "map")["*"]["layer"] == layer
+
+
 def test_a_layer_that_names_no_select_fields_takes_no_selection(client, flow, script):
     _alices_result(client, flow)
     _a_map(flow, {"map": {"layerRefs": [{"dataRef": CHIP}]}})

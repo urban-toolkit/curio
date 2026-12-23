@@ -9,7 +9,9 @@
  * here, by chat and card (`refusals`), so the card says it across the reads
  * that draw it anew, until the user acts on it again, or while the card holds
  * the status it was refused on: someone else's action that moves it on (an
- * Undo, an Apply in another tab) leaves the reason nothing to say.
+ * Undo, an Apply in another tab) leaves the reason nothing to say. The fixes
+ * of a network of lines have an Undo and a status each, so the reasons for
+ * theirs are kept by fix.
  */
 import type { DatasetDiscoverySourceInput } from "../../services/datasetCatalog/datasetCatalogTypes";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,6 +22,8 @@ import { useDatasetCatalog } from "../../services/datasetCatalog/datasetCatalogH
 import { useDatasetImport } from "../../services/datasetCatalog/useDatasetImport";
 import {
   agentsApi,
+  fixCardId,
+  isFixOf,
   notifyAgentCanvasMutation,
   notifyAgentCatalogRefresh,
   notifyAgentChangesLanded,
@@ -28,6 +32,7 @@ import type {
   AgentApplyResult,
   AgentDatasetPick,
   AgentDatasetSelection,
+  AgentNetworkFix,
   AgentSessionTurn,
   AgentUndoResult,
 } from "../../services/agents/types";
@@ -38,8 +43,14 @@ export interface AgentProposalsSlice {
   /** Undo a change the attachment's agent made; rejects with the refusal
    * (who changed it after) when nothing was undone. A plan whose nodes people
    * typed into after it landed answers who typed where, still applied, until
-   * asked again with *anyway*. */
-  undoChange: (attachmentId: string, changeId: string, anyway?: boolean) => Promise<AgentUndoResult>;
+   * asked again with *anyway*. *fix* undoes one fix of a network of lines,
+   * by its number; without it they all go, but those the answer says stayed. */
+  undoChange: (
+    attachmentId: string,
+    changeId: string,
+    anyway?: boolean,
+    fix?: number,
+  ) => Promise<AgentUndoResult>;
   /** Record a pick on the node's Dataset Finder *attachmentId*, naming the
    * card it was made on (*discoveryId*) when the card has an id. */
   recordDatasetSelection: (
@@ -52,12 +63,14 @@ export interface AgentProposalsSlice {
   /** Why the server refused the last Undo, Apply or Dismiss of a card, by
    * chat and by the card's change or proposal id: its card says it, though a
    * read of the chat draws the card anew, until the user acts on it again,
-   * and while the card holds the status it was refused on. */
+   * and while the card holds the status it was refused on. A fix that was not
+   * undone has its reason under its own id (`fixCardId`), by its own status. */
   refusals: Record<string, Record<string, string>>;
 }
 
-/** A refusal kept for a card: the server's reason, and the status the chat
- * read after it held of the card (*on*), none when that read found none. */
+/** A refusal kept for a card, or for one fix of it: the server's reason, and
+ * the status the chat read after it held of it (*on*), none when that read
+ * found none. */
 interface KeptRefusal {
   why: string;
   on?: string;
@@ -128,25 +141,39 @@ export function useAgentProposals(opts: {
    * status; a refusal's reason, the server's words, is kept for the card,
    * which a read may draw anew, before the refusal reaches it, with the
    * status the read after it holds of the card (the chat as the tab holds it
-   * when that read failed). */
+   * when that read failed). With *fix*, the action is that fix's: its reason
+   * goes and is kept, and the other fixes' stay; an action on the whole card
+   * is one on each of its fixes. *request* is handed `stayed`, for what a
+   * request that succeeded left as it was, by its id, with why. */
   const actOnCard = useCallback(
-    async <T,>(attachmentId: string, cardId: string, request: () => Promise<T>): Promise<T> => {
+    async <T,>(
+      attachmentId: string,
+      cardId: string,
+      request: (stayed: (id: string, why: string) => void) => Promise<T>,
+      fix?: number,
+    ): Promise<T> => {
+      const actedOn = fix === undefined ? cardId : fixCardId(cardId, fix);
+      const goes = (id: string) => id === cardId || id === actedOn || (fix === undefined && isFixOf(id, cardId));
       setKept((prev) => {
-        if (!prev[attachmentId]?.[cardId]) return prev;
-        const { [cardId]: _gone, ...rest } = prev[attachmentId];
-        return { ...prev, [attachmentId]: rest };
+        const cards = Object.entries(prev[attachmentId] ?? {});
+        const rest = cards.filter(([id]) => !goes(id));
+        return rest.length === cards.length ? prev : { ...prev, [attachmentId]: Object.fromEntries(rest) };
       });
-      let why: string | null = null;
+      const whys: Record<string, string> = {};
       try {
-        return await request();
+        return await request((id, why) => {
+          whys[id] = why;
+        });
       } catch (e) {
-        why = e instanceof Error && e.message ? e.message : null;
+        if (e instanceof Error && e.message) whys[actedOn] = e.message;
         throw e;
       } finally {
         const read = await refreshAfterMutation(attachmentId);
-        if (why !== null) {
-          const refusal = { why, on: statusOfCard(read ?? transcriptsRef.current[attachmentId], cardId) };
-          setKept((prev) => ({ ...prev, [attachmentId]: { ...prev[attachmentId], [cardId]: refusal } }));
+        const said = Object.entries(whys);
+        if (said.length > 0) {
+          const turns = read ?? transcriptsRef.current[attachmentId];
+          const refused = Object.fromEntries(said.map(([id, why]) => [id, { why, on: statusOfCard(turns, id) }]));
+          setKept((prev) => ({ ...prev, [attachmentId]: { ...prev[attachmentId], ...refused } }));
         }
       }
     },
@@ -181,16 +208,17 @@ export function useAgentProposals(opts: {
   );
 
   const undoChange = useCallback(
-    async (attachmentId: string, changeId: string, anyway?: boolean) => {
+    async (attachmentId: string, changeId: string, ...how: [anyway?: boolean, fix?: number]) => {
       const pid = projectRef.current;
       if (!pid) throw new Error("no project");
+      const [, fix] = how;
       // Undone, the card says so; refused, nothing changed, and the card
-      // says why; asked first, nothing changed, and the card asks.
-      return actOnCard(attachmentId, changeId, async () => {
-        const result = anyway
-          ? await agentsApi.undoChange(pid, attachmentId, changeId, true)
-          : await agentsApi.undoChange(pid, attachmentId, changeId);
-        if (result.status !== "undone") return result;
+      // says why; asked first, nothing changed, and the card asks. An Undo
+      // of a network's fixes that left some took the others out all the same.
+      return actOnCard(attachmentId, changeId, async (stayed) => {
+        const result = await agentsApi.undoChange(pid, attachmentId, changeId, ...how);
+        for (const { n, message } of result.kept ?? []) stayed(fixCardId(changeId, n), message);
+        if (result.status !== "undone" && !result.network) return result;
         // The nodes the Undo took out are this tab's removal: a tab that was
         // editing one says who removed it.
         const removed = (Array.isArray(result.canvas) ? result.canvas : []).flatMap((mutation) =>
@@ -204,7 +232,7 @@ export function useAgentProposals(opts: {
         // selection taken off names the change as its apply did.
         notifyAgentChangesLanded(result.canvas, true, true);
         return result;
-      });
+      }, fix);
     },
     [projectRef, actOnCard],
   );
@@ -232,15 +260,24 @@ export function useAgentProposals(opts: {
   );
 }
 
-/** The status *turns* hold of the card *cardId*, a change's or an install's;
- * none when they hold no such card. */
+/** The status *turns* hold of the card *cardId*, a change's, an install's or
+ * a fix's of a change (`fixCardId`); none when they hold no such card. */
 function statusOfCard(turns: AgentSessionTurn[] | null | undefined, cardId: string): string | undefined {
   let status: string | undefined;
   for (const turn of turns ?? []) {
     for (const part of turn.content ?? []) {
-      const card = part as { type: string; changeId?: string; proposalId?: string; status?: string };
+      const card = part as {
+        type: string;
+        changeId?: string;
+        proposalId?: string;
+        status?: string;
+        network?: { fixes?: AgentNetworkFix[] };
+      };
       const id = card.type === "change" ? card.changeId : card.type === "proposal" ? card.proposalId : undefined;
+      if (id === undefined) continue;
       if (id === cardId) status = card.status;
+      const fix = card.network?.fixes?.find(({ n }) => fixCardId(id, n) === cardId);
+      if (fix) status = fix.status;
     }
   }
   return status;

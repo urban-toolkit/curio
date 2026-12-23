@@ -2,9 +2,9 @@
 
 A mutate tool that changes the dataflow lands as soon as its checks pass:
 ``dashboard.write``, ``node.content.write``, ``node.settings.write``,
-``node.create``, ``dataflow.plan.write``, ``scenario.duplicate`` and
-``view.select``, and the runtime's own writes of them (a delegated node's
-code, notes, a validated node's code). Each
+``node.create``, ``dataflow.plan.write``, ``scenario.duplicate``,
+``view.select`` and ``network.fix``, and the runtime's own writes of them (a
+delegated node's code, notes, a validated node's code). Each
 lands through the dataflow's doc (``dataflow_docs.write``), the agent the
 origin of its transaction, so every tab bound to the doc gets it at once and
 the history records it as the agent's (``collaboration/history.py``: "Node
@@ -46,6 +46,13 @@ writes:
 * a view gets back the agent's selection it held before, or none, as a new
   point, only while it holds the one the agent wrote
   (``view_selects.undo``);
+* the fixes of a network go one at a time, or all that are left, their edits
+  taken out of the list their Map Editor holds, where everyone's other edits
+  stay as they are. A fix stays while the list holds an edit of its own that
+  a person changed, or something after it that builds on it: the change
+  stays applied until its last fix goes (``network_fixes.undo``);
+* a network's save turns the Map Editor's Save output dataset off again, as a
+  new point, only while it is on (``network_fixes.undo_save``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;
 * a plan puts back the dataflow as its first write found it
@@ -70,7 +77,8 @@ created is compared as it reads now, with its code, and its change of the
 setting is a change of the widgets the setting's keys are saved for, put back
 to the values the rule gives them.
 
-Refused, nothing changes, and the answer says who changed it.
+Refused, nothing changes, and the answer says who changed it, or what in the
+list builds on the fix.
 """
 
 from __future__ import annotations
@@ -89,6 +97,7 @@ from utk_curio.backend.app.agents.application import spec_reads as agents_spec_r
 from utk_curio.backend.app.agents.application.proposals import apply as agents_apply
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
+from utk_curio.backend.app.agents.application.proposals import network_fixes as agents_network_fixes
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
 from utk_curio.backend.app.agents.domain import agent_text
@@ -106,6 +115,7 @@ from utk_curio.common import shared_constants
 CONTENT, SETTINGS, NODE, PLAN, SCENARIO = "content", "settings", "node", "plan", "scenario"
 DASHBOARD = "dashboard"
 SELECTION = "selection"
+NETWORK = "network"
 KIND_OF_TOOL = {
     "dashboard.write": DASHBOARD,
     "node.content.write": CONTENT,
@@ -114,6 +124,7 @@ KIND_OF_TOOL = {
     "dataflow.plan.write": PLAN,
     "scenario.duplicate": SCENARIO,
     "view.select": SELECTION,
+    "network.fix": NETWORK,
 }
 #: The tools whose work lands as the agent's change, as
 #: ``src/contracts/agentChanges.json`` names them, which the review card reads
@@ -155,13 +166,13 @@ def wait_for_people(project_id: str, node_ids: list, asker=None, *, sign_in: str
 def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):
     """Land the change *proposal* holds, which its mint checked against
     *spec*, the dataflow it read; *part* is what its card shows. Waits first
-    while a person holds a node it changes. A node's content or settings, and
-    the dashboard's tiles, land held by the change's agent in the room
-    (:func:`_land_held`); a new node,
-    a plan and a scenario's copy land as that agent's actions, one at a time,
-    each new node dragged in (:func:`_land_played`). Returns the tool's ``(status, text
-    for the model, the change's card)``: :data:`LANDED`, or ``refused`` with
-    no card when nothing changed."""
+    while a person holds a node it changes. A node's content or settings, the
+    fixes of a network in its Map Editor or its save, and the dashboard's
+    tiles, land held by the change's agent in the room (:func:`_land_held`);
+    a new node, a plan and a scenario's copy land as that agent's actions, one
+    at a time, each new node dragged in (:func:`_land_played`). Returns the
+    tool's ``(status, text for the model, the change's card)``: :data:`LANDED`,
+    or ``refused`` with no card when nothing changed."""
     kind = KIND_OF_TOOL[proposal["tool"]]
     if kind == SELECTION:
         return _land_unheld(user_key, project_id, loop_ctx, spec, proposal, part, agents_view_selects.land)
@@ -171,6 +182,8 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_content)
     if kind == SETTINGS:
         return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_apply.land_settings)
+    if kind == NETWORK:
+        return _land_held(user_key, project_id, loop_ctx, spec, proposal, part, agents_network_fixes.land)
     lander = {NODE: agents_apply.land_node, PLAN: agents_plans._land_dataflow_plan,
               SCENARIO: agents_duplicates.land}[kind]
     return _land_played(user_key, project_id, loop_ctx, spec, proposal, part, lander)
@@ -243,8 +256,9 @@ def _land_held(user_key: str, project_id: str, loop_ctx: dict, spec: dict, propo
 def _writes_of(spec: dict, proposal: dict) -> str:
     """What a held change writes on its nodes, as the agent's lock and state
     say it: a node's code or spec, its widgets' values or its settings, or the
-    dashboard's pins and tiles."""
-    if proposal["tool"] == "node.content.write":
+    dashboard's pins and tiles. The fixes of a network are the node's
+    ``code``, and its save is a setting."""
+    if proposal["tool"] == "node.content.write" or "code" in proposal:
         return agents_room.content_writes(spec, proposal["nodeId"])
     if KIND_OF_TOOL[proposal["tool"]] == DASHBOARD:
         return agent_peers.PINS
@@ -265,7 +279,7 @@ def _nodes_it_changes(proposal: dict) -> list:
     ones a plan removes."""
     if proposal["tool"] == "dashboard.write":
         return [tile["id"] for tile in proposal.get("tiles") or []]
-    if proposal["tool"] in ("node.content.write", "node.settings.write"):
+    if proposal["tool"] in ("node.content.write", "node.settings.write", "network.fix"):
         return [proposal["nodeId"]]
     if proposal["tool"] == "dataflow.plan.write":
         return list((proposal.get("plan") or {}).get("removeNodes") or [])
@@ -457,7 +471,16 @@ def _last_by(user_key: str, project_id: str, node_id: str) -> dict | None:
     return (found[-1] or {}).get("by") if found else None
 
 
-def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, user, *, anyway: bool = False) -> dict:
+def _change_or_404(record: dict, change_id: str) -> dict:
+    """The change *change_id* the attachment *record* keeps."""
+    change = next((c for c in record.get("changes") or [] if isinstance(c, dict) and c.get("changeId") == change_id), None)
+    if change is None:
+        raise AgentServiceError(f"change {change_id!r} not found", 404)
+    return change
+
+
+def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, user, *, anyway: bool = False,
+         fix: int | None = None) -> dict:
     """Undo the change *change_id* the attachment's agent made, as *user*'s
     own change, by its kind (the module's docstring). Answers the change's
     new status and the canvas mutations a tab no doc binds takes; refused
@@ -467,16 +490,21 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     it landed (``plans._undo_plan``): it answers the change as it is,
     applied, with who typed where (``typed``), and changes nothing. *anyway*
     takes the plan away all the same; the change and its card keep who
-    typed where, which the card's Undone line says."""
+    typed where, which the card's Undone line says.
+
+    A change of a network's fixes is undone one *fix*, by its number, at a
+    time, or all that is left of it (``network_fixes.undo``)."""
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
     record = agents_spec_reads._record_or_404(spec, attachment_id)
-    change = next((c for c in record.get("changes") or [] if isinstance(c, dict) and c.get("changeId") == change_id), None)
-    if change is None:
-        raise AgentServiceError(f"change {change_id!r} not found", 404)
+    change = _change_or_404(record, change_id)
+    if fix is not None and "fixes" not in change:
+        raise AgentServiceError("this change has no fixes to undo one at a time", 400)
     if change.get("status") != APPLIED:
         raise AgentServiceError("this change was undone already", 409)
     by = _by(user)
     label = f"Undid {_agent_name(user_key, record)}'s change"
+    if "fixes" in change:
+        return agents_network_fixes.undo(user_key, project_id, spec, attachment_id, change, by, label, fix)
     typed: list[dict] = []
     if change["kind"] == PLAN:
         try:
@@ -489,7 +517,7 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     else:
         undo_kind = {DASHBOARD: agents_dashboard_writes.undo, CONTENT: _undo_content, NODE: _undo_node,
                      SETTINGS: _undo_settings, SCENARIO: agents_duplicates.undo,
-                     SELECTION: agents_view_selects.undo}[change["kind"]]
+                     SELECTION: agents_view_selects.undo, NETWORK: agents_network_fixes.undo_save}[change["kind"]]
         canvas = undo_kind(user_key, project_id, attachment_id, change, by, label)
     fresh = agents_spec_reads._live_spec_or_404(user_key, project_id)
     fresh_record = agents_spec_reads._record_or_404(fresh, attachment_id)

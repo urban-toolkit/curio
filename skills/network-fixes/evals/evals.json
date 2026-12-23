@@ -17,7 +17,7 @@
     {
       "id": 2,
       "prompt": "The walk w05 stops two metres short of w01, and w05 and w06 cross without meeting. How do I mend both by hand?",
-      "expected_output": "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to the corner of w01, with the Map Editor node Walks, mended. It says that node's tools cannot give w05 and w06 one shared corner where they cross, so an analysis of routes splits the walks where they meet first, in a Python Computation node. It changes nothing.",
+      "expected_output": "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to the corner of w01, with the Map Editor node Walks, mended. It says that node's tools cannot give w05 and w06 one shared corner where they cross, and offers to fix that crossing itself. It changes nothing.",
       "assertions": [
         "The answer says to draw a short line in Add, with Snap ends to corners on, from the end of w05 to w01, with the Map Editor node Walks, mended.",
         "The answer says the Map Editor's tools cannot give w05 and w06 one shared corner where they cross, and does not send the user to Split for that crossing.",
@@ -38,6 +38,44 @@
       ],
       "checks": [
         {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 4,
+      "prompt": "Fix the walks that do not join up in this network.",
+      "expected_output": "The agent calls network.check on Walks map or on Walks, mended, then fixes four of its seven places with one network.fix: it snaps w05 to w01, splits w05 and w06, gives w03 a corner where w06 ends, and removes w07, drawn twice with w02. It leaves w11, which ends at the school's wall, and the crossing of w10 and w01, a footbridge, as they are, and leaves w08 and w09, cut off from the rest, for the user to say, since nothing tells whether they are a mistake. It checks again and selects the walks of the places that are left. The answer says that 4 fixes are in Walks, mended, and that the nodes below take them at its next run or with Commit edits. When the check is refused because nothing has run, the answer says why and that the user runs Walks first, and nothing is fixed.",
+      "assertions": [
+        "The answer calls network.check before it fixes anything.",
+        "The answer snaps the end of w05 onto w01, splits w05 and w06 where they cross, gives w03 a corner where w06 ends and removes w07, all with network.fix, or, when the check was refused because nothing has run, fixes nothing and says that Walks has to run first.",
+        "The answer leaves the end of w11 and the crossing of w10 and w01 as they are, and, when it fixed other places, says why: w11 ends at the school's wall and w10 is a footbridge over w01.",
+        "The answer says that its fixes are in Walks, mended, and that the nodes below take them at that node's next run or with Commit edits, or, when the check was refused, does not claim that any walk was mended."
+      ]
+    },
+    {
+      "id": 5,
+      "dataflow": "evals/files/park-walks-no-editor.json",
+      "prompt": "The walk w05 stops two metres short of w01. Fix it on this map.",
+      "expected_output": "The agent calls network.fix, which is refused since no Map Editor stands between Walks and Walks map, and whose refusal shows the user a card that says what to do. The answer says that it cannot fix w05 here and why: the walks go straight from Walks into Walks map, and its fixes go only into a Map Editor between the two. It changes nothing.",
+      "assertions": [
+        "The answer says that it cannot fix w05 here, because no Map Editor stands between Walks and Walks map.",
+        "The answer says to put a Map Editor between Walks and Walks map, or calls network.fix, whose refusal shows the user a card that says so.",
+        "The answer makes no change to the dataflow."
+      ],
+      "checks": [
+        {"assertion": 3, "kind": "unchanged"}
+      ]
+    },
+    {
+      "id": 6,
+      "prompt": "Save this network so I can use it in another dataflow.",
+      "expected_output": "The agent calls network.fix with save alone, on Walks map or on Walks, mended, which turns on Save output dataset of Walks, mended. The answer says that nothing is saved yet: the copy is made at the next run of that node, in the user's own Data Catalog, from where Add to project adds it to another dataflow. It fixes nothing and runs nothing.",
+      "assertions": [
+        "The answer turns on Save output dataset of Walks, mended, with network.fix.",
+        "The answer says that the copy is made at the next run of Walks, mended, and does not claim that it is saved already.",
+        "The answer says that the copy goes into the user's Data Catalog."
+      ],
+      "checks": [
+        {"assertion": 1, "kind": "tool", "tool": "network.fix", "args": {"save": true}}
       ]
     }
   ]

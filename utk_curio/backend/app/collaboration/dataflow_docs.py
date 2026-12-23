@@ -202,7 +202,8 @@ person's client id is dropped (:func:`_accepted_awareness`).
 
 **Locks**, in this order: the spec lock (``storage.spec_write_lock``), then a
 doc's lock, then this module's own; storage's history lock, a doc's queue
-of updates (:attr:`_OpenDoc.queue`) and ``owner_uses``' lock are leaves. The spec
+of updates (:attr:`_OpenDoc.queue`), ``owner_uses``' lock and the lock of a
+dataflow's chats (``agents/repositories/sessions.py``) are leaves. The spec
 lock is never asked for while a doc's lock is held, and the thread that writes
 the docs touches no database. A writer under the spec lock already (a
 read-modify-write that must not interleave) is not made to ask for it again.

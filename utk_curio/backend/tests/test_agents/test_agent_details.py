@@ -63,7 +63,7 @@ _TOOLS = {
     ],
     "agent.curio.network-fixer": [
         "Read the dataflow", "Read a node", "Read a node's last run", "Read a node's output", "See a chart or map",
-        "Check a network of lines", "Select in a chart or map",
+        "Check a network of lines", "Select in a chart or map", "Fix a network of lines",
     ],
 }
 

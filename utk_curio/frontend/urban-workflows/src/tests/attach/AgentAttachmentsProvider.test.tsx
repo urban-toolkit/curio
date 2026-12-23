@@ -91,6 +91,18 @@ import {
 import { AgentChatPanel } from "../../components/agents/attach/AgentChatPanel";
 import { AT_WORK_RUNS } from "../../components/agents/attach/builderStrip/builderStripDerived";
 import { upstreamGraphOf } from "../../components/agents/attach/upstreamGraph";
+import {
+  SEVEN_FIXES,
+  UNDO_ALL,
+  UNDO_ALL_BUT_ONE,
+  UNDO_ONE,
+  UNDO_REFUSED,
+  WHOLE_ANSWER,
+  answerTo,
+  cardAfter,
+  cardWithout,
+  type FixesCard,
+} from "../_support/networkChanges";
 
 const api = agentsApi as jest.Mocked<typeof agentsApi>;
 
@@ -129,6 +141,13 @@ const Harness: React.FC = () => {
       <button onClick={() => void ctx.solveAttachment("a1").catch(() => undefined)}>solve</button>
       <button onClick={() => void ctx.undoChange("a1", "c1").catch(() => undefined)}>undo-change</button>
       <button onClick={() => void ctx.undoChange("a1", "c1", true).catch(() => undefined)}>undo-change-anyway</button>
+      {[2, 5].map((n) => (
+        <button key={n} onClick={() => void ctx.undoChange("a1", SEVEN_FIXES.changeId, false, n).catch(() => undefined)}>
+          {`undo-fix-${n}`}
+        </button>
+      ))}
+      <button onClick={() => void ctx.undoChange("a1", SEVEN_FIXES.changeId).catch(() => undefined)}>undo-fixes</button>
+      <div data-testid="refusals">{JSON.stringify(ctx.refusals["a1"] ?? {})}</div>
       <button onClick={() => void ctx.validateNode("a1", { ref: "ra" }).catch(() => undefined)}>
         validate-node
       </button>
@@ -977,6 +996,144 @@ describe("AgentAttachmentsProvider apply→canvas bridge (memo dev/48 §3.3)", (
       fireEvent.click(screen.getByText("apply"));
     });
     expect(events).toEqual([]);
+  });
+});
+
+/** Each fix of a network of lines has an Undo and a status of its own, while
+ * its card stays applied until the last is undone (`network.fix`). */
+describe("AgentAttachmentsProvider: an Undo of the fixes of a network of lines", () => {
+  const events: unknown[] = [];
+  let unsubscribe: () => void = () => undefined;
+  /** The card as the server holds it, which each read of the chat answers. */
+  let card: FixesCard = SEVEN_FIXES;
+  /** The reasons the chat keeps, by the id of the card or of its fix, are *said*. */
+  const keeps = (said: Record<string, string>) =>
+    waitFor(() => expect(JSON.parse(screen.getByTestId("refusals").textContent ?? "")).toEqual(said));
+  const idOfFix = (n: number) => `${SEVEN_FIXES.changeId}#${n}`;
+  /** What the canvas is told of an Undo clicked here: the node's code as the
+   * server wrote it. */
+  const landed = [{ ...WHOLE_ANSWER.canvas[0], landed: true, byThisTab: true, undone: true }];
+  const refusal = (why: string) => Object.assign(new Error(why), { status: 409 });
+  /** Why fix 2 stays while fix 5 is there. */
+  const buildsOn = UNDO_REFUSED.refused!.message;
+
+  beforeEach(() => {
+    events.length = 0;
+    const { subscribeAgentCanvasMutations } = jest.requireActual("../../services/agents/agentEvents");
+    unsubscribe = subscribeAgentCanvasMutations((m: unknown) => events.push(m));
+    card = SEVEN_FIXES;
+    api.getSession.mockImplementation(async () => ({
+      attachmentId: "a1",
+      sessionId: "s1",
+      turns: [{ role: "agent", text: "I fixed 7 places.", content: [card] }],
+    }));
+  });
+
+  afterEach(() => unsubscribe());
+
+  async function opened() {
+    renderProvider();
+    fireEvent.click(screen.getByText("open"));
+    await waitFor(() => expect(screen.getByTestId("turns")).toHaveTextContent("I fixed 7 places."));
+  }
+
+  async function clicks(button: string) {
+    await act(async () => {
+      fireEvent.click(screen.getByText(button));
+    });
+  }
+
+  it("of one fix asks for it by its number, and its canvas lands though the change stays applied", async () => {
+    await opened();
+    api.undoChange.mockImplementationOnce(async () => {
+      card = cardAfter(UNDO_ONE);
+      return answerTo(UNDO_ONE);
+    });
+    await clicks("undo-fix-5");
+    expect(UNDO_ONE.asks).toEqual({ fix: 5 });
+    expect(UNDO_ONE.status).toBe("applied");
+    expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", SEVEN_FIXES.changeId, false, 5);
+    expect(events).toEqual(landed);
+    await keeps({});
+    // The chat is read again after it, as after every Undo.
+    expect(api.getSession).toHaveBeenCalledTimes(2);
+  });
+
+  it("of one fix that is refused changes no canvas and keeps why under that fix, while other fixes are undone, until it is asked again", async () => {
+    await opened();
+    api.undoChange.mockRejectedValueOnce(refusal(buildsOn));
+    await clicks("undo-fix-2");
+    expect(events).toEqual([]);
+    await keeps({ [idOfFix(2)]: buildsOn });
+
+    // Fix 5 goes. The card is as applied as it was, and fix 2 keeps its reason.
+    api.undoChange.mockImplementationOnce(async () => {
+      card = cardAfter(UNDO_ONE);
+      return answerTo(UNDO_ONE);
+    });
+    await clicks("undo-fix-5");
+    expect(events).toEqual(landed);
+    await keeps({ [idOfFix(2)]: buildsOn });
+
+    // Asked again, fix 2 says nothing of its last refusal while the server works.
+    let answered: (value: unknown) => void = () => undefined;
+    api.undoChange.mockImplementationOnce(() => new Promise((resolve) => (answered = resolve)) as never);
+    await clicks("undo-fix-2");
+    await keeps({});
+    card = cardWithout(card, [2], 6);
+    await act(async () => {
+      answered({ ...answerTo(UNDO_ONE), network: card.network });
+    });
+    await keeps({});
+    expect(events).toEqual([...landed, ...landed]);
+  });
+
+  it("of all that kept one lands the rest, and keeps why under the one that stayed, across a new read of the chat, until someone undoes it", async () => {
+    await opened();
+    // The one answer the cases file holds whole is the one this Undo gets.
+    expect(answerTo(UNDO_ALL_BUT_ONE)).toEqual(WHOLE_ANSWER);
+    api.undoChange.mockImplementationOnce(async () => {
+      card = cardAfter(UNDO_ALL_BUT_ONE);
+      return WHOLE_ANSWER;
+    });
+    await clicks("undo-fixes");
+    expect(api.undoChange).toHaveBeenCalledWith("p1", "a1", SEVEN_FIXES.changeId);
+    expect(events).toEqual(landed);
+    const [{ n, message }] = UNDO_ALL_BUT_ONE.kept!;
+    expect(n).toBe(2);
+    await keeps({ [idOfFix(2)]: message });
+
+    // An action on another card reads the chat again: the reason stays.
+    api.undoChange.mockResolvedValue({ attachmentId: "a1", changeId: "c1", status: "undone", canvas: [] });
+    const reads = api.getSession.mock.calls.length;
+    await clicks("undo-change");
+    expect(api.getSession).toHaveBeenCalledTimes(reads + 1);
+    await keeps({ [idOfFix(2)]: message });
+
+    // Someone else undid fix 2 since: the next read leaves its reason nothing to say.
+    card = cardAfter(UNDO_ALL);
+    await clicks("undo-change");
+    await keeps({});
+  });
+
+  it("of all that is refused keeps why on the card, in place of what its fixes' own Undos were told, until a fix is asked for", async () => {
+    await opened();
+    api.undoChange.mockRejectedValueOnce(refusal(buildsOn));
+    await clicks("undo-fix-2");
+    await keeps({ [idOfFix(2)]: buildsOn });
+
+    const why = "This dataflow could not be written. Nothing was undone.";
+    api.undoChange.mockRejectedValueOnce(refusal(why));
+    await clicks("undo-fixes");
+    await keeps({ [SEVEN_FIXES.changeId]: why });
+
+    api.undoChange.mockImplementationOnce(async () => {
+      card = cardAfter(UNDO_ONE);
+      return answerTo(UNDO_ONE);
+    });
+    await clicks("undo-fix-5");
+    await keeps({});
+    expect(events).toEqual(landed);
   });
 });
 

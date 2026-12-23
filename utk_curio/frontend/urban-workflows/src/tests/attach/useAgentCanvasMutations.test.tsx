@@ -91,6 +91,7 @@ import {
   notifyAgentChangesLanded,
   subscribeAgentCanvasMutations,
 } from "../../services/agents";
+import { NODE as NODE_OF_THE_NETWORK, SAVE_ON, SAVE_UNDONE } from "../_support/networkChanges";
 
 const Host: React.FC = () => {
   useAgentCanvasMutations();
@@ -1077,5 +1078,62 @@ describe("dashboard-pins-applied (the View Analyst's dashboard.write, and its Un
     } finally {
       jest.useRealTimers();
     }
+  });
+});
+
+describe("node-save-output-applied (the Network Fixer's save, and its Undo)", () => {
+  /** The Map Editor the save is of, with what its data held before. */
+  const editor = { id: NODE_OF_THE_NETWORK.id, data: { nodeId: NODE_OF_THE_NETWORK.id, title: NODE_OF_THE_NETWORK.name } };
+
+  it("on a canvas no doc binds, the node's Save output turns on, and off again at the Undo, an edit each", () => {
+    mockGetNodes.mockReturnValue([{ id: "other", data: {} }, editor]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(SAVE_ON, true);
+    });
+    expect(mockUpdateDataNode.mock.calls).toEqual([[editor.id, { ...editor.data, saveOutputDataset: true }]]);
+    expect(mockMarkDirty).toHaveBeenCalledTimes(1);
+
+    mockGetNodes.mockReturnValue([{ ...editor, data: { ...editor.data, saveOutputDataset: true } }]);
+    act(() => {
+      notifyAgentChangesLanded(SAVE_UNDONE.canvas, true, true);
+    });
+    expect(mockUpdateDataNode).toHaveBeenLastCalledWith(editor.id, { ...editor.data, saveOutputDataset: false });
+    expect(mockMarkDirty).toHaveBeenCalledTimes(2);
+  });
+
+  it("records nothing of the output the node holds, which was made before the change: its next run keeps one", () => {
+    mockGetNodes.mockReturnValue([editor]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(SAVE_ON, true);
+    });
+    expect(mockUpdateDataNode).toHaveBeenCalledTimes(1);
+    expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+  });
+
+  it("on a canvas the doc binds, nothing is written again, in the tab that asked as in the others: the doc brings it", () => {
+    mockBound.current = true;
+    mockGetNodes.mockReturnValue([editor]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(SAVE_ON);
+      notifyAgentChangesLanded(SAVE_ON, true);
+      notifyAgentChangesLanded(SAVE_UNDONE.canvas, true, true);
+    });
+    expect(mockUpdateDataNode).not.toHaveBeenCalled();
+    expect(mockMarkDirty).not.toHaveBeenCalled();
+    expect(mockRecordOutputsSoon).not.toHaveBeenCalled();
+  });
+
+  it("a node no longer on the canvas is no edit, and inserts none", () => {
+    mockGetNodes.mockReturnValue([{ id: "other", data: {} }]);
+    render(<Host />);
+    act(() => {
+      notifyAgentChangesLanded(SAVE_ON, true);
+    });
+    expect(mockUpdateDataNode).not.toHaveBeenCalled();
+    expect(mockMarkDirty).not.toHaveBeenCalled();
+    expect(mockCreateCodeNode).not.toHaveBeenCalled();
   });
 });

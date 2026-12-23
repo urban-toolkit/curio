@@ -28,6 +28,7 @@ from utk_curio.backend.app.agents.application.proposals import cards as agents_c
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.application.proposals import dashboard_writes as agents_dashboard_writes
 from utk_curio.backend.app.agents.application.proposals import duplicates as agents_duplicates
+from utk_curio.backend.app.agents.application.proposals import network_fixes as agents_network_fixes
 from utk_curio.backend.app.agents.application.proposals import plans as agents_plans
 from utk_curio.backend.app.agents.application.proposals import store as agents_store
 from utk_curio.backend.app.agents.application.proposals import view_selects as agents_view_selects
@@ -560,6 +561,8 @@ def _mint_proposal(
         return agents_dashboard_writes.mint(user_key, project_id, loop_ctx, req)
     if tool == agents_view_selects.TOOL:
         return agents_view_selects.mint(user_key, project_id, loop_ctx, req)
+    if tool == agents_network_fixes.TOOL:
+        return agents_network_fixes.mint(user_key, project_id, loop_ctx, req)
     if tool == "node.content.write":
         return _mint_node_content_write(user_key, project_id, loop_ctx, req)
     if tool == "node.settings.write":
