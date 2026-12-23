@@ -149,11 +149,12 @@ def test_a_removed_node_goes_with_its_file_and_its_connections(curio, two_folder
     (theirs / "dataflow.json").write_text(json.dumps({**graph, "nodes": graph["nodes"][1:]}), encoding="utf-8")
     removed, added = ["  Roofs: removed", "  Roofs -> Roofs: removed"], ["  City roofs: added", "  City roofs -> Roofs: added"]
     if pushes == 2:
-        assert curio("push", "theirs")[1].splitlines() == ["Pushed:", *removed]
+        code, said = curio("push", "theirs")
+        assert (code, said.splitlines()) == (0, ["Pushed:", *removed])
     curio("add", "theirs", "python-computation", "City roofs")
     assert curio("connect", "theirs", "City roofs", "Roofs") == (0, "Roofs reads City roofs as input_0\n")
-    said = curio("push", "theirs")[1].splitlines()
-    assert sorted(said[1:]) == sorted(added if pushes == 2 else removed + added), said
+    code, said = curio("push", "theirs")
+    assert (code, sorted(said.splitlines()[1:])) == (0, sorted(added if pushes == 2 else removed + added)), said
 
     curio("pull", "mine")
     assert sorted(path.name for path in mine.iterdir()) == [
