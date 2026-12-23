@@ -99,7 +99,7 @@ Engines: python.
 
 Hands on its input with edits applied to the features of its layers: a Map Editor node's code is one such call, which the node writes from its edits.
 
-- `value`: the input: an Autark node's layers, a table, or a tuple, a list or a dict of tables and rasters.
+- `value`: the input: an Autark node's layers, or tables and rasters.
 - `edits`: the edits, in the order they were made, each a dict with an `op`, the features it applies to and, for an op that writes, a `column` and a `value`.
 - `key`: the column whose values identify a feature, such as `osm_id` or `building_id`.
 - `layer`: the layer an edit that names none applies to.
