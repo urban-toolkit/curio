@@ -378,9 +378,9 @@ def test_a_published_dataset_keeps_its_files_once_its_publishers_go(client, peop
 
 
 def test_the_sweep_keeps_the_copys_files_while_the_copy_records_them(client, people, draw):
-    """The sweep keeps bob's copy's files past a week, once no kept output
-    names them, since his copy records them, and takes them once no dataset
-    of his does."""
+    """The sweep keeps bob's copy's files past a week, once alice drew
+    again and no kept output names them, since his copy records them, and
+    takes them once no dataset of his does."""
     import shutil
     from datetime import timedelta
 
@@ -390,6 +390,7 @@ def test_the_sweep_keeps_the_copys_files_while_the_copy_records_them(client, peo
     alice = _published_by_alice(client, people, draw)
     copy = _added_by_bob(client, people, alice.published)
     assert _reads(client, people.tokens["bob"], alice.row["image_url"], "red"), "bob's copy reads no overlay"
+    _draw(client, draw, people.tokens["alice"], alice.project, "blue")
 
     a_week_on = time.time() + 8 * 24 * 3600
     kept.prune(now=naive_utc_now() + timedelta(days=8))
@@ -456,7 +457,7 @@ def test_the_copys_delete_takes_its_files_once_the_publisher_unpublishes(client,
     """While alice's dataset is published, bob's copy is a copy of the shared
     catalog's, which the Data Catalog never offers to delete. Once she
     unpublishes it, bob's delete takes his copy, and its files go once no
-    kept output names them."""
+    kept output names them, a week after she drew again."""
     from datetime import timedelta
 
     from utk_curio.backend.app.runs import kept
@@ -470,6 +471,7 @@ def test_the_copys_delete_takes_its_files_once_the_publisher_unpublishes(client,
 
     resp = client.delete(f"/api/datasets/{copy['id']}", headers=auth_headers(people.tokens["bob"]))
     assert resp.status_code == 200, resp.get_data(as_text=True)
+    _draw(client, draw, people.tokens["alice"], alice.project, "blue")
     kept.prune(now=naive_utc_now() + timedelta(days=8))
     kept.sweep_kept_media(now=time.time() + 8 * 24 * 3600)
     assert _read(client, people.tokens["bob"], alice.row["image_url"]).status_code == 404, (
@@ -523,7 +525,7 @@ def test_a_hosted_guests_add_reads_its_files_and_keeps_them_when_the_server_star
     which drops only what a guest uploaded or downloaded
     (``user_store.drop_uploads``). So its files are the account's too, not in
     the guest's own folder, which the start clears: after the start and a
-    week's sweep, another guest reads them."""
+    week's sweep, once alice drew again, another guest reads them."""
     from datetime import timedelta
 
     from utk_curio.backend import config
@@ -558,6 +560,7 @@ def test_a_hosted_guests_add_reads_its_files_and_keeps_them_when_the_server_star
     shown = _read(client, adder, photo)
     assert shown.status_code == 200, f"the guest's add reads no photo of alice's collection: {shown.status_code}"
 
+    _draw(client, draw, people.tokens["alice"], alice.project, "blue")
     visitor_copies.drop_all()
     kept.prune(now=naive_utc_now() + timedelta(days=8))
     kept.sweep_kept_media(now=time.time() + 8 * 24 * 3600)

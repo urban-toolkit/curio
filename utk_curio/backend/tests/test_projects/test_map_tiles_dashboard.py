@@ -138,18 +138,20 @@ def test_a_page_gets_no_link_to_an_output_no_card_reads(client, alice, flow, san
 
 def test_a_card_draws_from_the_saved_output_once_the_kept_one_is_gone(client, alice, flow, sandbox):
     """An output the owner's run kept for its 7 days, and saved: the saved
-    file is opened first, and draws after them."""
+    file is opened first, and draws after them, once a later run took its
+    place."""
     user, _token = alice
     saved = tiles.save(sandbox, user, flow, tiles.Output("flood"))
     (path,) = sandbox.saved
-    session = tiles.keep(sandbox, flow, tiles.Output(saved), made_by="owner", private_to=kept.OWNER_ONLY, days=8)
+    session = tiles.keep(sandbox, flow, tiles.Output(saved), made_by="owner", private_to=kept.OWNER_ONLY, days=9)
+    tiles.keep(sandbox, flow, tiles.Output("later"), made_by="owner", private_to=kept.OWNER_ONLY, days=8)
 
     before = tiles.link(client, _dashboard(flow), saved)
     kept.prune()
     del sandbox.made[(session, saved)]
     after = tiles.link(client, _dashboard(flow), saved)
 
-    assert KeptStepOutput.query.count() == 0
+    assert [entry.output_path for entry in KeptStepOutput.query] == ["later"]
     assert [(opening.savedPath, opening.session) for opening in sandbox.openings] == [(path, None)] * 2
     for link in (before, after):
         assert client.get(tiles.tile_url(link["urlTemplate"])).data == tiles.picture("flood")

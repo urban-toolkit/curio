@@ -1,4 +1,4 @@
-"""An invited editor's results are kept 7 days, as his.
+"""An invited editor's results are kept 7 days, and each node's last one longer, as his.
 
 alice owns a dataflow and invited bob to edit it; carol was never invited. A
 play of bob's on her dataflow, as each step of his run on the server, runs in
@@ -7,10 +7,11 @@ kept, or one the dataflow saved. Its output is then kept 7 days as his
 (``made_by`` editor, private to his account), and read under any of his
 sign-ins, on the dataflow's routes and on those that name none, by no one
 else: alice and carol read under their own sign-ins. None of alice's kept
-outputs reaches his kept session. His kept outputs live their days and are
-bounded by them alone, as alice's are, and a dashboard viewer's run is handed
-none of them through a wrapper. He reopens her dataflow with the results his
-runs kept, one something changed since marked out of date.
+outputs reaches his kept session. His kept outputs live their days, and each
+node's last one for as long as he edits the dataflow, bounded by no budget, as
+alice's are, and a dashboard viewer's run is handed none of them through a
+wrapper. He reopens her dataflow with the results his runs kept, one something
+changed since marked out of date.
 
 The sandbox is a fake, as in ``test_owner_runs_kept.py``. The tests name only
 what main has, so each fails there at its own assertion.
@@ -285,27 +286,37 @@ def test_an_editors_play_on_a_saved_output_her_run_made_is_kept_as_his(client, d
     }
 
 
-def test_an_editors_kept_outputs_live_their_days_bounded_by_them_alone(app, client, db, people, monkeypatch):
+def test_an_editors_kept_outputs_live_their_days_and_the_last_while_he_edits(app, client, db, people, monkeypatch):
     """A tab's own output lives an hour and the viewers' share a budget; his,
-    as alice's, live their 7 days, whatever their size."""
+    as alice's, live their 7 days, whatever their size, and each node's last
+    one stays past them, hers and his apart, until he no longer edits her
+    dataflow."""
+    from utk_curio.backend.app.projects import access
+
     project_id = _alices(client, people)
     monkeypatch.setattr(kept, "MAX_KEPT_BYTES", 100)
     monkeypatch.setattr(kept, "forget_sessions", lambda sessions: None)
     now = naive_utc_now()
     his = f"account:{people.bob.id}"
-    for node, made in (
-        ("two-hours-old", now - timedelta(hours=2)),
-        ("eight-days-old", now - timedelta(days=8)),
-        ("big", now - timedelta(minutes=10)),
-        ("bigger", now - timedelta(minutes=9)),
+    for path, node, made in (
+        ("two-hours-old", "lately", now - timedelta(hours=2)),
+        ("nine-days-old", "a", now - timedelta(days=9)),
+        ("eight-days-old", "a", now - timedelta(days=8)),
+        ("big", "b", now - timedelta(minutes=10)),
+        ("bigger", "b", now - timedelta(minutes=9)),
     ):
-        db.session.add(_entry(project_id, node, made=made, private_to=his, made_by="editor", size=60))
+        db.session.add(_entry(project_id, node, made=made, private_to=his, made_by="editor", size=60, path=path))
+    hers = _entry(project_id, "a", made=now - timedelta(days=20), private_to=None, made_by="owner", path="hers")
+    db.session.add(hers)
     db.session.commit()
 
-    kept.prune(now)
+    def left_by_a_sweep() -> set:
+        kept.prune(now)
+        return {e.output_path for e in KeptStepOutput.query.filter_by(project_id=project_id)}
 
-    left = {e.node_id for e in KeptStepOutput.query.filter_by(project_id=project_id)}
-    assert left == {"two-hours-old", "big", "bigger"}
+    assert left_by_a_sweep() == {"two-hours-old", "eight-days-old", "big", "bigger", "hers"}
+    access.remove_editor(people.alice, project_id, people.bob.id)
+    assert left_by_a_sweep() == {"two-hours-old", "big", "bigger", "hers"}
 
 
 def test_a_viewers_run_is_handed_no_editors_kept_output_through_a_wrapper(client, db, people):

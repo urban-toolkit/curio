@@ -2052,8 +2052,8 @@ _LEFTOVER_BUNDLES = "bundles"
 #: How many rows one ``DELETE`` names.
 _DELETE_BATCH = 500
 #: How much longer than the rest a kept run's rows are left to their entries,
-#: which go when their days are up and take the rows with them; a row whose
-#: entry was never written, or whose forget failed, goes this much later.
+#: which take the rows with them as they go; a row whose entry was never
+#: written, or whose forget failed, goes this much later.
 _KEPT_MARGIN_MS = 24 * 3600 * 1000
 
 
@@ -2097,11 +2097,12 @@ def _older_than(path: Path, cutoff_ms) -> bool:
     return max(status.st_mtime, status.st_ctime) * 1000 < cutoff_ms
 
 
-def forget_made_before(cutoff_ms) -> int:
+def forget_made_before(cutoff_ms, keep=()) -> int:
     """Delete what the store holds that was made before *cutoff_ms*. A kept
     run's artifacts (``common/kept_sessions.py``) go with their entries, so
-    they are left a day longer (:data:`_KEPT_MARGIN_MS`), and then go too:
-    no entry outlives that. Returns how many rows went.
+    they are left a day longer (:data:`_KEPT_MARGIN_MS`), and then go too, but
+    those of the sessions *keep*, whose entries outlive that. Returns how many
+    rows went.
 
     - An artifact goes with its row: by the time in its id, and a part of a
       tuple, list or dict output by its whole output's, so a bundle goes whole.
@@ -2151,12 +2152,13 @@ def forget_made_before(cutoff_ms) -> int:
                 art_id = holder[art_id]
             return art_id
 
-        going = set()
+        going, staying = set(), set(keep)
         for art_id, *_rest in rows:
             art_id = str(art_id)
             top = whole(art_id)
-            kept = is_kept_session(sessions.get(top)) or is_kept_session(sessions.get(art_id))
-            if _made_before(top, cutoff_ms - _KEPT_MARGIN_MS if kept else cutoff_ms):
+            made_in = {sessions.get(top), sessions.get(art_id)}
+            kept = any(is_kept_session(session) for session in made_in)
+            if not made_in & staying and _made_before(top, cutoff_ms - _KEPT_MARGIN_MS if kept else cutoff_ms):
                 going.add(art_id)
         ordered = sorted(going)
         for start in range(0, len(ordered), _DELETE_BATCH):

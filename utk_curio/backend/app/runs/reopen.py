@@ -14,8 +14,9 @@ and it holds Curio's version and every package, so a result nothing in the
 dataflow changed can be under another key. Then what made it tells
 (``kept.made_from``). A node with neither shows its saved output, and one
 with no saved output either, or whose saved output a run made from something
-else, the last result it was run to, marked out of date (``OutputRef.stale``).
-Past the kept outputs' days every node shows its saved output.
+else or before its last result, that last result, marked out of date
+(``OutputRef.stale``). Each node's last result stays past the kept outputs'
+days (``kept._lasting``).
 
 The nodes are walked in a run's order (``run_engine.plan_run``), so a node's
 input is what the nodes above it show: one a run forwards hands its input on,
@@ -56,6 +57,19 @@ def _datasets_by_node(codes: dict, project_id: str, owner) -> dict:
         )
         for node_id, ids in named.items()
     }
+
+
+def _ran_since(last, saved, by_name: dict) -> bool:
+    """Whether a node ran to *last*, its last result, or reused it, after its
+    output *saved* was made, whose own kept output is gone from *by_name* with
+    what made it."""
+    from utk_curio.backend.app.projects.services import _is_newer, _produced_at
+    from utk_curio.backend.app.runs.service import _iso
+
+    return (
+        last is not None and saved.filename not in by_name
+        and _is_newer(_iso(last.used_at), _produced_at(saved.filename))
+    )
 
 
 def last_results(
@@ -119,7 +133,7 @@ def last_results(
     datasets = _datasets_by_node(codes, project_id, keyer)
     # An editor's runs key with the owner's packages and his own, as they run.
     packages = kept.packages_key(user_key, keyer_key)
-    # The newest of each, the entries being so ordered.
+    # The last made or reused of each, the entries being so ordered.
     by_key, by_made, last = {}, {}, {}
     for entry in entries:
         by_key.setdefault(entry.step_key, entry)
@@ -161,7 +175,10 @@ def last_results(
                 ]
                 key = kept.call_key(call, packages=packages, node_type=step.node_type, datasets=datasets[node_id])
                 entry = by_key.get(key) or by_made.get(now[0])
-            if entry is None and ref is not None and not all(kept.changed(made.get(ref.filename), by) for by in now):
+            if entry is None and ref is not None and not (
+                all(kept.changed(made.get(ref.filename), by) for by in now)
+                or _ran_since(last.get(node_id), ref, by_name)
+            ):
                 if stale or step.role == "run":
                     outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
                 continue

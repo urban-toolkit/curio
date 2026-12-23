@@ -9,7 +9,9 @@ dataflow's routes, and the runs of an editor the owner invited, whose outputs
 are his: kept for his account alone (:func:`account_private`), read under any
 of his sign-ins and by no one else. Each output is kept for :data:`KEPT_DAYS`
 after it was made, under a key of what made it (:func:`step_key`); past that
-time it goes, and the next run that needs it makes it again. An output kept
+time it goes, and the next run that needs it makes it again. The last result
+of each node, the owner's and an editor's, stays past it, for a canvas to open
+with, while the dataflow has the node (:func:`_lasting`). An output kept
 replaces what earlier runs kept of the same node under the same key, by the
 same maker for the same reader (:func:`keep`), which still serve every read
 they served for :data:`REPLACED_HOURS` and go at the first sweep after: a
@@ -27,9 +29,9 @@ nothing changed runs nothing and keeps nothing new. A step whose inputs ran
 again reads new artifacts, so its key is new and its output kept beside the
 last one's. Each dataflow
 keeps at most :data:`MAX_KEPT_BYTES` of what its viewers made, the files
-their steps derived counted in; past it the least recently used go. What the
-owner's and the editors' runs made (``made_by``) is bounded by its days alone:
-their open canvases show it. An output goes with its artifacts: the sandbox
+their steps derived counted in; past it the least recently used go. No budget
+bounds what the owner's and the editors' runs made (``made_by``): their open
+canvases show it. An output goes with its artifacts: the sandbox
 forgets the session that made them (``common/kept_sessions.py``). The files a
 run derived, in its own folder (``media_dirs.derived_root``), go once no kept
 output names the folder (its run's, or a later step's that read it and so may
@@ -48,7 +50,8 @@ One the owner's keys made, or one made from it, is the owner's alone
 
 The same sweep empties the sandbox's store of what it made more than
 :data:`KEPT_DAYS` ago that no kept output holds (:func:`sweep_store`), so the
-shared data directory holds at most that many days of results.
+shared data directory holds at most that many days of results, and each node's
+last.
 """
 from __future__ import annotations
 
@@ -63,7 +66,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import event
-from sqlalchemy.orm import object_session
+from sqlalchemy.orm import aliased, object_session
 
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
@@ -73,7 +76,8 @@ from utk_curio.backend.extensions import commit_with_retry, db
 log = logging.getLogger(__name__)
 
 #: How long a kept output serves the runs that need it, from when it was made;
-#: then it goes, and the next run that needs it makes it again.
+#: then it goes, unless it is its node's last result (:func:`_lasting`), and the
+#: next run that needs it makes it again.
 KEPT_DAYS = 7
 #: How often the kept outputs past their time are swept, with no run to sweep them.
 PRUNE_INTERVAL_HOURS = 6
@@ -91,7 +95,7 @@ MAX_KEPT_BYTES = 2 * 1024 ** 3
 MADE_BY_OWNER = "owner"
 MADE_BY_EDITOR = "editor"
 MADE_BY_VIEWER = "viewer"
-#: The makers whose outputs are bounded by their days alone, private or not.
+#: The makers whose outputs no budget bounds, private or not.
 _FOR_THEIR_DAYS = (MADE_BY_OWNER, MADE_BY_EDITOR)
 #: The ``private_to`` of an output the owner's keys made, or one made from
 #: such an output: never a digest, so no run token, and so no viewer, reads
@@ -423,6 +427,32 @@ def _alive(now):
     )
 
 
+def _lasting(now):
+    """The kept outputs that are not to go yet: those within their time
+    (:func:`_alive`), and each node's last result, the one the owner's runs
+    made or reused last (``used_at``) while the dataflow is there, or an
+    editor's while he edits it. One whose place a later result took lasts
+    :data:`REPLACED_HOURS` more, for the pages and runs that read it. Past
+    its time a last result opens on a canvas and is read by the runs below it;
+    no run answers with it (:func:`_kept_entry`), and no dashboard shows it
+    (:func:`readable_output`)."""
+    from utk_curio.backend.app.projects.models import ProjectEditor
+
+    later = aliased(KeptStepOutput)
+    owner_opens = db.and_(KeptStepOutput.made_by == MADE_BY_OWNER, KeptStepOutput.project.has())
+    editor_opens = db.exists().where(
+        ProjectEditor.project_id == KeptStepOutput.project_id,
+        KeptStepOutput.private_to == db.literal(account_private("")) + db.cast(ProjectEditor.user_id, db.String),
+    )
+    followed = db.exists().where(
+        later.project_id == KeptStepOutput.project_id, later.node_id == KeptStepOutput.node_id,
+        later.made_by == KeptStepOutput.made_by,
+        db.or_(later.made_by == MADE_BY_OWNER, later.private_to == KeptStepOutput.private_to),
+        later.used_at > KeptStepOutput.used_at, later.used_at <= now - timedelta(hours=REPLACED_HOURS),
+    )
+    return db.or_(_alive(now), db.and_(db.or_(owner_opens, editor_opens), db.not_(followed)))
+
+
 def _newest_holding(query, name: str, made_by: Optional[str] = MADE_BY_OWNER) -> Optional[KeptStepOutput]:
     """The newest live entry of *query* that *made_by* kept, anyone for None,
     and that holds the artifact *name*, or None."""
@@ -434,7 +464,7 @@ def _newest_holding(query, name: str, made_by: Optional[str] = MADE_BY_OWNER) ->
             KeptStepOutput.output_path == name,
             KeptStepOutput.artifact_ids.contains(json.dumps(name)),
         ))
-        .filter(_alive(now))
+        .filter(_lasting(now))
         .order_by(KeptStepOutput.created_at.desc())
         .all()
     ):
@@ -484,12 +514,9 @@ def editor_entry(project_id: str, user_id, name: str) -> Optional[KeptStepOutput
 
 
 def _newest_first(query) -> list:
-    """The live outputs of *query* that no later run replaced, the newest
-    first. Read only: nothing is touched, since they are bounded by their
-    days alone."""
-    return (
-        query.filter(_alive(naive_utc_now()), _not_replaced()).order_by(KeptStepOutput.created_at.desc()).all()
-    )
+    """The live outputs of *query* that no later run replaced, the last
+    made or reused first. Read only: nothing is touched."""
+    return query.filter(_lasting(naive_utc_now()), _not_replaced()).order_by(KeptStepOutput.used_at.desc()).all()
 
 
 def editor_outputs(project_id: str, user_id) -> list:
@@ -659,7 +686,8 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
     """The newest output kept under *key* that this run may read, a shared one
     or one private to *private_to*, live and not replaced, or None; with
     *made_by*, only one that maker's runs kept, and with *node_id* only one of
-    that node. Touches it, so it is the last to go."""
+    that node. Touches it, so it is the last to go; a viewer's read of the
+    owner's does not make it her node's last result (:func:`_lasting`)."""
     now = naive_utc_now()
     readable = KeptStepOutput.private_to.is_(None)
     if private_to is not None:
@@ -675,8 +703,8 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
         .order_by(KeptStepOutput.created_at.desc())
         .first()
     )
-    if entry is None:
-        return None
+    if entry is None or (made_by is None and entry.made_by == MADE_BY_OWNER):
+        return entry
     entry_id = entry.id
 
     def _touch():
@@ -759,9 +787,9 @@ def keep(
     session's; None, a folder whose size was not read whole
     (``media_dirs.kept_bytes``), counts as more than :data:`MAX_KEPT_BYTES`.
 
-    An output of a maker whose outputs that budget bounds (a viewer's; the
-    owner's and an editor's are bounded by their days, :data:`_FOR_THEIR_DAYS`)
-    whose size alone is more is not kept, so no other output goes for it
+    An output of a maker whose outputs that budget bounds (a viewer's, not the
+    owner's or an editor's, :data:`_FOR_THEIR_DAYS`) whose size alone is more
+    is not kept, so no other output goes for it
     (:func:`prune`): None, and its caller forgets its session and its run's
     folder once nothing reads them (:func:`forget_unkept`).
 
@@ -1291,15 +1319,16 @@ def readable_output(project_id: str, file_name: str, token: Optional[str]) -> Ke
 
 def prune(now=None) -> int:
     """Drop the kept outputs past their time (:data:`KEPT_DAYS`, or
-    :data:`TAB_OWN_HOURS` for a tab's own), those a later run of their step
-    replaced :data:`REPLACED_HOURS` or more ago (:func:`keep`), and, on a
+    :data:`TAB_OWN_HOURS` for a tab's own) but each node's last result
+    (:func:`_lasting`), those a later run of their step replaced
+    :data:`REPLACED_HOURS` or more ago (:func:`keep`), and, on a
     dataflow whose outputs from one maker pass :data:`MAX_KEPT_BYTES`, that
     maker's least recently used until they are under. Their artifacts go with
     them, and so do the files their runs derived (:func:`forget_kept_media`).
     Returns how many went."""
     now = now or naive_utc_now()
     expired = KeptStepOutput.query.filter(db.or_(
-        db.not_(_alive(now)),
+        db.not_(_lasting(now)),
         KeptStepOutput.replaced_at <= now - timedelta(hours=REPLACED_HOURS),
     )).all()
     going = {entry.id: entry for entry in expired}
@@ -1311,8 +1340,8 @@ def prune(now=None) -> int:
     )
     for project_id, made_by, total in totals:
         if made_by in _FOR_THEIR_DAYS:
-            # Bounded by its days alone: the owner's or the editor's open
-            # canvas shows it.
+            # No budget bounds it: the owner's or the editor's open canvas
+            # shows it.
             continue
         total = int(total or 0) - sum(
             e.size_bytes for e in going.values() if e.project_id == project_id and e.made_by == made_by
@@ -1339,16 +1368,50 @@ def prune_quietly() -> None:
         log.exception("could not prune the kept outputs")
 
 
+def _past_their_days(now):
+    """The kept outputs made more than :data:`KEPT_DAYS` ago: after a
+    :func:`prune`, each its node's last result (:func:`_lasting`)."""
+    return KeptStepOutput.query.filter(KeptStepOutput.created_at < now - timedelta(days=KEPT_DAYS))
+
+
+def forget_gone_nodes(now=None) -> int:
+    """Drop the last results past their days of nodes their dataflow no
+    longer has. A dataflow whose file cannot be read keeps them all. Returns
+    how many went."""
+    from utk_curio.backend.app.projects import storage
+
+    past = _past_their_days(now or naive_utc_now()).all()
+    nodes: dict = {}
+    for project_id in {entry.project_id for entry in past}:
+        try:
+            spec = storage.read_spec_file(_media_owner(project_id), project_id).spec
+            nodes[project_id] = {node["id"] for node in spec["dataflow"]["nodes"]}
+        except (OSError, ValueError, LookupError, TypeError):
+            log.warning("could not read the nodes of dataflow %s: its kept outputs stay", project_id)
+    return _drop(e for e in past if e.project_id in nodes and e.node_id not in nodes[e.project_id])
+
+
+def forget_gone_nodes_quietly() -> None:
+    """:func:`forget_gone_nodes`, logging a failure rather than raising it."""
+    try:
+        forget_gone_nodes()
+    except Exception:  # noqa: BLE001 - the next sweep tries again
+        log.exception("could not drop the kept outputs of nodes that are gone")
+
+
 def sweep_store(now=None) -> int:
     """Have the sandbox delete what its store made more than :data:`KEPT_DAYS`
     ago that no kept output holds (``/artifacts/sweep``), and return how many
-    artifacts went. Every run's output is kept that long, saved or not; a saved
-    output is the Data Catalog's file, which keeps it after the store's goes."""
+    artifacts went. Every run's output is kept that long, saved or not, and
+    each node's last result longer: the sandbox is told the sessions of those
+    (``keep``). A saved output is the Data Catalog's file, which keeps it
+    after the store's goes."""
     now = now or naive_utc_now()
     made_before = int((now - timedelta(days=KEPT_DAYS) - datetime(1970, 1, 1)).total_seconds() * 1000)
+    keep_sessions = [entry.session_id for entry in _past_their_days(now)]
     response = sandbox_request(
         "post", "/artifacts/sweep", label="/artifacts/sweep", timeout=STORE_SWEEP_TIMEOUT,
-        data=json.dumps({"madeBefore": made_before}),
+        data=json.dumps({"madeBefore": made_before, "keep": keep_sessions}),
         headers={"Content-Type": "application/json"},
     )
     try:
@@ -1387,6 +1450,7 @@ def start_prune_scheduler(app) -> None:
         try:
             with app.app_context():
                 prune_quietly()
+                forget_gone_nodes_quietly()
                 sweep_store_quietly()
                 sweep_kept_media_quietly()
                 media_grants.open_saved_outputs_quietly()

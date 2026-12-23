@@ -126,8 +126,9 @@ def step_payload(step: DataflowRunStep, current: Optional[dict] = None, *, text=
     the step's output as the node's own.
 
     A run's record stays longer than its outputs: the store keeps an output
-    ``kept.KEPT_DAYS`` (``kept.sweep_store``), so a step that finished before
-    that names no ``outputPath``, and no canvas shows an output that is gone.
+    ``kept.KEPT_DAYS``, a node's last one longer (``kept.sweep_store``), so a
+    step that finished before that names no ``outputPath``, and no canvas shows
+    an output that is gone.
 
     *text*, how the reader reads the run (:func:`_readers_of`), with *ran_by*
     the run's starter, says whether the step's printed text is theirs to

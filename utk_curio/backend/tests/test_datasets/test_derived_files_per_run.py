@@ -159,13 +159,14 @@ def sandbox(monkeypatch, survey):
     return state
 
 
-def _play(client, sandbox, token, project_id, colour, *, save=False):
+def _play(client, sandbox, token, project_id, colour, *, save=False, node="draw"):
     """A Play of Draw in *colour*, as the canvas posts one, on the dataflow
     *project_id*, or on a canvas not saved yet with none: the row it derived,
-    the artifact its output is and its reply."""
+    the artifact its output is and its reply. *node* is another node with
+    Draw's code."""
     body = {
         "code": f"    # node draw\n    # colour {colour}\n    return input_0\n",
-        "nodeType": CODE, "nodeId": "draw",
+        "nodeType": CODE, "nodeId": node,
         "input": {"path": "", "dataType": "str"}, "saveOutputDataset": save,
     }
     if project_id:
@@ -298,8 +299,8 @@ def test_two_plays_of_a_node_with_other_code_keep_a_file_each(client, user_and_t
 def test_a_saved_output_keeps_its_files_when_its_node_runs_again_and_loses_them_with_its_dataset(
     client, user_and_token, sandbox,
 ):
-    """A play saves Draw's red overlay. A later play with other code saves
-    nothing. Past 7 days the kept outputs of both plays go, and the sweep
+    """A play saves Draw's red overlay. Two later plays save nothing. Past
+    7 days the kept outputs of all but the last go, and the sweep
     runs: the saved output's file is as its play drew it, and reads. Its
     Data Catalog delete takes it."""
     from utk_curio.backend.app.runs import kept
@@ -308,6 +309,7 @@ def test_a_saved_output_keeps_its_files_when_its_node_runs_again_and_loses_them_
     project_id = create_project(client, token, name="Overlays")
     saved = _play(client, sandbox, token, project_id, "red", save=True).row
     _play(client, sandbox, token, project_id, "blue")
+    _play(client, sandbox, token, project_id, "red")
 
     assert Path(saved["path"]).read_bytes() == _png(COLOURS["red"]), "a later play wrote over a saved output's file"
     prune_at, sweep_at = _days_later(kept.KEPT_DAYS + 1)
@@ -351,8 +353,9 @@ def test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output
     """A play saves Draw's red overlay. A play with other code whose save
     meets an error reading its rows that says nothing of them, out of open
     files, saves nothing, and its reply says so: the saved output keeps its
-    record, so its file outlives both plays' kept outputs, and the other
-    play's file goes with its own."""
+    record, so its file outlives both plays' kept outputs, which go 7 days on
+    as a third play follows them, and the other play's file goes with its
+    own."""
     import errno
     import os
 
@@ -378,6 +381,7 @@ def test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output
         "a save that could not read its rows changed the records the store holds"
     )
     assert record.read_text(encoding="utf-8") == recorded
+    _play(client, sandbox, token, project_id, "red")
     prune_at, _sweep_at = _days_later(kept.KEPT_DAYS + 1)
     assert kept.prune(now=prune_at) == 2
     assert Path(red.row["path"]).read_bytes() == _png(COLOURS["red"]), "the saved output's file went with a kept output"
@@ -386,6 +390,7 @@ def test_a_play_that_cannot_read_its_rows_now_saves_nothing_and_the_saved_output
 
 
 def test_a_plays_files_go_with_its_kept_output(client, user_and_token, sandbox):
+    """A week on, the last play's stay: they are the node's last result's."""
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import KeptStepOutput
 
@@ -393,11 +398,14 @@ def test_a_plays_files_go_with_its_kept_output(client, user_and_token, sandbox):
     project_id = create_project(client, token, name="Overlays")
     row = _play(client, sandbox, token, project_id, "red").row
     made_at = KeptStepOutput.query.filter_by(project_id=project_id).one().created_at
+    last = _play(client, sandbox, token, project_id, "blue").row
 
     assert kept.prune(now=made_at + timedelta(days=kept.KEPT_DAYS + 1)) == 1
 
     assert not Path(row["path"]).exists(), "the play's overlay outlived its kept output"
     assert _read(client, token, row["image_url"]).status_code == 404
+    kept.sweep_kept_media(now=time.time() + (kept.KEPT_DAYS + 1) * 24 * 3600)
+    assert _reads(client, token, last["image_url"], "blue"), "the node's last result lost its overlay"
 
 
 def test_an_editors_files_go_from_his_media_folder_with_his_kept_output(client, people, sandbox):
@@ -411,10 +419,13 @@ def test_an_editors_files_go_from_his_media_folder_with_his_kept_output(client, 
     assert entry.made_by == kept.MADE_BY_EDITOR, entry.made_by
     drawn = Path(row["path"])
     assert drawn.is_relative_to(media_dirs.media_work_root(str(people.bob.id))), drawn
+    made_at = entry.created_at
+    last = Path(_play(client, sandbox, people.tokens["bob"], project_id, "blue").row["path"])
 
-    assert kept.prune(now=entry.created_at + timedelta(days=kept.KEPT_DAYS + 1)) == 1
+    assert kept.prune(now=made_at + timedelta(days=kept.KEPT_DAYS + 1)) == 1
 
     assert not drawn.exists(), "bob's overlay outlived his kept output"
+    assert last.read_bytes() == _png(COLOURS["blue"]), "bob's last result lost its overlay"
 
 
 def test_an_editors_files_go_from_his_media_folder_with_the_dataflow(client, people, sandbox):
@@ -445,7 +456,8 @@ def test_a_kept_output_that_hands_on_a_saved_outputs_rows_keeps_their_files(clie
     before it, which kept no output. A play of After hands that saved
     output's rows on and keeps its output, which names the folder they name:
     the overlay stays when the saved output is deleted from the Data Catalog,
-    and goes with After's kept output."""
+    and goes with After's kept output, 7 days on, as After ran again with
+    other code."""
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import KeptStepOutput
 
@@ -460,7 +472,9 @@ def test_a_kept_output_that_hands_on_a_saved_outputs_rows_keeps_their_files(clie
     )
     assert _reads(client, token, first.row["image_url"], "red"), _read(client, token, first.row["image_url"]).status_code
 
-    assert kept.prune(now=after.created_at + timedelta(days=kept.KEPT_DAYS + 1)) == 1
+    made_at = after.created_at
+    _play(client, sandbox, token, project_id, "blue", node="after")
+    assert kept.prune(now=made_at + timedelta(days=kept.KEPT_DAYS + 1)) == 1
     assert not Path(first.row["path"]).exists(), "the overlay outlived the last output that named it"
 
 

@@ -1234,12 +1234,14 @@ MIN_SWEEP_AGE_MS = 24 * 3600 * 1000
 @require_sandbox_token
 def artifacts_sweep():
     """Delete what the store holds that was made before ``madeBefore``, epoch
-    milliseconds, and no kept run holds (``parsers.forget_made_before``), then
-    the sources of map tiles that are done with, a raster's whose file went
-    among them (``map_tiles.sweep``). The store's connection is held for the
-    first alone, since the second looks at files."""
+    milliseconds, and no kept run holds (``parsers.forget_made_before``), but
+    what the kept sessions ``keep`` lists made, then the sources of map tiles
+    that are done with, a raster's whose file went among them
+    (``map_tiles.sweep``). The store's connection is held for the first alone,
+    since the second looks at files."""
     import time
 
+    from utk_curio.common.kept_sessions import is_kept_session
     from utk_curio.sandbox.app import map_tiles
     from utk_curio.sandbox.util.parsers import forget_made_before
 
@@ -1249,8 +1251,11 @@ def artifacts_sweep():
         abort(400, "madeBefore must be a time in epoch milliseconds")
     if made_before > int(time.time() * 1000) - MIN_SWEEP_AGE_MS:
         abort(400, "the store keeps what it made in the last day")
+    keep = body.get('keep', [])
+    if not isinstance(keep, list) or not all(is_kept_session(session) for session in keep):
+        abort(400, "keep must list the sessions of kept runs")
     with connection_in_use():
-        forgotten = forget_made_before(made_before)
+        forgotten = forget_made_before(made_before, keep)
     return jsonify({'forgotten': forgotten, 'mapTiles': map_tiles.sweep()})
 
 
