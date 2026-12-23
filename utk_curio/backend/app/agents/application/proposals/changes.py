@@ -46,6 +46,11 @@ writes:
 * a view gets back the agent's selection it held before, or none, as a new
   point, only while it holds the one the agent wrote
   (``view_selects.undo``);
+* the fixes of a network go one at a time, or all that are left, their edits
+  taken out of the list their Map Editor holds, where everyone's other edits
+  stay as they are. A fix stays while the list holds an edit of its own that
+  a person changed, or something after it that builds on it: the change
+  stays applied until its last fix goes (``network_fixes.undo``);
 * settings get their old values back, as a new point, only while they hold
   what the agent set;
 * a plan puts back the dataflow as its first write found it
@@ -70,7 +75,8 @@ created is compared as it reads now, with its code, and its change of the
 setting is a change of the widgets the setting's keys are saved for, put back
 to the values the rule gives them.
 
-Refused, nothing changes, and the answer says who changed it.
+Refused, nothing changes, and the answer says who changed it, or what in the
+list builds on the fix.
 """
 
 from __future__ import annotations
@@ -462,7 +468,16 @@ def _last_by(user_key: str, project_id: str, node_id: str) -> dict | None:
     return (found[-1] or {}).get("by") if found else None
 
 
-def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, user, *, anyway: bool = False) -> dict:
+def _change_or_404(record: dict, change_id: str) -> dict:
+    """The change *change_id* the attachment *record* keeps."""
+    change = next((c for c in record.get("changes") or [] if isinstance(c, dict) and c.get("changeId") == change_id), None)
+    if change is None:
+        raise AgentServiceError(f"change {change_id!r} not found", 404)
+    return change
+
+
+def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, user, *, anyway: bool = False,
+         fix: int | None = None) -> dict:
     """Undo the change *change_id* the attachment's agent made, as *user*'s
     own change, by its kind (the module's docstring). Answers the change's
     new status and the canvas mutations a tab no doc binds takes; refused
@@ -472,16 +487,21 @@ def undo(user_key: str, project_id: str, attachment_id: str, change_id: str, use
     it landed (``plans._undo_plan``): it answers the change as it is,
     applied, with who typed where (``typed``), and changes nothing. *anyway*
     takes the plan away all the same; the change and its card keep who
-    typed where, which the card's Undone line says."""
+    typed where, which the card's Undone line says.
+
+    A change of a network's fixes is undone one *fix*, by its number, at a
+    time, or all that is left of it (``network_fixes.undo``)."""
     spec = agents_spec_reads._live_spec_or_404(user_key, project_id)
     record = agents_spec_reads._record_or_404(spec, attachment_id)
-    change = next((c for c in record.get("changes") or [] if isinstance(c, dict) and c.get("changeId") == change_id), None)
-    if change is None:
-        raise AgentServiceError(f"change {change_id!r} not found", 404)
+    change = _change_or_404(record, change_id)
+    if fix is not None and change["kind"] != NETWORK:
+        raise AgentServiceError("this change has no fixes to undo one at a time", 400)
     if change.get("status") != APPLIED:
         raise AgentServiceError("this change was undone already", 409)
     by = _by(user)
     label = f"Undid {_agent_name(user_key, record)}'s change"
+    if change["kind"] == NETWORK:
+        return agents_network_fixes.undo(user_key, project_id, spec, attachment_id, change, by, label, fix)
     typed: list[dict] = []
     if change["kind"] == PLAN:
         try:

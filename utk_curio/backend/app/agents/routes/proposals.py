@@ -97,13 +97,17 @@ def undo_change(project_id: str, attachment_id: str, change_id: str):
     carries the canvas mutations a canvas no doc binds takes. A plan whose
     nodes people typed into since it landed is not undone: the answer says
     who typed where (``typed``), the change still applied, until the body
-    asks to undo it anyway (``{"anyway": true}``)."""
+    asks to undo it anyway (``{"anyway": true}``). The fixes of a network go
+    one at a time, by their number (``{"fix": 3}``), or all of them."""
     body = request.get_json(silent=True)
-    anyway = isinstance(body, dict) and body.get("anyway") is True
+    body = body if isinstance(body, dict) else {}
+    fix = body.get("fix")
+    if "fix" in body and (not isinstance(fix, int) or isinstance(fix, bool)):
+        return _error("fix is the number of one of the change's fixes", 400)
     try:
         flow = _dataflow(project_id)
         payload = agents_services.undo_change(
-            flow.key, flow.project_id, attachment_id, change_id, g.user, anyway=anyway
+            flow.key, flow.project_id, attachment_id, change_id, g.user, anyway=body.get("anyway") is True, fix=fix
         )
     except projects_repo.NotFoundError:
         return _error("project not found", 404)
