@@ -26,8 +26,8 @@ Built-in trigger's count, and moves no trigger.
 * The second holds the registry's answer back, opens the Data Catalog palette
   and lets the answer in: no trigger moves, and the palette stays open.
 * The third opens the Built-in palette while the answer is held back: it says
-  its nodes are loading, fills in with the tiles when the answer lands, and
-  stays open.
+  its nodes are loading, fills in with a tile for each node of the built-in
+  package, and for no other, when the answer lands, and stays open.
 
 Run::
 
@@ -35,7 +35,9 @@ Run::
 """
 from __future__ import annotations
 
+import json
 import re
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
@@ -45,6 +47,7 @@ from playwright.sync_api import expect
 import pytest
 
 from .utils import (
+    REPO_ROOT,
     open_tools_palette,
     require_owner_view,
     stub_login_and_enter_workflow,
@@ -134,6 +137,12 @@ def _enter_owner_canvas(page, app_frontend, current_server, *, name, username, p
         project_name=project_name,
     )
     require_owner_view(page)
+
+
+def _builtin_nodes() -> list[dict]:
+    """The nodes of the shipped built-in package, as its manifest lists them."""
+    manifest = Path(REPO_ROOT) / "packages" / "curio.builtin@1" / "manifest.json"
+    return json.loads(manifest.read_text(encoding="utf-8"))["templates"]
 
 
 class _ParkedRegistry:
@@ -304,6 +313,14 @@ def test_the_built_in_palette_opened_before_the_registry_answers_fills_in_and_st
         assert in_panel > 0 and page.locator(TILE).count() == in_panel, (
             f"{page.locator(TILE).count()} tiles in the rail, {in_panel} of them in the Built-in panel"
         )
+        # They are the built-in package's nodes, each under its label, and no
+        # other.
+        nodes = _builtin_nodes()
+        expect(panel.locator('[id^="tile-"]')).to_have_count(len(nodes))
+        tiles = panel.locator('[id^="tile-"]').evaluate_all(
+            "(tiles) => tiles.map((tile) => [tile.id, tile.getAttribute('aria-label')])"
+        )
+        assert sorted(tiles) == sorted([f"tile-{node['id']}", node["label"]] for node in nodes)
     finally:
         if parked is not None:
             parked.release()

@@ -30,10 +30,10 @@ inside them. At the dataflow's own settings that is a median flood depth of
 
 The dataflow also weighs the flood against CDC/ATSDR's Social Vulnerability
 Index (SVI), as komar41's FloodRisk example in #914 does: two more Data
-Loading nodes read CDC's census tracts and USGS's waterways, a Data
-Transformation keeps the 28 tracts that NHD's stream and river areas touch, an
-Autark map draws their SVI percentile, and in each scenario one Data
-Transformation averages the depth over each tract's land, which an Autark map
+Loading nodes read CDC's census tracts and USGS's waterways, a Python
+node keeps the 28 tracts that NHD's stream and river areas touch, an
+Autark map draws their SVI percentile, and in each scenario one Python
+node averages the depth over each tract's land, which an Autark map
 in the scenario draws, and a third Raster Calculator over the riverside land
 in each of SCOUT's three periods, the water left out and dry land counted as
 0 m. A Raster Calculator takes the size of the change in depth and a Python

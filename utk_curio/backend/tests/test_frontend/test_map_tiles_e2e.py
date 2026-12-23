@@ -7,7 +7,8 @@ rasters as map tiles"). Here the image is each kind an input can bring:
 - the raster a Python node returns, under streets colored by their width;
 - a small GeoTIFF a Data Loading node takes, alone and under its own credit;
 - the drone photos of a raster collection, side by side, under their
-  footprints and trees;
+  footprints and trees, and alone on Media's Mosaic Map, whose document names
+  its input already;
 - a GeoTIFF of 15,000 by 4,100 cells, more than an Autark map loads at its own
   size, which a Data Loading node takes too.
 
@@ -36,6 +37,7 @@ import re
 import time
 from contextlib import closing
 from io import BytesIO
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
@@ -57,9 +59,10 @@ from .test_agent_view_pictures_e2e import (
     the_picture_sent,
 )
 from .test_autark_map_keys_e2e import _CREDITS_JS, _drawing, _layer
-from .test_dashboard_raster_e2e import _serve_dashboards
+from .test_dashboard_raster_e2e import _pin, _serve_dashboards
 from .test_guests_and_an_editor_on_one_example_e2e import _example
 from .test_map_tile_links_e2e import _account, _ask, _own_collection, _play
+from .test_package_roundtrip_e2e import _expand_package
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
@@ -69,10 +72,14 @@ from .utils import (
     assert_autark_map_drawn,
     autark_map_framing,
     captured_agent_prompts,
+    close_tools_palette,
+    connect_nodes,
     dataset_widget_state,
+    drag_to_canvas,
     frame_nodes,
     named_dataflow,
     node_locator,
+    open_tools_palette,
     play_node,
     play_node_and_wait_for_its_run,
     require_webgpu,
@@ -80,8 +87,11 @@ from .utils import (
     save_node_closeup,
     save_workflow_test_screenshot,
     script_agent_replies,
+    set_canvas_zoom,
     stub_db_login,
     wait_for_changes_kept,
+    wait_for_dataflow_open,
+    wait_for_node_code,
     wait_for_node_done,
 )
 from .utils.node_drawings import _AUTK_MAP_PIXELS_IN_FRAME_JS
@@ -249,16 +259,21 @@ OVER_THE_PHOTOS = [
 #: Whom a collection's files are credited to: the source it was added from and
 #: its publisher.
 PHOTOS_CREDIT = "Example storage, Curio"
+#: Media's map of a collection, by the name the rail gives it, and the document
+#: it opens with.
+MEDIA, MOSAIC_MAP = "curio.media@1", "curio.media/mosaic-map@1"
+MOSAIC_DOCUMENT = Path(REPO_ROOT, "packages", MEDIA, "sources", "mosaic-map.json").read_text(encoding="utf-8")
 #: Why the map of someone who may not have a collection's files leaves them out.
 LEFT_OUT = (
     "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
     "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.")
 
 
-def _shows_the_photos(pixels: np.ndarray, *, photos: bool = True) -> None:
+def _shows_the_photos(pixels: np.ndarray, *, photos: bool = True, footprints: bool = True) -> None:
     """*pixels*, a map's canvas, show the footprints laid over the photos, each
     on its side, or, with no *photos*, over the map's bare background. The trees
-    and the lines around the footprints take a sixth of that place."""
+    and the lines around the footprints take a sixth of that place. With no
+    *footprints*, the photos show alone, with nothing over them."""
     import rasterio
 
     background = pixels[0, 0]
@@ -272,10 +287,11 @@ def _shows_the_photos(pixels: np.ndarray, *, photos: bool = True) -> None:
             with rasterio.open(path) as photo:
                 files.append(photo.read().transpose(1, 2, 0))
         under = np.asarray(Image.fromarray(np.hstack(files)).resize((wide, high), Image.Resampling.BILINEAR))
-    laid = LAID * np.array(YELLOW) + (1 - LAID) * under
+    laid = LAID * np.array(YELLOW) + (1 - LAID) * under if footprints else under
     alike = (np.abs(place - laid).max(axis=2) <= NEAR).mean()
-    assert alike >= 0.7, (
-        f"{alike:.0%} of the footprints' place shows them over {'the photos' if photos else 'the bare map'}, under 70%")
+    least = 0.7 if footprints else 0.8
+    what = f"the footprints over {'the photos' if photos else 'the bare map'}" if footprints else "the photos alone"
+    assert alike >= least, f"{alike:.0%} of the image's place shows {what}, under {least:.0%}"
 
 
 # ---------------------------------------------------------------------------
@@ -311,11 +327,16 @@ def _of_the_areas(name: str, layer: dict, **more) -> dict:
     )
 
 
+def _photos_loader(collection: str, x: int = 0, **more) -> dict:
+    """The Data Loading node that loads *collection*, the drone photos."""
+    code = f'collection = curio_load_collection("{collection}")\n\nreturn collection\n'
+    return _node(IMAGE, LOADING, x, code, saveOutputDataset=True, **more)
+
+
 def _of_the_photos(name: str, collection: str, **more) -> dict:
     """The dataflow *name*, whose map draws the photos of *collection*."""
     return _spec(
-        name, _node(IMAGE, LOADING, 0, f'collection = curio_load_collection("{collection}")\n\nreturn collection\n',
-                    saveOutputDataset=True),
+        name, _photos_loader(collection),
         _map("Trees over the photos", OVER_THE_PHOTOS, title=PHOTOS_TITLE, **more),
         _node(LAYER, PYTHON, 0, TREES_CODE, y=520, saveOutputDataset=True),
     )
@@ -402,11 +423,11 @@ class TileRequests:
         assert not any(part in text for part in parts), f"{what} holds a part of a map tile's signed address"
 
 
-def _open(page, base: str, dataflow: str, role: str) -> None:
-    """Open the canvas of *dataflow*, and wait until its room names this tab its
-    *role*, with the canvas bound to the dataflow's doc."""
+def _open(page, base: str, dataflow: str, role: str, *, holds: str = MAP) -> None:
+    """Open the canvas of *dataflow*, which *holds* a node, and wait until its
+    room names this tab its *role*, with the canvas bound to the dataflow's doc."""
     page.goto(f"{base}/dataflow/{dataflow}", timeout=120000)
-    node_locator(page, MAP).wait_for(timeout=60000)
+    node_locator(page, holds).wait_for(timeout=60000)
     page.locator(f'[data-curio-room-role="{role}"]').wait_for(state="attached", timeout=30000)
     page.wait_for_function("() => !!window.__curio_awareness", timeout=30000)
     require_webgpu(page)
@@ -417,11 +438,11 @@ def _open_dashboard(page, base: str, dataflow: str) -> None:
     page.get_by_test_id("open-dataflow-link").wait_for(state="visible", timeout=45000)
 
 
-def _play_the_map(page, *, timeout_ms: int = 180_000) -> None:
-    """Play the map, and the nodes that feed it first."""
-    frame_nodes(page, [MAP])
-    play_node(page, MAP)
-    wait_for_node_done(page, MAP, node_type="autk-grammar", timeout_ms=timeout_ms)
+def _play_the_map(page, *, node: str = MAP, timeout_ms: int = 180_000) -> None:
+    """Play the map *node*, and the nodes that feed it first."""
+    frame_nodes(page, [node])
+    play_node(page, node)
+    wait_for_node_done(page, node, node_type="autk-grammar", timeout_ms=timeout_ms)
 
 
 def _pixels(png: bytes) -> np.ndarray:
@@ -429,12 +450,12 @@ def _pixels(png: bytes) -> np.ndarray:
     return np.asarray(Image.open(BytesIO(png)).convert("RGB"), "int16")
 
 
-def _canvas_shows(page, shows, what: str) -> None:
-    """*shows*, a check of a canvas's pixels, passes on the map's within 30 s.
-    One that does not leaves the canvas in the report, as *what*."""
+def _canvas_shows(page, shows, what: str, *, node: str = MAP) -> None:
+    """*shows*, a check of a canvas's pixels, passes on that of the map *node*
+    within 30 s. One that does not leaves the canvas in the report, as *what*."""
     deadline = time.monotonic() + 30
     while True:
-        url = page.evaluate(_AUTK_MAP_PIXELS_IN_FRAME_JS, MAP)
+        url = page.evaluate(_AUTK_MAP_PIXELS_IN_FRAME_JS, node)
         assert url, "the node has no map"
         png = base64.b64decode(url.split(",", 1)[1])
         try:
@@ -446,10 +467,11 @@ def _canvas_shows(page, shows, what: str) -> None:
         page.wait_for_timeout(500)
 
 
-def _draws_map_tiles(page, title: str) -> None:
-    """The map draws the tiles of the image *title*, every one it needs, once
-    they have settled. Tiles that were all refused settle too, and are missing."""
-    drawn = _drawing(page, MAP, lambda now: (now.get("tiles") or {}).get("settled"), "map tiles that settle",
+def _draws_map_tiles(page, title: str, *, node: str = MAP) -> None:
+    """The map *node* draws the tiles of the image *title*, every one it needs,
+    once they have settled. Tiles that were all refused settle too, and are
+    missing."""
+    drawn = _drawing(page, node, lambda now: (now.get("tiles") or {}).get("settled"), "map tiles that settle",
                      timeout=60000)
     tiles, layers = drawn["tiles"], [(layer["id"], layer["type"]) for layer in drawn["layers"]]
     assert tiles["title"] == title and (title, "tiles") in layers, (
@@ -458,16 +480,16 @@ def _draws_map_tiles(page, title: str) -> None:
 
 
 def _shows_the_image(page, shows, asked: TileRequests, backend: str, dataflow: str, *, what: str,
-                     title: str = TITLE, credit: str = CREDIT) -> None:
-    """The map shows its image, which passes *shows*, as the map tiles *title*
-    that *backend* served on the path of *dataflow*, framed on it and credited to
-    *credit*, with nothing of Curio's over it."""
-    assert_autark_map_drawn(page, MAP, timeout=120000, attach_as=what)
-    _draws_map_tiles(page, title)
-    _canvas_shows(page, shows, what)
-    problem = autark_map_framing(page, MAP)
+                     title: str = TITLE, credit: str = CREDIT, node: str = MAP) -> None:
+    """The map *node* shows its image, which passes *shows*, as the map tiles
+    *title* that *backend* served on the path of *dataflow*, framed on it and
+    credited to *credit*, with nothing of Curio's over it."""
+    assert_autark_map_drawn(page, node, timeout=120000, attach_as=what)
+    _draws_map_tiles(page, title, node=node)
+    _canvas_shows(page, shows, what, node=node)
+    problem = autark_map_framing(page, node)
     assert problem is None, problem
-    credits = page.evaluate(_CREDITS_JS, MAP)
+    credits = page.evaluate(_CREDITS_JS, node)
     assert credits and credit in credits, f"the map credits {credits!r}, not {credit!r}"
     asked.all_from(backend, dataflow)
 
@@ -592,6 +614,62 @@ def test_a_collections_photos_draw_side_by_side_for_their_owner_and_on_the_dashb
         _open_dashboard(seen, app_frontend.base_url, dataflow)
         _shows_the_image(seen, _shows_the_photos, asked, backend, dataflow, title=PHOTOS_TITLE, credit=PHOTOS_CREDIT,
                          what="a collection's photos on a dashboard, not signed in")
+
+
+def test_medias_mosaic_map_draws_the_photos_of_a_collection_connected_to_it_with_nothing_written(
+    app_frontend: "FrontendPage", current_server: str, page, browser,
+):
+    """Media's Mosaic Map, dragged from the rail's Node Catalog, opens with its
+    own document, which names its input. Connected to a collection and played as
+    it opened, it draws the two photos as one image with nothing over them. Its
+    owner pins it to the dashboard, where a visitor who is not signed in sees
+    the photos too."""
+    backend, base = current_server, app_frontend.base_url
+    page.emulate_media(reduced_motion="reduce")
+    username, token = _account(backend, "mosaic_owner")
+    collection = _own_collection(backend, token)
+    name = "Mosaic Map of a collection"
+    dataflow = _new_dataflow(backend, token, {"name": name, "dataflow": {
+        "name": name, "task": "", "description": "", "packages": [MEDIA, "curio.rasterization@1"], "datasets": [],
+        "nodes": [_photos_loader(collection, x=300, y=300)], "edges": [],
+    }}, collection)
+
+    stub_db_login(page, base, backend, username=username, name="Mosaic Owner")
+    asked = TileRequests(page)
+    _open(page, base, dataflow, "owner", holds=IMAGE)
+    wait_for_dataflow_open(page)
+    open_tools_palette(page, "packages")
+    media = page.locator(f'#packages-palette [data-pkg-palette-coords~="{MEDIA}"]')
+    # An account without the packages a dataflow lists gets them as it opens it.
+    media.wait_for(state="visible", timeout=120000)
+    _expand_package(media)
+    # Half size, so the two nodes and the connection between them fit.
+    set_canvas_zoom(page, 0.5)
+    mosaic = drag_to_canvas(page, media.locator(f'[data-pkg-template-id="{MOSAIC_MAP}"]'), at=(700, 150))
+    close_tools_palette(page, "packages")
+    wait_for_node_code(page, mosaic, MOSAIC_DOCUMENT)
+    set_canvas_zoom(page, 0.5)
+    connect_nodes(page, IMAGE, mosaic)
+    _play_the_map(page, node=mosaic)
+
+    def the_photos_alone(pixels: np.ndarray) -> None:
+        _shows_the_photos(pixels, footprints=False)
+
+    _shows_the_image(page, the_photos_alone, asked, backend, dataflow, title="Basemap", credit=PHOTOS_CREDIT,
+                     what="a collection's photos on Mosaic Map", node=mosaic)
+    save_node_closeup(page, STEM, mosaic, test_name="mosaic_map", still=True, sweep_toasts=True)
+    _pin(page, mosaic)
+    kept = {output["node_id"] for output in save_dataflow(page).get("outputs") or []}
+    assert IMAGE in kept, f"the save kept the outputs of {sorted(kept)}, which the dashboard's map reads"
+    saved = api_json(f"{backend}/api/projects/{dataflow}", token)["spec"]["dataflow"]["nodes"]
+    assert [node["content"] for node in saved if node["id"] == mosaic] == [MOSAIC_DOCUMENT], saved
+
+    with closing(browser.new_context(**WINDOW)) as visitor:
+        seen = visitor.new_page()
+        asked = TileRequests(seen)
+        _open_dashboard(seen, base, dataflow)
+        _shows_the_image(seen, the_photos_alone, asked, backend, dataflow, title="Basemap", credit=PHOTOS_CREDIT,
+                         what="a collection's photos on Mosaic Map on a dashboard, not signed in", node=mosaic)
 
 
 # ---------------------------------------------------------------------------

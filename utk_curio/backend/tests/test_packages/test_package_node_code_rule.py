@@ -40,8 +40,9 @@ runs, so the id is written in the call, and such a function is never handed
 whole. A read of the Data Catalog is one whose item is a dataset or a
 collection.
 
-A Vega-Lite template's source (``.vl.json``) is a spec, not code, so it is
-left out.
+The source of a template that draws with a grammar is a document of that
+grammar, a Vega-Lite chart's ``.vl.json`` or an Autark map's ``.json``, not
+code, so it is left out.
 """
 
 from __future__ import annotations
@@ -57,9 +58,10 @@ from utk_curio.backend.app.packages.domain.package_id import BUILTIN_PACKAGE_ID
 
 REPO = Path(__file__).resolve().parents[4]
 PACKAGES = REPO / "packages"
-#: The source of a template that is code, and of one that is a Vega-Lite spec.
+#: The source of a template that is code, and of one that draws with a grammar,
+#: a document of it, by the template's ``grammarId``.
 CODE_SUFFIX = ".py"
-SPEC_SUFFIX = ".vl.json"
+DOCUMENT_SUFFIXES = {"vega-lite": ".vl.json", "autk-grammar": ".json"}
 #: The casts a widget chip's value may take as an argument.
 CASTS = ("int", "float", "str", "bool")
 #: The function whose tiles Curio downloads before the node runs.
@@ -326,17 +328,21 @@ def test_each_package_nodes_code_is_its_settings_and_one_call(folder, template_i
 
 def test_the_rule_reads_every_shipped_packages_code_but_the_built_in_packages():
     """Each shipped package with a node of Python code is read, the built-in
-    package left out, and every other template's source is a Vega-Lite
-    spec: no other kind of code goes unread."""
+    package left out, and the source of every template that draws with a
+    grammar is a document of that grammar: no other kind of code goes
+    unread."""
     read = {folder for folder, _template, _node_type in TEMPLATES}
     with_code, builtin = set(), set()
     for folder, raw in _manifests():
-        sources = [t["source"] for t in raw.get("templates", []) if isinstance(t.get("source"), str)]
+        sources = [
+            (t["source"], DOCUMENT_SUFFIXES.get(t.get("grammarId"), CODE_SUFFIX))
+            for t in raw.get("templates", []) if isinstance(t.get("source"), str)
+        ]
         if raw["id"] == BUILTIN_PACKAGE_ID:
             builtin.add(folder.name)
             continue
-        assert all(s.endswith((CODE_SUFFIX, SPEC_SUFFIX)) for s in sources), (folder.name, sources)
-        if any(s.endswith(CODE_SUFFIX) for s in sources):
+        assert all(source.endswith(suffix) for source, suffix in sources), (folder.name, sources)
+        if any(suffix == CODE_SUFFIX for _source, suffix in sources):
             with_code.add(folder.name)
     assert builtin and not builtin & read, builtin
     assert read and read == with_code, (read, with_code)

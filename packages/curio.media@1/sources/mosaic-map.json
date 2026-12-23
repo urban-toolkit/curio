@@ -1,0 +1,11 @@
+{
+  "map": {
+    "basemap": {
+      "source": {
+        "urlTemplate": "[!! input_0 !!]",
+        "attribution": ""
+      }
+    },
+    "layerRefs": []
+  }
+}

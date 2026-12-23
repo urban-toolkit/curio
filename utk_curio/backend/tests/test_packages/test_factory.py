@@ -254,6 +254,40 @@ def test_saving_into_curio_weather_scans_the_sources_that_read_their_inputs_thro
     assert deps["pythermalcomfort"] == "^3.9" and deps["rasterstats"] == "^0.20", deps
 
 
+def test_a_code_node_saved_over_a_chart_takes_none_of_its_document_over(tmp_path):
+    """A node saved into a package takes the place of the template of its name
+    and keeps what its draft leaves out (#432). A chart's behavior and grammar
+    would have the page draw a code node's code as a chart's document."""
+    chart = _draft()
+    chart["manifest"]["templates"][0].update(
+        editor="grammar", hasCode=False, hasGrammar=True, behavior="vega", grammarId="vega-lite",
+        bidirectional=True, view={"keyFields": ["/params/*/select/fields"]}, hasProvenance=True,
+    )
+    installed = tmp_path / "ai.test.demo@1"
+    (installed / "sources").mkdir(parents=True)
+    (installed / "manifest.json").write_text(json.dumps(chart["manifest"]), encoding="utf-8")
+    (installed / "sources" / "demo-kind.py").write_text("{}", encoding="utf-8")
+    of_a_document = {"behavior", "grammarId", "bidirectional", "view"}
+
+    def saved(draft):
+        with zipfile.ZipFile(io.BytesIO(build_package_archive(draft, onto=installed).archive)) as zf:
+            [template] = json.loads(zf.read("manifest.json"))["templates"]
+        return template
+
+    code_node = saved(_draft())
+    assert code_node["editor"] == "code"
+    assert not of_a_document & set(code_node), code_node
+    assert code_node["hasProvenance"] is True
+
+    # The chart saved again keeps what its draft leaves out.
+    again = _draft()
+    again["manifest"]["templates"][0].update(editor="grammar", hasCode=False, hasGrammar=True)
+    kept = saved(again)
+    assert {key: kept[key] for key in of_a_document} == {
+        key: chart["manifest"]["templates"][0][key] for key in of_a_document
+    }
+
+
 def test_publish_package_archive_to_catalog_dir(tmp_path):
     root = tmp_path / "catalog"
     archive = build_package_archive(_draft()).archive

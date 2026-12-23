@@ -727,10 +727,13 @@ def test_an_output_that_is_no_raster_is_refused(tmp_path):
     def opened(value, part=None):
         return lambda: _read("map_tiles.open", [value], {"part": part, "name": "it"}, tmp_path)
 
-    images = pd.DataFrame([{"dataset_id": "scenes", "file_id": "0" * 16, "kind": "image"}])
-    for value in ({"a": 1}, [1, 2], "text", 7, pd.DataFrame({"a": [1]}), images):
+    for value in ({"a": 1}, [1, 2], "text", 7, pd.DataFrame({"a": [1]})):
         assert _refusal(opened(value)) == (422, "not-a-raster", (
             "it is neither a raster nor the rows of a raster collection"))
+    # A collection of photos, and a filter that kept no row of a raster collection.
+    images = pd.DataFrame([{"dataset_id": "scenes", "file_id": "0" * 16, "kind": "image"}])
+    for rows in (images, images.assign(kind="raster").iloc[:0]):
+        assert _refusal(opened(rows)) == (422, "not-a-raster", "it has no raster file")
     with rasterio.open(path) as first, rasterio.open(path) as second:
         assert opened((first, second), 1)()[0]["source"]["width"] == 8
         assert _refusal(opened((first, second), 5)) == (404, "not-found", "it has no part 5")

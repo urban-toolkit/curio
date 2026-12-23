@@ -15,11 +15,13 @@ views and the zonal-statistics nodes work on the result as they are.
 | `curio.media/split-audio` | Split Audio | A collection with recordings | One row per window: `level_dbfs` and `peak_dbfs` over all of the recording's channels, `t_s`, `duration_s`, a playable clip in the recording's channels (`audio_url`), and the recording's fields and time |
 | `curio.media/split-video` | Split Video | On the top circle, a collection with videos; on the bottom circle, optional, where to cut: one row per block, with `t_s` (where it starts, in seconds from its video's start) and, if it has them, `end_s` and `video_file_id` | One row per block, a video Simple View plays, re-encoded as H.264 at most **Maximum width** wide, with no sound: `block` (its number in its video), the cut's own columns, `t_s` and `end_s` (where it starts and ends in the video), then the video's fields, position and time, `duration_s`, `fps`, `width` and `height` |
 | `curio.media/mosaic-rasters` | Mosaic Rasters | A raster collection's rows, often filtered | One RASTER: a virtual mosaic of the tiles, which must share their CRS, resolution, bands, data type and no-data value. Where tiles overlap, a tile's no-data pixels show the tile below |
+| `curio.media/mosaic-map` | Mosaic Map | A raster collection's rows, often filtered, or one raster | Its input as it came. The node draws the files its rows name side by side as one image on an Autark map |
 
 ## Settings
 
-Each node's settings are its widgets, which you set in its Widgets tab, pin to
-a dashboard or vary in a scenario; its code reads each by its chip:
+The settings of the video and audio nodes are their widgets, which you set in
+the Widgets tab, pin to a dashboard or vary in a scenario; a node's code reads
+each by its chip:
 
 | Node | Widget | Default | What it sets |
 |---|---|---|---|
@@ -56,11 +58,41 @@ return pd.DataFrame({
 A block's `t_s` is where it starts in its video, so the player linked by time
 reads the time of the video it was cut from.
 
+## A raster collection on a map, or as one raster
+
+**Mosaic Map** shows the collection. It is an [Autark node](../../docs/USAGE.md#autark-node)
+whose map is already written: the map's basemap names the node's input, so the
+files its rows name draw as one image, and the map loads the part in view as you
+move it.
+
+```json
+{
+  "map": {
+    "basemap": {
+      "source": {
+        "urlTemplate": "[!! input_0 !!]",
+        "attribution": ""
+      }
+    },
+    "layerRefs": []
+  }
+}
+```
+
+Edit it as any Autark map. The rows are also a layer: write
+`"layerRefs": [{"dataRef": "[!! input_0 !!]"}]` to draw the files' footprints
+over the image. What the image shows, who sees it and its limits are in
+[Large rasters as map tiles](../../docs/USAGE.md#large-rasters-as-map-tiles).
+
+**Mosaic Rasters** makes one raster of the collection, for a node that reads
+one, such as Raster Calculator or UHVI Zonal Stats.
+
 ## Functions
 
-Each node's code is its settings and the call of one function, which does its
-work. Sample Video Frames and Split Video read a video's frames with
-`read_video_frames`, which node code can call too:
+The code of every node but Mosaic Map, which holds its map, is its settings and
+the call of one function, which does its work. Sample Video Frames and Split
+Video read a video's frames with `read_video_frames`, which node code can call
+too:
 
 | Function | Module | What it does |
 |---|---|---|
@@ -96,7 +128,8 @@ with `read_video_frames`.
 [ Data Loading: noise recordings ] ──► [ Split Audio ] ──► [ Vega-Lite: level over time ]
 [ Data Loading: a walk ] ──► [ Split Video ] ──► [ Simple View: a block per card ]
 [ Python Computation: where each block starts ] ──► [ Split Video's bottom circle ]
-[ Data Loading: orthoimagery ] ──► [ Python Computation: keep one year ] ──► [ Mosaic Rasters ] ──► [ UHVI Zonal Stats ]
+[ Data Loading: orthoimagery ] ──► [ Python Computation: keep one year ] ──► [ Mosaic Map ]
+[ Python Computation: keep one year ] ──► [ Mosaic Rasters ] ──► [ UHVI Zonal Stats ]
 ```
 
 ## Files
@@ -112,6 +145,6 @@ that meets an uncached file says so.
 
 ## Examples
 
-- [Storage: orthorectified imagery](../../docs/examples/18-storage-orthorectified-imagery.md) runs Mosaic Rasters on one year's tiles.
+- [Storage: orthorectified imagery](../../docs/examples/18-storage-orthorectified-imagery.md) draws one year's photos on Mosaic Map, with their footprints over them.
 - [Storage: photos and videos](../../docs/examples/21-storage-photos-and-videos.md) runs Sample Video Frames on a survey's video.
 - [Storage: audio recordings](../../docs/examples/22-storage-audio-recordings.md) runs Split Audio and charts the levels.
