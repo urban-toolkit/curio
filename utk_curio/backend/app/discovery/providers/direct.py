@@ -31,6 +31,7 @@ from utk_curio.backend.app.discovery.domain.resource import (
     SearchQuery,
 )
 from utk_curio.backend.app.discovery.providers.base import BaseProvider
+from utk_curio.backend.app.discovery.providers.socrata import current_link
 
 #: An https URL. Deliberately not a precise URL grammar: the real check is
 #: ``egress.check_url``, which resolves the host and applies the address
@@ -105,7 +106,7 @@ class DirectProvider(BaseProvider):
                     "download it without an Area"
                 )
             return DownloadTarget(url=url, declared_format=chosen, filename_hint=name, area=tuple(area["box"]))
-        return DownloadTarget(url=url, declared_format=chosen, filename_hint=name)
+        return DownloadTarget(url=current_link(url), declared_format=chosen, filename_hint=name)
 
 
 def _filename(url: str) -> str:

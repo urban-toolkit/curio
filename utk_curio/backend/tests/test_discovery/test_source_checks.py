@@ -29,7 +29,7 @@ from utk_curio.backend.app.discovery.infrastructure import ratelimit, storage
 from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTransportError
 from utk_curio.backend.app.discovery.providers import ckan as ckan_module
 from utk_curio.backend.app.discovery.providers import wfs as wfs_module
-from utk_curio.backend.app.discovery.providers.arcgis import SEARCH_FIELDS
+from utk_curio.backend.app.discovery.providers.arcgis import search_url
 from utk_curio.backend.tests._support.peers import connected_to
 from utk_curio.backend.tests.test_discovery.conftest import SHIPPED_ROOT
 from utk_curio.backend.tests.test_discovery.test_provider_contracts import (
@@ -54,7 +54,7 @@ HUGGING_FACE_MODELS = "source.huggingface.models@1"
 ANSWERS = {
     SOCRATA: json.dumps({"results": [{"resource": {"id": "ijzp-q8t2", "name": "Crimes"}}]}),
     CKAN: json.dumps({"success": True, "result": {"results": [{"id": "a1", "name": "cycling", "resources": []}]}}),
-    ARCGIS: json.dumps({"data": [{"id": "0123456789abcdef0123456789abcdef", "attributes": {"name": "Bike lanes"}}]}),
+    ARCGIS: json.dumps({"features": [{"id": "0123456789abcdef" * 2, "properties": {"title": "Bike lanes"}}]}),
     WFS: (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" '
@@ -75,7 +75,7 @@ ANSWERS = {
 WITHOUT_A_FIELD = {
     SOCRATA: json.dumps({"results": [{"resource": {"name": "Crimes"}}]}),
     CKAN: json.dumps({"success": True, "result": {"results": [{"id": "a1", "name": "cycling"}]}}),
-    ARCGIS: json.dumps({"data": [{"attributes": {"name": "Bike lanes"}}]}),
+    ARCGIS: json.dumps({"features": [{"properties": {"title": "Bike lanes"}}]}),
     WFS: (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" version="2.0.0">'
@@ -93,7 +93,7 @@ WITHOUT_A_FIELD = {
 WITH_NO_ENTRY = {
     SOCRATA: json.dumps({"results": []}),
     CKAN: json.dumps({"success": True, "result": {"results": []}}),
-    ARCGIS: json.dumps({"data": []}),
+    ARCGIS: json.dumps({"features": []}),
     WFS: (
         '<?xml version="1.0" encoding="UTF-8"?>'
         '<wfs:WFS_Capabilities xmlns:wfs="http://www.opengis.net/wfs/2.0" version="2.0.0">'
@@ -207,8 +207,9 @@ class TestEachProvidersCheck:
             asked[dir_name] = transport.asked[0][0]
         assert "limit=1&" in asked[SOCRATA]
         assert "rows=1&" in asked[CKAN]
-        assert "page[size]=1&" in asked[ARCGIS]
-        assert f"fields[datasets]={','.join(SEARCH_FIELDS)}" in asked[ARCGIS]
+        # As a search with no words asks, for one, and not for its layers.
+        assert asked[ARCGIS] == search_url("https://hub.arcgis.com", 1, 1)
+        assert "limit=1&" in asked[ARCGIS] and "fields=" not in asked[ARCGIS]
         assert "max-keys=1&" in asked[S3]
 
 
@@ -577,13 +578,10 @@ class TestRecordedAnswersReadOnline:
         assert _check(CKAN, _Answers(self._whole(url))) == ONLINE
 
     def test_arcgis_hubs_dataset_list(self):
-        url = (
-            "https://hub.arcgis.com/api/v3/datasets?page[size]=1&q=bike"
-            f"&fields[datasets]={','.join(SEARCH_FIELDS)}"
-        )
+        url = search_url("https://hub.arcgis.com", 1, 1, "bike")
         provider = self._provider(ARCGIS)
-        data = provider._datasets_of(probe_json(url))
-        assert data and provider._row(data[0]) is not None
+        items = provider._items_of(probe_json(url))
+        assert items and provider._row(items[0]) is not None
         assert _check(ARCGIS, _Answers(self._whole(url))) == ONLINE
 
     def test_geosampas_whole_capabilities_document(self):

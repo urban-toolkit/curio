@@ -11,8 +11,7 @@
   "icon": "icon.png",
   "provider": {
     "type": "arcgis",
-    "baseUrl": "https://hub.arcgis.com",
-    "options": { "apiPath": "/api/v3/datasets" }
+    "baseUrl": "https://hub.arcgis.com"
   },
   "auth": { "mode": "public" },
   "capabilities": {

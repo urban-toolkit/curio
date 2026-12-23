@@ -361,9 +361,9 @@ class TestEveryCheckOfAUrlAgainstABaseIsTheSame:
         """ArcGIS Hub's Download API answers where the file it made is
         (``resultUrl``), and the download then asks there, so that address is
         held to the source's base. One off the base is taken only on the
-        layer's own service, which the layer's metadata on the base names
+        layer's own service, which its item's metadata on the base names
         (step 5.24, ``test_arcgis_export.TestAFileOffTheSiteAndTheLayersServiceIsRefused``):
-        here every ask answers the same document, which names no layer's
+        here every ask answers the same document, which names no item's
         ``url``, so each one off the base is refused after that one ask, in
         words that say what Curio refused."""
         answers = _Answers(json.dumps({"status": "Completed", "resultUrl": result_url}))
@@ -374,8 +374,9 @@ class TestEveryCheckOfAUrlAgainstABaseIsTheSame:
         else:
             with pytest.raises(ResourceNotFound, match="^Curio refused to download the file ArcGIS Hub Open Data made: it is "):
                 target.made(False)
+            item = HUB_LAYER.partition("_")[0]
             assert answers.calls == [
-                target.url, f"https://hub.arcgis.com/api/v3/datasets/{HUB_LAYER}?fields[datasets]=url",
+                target.url, f"https://hub.arcgis.com/api/search/v1/collections/all/items/{item}",
             ]
 
     @pytest.mark.parametrize("url,on_the_portal", [
