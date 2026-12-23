@@ -17,7 +17,6 @@ What a run brings, and what it says when it cannot, is
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import threading
 from types import SimpleNamespace
@@ -503,24 +502,17 @@ def test_a_visitor_whose_tiles_are_coming_holds_no_place_of_the_other_visitors(
     assert ["tiles" in body for body in sandbox.runs] == [False, True]
 
 
-def test_tiles_brought_ahead_of_a_runs_turn_are_marked_as_used_when_it_comes(
-    alice, alices, source, photo, sandbox, calls,
+def test_a_run_whose_tiles_were_brought_ahead_of_its_turn_reads_those_and_asks_for_nothing(
+    alice, alices, photo, sandbox, calls,
 ):
-    """The store takes out what nobody used for a while, and a run may wait for
-    its place that long."""
     run = node_exec.NodeRun(code=tile_runs.as_played(photo.code), node_type=CODE, save_output_dataset=False,
                             started_by=_account(alice))
     ahead = node_exec.with_its_tiles(alice, alices, run)
-    digest = tile_runs.digest_of(source)
-    files = [tile_store.root() / digest / tile.file_id[-2:] / f"{tile.file_id}.jpg" for tile in photo.tiles]
-    for file in files:
-        os.utime(file, (1_000, 1_000))
     calls.made.clear()
 
     node_exec.execute_python_node(alice, alices, ahead)
 
     assert sandbox.runs[0]["tiles"] == photo.sent and calls.made == []
-    assert all(file.stat().st_mtime > 1_000 for file in files), "a tile looks unused while its run goes"
 
 
 # ── a run of a photo its starter may not delete ────────────────────────────

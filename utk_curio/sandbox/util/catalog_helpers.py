@@ -558,7 +558,6 @@ def install_catalog_helpers(
     model_weights: dict | None = None,
     tiles: dict | None = None,
     tiles_base: str | None = None,
-    code: str = "",
 ) -> None:
     """Put the catalog helpers into one execution's *namespace*.
 
@@ -573,7 +572,7 @@ def install_catalog_helpers(
     *output_names* a list that gets each name given there
     (``collections.make_collection_helpers``). *tiles* are the map tiles linked
     for the run (``staging.stage_source_tiles``), in folders below
-    *tiles_base*, and *code* is the node's.
+    *tiles_base*.
     """
     from utk_curio.sandbox.util.collections import make_collection_helpers
     from utk_curio.sandbox.util.models import make_model_folder
@@ -581,7 +580,7 @@ def install_catalog_helpers(
     known_formats = {str(k): dict(v) for k, v in (formats or {}).items() if isinstance(v, dict)}
     collection_helpers = make_collection_helpers(
         data_path, collections, media_dir, output_dir=output_dir, output_names=output_names,
-        tiles=tiles, tiles_base=tiles_base, code=code,
+        tiles=tiles, tiles_base=tiles_base,
     )
     curio_load_collection = collection_helpers["curio_load_collection"]
     model_folder = make_model_folder(models, base=model_base)

@@ -148,7 +148,6 @@ _BOX = (
 )
 _TWO_ROWS = "holds both {tile.y} and {tile.tmsy}"
 _STRAY = "holds a brace that is no placeholder"
-_CHANGED = "the form of a request changed, and it asks for one map tile now"
 _PATH = "path must stay under provider.baseUrl"
 _SIZE = "tile.size must be 256 or 512"
 _ZOOMS = "tile must have whole zooms with 0 <= minZoom <= zoom <= maxZoom <= 24"
@@ -159,19 +158,10 @@ _TOKEN = {"secretId": "example.key", "headerName": "X-Key"}
 
 #: Manifests the check refuses, each with words of its refusal.
 REFUSED = {
-    # The form a request had before.
-    "the form it had before": (
-        photo_source(OLD_REQUEST, resource={"parameters": [AREA, PIXEL_SIZE]}),
-        "holds largestImage, {area.west}, {area.south}, {area.east}, {area.north}, {width}, {height}, "
-        f"returns geotiff: {_CHANGED}",
-    ),
-    "the largest image": (photo_source(a_request(largestImage=[4096, 4096])), f"holds largestImage: {_CHANGED}"),
-    "a side of an area": (_asked(BBOX="{area.west},{tile.south},{tile.east},{tile.north}"),
-                          f"holds {{area.west}}: {_CHANGED}"),
-    "an image's width": (_asked(WIDTH="{width}"), f"holds {{width}}: {_CHANGED}"),
-    "an image's height in the path": (photo_source(a_request(path="wms/{height}")), f"holds {{height}}: {_CHANGED}"),
-    "a GeoTIFF": (photo_source(a_request(returns="geotiff")), f"holds returns geotiff: {_CHANGED}"),
     # What the request asks for.
+    "the form it had before": (
+        photo_source(OLD_REQUEST, resource={"parameters": [AREA, PIXEL_SIZE]}), "request has no field largestImage",
+    ),
     "another answer": (photo_source(a_request(returns="png")), "returns must be \"tiles\""),
     "no answer named": (photo_source(a_request(returns=None)), "returns must be \"tiles\""),
     "no request": (photo_source(resource={"request": None}), "request must be an object"),

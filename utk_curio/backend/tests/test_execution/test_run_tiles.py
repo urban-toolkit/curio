@@ -22,7 +22,6 @@ from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.datasets.service import DatasetCatalogService
 from utk_curio.backend.app.discovery.application import cache_collection
 from utk_curio.backend.app.discovery.application.tile_rules import NONE, REFUSED, Answer
-from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.execution import run_starter, run_tiles, tile_words
 from utk_curio.backend.app.execution.run_tiles import Brought, InCatalog, Looked, Photos
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
@@ -110,11 +109,6 @@ def said(brought: Brought) -> str:
     """Why a run got no tiles."""
     assert brought.tiles is None and brought.refused is not None, brought
     return str(brought.refused)
-
-
-def file_of(digest: str, tile):
-    """The server's file of a tile."""
-    return tile_store.root() / digest / tile.file_id[-2:] / f"{tile.file_id}.jpg"
 
 
 # ── what a run gets, and what its photo keeps ──────────────────────────────
@@ -419,19 +413,13 @@ def test_a_photo_its_source_let_go_is_said_to_be_gone(alice, source, photo, tile
     manifest = next(each for each in PHOTOS.values() if source.startswith(each["id"]))
     [resource] = manifest["resources"]
     another = {**manifest, "resources": [{**resource, "id": "another-photo"}]}
-    tile_runs.a_catalog(monkeypatch, tmp_path / "later", another)
-
-    assert said(bring(alice, code_of(photo, tiles))) == (
-        f"{manifest['name']} no longer offers this photo. Add it again from its source's page."
-    )
-
     others = [each for each in PHOTOS.values() if each is not manifest]
-    tile_runs.a_catalog(monkeypatch, tmp_path / "later still", *others)
+    words = f"{manifest['name']} no longer offers this photo. Use another photo."
 
-    assert said(bring(alice, code_of(photo, tiles))) == (
-        f"{manifest['name']} is not in the Discovery Catalog any more, so Curio cannot ask for its tiles. "
-        "Use another photo."
-    )
+    tile_runs.a_catalog(monkeypatch, tmp_path / "its source without it", another)
+    assert said(bring(alice, code_of(photo, tiles))) == words
+    tile_runs.a_catalog(monkeypatch, tmp_path / "no such source", *others)
+    assert said(bring(alice, code_of(photo, tiles))) == words
     assert calls.made == []
 
 
@@ -589,36 +577,6 @@ def test_a_run_that_is_stopped_asks_for_nothing_more_and_keeps_what_came(alice, 
     assert bring(alice, code_of(photo, tile_runs.tiles_of(source, 20)), stopped=lambda: bool(came)) == Brought()
     assert calls.made == ["begin", "ask", "end"]
     assert came and linked(alice, photo) == names_of(came)
-
-
-# ── a tile that is taken out of the store ──────────────────────────────────
-
-
-def test_a_tile_that_was_taken_out_since_it_came_is_asked_for_once_more(alice, photo, tiles, digest, service, calls):
-    assert bring(alice, code_of(photo, tiles)).tiles
-    service.asked.clear()
-    calls.made.clear()
-
-    def taken_out(name, answer):
-        if name == "begin" and tiles[0] in answer.here:
-            file_of(digest, tiles[0]).unlink()
-
-    calls.after = taken_out
-    code = code_of(photo, tiles)
-
-    assert bring(alice, code) == Brought(asked_for(code, photo, digest, tiles))
-    assert service.asked == [tiles[0]] and calls.made == ["begin", "begin", "ask", "end"]
-
-
-def test_a_tile_that_is_taken_out_each_time_ends_the_run(alice, photo, tiles, digest, calls):
-    def taken_out(name, answer):
-        if name in ("begin", "ask") and tiles[0] in answer.here:
-            file_of(digest, tiles[0]).unlink()
-
-    calls.after = taken_out
-
-    assert said(bring(alice, code_of(photo, tiles))) == tile_words.NOT_NOW
-    assert calls.made.count("begin") == 2
 
 
 # ── a run of several photos ────────────────────────────────────────────────

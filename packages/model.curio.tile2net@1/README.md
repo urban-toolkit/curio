@@ -78,9 +78,10 @@ A photo of tiles is read as a GeoTIFF of the same pixels is, but for these:
   there. A tile the photo's edge crosses stays as it is, and the white a
   service puts beyond the edge is read as ground.
 - **Windows in part.** Tile2Net draws no polygon and no line in a window when
-  more than a quarter of it is black or has no picture, so name at least 12 of
-  its 16 tiles, and make a box about a window wider than the area on each
-  side. The run prints how many windows drew nothing for want of pictures.
+  more than a quarter of it is black or has no picture, so name whole windows,
+  by their ids of zoom 17, and make a box about a window wider than the area
+  on each side. The run prints how many windows drew nothing for want of
+  pictures.
 
 A photo coarser than 0.35 m a pixel runs, and the run prints a note: narrow
 sidewalks may be missed. The node runs on the GPU when the machine has one

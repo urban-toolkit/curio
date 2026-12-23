@@ -385,7 +385,7 @@ ELSEWHERE = {
         {"text_encoding.transcode_file_to_utf8": 1}, "a GTFS feed's text file, as UTF-8, read for its add",
         NOT_A_DATASET,
     ),
-    ("discovery/application/photo_links.py", "_put"): Site(
+    ("discovery/application/photo_links.py", "Links._linked"): Site(
         {".link_in": 1}, "a map tile the server keeps once for every account, given a name in a photo's cached files",
         SECOND_NAME,
     ),
