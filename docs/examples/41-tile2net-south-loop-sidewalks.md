@@ -102,8 +102,8 @@ return run_tile2net(photo, model, curio_output_file, max_windows=int([!! max_win
 ```
 
 The model reads the photo in windows of 4 by 4 tiles, so 256 tiles are sixteen windows. A window with
-fewer than 13 of its 16 tiles picked gets no areas and no lines, and the node says so. It returns, each by
-its key:
+fewer than 13 of its 16 tiles picked gets no areas and no lines, and the node says so; keep at least one
+window whole, since the analyses stop when there is no line at all. The node returns, each by its key:
 
 - `classes` and `confidence`, two rasters: the class of each pixel, and how sure the model is of it, up
   to 255;
