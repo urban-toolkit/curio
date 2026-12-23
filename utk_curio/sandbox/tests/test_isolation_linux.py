@@ -1811,6 +1811,25 @@ def test_a_host_limit_on_the_nodes_cgroups_stops_the_starts_trial_place(isolated
     assert not os.path.exists(folder), f"the trial's folder {folder} is still there"
 
 
+@pytest.mark.parametrize("reason", ["layout", "places"])
+def test_a_setup_that_failed_as_the_sandbox_started_is_made_for_the_next_run(request, workspace, monkeypatch, reason):
+    """The sandbox's start could not lay out the container's cgroups, or make
+    a run's, and what stopped it is over. The next node runs in a place, and
+    only then does the sandbox say its nodes have a cgroup, so a zygote after
+    this one starts with that."""
+    from utk_curio.sandbox.isolation import lifecycle, node_cgroups
+
+    # Before the zygote lays anything out: on a host, that would move every
+    # process of the host.
+    _require_places()
+    monkeypatch.setattr(lifecycle, "_laid_out", (node_cgroups.ADDRESS_SPACE, reason))
+    with _a_live_zygote(request, workspace, monkeypatch) as config:
+        assert lifecycle.memory_limit() == (node_cgroups.ADDRESS_SPACE, reason)
+        _own_place(_ran_in(config))
+        assert lifecycle.memory_limit() == (node_cgroups.CGROUP, None)
+        assert lifecycle._choose_node_memory(None) == (node_cgroups.CGROUP, None)
+
+
 #: Every cgroup write a node might try: its own limits, joining another
 #: cgroup, leaving its own, and making one. Each answers the error it got.
 _EVERY_CGROUP_WRITE = r'''

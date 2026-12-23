@@ -19,7 +19,9 @@ at the node's budget for each run where the container's cgroups can hold
 them, laid out then and tried with one place (``node_cgroups``), else the
 address-space cap, with the reason in the log and on /monitor. So /version
 says the outcome before any node has run. Each zygote's start keeps it
-(:func:`ensure_running`), unless the zygote cannot make its places.
+(:func:`ensure_running`), unless the zygote cannot make its places. Where that
+failed, the zygote tries again for each run, and /version says the cgroup once
+a node ran in one (:func:`node_ran_in_a_cgroup`).
 """
 
 import contextlib
@@ -41,8 +43,9 @@ _started_with = None
 # one started; memory_limit() reads it.
 _memory = None
 # The memory limit the sandbox's start settled, (kind, reason), as it laid out
-# the container's cgroups (lay_out_at_start), or None in a process that did
-# not start as the sandbox server, as the unit suites' app.
+# the container's cgroups (lay_out_at_start), or the cgroup once a node ran in
+# one after a start that failed (node_ran_in_a_cgroup), or None in a process
+# that did not start as the sandbox server, as the unit suites' app.
 _laid_out = None
 
 # The zygote imports geopandas/pandas/shapely/duckdb before it can serve, which
@@ -306,9 +309,10 @@ def lay_out_at_start(memory_mb):
     runs' and removed (``node_cgroups.try_a_place``): cgroups that could not
     hold a run give the address-space cap, for ``places``, from the start
     too. Every zygote this process starts keeps the outcome
-    (:func:`_choose_node_memory`): a start that failed is not tried again
-    while the sandbox runs. Nodes with no budget, *memory_mb*, have the
-    address-space cap, as :func:`ensure_running` gives them.
+    (:func:`_choose_node_memory`), and after a start that failed tries again
+    itself, for each run (``zygote.Zygote._take_place``). Nodes with no
+    budget, *memory_mb*, have the address-space cap, as :func:`ensure_running`
+    gives them.
     """
     global _laid_out
     if not memory_mb:
@@ -404,7 +408,8 @@ def _start(config, *, exec_user, require_seccomp, memory_limit):
         command += ["--exec-user", exec_user]
     if require_seccomp:
         command.append("--require-seccomp")
-    if kind == node_cgroups.CGROUP:
+    # After a setup that failed too: the zygote tries again for each run.
+    if kind == node_cgroups.CGROUP or reason in ("layout", "places"):
         command += ["--cgroup-memory-mb", str(memory_mb)]
         # The processes and threads of all its runs together, every
         # account's: the count each account's runs share (RLIMIT_NPROC).
@@ -437,6 +442,18 @@ def _start(config, *, exec_user, require_seccomp, memory_limit):
     _memory = (kind, reason)
     print(node_memory_line(kind, reason, memory_mb), file=sys.stderr, flush=True)
     return socket_path
+
+
+def node_ran_in_a_cgroup():
+    """What ``runner`` calls when a node ran in a cgroup at its budget. After
+    a setup that failed, :func:`memory_limit` and the log say so from then on,
+    and never before one did."""
+    global _laid_out, _memory
+    before = _memory  # None once the zygote is shut down, on another thread
+    if before is not None and before[0] != node_cgroups.CGROUP:
+        _laid_out = _memory = node_cgroups.CGROUP, None
+        print(node_memory_line(node_cgroups.CGROUP, None, _started_with[0].limits["memory_mb"]),
+              file=sys.stderr, flush=True)
 
 
 class StartFailures:

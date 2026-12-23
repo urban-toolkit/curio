@@ -2087,9 +2087,12 @@ counted, page cache is. Where the container cannot (no Linux, read-only
 cgroups, the host's cgroup namespace, cgroup v1), a child keeps
 `RLIMIT_AS` at its footprint plus the budget, with its two workarounds, the
 smaller thread stacks and the zygote's arena cap and Arrow pool, and the log
-and `/monitor` say why. `/version`'s `memory_limit` names the limit in force,
-from the sandbox's first answer: before any node has run, the outcome of the
-layout and its trial place; once a zygote has started, its children's.
+and `/monitor` say why. Where the setup failed, a child keeps that cap only
+until it works: the zygote tries it again for each run. `/version`'s
+`memory_limit` names the limit in force, from the sandbox's first answer:
+before any node has run, the outcome of the layout and its trial place; once a
+zygote has started, its children's; and after a setup that failed, `cgroup`
+once a node has run in a place.
 
 **Syscall confinement is not enough on its own.** seccomp does not stop
 `open()`, and reading files is what a data node legitimately does, so a

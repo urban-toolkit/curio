@@ -62,7 +62,7 @@ CGROUP = "cgroup"
 ADDRESS_SPACE = "address space"
 
 #: What a zygote asked for places prints on its stdout before it is ready:
-#: the limit its children run under, as JSON (``zygote._make_places``).
+#: the limit its children run under, as JSON (``zygote._first_places``).
 MEMORY_LINE = "ZYGOTE_MEMORY"
 
 #: The inode numbers of the host's own cgroup and pid namespaces
@@ -257,20 +257,21 @@ def _move_every_process(root, servers):
                 raise
 
 
-def lay_out(root=ROOT):
+def lay_out(root=ROOT, wait=None):
     """Move every process of the container to ``curio``, hand memory and pids
-    to the root's children, and make ``nodes``. Raises OSError.
+    to the root's children, and make ``nodes``. Raises OSError, once the root
+    stays busy for *wait* seconds, :data:`_LAYOUT_WAIT_SECONDS` by default.
 
-    Made once, as the sandbox starts (``lifecycle.lay_out_at_start``), and
-    harmless again: a zygote started in a process that laid nothing out, as
-    in the tests, finds it made. Only where :func:`unavailable` says nothing
-    against it.
+    Made as the sandbox starts (``lifecycle.lay_out_at_start``), and harmless
+    again: a zygote that makes its places (``zygote._make_places``) finds it
+    made, or makes it where that start could not. Only where
+    :func:`unavailable` says nothing against it.
     """
     servers = os.path.join(root, SERVERS)
     nodes = os.path.join(root, NODES)
     _make(servers)
     wanted = _controllers(root)
-    give_up = time.monotonic() + _LAYOUT_WAIT_SECONDS
+    give_up = time.monotonic() + (_LAYOUT_WAIT_SECONDS if wait is None else wait)
     while True:
         _move_every_process(root, servers)
         try:

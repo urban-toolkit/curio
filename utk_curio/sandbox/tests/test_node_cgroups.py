@@ -8,9 +8,9 @@ here, and each case names why nodes keep the address-space cap.
 
 The rest is what a run's place says of it: a node stopped at its budget is
 told its budget, and a SIGKILL with no budget reached is a signal like any
-other. A zygote gives its nodes the limit the sandbox's start laid out. And a
-zygote whose children have a cgroup leaves their allocators as the sandbox
-server set them.
+other. A zygote gives its nodes the limit the sandbox's start laid out, and
+tries again for each run where that failed. And a zygote whose children have a
+cgroup leaves their allocators as the sandbox server set them.
 
 What needs a container's cgroups is in ``test_isolation_linux.py``.
 
@@ -95,11 +95,13 @@ def test_every_reason_is_short_enough_for_the_monitor():
     ("lay_out", "layout", ["lay_out"]),
     ("try_a_place", "places", ["lay_out", "try_a_place"]),
 ])
-def test_a_zygote_keeps_the_limit_the_sandboxs_start_laid_out(monkeypatch, failing, reason, tried):
+def test_a_zygotes_start_keeps_what_the_sandboxs_start_said(monkeypatch, failing, reason, tried):
     """The sandbox lays out the container's cgroups as it starts, then tries
-    a run's. A start where either failed is not tried again at a zygote's
-    start: its nodes keep the address-space cap /version said before any
-    node ran, for the reason /monitor gave."""
+    a run's. Where either failed, a zygote's start tries neither in the
+    sandbox again: /version and /monitor say the address-space cap, for the
+    reason the start gave, until a node ran in a cgroup, which the zygote
+    itself tries to make for each run
+    (:func:`test_a_zygote_with_no_places_tries_to_make_them_for_each_run`)."""
     import errno
 
     from utk_curio.sandbox.isolation import lifecycle, node_cgroups
@@ -155,9 +157,8 @@ def _busy_container(monkeypatch, root, seconds):
 
 def test_the_layout_waits_for_a_process_that_is_ending(monkeypatch, tmp_path):
     """A health check that runs as the sandbox starts keeps the container's
-    own cgroup busy for a moment. The layout is made once for the sandbox's
-    whole life, so it waits, rather than leave every node the address-space
-    cap."""
+    own cgroup busy for a moment. The start waits for it, rather than say its
+    nodes get the address-space cap, at which a deploy stops."""
     from utk_curio.sandbox.isolation import node_cgroups
 
     handed = _busy_container(monkeypatch, tmp_path, seconds=0.3)
@@ -179,6 +180,44 @@ def test_the_layout_gives_up_on_a_cgroup_that_stays_busy(monkeypatch, tmp_path):
         node_cgroups.lay_out(str(tmp_path))
     assert caught.value.errno == errno.EBUSY, caught.value
     assert handed == {}
+
+
+def test_a_zygote_with_no_places_tries_to_make_them_for_each_run(monkeypatch, tmp_path, capfd):
+    """The container's own cgroup stays busy past the sandbox's start, the
+    zygote's and its first two runs. Those runs keep the address-space cap,
+    said once, and the third and every run after it get a place. No try
+    waits: the zygote keeps every other run's deadline meanwhile."""
+    import errno
+
+    from utk_curio.sandbox.isolation import node_cgroups, zygote
+
+    waits = []
+
+    def lay_out(wait=None):
+        waits.append(wait)
+        if len(waits) < 4:
+            raise OSError(errno.EBUSY, "Device or resource busy")
+
+    class Places:
+        def __init__(self, memory_mb, pids_max=None):
+            if len(waits) < 4:
+                raise FileNotFoundError(errno.ENOENT, "No such file or directory", "/sys/fs/cgroup/nodes")
+
+        def take(self, memory_mb):
+            return f"a place at {memory_mb} MB"
+
+    took = []
+    monkeypatch.setattr(node_cgroups, "lay_out", lay_out)
+    monkeypatch.setattr(node_cgroups, "Places", Places)
+    monkeypatch.setattr(zygote.Zygote, "warm_up", lambda self: None)
+    monkeypatch.setattr(zygote.Zygote, "bind", lambda self: None)
+    monkeypatch.setattr(zygote.Zygote, "serve_forever",
+                        lambda self: took.extend(self._take_place(4096) for _ in range(4)))
+    zygote.main(["--socket", str(tmp_path / "zygote.sock"), "--cgroup-memory-mb", "4096"])
+
+    assert took == [None, None, "a place at 4096 MB", "a place at 4096 MB"]
+    assert waits == [0, 0, 0, 0], "its start and each run until one had a place try once, with no wait"
+    assert capfd.readouterr().err.count("a run got no cgroup") == 1
 
 
 def test_memory_events_are_read_as_counters():
