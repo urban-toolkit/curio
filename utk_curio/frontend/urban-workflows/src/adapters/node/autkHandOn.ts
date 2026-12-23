@@ -441,9 +441,10 @@ export function computeFailedMessage(failures: readonly string[]): string {
  *
  * With *stored*, the hand-on the node kept in the sandbox last: tables the same
  * as those (a node that draws, drawn again for a color edit) go on as that
- * output again, and nothing is sent to the sandbox (autkLayerMaterialize
- * `StoredHandOn`). *ran* is the step that made them, in a saved dataflow,
- * whose canvas opens with them (autkLayerMaterialize `RanStep`).
+ * output again, and are not sent while the sandbox has them
+ * (autkLayerMaterialize `StoredHandOn`). *ran* is the step that made them, in
+ * a saved dataflow, whose canvas opens with them (autkLayerMaterialize
+ * `RanStep`).
  */
 export async function handOnOutput(
     tables: HandOnTable[],

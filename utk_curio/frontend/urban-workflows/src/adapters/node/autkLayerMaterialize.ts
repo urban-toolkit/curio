@@ -561,9 +561,9 @@ async function plainTables(
 // downstream node sees a DuckDB artifact reference instead of an inline payload.
 //
 // With *ran*, the step of a saved dataflow that made them, the backend keeps
-// them as the node's last result, which its canvas opens with. The rows it
-// keeps already (`storedAs`) are not sent again: it is only told what step
-// makes them now.
+// them as the node's last result, which its canvas opens with. When that names
+// the output they are in already (`storedAs`), no rows are sent: the backend is
+// told what step makes them now, and answers with that output while it has it.
 function persistLayersToBackend(
     jsInterpreter: JavaScriptInterpreter,
     literal: string,
@@ -595,10 +595,10 @@ export type RanStep = { dataflowId: string; step: BrowserStep };
 
 /**
  * A hand-on a node kept in the sandbox: a digest of what it kept, the
- * reference it is kept under, and the step that made it last (`RanStep`), as
- * JSON.
+ * reference it is kept under, and whether a saved dataflow was asked to keep
+ * it (`RanStep`), which may let go of it.
  */
-export type StoredHandOn = { digest: string; output: { path: string; dataType: string }; ran?: string };
+export type StoredHandOn = { digest: string; output: { path: string; dataType: string }; kept: boolean };
 
 /**
  * A digest of *text*: its length and two 32-bit FNV-1a hashes of its UTF-16
@@ -624,9 +624,12 @@ function digestOf(text: string): string {
 // left to this page goes to that run instead, which keeps it for this page
 // (#1117): a viewer has no session to persist it with. With *stored*, what the
 // node kept last (adapters/node/autkHandOn `handOnOutput`): a wrapper the same
-// as that goes on as its reference again, with no call to the sandbox, and
-// one the sandbox keeps is what *stored* holds next. *ran* is the step that
-// made the layers, in a saved dataflow (persistLayersToBackend).
+// as that goes on as its reference again, its rows not sent, and one the
+// sandbox keeps is what *stored* holds next. *ran* is the step that made the
+// layers, in a saved dataflow (persistLayersToBackend). A dataflow lets go of
+// what it keeps, after its days or with its dataset, and a copy of it keeps
+// its own: so the backend is asked for that reference each time, and when it
+// has it no longer, the rows are sent again.
 export async function toPoolOutput(
     layers: AutkLayer[],
     jsInterpreter: JavaScriptInterpreter | undefined,
@@ -639,20 +642,21 @@ export async function toPoolOutput(
     if (wrapper && jsInterpreter) {
         const literal = JSON.stringify(wrapper);
         const digest = stored ? digestOf(literal) : '';
-        const by = ran && JSON.stringify(ran);
-        const last = stored?.current;
-        if (last && last.digest === digest) {
-            if (ran && last.ran !== by) {
-                const again = { ...ran, step: { ...ran.step, storedAs: last.output.path } };
-                await persistLayersToBackend(jsInterpreter, '', nodeId, again).catch(() => undefined);
-                stored!.current = { ...last, ran: by };
-            }
+        const hold = (output: StoredHandOn['output']) => {
+            if (stored) stored.current = { digest, output, kept: !!ran };
+            return output;
+        };
+        const last = stored?.current?.digest === digest ? stored.current : null;
+        if (last && ran) {
+            const again = { ...ran, step: { ...ran.step, storedAs: last.output.path } };
+            const has = await persistLayersToBackend(jsInterpreter, '', nodeId, again).catch(() => null);
+            // The object it handed on before, so the nodes below read nothing again.
+            if (has) return hold(has.path === last.output.path ? last.output : has);
+        } else if (last && !last.kept) {
             return last.output;
         }
         try {
-            const output = await persistLayersToBackend(jsInterpreter, literal, nodeId, ran);
-            if (stored) stored.current = { digest, output, ran: by };
-            return output;
+            return hold(await persistLayersToBackend(jsInterpreter, literal, nodeId, ran));
         } catch (e) {
             console.warn('[autk-grammar] backend persist failed; emitting inline wrapper', e);
         }

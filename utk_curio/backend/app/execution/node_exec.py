@@ -107,7 +107,8 @@ class NodeRun:
     result_of: "NodeRun | None" = None
     # The output that holds that result already, when the browser made the same
     # rows again (``resultOf.storedAs``) and so sends none: the run only says
-    # what makes them now, and runs nothing.
+    # what makes them now, and runs nothing. It is answered with that output, or
+    # with none when the browser must send the rows (:func:`_execute`).
     stored_as: str | None = None
 
     @classmethod
@@ -130,7 +131,8 @@ class NodeRun:
         step = body.get('resultOf')
         if not isinstance(step, dict) or not isinstance(step.get('code'), str):
             return run
-        return replace(run, stored_as=step.get('storedAs') or None, result_of=replace(
+        stored_as = step.get('storedAs')
+        return replace(run, stored_as=stored_as if isinstance(stored_as, str) else None, result_of=replace(
             run, code=step['code'], node_type=step.get('nodeType') or run.node_type,
             input=step.get('input'), input_slots=parse_input_slots(step.get('inputSlots')),
         ))
@@ -1401,8 +1403,16 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         if reused is not None:
             return reused, 200
     if run.stored_as:
-        # Not kept, or kept no longer: there are no rows here to store.
-        return {'stdout': [], 'stderr': '', 'input': input_ref, 'output': {'path': '', 'dataType': 'str'}}, 200
+        # There are no rows here to store. A run that is not kept, as one below
+        # a node that ran before the dataflow's first save, stored them under
+        # the caller's sign-in, which may still read them.
+        from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+
+        held = kept_run is None and sandbox_artifacts.readable({run.stored_as: session_token})
+        return {
+            'stdout': [], 'stderr': '', 'input': input_ref,
+            'output': {'path': run.stored_as if held else '', 'dataType': 'str'},
+        }, 200
     # The run's own folder for what it derives (media_dirs.derived_root): a
     # viewer's step's, named by its step; a kept run's, after its kept
     # session; any other run's, after a session made for it alone.

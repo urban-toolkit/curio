@@ -129,11 +129,12 @@ def _as_a_play_posts(code: str) -> str:
     return "".join("    " + line + "\n" for line in code.split("\n"))
 
 
-def _play(client, token, project_id, node, *, inputs=(), content=None, node_type=CODE) -> str:
+def _play(client, token, project_id, node, *, inputs=(), kind="dataframe", content=None, node_type=CODE) -> str:
+    """*kind* is the type the sandbox answered its input with."""
     if len(inputs) > 1:
-        input_ref = {"dataType": "outputs", "data": [{"path": name, "dataType": "dataframe"} for name in inputs]}
+        input_ref = {"dataType": "outputs", "data": [{"path": name, "dataType": kind} for name in inputs]}
     elif inputs:
-        input_ref = {"path": inputs[0], "dataType": "dataframe"}
+        input_ref = {"path": inputs[0], "dataType": kind}
     else:
         input_ref = ""
     body = {
@@ -213,7 +214,7 @@ def _around_the_gpu(client, token) -> tuple[str, dict]:
     project_id = _create(client, token, [_node("a"), _gpu(indent=2), _node("b")], AROUND)
     made = {"a": _play(client, token, project_id, "a")}
     made["gpu"] = _drew(client, token, project_id, made["a"])
-    made["b"] = _play(client, token, project_id, "b", inputs=[made["gpu"]])
+    made["b"] = _play(client, token, project_id, "b", inputs=[made["gpu"]], kind="list")
     return project_id, made
 
 
@@ -512,19 +513,52 @@ def test_the_rows_a_browser_makes_again_are_stored_once_and_up_to_date(client, u
 
 
 def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(client, user_and_token, sandbox):
-    """One that is gone, and another node's: nothing runs, and nothing is
-    kept or told anew."""
+    """One that is gone, another node's, and one another dataflow of hers
+    keeps, as the one this is a copy of does: nothing runs, and nothing is kept
+    or told anew. Nor is a result past its days answered with, whose rows the
+    canvas sends then."""
     user, token = user_and_token
+    others = _around_the_gpu(client, token)[1]
     project_id, made = _around_the_gpu(client, token)
     colored = {**PASSES, "map": {"zoom": 4}}
     _resave(client, token, project_id, [_node("a"), _gpu(colored), _node("b")], AROUND)
     before = (list(sandbox["runs"]), KeptStepOutput.query.count())
 
-    for name in ("gone", made["b"]):
-        assert _drew(client, token, project_id, made["a"], document=colored, rows="", storedAs=name) == ""
+    def named(name) -> str:
+        return _drew(client, token, project_id, made["a"], document=colored, rows="", storedAs=name)
+
+    assert [named(name) for name in ("gone", made["b"], others["gpu"])] == ["", "", ""]
 
     assert (sandbox["runs"], KeptStepOutput.query.count()) == before
     assert _opens(client, token, project_id) == (made, ["gpu"])
+
+    _past_its_days(project_id, "gpu")
+    assert named(made["gpu"]) == ""
+
+
+def test_rows_stored_by_a_run_that_is_not_kept_go_by_their_name_while_its_sign_in_reads_them(
+    client, user_and_token, sandbox,
+):
+    """Below a node that ran before the dataflow's first save, what a browser
+    makes is stored under the sign-in and not kept."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("a"), _gpu(), _node("b")], AROUND)
+
+    def stored(node, session) -> str:
+        return save_to_duckdb(pd.DataFrame({"n": [1]}), node_id=node, session_id=session)
+
+    before_the_save, rows, anothers = stored("a", token), stored("gpu", token), stored("gpu", "another-sign-in")
+
+    named = [
+        _drew(client, token, project_id, before_the_save, rows="", storedAs=name) for name in (rows, anothers, "gone")
+    ]
+
+    assert named == [rows, "", ""]
+    assert (sandbox["runs"], KeptStepOutput.query.count()) == ([], 0)
 
 
 def test_storing_what_a_browser_made_reads_no_input_and_is_no_run_of_the_node(client, user_and_token, sandbox):
