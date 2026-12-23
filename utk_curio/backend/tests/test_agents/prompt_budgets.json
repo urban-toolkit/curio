@@ -20,7 +20,7 @@
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/data-loading": 62100,
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/python-computation": 62100,
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/js-computation": 62100,
-  "agent.curio.node-builder@1 node.content.generate, curio.builtin/vis-vega": 54200,
+  "agent.curio.node-builder@1 node.content.generate, curio.builtin/vis-vega": 57100,
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/autk-grammar": 73700,
   "agent.curio.node-builder@1 package.recommend": 26200,
   "agent.curio.node-builder@1 package.build": 50500,
