@@ -8,12 +8,17 @@ from __future__ import annotations
 
 from utk_curio.backend.app.packages.application import (
     package_dependencies as packages_dependencies,
+    provisioning as packages_provisioning,
     prune as packages_prune,
     store_install as packages_store_install,
+    store_reads as packages_store_reads,
 )
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
-from utk_curio.backend.app.packages.infrastructure import pip_runner as packages_pip_runner
+from utk_curio.backend.app.packages.infrastructure import (
+    backend_runtime as packages_backend_runtime,
+    pip_runner as packages_pip_runner,
+)
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.repositories.store import list_user_packages, user_packages_dir
 
@@ -24,10 +29,12 @@ def check_workflow_deps(user_key: str, packages: list) -> dict:
     *packages* is the loaded spec's ``dataflow.packages`` lockfile. A package is
     "needed" if it isn't in the user's store, OR it is but some of its declared
     python deps aren't actually installed (e.g. a lib was pip-uninstalled out
-    from under it), OR a package it needs (``dependencies.packages``) is not in
-    the store: installing it brings that package. A dep that is installed at a
-    satisfying version and still does not import is reported apart from
-    ``packages`` as ``broken``, because reinstalling does not fix that.
+    from under it), each looked for where its install put it
+    (``provisioning.missing_libraries``), OR a package it needs
+    (``dependencies.packages``) is not in the store: installing it brings that
+    package. A dep of node code that is installed at a satisfying version and
+    still does not import is reported apart from ``packages`` as ``broken``,
+    because reinstalling does not fix that.
     Returns ``{"packages": [...], "broken": [...]}``.
     """
     wanted = [
@@ -43,6 +50,7 @@ def check_workflow_deps(user_key: str, packages: list) -> dict:
             dn: packages_prune._read_python_deps(user_key, dn)
             for dn in wanted if dn in in_store
         }
+        destinations = {dn: _destination(user_key, dn) for dn in declared}
         store = packages_dependencies.PackageFolder(user_packages_dir(user_key))
         lacking = {
             dn for dn in declared
@@ -53,20 +61,26 @@ def check_workflow_deps(user_key: str, packages: list) -> dict:
     # but unimportable is a different problem with a different remedy, so those
     # are probed - and reported, not reinstalled.
     probe: list[tuple[str, str]] = []
+    finds = packages_provisioning.node_code_finds(user_key)
     for dir_name in wanted:
         if dir_name not in in_store:
             need.add(dir_name)
             continue
         # Installed in the store - flag only if a declared dep went missing.
-        missing = {n for n, spec in declared[dir_name].items() if not packages_pip_runner.is_satisfied(n, spec)}
+        missing = packages_provisioning.missing_libraries(
+            user_key, dir_name, declared[dir_name], destinations[dir_name], finds)
         if missing:
             need.add(dir_name)
-        probe += [(dir_name, dep) for dep in declared[dir_name] if dep not in missing]
+        # The probe asks where node code imports from, which holds nothing
+        # that only a package's handlers import.
+        if destinations[dir_name] != "overlay":
+            probe += [(dir_name, dep) for dep in declared[dir_name] if dep not in missing]
 
     # ONE probe for the whole request: each dep otherwise pays its own
     # interpreter start, which cost 4.7s for a package's three libraries on
     # the first load of a dataflow that declares it.
-    failures = packages_pip_runner.import_failures({dep for _, dep in probe})
+    failures = packages_provisioning.failures_in_node_code(
+        user_key, packages_pip_runner.import_failures({dep for _, dep in probe}))
     broken = [
         {"package": pkg, "dep": dep, "error": failures[dep]}
         for pkg, dep in probe
@@ -76,6 +90,14 @@ def check_workflow_deps(user_key: str, packages: list) -> dict:
         "packages": sorted(need),
         "broken": broken,
     }
+
+
+def _destination(user_key: str, dir_name: str) -> str:
+    """Where an install puts the python libraries of *user_key*'s package
+    *dir_name* (``backend_runtime.dep_destinations``): where node code
+    imports from, when its manifest does not read."""
+    manifest = packages_store_reads._read_manifest(user_key, dir_name)
+    return "host" if manifest is None else packages_backend_runtime.dep_destinations(manifest)[0]
 
 
 def install_workflow_deps(user_key: str, pkg_dirs: list[str]) -> dict:

@@ -494,10 +494,9 @@ def test_repairing_a_backend_package_rebuilds_its_overlay_not_the_host(
 def test_a_working_overlay_is_not_wiped_and_rebuilt_on_every_ask(
     monkeypatch, tmp_curio, tmp_path,
 ):
-    """``/workflow-deps/check`` asks again on every dataflow open.
+    """A package the store holds is provisioned again by each repair of it
+    (``store_install.install_to_store``).
 
-    It decides what a dataflow needs from HOST metadata, so a backend-bearing
-    package's overlay-only deps read as missing every time and the repair runs.
     ``build_overlay`` wipes before it builds, so answering that with a rebuild
     deletes a working overlay and re-runs pip over the network - and offline,
     where the rebuild fails, leaves the package with no overlay at all.

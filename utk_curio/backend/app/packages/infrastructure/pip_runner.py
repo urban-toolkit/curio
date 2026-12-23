@@ -1344,7 +1344,9 @@ def import_failure(name: str) -> Optional[str]:
 
 def is_satisfied(name: str, spec: str) -> bool:
     """Public wrapper over :func:`_is_satisfied` for callers outside this
-    module (e.g. the ``/api/packages/workflow-deps/check`` route)."""
+    module (e.g. the review of a package's draft, ``builder/deps.py``). It
+    reads this interpreter alone: where an account's node code finds a
+    library is ``provisioning.node_code_finds``."""
     return _is_satisfied(name, spec)
 
 
