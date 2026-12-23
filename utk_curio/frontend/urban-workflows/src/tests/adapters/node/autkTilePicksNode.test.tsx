@@ -22,13 +22,21 @@ jest.mock("@urban-toolkit/autk-grammar", () => require("../../_support/autkCompu
 jest.mock("@urban-toolkit/autk-compute", () => require("../../_support/autkComputeStandIns").autkComputeModule, { virtual: true });
 jest.mock("@urban-toolkit/autk-core", () => require("../../_support/autkComputeStandIns").autkCoreBuild(), { virtual: true });
 jest.mock("@urban-toolkit/autk-map", () => require("../../_support/autkMapWithoutGpu").autkMapWithoutGpu(), { virtual: true });
-jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeStandIns").autkPlotModule, { virtual: true });
+jest.mock("@urban-toolkit/autk-plot", () => ({
+    ...require("../../_support/autkComputeStandIns").autkPlotModule,
+    AutkPlot: class {
+        events = { on: () => undefined, off: () => undefined };
+        setSelection() { }
+        destroy() { }
+    },
+}), { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps").autkDbOfMaps, { virtual: true });
 
 import { act, waitFor } from "@testing-library/react";
 import { MapEvent } from "@urban-toolkit/autk-map";
 import { NodeType, VisInteractionType } from "../../../constants";
 import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
+import { MAP_METRES } from "../../../utils/editFeatures/layerCoordinates";
 import { publishMapSession, type MapEditSession } from "../../../utils/editFeatures/mapEditBus";
 import {
     NODE_VIEW, agentSelectionStatus, awaitAgentSelection, resetAgentSelections, showAgentSelection,
@@ -68,6 +76,8 @@ const ON_TILES = { map: { basemap: TILES, ...HERE } };
 const UNDER_WALKS = { map: { basemap: TILES, layerRefs: [{ dataRef: "input_0" }] } };
 /** Two maps of the tiles, by their ids. */
 const TWO_MAPS = { map: [{ id: "city", ...ON_TILES.map }, { id: "port", ...ON_TILES.map }] };
+/** A map of the tiles beside a plot of the node's input. */
+const MAP_AND_PLOT = { map: { id: "photo", ...ON_TILES.map }, plot: { dataRef: "input_0", mark: "bar", axis: ["id"] } };
 
 /** An input's image, its tiles selected at *pickZoom*, or at the finest zoom it has. */
 const image = (pickZoom?: number) =>
@@ -218,6 +228,8 @@ afterEach(() => {
     jest.useRealTimers();
     jest.restoreAllMocks();
     unstubWebGpu();
+    // A Map Editor node's session outlives the page it was made on.
+    publishMapSession("map", "edits", null);
 });
 
 describe("a pick of map tiles", () => {
@@ -491,6 +503,33 @@ describe("a map drawn again", () => {
         expect(kept.mock.calls).toEqual([[[{ view: "photo", column: "tile_id" }], lastTold(node)]]);
     });
 
+    test.each([
+        ["added to its tile", [NW, SE]],
+        ["dropped its tile for another", [SE]],
+        ["dropped its tile", []],
+    ])("shows a person's pick that %s, not the older selection of a linked chart", async (_what, ids) => {
+        const node = mount(ON_TILES);
+        await node.play();
+        await node.receive(chart([{ tile_id: NW }]));
+        await pick(ids);
+        tagged(tag(ids));
+        await node.play();
+        expect(lit()).toEqual(ids);
+        expect(lastTold(node).autk_selection.data).toEqual(ids.map((tile_id) => ({ tile_id })));
+    });
+
+    test("shows the tiles its tag holds, not those a linked chart told by itself, until a person selects in the chart", async () => {
+        tagged(tag([NW]));
+        const node = mount(ON_TILES);
+        await node.play();
+        await node.receive(chart([{ tile_id: SE }], { byItself: true }));
+        expect(lit()).toEqual([NW]);
+        await node.receive(chart([{ tile_id: SE }]));
+        expect(lit()).toEqual([SE]);
+        await node.play();
+        expect(lit()).toEqual([SE]);
+    });
+
     test("for a Map Editor node's edit keeps the tiles picked on it, and tells nobody of it", async () => {
         editedBy();
         const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
@@ -630,6 +669,17 @@ describe("an agent's selection of map tiles", () => {
         expect(status()).toBeUndefined();
     });
 
+    test("taken off gives the map the person's pick back, not the older selection of a linked chart", async () => {
+        const data: Record<string, unknown> = {};
+        const node = mount(ON_TILES, "", data);
+        await node.play();
+        await node.receive(chart([{ tile_id: NW }]));
+        await pick([NW, SE]);
+        await bring(node, data, asked([NE]));
+        await bring(node, data, {});
+        expect(lit()).toEqual([NW, SE]);
+    });
+
     test("taken off a map with no other selection leaves it none of tiles, and its document's own are lit", async () => {
         const data: Record<string, unknown> = { sharedSelections: asked([NW]) };
         const node = mount({ map: { basemap: { ...TILES, pickedComps: [numberOf(SE)] }, ...HERE } }, "", data);
@@ -750,6 +800,26 @@ describe("an agent's selection of map tiles", () => {
         expect(agentSelectionStatus("map", "port")).toMatchObject({ changeId: "change-2", state: "shown" });
     });
 
+    test("on the map beside a plot gives way to the tiles that a tag on the node holds, and a further pick adds to those", async () => {
+        const [photo] = Object.values(asked([SE]));
+        tagged(tag([NW]));
+        const node = mount(MAP_AND_PLOT, FROM_WALKS, { sharedSelections: { photo } });
+        await node.play();
+        expect(lit()).toEqual([NW]);
+        expect(agentSelectionStatus("map", "photo")).toEqual({ changeId: "change-1", state: "dismissed", here: 1, count: 1, kind: "map" });
+        await pick([...lit(), NE]);
+        expect(lastTold(node)).toEqual({ "autk_selection@photo": ofTiles([NW, NE]) });
+    });
+
+    test("on the first of two maps stays there, and the tiles that a tag on the node holds are on the second", async () => {
+        const [city] = Object.values(asked([ALL_FOUR]));
+        tagged(tag([SE]));
+        const node = mount(TWO_MAPS, "", { sharedSelections: { city } });
+        await node.play();
+        expect([lit(0), lit(1)]).toEqual([[NW, NE, SW, SE], [SE]]);
+        expect(agentSelectionStatus("map", "city")).toMatchObject({ changeId: "change-1", state: "shown" });
+    });
+
     test("that this tab asked for shows over the older tiles of a tag it has yet to write", async () => {
         tagged(tag([NW]));
         const waitIsOver = awaitAgentSelection("map", NODE_VIEW, "change-1");
@@ -770,19 +840,46 @@ describe("an agent's selection of map tiles", () => {
 });
 
 describe("the tiles picked on a map stay selected", () => {
+    /** A Map Editor node that shows the walks alone on the map, and one with an action open on them. */
+    const ALONE: MapEditSession = { interactionId: "edits", solo: "input_1", active: null, onDrawn: () => null, onReshape: () => null };
+    const ACTION: MapEditSession = {
+        ...ALONE, solo: null,
+        active: { table: "input_1", label: "Walks", kind: "areas", noun: "walk", mode: "draw", features: [], coordinates: MAP_METRES },
+    };
+
     test("as a Map Editor node takes the map's click, and gives it back", async () => {
         editedBy();
         const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
         await node.play();
         await pick([NW]);
-        const alone: MapEditSession = { interactionId: "edits", solo: "input_1", active: null, onDrawn: () => null, onReshape: () => null };
-        act(() => publishMapSession("map", "edits", alone));
+        act(() => publishMapSession("map", "edits", ALONE));
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("input_1");
         expect(lit()).toEqual([]);
         act(() => publishMapSession("map", "edits", null));
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("Photo");
         expect(lit()).toEqual([NW]);
         expect(told(node)).toEqual([{ autk_selection: ofTiles([NW]) }]);
+    });
+
+    test.each([
+        ["shows a layer alone", ALONE],
+        ["has an action open", ACTION],
+    ])("as the map is run again while a Map Editor node %s, and light once the node gives the click back", async (_what, session) => {
+        editedBy();
+        const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
+        await node.play();
+        await pick([NW]);
+        flowNodes.current = [...flowNodes.current, { id: "reader", data: { selections: [tag([NW])] } }];
+        act(() => publishMapSession("map", "edits", session));
+        forget(node);
+        await node.play();
+        expect(told(node)).toEqual([{ autk_selection: ofTiles([NW], { drawnAgain: true }) }]);
+        expect(kept.mock.calls).toEqual([[[READ], lastTold(node)]]);
+        expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("input_1");
+        expect(lit()).toEqual([]);
+        act(() => publishMapSession("map", "edits", null));
+        expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("Photo");
+        expect(lit()).toEqual([NW]);
     });
 
     test("as the link to its image is renewed, which tells nobody", async () => {

@@ -157,7 +157,8 @@ def test_a_chart_linked_to_a_map_and_the_map_each_light_the_tiles_picked_on_the_
     map. A block of 4 tiles selected on the map lights their bars. A click on the
     bar of another tile lights that tile on the map in their place, while the
     map's own tag still holds the 4. Once the chart's selection is taken off, the
-    map shows its 4 again."""
+    map shows its 4 again. A tile added on the map to the one a bar lit stays
+    selected with it when the map is run again."""
     backend, base = current_server, app_frontend.base_url
     spec = _picture_dataflow("Map tiles and a chart of them", more=(
         _node(TABLE, PYTHON, 0, TABLE_CODE, y=700), _node(CHART, VEGA, 1800, CHART_SPEC, y=520),
@@ -192,6 +193,18 @@ def test_a_chart_linked_to_a_map_and_the_map_each_light_the_tiles_picked_on_the_
     frame_nodes(page, [MAP, READER])
     _are_lit(page, FOUR, "once the chart's selection is taken off")
     _holds(page, _ids(FOUR), "once the chart's selection is taken off")
+
+    # On the map, one more tile beside the one the bar lights, and the map run again.
+    page.mouse.click(*_bar(page, OTHER))
+    frame_nodes(page, [MAP, READER])
+    _are_lit(page, [OTHER], "after another click on the bar of that tile")
+    _double_click(page, TILES[6], zoom=19)
+    both = [TILES[6], OTHER]
+    _are_lit(page, both, "after a double-click on one more tile")
+    _holds(page, _ids(both), "after a double-click on one more tile")
+    assert play_node_and_wait_for_its_run(page, MAP, node_type="autk-grammar") == "done"
+    _are_lit(page, both, "on the map run again")
+    _holds(page, _ids(both), "once the map is run again")
 
 
 # ---------------------------------------------------------------------------
