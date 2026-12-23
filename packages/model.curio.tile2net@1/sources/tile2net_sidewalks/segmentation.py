@@ -398,7 +398,7 @@ def _segment(orthophoto, tiles, model_path, output_file, city, checkpoints, max_
                 vectorized = black.mean() <= MAX_BLACK_FRACTION
                 if not vectorized:
                     skipped_contexts.append((left, top))
-                    part_windows += bool((~valid).mean() > MAX_BLACK_FRACTION)
+                    part_windows += bool((~valid).mean() >= MAX_BLACK_FRACTION)
 
                 if valid.any():
                     if session is None:

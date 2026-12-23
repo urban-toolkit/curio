@@ -127,8 +127,8 @@ class Tiles:
         which = "the one window draws"
         if len(self.windows) > 1:
             which = f"{part:,} of the {len(self.windows):,} windows {'draws' if part == 1 else 'draw'}"
-        return (f"Tile2Net note: {which} no polygon and no line, because more than a quarter of "
-                f"{'it' if part == 1 else 'each'} has no picture. A window is one tile of zoom 17: name at least 12 of "
+        return (f"Tile2Net note: {which} no polygon and no line, because a quarter or more of "
+                f"{'it' if part == 1 else 'each'} has no picture. A window is one tile of zoom 17: name at least 13 of "
                 "its 16 tiles.")
 
     def raster_text(self):
