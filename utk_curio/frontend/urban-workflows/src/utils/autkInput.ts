@@ -1008,11 +1008,11 @@ export function autkSourcesFrom(
     ...(asList(spec?.map).length > 0 ? documentTableRefs({ ...spec, plot: undefined }, { trips: false }) : []),
     ...sectionInputRefs(spec),
   ]);
-  // What the document can read a frame by: its name and, when it is all its
-  // input holds, its input's.
+  // What the document can read a frame by: its name, when it is all its input
+  // holds its input's, and the one a Map Editor's map shows it by.
   const keysOf = (frame: GrammarFrame, name: string): string[] => {
     const names = byCircle.get(frame.circle)!.length === 1 ? [name, inputTableName(frame.circle)] : [name];
-    return names.map((each) => autkTableKey(frame.workspace, each));
+    return [...names, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])].map((each) => autkTableKey(frame.workspace, each));
   };
   const trips = new Map<string, Row[]>();
   // Keeps the rows of a frame with no geometry that a map reads trips from.
@@ -1050,21 +1050,23 @@ export function autkSourcesFrom(
 
   if (read.skipped?.length) problems.push(`Left out: ${read.skipped.join(", ")}.`);
 
-  // `input_<k>` also names an input that holds one named layer, unless one of
-  // the input's tables already has that name. An input of several layers keeps
-  // their names, and `alias: false` passes layers on under their own names.
-  // The alias is the same table under another name, so it is in that table's workspace.
-  const aliasOf = (circle: number): string | null => {
-    const frames = byCircle.get(circle) ?? [];
-    if (opts.alias === false || frames.length !== 1 || !frames[0].name) return null;
-    const alias = inputTableName(circle);
-    const key = autkTableKey(frames[0].workspace, alias);
+  // `input_<k>` also names an input that holds one named layer, and a table
+  // that came through a Map Editor answers to the name its map shows it by,
+  // unless one of the input's tables already has that name. An input of
+  // several layers keeps their names, and `alias: false` passes layers on
+  // under their own names. The alias is the same table under another name, so
+  // it is in that table's workspace.
+  const inputOf = (frame: GrammarFrame) =>
+    (frame.name && byCircle.get(frame.circle)!.length === 1 ? inputTableName(frame.circle) : undefined);
+  const aliasOf = (frame: GrammarFrame, alias: string | undefined): string | null => {
+    if (opts.alias === false || !alias) return null;
+    const key = autkTableKey(frame.workspace, alias);
     const named = sources.some((s) => tableKeyOf(s) === key) || rasters.some((r) => tableKeyOf(r) === key);
     return named ? null : alias;
   };
 
   for (const { at, earlier, frame, name } of clashes) {
-    const alias = aliasOf(frame.circle);
+    const alias = aliasOf(frame, inputOf(frame));
     problems[at] = `input_${earlier} and input_${frame.circle} both bring a layer named ${name}: `
       + `${name} means the one from input_${earlier}, and `
       + (alias
@@ -1076,24 +1078,27 @@ export function autkSourcesFrom(
   // attaches geometry only when the spec draws it: in a map, a plot or a pass,
   // or in a heatmap or a join of its data section.
   const refs = new Set([...documentTableRefs(spec), ...sectionInputRefs(spec)]);
-  byCircle.forEach((frames, circle) => {
-    const alias = aliasOf(circle);
-    const key = alias === null ? null : autkTableKey(frames[0].workspace, alias);
-    if (!alias || !key || !refs.has(key)) return;
-    const { table, taken } = became.get(frames[0])!;
+  for (const { frame, also } of [
+    ...read.frames.map((frame) => ({ frame, also: inputOf(frame) })),
+    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name })),
+  ]) {
+    const alias = aliasOf(frame, also);
+    const key = alias === null ? null : autkTableKey(frame.workspace, alias);
+    if (!alias || !key || !refs.has(key)) continue;
+    const { table, taken } = became.get(frame)!;
     if ("source" in table) {
       sources.unshift({ ...table.source, outputTableName: alias });
       if (taken) rowsIn += table.rows;
     } else if ("raster" in table) {
       rasters.unshift({ ...table.raster, outputTableName: alias });
-    } else if (!keptAsTrips(frames[0], alias) && !unusable.includes(key)) {
+    } else if (!keptAsTrips(frame, alias) && !unusable.includes(key)) {
       unusable.push(key);
       if (taken) {
         problems.push(table.refusal.detail);
         firstRefusal ??= table.refusal;
       }
     }
-  });
+  }
 
   const prepared: PreparedAutkInput = {
     sources,

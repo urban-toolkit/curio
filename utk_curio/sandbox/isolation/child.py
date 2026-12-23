@@ -620,10 +620,7 @@ def rebuild_input(spec, scratch_dir):
             spec.get("encoded_object_columns") or [],
             geometry_col=codec.active_geometry_name(frame),
         )
-        frame_metadata = spec.get("frame_metadata")
-        if frame_metadata:
-            frame.__dict__["metadata"] = frame_metadata
-        return frame
+        return codec.restore_geo_table_metadata(frame, spec.get("frame_metadata"))
 
     if kind == "raster":
         from utk_curio.sandbox.reads import geo_open
