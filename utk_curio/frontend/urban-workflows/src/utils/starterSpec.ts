@@ -159,6 +159,17 @@ export function meetsRoles(columns: Record<ColumnRole, string[]>, needs: RoleCou
   });
 }
 
+/**
+ * Whether nobody has written the document a chart or a map holds: its editor
+ * is empty, or shows the starter Curio chose for its input
+ * (`hook/useStarterSpec`), which `starter` holds (`UniversalNode`).
+ * `defaultCode` is what was written from outside, and stays empty while
+ * someone types.
+ */
+export function nobodyHasWritten(data: { code?: any; defaultCode?: any; starter?: any }): boolean {
+  return isEmptySpecBuffer(data.defaultCode) && (isEmptySpecBuffer(data.code) || data.code === data.starter);
+}
+
 /** Is the editor empty enough to fill without destroying anything? */
 export function isEmptySpecBuffer(value: string | null | undefined): boolean {
   if (value == null) return true;

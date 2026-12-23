@@ -32,6 +32,7 @@ import {
     reuseFor,
     settledStatus,
     showRunning,
+    undrawnMaps,
     type NodeChange,
     type TrackedStep,
 } from "./serverRunSteps";
@@ -274,7 +275,7 @@ export function useServerRun({
         played: FollowedRun["played"] = null,
         targets: FollowedRun["targets"] = null,
     ): boolean => {
-        const walk = browserWalk(steps, reactFlow.getEdges(), played?.nodeId ?? targets);
+        const walk = browserWalk(steps, reactFlow.getEdges(), played?.nodeId ?? targets, undrawnMaps(reactFlow.getNodes()));
         if (!walk.length) return false;
         // The nodes the run was asked for run in the tab too; the others may
         // reuse what was kept, as their steps on the server did.
