@@ -226,6 +226,7 @@ const BEHAVIOR_RESULT_KEYS: (keyof NodeBehaviorResult)[] = [
   'showLoading',
   'contentComponent',
   'viewRows',
+  'drawsAlone',
   'controlsComponent',
   'ownWidgets',
   'setOutputCallbackOverride',
