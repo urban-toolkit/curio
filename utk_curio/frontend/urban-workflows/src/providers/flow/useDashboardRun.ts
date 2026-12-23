@@ -202,7 +202,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         if (run.failed.length > 0) {
             const failed = `"${stepName(run.failed[0])}" failed.`;
             setStopped(failed);
-            if (!openingRef.current) showToast(`${failed} The views that use it still show the last results.`, "error");
+            if (!openingRef.current) showToast(`${failed} The views that use it keep the results they had.`, "error");
         } else if (status === "cancelled" || status === "interrupted") {
             const interrupted = "This dashboard's run was interrupted. Change a control to run it again.";
             setStopped(interrupted);

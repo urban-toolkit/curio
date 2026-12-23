@@ -1284,7 +1284,7 @@ def test_a_change_whose_step_fails_is_told_while_the_tiles_keep_their_last_resul
         visitor.opens(hosted, project_id)
         visitor.waits_for("the saved tiles", lambda: _saved_tiles_drew(visitor.page))
         told = visitor.page.locator(".toast").filter(
-            has_text=re.compile(r'"[^"]+" failed\. The views that use it still show the last results\.'),
+            has_text=re.compile(r'"[^"]+" failed\. The views that use it keep the results they had\.'),
         )
         expect(told).to_have_count(0)
 

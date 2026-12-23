@@ -293,7 +293,7 @@ describe("a change", () => {
         gridFails(followed());
 
         expect(showToast.mock.calls).toEqual([
-            ['"grid" failed. The views that use it still show the last results.', "error"],
+            ['"grid" failed. The views that use it keep the results they had.', "error"],
         ]);
     });
 
