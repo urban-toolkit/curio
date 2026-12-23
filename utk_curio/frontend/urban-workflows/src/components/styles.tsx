@@ -55,8 +55,10 @@ import {
     hasDatasetDrag,
     isWidgetLoaderCode,
     readDatasetDragPayload,
+    shownFormat,
     widgetLoaderCode,
     type DatasetDragPayload,
+    type DatasetFormat,
 } from "../services/datasetCatalog";
 import { datasetWidgetBindings, datasetWidgetReadBy, pickedDropRefusal } from "../utils/widgets/datasetWidgets";
 import { DatasetWidgetContext, type DatasetWidgetNode } from "./editing/widgets/datasetWidgetContext";
@@ -714,10 +716,12 @@ export const NodeContainer = ({
         const bound = Object.values(datasetWidgetBindings(data));
         return {
             describe: (id: string) => {
-                const binding = bound.find((one) => one.id === id);
-                if (binding) return { title: binding.title, format: binding.format };
                 const listed = datasetsById?.get(id);
-                return listed ? { title: listed.title, format: listed.format } : undefined;
+                const held = bound.find((one) => one.id === id) ?? listed;
+                return held && {
+                    title: held.title,
+                    format: shownFormat({ format: held.format as DatasetFormat, collection: listed?.collection }),
+                };
             },
             takeFiles: canTakeFiles ? (files: File[]) => takeFilesRef.current(files) : undefined,
             dropping,

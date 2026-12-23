@@ -506,6 +506,30 @@
           "minimum": 1,
           "maximum": 200000,
           "description": "For a storage source: how many matched files one of its rows lists and adds at once. A row of a listing stops at the limit, and adding a row with more files than it is refused. A manifest may lower it, never raise it. A whole listing stops at 2,000,000 matched files, all its rows' together."
+        },
+        "tilesAtOnce": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "description": "A 'request' source only: how many requests for tiles its host gets at one time. 4 when left out; a manifest may lower it, never raise it."
+        },
+        "tilesPerMinute": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 600,
+          "description": "A 'request' source only: how many requests for tiles its host gets in a minute. 600 when left out; a manifest may lower it, never raise it."
+        },
+        "tilesPerRun": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "A 'request' source only: how many tiles one run of a node takes, those that are here already among them. 2000 when left out; a manifest may lower it, never raise it."
+        },
+        "tilesPerDay": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20000,
+          "description": "A 'request' source only: how many new tiles one person downloads in a day. 20000 when left out; a manifest may lower it, never raise it."
         }
       }
     },
@@ -533,7 +557,7 @@
       "type": "array",
       "minItems": 1,
       "maxItems": 64,
-      "description": "What a storage or service source offers. Required for 'folder', 's3', 'huggingface', 'autark-osm', 'mapillary', 'google-streetview', 'overture' and 'request'; refused for a portal. A storage resource's path is a template relative to the root whose captures become columns; a service resource has no path, and names what to ask for in its options, or a 'request' source's, the request it sends in its request.",
+      "description": "What a storage or service source offers. Required for 'folder', 's3', 'huggingface', 'autark-osm', 'mapillary', 'google-streetview', 'overture' and 'request'; refused for a portal. A storage resource's path is a template relative to the root whose captures become columns; a service resource has no path, and names what to ask for in its options, or a 'request' source's, the request that asks for one of its photo's map tiles in its request.",
       "items": {
         "type": "object",
         "required": [
@@ -1089,6 +1113,16 @@
           "resources"
         ],
         "properties": {
+          "auth": {
+            "properties": {
+              "mode": {
+                "const": "public"
+              }
+            }
+          },
+          "parameters": {
+            "maxItems": 0
+          },
           "resources": {
             "items": {
               "required": [
@@ -1114,6 +1148,9 @@
                 },
                 "options": {
                   "maxProperties": 0
+                },
+                "parameters": {
+                  "maxItems": 0
                 }
               }
             }
@@ -1122,6 +1159,32 @@
       },
       "else": {
         "properties": {
+          "limits": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "tilesAtOnce"
+                  ]
+                },
+                {
+                  "required": [
+                    "tilesPerMinute"
+                  ]
+                },
+                {
+                  "required": [
+                    "tilesPerRun"
+                  ]
+                },
+                {
+                  "required": [
+                    "tilesPerDay"
+                  ]
+                }
+              ]
+            }
+          },
           "resources": {
             "items": {
               "not": {
@@ -1270,16 +1333,51 @@
     "request": {
       "type": "object",
       "required": [
-        "query",
-        "returns"
+        "returns",
+        "tile"
       ],
       "additionalProperties": false,
-      "description": "A 'request' source's resource: the request it sends, to the source's baseUrl joined with path, and the one file the service answers it with, which lands in the Data Catalog as a collection of one raster. A query value may hold placeholders, each filled with an answer: {area.west}, {area.south}, {area.east} and {area.north}, the area's box in degrees (EPSG:4326); {width} and {height}, the box's ground size in pixels at the pixelSize parameter's metres a pixel; and {<id>}, the answer to any other parameter of the resource. Each placeholder is filled by a parameter, each parameter fills one, and each parameter a placeholder reads is required or has a default. {width} and {height} need the area parameter and a number parameter pixelSize in metres (unit m) whose min is above 0, a {<id>} reads only a parameter of one value (number, integer, boolean, choice, text or url), and no parameter is named width or height.",
+      "description": "A 'request' source's resource: a photo its service gives as Web Mercator map tiles, by the request that asks for one of them, sent to the source's baseUrl joined with path. Adding the photo to the Data Catalog asks for nothing. The path and the query's values may hold placeholders, each filled with numbers of the tile asked for: {tile.west},{tile.south},{tile.east},{tile.north}, the sides of its box in Web Mercator metres (EPSG:3857), which stand together, in this order and in one place; {tile.size}, how many pixels wide and tall it is; {tile.z}, {tile.x} and {tile.y}, its zoom, its column counted from the west and its row counted from the north; and {tile.tmsy}, its row counted from the south. Together they say which tile it is: the four sides, or {tile.z}, {tile.x} and one of {tile.y} and {tile.tmsy}, never both.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/holdsTileBox"
+        },
+        {
+          "allOf": [
+            {
+              "$ref": "#/$defs/holdsTileZ"
+            },
+            {
+              "$ref": "#/$defs/holdsTileX"
+            },
+            {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/holdsTileY"
+                },
+                {
+                  "$ref": "#/$defs/holdsTileTmsy"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "not": {
+        "allOf": [
+          {
+            "$ref": "#/$defs/holdsTileY"
+          },
+          {
+            "$ref": "#/$defs/holdsTileTmsy"
+          }
+        ]
+      },
       "properties": {
         "path": {
           "type": "string",
-          "pattern": "^[A-Za-z0-9_~-][A-Za-z0-9._~-]*(/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)*$",
-          "description": "Under baseUrl, such as exportImage: names of letters, digits and ._~- joined by /, none starting with a dot. Left out, the request goes to baseUrl itself."
+          "pattern": "^(?:[A-Za-z0-9_~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})(?:[A-Za-z0-9._~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})*(/(?:[A-Za-z0-9_~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})(?:[A-Za-z0-9._~-]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})*)*$",
+          "description": "Under baseUrl, such as exportImage or {tile.z}/{tile.x}/{tile.y}.png: names of letters, digits, placeholders and ._~- joined by /, none starting with a dot. Left out, the request goes to baseUrl itself."
         },
         "query": {
           "type": "object",
@@ -1290,27 +1388,238 @@
           },
           "additionalProperties": {
             "type": "string",
-            "maxLength": 2000
+            "maxLength": 2000,
+            "pattern": "^(?:[^{}]|\\{tile\\.(?:size|z|x|y|tmsy)\\}|\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\})*$"
           },
-          "description": "The query's names and values, sent in this order, each percent-encoded. A value is text, which may be empty, with placeholders in braces; a brace that is no placeholder is refused."
+          "description": "The query's names and values, sent in this order, each percent-encoded. A value is text, which may be empty, with placeholders in braces; a brace that is no placeholder is refused. Left out when the path says which tile."
         },
         "returns": {
-          "enum": [
-            "geotiff"
-          ],
-          "description": "What the answer must be, read from its first bytes. Any other answer, an error page or a JSON error sent with a 200 among them, is refused in the service's own words. A geotiff is georeferenced: a TIFF with no coordinate system is refused."
+          "const": "tiles",
+          "description": "What the request asks for: one map tile, answered with a JPEG or a PNG of tile.size by tile.size pixels. Any other answer, an error page or a JSON error sent with a 200 among them, is refused in the service's own words."
         },
-        "largestImage": {
-          "type": "array",
-          "minItems": 2,
-          "maxItems": 2,
-          "items": {
-            "type": "integer",
-            "minimum": 1
-          },
-          "description": "[width, height]: the largest image the service sends, in pixels. Required with {width} or {height}, and only then: a box larger than this at the pixel size asked is refused, saying the largest box the source takes at that size."
+        "tile": {
+          "type": "object",
+          "required": [
+            "size",
+            "zoom",
+            "minZoom",
+            "maxZoom",
+            "bounds"
+          ],
+          "additionalProperties": false,
+          "description": "The photo's tiles: how large they are, at which zooms the service gives them, and where the photo lies.",
+          "properties": {
+            "size": {
+              "enum": [
+                256,
+                512
+              ],
+              "description": "How many pixels wide and tall a tile is."
+            },
+            "zoom": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24,
+              "description": "The zoom a node reads the photo at when its code names none. No less than minZoom and no more than maxZoom."
+            },
+            "minZoom": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24,
+              "description": "The coarsest zoom the service is asked for."
+            },
+            "maxZoom": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 24,
+              "description": "The finest zoom the service is asked for."
+            },
+            "bounds": {
+              "type": "array",
+              "minItems": 4,
+              "maxItems": 4,
+              "prefixItems": [
+                {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                {
+                  "type": "number",
+                  "minimum": -85.06,
+                  "maximum": 85.06
+                },
+                {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                },
+                {
+                  "type": "number",
+                  "minimum": -85.06,
+                  "maximum": 85.06
+                }
+              ],
+              "description": "Where the photo lies: [west, south, east, north] in degrees, west before east and south before north, inside the latitudes of Web Mercator. No tile outside it is asked for."
+            }
+          }
         }
       }
+    },
+    "holdsTileBox": {
+      "description": "A request whose path or query holds {tile.west},{tile.south},{tile.east},{tile.north}.",
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "pattern": "\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\}"
+            }
+          }
+        },
+        {
+          "required": [
+            "query"
+          ],
+          "properties": {
+            "query": {
+              "not": {
+                "additionalProperties": {
+                  "not": {
+                    "pattern": "\\{tile\\.west\\},\\{tile\\.south\\},\\{tile\\.east\\},\\{tile\\.north\\}"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "holdsTileZ": {
+      "description": "A request whose path or query holds {tile.z}.",
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "pattern": "\\{tile\\.z\\}"
+            }
+          }
+        },
+        {
+          "required": [
+            "query"
+          ],
+          "properties": {
+            "query": {
+              "not": {
+                "additionalProperties": {
+                  "not": {
+                    "pattern": "\\{tile\\.z\\}"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "holdsTileX": {
+      "description": "A request whose path or query holds {tile.x}.",
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "pattern": "\\{tile\\.x\\}"
+            }
+          }
+        },
+        {
+          "required": [
+            "query"
+          ],
+          "properties": {
+            "query": {
+              "not": {
+                "additionalProperties": {
+                  "not": {
+                    "pattern": "\\{tile\\.x\\}"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "holdsTileY": {
+      "description": "A request whose path or query holds {tile.y}.",
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "pattern": "\\{tile\\.y\\}"
+            }
+          }
+        },
+        {
+          "required": [
+            "query"
+          ],
+          "properties": {
+            "query": {
+              "not": {
+                "additionalProperties": {
+                  "not": {
+                    "pattern": "\\{tile\\.y\\}"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "holdsTileTmsy": {
+      "description": "A request whose path or query holds {tile.tmsy}.",
+      "anyOf": [
+        {
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "pattern": "\\{tile\\.tmsy\\}"
+            }
+          }
+        },
+        {
+          "required": [
+            "query"
+          ],
+          "properties": {
+            "query": {
+              "not": {
+                "additionalProperties": {
+                  "not": {
+                    "pattern": "\\{tile\\.tmsy\\}"
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     },
     "jsonlPath": {
       "type": "string",

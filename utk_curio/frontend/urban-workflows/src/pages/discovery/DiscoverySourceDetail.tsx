@@ -11,6 +11,7 @@ import {
   discoveryCatalogApi,
   declaredResourceFor,
   downloadBody,
+  isEndpointSource,
   isLinkSource,
   isServiceSource,
   isStorageSource,
@@ -268,6 +269,7 @@ export const DiscoverySourceBody: React.FC<DiscoverySourceBodyProps> = ({
                   void acquisition.start(decoded, r.resourceId, downloadBody(source, r, fmt, parameters, title))
                 }
                 service={isServiceSource(source)}
+                endpoint={isEndpointSource(source)}
                 onCancel={(r) => acquisition.cancel(decoded, r.resourceId)}
                 onDismiss={(r) => acquisition.dismiss(decoded, r.resourceId)}
                 storage={

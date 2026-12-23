@@ -13,8 +13,11 @@ import { DatasetDetailsProvider } from '../../components/datasets/catalog/Datase
 import {
   DISCOVERY_PROVIDER_LABEL,
   SERVICE_PROVIDER_TYPES,
+  browseSourceLabel,
   downloadBody,
+  isEndpointSource,
   isServiceSource,
+  sourceFormatLabels,
   type DiscoverySourceRow,
 } from '../../services/discoveryCatalog';
 import { PROVIDER_FILTERS } from '../../pages/discovery/discoveryBrowseConstants';
@@ -80,9 +83,9 @@ const parks = {
   samples: [],
 };
 
-function renderPage() {
+function renderPage(dirName = source.dirName) {
   return render(
-    <MemoryRouter initialEntries={['/catalog/discovery/source.osm.openstreetmap@1']}>
+    <MemoryRouter initialEntries={[`/catalog/discovery/${dirName}`]}>
       <DatasetDetailsProvider closeOnNavigate>
         <Routes>
           <Route path="/catalog/discovery/:sourceDir" element={<DiscoverySourceDetail />} />
@@ -166,10 +169,25 @@ test('a service is its own kind of source, with a label and a filter chip', () =
   expect(PROVIDER_FILTERS.map((f) => f.value)).toContain('autark-osm');
 });
 
-test('a request source is a service labelled Request, with a filter chip', () => {
+test('a request source is a service labelled Endpoint, with a filter chip', () => {
   expect(SERVICE_PROVIDER_TYPES).toContain('request');
-  expect(DISCOVERY_PROVIDER_LABEL.request).toBe('Request');
-  expect(PROVIDER_FILTERS.find((f) => f.value === 'request')?.label).toBe('Request');
+  expect(DISCOVERY_PROVIDER_LABEL.request).toBe('Endpoint');
+  expect(PROVIDER_FILTERS.find((f) => f.value === 'request')?.label).toBe('Endpoint');
+});
+
+test('only a request source is one of endpoints: every other source keeps its own words', () => {
+  const others = PROVIDER_FILTERS.map((f) => f.value).filter((value) => value !== 'request');
+  expect(others).toEqual(expect.arrayContaining(['socrata', 's3', 'mapillary', 'google-streetview', 'overture']));
+  for (const provider of others) {
+    const other = { ...source, provider };
+    expect(isEndpointSource(other)).toBe(false);
+    expect(browseSourceLabel(other)).toBe(provider === 'direct' ? 'Add by link' : 'Browse datasets');
+    expect(sourceFormatLabels(other)).toEqual(['GEOJSON']);
+  }
+  const endpoints = { ...source, provider: 'request' as const };
+  expect(isEndpointSource(endpoints)).toBe(true);
+  expect(browseSourceLabel(endpoints)).toBe('Browse endpoints');
+  expect(sourceFormatLabels(endpoints)).toEqual(['MAP TILES']);
 });
 
 test('a download is named after the row for a portal, and after the place for a service', () => {
@@ -278,4 +296,148 @@ test('a place in Within that OpenStreetMap does not have stops the download, say
 
   expect(acquireCall()).toBeUndefined();
   expect(within(dialog).getByText('Area: No city or region called "Atlantis" in OpenStreetMap.')).toBeInTheDocument();
+});
+
+describe('an endpoint, a photo its service gives as map tiles', () => {
+  const county: DiscoverySourceRow = {
+    ...source,
+    sourceId: 'source.county.photo',
+    dirName: 'source.county.photo@1',
+    name: 'County Photo',
+    publisher: 'The County',
+    provider: 'request',
+    baseUrl: 'https://county.example/ImageServer',
+    capabilities: { ...source.capabilities, formats: ['collection'] },
+  };
+  const photo = {
+    ...parks,
+    sourceId: county.sourceId,
+    sourceName: county.name,
+    resourceId: 'photo',
+    name: 'County aerial photo',
+    description: 'The whole county.',
+    publisher: 'The County',
+    formats: ['collection'],
+    parameters: [],
+    kind: 'rasters',
+  };
+  const job = {
+    jobId: 'j1', bytesRead: 0, totalBytes: null, error: null, datasetId: null, dataset: null,
+    alreadyPresent: false, unchanged: false, sourceId: county.dirName, resourceId: 'photo',
+  };
+
+  /** The server: an add's job ends as *ended*, and the listing holds *held*. */
+  function serveCounty(ended: Record<string, unknown> = {}, held: Record<string, string> = {}) {
+    apiFetch.mockImplementation((path: string) => {
+      if (path.includes('/acquire')) return Promise.resolve({ ...job, status: 'queued', stageMessage: 'Queued' });
+      if (path.startsWith('/api/discovery/jobs/')) return Promise.resolve({ ...job, ...ended });
+      if (path.includes('/search')) {
+        return Promise.resolve({
+          resources: [{ ...photo, heldFormats: held }],
+          sources: [{ sourceId: county.sourceId, status: 'ok', count: 1 }],
+          nextCursor: null,
+          totalHint: null,
+          truncated: false,
+        });
+      }
+      return Promise.resolve(county);
+    });
+  }
+
+  const row = () => document.querySelector('[data-discovery-resource="photo"]') as HTMLElement;
+  const add = () => within(row()).queryByRole('button', { name: 'Add to Data Catalog' });
+
+  async function clickAdd() {
+    await act(async () => {
+      fireEvent.click(add() as HTMLElement);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+  }
+
+  /** The row's own words, held or not. */
+  function expectItsWords() {
+    expect(
+      within(row()).getByText(
+        'The whole county. Adding it downloads nothing: a node downloads only the tiles it reads.',
+      ),
+    ).toBeInTheDocument();
+    expect(within(row()).getByText('Map tiles')).toBeInTheDocument();
+    expect(within(row()).getByText('ENDPOINT')).toHaveClass('formatBadge_endpoint');
+    expect(row()).not.toHaveTextContent(/Rasters|COLLECTION/);
+    expect(within(row()).queryByRole('button', { name: 'Download' })).toBeNull();
+  }
+
+  test('its page says Endpoint, and its row what adding it does', async () => {
+    serveCounty();
+    renderPage(county.dirName);
+    await settle();
+    expect(document.body).toHaveTextContent('The County · Endpoint · Public');
+    expectItsWords();
+    expect(row()).not.toHaveTextContent('In your Data Catalog');
+  });
+
+  test('one click adds it, with no dialog and nothing of the row moving meanwhile', async () => {
+    serveCounty({
+      status: 'completed',
+      datasetId: 'imported.xphoto',
+      dataset: { id: 'imported.xphoto', title: 'County aerial photo', format: 'collection' },
+    });
+    renderPage(county.dirName);
+    await settle();
+    const before = row().textContent;
+    await clickAdd();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const call = acquireCall();
+    expect(call?.[0]).toBe('/api/discovery/sources/source.county.photo%401/resources/photo/acquire');
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ format: 'collection' });
+    // Its job runs: the row reads as before, its one button waiting in place.
+    expect(row().textContent).toBe(before);
+    expect(within(row()).queryByRole('progressbar')).toBeNull();
+    expect(within(row()).getAllByRole('button')).toEqual([add()]);
+    expect(add()).toBeDisabled();
+
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(add()).toBeNull();
+    expect(within(row()).getByText('In your Data Catalog')).toBeInTheDocument();
+    expect(within(row()).getByRole('button', { name: 'View endpoint' })).toBeInTheDocument();
+    expectItsWords();
+  });
+
+  test('a double click adds it once', async () => {
+    serveCounty({ status: 'completed', datasetId: 'imported.xphoto', dataset: { id: 'imported.xphoto' } });
+    renderPage(county.dirName);
+    await settle();
+    await act(async () => {
+      // Both come before the server has answered the first.
+      fireEvent.click(add() as HTMLElement);
+      fireEvent.click(add() as HTMLElement);
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(apiFetch.mock.calls.filter(([path]) => String(path).includes('/acquire'))).toHaveLength(1);
+    expect(within(row()).getByText('In your Data Catalog')).toBeInTheDocument();
+  });
+
+  test('it is held after a reload', async () => {
+    serveCounty({}, { collection: 'imported.xphoto' });
+    renderPage(county.dirName);
+    await settle();
+    expect(add()).toBeNull();
+    expect(within(row()).getByText('In your Data Catalog')).toBeInTheDocument();
+    expect(within(row()).getByRole('button', { name: 'View endpoint' })).toBeInTheDocument();
+    expectItsWords();
+  });
+
+  test('an add that failed says why, and offers the button again', async () => {
+    serveCounty({ status: 'failed', error: 'the disk is full' });
+    renderPage(county.dirName);
+    await settle();
+    await clickAdd();
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(1000);
+    });
+    expect(within(row()).getByRole('alert')).toHaveTextContent('the disk is full');
+    expect(add()).toBeEnabled();
+  });
 });

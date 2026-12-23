@@ -50,8 +50,8 @@ STORAGE_PROVIDERS: dict[str, type] = {
 }
 
 #: Services: told where and what, they answer with one download. Their
-#: resources are declared; nothing is searched or listed. ``request`` sends
-#: whatever request its manifest describes.
+#: resources are declared; nothing is searched or listed. ``request`` asks for
+#: a photo's map tiles with the request its manifest describes.
 SERVICE_PROVIDERS: dict[str, type] = {
     autark_osm.AutarkOsmService.type: autark_osm.AutarkOsmService,
     mapillary.MapillaryService.type: mapillary.MapillaryService,
@@ -99,7 +99,7 @@ assert set(PROVIDERS) | set(STORAGE_PROVIDERS) | set(SERVICE_PROVIDERS) | set(MO
 _MODULES = {
     "socrata": socrata, "ckan": ckan, "arcgis": arcgis, "wfs": wfs, "direct": direct,
     "autark-osm": autark_osm, "mapillary": mapillary, "google-streetview": google_streetview,
-    "overture": overture, "folder": folder, "s3": s3, "huggingface": huggingface,
+    "overture": overture, "request": request, "folder": folder, "s3": s3, "huggingface": huggingface,
 }
 for _type, _module in _MODULES.items():
     assert tuple(getattr(_module, "PARAMETER_IDS", ())) == PROVIDER_PARAMETER_IDS.get(_type, ()), (

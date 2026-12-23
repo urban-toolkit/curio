@@ -510,6 +510,7 @@ DENIED = (
     ("datasets", "the shared Data Catalog's published files"),
     (".curio/discovery", "the operator's source manifests: each names a folder or host the server reads"),
     (".curio/fetched", "the catalog files a pip install downloaded, which a node reads only as staged links"),
+    (".curio/source-tiles", "the map tiles fetched once for every account, which a node reads only as links"),
 )
 
 
@@ -782,6 +783,87 @@ def test_a_node_can_write_what_it_derives_from_a_collection():
     content, owned = printed(result).splitlines()
     assert content == "derived"
     assert owned == "True", "the derived file is not owned by the execution user"
+
+
+# ---------------------------------------------------------------------------
+# Map tiles
+# ---------------------------------------------------------------------------
+
+#: A photo's map tile where the server keeps those it has downloaded
+#: (``discovery/infrastructure/tile_store.py``): the digest that names the
+#: photo's folder, the tile's id, its file, and what that holds. The job's seed
+#: step plants it before the stack boots, so the boot's hardening closes the
+#: folder every tile is in.
+PHOTO_TILES = "0123456789abcdef" * 4
+TILE_ID = "16/16816/24357"
+TILE_FILE = LAUNCH_DIR + "/.curio/source-tiles/" + PHOTO_TILES + "/25/1000041b00005f25.jpg"
+TILE_HOLDS = "the picture of a map tile"
+
+#: What a run's request names the call ``curio_load_tiles(photo)`` by
+#: (``common/tile_grid.call_key``, of no other argument).
+TILE_CALL = "6cd8cec706fa11110d83fb46f97df1f9be43b4c570f3390e7c7f6a5173f595e6"
+
+
+def _tile_request(code):
+    """Execute *code* as a node whose ``tile`` is the file
+    ``curio_load_tiles`` gave it for the planted tile, which the request names
+    as the backend does: by the digest and the tile's id, never by a path."""
+    loads = """
+        import os
+        import pandas as pd
+        photo = pd.DataFrame([{"ext": "tiles", "dataset_id": "imported.photo"}])
+        tile = curio_load_tiles(photo)["path"][0]
+    """
+    body = "\n".join(textwrap.indent(textwrap.dedent(part).strip("\n"), "    ") for part in (loads, code))
+    return _request("/exec", {
+        "code": body + "\n",
+        "file_path": "",
+        "nodeType": NODE_TYPE,
+        "dataType": "",
+        "user_key": USER_KEY,
+        "save_dataset": False,
+        "tiles": {"imported.photo": {"store": PHOTO_TILES, "calls": {TILE_CALL: [[TILE_ID, "jpg"]]}}},
+    })
+
+
+def test_a_map_tile_reaches_the_child_only_as_a_link_it_cannot_change():
+    """A node reads its tile whole, by another path than the server's. It can
+    change neither the tile nor the folder it is given in, and can neither open
+    nor list it by the server's path. A run after it reads the tile whole."""
+    result = assert_ran(_tile_request("""
+        def attempt(name, do):
+            try:
+                do()
+            except PermissionError:
+                print(name + "=refused")
+            except OSError as error:
+                print(name + "=" + type(error).__name__)
+            else:
+                print(name + "=done")
+        with open(tile) as handle:
+            print(handle.read().strip())
+        print("source-tiles" in tile)
+        attempt("written", lambda: open(tile, "r+b").close())
+        attempt("given another mode", lambda: os.chmod(tile, 0o666))
+        attempt("removed", lambda: os.remove(tile))
+        attempt("one put beside it", lambda: open(tile + ".more", "wb").close())
+        attempt("opened by the server's path", lambda: open(%r, "rb").close())
+        attempt("listed by the server's path", lambda: os.listdir(%r))
+    """ % (TILE_FILE, os.path.dirname(TILE_FILE))), "reading a map tile")
+
+    holds, given_the_servers, *attempts = printed(result).splitlines()
+    assert holds == TILE_HOLDS, "the child did not read the tile whole"
+    assert given_the_servers == "False", "the child was handed the server's own path, not a link"
+    assert dict(line.split("=", 1) for line in attempts) == dict.fromkeys([
+        "written", "given another mode", "removed", "one put beside it",
+        "opened by the server's path", "listed by the server's path",
+    ], "refused")
+
+    again = assert_ran(_tile_request("""
+        with open(tile) as handle:
+            print(handle.read().strip())
+    """), "reading the tile again")
+    assert printed(again).strip() == TILE_HOLDS, "a run after it did not read the tile whole"
 
 
 # ---------------------------------------------------------------------------

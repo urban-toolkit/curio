@@ -231,12 +231,13 @@ class _Trial:
         goes in a folder of its own, forgotten with the try. A test rig's
         hold of the runs on the server holds it too (``runs/jobs.py``)."""
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
-        from utk_curio.backend.app.execution import node_exec, runner
+        from utk_curio.backend.app.execution import node_exec, run_starter, runner
         from utk_curio.backend.app.runs import jobs as run_jobs
         from utk_curio.backend.app.runs.kept import step_call
         from utk_curio.common.kept_sessions import new_session_id
 
         run_jobs.hold_point()
+        asker = self.asker()
         call = step_call(self.plan, step, code, input_ref)
         kept_media = media_dirs.kept_media_name(new_session_id())
         with self._lock:
@@ -247,23 +248,24 @@ class _Trial:
             # no output and installs nothing, as a dashboard viewer's step.
             node_id=None, input=call.input, dataflow_id=self.project_id, node_name=step.label,
             save_output_dataset=False, input_slots=call.slots, kept_media=kept_media,
-            timeout_s=runner.exec_timeout_s(), stop=self.cancelled,
+            timeout_s=runner.exec_timeout_s(), stop=self.cancelled, started_by=run_starter.of(asker),
         )
         run_node = node_exec.execute_js_node if call.engine == "javascript" else node_exec.execute_python_node
-        reply, _status = run_node(self.asker(), self.session, node_run)
+        reply, _status = run_node(asker, self.session, node_run)
         return reply
 
     def read(self, step, input_ref, slot):
         """The value on one of *step*'s circles, for a dataset widget it
         picks, read as its run reads that input: in the try's session."""
-        from utk_curio.backend.app.execution import node_exec
+        from utk_curio.backend.app.execution import node_exec, run_starter
 
+        asker = self.asker()
         node_run = node_exec.NodeRun(
             code="", node_type=step.node_type, node_id=None, input=input_ref, dataflow_id=self.project_id,
             node_name=step.label, save_output_dataset=False,
-            input_slots=tuple(self.plan.spec.input_slots(step.node_id)) or None,
+            input_slots=tuple(self.plan.spec.input_slots(step.node_id)) or None, started_by=run_starter.of(asker),
         )
-        return node_exec.input_value(self.asker(), self.session, node_run, slot)
+        return node_exec.input_value(asker, self.session, node_run, slot)
 
     def handed(self, step, code) -> dict:
         """The saved keys *step*'s run is handed, the asker's own, kept to

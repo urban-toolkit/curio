@@ -16,7 +16,7 @@ import geopandas as gpd
 import pandas as pd
 from shapely.geometry import Point
 
-from utk_curio.sandbox.util.collections import make_collection_helpers
+from utk_curio.sandbox.util.collections import make_collection_helpers, photo_of_tiles
 
 
 def write_index(path, rows, *, geo=False):
@@ -103,6 +103,19 @@ class TestTheHelpers(unittest.TestCase):
         )
         self.assertEqual(cached["path"].tolist()[0], str(objects / f"{'a' * 16}.jpg"))
         self.assertEqual([bool(row["path"]) for _, row in cached.iterrows()], [True, False, False, False])
+
+    def test_a_photo_kept_as_map_tiles_is_one_row_that_names_no_file(self):
+        """The backend sends its kind alone, with no root and no folder of
+        copies, and ``curio_load_tiles`` knows the row for a photo's."""
+        photo = {"file_id": "e" * 16, "relpath": "photo", "name": "A photo", "ext": "tiles", "kind": "raster",
+                 "zoom": 16}
+        write_index(self.index, [photo], geo=True)
+        frame = self.helpers({"c1": {"kind": "rasters"}})["curio_load_collection"]("c1")
+        self.assertEqual(
+            frame[["file_id", "ext", "zoom", "dataset_id", "path"]].to_dict("records"),
+            [{"file_id": "e" * 16, "ext": "tiles", "zoom": 16, "dataset_id": "c1", "path": None}],
+        )
+        self.assertEqual(photo_of_tiles(frame), "c1")
 
     def test_an_index_with_positions_is_a_geodataframe(self):
         write_index(self.index, ROWS, geo=True)

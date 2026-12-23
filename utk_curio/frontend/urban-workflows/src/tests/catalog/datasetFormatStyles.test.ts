@@ -1,13 +1,13 @@
 import fs from "fs";
 import path from "path";
-import { DATASET_FORMAT_LABEL, DatasetFormat } from "../../services/datasetCatalog";
+import { DATASET_FORMAT_LABEL, DatasetShownFormat } from "../../services/datasetCatalog";
 
 /**
  * Completeness guard for format-keyed CSS.
  *
  * Several catalog surfaces resolve a CSS class dynamically from a dataset's
- * format, e.g. `styles[`strip_${dataset.format}`]`. When a new format is added
- * to `DatasetFormat` / `DATASET_FORMAT_LABEL` but a matching CSS rule is
+ * format as people read it, e.g. `styles[`strip_${shownFormat(dataset)}`]`. When a
+ * new one is added to `DatasetShownFormat` / `DATASET_FORMAT_LABEL` but a matching CSS rule is
  * forgotten, the class silently resolves to "" and the element renders
  * unstyled — which is exactly how the "bundle" header strip ended up invisible
  * (white text on a transparent bar).
@@ -18,14 +18,14 @@ import { DATASET_FORMAT_LABEL, DatasetFormat } from "../../services/datasetCatal
  * Instead we read the source CSS from disk and assert each format-keyed rule is
  * actually declared.
  *
- * `DATASET_FORMAT_LABEL` is typed `Record<DatasetFormat, string>`, so its keys
+ * `DATASET_FORMAT_LABEL` is typed `Record<DatasetShownFormat, string>`, so its keys
  * are guaranteed to match the type; iterating them keeps this test in lockstep
  * with the format union.
  */
 
 const SRC_ROOT = path.resolve(__dirname, "../..");
 
-const FORMATS = Object.keys(DATASET_FORMAT_LABEL) as DatasetFormat[];
+const FORMATS = Object.keys(DATASET_FORMAT_LABEL) as DatasetShownFormat[];
 
 interface Surface {
   /** CSS module path relative to src/ */
@@ -99,7 +99,7 @@ function hasFormatRule(css: string, prefix: string, format: string): boolean {
   return new RegExp(`\\.${prefix}_${format}(?![\\w-])`).test(css);
 }
 
-type Case = [file: string, prefix: string, format: DatasetFormat];
+type Case = [file: string, prefix: string, format: DatasetShownFormat];
 const cases: Case[] = SURFACES.flatMap(({ file, prefixes }) =>
   prefixes.flatMap((prefix) => FORMATS.map((format): Case => [file, prefix, format])),
 );
@@ -143,13 +143,16 @@ describe("dataset format colours come from the tokens", () => {
     // GeoTIFF shared JSON's #7A4BD1, so the rail could not tell them apart;
     // OSM shared GeoJSON's green in the canvas palette.
     const tokens = readCss("styles/curioTokens.css");
-    const fills = FORMATS.map((format) => {
+    // An endpoint's fill is the sources' own, so its token names another.
+    const fill = (token: string): string => {
       const match = tokens.match(
-        new RegExp("--curio-format-" + format + "-fg:\\s*(#[0-9a-fA-F]{3,8})"),
+        new RegExp(token + ":\\s*(?:(#[0-9a-fA-F]{3,8})|var\\((--[\\w-]+)\\))"),
       );
       expect(match).not.toBeNull();
-      return (match as RegExpMatchArray)[1].toLowerCase();
-    });
+      const [, hex, named] = match as RegExpMatchArray;
+      return hex ? hex.toLowerCase() : fill(named);
+    };
+    const fills = FORMATS.map((format) => fill("--curio-format-" + format + "-fg"));
     expect(new Set(fills).size).toBe(FORMATS.length);
   });
 });

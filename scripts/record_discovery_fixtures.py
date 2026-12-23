@@ -31,7 +31,8 @@ USAGE
 
 MEMORY
     Idempotent. Re-running overwrites the corpus in place, so a re-record is a
-    git diff rather than an append.
+    git diff rather than an append. A photo's map tiles are the exception: one
+    the corpus holds is kept, and its service is not asked for it again.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -739,6 +741,160 @@ def record_places(slug_filter: str | None, index: dict) -> None:
         print(f"    {text}: {len(places.search_places(transport, text))} places")
 
 
+#: Map tiles of each photo its service gives as tiles (a ``request`` source's),
+#: each kept as the service sends it. Of Cook County's: 16 of downtown Chicago
+#: and the coarser tile that covers them, 4 more of their first row to the
+#: east, the tile shown as the photo's picture, and one inside the photo's
+#: bounds but off the county. Of every other photo: 4 of a city and the coarser
+#: tile that covers them, then the picture, then one inside the photo's bounds
+#: where nothing was photographed, which its service answers with a JPEG of one
+#: color. The USGS answers 404 there, so its photo has none. Whose each photo
+#: is and what its license asks stand in its source's manifest.
+TILE_PLAN = {
+    "source.cookcounty.aerial-imagery-2025@1": {
+        "slug": "cookcounty",
+        "resource": "photo",
+        "tiles": [
+            *(f"19/{column}/{row}" for row in range(194864, 194868) for column in range(134528, 134532)),
+            "17/33632/48716",
+            *(f"19/{column}/194864" for column in range(134532, 134536)),
+            "13/2095/3046",
+            "19/133620/195659",
+        ],
+    },
+    "source.riodejaneiro.aerial-imagery-2024@1": {
+        "slug": "riodejaneiro",
+        "resource": "photo",
+        "tiles": [
+            # Praça XV.
+            "19/199266/296424", "19/199267/296424", "19/199266/296425", "19/199267/296425",
+            "18/99633/148212",
+            "13/3107/4631",
+            # The Atlantic, south of Ipanema.
+            "19/199229/296720",
+        ],
+    },
+    "source.newyorkstate.aerial-imagery@1": {
+        "slug": "newyorkstate",
+        "resource": "photo",
+        "tiles": [
+            # Madison Square, in Manhattan.
+            "19/154390/197064", "19/154391/197064", "19/154390/197065", "19/154391/197065",
+            "18/77195/98532",
+            "13/2370/3017",
+            # Pennsylvania.
+            "19/150732/195600",
+        ],
+    },
+    "source.netherlands.aerial-imagery-2026@1": {
+        "slug": "netherlands",
+        "resource": "photo",
+        "tiles": [
+            # Dam Square, in Amsterdam.
+            "19/269270/172292", "19/269271/172292", "19/269270/172293", "19/269271/172293",
+            "18/134635/86146",
+            "13/4215/2699",
+            # Belgium, south of Antwerp.
+            "19/268551/175288",
+        ],
+    },
+    "source.france.aerial-imagery@1": {
+        "slug": "france",
+        "resource": "photo",
+        "tiles": [
+            # Notre-Dame, in Paris.
+            "19/265566/180376", "19/265567/180376", "19/265566/180377", "19/265567/180377",
+            "18/132783/90188",
+            "13/4146/2907",
+            # Spain, in Catalonia.
+            "19/263600/195015",
+        ],
+    },
+    "source.usgs.imagery@1": {
+        "slug": "usgs",
+        "resource": "photo",
+        "tiles": [
+            # The National Mall, in Washington.
+            "16/18746/25072", "16/18747/25072", "16/18746/25073", "16/18747/25073",
+            "15/9373/12536",
+            "13/1912/3191",
+        ],
+    },
+}
+
+#: Seconds between two tiles asked of one service.
+TILE_WAIT_S = 1
+
+
+def tile_urls(dir_name: str) -> dict:
+    """Each planned tile of the photo of the source *dir_name*, by its URL,
+    built as the app builds it."""
+    from utk_curio.backend.app.discovery.providers import build_service
+    from utk_curio.common.tile_grid import tile_of_id
+
+    plan = TILE_PLAN[dir_name]
+    manifest = load_source_manifest(REPO / "discovery" / dir_name)
+    photo = manifest.resource(plan["resource"])
+    service = build_service(manifest, HttpDiscoveryTransport())
+    return {service.tile_address(photo, tile): tile for tile in map(tile_of_id, plan["tiles"])}
+
+
+def record_tiles(slug_filter: str | None, index: dict) -> None:
+    """Keep the planned tiles of each photo, a source's in one zip, by the ids
+    their files have.
+
+    A tile the zip holds is never asked for again, by a run that records every
+    source either: take it out of the zip to record it anew. The others are
+    asked for one at a time, with a wait between, and the first request that
+    fails, or whose answer is no tile, is the last its service gets.
+    """
+    import zipfile
+
+    from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+    from utk_curio.backend.app.discovery.providers.request import MAX_BYTES_A_PIXEL, check_tile
+
+    for dir_name, plan in TILE_PLAN.items():
+        if slug_filter and plan["slug"] != slug_filter:
+            continue
+        manifest = load_source_manifest(REPO / "discovery" / dir_name)
+        size = manifest.resource(plan["resource"]).request.tile.size
+        print(f"\n==  {manifest.name}  ({plan['slug']})")
+        transport = HttpDiscoveryTransport()
+        name = f"{plan['slug']}/tiles.zip"
+        (FIXTURES / name).parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(FIXTURES / name, "a") as kept:
+            held = {member.partition(".")[0]: member for member in kept.namelist()}
+            asked = 0
+            for url, tile in tile_urls(dir_name).items():
+                if tile.file_id not in held:
+                    if asked:
+                        time.sleep(TILE_WAIT_S)
+                    asked += 1
+                    chunks: list[bytes] = []
+                    try:
+                        transport.download(url, chunks.append, max_bytes=MAX_BYTES_A_PIXEL * size * size)
+                        answer = b"".join(chunks)
+                        extension = check_tile(answer, size=size, source=manifest.name)
+                    except DiscoveryError as exc:
+                        print(f"!!  {tile.tile_id} not recorded, and no tile asked for after it: {exc}")
+                        break
+                    held[tile.file_id] = f"{tile.file_id}.{extension}"
+                    # Dated 1980 and not compressed: the zip holds the answers and nothing of the run.
+                    kept.writestr(zipfile.ZipInfo(held[tile.file_id]), answer)
+                    print(f"    {len(answer):>8}B  {held[tile.file_id]}  <- {tile.tile_id}")
+                member = held[tile.file_id]
+                index[url] = {
+                    "file": name,
+                    "member": member,
+                    "status": 200,
+                    "headers": {
+                        "Content-Type": "image/jpeg" if member.endswith(".jpg") else "image/png",
+                        "Content-Length": str(kept.getinfo(member).file_size),
+                    },
+                }
+        print(f"    {asked} asked for, {len(held)} held, {(FIXTURES / name).stat().st_size:,}B  {name}")
+
+
 #: The answers ``test_provider_contracts.py`` reads, with an index of their
 #: own, as ``overpass/`` has: the main corpus's Overture answers are a
 #: stand-in (``overture_fixture.py``), and the checks read the real ones.
@@ -916,6 +1072,7 @@ def record(slug_filter: str | None) -> int:
     record_services(slug_filter, index)
     record_models(slug_filter, index)
     record_places(slug_filter, index)
+    record_tiles(slug_filter, index)
 
     FIXTURES.mkdir(parents=True, exist_ok=True)
     index_path.write_text(json.dumps(index, indent=2, sort_keys=True) + "\n", encoding="utf-8")
@@ -928,6 +1085,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--only",
         help="record one provider slug (socrata, ckan, arcgis, wfs, s3, huggingface, sideseeing, idot, "
-             "mapillary, huggingface-models, nominatim), or the contract checks' answers (contracts)",
+             "mapillary, huggingface-models, nominatim, cookcounty, riodejaneiro, newyorkstate, netherlands, france, "
+             "usgs), or the contract checks' answers (contracts)",
     )
     sys.exit(record(parser.parse_args().only))

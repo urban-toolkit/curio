@@ -489,6 +489,7 @@ def build_exec_request(
     package_modules=None,
     input_slots=None,
     model_weights=None,
+    tiles=None,
 ):
     """Assemble the request the parent hands to the zygote.
 
@@ -545,6 +546,9 @@ def build_exec_request(
         # {datasetId: {"format", "layerType"}}: how curio_load_data reads each.
         "dataset_formats": dict(dataset_formats or {}),
         "collections": dict(collections or {}),
+        # {datasetId: {"folder": the linked tiles, relative to scratch_dir,
+        # "calls": {call_key: [[tile id, ending or None], ...]}}}.
+        "tiles": dict(tiles or {}),
         "media_dir": str(media_dir) if media_dir else None,
         "session_imports": list(session_imports or []),
         "limits": dict(limits or {}),

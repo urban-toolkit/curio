@@ -1,15 +1,20 @@
 """A token bucket: a request budget that refills continuously.
 
 A bucket holds at most ``capacity`` tokens and earns ``per_second`` of them
-back as time passes; each request spends one. Refill is continuous rather than
-per window, which avoids the burst-at-the-boundary that a fixed window has: a
-burst that crosses a boundary gets one allowance, not two.
+back as time passes; each request spends one, and work of several requests
+takes them all before its first and gives back those it did not send. Refill is
+continuous rather than per window, which avoids the burst-at-the-boundary that
+a fixed window has: a burst that crosses a boundary gets one allowance, not two.
 
 Every call takes the time (``time.monotonic()``) from its caller, so a test
 moves a bucket's clock by hand.
 """
 
 from __future__ import annotations
+
+#: How little a bucket may be short of a token and still give it: more than the
+#: rounding of its refills can lose, and less than any wait anyone would notice.
+_ROUNDING = 1e-6
 
 
 class TokenBucket:
@@ -29,12 +34,31 @@ class TokenBucket:
             self.updated = now
         return self.tokens
 
-    def take(self, now: float) -> bool:
-        """Spend one token, or refuse when there is none."""
-        if self.refill(now) < 1.0:
+    def take(self, now: float, count: int = 1) -> bool:
+        """Spend *count* tokens, one when none is named: all of them, or none
+        when there are fewer."""
+        if self.refill(now) + _ROUNDING < count:
             return False
-        self.tokens -= 1.0
+        self.tokens = max(0.0, self.tokens - count)
         return True
+
+    def give_back(self, now: float, count: int) -> None:
+        """Put back *count* tokens spent on what was not done after all, never
+        more than the bucket holds."""
+        self.tokens = min(self.capacity, self.refill(now) + count)
+
+    def whole(self, now: float) -> int:
+        """How many whole tokens there are."""
+        return int(self.refill(now) + _ROUNDING)
+
+    def seconds_until(self, now: float, count: int) -> float | None:
+        """How long until *count* tokens are there: 0 when they are, and None
+        when the bucket never holds that many."""
+        if count > self.capacity:
+            return None
+        if self.refill(now) + _ROUNDING >= count:
+            return 0.0
+        return (count - self.tokens) / self.per_second
 
     def state(self) -> list[float]:
         """What a budget the backend processes of a start share keeps of this

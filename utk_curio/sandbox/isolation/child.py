@@ -1053,6 +1053,9 @@ def run_node(request, namespace_factory):
                 # the parent moves it into the artifact store from there.
                 output_dir=scratch_dir,
                 output_names=output_names,
+                # The map tiles the parent linked, under the scratch directory.
+                tiles=request.get("tiles") or {},
+                tiles_base=scratch_dir,
             )
 
             # Code that still reads `arg` or `input`, or holds a chip spelled

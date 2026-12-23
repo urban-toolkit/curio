@@ -101,7 +101,7 @@ Search the Scenario Catalog: the scenarios saved in this account's projects, thi
 
 ## discovery.sources
 
-List the data portals and storage this deployment connects to. Params: none. Returns rows with sourceId, name, provider, publisher, the formats it can deliver, whether it can be searched, and whether this account holds the credential the source needs - never the credential itself. Reads no network and costs no web budget. External-lane dataset candidates must name a sourceId from these results.
+List the data portals this deployment connects to. Params: none. Returns rows with sourceId, name, provider, publisher, the formats it can deliver, whether it can be searched, and whether this account holds the credential the source needs - never the credential itself. Reads no network and costs no web budget. External-lane dataset candidates must name a sourceId from these results.
 
 ## discovery.search
 

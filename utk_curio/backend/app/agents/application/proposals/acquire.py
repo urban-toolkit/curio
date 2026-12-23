@@ -913,9 +913,9 @@ def _acquirable(row: dict, roster: "_LazyRoster", budget=None) -> bool | None:
     URL row whose link's probe could not be made now is probed once more
     first (:func:`_probed_again`)."""
     source = roster.get(row.get("sourceId")) if row.get("resourceId") else None
-    # A storage source (a folder, a bucket, a dataset repository) is added from
-    # the Discovery Catalog page, and a service downloads for an area set there:
-    # neither is offered to agents.
+    # A storage source (a folder, a bucket, a dataset repository) and a service
+    # (for an area, or an aerial photo as map tiles) are added from their pages
+    # in the Discovery Catalog: neither is offered to agents.
     if (source or {}).get("kind") in ("storage", "service", "model"):
         return False
     capabilities = (source or {}).get("capabilities") or {}
