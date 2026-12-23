@@ -155,8 +155,8 @@ class PhotoService:
             sent = self._corpus.download(self._service.tile_address(self._photo, tile), taken.extend,
                                          max_bytes=_MOST_BYTES)
         except FixtureMissing as exc:
-            raise LookupError(f"the tile {tile.tile_id} of {self.source} was not recorded: add it to TILE_PLAN "
-                              "of scripts/record_discovery_fixtures.py and record it") from exc
+            raise LookupError(f"the tile {tile.tile_id} of {self.source} was not recorded: add it to a set of the "
+                              "photo's tiles (TILE_PLAN in scripts/record_discovery_fixtures.py) and record it") from exc
         return bytes(taken), sent.content_type
 
     def answer(self, route) -> None:
