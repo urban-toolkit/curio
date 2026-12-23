@@ -18,11 +18,12 @@ worth.
 Tile2Net itself runs on the server, and this example needs a GPU there. On dev.urbantk.org's, the whole
 dataflow takes a little over two minutes. On a CPU the model alone would take about twenty, and Curio
 stops a node after ten at most. The first run on a Curio downloads the model's weights, 578 MB. It also
-waits for the 1,920 tiles of the photo that the example reads, which took the county's service about four
-minutes in one run and about fifteen in another; Curio keeps them for seven days.
+waits for the 1,920 tiles of the photo that the example reads, which Curio keeps for seven days: with those
+to fetch from the county's service, the whole dataflow took about six minutes in one run and more than
+seventeen in another.
 
 The numbers below are of a run on dev.urbantk.org. On another GPU, or with another build of PyTorch, a few
-lines and flags can differ.
+of them can differ.
 
 ## Pipeline overview
 
@@ -93,8 +94,8 @@ beside each, then **Commit edits** (Step 5). Two things to know about the box:
 
 - A window is one tile of zoom 17. Where the box cuts one, the model may draw no line in it, and the node
   says in how many. So take the box a little larger than the place.
-- The screen needs many places to compare, so take a box about as large as this one. In a trial box of 400
-  tiles, 256 of them in whole windows, it flagged none.
+- The screen of Step 2 needs many places to compare, so take a box about as large as this one. In a trial box
+  of 400 tiles, 256 of them in whole windows, it had none to point out.
 
 ## Step 2: Ask where the model disagrees with itself (`tile-screen`)
 
@@ -314,7 +315,7 @@ The Map Editor's **Save output dataset** toggle, the database icon in its header
 network, the tiles and the judgments together in your Data Catalog, under **Saved outputs**, by the node's
 name, in place of the ones kept before. To use them in another dataflow, find **Sidewalk network, fixed**
 with **Browse Data Catalog +** in the Tools panel's **Data Catalog** dropdown, add it to the project, and
-drag it onto the canvas. A node below the one it makes reads the network as `[!! input_0:input_0 !!]` and
+drag its icon onto the canvas. A node below the one it makes reads the network as `[!! input_0:input_0 !!]` and
 the judgments as `[!! input_0:findings !!]`. A guest on a Curio started with `--deploy` saves nothing in the
 Data Catalog, and keeps the file.
 
