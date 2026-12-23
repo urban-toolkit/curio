@@ -297,7 +297,7 @@
     "sourceLicences": [
       {
         "datasetId": "data.cookcounty.aerial-photo-2025",
-        "licence": ""
+        "licence": "No license is named. Cook County's announcement of 9 December 2013, https://www.cookcountyil.gov/news/county-eliminates-charge-gis-data, says of its GIS data from 1 January 2014: “County open data will be free to all noncommercial users looking to use it for charitable, educational, or research purposes. Commercial users are authorized to utilize the Open GIS Data to further their commercial enterprise if they are compiling it with other data.” The imagery's item, https://www.arcgis.com/home/item.html?id=779996bcf5e24559817e296203acc8aa, says Cook County provides the data for use “as is”. Credit: Cook County GIS 2025 Imagery."
       },
       {
         "datasetId": "data.projectsidewalk.chicago-labels",
