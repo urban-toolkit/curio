@@ -308,7 +308,8 @@ def test_the_walk_keeps_to_the_network_and_another_place_picked_runs_it_alone(
         expect(done, "a walk to another place needs a run").to_have_count(0, timeout=15000)
         drew = run_node_and_wait_for_the_maps_it_feeds(page, WALK, [NETWORK_MAP], node_type=PYTHON)
         assert drew == {NETWORK_MAP: "done"}, f"with another walk, the network's map ended in {drew}"
-        assert (example.runs() - runs, list(example.steps())) == (1, [WALK]), "the other walk ran more than its node"
+        ran = [node for node, step in example.steps().items() if step["role"] == "run"]
+        assert (example.runs() - runs, ran) == (1, [WALK]), "the other walk ran more than its node"
 
         other = example.output(WALK)["features"]
         assert len(other) != len(walk), f"the walk to {LOGAN} has the {len(walk)} steps of the one before"
