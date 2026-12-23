@@ -23,6 +23,7 @@ import {
   graphEditGates,
   type NotebookDotPlace,
 } from "../../utils/notebookLayout";
+import { AUTARK_TEMPLATE, clearAutarkTemplate, registerAutarkTemplate } from "../_support/autarkTemplate";
 import { VEGA_LITE_TEMPLATE, clearVegaLiteTemplate, registerVegaLiteTemplate } from "../_support/vegaLiteTemplate";
 
 const pane = { width: 1600, top: 110, left: 56 };
@@ -252,6 +253,16 @@ describe("the height of a cell's output", () => {
     test("draws in a chart's 320px, as the Vega-Lite node does", () => {
       expect(notebookOutputBox(VEGA_LITE_TEMPLATE)).toEqual({ height: 320, overflow: "auto" });
       expect(notebookOutputBox("curio.vega-lite/donuts")).toEqual({ height: 320, overflow: "auto" });
+    });
+  });
+
+  describe("a package's Autark node", () => {
+    beforeEach(() => registerAutarkTemplate());
+    afterEach(() => clearAutarkTemplate());
+
+    test("draws in a map's 400px for each row of panes, as the Autark node does", () => {
+      expect(notebookOutputBox(AUTARK_TEMPLATE)).toEqual({ height: 400 });
+      expect(notebookOutputBox("curio.media/mosaic-map", 2)).toEqual({ height: 800 });
     });
   });
 });

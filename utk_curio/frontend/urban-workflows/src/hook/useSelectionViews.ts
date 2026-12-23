@@ -3,8 +3,8 @@
 // An Autark node of several views is offered whole, its newest selection,
 // then each of its views with an `id` ("Node · heights").
 import { useMemo } from "react";
-import { NodeType } from "../constants";
 import { useFlowContext } from "../providers/FlowProvider";
+import { isAutarkNodeType } from "../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../registry/vegaLiteNodes";
 import { documentViews } from "../utils/autkDocumentViews";
 import { getUnversionedFlowNodeType } from "../utils/flowNodeCanonicalType";
@@ -40,9 +40,10 @@ function autkViewsOf(node: { data?: any }): Array<{ view: string; layer?: string
     });
 }
 
-/** A view: a Vega-Lite chart, a package's too (registry/vegaLiteNodes), or an Autark node. */
+/** A view: a Vega-Lite chart (registry/vegaLiteNodes) or an Autark node
+ * (registry/declaredNodes), a package's too. */
 function isView(kind: string): boolean {
-    return isVegaLiteNodeType(kind) || kind === NodeType.AUTK_GRAMMAR;
+    return isVegaLiteNodeType(kind) || isAutarkNodeType(kind);
 }
 
 function labelOf(node: { id: string; data?: any }): string {
@@ -63,7 +64,7 @@ export function selectionViewsOf(nodes: readonly { id: string; type?: string | n
         const whole = named.filter((other) => other.label === label).length > 1
             ? `${label} (${node.id.slice(0, 8)})`
             : label;
-        const parts = getUnversionedFlowNodeType(node) === NodeType.AUTK_GRAMMAR ? autkViewsOf(node) : [];
+        const parts = isAutarkNodeType(getUnversionedFlowNodeType(node)) ? autkViewsOf(node) : [];
         return [
             { id: node.id, label: whole },
             ...parts.map(({ view, layer }) => ({ id: node.id, label: `${whole} · ${view}`, view, ...(layer ? { layer } : {}) })),

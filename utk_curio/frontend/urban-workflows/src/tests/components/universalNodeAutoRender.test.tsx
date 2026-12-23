@@ -10,10 +10,10 @@
  * The rules are narrow on purpose, and each case below is one of them:
  *
  *  - A Vega chart, a package chart that draws with the Vega-Lite grammar (a
- *    chart of the Vega-Lite package), and an Autark map (a document that draws a map
- *    or a plot) follow one rule, and the table below runs every case for each: draw
- *    whenever an input and a document are there, on either route, once per
- *    input. A selection, coming back through a Data Pool or across a direct
+ *    chart of the Vega-Lite package), an Autark map (a document that draws a map
+ *    or a plot) and a package's Autark map (Media's Mosaic Map) follow one rule,
+ *    and the table below runs every case for each: draw whenever an input and a
+ *    document are there, on either route, once per input. A selection, coming back through a Data Pool or across a direct
  *    interaction edge, is not a new input: the node highlights the matched
  *    rows in the view it has.
  *  - On a dashboard a tile also draws again with new values of its own
@@ -72,12 +72,12 @@ jest.mock("../../components/edges/InputIcon", () => ({ InputIcon: () => null }))
 jest.mock("../../components/UnresolvedNode", () => ({ UnresolvedNode: () => null }));
 jest.mock("../../components/agents/attach/NodeAgentBadges", () => ({ NodeAgentBadges: () => null }));
 jest.mock("../../registry/nodeRegistry", () => {
-  const descriptor = (id: string, grammar: boolean, grammarId?: string) => ({
+  const descriptor = (id: string, grammar: boolean, ofAPackage: { grammarId?: string; behavior?: string } = {}) => ({
     id,
     hasCode: !grammar,
     hasGrammar: grammar,
     hasWidgets: true,
-    ...(grammarId ? { grammarId, source: "package" } : {}),
+    ...(ofAPackage.grammarId ? { ...ofAPackage, source: "package" } : {}),
     adapter: {
       handles: [],
       editor: {},
@@ -91,7 +91,9 @@ jest.mock("../../registry/nodeRegistry", () => {
     "curio.builtin/python-computation": descriptor("curio.builtin/python-computation", false),
     // A package template that draws with the Vega-Lite grammar, as SCOUT
     // Comparison's charts do.
-    "curio.vega-lite/lines-with-band": descriptor("curio.vega-lite/lines-with-band", true, "vega-lite"),
+    "curio.vega-lite/lines-with-band": descriptor("curio.vega-lite/lines-with-band", true, { grammarId: "vega-lite" }),
+    // A package template that behaves as the Autark node, as Media's Mosaic Map does.
+    "curio.media/mosaic-map": descriptor("curio.media/mosaic-map", true, { grammarId: "autk-grammar", behavior: "autk-grammar" }),
   };
   return {
     getNodeDescriptor: (type: string) => byType[type],
@@ -148,6 +150,8 @@ const AUTARK = "curio.builtin/autk-grammar";
 const PYTHON = "curio.builtin/python-computation";
 /** A chart that draws with the Vega-Lite node's behavior from a package. */
 const VEGA_TEMPLATE = "curio.vega-lite/lines-with-band";
+/** A map that draws with the Autark node's behavior from a package. */
+const AUTARK_TEMPLATE = "curio.media/mosaic-map";
 const VEGA_SPEC = JSON.stringify({ mark: "bar" });
 const MAP_SPEC = JSON.stringify({ map: { layerRefs: [] } });
 const DATA_SPEC = JSON.stringify({ data: [{ type: "osm" }] });
@@ -186,12 +190,14 @@ beforeEach(() => {
 });
 
 // The redraw rule, one table: every case runs for a Vega chart, for a package
-// chart that draws with the Vega-Lite grammar (a chart of the Vega-Lite package), and
-// for an Autark map. What only an Autark node does follows the table.
+// chart that draws with the Vega-Lite grammar (a chart of the Vega-Lite package),
+// for an Autark map and for a package's. What only an Autark node does follows
+// the table.
 describe.each([
   ["a Vega chart", VEGA, VEGA_SPEC, "spec"],
   ["a package chart that draws with Vega-Lite", VEGA_TEMPLATE, VEGA_SPEC, "spec"],
   ["an Autark map", AUTARK, MAP_SPEC, "document"],
+  ["a package's Autark map", AUTARK_TEMPLATE, MAP_SPEC, "document"],
 ])("%s", (_name, type, spec, docWord) => {
   const node = (extra: Record<string, unknown> = {}) => data(type, { code: spec, ...extra });
   // An Autark draw waits for its WebGPU probe, which answers asynchronously.

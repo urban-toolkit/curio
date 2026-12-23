@@ -8,6 +8,7 @@
 import { circlesInto, circleTitles, feeds, isInteractionEdge, linkedMaps, mapFedBy } from "../../utils/editFeatures/mapLayerEdits";
 import { editFeaturesCode } from "../../utils/editFeatures/editFeatures";
 import { fromMercator, toMercator } from "../../utils/editFeatures/mapEditBus";
+import { AUTARK_TEMPLATE, clearAutarkTemplate, registerAutarkTemplate } from "../_support/autarkTemplate";
 
 const nodes = [
   { id: "roads", type: "curio.builtin/data-loading", data: { title: "Roads" } },
@@ -32,6 +33,16 @@ test("the node picks and draws on the map it feeds and is linked to, either way 
   expect(mapFedBy("edit", nodes, edges)).toBe("map");
   const backwards = [...edges.slice(0, 3), { ...link, source: "map", target: "edit" }];
   expect(mapFedBy("edit", nodes, backwards)).toBe("map");
+});
+
+test("a package's Autark node is a map the node edits on too", () => {
+  const ofMedia = nodes.map((node) => (node.id === "map" ? { ...node, type: AUTARK_TEMPLATE } : node));
+  registerAutarkTemplate();
+  try {
+    expect(linkedMaps("edit", ofMedia, edges)).toEqual(["map"]);
+  } finally {
+    clearAutarkTemplate();
+  }
 });
 
 test("an edge from a view's interaction handle, or one a dataflow saved, is an interaction edge too", () => {

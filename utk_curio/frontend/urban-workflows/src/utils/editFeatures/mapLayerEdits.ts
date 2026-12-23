@@ -11,6 +11,7 @@
  */
 import { EdgeType, NodeType } from "../../constants";
 import { isInteractionEdge as followsInteractionRule } from "../../contracts/interactionEdges";
+import { isAutarkNodeType } from "../../registry/declaredNodes";
 import { getUnversionedFlowNodeType } from "../flowNodeCanonicalType";
 import { readEditFeaturesCode, type EditFeaturesSettings } from "./editFeatures";
 
@@ -20,7 +21,8 @@ export function circleOf(handle: unknown): number {
   return m ? Number(m[1]) : 0;
 }
 
-export const isAutkMap = (node: any) => !!node && getUnversionedFlowNodeType(node) === NodeType.AUTK_GRAMMAR;
+/** Whether *node* is an Autark node, a package's too (registry/declaredNodes). */
+export const isAutkMap = (node: any) => !!node && isAutarkNodeType(getUnversionedFlowNodeType(node));
 /** Whether *node* is a Map Editor node (its type id is still Edit Features'). */
 export const isInteraction = (node: any) => !!node && getUnversionedFlowNodeType(node) === NodeType.EDIT_FEATURES;
 
