@@ -87,9 +87,13 @@ The model finds 1,587 areas of sidewalk and 721 of crosswalk, and draws 8,014 li
 130.5 km of sidewalks, 10.8 km of crosswalks, and the short lines that join the two. The lines fall into
 392 parts that do not meet, and the longest holds 43% of their length.
 
-To check another place, write its box in this node and, word for word, in the next one, and move the
-map's `camera` there (Step 3). A box much smaller gives the screen too few places to compare, and it may
-then flag none.
+To check another place, write its box in this node and, word for word, in the next one, move the map's
+`camera` there (Step 3), and take the four judgments of this area out of the Map Editor, with the red cross
+beside each (Step 5). Two things to know about the box:
+
+- A window is one tile of zoom 17. Where the box cuts one, the model may draw no line in it, and the node
+  says in how many. So take the box a little larger than the place.
+- The screen needs many places to compare. In a box of 400 tiles it flagged none.
 
 ## Step 2: Ask where the model disagrees with itself (`tile-screen`)
 
@@ -199,7 +203,8 @@ walkway is one too many. The map opens on the whole area; zoom in with the mouse
 ## Step 4: Brush the tiles to look at first (`tile-plot`)
 
 **The tiles' measures** is a parallel coordinates plot: an axis for each of the five columns above, and a
-line for each tile, amber when the tile is flagged.
+line for each tile, amber when the tile is flagged. The line of a tile that was not measured ends at the
+second axis.
 
 ```json
 "plot": {
@@ -270,7 +275,8 @@ Expressway beside the rail tracks:
 5. **Commit edits** runs the nodes below with it, in about four seconds.
 
 To read a tile's id, choose the **Tiles** layer, then **Edit areas**, and click the tile on the map: the id
-heads the form. Working in the Map Editor clears the brushed tiles from the map; brush again to see them.
+heads the form. While a tool of the Map Editor is open, the map lights no brushed tile. Leave the tool with
+the arrow at the top of the node, and brush again.
 
 ## Step 6: Put the map right
 
