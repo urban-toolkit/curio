@@ -276,6 +276,8 @@ def _in_the_catalog(user, dataflow_id: str | None, started_by: Asker | None, dat
     block = item.get("collection") or {}
     if not is_photo_of_tiles(block) or not block.get("sourceId"):
         return None
+    if not item.get("path"):  # its one row is gone, as it is while the photo is being deleted
+        raise Refused(tile_words.NOT_THERE, in_code=True)
     try:
         source = service.source_of(item)
     except SourceNotFound:

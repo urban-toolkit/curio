@@ -48,7 +48,8 @@ CHANGED = (
 )
 NO_PHOTO = (
     "photo must be an input of the node, or curio_load_collection with the dataset's id, or a name given one of "
-    "them on a line above. Curio reads it before the node runs, so it cannot be worked out by the code."
+    "them on a line above. Curio reads it before the node runs, so it cannot be worked out by the code. It reads "
+    "none in code of more than 200,000 characters, or with more than 20 calls of curio_load_tiles."
 )
 GONE = "A map tile this node reads is no longer on Curio's server. Run this node again to download it again."
 

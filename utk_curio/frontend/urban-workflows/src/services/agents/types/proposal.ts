@@ -317,9 +317,18 @@ export interface AgentProposalPart {
 }
 
 /** The kinds of an agent's change: a node's code, its settings, a new node,
- * a plan, a scenario's copy, the dashboard's tiles, a view's selection. Undo
- * works by kind. */
-export type AgentChangeKind = "content" | "settings" | "node" | "plan" | "scenario" | "dashboard" | "selection";
+ * a plan, a scenario's copy, the dashboard's tiles, a view's selection, and
+ * the fixes of a network of lines or the Save output of the node that holds
+ * them. Undo works by kind. */
+export type AgentChangeKind =
+  | "content"
+  | "settings"
+  | "node"
+  | "plan"
+  | "scenario"
+  | "dashboard"
+  | "selection"
+  | "network";
 
 /** Where an agent's selection took its values from: the asker's own results
  * (`own`), the dataflow's saved output (`saved`), or, in a view whose data
@@ -340,7 +349,8 @@ export interface AgentChangePart
   type: "change";
   changeId: string;
   /** The tool that made it: "dashboard.write" | "node.content.write" | "node.settings.write" |
-   *  "node.create" | "dataflow.plan.write" | "scenario.duplicate" | "view.select". */
+   *  "node.create" | "dataflow.plan.write" | "scenario.duplicate" | "view.select" |
+   *  "network.fix". */
   tool: string;
   /** What a node's code reads (a code change, a new node), or where a
    *  selection took its values from; null for a selection taken off. */
@@ -371,6 +381,44 @@ export interface AgentChangePart
    * run it (dev/119, DEC-076): display only. */
   nodeType?: string;
   executable?: boolean;
+  /** What `network.fix` did, which its card draws: the fixes of a call, or a
+   *  node's Save output turned on. Its `lines` say the same for the agents. */
+  network?: AgentNetworkFixes | AgentNetworkSave;
+}
+
+/** One fix of a network of lines. Its own Undo takes it out alone. */
+export interface AgentNetworkFix {
+  /** Its place in the agent's call, by which its Undo asks for it. A fix of
+   *  the call that had nothing to do is not among the card's, so numbers are
+   *  missing: a row's place is not its fix's number. */
+  n: number;
+  /** What it did, in the server's words. */
+  title: string;
+  status: AgentChangeStatus | string;
+}
+
+/** The fixes one call wrote into a Map Editor's list of edits. */
+export interface AgentNetworkFixes {
+  /** Whom the node's labels name for those edits: the agent. */
+  by: string;
+  /** How many edits of the list the fixes still there made. */
+  edits: number;
+  fixes: AgentNetworkFix[];
+  /** The lines the agent left as they are, with why, in its words. */
+  left: Array<{ lines: string[]; why: string }>;
+}
+
+/** The Save output of a node, turned on. */
+export interface AgentNetworkSave {
+  save: {
+    /** The node's name as the agent turned it on, for a card whose node is gone. */
+    name: string;
+    /** The dataflow's owner, in whose Data Catalog the network is kept,
+     *  whoever asked. */
+    owner: { account: string; name: string };
+    /** The names of the Data Export nodes the node feeds. */
+    exports: string[];
+  };
 }
 
 /** One of a plan's nodes people typed into after the plan landed, and still
@@ -397,13 +445,19 @@ export interface AgentLandedChange {
  * mutations a canvas no doc binds takes. A plan whose nodes people typed
  * into after it landed is not undone until asked again to undo it anyway:
  * the answer is then still `applied`, with no mutation, and names who typed
- * where (`typed`), which an Undo anyway names too. */
+ * where (`typed`), which an Undo anyway names too. A change that made fixes
+ * is `applied` while one is left: the answer to an Undo of one fix, or of
+ * all, holds the fixes as it left them (`network`), its mutations, and those
+ * it could not take out (`kept`). */
 export interface AgentUndoResult {
   attachmentId: string;
   changeId: string;
   status: AgentChangeStatus;
   canvas: AgentCanvasMutation[];
   typed?: AgentPlanTypedNode[];
+  network?: AgentNetworkFixes;
+  /** Each fix an Undo of all left in place, by its number, with why. */
+  kept?: Array<{ n: number; message: string }>;
 }
 
 /** dev/52 DR-1: the model-emitted typed plan part (informational until the

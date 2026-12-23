@@ -250,6 +250,7 @@ const CALL_WORDS: Record<string, string> = {
   "node.output.picture": "Looking at an image a node made",
   "node.check": "Checking a node's output",
   "network.check": "Checking a network of lines",
+  "network.fix": "Fixing a network of lines",
   "dataflow.try": "Trying other values",
 };
 

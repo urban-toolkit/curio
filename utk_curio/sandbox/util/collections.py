@@ -86,7 +86,9 @@ TILES_EXT = "tiles"
 #: Curio reads it, so that none of its tiles came with the run...
 PHOTO_NOT_READ = (
     "photo must be an input of the node, or curio_load_collection with the dataset's id, or a name given one of "
-    "them on a line above. Curio reads it before the node runs, so it cannot be worked out by the code."
+    "them on a line above. Curio reads it before the node runs, so it cannot be worked out by the code. It reads "
+    f"none in code of more than {tile_files.MOST_CODE:,} characters, or with more than {tile_files.MOST_CALLS} calls "
+    "of curio_load_tiles."
 )
 #: ...and of arguments other than those that were read.
 TILES_NOT_READ = (

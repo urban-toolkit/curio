@@ -144,11 +144,13 @@ export const AgentChatPanel: React.FC<{
   onApplyProposal?: (proposalId: string) => Promise<unknown>;
   onDismissProposal?: (proposalId: string) => Promise<void>;
   /** Undo a change this agent made; omitted → its change cards offer none.
-   * With *anyway*, a plan people typed into is undone all the same. */
-  onUndoChange?: (changeId: string, anyway?: boolean) => Promise<unknown>;
+   * With *anyway*, a plan people typed into is undone all the same; with
+   * *fix*, one fix of a network of lines goes, by its number. */
+  onUndoChange?: (changeId: string, anyway?: boolean, fix?: number) => Promise<unknown>;
   /** Why the server refused the last Undo, Apply or Dismiss of a card of this
-   * chat, by the card's change or proposal id: the card says it until the
-   * user acts on it again, though a read of the chat draws it anew. */
+   * chat, by the card's change or proposal id, or a fix's own (`fixCardId`):
+   * the card says it until the user acts on it again, though a read of the
+   * chat draws it anew. */
   refusals?: Record<string, string>;
   /** dev/71: per-row Solve/Run on a landed plan's card; each tells the row's
    *  `onLine` how far a download on first use of what the node reads has come. */

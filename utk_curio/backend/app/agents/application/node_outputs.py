@@ -225,8 +225,8 @@ def for_everyone(who: dict, user_key: str, output_for, names_of) -> ForEveryone:
     dataflow's saved outputs. ``output_for(person)`` gives what is read as
     *person*'s canvas holds it (``output_reads.NodeOutput``), with None for
     the saved outputs alone, and ``names_of(ref)`` the stored outputs of its
-    reference to read, none when there are none. ``view.select`` and
-    ``network.check`` ask it."""
+    reference to read, none when there are none. ``view.select``,
+    ``network.check`` and ``network.fix`` ask it."""
     from utk_curio.backend.app.projects import output_reads
 
     asker = who["asker"]

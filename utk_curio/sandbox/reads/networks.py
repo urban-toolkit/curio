@@ -4,11 +4,14 @@ stored input, and one ask of them (:func:`answered`).
 The input is a Map Editor's, with the edits its code holds now, as the map it
 feeds draws them before any run (``drawnInput`` in
 ``utils/editFeatures/mapEditsPreview.ts``), or the map's own, for a map no Map
-Editor feeds. The two asks:
+Editor feeds. The three asks:
 
 - ``check`` (:func:`check`): the places where the lines of one layer do not
   join (``util/network_check.py``), each line named by its id in the layer's
   key column. The tool ``network.check`` asks it.
+- ``fix`` (:func:`fix`): the edits that mend such a layer as an agent asks, by
+  its lines' ids (``util/network_fix.py``), for the code of the Map Editor that
+  holds it. ``network.fix`` asks it, and writes them.
 - ``match`` (:func:`match`): the key values of the features of one layer a
   selection names, as ``output.match`` finds a stored table's
   (``matches.matched``). ``view.select`` asks it.
@@ -19,12 +22,13 @@ words each for the agent by its code (``application/networks.py``).
 """
 from __future__ import annotations
 
+import itertools
 import json
 import math
 from collections import Counter
 from typing import NamedTuple, Optional
 
-#: The largest network a check takes. A match takes a layer of any size.
+#: The largest network a check or a fix takes. A match takes a layer of any size.
 MOST_LINES = 10_000
 MOST_CORNERS = 185_000
 #: How far an end may be from a line it is short of, in metres.
@@ -46,6 +50,21 @@ MOST_SHARED = 0.05
 #: parts the answer tells the lines beside the problems it lists.
 COLUMNS_NAMED = 12
 PARTS_TOLD = 8
+#: The most fixes one call makes, and what each kind names of the lines.
+MOST_FIXES = 50
+FIXES = {
+    "snap": ({"line", "to"}, {"to"}), "split": ({"line", "to"},), "join": ({"line", "to"},),
+    "remove": ({"line", "to"}, {"line", "shorterThan"}),
+}
+#: The most of a network all the removals of one agent take: a share of its
+#: length, or so many lines where that allows more.
+MOST_REMOVED = 0.1
+MOST_LINES_REMOVED = 3
+#: How many ids the lines a call adds leave free, for those a person's split
+#: made on the code before it takes.
+IDS_LEFT = 10
+#: How many of the lines a call would cut off a refusal names.
+CUT_OFF_NAMED = 8
 
 
 def _refused(status, code, words, **meta):
@@ -56,15 +75,31 @@ def _refused(status, code, words, **meta):
 
 # ── the layers the map draws ─────────────────────────────────────────────────
 
+class _InEditor(NamedTuple):
+    """How a Map Editor knows a layer it hands on: its place among them (*at*),
+    the *name* the node gives it, as its edits do, all the *names* that mean it
+    there, and whether the node *made* it."""
+
+    at: int
+    name: str
+    names: frozenset
+    made: bool
+
+
 class _Drawn:
     """A layer a map reads from an input: the name of its own a tab gives it,
-    and its workspace; its features (*fc*, GeoJSON) or its table (*frame*),
+    the one a table gives itself, which no tab shows (*own*), and its
+    workspace; its features (*fc*, GeoJSON) or its table (*frame*),
     neither for a raster; its place, *index* among what came with it and
     *circle*, the input ``input_<circle>`` names, and whether it came in a
-    *bundle*; and the column a Map Editor knows its features by (*key*)."""
+    *bundle*; and, for one a Map Editor hands on, the column the node knows
+    its features by (*key*) and how it knows the layer (*held*)."""
 
-    def __init__(self, name, workspace, fc=None, frame=None, index=0, circle=0, bundle=False, key=None):
+    held: Optional[_InEditor] = None
+
+    def __init__(self, name, workspace, fc=None, frame=None, index=0, circle=0, bundle=False, key=None, own=None):
         self.name = name
+        self.own = own
         self.workspace = workspace
         self.fc = fc
         self.frame = frame
@@ -112,6 +147,7 @@ def _brought(value, one_table) -> list:
 
     from utk_curio.sandbox.util import feature_edits, input_layers
     from utk_curio.sandbox.util.rasters import is_dataset
+    from utk_curio.sandbox.util.stored_inputs import shown_name
 
     def layer(item, index, circle, bundle, name=None):
         frame = item if isinstance(item, pd.DataFrame) else None
@@ -122,7 +158,10 @@ def _brought(value, one_table) -> list:
         if frame is None and fc is None and not is_dataset(item) and not (
                 isinstance(item, dict) and item.get("dataType") == "raster"):
             return []
-        return [_Drawn(name or input_layers._name_of(item), input_layers._workspace_of(item), fc, frame, index, circle, bundle)]
+        named = input_layers._name_of(item)
+        shown = named if frame is None else shown_name(frame)
+        return [_Drawn(name or shown, input_layers._workspace_of(item), fc, frame, index, circle, bundle,
+                       own=None if named == shown else named)]
 
     if one_table:
         return [_Drawn(None, input_layers._workspace_of(value), None, value)] if isinstance(value, pd.DataFrame) else []
@@ -166,7 +205,7 @@ class MapLayers:
         layers = []
         if options.get("editor"):
             place = int(options.get("place") or 0) if options.get("several") else None
-            for layer in self._edited(inputs, bool(one_table.get(0)), options["editor"]):
+            for layer in self._edited(inputs, one_table, options["editor"]):
                 layers.append(layer.on_circle(place))
         else:
             for place, slot in enumerate(slots):
@@ -177,44 +216,75 @@ class MapLayers:
 
     def _edited(self, inputs, one_table, editor) -> list:
         """The layers a Map Editor hands on once its edits are applied, by the
-        node's own function (``feature_edits.edited_layers``)."""
+        node's own function (:meth:`run`), *one_table* saying of each of its
+        circles whether its input is stored as one table."""
         from utk_curio.sandbox.util import feature_edits, input_layers, input_names
 
-        settings = editor.get("settings") or {}
-        edits, made = settings.get("edits") or [], settings.get("newLayers") or []
+        self.settings = editor.get("settings") or {}
+        edits, keys = self.settings.get("edits") or [], self.settings.get("keys") or {}
         count = max(1, int(editor.get("circles") or 1))
-        held = inputs.get(input_names.input_name(0))
-        keys, key = settings.get("keys") or {}, settings.get("key")
-        if count == 1 and not edits and not made:
-            drawn = _brought(held, one_table)
+        self._circles = [inputs.get(input_names.input_name(circle)) for circle in range(count)]
+        first_is_one = count == 1 and bool(one_table.get(0))
+        if count == 1 and not edits and not self.settings.get("newLayers"):
+            drawn = _brought(self._circles[0], first_is_one)
+            self.one_table = first_is_one
+            called = {id(one): name for name, one in _by_table(drawn)[1]}
             for one in drawn:
-                one.key = keys.get(one.name or input_names.input_name(one.index)) or key
-            self.one_table = one_table
-            return drawn
-        self.edits = sum(1 for edit in edits if not (isinstance(edit, dict) and edit.get("enabled") is False))
+                name = called.get(id(one), one.name)
+                one.held = _InEditor(one.index, name, frozenset({name, one.own}), False)
+        else:
+            self.edits = sum(1 for edit in edits if not (isinstance(edit, dict) and edit.get("enabled") is False))
+            done, self.unmatched = self.run(self.settings)
+            self.one_table, self.from_one_table = done.one_table, done.single_table
+            layers, drawn = [*done.layers, *done.made], []
+            for index, layer in enumerate(layers):
+                shown = layer.shown or (input_layers._name_of(layer.envelope) if layer.envelope is not None else None)
+                name = shown or layer.place
+                # A node that reads several circles names each layer as its own map does.
+                one = _Drawn(name if count > 1 else shown, layer.workspace, layer.fc, layer.frame, index, index,
+                             len(layers) > 1, own=layer.own)
+                one.held = _InEditor(index, name, frozenset({name, *layer.names}), index >= len(done.layers))
+                drawn.append(one)
+        for one in drawn:
+            one.key = feature_edits.NEW_LAYER_KEY if one.held.made else keys.get(one.held.name) or self.settings.get("key")
+        return drawn
 
-        def say(_line, skipped=False):
-            self.unmatched += skipped
+    def run(self, settings) -> tuple:
+        """``(done, skipped)``: the layers the Map Editor hands on with
+        *settings* in its code (``feature_edits.edited_layers``), and how many
+        of its edits the run skips, whole or in part."""
+        from utk_curio.sandbox.util import feature_edits
 
-        value = held if count == 1 else [inputs.get(input_names.input_name(circle)) for circle in range(count)]
+        said, several = [], len(self._circles) > 1
         try:
             done = feature_edits.edited_layers(
-                value, edits, key=key, layer=settings.get("layer"), keys=keys, new_layers=made,
-                crs=settings.get("crs"), by_input=count > 1, say=say,
+                self._circles if several else self._circles[0], settings.get("edits") or [], key=settings.get("key"),
+                layer=settings.get("layer"), keys=settings.get("keys") or {}, new_layers=settings.get("newLayers") or [],
+                crs=settings.get("crs"), by_input=several, say=lambda _line, skipped=False: said.append(skipped),
             )
         except ValueError as exc:
             raise _refused(422, "edits-failed", "the Map Editor's edits do not apply", why=str(exc)) from None
-        self.one_table, self.from_one_table = done.one_table, done.single_table
-        layers = [*done.layers, *done.made]
-        drawn = []
-        for index, layer in enumerate(layers):
-            name = layer.name or (input_layers._name_of(layer.envelope) if layer.envelope is not None else None)
-            known_by = keys.get(name or input_names.input_name(index)) or key
-            drawn.append(_Drawn(
-                None if one_table and count == 1 and index == 0 else name, layer.workspace, layer.fc, layer.frame,
-                index, index, len(layers) > 1, feature_edits.NEW_LAYER_KEY if index >= len(done.layers) else known_by,
-            ))
-        return drawn
+        return done, sum(said)
+
+    def edits_on(self, held) -> list:
+        """The edits the Map Editor's code holds on its layer *held*, those
+        switched off among them."""
+        own = self.settings.get("layer")
+        named = [(edit.get("layer") or own, edit) for edit in self.settings.get("edits") or []]
+        return [edit for name, edit in named if (name in held.names if name else not held.made)]
+
+    def edited_by(self, settings, held) -> tuple:
+        """``(table, skipped)``: the layer *held* as the Map Editor hands it on
+        with *settings* in its code (:meth:`run`), as a table."""
+        done, skipped = self.run(settings)
+        layer = [*done.layers, *done.made][held.at]
+        return _Drawn(None, None, layer.fc, layer.frame).table(), skipped
+
+    def ids_brought(self, held, key) -> list:
+        """What the column *key* of the layer *held* holds before the edits of
+        the node's code, as the Map Editor itself reads it."""
+        table, _skipped = self.edited_by({**self.settings, "edits": []}, held)
+        return _ids(_column(table, key).dropna().tolist())[0] if key in map(str, table.columns) else []
 
     def table_of(self, ref):
         """``(name, layer)``: the table a tab reads the layer *ref* of the
@@ -237,14 +307,14 @@ class MapLayers:
         those of the first entry of the table that gives one. Every layer,
         when no map shows them."""
         if self._documents is None:
-            return [_Shown(name, None, None, layer, frozenset({name, layer.name})) for name, layer in self._own]
+            return [_Shown(name, None, None, layer, frozenset({name, layer.name, layer.own})) for name, layer in self._own]
         found: dict = {}
         for ref in self._documents:
             table, layer = self.table_of(ref)
             if layer is None:
                 continue
             key = (ref.get("workspace"), table)
-            before = found.get(key) or _Shown(table, None, None, layer, frozenset({table, layer.name}))
+            before = found.get(key) or _Shown(table, None, None, layer, frozenset({table, layer.name, layer.own}))
             found[key] = _Shown(table, before.title or ref.get("title"), before.selects or ref.get("selects"), layer,
                                 before.names | {ref.get("title"), *(ref.get("names") or [])})
         return list(found.values())
@@ -255,7 +325,8 @@ def _by_table(layers):
     each with its first name, in order. A layer is a table of its own name,
     else of the input it came on, ``input_<k>``, then ``input_<k>_<n>``; one
     whose name an earlier layer took is none. ``input_<k>`` also names the one
-    named layer of an input (``autkSourcesFrom`` in ``utils/autkInput.ts``)."""
+    named layer of an input (``autkSourcesFrom`` in ``utils/autkInput.ts``),
+    and a table answers to the name it gives itself, when no other has it."""
     from utk_curio.sandbox.util import input_names
 
     tables: dict = {}
@@ -275,6 +346,9 @@ def _by_table(layers):
     for circle, brought in circles.items():
         if len(brought) == 1 and brought[0].name:
             tables.setdefault((brought[0].workspace, input_names.input_name(circle)), brought[0])
+    for layer in layers:
+        if layer.own:
+            tables.setdefault((layer.workspace, layer.own), layer)
     return tables, own
 
 
@@ -300,21 +374,36 @@ def _all_lines(layer) -> bool:
     return bool(kinds) and kinds <= set(_LINES)
 
 
+def layers_meant(layers, wanted, table) -> tuple:
+    """``(meant, names)``: those of *layers* a call may mean by the name
+    *wanted*, the ones whose very *table* it is, else all that have it among
+    their ``names``; and what a refusal calls them, or all of *layers* when it
+    is none's, each once: by its title when that means it alone, else by its
+    table."""
+    def fit(name):
+        return [one for one in layers if table(one) == name] or [
+            one for one in layers if name is not None and name in one.names]
+
+    meant, names = fit(wanted), {}
+    for one in meant or layers:
+        if {table(other) for other in fit(one.title)} == {table(one)}:
+            names[table(one)] = one.title
+        names.setdefault(table(one), table(one))
+    return meant, list(names.values())
+
+
 def _asked_layer(shown, wanted):
-    """The layer of lines a check is of (:class:`_Shown`): the one *wanted*
-    names, else the only one."""
+    """The layer of lines a check is of (:class:`_Shown`): the only one the
+    name *wanted* may mean, or with None the only one there is."""
     lines = [one for one in shown if _all_lines(one.layer)]
-    names = [one.title or one.table for one in lines]
-    if wanted is not None:
-        for one in lines:
-            if wanted in one.names:
-                return one
-        raise _refused(400, "no-layer", "the map draws no layer of lines of that name", layer=wanted, layers=names)
-    if not lines:
+    if wanted is None and not lines:
         raise _refused(422, "no-lines", "the map draws no layer whose shapes are all lines")
-    if len(lines) > 1:
-        raise _refused(400, "which-layer", "the map draws more than one layer of lines", layers=names)
-    return lines[0]
+    meant, names = layers_meant(lines, wanted, lambda one: one.table)
+    if wanted is not None and not meant:
+        raise _refused(400, "no-layer", "the map draws no layer of lines of that name", layer=wanted, layers=names)
+    if len(meant or lines) > 1:
+        raise _refused(400, "which-layer", "the call may mean more than one layer of lines", layers=names)
+    return (meant or lines)[0]
 
 
 def _placed(layer):
@@ -377,6 +466,11 @@ def _sharing(ids) -> int:
     return sum(count for count in Counter(ids).values() if count > 1)
 
 
+def _column(table, name):
+    """The column of *table* a call names *name*."""
+    return table.iloc[:, [str(label) for label in table.columns].index(name)]
+
+
 def _columns(table, kept) -> list:
     """``(name, ids, problem)`` of each column of *table* over the rows *kept*
     names, its geometry and a name two columns share left out."""
@@ -398,7 +492,7 @@ def _key_of(table, kept, wanted, candidates):
         key = next((name for name in candidates if name and columns.count(name) == 1), None)
     found, problem = None, ("no-key-column" if wanted is not None else "no-key", {})
     if key is not None:
-        found, problem = _ids(table.iloc[:, columns.index(key)][kept].tolist())
+        found, problem = _ids(_column(table, key)[kept].tolist())
     if problem is None:
         return key, found
     code, meta = problem
@@ -410,33 +504,71 @@ def _key_of(table, kept, wanted, candidates):
                    columns=would_do[:COLUMNS_NAMED], more=max(0, len(would_do) - COLUMNS_NAMED), **meta)
 
 
-def check(layers: MapLayers, ask) -> dict:
-    """The answer of ``network.check`` (``tools.md``) but for the nodes and the
-    results it names: *ask*'s ``layer``, ``key``, ``tolerance``, ``kind`` and
-    ``from``, each optional. Every number counts the whole network, whatever
-    ``kind`` and ``from`` ask. ``card`` holds what the chat's card says beside
-    them: how near two lines run that are one drawn twice (``beside``, in
-    metres) and how many lines each of the first :data:`PARTS_TOLD` parts cut
-    off from the rest has (``parts``)."""
+class _Lines(NamedTuple):
+    """The network a check or a fix is of: the *layer* a tab reads by the name
+    *name* and whose document *selects* by a field, as a *table*; which of its
+    rows are its lines (*kept*), their *shapes* in the coordinate system *crs*,
+    and their *ids* in the column *key*; and how far an end may be from a line
+    it is short of (*tolerance*, in metres)."""
+
+    name: str
+    selects: Optional[str]
+    layer: _Drawn
+    table: object
+    kept: object
+    shapes: object
+    crs: str
+    key: str
+    ids: list
+    tolerance: float
+
+    def found(self, network) -> dict:
+        """What a check finds in *network*, these lines or what fixes leave of
+        them (``network_check.problems``), with the group each line is in,
+        ``groups``."""
+        from utk_curio.sandbox.util import network_check
+
+        try:
+            found, groups = network_check.problems_and_groups(network, self.tolerance)
+        except network_check.TooDense:
+            raise _refused(422, "too-dense", "too many lines lie on each other") from None
+        return {**found, "groups": groups}
+
+    def counted(self, found, lines) -> dict:
+        """The numbers an answer gives of what a check *found* in a network of
+        so many *lines*."""
+        from utk_curio.sandbox.util import network_check
+
+        counts = Counter(problem["kind"] for problem in found["problems"])
+        return {"lines": lines, "linesInProblems": found["lines"],
+                "counts": {each: counts[each] for each in network_check.KINDS}, "openEnds": found["openEnds"]}
+
+
+def _lines_in(table) -> tuple:
+    """``(kept, shapes)``: which rows of *table* are lines with a length, and
+    their shapes."""
     import numpy as np
+
+    shapes = np.asarray(table.geometry.to_numpy(), dtype=object)
+    kept = _with_a_length(shapes)
+    return kept, shapes[kept]
+
+
+def _network(layers: MapLayers, ask) -> tuple:
+    """``(lines, network)``: the network *ask*'s ``layer``, ``key`` and
+    ``tolerance`` name, each optional (:class:`_Lines`), and its geometry
+    (``network_check.Network``)."""
     import shapely
 
     from utk_curio.sandbox.util import network_check
 
-    tolerance, kind, first = ask.get("tolerance", TOLERANCE), ask.get("kind"), ask.get("from", 1)
+    tolerance = ask.get("tolerance", TOLERANCE)
     if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not (
             LEAST_TOLERANCE <= tolerance <= MOST_TOLERANCE):
         raise _refused(400, "bad-read", f"tolerance is a number from {LEAST_TOLERANCE} to {MOST_TOLERANCE}")
-    if kind is not None and kind not in network_check.KINDS:
-        raise _refused(400, "bad-read", f"kind is one of {', '.join(network_check.KINDS)}")
-    if isinstance(first, bool) or not isinstance(first, int) or first < 1:
-        raise _refused(400, "bad-read", "from is a whole number from 1")
-
     name, _title, selects, layer, _names = _asked_layer(layers.shown(), ask.get("layer"))
     table, crs = _placed(layer)
-    shapes = np.asarray(table.geometry.to_numpy(), dtype=object)
-    kept = _with_a_length(shapes)
-    shapes = shapes[kept]
+    kept, shapes = _lines_in(table)
     corners = int(shapely.get_num_coordinates(shapes).sum())
     if len(shapes) == 0:
         raise _refused(422, "no-lines", "the layer holds no line with a length")
@@ -445,22 +577,38 @@ def check(layers: MapLayers, ask) -> dict:
                        lines=len(shapes), corners=corners, mostLines=MOST_LINES, mostCorners=MOST_CORNERS)
     key, ids = _key_of(table, kept, ask.get("key"), (layer.key, selects))
     try:
-        found = network_check.problems(network_check.Network(shapes, crs), tolerance)
+        network = network_check.Network(shapes, crs)
     except network_check.Misplaced:
         raise _refused(422, "misplaced", "the coordinates are no place in the system the layer names") from None
-    except network_check.TooDense:
-        raise _refused(422, "too-dense", "too many lines lie on each other") from None
+    tolerance = int(tolerance) if float(tolerance).is_integer() else tolerance
+    return _Lines(name, selects, layer, table, kept, shapes, crs, key, ids, tolerance), network
+
+
+def check(layers: MapLayers, ask) -> dict:
+    """The answer of ``network.check`` (``tools.md``) but for the nodes and the
+    results it names: *ask*'s ``layer``, ``key``, ``tolerance``, ``kind`` and
+    ``from``, each optional. Every number counts the whole network, whatever
+    ``kind`` and ``from`` ask. ``card`` holds what the chat's card says beside
+    them: how near two lines run that are one drawn twice (``beside``, in
+    metres) and how many lines each of the first :data:`PARTS_TOLD` parts cut
+    off from the rest has (``parts``)."""
+    from utk_curio.sandbox.util import network_check
+
+    kind, first = ask.get("kind"), ask.get("from", 1)
+    if kind is not None and kind not in network_check.KINDS:
+        raise _refused(400, "bad-read", f"kind is one of {', '.join(network_check.KINDS)}")
+    if isinstance(first, bool) or not isinstance(first, int) or first < 1:
+        raise _refused(400, "bad-read", "from is a whole number from 1")
+    lines, network = _network(layers, ask)
+    found = lines.found(network)
     problems = found["problems"]
-    listed, further = _page(problems, ids, kind, first)
-    counts = Counter(problem["kind"] for problem in problems)
+    listed, further = _page(problems, lines.ids, kind, first)
     return {
-        "layer": name, "key": key, "selects": selects, "edits": layers.edits, "editsUnmatched": layers.unmatched,
-        "tolerance": int(tolerance) if float(tolerance).is_integer() else tolerance,
-        "lines": len(shapes), "linesInProblems": found["lines"], "sharedIds": _sharing(ids),
-        "counts": {each: counts[each] for each in network_check.KINDS}, "openEnds": found["openEnds"],
-        "next": further, "problems": listed,
+        "layer": lines.name, "key": lines.key, "selects": lines.selects,
+        "edits": layers.edits, "editsUnmatched": layers.unmatched, "tolerance": lines.tolerance,
+        **lines.counted(found, len(lines.ids)), "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
         "card": {
-            "beside": network_check.beside_within(tolerance),
+            "beside": network_check.beside_within(lines.tolerance),
             "parts": [len(problem["lines"]) for problem in problems if problem["kind"] == "part"][:PARTS_TOLD],
         },
     }
@@ -513,6 +661,173 @@ def _told(number, problem, ids) -> dict:
     return told
 
 
+# ── mending the network ──────────────────────────────────────────────────────
+
+def fix(layers: MapLayers, ask) -> dict:
+    """The answer of ``network.fix`` (``tools.md``) but for its words: *ask*'s
+    ``fixes``, each made on the lines as those before it leave them
+    (``network_fix.Mending``), or a refusal that names every one that does not
+    fit. ``layer``, ``key`` and ``tolerance`` are a check's, and ``by`` is the
+    agent's name, which begins the label of each edit it wrote.
+
+    ``edits`` holds each fix's own, which the node's code takes after its
+    others (``feature_edits_code.settings_with``, with what ``editor`` holds).
+    A line one adds carries the values of the line it was cut from, so none of
+    them is for an agent to read. The edits go through the node's own function
+    first: the layer must come out with the lines the fixes leave."""
+    from utk_curio.sandbox.util import feature_edits, feature_edits_code, network_check, network_fix
+
+    fixes, by = _fixes_of(ask), ask.get("by")
+    if not isinstance(by, str) or not by:
+        raise _refused(400, "bad-read", "a fix says which agent makes it")
+    lines, network = _network(layers, ask)
+    held = lines.layer.held
+    if held is None:
+        raise _refused(400, "bad-read", "no Map Editor holds this layer")
+    there = layers.edits_on(held)
+    if there and lines.layer.key not in (None, lines.key):
+        raise _refused(400, "other-key", "the Map Editor's edits of this layer name its lines by another column",
+                       key=lines.key, editorKey=lines.layer.key)
+
+    before = lines.found(network)
+    rows = Counter(map(feature_edits._id_key, _column(lines.table, lines.key).tolist()))
+    taken = [*lines.ids, *layers.ids_brought(held, lines.key), *(edit["id"] for edit in there if edit["op"] == "add")]
+    mending = network_fix.Mending(
+        network, before["groups"], lines.ids, lines.shapes, rows, lines.tolerance, _new_ids(taken))
+    for number, asked in enumerate(fixes, start=1):
+        mending.take(number, asked)
+    if mending.misfits:
+        raise _refused(422, "misfit", "not every fix fits the network", fixes=mending.misfits)
+
+    values, left = _values_of(lines, sorted(set(mending.part_of.values())))
+    edits = [edit for made in mending.fixes for edit in made["edits"]]
+    for edit in edits:
+        carried = values[mending.part_of[edit["id"]]] if edit["op"] == "add" else None
+        if carried:
+            edit["values"] = carried
+    editor = {"layer": held.name, "key": lines.key, "crs": lines.crs, "made": held.made}
+    settings = feature_edits_code.normalize_edit_features(
+        feature_edits_code.settings_with(layers.settings, edits, **editor))
+    table, skipped = layers.edited_by(settings, held)
+    kept, shapes = _lines_in(table)
+    if skipped > layers.unmatched or _same_lines(_column(table, lines.key)[kept].tolist(), shapes) != _same_lines(
+            *zip(*((line.id, line.shape) for line in mending.lines))):
+        raise _refused(422, "not-applied", "the node's own function does not make of the edits what the fixes leave",
+                       skipped=max(0, skipped - layers.unmatched))
+
+    after = lines.found(mending.network)
+    _hold_together(before["groups"], after["groups"], mending)
+    _hold_together(network_check.joined(network), network_check.joined(mending.network), mending)
+    _hold_to_the_most(layers, lines, network, mending, [
+        edit for edit in there if edit["op"] == "remove" and edit.get("enabled") is not False
+        and str(edit.get("label") or "").startswith(f"{by}, ")])
+    return {
+        "layer": lines.name, "key": lines.key, "tolerance": lines.tolerance,
+        "fixes": [{name: value for name, value in made.items() if name != "edits"} for made in mending.fixes],
+        "leftOut": mending.left_out, "columnsLeft": left,
+        "before": lines.counted(before, len(lines.ids)), "after": lines.counted(after, len(mending.lines)),
+        "editor": editor, "edits": [made["edits"] for made in mending.fixes],
+    }
+
+
+def _fixes_of(ask) -> list:
+    """The fixes a call asks, each of a kind and with what that kind names
+    (:data:`FIXES`): lines by their ids, and a length in metres."""
+    from utk_curio.sandbox.util.network_fix import REMOVE_MOST
+
+    def fits(name, value) -> bool:
+        if isinstance(value, str):
+            return name != "shorterThan" and 0 < len(value) <= MAX_ID_CHARS
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return False
+        return name != "shorterThan" or 0 < value <= REMOVE_MOST
+
+    fixes = ask.get("fixes")
+    if not isinstance(fixes, list) or not 1 <= len(fixes) <= MOST_FIXES:
+        raise _refused(400, "bad-read", f"a call makes 1 to {MOST_FIXES} fixes")
+    for number, one in enumerate(fixes, start=1):
+        names = {*one} - {"fix"} if isinstance(one, dict) else None
+        if names is None or names not in FIXES.get(str(one.get("fix")), ()) or not all(
+                fits(name, one[name]) for name in names):
+            raise _refused(400, "bad-read", f"fix {number} is none a network takes")
+    return fixes
+
+
+def _new_ids(taken):
+    """The ids the lines a call adds take where *taken* are: those the mouse's
+    tools would give one after the other (``network_tools.next_id``), but for
+    the first :data:`IDS_LEFT`."""
+    from utk_curio.sandbox.util import network_tools
+
+    first, used = network_tools.next_id(taken, []), {value for value in taken if isinstance(value, str)}
+    free = itertools.count(first) if not isinstance(first, str) else (
+        name for name in map("new-{}".format, itertools.count(1)) if name not in used)
+    return itertools.islice(free, IDS_LEFT, None)
+
+
+def _values_of(lines: _Lines, places) -> tuple:
+    """``(values, left)``: what a part of each line in *places*, added as a
+    line, keeps of its properties, by its place, as the page reads them
+    (``network_tools.carried_values``), and the columns an edit cannot hold."""
+    import numpy as np
+
+    from utk_curio.sandbox.util import network_tools, parsers
+
+    if not places:
+        return {}, []
+    rows = np.flatnonzero(lines.kept)[places].tolist()
+    features = [lines.layer.fc["features"][row] for row in rows] if lines.layer.fc is not None else (
+        parsers.parseOutput(lines.table.iloc[rows])["data"]["features"])
+    carried = [network_tools.carried_values(feature.get("properties"), lines.key) for feature in features]
+    return {place: values for place, (values, _left) in zip(places, carried)}, list(
+        dict.fromkeys(column for _values, left in carried for column in left))
+
+
+def _same_lines(ids, shapes) -> Counter:
+    """The lines *ids* and *shapes* give, to compare: each its id as an edit
+    names it, and its corners to the last digit."""
+    import shapely
+
+    from utk_curio.sandbox.util.feature_edits import _id_key
+
+    return Counter(zip(map(_id_key, ids), shapely.to_wkb(list(shapes)).tolist()))
+
+
+def _hold_together(before, after, mending) -> None:
+    """Refuse fixes that cut lines off: the lines of one group *before* them,
+    the group of each line of the network, must all be in one group *after*,
+    that of each line they leave. By a check's groups they leave no more parts,
+    and by those of the lines that are joined (``network_check.joined``) they
+    take no two apart that only cross or come near each other then."""
+    import numpy as np
+
+    lengths, stays = np.bincount(after, weights=mending.network.lengths), {}
+    came_from = [before[line.of] for line in mending.lines]
+    for part, now in zip(came_from, after):
+        stays[part] = max(stays.get(part, now), now, key=lambda group: lengths[group])
+    cut_off = [line.id for line, part, now in zip(mending.lines, came_from, after) if stays[part] != now]
+    if cut_off:
+        raise _refused(422, "cuts-off", "the fixes would cut lines off", lines=cut_off[:CUT_OFF_NAMED], count=len(cut_off))
+
+
+def _hold_to_the_most(layers: MapLayers, lines: _Lines, network, mending, earlier) -> None:
+    """Refuse removals past the most one agent makes in a network
+    (:data:`MOST_REMOVED`, :data:`MOST_LINES_REMOVED`): those of *mending*,
+    with those of its *earlier* edits, over the network as it is without
+    them."""
+    count, metres, whole = mending.gone, mending.gone_metres, float(network.lengths.sum())
+    if count and earlier:
+        edits = [edit for edit in layers.settings["edits"] if not any(edit is one for one in earlier)]
+        table, _skipped = layers.edited_by({**layers.settings, "edits": edits}, lines.layer.held)
+        without = network.with_lines(_lines_in(table)[1])
+        now, whole = whole, float(without.lengths.sum())
+        count, metres = count + max(0, len(without) - len(network)), metres + max(0.0, whole - now)
+    if count > MOST_LINES_REMOVED and metres > MOST_REMOVED * whole:
+        raise _refused(422, "removes-too-much", "the fixes would remove too much of the network",
+                       percent=math.ceil(100 * metres / whole), most=round(100 * MOST_REMOVED),
+                       lines=count, mostLines=MOST_LINES_REMOVED)
+
+
 # ── a selection's features ───────────────────────────────────────────────────
 
 def match(layers: MapLayers, ask, folder) -> dict:
@@ -531,9 +846,11 @@ def match(layers: MapLayers, ask, folder) -> dict:
 def answered(value, options, folder) -> dict:
     """The answer of the read ``map.network`` of a node's input *value*:
     *options* says which layers a map draws from it (:class:`MapLayers`) and
-    holds one ask, ``check`` or ``match``. DuckDB spills in *folder*."""
-    asks = [name for name in ("check", "match") if isinstance(options.get(name), dict)]
+    holds one ask, ``check``, ``fix`` or ``match``. DuckDB spills in *folder*."""
+    asks = [name for name in ("check", "fix", "match") if isinstance(options.get(name), dict)]
     if len(asks) != 1:
-        raise _refused(400, "bad-read", "a read of a network names a check or a match")
-    layers = MapLayers(value, options)
-    return check(layers, options["check"]) if asks == ["check"] else match(layers, options["match"], folder)
+        raise _refused(400, "bad-read", "a read of a network names a check, a fix or a match")
+    layers, ask = MapLayers(value, options), options[asks[0]]
+    if asks == ["match"]:
+        return match(layers, ask, folder)
+    return check(layers, ask) if asks == ["check"] else fix(layers, ask)

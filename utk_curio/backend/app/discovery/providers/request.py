@@ -41,10 +41,11 @@ MAX_BYTES_A_PIXEL = 4
 #: The extension a tile is kept with, by what its first bytes say it is.
 _EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png"}
 
-_TAG_RE = re.compile(r"<[^>]*>")
+#: A tag. One that never closes ends at the next, so each is looked at once.
+_TAG_RE = re.compile(r"<[^<>]*>")
 #: A page's style sheets and scripts, which say nothing to a person: each to
 #: its closing tag, or to the end of the bytes read when they stop inside it.
-_STYLE_OR_SCRIPT_RE = re.compile(r"<(style|script)\b[^>]*>.*?(?:</\1\s*>|\Z)", re.IGNORECASE | re.DOTALL)
+_STYLE_OR_SCRIPT_RE = re.compile(r"<(style|script)\b[^<>]*>.*?(?:</\1\s*>|\Z)", re.IGNORECASE | re.DOTALL)
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
 
