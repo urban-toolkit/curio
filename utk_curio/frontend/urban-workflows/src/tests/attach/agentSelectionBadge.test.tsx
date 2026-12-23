@@ -99,6 +99,31 @@ describe("the badge of an agent's selection, below its view", () => {
     expect(badge()).toHaveTextContent("View Analyst, asked by Ana: 20 buildings, 15 here");
   });
 
+  it("on a map's tiles, counts those of the map's own zoom that its ids stand for, and those the map lights", () => {
+    // An id of zoom 17 is sixteen tiles of zoom 19.
+    const coarser = { [NODE_VIEW]: entry({ field: "tile_id", values: ["17/33632/48716"] }) };
+    told({ here: 16, count: 16, kind: "map" });
+    const others = badges(coarser, 7);
+    expect(badge()).toHaveTextContent(/^View Analyst, asked by Ana: 16 tiles, 16 here\s*Clear$/);
+    others.unmount();
+    const askers = badges(coarser, 12);
+    expect(badge()).toHaveTextContent(/^View Analyst, asked by Ana: 16 tiles\s*Clear$/);
+    askers.unmount();
+    // Two ids of zoom 20 are in one tile of zoom 19.
+    told({ here: 1, count: 1, kind: "map" });
+    badges({ [NODE_VIEW]: entry({ field: "tile_id", values: ["20/269056/389728", "20/269057/389728"] }) }, 7);
+    expect(badge()).toHaveTextContent(/^View Analyst, asked by Ana: 1 tile, 1 here\s*Clear$/);
+  });
+
+  it("follows a map that counts more tiles than it lights, in the asker's tab too", () => {
+    badges({ [NODE_VIEW]: entry({ field: "tile_id", values: ["8/65/95"] }) }, 12);
+    act(() => told({ here: 0, count: 4_194_304, kind: "map" }));
+    expect(badge()).toHaveTextContent(/^View Analyst, asked by Ana: 4194304 tiles, 0 here\s*Clear$/);
+    // Drawn again with tiles of a finer zoom, it lights none of them either.
+    act(() => told({ here: 0, count: 16_777_216, kind: "map" }));
+    expect(badge()).toHaveTextContent(/^View Analyst, asked by Ana: 16777216 tiles, 0 here\s*Clear$/);
+  });
+
   it("a watcher's badge has the count and no Clear", () => {
     mockWatcher.current = true;
     told({ here: 20 });

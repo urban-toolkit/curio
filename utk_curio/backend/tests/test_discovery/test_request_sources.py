@@ -112,7 +112,7 @@ ASKED_AT = {
 #: What the corpus holds of each: how many tiles, and the coarser one it holds
 #: with every tile under it, of the zoom nodes read the photo at.
 HELD = {
-    SOURCE: (45, "17/33632/48716"),
+    SOURCE: (57, "17/33632/48716"),
     RIO: (7, "18/99633/148212"),
     NEW_YORK: (7, "18/77195/98532"),
     NETHERLANDS: (7, "18/134635/86146"),
@@ -608,7 +608,7 @@ class TestTheRecorder:
         recorder.record_tiles("cookcounty", index)
         planned = list(recorder.tile_urls(SOURCE))
         assert service.done[::2] == planned == list(index)
-        assert service.done[1::2] == [1] * 44
+        assert service.done[1::2] == [1] * 56
         with zipfile.ZipFile(tmp_path / "cookcounty" / "tiles.zip") as kept:
             assert {kept.read(entry["member"]) for entry in index.values()} == {picture()}
 

@@ -20,7 +20,7 @@
 import { autkMapTilesInput } from '../../contracts/autkGrammar';
 import type { RenderCounts } from '../../utils/renderOutcome';
 import { grammarMaps } from './autkMapDrawing';
-import { drawnTilesOf } from './autkMapState';
+import { drawnTilesOf, tileLayerOf } from './autkMapState';
 import { mayPass, pause, tilesLink, tilesRefusal, type RunTiles, type TilesLink } from './autkMapTileLinks';
 import { drawsImageryIn } from './autkMapView';
 import { mapEntries } from './autkViews';
@@ -190,16 +190,27 @@ export async function runWithTiles(grammar: { run(spec: any): Promise<unknown> }
 
 /**
  * Load the image of the map *entry* on *map* again from *link*'s address, as
- * the person has it now: its opacity, and hidden or not. autk-map draws tiles
- * under every other layer, whenever they are loaded. A map that was destroyed
- * has no layer left, and gets none.
+ * the person has it now: its opacity, hidden or not, whether a click selects
+ * its tiles and the pointer lights the one it is on, and the tiles selected on
+ * it, of the zoom they were picked at. autk-map tells none of it, so the
+ * node's selection stays as it is. autk-map draws tiles under every other
+ * layer, whenever they are loaded. A map that was destroyed has no layer left,
+ * and gets none.
  */
 function reload(map: any, entry: any, link: TilesLink): void {
     const drawn = drawnTilesOf(map);
     if (!drawn) return;
+    // Read before the layer goes, which takes them with it.
+    const { pickZoom, highlightedIds: selected = [], layerRenderInfo = {} } = tileLayerOf(map);
+    const given = {
+        ...(drawn.shown ? {} : { isSkip: true }),
+        ...(layerRenderInfo.isClick ? { isClick: true } : {}),
+        ...(layerRenderInfo.isHover ? { isHover: true } : {}),
+    };
     map.removeLayer(drawn.title);
-    map.loadTiles(drawn.title, { source: sourceWith(entry, link), opacity: drawn.opacity });
-    if (!drawn.shown) map.updateRenderInfo(drawn.title, { isSkip: true });
+    map.loadTiles(drawn.title, { source: sourceWith(entry, link), opacity: drawn.opacity, pickZoom });
+    if (Object.keys(given).length > 0) map.updateRenderInfo(drawn.title, given);
+    if (selected.length > 0) map.setSelection(drawn.title, selected);
 }
 
 /** How often a node looks whether a link of its maps is due for renewal. */

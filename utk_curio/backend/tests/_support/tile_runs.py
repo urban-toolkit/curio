@@ -22,7 +22,7 @@ from utk_curio.backend.app.execution import tile_calls
 from utk_curio.backend.app.execution.tile_words import Photo
 from utk_curio.backend.tests._support.tile_service import StandIn
 from utk_curio.backend.tests._support.tile_sources import COUNTY, HARBOR
-from utk_curio.common.tile_grid import Tile
+from utk_curio.common.tile_grid import Tile, tile_at
 
 #: The photos every rule of a run is tested on, by name: one has the numbers of
 #: a photo Curio ships, and the other shares none of them.
@@ -85,7 +85,9 @@ def photo_of(source: str, resource: str = "photo") -> Photo:
 def tiles_of(source: str, count: int = 4, resource: str = "photo") -> list[Tile]:
     """So many tiles of the photo, at most 32, at the zoom nodes read it at:
     four to a row, from its middle southward."""
-    middle = photo_of(source, resource).middle
+    photo = photo_of(source, resource).tile
+    west, south, east, north = photo.bounds
+    middle = tile_at((west + east) / 2, (south + north) / 2, photo.zoom)
     column, row = middle.x - middle.x % 4, middle.y - middle.y % 4
     return [Tile(middle.z, column + east, row + south) for south in range(8) for east in range(4)][:count]
 

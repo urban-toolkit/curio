@@ -20,7 +20,7 @@
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/data-loading": 62100,
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/python-computation": 62100,
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/js-computation": 62100,
-  "agent.curio.node-builder@1 node.content.generate, curio.builtin/vis-vega": 54200,
+  "agent.curio.node-builder@1 node.content.generate, curio.builtin/vis-vega": 57100,
   "agent.curio.node-builder@1 node.content.generate, curio.builtin/autk-grammar": 73700,
   "agent.curio.node-builder@1 package.recommend": 26200,
   "agent.curio.node-builder@1 package.build": 50500,
@@ -45,9 +45,9 @@
   "agent.curio.view-analyst@1 chat": 47700,
   "agent.curio.view-analyst@1 chat, native tools": 38600,
   "agent.curio.view-analyst@1 chat, native tool definitions": 15300,
-  "agent.curio.view-analyst@1 view.analyze": 78400,
+  "agent.curio.view-analyst@1 view.analyze": 83800,
   "agent.curio.network-fixer@1 chat": 55400,
   "agent.curio.network-fixer@1 chat, native tools": 46200,
   "agent.curio.network-fixer@1 chat, native tool definitions": 13900,
-  "agent.curio.network-fixer@1 network.mend": 76300
+  "agent.curio.network-fixer@1 network.mend": 81400
 }

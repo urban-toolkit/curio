@@ -827,7 +827,16 @@
       "widgets": [],
       "selections": [{"name": "picked", "node": "chart", "column": "osm_id", "count": 25000}],
       "expected": "{\"oneOf\": [!! selection picked !!]}",
-      "problems": ["[!! selection picked !!]: the selection holds 25000 ids, more than the 10000 a selection tag takes. Select fewer rows in its view."]
+      "problems": ["[!! selection picked !!]: the selection holds 25000 ids, more than the 10000 a selection tag takes. Select fewer in its view."]
+    },
+    {
+      "name": "a selection holding more map tiles than a tag takes",
+      "language": "python",
+      "code": "tiles = [!! selection tiles !!]",
+      "widgets": [],
+      "selections": [{"name": "tiles", "node": "photo", "column": "tile_id", "count": 16384}],
+      "expected": "tiles = [!! selection tiles !!]",
+      "problems": ["[!! selection tiles !!]: the selection holds 16384 ids, more than the 10000 a selection tag takes. Select fewer in its view."]
     },
     {
       "name": "an input chip is the name its circle is read by",

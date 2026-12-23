@@ -568,13 +568,13 @@ describe("a pick on a map that draws map tiles", () => {
     test.each([
         ["under a layer", several(PHOTO, FROM_WALKS), UNDER_WALKS],
         ["with no layer over them", PHOTO, ALONE],
-    ])("sends no select when it is on the tiles, %s: their numbers are no rows", async (_name, input, spec) => {
+    ])("names the tiles when it is on them, %s, and no table: their numbers are no rows", async (_name, input, spec) => {
         const node = mount(input, spec);
         await node.play();
         await pick("Photo", [0, 1]);
         // The map's menu takes picking off the tiles again.
         await pick("Photo", []);
-        expect(sent(node)).toEqual([]);
+        expect(sent(node)).toEqual([[undefined, [{ tile_id: "15/0/0" }, { tile_id: "15/1/0" }]], [undefined, []]]);
     });
 
     test("is of its layer's table, and so is its end once the map's menu gives picking to another layer", async () => {

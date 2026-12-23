@@ -13,10 +13,12 @@
  * and its far plane reaches past the ground however high that is. The extent
  * is that of the geometry each layer drew, which autk-map keeps relative to
  * the map's origin and `fitBounds` takes in the world's coordinates.
- * A map that draws an input as map tiles is framed on that image too, whose
- * extent its run gives it (`drawsImageryIn`), but where a tile service holds
- * the image and the map's layers drew something: such an image can cover a
- * whole country, so the map opens on its layers alone.
+ * A map its run selects map tiles on again, those the node's tags hold, is
+ * framed on them too (`showsTilesIn`): from a whole city each is a speck. So is
+ * one that draws an input as map tiles on that image, whose extent its run
+ * gives it (`drawsImageryIn`), but where a tile service holds the image and
+ * the map's layers drew something or tiles are selected on it: such an image
+ * can cover a whole country, so the map opens on those alone.
  * Buildings lift the camera by the tallest one (`fitBounds`' `height`), so
  * their roofs fit as flat ground would. The map's R key frames it the same
  * way, and `fitBounds` asks the map for a frame, since it draws on demand
@@ -321,20 +323,35 @@ export function drawsImageryIn(map: any, extent: readonly number[], fromService 
     map[IMAGERY] = imagery;
 }
 
+/** Set on a map its run selects map tiles on again: their extent, in the world's coordinates. */
+const SELECTED_TILES = Symbol.for('curio.autk.selectedTiles');
+
+/**
+ * Keep on *map* that the map tiles its run selects on it again lie in *extent*,
+ * west, south, east and north in the map's CRS.
+ */
+export function showsTilesIn(map: any, extent: readonly number[]): void {
+    if (extent.length !== 4 || !extent.every(Number.isFinite)) return;
+    map[SELECTED_TILES] = [...extent];
+}
+
 /**
  * The extent *map* is framed on, in the world's coordinates, or null when it
- * draws nothing: all it draws, its layers and the image under them, or its
- * layers alone when they drew something over an image a tile service holds.
+ * draws nothing: all it draws, its layers, the tiles its run selected on it
+ * again and the image under them, or its layers and those tiles alone, when it
+ * has any, over an image a tile service holds.
  */
 function shownExtent(map: any): MapExtent | null {
     const origin = originOf(map);
     if (!origin) return null;
     const [x, y] = origin;
     const layers = drawnExtent(map.layerManager?.layers ?? []);
+    const tiles = map[SELECTED_TILES] as number[] | undefined;
     const imagery = map[IMAGERY] as Imagery | undefined;
     const extents = [
         ...(layers ? [[layers.minX + x, layers.minY + y, layers.maxX + x, layers.maxY + y]] : []),
-        ...(imagery && !(layers && imagery.fromService) ? [imagery.extent] : []),
+        ...(tiles ? [tiles] : []),
+        ...(imagery && !((layers || tiles) && imagery.fromService) ? [imagery.extent] : []),
     ];
     if (extents.length === 0) return null;
     return {

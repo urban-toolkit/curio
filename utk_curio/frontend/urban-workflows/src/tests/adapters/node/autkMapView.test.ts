@@ -10,7 +10,7 @@
  */
 import * as path from "path";
 import {
-  drawnExtent, drawsImageryIn, frameMaps, keepMapViews, mapViews, sizedOffCanvas, sizeMapsToCanvas,
+  drawnExtent, drawsImageryIn, frameMaps, keepMapViews, mapViews, showsTilesIn, sizedOffCanvas, sizeMapsToCanvas,
 } from "../../../adapters/node/autkMapView";
 import { autkCoreBuild } from "../../_support/autkComputeStandIns";
 import { grammarThatRan } from "../../_support/autkGrammarMaps";
@@ -382,9 +382,32 @@ describe("frameMaps", () => {
     expect([under, alone].map(framed)).toEqual([[onLayer, onLayer], [onImage, onImage]]);
   });
 
-  test("an image with no place in the map's CRS is left out of the framing", () => {
+  test("a map with tiles selected on it again is framed on them and its layers together, over an image a tile service holds without it, and by its R key", () => {
+    const tiles = [1700, 2600, 1800, 2700];
+    const under = fakeMap([flatLayer(0, 0, 1200, 700)]);
+    const alone = fakeMap([]);
+    // A tile service named by the document itself says no extent.
+    const streets = fakeMap([]);
+    const own = fakeMap([]);
+    for (const { map } of [under, alone, streets, own]) showsTilesIn(map, tiles);
+    for (const { map } of [under, alone]) drawsImageryIn(map, [-499000, -298000, 501000, 302000], true);
+    // An image of this Curio's own is shown whole.
+    drawsImageryIn(own.map, [1600, 2100, 3000, 3000]);
+    frameMaps(grammarThatRan({ map: [ONE_MAP.map, { layerRefs: [] }, { layerRefs: [] }, { layerRefs: [] }] }, under.map, alone.map, streets.map, own.map));
+    const eyes = ({ map }: typeof under) => map.camera.resetCamera.mock.calls.map((call: number[][]) => call[2]);
+    const eyeOn = (extent: number[]) => fittedCamera(extent, 0, 1.6, FOVY).eye;
+    const onTiles = eyeOn([700, 600, 800, 700]);
+    expect([under, alone, streets, own].map(eyes)).toEqual([
+      [eyeOn([-600, -350, 800, 700])], [onTiles], [onTiles], [eyeOn([600, 100, 2000, 1000])],
+    ]);
+    alone.map.resetCamera();
+    expect(eyes(alone)).toEqual([onTiles, onTiles]);
+  });
+
+  test("an image, or tiles, with no place in the map's CRS are left out of the framing", () => {
     const { map } = fakeMap([flatLayer(0, 0, 1200, 700)]);
     drawsImageryIn(map, [1600, 2100, Infinity, 3000]);
+    showsTilesIn(map, [1600, NaN, 1700, 2200]);
     frameMaps(grammarThatRan(ONE_MAP, map));
     expect(map.camera.resetCamera.mock.calls[0][2]).toEqual(fittedCamera([-600, -350, 600, 350], 0, 1.6, FOVY).eye);
   });

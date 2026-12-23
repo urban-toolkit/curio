@@ -4,8 +4,8 @@
  * the address of the image's tiles, Curio's own or that of the tile service
  * that holds them, and a view of them, while the document keeps the input's
  * name; what that run throws holds no signed link; an image is loaded again
- * before its link lapses, alone and as the person left it; and a picture waits
- * for the tiles its map needs.
+ * before its link lapses, alone and as the person left it, the tiles selected on
+ * it lit; and a picture waits for the tiles its map needs.
  *
  * The grammar and its maps are the builds the app bundles
  * (_support/autkMapWithoutGpu), so a source autk-map refuses, or a document the
@@ -24,7 +24,7 @@ jest.mock("@urban-toolkit/autk-plot", () => require("../../_support/autkComputeS
 jest.mock("@urban-toolkit/autk-compute", () => ({}), { virtual: true });
 jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps").autkDbOfMaps, { virtual: true });
 
-import { TILE_SOURCES } from "@urban-toolkit/autk-map";
+import { MapEvent, TILE_SOURCES } from "@urban-toolkit/autk-map";
 import {
     basemapsDrawn, countedWithBasemaps, documentWithTiles, keepTilesOpen, runWithTiles, tilesSettled,
 } from "../../../adapters/node/autkMapTiles";
@@ -396,6 +396,8 @@ describe("an image whose link lapses", () => {
     const photoOf = (map: any) => map.layerManager.searchByLayerId("Photo");
     const addressOf = (map: any) => photoOf(map).source.urlTemplate;
     const spec = { map: { basemap: basemap("input_0", { title: "Photo", opacity: 0.8 }), ...WALKS } };
+    /** Two tiles side by side under the image, 12/1050/1522 and 12/1051/1522, by the numbers Autark gives them. */
+    const TILES_OF_12 = [1522 * 2 ** 12 + 1050, 1522 * 2 ** 12 + 1051];
 
     beforeEach(() => {
         jest.useFakeTimers();
@@ -434,6 +436,41 @@ describe("an image whose link lapses", () => {
         expect(addressOf(map)).toBe(address("3.third"));
         expect(layersOf(map)).toEqual(["Photo (hidden)", "walks"]);
         expect(said).toEqual([]);
+    });
+
+    test.each([
+        ["its document has a click select them", { isPick: true, pickZoom: 12 }, {}],
+        ["the person had a click select them, in the map's menu", { pickZoom: 12 }, { isClick: true }],
+    ])("keeps the tiles selected on it, their zoom and the pointer's light, and tells none of it, when %s", async (_where, keys, chosen) => {
+        const [map] = (await drawn({ map: { basemap: basemap("input_0", { title: "Photo", ...keys }), ...WALKS } })).maps;
+        const photo = photoOf(map);
+        map.updateRenderInfo("Photo", { ...chosen, isHover: true });
+        map.setSelection("Photo", TILES_OF_12);
+        const told = jest.fn();
+        map.events.on(MapEvent.CLICK, told);
+        mockMint.mockResolvedValue(answered("2.second"));
+        await jest.advanceTimersByTimeAsync(HOURS_8 - 5 * MINUTE);
+        const again = photoOf(map);
+        expect(again).not.toBe(photo);
+        expect(addressOf(map)).toBe(address("2.second"));
+        expect([again.pickZoom, again.highlightedIds]).toEqual([12, TILES_OF_12]);
+        expect(map.activeClickLayer).toBe(again);
+        expect(map.activeHoverLayer).toBe(again);
+        expect(told).not.toHaveBeenCalled();
+    });
+
+    test("takes the click and the pointer from no layer that has them, and lights no tile when none was selected", async () => {
+        const [map] = (await drawn(spec)).maps;
+        const walks = map.layerManager.searchByLayerId("walks");
+        map.updateRenderInfo("walks", { isClick: true, isHover: true });
+        map.setSelection("walks", [0]);
+        mockMint.mockResolvedValue(answered("2.second"));
+        await jest.advanceTimersByTimeAsync(HOURS_8 - 5 * MINUTE);
+        expect(addressOf(map)).toBe(address("2.second"));
+        expect(map.activeClickLayer).toBe(walks);
+        expect(map.activeHoverLayer).toBe(walks);
+        expect(walks.highlightedIds).toEqual([0]);
+        expect(photoOf(map).highlightedIds).toEqual([]);
     });
 
     test("is loaded again as the tab is shown after a sleep, which stops a timer", async () => {

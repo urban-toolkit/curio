@@ -1245,6 +1245,10 @@ an Autark grammar document must be a JSON object
 
 one of {choices}
 
+## document.autk-barred-value
+
+{where}: "{key}" cannot be {value}
+
 ## document.root-name
 
 the document
@@ -2107,7 +2111,7 @@ values must list the key values to select, each a number or a text of at most {c
 
 ## view-select.too-many
 
-{count} values would be selected, and a selection holds at most {most}, so nothing changed: narrow where, or ask top for fewer
+{count} values would be selected, and a selection holds at most {most}, so nothing changed: narrow where, ask top for fewer, or list fewer values
 
 ## view-select.where-invalid
 
@@ -2155,11 +2159,23 @@ the spec of {node} does not read as JSON, so its views are not known and nothing
 
 ## view-select.no-select-fields
 
-{view} names no selectFields, the column that names each row, so it takes no selection and nothing changed. Tell the user to give it selectFields, such as ["building_id"].
+{view} names no selectFields, the column that names each row, so it takes no selection and nothing changed. Tell the user to give it selectFields, such as ["building_id"], or, to select the tiles of a map's photo, isPick on its basemap.
 
 ## view-select.which-layer
 
 {view} has more than one layer that takes a selection: name one in layer, by its title or its table: {layers}
+
+## view-select.tiles-by-id
+
+{view} selects the tiles of its map, which are rows of no table, so where and top have nothing to read and nothing changed: give the tiles' ids in values, such as ["17/33632/48716"]
+
+## view-select.no-such-tile
+
+{view} selects the tiles of its map, and these values name none, so nothing changed: {values}. A tile's id is zoom/column/row, such as 17/33632/48716: its zoom, its column from the west and its row from the north, both within that zoom's grid.
+
+## view-select.too-many-tiles
+
+{view} would select {count} tiles of zoom {zoom}, more than the {most} a selection holds, so nothing changed: give the ids of a smaller area
 
 ## view-select.no-data
 
@@ -2285,6 +2301,14 @@ A where on {column} {at} would not take exactly the tie.
 
 {count} values of {field} as given: {values}. {view} loads its data in the browser, so they were not checked or counted.
 
+## view-select.picked-tiles
+
+{count} tile{s} of zoom {zoom}, by tile_id: {values}.
+
+## view-select.picked-tiles-uncounted
+
+The tiles as given, by tile_id: {values}. The document of {view} gives no pickZoom to count them at, so how many tiles of its map they stand for is not known here.
+
 ## view-select.why-owner
 
 Picked from {name}'s own results: {name} owns this dataflow.
@@ -2324,6 +2348,10 @@ No tab of {name}'s that edits this dataflow was open, so {name}'s selection tags
 ## view-select.summary
 
 Selected {count} in {view}
+
+## view-select.summary-tiles
+
+Selected tiles in {view}
 
 ## view-select.summary-cleared
 
@@ -3463,6 +3491,10 @@ no agent has selected rows in {view}: node.read lists each view's selection by i
 ## output-rows.not-on-the-server
 
 the rows of {view} are not on the server: its document loads them in the browser
+
+## output-rows.tiles
+
+{view} selects the tiles of its map, which are rows of no table, so there are none to read. The agent's selection there, by {field}: {values}.
 
 ## output-rows.refused
 

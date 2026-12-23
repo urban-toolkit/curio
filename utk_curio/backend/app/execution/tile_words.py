@@ -10,7 +10,6 @@ downloads in ``run_tiles.py``, which choose among these.
 
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 
 from utk_curio.backend.app.discovery.application import tile_rules
@@ -86,12 +85,14 @@ def unread(argument: str) -> str:
     )
 
 
-def none_named(photo: Photo) -> str:
-    """Neither tiles nor a box, or an empty list."""
-    return (
-        "No tile is named yet. In curio_load_tiles, give a box as bounds=(west, south, east, north) in degrees, "
-        f"or tile ids as tiles={_ids(photo)}."
-    )
+#: Neither tiles nor a box.
+NONE_NAMED = (
+    "No tile is named yet. Select tiles on a map of this photo, press Add selection in this node's Widgets tab, "
+    "and put its tag after tiles=."
+)
+
+#: An empty list, which a selection tag writes while no tile is selected.
+NONE_SELECTED = "No tile is selected. Double-click tiles on the map, then run this node again."
 
 
 def names_no_tile(wrong: TileError) -> str:
@@ -112,18 +113,23 @@ def no_such_zoom(photo: Photo, zoom: int) -> str:
 # -- how many tiles it comes to -----------------------------------------------
 
 
-def more_than_the_node_takes(count: int, most: int, *, box: bool) -> str:
+#: What holds the tiles a message counts: a call's box, its list of ids, as a
+#: map's selection gives one, or several calls.
+BOX, SELECTION, CODE = "The box holds", "The selection holds", "The code names"
+
+
+def more_than_the_node_takes(count: int, most: int, *, by: str) -> str:
     """One call comes to more tiles than its own ``most``."""
     return (
-        f"{_named(count, box)}, and this node takes at most {most:,} (most in its code). "
+        f"{by} {count:,} tiles, and this node takes at most {most:,} (most in its code). "
         "Select fewer, or raise that limit. Nothing was downloaded."
     )
 
 
-def more_than_the_source_gives(photo: Photo, count: int, *, box: bool) -> str:
+def more_than_the_source_gives(photo: Photo, count: int, *, by: str) -> str:
     """The calls of a run come to more tiles than *photo*'s source gives it."""
     return (
-        f"{_named(count, box)}, and {photo.name} gives at most {photo.per_run:,} in a run. "
+        f"{by} {count:,} tiles, and {photo.name} gives at most {photo.per_run:,} in a run. "
         "Select fewer. Nothing was downloaded."
     )
 
@@ -220,10 +226,6 @@ def _not_saved(words: str, count: Count) -> str:
 # -- parts of a message -------------------------------------------------------
 
 
-def _named(count: int, box: bool) -> str:
-    return f"{'The box holds' if box else 'The code names'} {count:,} tiles"
-
-
 def _stopped_at(count: Count) -> str:
     return f"the run stopped at {count.answered:,} of {count.total:,}"
 
@@ -238,11 +240,6 @@ def _minutes(minutes: int) -> str:
 
 def _in_brackets(words: str) -> str:
     return f" ({words})" if words else ""
-
-
-def _ids(photo: Photo) -> str:
-    """A list of one id of the photo's own, as code writes it."""
-    return json.dumps([photo.middle.tile_id])
 
 
 def _coverage(bounds: tuple[float, float, float, float]) -> str:
@@ -261,7 +258,7 @@ def _from_to(low: float, high: float, below: str, above: str) -> str:
 
 
 __all__ = [
-    "BOTH", "Count", "NOBODY_KNOWN", "NOT_NOW", "NOT_THERE", "Photo", "deleted", "more_than_the_node_takes",
-    "more_than_the_source_gives", "names_no_tile", "no_longer_offered", "no_picture", "no_such_zoom", "none_named",
-    "none_on_the_photo", "not_every_tile", "stopped", "unread",
+    "BOTH", "BOX", "CODE", "Count", "NOBODY_KNOWN", "NONE_NAMED", "NONE_SELECTED", "NOT_NOW", "NOT_THERE", "Photo",
+    "SELECTION", "deleted", "more_than_the_node_takes", "more_than_the_source_gives", "names_no_tile",
+    "no_longer_offered", "no_picture", "no_such_zoom", "none_on_the_photo", "not_every_tile", "stopped", "unread",
 ]
