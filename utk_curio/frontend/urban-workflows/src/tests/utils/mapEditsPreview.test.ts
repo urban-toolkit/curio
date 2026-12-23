@@ -9,7 +9,7 @@
 import { autkSourcesFrom } from "../../utils/autkInput";
 import type { GrammarFrame, GrammarInput } from "../../utils/grammarInput";
 import { editFeaturesCode } from "../../utils/editFeatures/editFeatures";
-import { drawnInput, editedMapView, editedOutput, editFeedsOf, fedByInteraction, feedsVersion, mapTableName, newLayerTables } from "../../utils/editFeatures/mapEditsPreview";
+import { drawnInput, editedMapView, editedOutput, editFeedsOf, fedByInteraction, feedsVersion, mapTableName, newLayerTables, type EditFeed } from "../../utils/editFeatures/mapEditsPreview";
 import { clearPackageNodes } from "../../registry/nodeRegistry";
 import { registerSavedNode } from "../_support/savedNode";
 
@@ -102,6 +102,53 @@ test("a map fed by two Map Editor nodes takes each one's edits on the circle it 
   // Each circle under the name the map reads the run's output by.
   expect(ids).toEqual({ input_0: [2, 3], input_1: [5], input_2: [8, 9] });
   expect(mapTableName("input_0", false, feeds[1])).toBe("input_2");
+});
+
+/** What a node on a map's second circle reads, what the map's document names, and the name the tools find each of its layers by there. */
+const TOOLS: { what: string; frames: GrammarFrame[]; circles?: number; refs: string[]; found: Record<string, string> }[] = [
+  { what: "the one layer it reads, by the name it has", frames: [frame(fc([1]), { name: "roads" })], refs: ["roads"], found: { roads: "roads" } },
+  { what: "that layer, by its input's name", frames: [frame(fc([1]), { name: "roads" })], refs: ["input_1"], found: { roads: "input_1" } },
+  { what: "a table after one with no shapes, in a list", frames: [frame(fc([1]), { fromBundle: true, index: 1 })], refs: ["input_1"], found: { input_1: "input_1" } },
+  {
+    what: "a layer that came through a Map Editor before it, by the name that one's map shows",
+    frames: [frame(fc([1]), { mapEditor: { name: "roads" } })], refs: ["roads"], found: { input_0: "roads" },
+  },
+  {
+    what: "two tables", refs: ["input_1", "input_1_1"], found: { input_0: "input_1", input_1: "input_1_1" },
+    frames: [frame(fc([1]), { fromBundle: true }), frame(fc([2]), { fromBundle: true, index: 1 })],
+  },
+  {
+    what: "the tables of its own two inputs", circles: 2, refs: ["input_0", "input_1"], found: { input_0: "input_0", input_1: "input_1" },
+    frames: [frame(fc([1]), { fromBundle: true }), frame(fc([2]), { fromBundle: true, index: 1, circle: 1 })],
+  },
+];
+
+test.each(TOOLS.map((one) => [one.what, one] as const))("the tools find what the map draws of a node's layers: %s", async (_what, { frames, circles = 1, refs, found }) => {
+  const feed: EditFeed = { nodeId: "a", position: 1, several: true, input: BUILDINGS_IN, settings: undefined, circles };
+  const drawn = await drawnInput({ frames: [] }, [feed], async () => ({ frames }));
+  const { tables } = autkSourcesFrom(drawn, { map: { layerRefs: refs.map((dataRef) => ({ dataRef })) } });
+  expect(tables).toEqual(expect.arrayContaining(refs));
+
+  const draws = (table: string) => refs.includes(table);
+  const named = (table: string) => mapTableName(table, frames.some(({ name }) => name === table), feed, frames, draws);
+  expect(Object.fromEntries(Object.keys(found).map((table) => [table, named(table)]))).toEqual(found);
+});
+
+test("the one layer an input brings keeps its input's name through a second Map Editor, beside what was drawn in the first", async () => {
+  const first: EditFeed = {
+    nodeId: "a", position: 0, several: false, input: BUILDINGS_IN, circles: 1,
+    settings: { key: "building_id", newLayers: [{ name: "notes", geometry: "Point" }], edits: [] },
+  };
+  const second: EditFeed = {
+    nodeId: "b", position: 1, several: true, input: TREES_IN, circles: 1,
+    settings: { key: "building_id", layer: "heights", edits: [{ op: "remove", ids: [1] }] },
+  };
+  const between = await drawnInput({ frames: [] }, [first], async () => ({ frames: [frame(fc([1, 2]), { name: "heights" })] }));
+  const drawn = await drawnInput({ frames: [] }, [second], async () => between);
+
+  const { sources } = autkSourcesFrom(drawn, { map: { layerRefs: [{ dataRef: "input_1" }] } });
+  const ids = Object.fromEntries(sources.map((s) => [s.outputTableName, s.geojsonObject.features.map((f: any) => f.properties.building_id)]));
+  expect(ids).toEqual({ input_1: [2], heights: [2], notes: [] });
 });
 
 test("a node's run hands on its input as it came with no edits, one unnamed table edited, every layer named by circle, and its new layers after", () => {
