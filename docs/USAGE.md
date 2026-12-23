@@ -918,7 +918,8 @@ edits** in the Map Editor runs the nodes below with them.
 - **Undo** in a row takes that fix out of the list, and **Undo all** takes out
   every one that is left.
 - A fix that a later one builds on stays, and so does one whose lines were edited
-  after it. Its row says what to undo or take out first.
+  after it, or whose own edits were changed in the list. Its row says what to undo
+  or take out first.
 - In the Map Editor's list, each edit of a fix starts with *Network Fixer*. Switch
   one off or delete it there as you do your own.
 
