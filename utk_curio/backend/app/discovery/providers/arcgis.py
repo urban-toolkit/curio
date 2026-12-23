@@ -16,10 +16,11 @@ downloaded as the one layer it holds:
   description gives for it (:func:`no_export`). The first of them need not be
   the one looked for, and many a service numbers none of its layers 0.
 
-Map services are left out of a search: most are basemaps, with nothing to
-download, and an empty search of both kinds answered with basemaps alone
-(12-23). One is still described and downloaded by its id. The API gives no
-columns of a layer and no size of its file, so a description has neither.
+Map services are left out of a search: most do not say whether they hold
+several layers, and an empty search of both kinds answered with basemaps
+alone, which hold nothing to download (12-23). One is still described and
+downloaded by its id. The API gives no columns of a layer and no size of its
+file, so a description has neither.
 
 Downloads go through ArcGIS Hub's own export rather than the underlying
 FeatureServer, because the export is what produces a single complete file;
