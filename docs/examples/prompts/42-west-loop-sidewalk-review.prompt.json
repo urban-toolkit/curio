@@ -1,0 +1,276 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "42-west-loop-sidewalk-review",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/42-west-loop-sidewalk-review.json",
+    "sha256": "1f745b6a240197a4647c4a077f367604835cdeb82911dcf644e5127bbdf55529",
+    "walkthrough": "docs/examples/42-west-loop-sidewalk-review.md"
+  },
+  "prompt": "Which places of a sidewalk map should I check first? Take Cook County's aerial photo of 2025, from the Data Catalog, and run Tile2Net on its zoom-19 tiles of Chicago's West Loop, in the box from 87.676 to 87.644 degrees west and from 41.87 to 41.89 degrees north, 1,920 tiles that make 120 windows, to find the sidewalks and the crosswalks there and to draw the pedestrian network. Then have Tile2Net screen the same tiles for those where its mask and its lines disagree. Put the network and the screened tiles in a Map Editor, where I can remove and draw lines, and write down my judgment of a place on a layer of its own named findings: a verdict I must choose, Looks right, Unclear or Mapping issue, then what is wrong with the map, what the photo shows there, an observation in my own words, and the tile's id. Keep what that editor hands on in the Data Catalog at every run, so that I can use it in another dataflow. Draw it all on one Autark map over the photo, open on the whole box: the tiles as thin outlines that hide nothing, the areas the model found, sidewalk and crosswalk each in a color, with a legend, then my findings, and the network on top. An edit I make should show on that map at once. Beside it, draw an Autark parallel coordinates plot with a line for each tile over five of its measures: its sidewalk pixels, its uncertain pixels, the pixels of its strip, those of the strip that no line supports, and whether it is flagged, the flagged tiles in a color of their own. When I brush the plot, light those tiles of the photo on the map, and when I pick a tile on the map, light its line in the plot. Last, give me the mended network alone, in longitude and latitude, as a GeoJSON file. Put the map and the plot on the dashboard.",
+  "context": null,
+  "required": {
+    "datasets": [
+      "data.cookcounty.aerial-photo-2025"
+    ],
+    "packages": [
+      "model.curio.tile2net@1"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "export1",
+        "type": "curio.builtin/data-export",
+        "role": "export",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "transform1",
+        "type": "curio.builtin/edit-features",
+        "role": "transform",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "model.curio.tile2net/extract-sidewalks",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis6",
+        "type": "model.curio.tile2net/screen-tiles",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization2",
+        "to": "visualization1",
+        "kind": "interaction"
+      },
+      {
+        "from": "loader1",
+        "to": "visualization1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "loader1",
+        "to": "analysis5",
+        "kind": "data"
+      },
+      {
+        "from": "loader1",
+        "to": "analysis6",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization1",
+        "kind": "data"
+      },
+      {
+        "from": "transform1",
+        "to": "visualization1",
+        "kind": "interaction"
+      },
+      {
+        "from": "transform1",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "export1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization1",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis3",
+        "to": "transform1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis4",
+        "to": "transform1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis6",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis6",
+        "to": "analysis4",
+        "kind": "data"
+      }
+    ],
+    "sources": {
+      "datasetIds": [
+        "data.cookcounty.aerial-photo-2025"
+      ],
+      "paths": [],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "network"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "area"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "network"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis4",
+      "mustMention": [
+        "tile"
+      ],
+      "outputKind": "geodataframe"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "external-network",
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "external-network",
+        "reason": "The map streams the photo from the county's service, which also sends the tiles that Tile2Net's two nodes read, and Tile2Net's weights are downloaded on its first run; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      },
+      {
+        "when": "gpu",
+        "reason": "The Autark map and plot need hardware WebGPU, and Tile2Net reads 120 windows within a node's time limit only on a GPU; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-23",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the dataset appears only as an id. Cook County names no licence for its photo; its credit is Cook County GIS 2025 Imagery.",
+    "sourceLicences": [
+      {
+        "datasetId": "data.cookcounty.aerial-photo-2025",
+        "licence": "No license is named. Cook County's announcement of 9 December 2013, https://www.cookcountyil.gov/news/county-eliminates-charge-gis-data, says of its GIS data from 1 January 2014: “County open data will be free to all noncommercial users looking to use it for charitable, educational, or research purposes. Commercial users are authorized to utilize the Open GIS Data to further their commercial enterprise if they are compiling it with other data.” The imagery's item, https://www.arcgis.com/home/item.html?id=779996bcf5e24559817e296203acc8aa, says Cook County provides the data for use “as is”. Credit: Cook County GIS 2025 Imagery."
+      }
+    ]
+  },
+  "notes": "Tile2Net's Extract Sidewalks and Screen Tiles, a model package's two nodes, on the tiles of an endpoint that a box names: a Map Editor whose new layer holds a person's judgments and whose output each run saves in the Data Catalog, a map of what it hands on over the photo, linked to it and to a plot of the tiles, and a GeoJSON file of the mended network."
+}
