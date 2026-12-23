@@ -466,8 +466,7 @@ def test_the_tiles_a_node_downloaded_of_a_photo_are_no_raster(sandbox):
     tiles = loader(named(NORTH_WEST, NORTH_EAST), zoom=16)(photo_row(), zoom=16)
     assert tiles[["kind", "dataset_id"]].values.tolist() == [["image", PHOTO]] * 2
 
-    assert sandbox.opening(sandbox.stored(tiles)) == _refused(
-        422, "not-a-raster", "it is neither a raster nor the rows of a raster collection")
+    assert sandbox.opening(sandbox.stored(tiles)) == _refused(422, "not-a-raster", "it has no raster file")
     assert (sandbox.reads.kinds(), sandbox.sources()) == (["map_tiles.open"], [])
 
 
