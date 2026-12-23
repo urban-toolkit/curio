@@ -301,12 +301,13 @@ _NOTES_PARAM_MAX_BYTES = MAX_NOTES * _NOTE_MAX_BYTES
 #: The tools whose params carry lists of key values, each named by its path in
 #: the params: view.select's values, and its where's value, the list an in
 #: compares with; node.check's checks, whose among checks list values too, and
-#: dataflow.try's, a map of such lists by node. The lists get a budget of
+#: dataflow.try's, a map of such lists by node; network.fix's fixes and the
+#: places it leaves, which name lines by their ids. The lists get a budget of
 #: their own, the tail's largest, so a selection reaches the tool's own cap on
 #: how many values it holds, whose refusal names the count; the params beside
 #: them keep the classic cap, so a padded view, layer or column cannot ride it.
 _VALUES_PARAM_PATHS = {"view.select": (("values",), ("where", "value")), "node.check": (("checks",),),
-                       "dataflow.try": (("checks",),)}
+                       "dataflow.try": (("checks",),), "network.fix": (("fixes",), ("left",))}
 #: The tools of those whose lists come as a map of lists by node.
 _VALUES_PARAM_MAPS = frozenset({"dataflow.try"})
 _VALUES_PARAM_MAX_BYTES = PLAN_TAIL_MAX_BYTES
@@ -434,12 +435,14 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
         except (TypeError, ValueError) as exc:
             return None, [agent_text.message("request.params-not-json", exc=exc)]
         named = " and ".join("params." + ".".join(path) for path in paths)
-        selects = tool == "view.select"
+        selects, mends = tool == "view.select", tool == "network.fix"
         big, most = values_bytes, _VALUES_PARAM_MAX_BYTES
         if big > most:
             errors.append(
                 agent_text.message("request.values-too-big", lists=named, values_bytes=big, max_bytes=most)
                 if selects else
+                agent_text.message("request.fixes-too-big", lists=named, values_bytes=big, max_bytes=most)
+                if mends else
                 agent_text.message("request.checks-too-big", lists=named, values_bytes=big, max_bytes=most))
         rest_most = _TOOL_PARAMS_MAX_BYTES
         if rest_bytes > rest_most:
@@ -447,6 +450,9 @@ def parse_tool_request_verbose(raw: object) -> tuple[dict | None, list[str]]:
                 agent_text.message("request.params-beside-values-too-big", lists=named, rest_bytes=rest_bytes,
                                    max_bytes=rest_most)
                 if selects else
+                agent_text.message("request.params-beside-fixes-too-big", lists=named, rest_bytes=rest_bytes,
+                                   max_bytes=rest_most)
+                if mends else
                 agent_text.message("request.params-beside-checks-too-big", lists=named, rest_bytes=rest_bytes,
                                    max_bytes=rest_most))
     else:

@@ -511,7 +511,7 @@ class Mending:
 
     def _remove_loose(self, one, shorter_than) -> str:
         if self._groups is None:
-            self._groups = network_check.problems(self.network, self.tolerance)["groups"]
+            self._groups = network_check.problems_and_groups(self.network, self.tolerance)[1]
         groups, lengths, ways = np.asarray(self._groups), self.network.lengths, []
         if groups[one[0]] != np.argmax(np.bincount(groups, weights=lengths)):
             ways.append(("cut-off-part", np.flatnonzero(groups == groups[one[0]]).tolist()))

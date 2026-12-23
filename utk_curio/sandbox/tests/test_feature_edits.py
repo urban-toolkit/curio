@@ -588,7 +588,8 @@ class TestDrawnOnTheMap:
 
     def test_the_only_layer_of_an_input_is_named_by_that_input_too_whatever_its_own_name(self):
         """The node's map shows no name a table gives itself: the table is
-        called as its input is, which an edit made on the map writes."""
+        called as its input is, which an edit made on the map writes. Where no
+        other input holds a layer, the node hands it on alone."""
         walks = gpd.GeoDataFrame({"osm_id": [7, 8]}, geometry=[Point(0, 2), Point(1, 2)], crs=3395)
         walks.__dict__["metadata"] = {"name": "walks"}
         for name in ("input_0", "walks"):
@@ -596,8 +597,9 @@ class TestDrawnOnTheMap:
         remove = [{"op": "remove", "layer": "input_1", "ids": [7]}]
         for first in (_roads(), None):
             layers = [first and {"dataType": "geodataframe", "data": first, "layerName": "roads"}, walks]
-            out = _edit(layers, remove, keys={"input_1": "osm_id"}, by_input=True)["data"][-1]
-            assert (out["layerName"], [f["properties"]["osm_id"] for f in out["data"]["features"]]) == ("walks", [8])
+            out = _edit(layers, remove, keys={"input_1": "osm_id"}, by_input=True)
+            left = out["data"][-1] if first else out
+            assert (left["layerName"], [f["properties"]["osm_id"] for f in left["data"]["features"]]) == ("walks", [8])
         with pytest.raises(ValueError, match=r"has no layer input_0\. Its layers are walks\."):
             _edit([None, walks], [{**remove[0], "layer": "input_0"}], key="osm_id", by_input=True)
 

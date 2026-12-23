@@ -429,6 +429,10 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 
 {view} holds no agent's selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
 
+## change.network-fixed
+
+{summary}, labelled with your name in its list, for everyone in the dataflow; the user can undo each of them, or all, from this chat: {titles}. Before, {problems_before} of the {lines_before} lines were in a problem ({counts_before}); now {problems} of {lines} are ({counts}). {more}The maps {editor} feeds draw the fixes already. The nodes below it take them at its next run, or with Commit edits on it.
+
 ## change.node-added
 
 a new {label} node, {node_id}, is on the canvas, for everyone in the dataflow; the user can undo it from this chat
@@ -832,6 +836,14 @@ the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nod
 ## request.params-beside-checks-too-big
 
 the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep the node ids and the values tried short
+
+## request.fixes-too-big
+
+{lists} are {values_bytes} bytes together (max {max_bytes}): give fewer fixes, or fewer places left
+
+## request.params-beside-fixes-too-big
+
+the params other than {lists} are {rest_bytes} bytes (max {max_bytes}): keep nodeId, layer and key short
 
 ## plan.field-not-string
 
@@ -2925,7 +2937,243 @@ the lines of {node} could not be read just now (status {status}); try again in a
 
 ## network.checked-in-an-earlier-turn
 
-[This turn called network.check with {call}. {in_problems} of its {lines} lines were in a problem ({counts}), and {open_ends} more ends, not at the network's edge, were near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name or select any.]
+[This turn called network.check with {call}. {in_problems} of its {lines} lines were in a problem ({counts}), and {open_ends} more ends, not at the network's edge, were near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name, select or fix any.]
+
+## network-fix.unknown-params
+
+not run: network.fix takes {keys}, not {unknown}
+
+## network-fix.fixes-or-save
+
+not run: give fixes, a list of 1 to {most}, or save: true alone, with no fixes and no left
+
+## network-fix.too-many
+
+nothing changed: a call takes at most {most} fixes, and this one gives {count}. Write the first {most}, check again, then go on.
+
+## network-fix.bad-fix
+
+nothing changed: these fixes of the call, by their place in it, are none that network.fix makes: {numbers}. Each is one of {"fix": "snap", "line": "<id>", "to": "<id>"}, {"fix": "snap", "to": "<id>"}, {"fix": "split", "line": "<id>", "to": "<id>"}, {"fix": "join", "line": "<id>", "to": "<id>"}, {"fix": "remove", "line": "<id>", "to": "<id>"} and {"fix": "remove", "line": "<id>", "shorterThan": <metres>}, with no other key: Curio works out the shapes and the places. An id is one the check gave, of at most {most_chars} characters, and shorterThan is over 0 and at most {most_metres}.
+
+## network-fix.bad-left
+
+not run: left is a list of at most {most} places, each {"lines": ["<id>", ...], "why": "ends at a wall"}, why a phrase of at most {most_chars} characters that goes on from the ids
+
+## network-fix.no-editor
+
+nothing changed. The network goes from {above} straight into {node}, and you write fixes only into a {{template.label:curio.builtin/edit-features}} between the two. The chat shows the user how to put one there: say so in a sentence, and that they can ask you again then.
+
+## network-fix.card-title
+
+What you can do
+
+## network-fix.card-line
+
+Put a {{template.label:curio.builtin/edit-features}} between {above} and {node}, then ask me again. The {{agent.name:agent.curio.node-builder}} can add it for you.
+
+## network-fix.misfits
+
+nothing changed: {reasons}. Check the network again.
+
+## network-fix.no-line
+
+no line {id}
+
+## network-fix.shared-id
+
+{count} lines share the id {id}, and an edit would reach them all
+
+## network-fix.gone
+
+fix {by} of this call removes {id}
+
+## network-fix.same-line
+
+a fix names {line} as both its line and its to
+
+## network-fix.already
+
+{line} already meets {to} at a corner of both
+
+## network-fix.meets
+
+{line} and {to} meet or cross, and no end of {line} there can move
+
+## network-fix.too-far
+
+{line} is {metres} m from {to}; a {fix} reaches {reach} m
+
+## network-fix.no-open-end
+
+{line} has no end free to move
+
+## network-fix.no-end-on-it
+
+no end lies on {to} without a corner there
+
+## network-fix.do-not-cross
+
+{line} and {to} do not cross
+
+## network-fix.several-pieces
+
+{id} is a line of {pieces} pieces, which no split cuts
+
+## network-fix.not-a-duplicate
+
+{line} is not drawn twice with {to}, within {within} m all along, or is the longer of the two
+
+## network-fix.not-loose
+
+{line} is in the longest part of the network and is no dead end, so it stays
+
+## network-fix.part-too-long
+
+the part {line} is in is {metres} m long, not under {shorter_than} m
+
+## network-fix.dead-end-too-long
+
+the dead end {line} is {metres} m long, not under {shorter_than} m
+
+## network-fix.id-too-large
+
+{id} is a number too large for the node's code
+
+## network-fix.cuts-off
+
+nothing changed: the fixes would cut lines off that are joined to the rest now: {lines}. Leave out the one that takes away what they hang on, or join them to the rest in the same call.
+
+## network-fix.removes-too-much
+
+nothing changed: that would remove {percent}% of the network, counting what you removed before; the most is {most}%, or {most_lines} lines. The user can remove more with the {{template.label:curio.builtin/edit-features}}'s In a box.
+
+## network-fix.other-key
+
+nothing changed: the edits {editor} holds of this layer name its lines by {editor_key}, not by {key}. Check the network again with key {editor_key}, then give the ids it answers.
+
+## network-fix.not-applied
+
+nothing changed: after the edits {editor} holds already, these fixes do not come out as they were worked out, as after an edit that changes a line's id. Tell the user to look for such an edit in its list.
+
+## network-fix.not-composed
+
+nothing changed: {editor} does not take the edits these fixes came out as. Tell the user that they cannot be written there.
+
+## network-fix.code-too-long
+
+nothing changed: the code of {editor} would be {count} characters long, and the most is {most}. Tell the user to run the node, then to put a second {{template.label:curio.builtin/edit-features}} between it and the map, where you can go on.
+
+## network-fix.holds-a-key
+
+nothing changed: a key saved in Curio stands in an edit {editor} holds already, or in the id of a line, and what you write there cannot hold it. Tell the user to take it out, in the node's list or in the data.
+
+## network-fix.changed-meanwhile
+
+{editor} took other edits while you worked, so it keeps them and nothing changed: check the network again
+
+## network-fix.input-changed
+
+what feeds {editor} changed while you worked, so nothing changed: check the network again
+
+## network-fix.own-unknown-no-saved
+
+the run that made {name}'s own results does not say which datasets it read, and everyone in this dataflow reads what a fix writes, so nothing changed. The dataflow has no saved output to mend instead. Tell {name} that once {owner} runs and saves the dataflow, you can mend its saved output.
+
+## network-fix.own-unreadable-no-saved
+
+{name}'s own results read {datasets}, which {owner}, who owns this dataflow, cannot read, and everyone in it reads what a fix writes, so nothing changed. The dataflow has no saved output to mend instead. Tell {name} that once {owner} runs and saves the dataflow, you can mend its saved output.
+
+## network-fix.new-line
+
+{id} from {of}
+
+## network-fix.new-lines
+
+These lines are new, each a part of the line it was cut from: {ids}. Both parts of a line that was split keep the whole line's values, its length among them, so a sum of the lengths counts that line twice.
+
+## network-fix.columns-left
+
+The new lines have no value in {columns}, which an edit cannot carry.
+
+## network-fix.left-out
+
+Left out, since a fix before it in the call had done it already: {fixes}. Tell the user the number made, {made}, not the {asked} you asked for.
+
+## network-fix.left-out-one
+
+fix {number} ({fix} {lines})
+
+## network-fix.summary
+
+{count} fixes in {editor}
+
+## network-fix.summary-one
+
+1 fix in {editor}
+
+## network-fix.snap-end
+
+Snapped the end of {line} onto {to}
+
+## network-fix.snap-end-label
+
+{by}, snap end
+
+## network-fix.corner
+
+{to}: a corner where {count} lines end on it
+
+## network-fix.corner-one
+
+{to}: a corner where 1 line ends on it
+
+## network-fix.corner-label
+
+{by}, corner
+
+## network-fix.split
+
+Split {line} and {to} where they cross
+
+## network-fix.split-label
+
+{by}, split at a crossing
+
+## network-fix.join
+
+Joined {line} to {to}, {metres} m away
+
+## network-fix.join-label
+
+{by}, join ends
+
+## network-fix.near-duplicate
+
+Removed {line}, drawn twice with {to}
+
+## network-fix.near-duplicate-label
+
+{by}, drawn twice
+
+## network-fix.cut-off-part
+
+Removed {lines}, cut off from the rest ({metres} m)
+
+## network-fix.cut-off-part-label
+
+{by}, cut off from the rest
+
+## network-fix.dead-end
+
+Removed the dead end {line} ({metres} m)
+
+## network-fix.dead-end-label
+
+{by}, dead end
+
+## network-fix.line-left
+
+left as they are: {lines} {why}
 
 ## cell-file.empty
 

@@ -515,13 +515,15 @@ class _Lines(NamedTuple):
 
     def found(self, network) -> dict:
         """What a check finds in *network*, these lines or what fixes leave of
-        them (``network_check.problems``)."""
+        them (``network_check.problems``), with the group each line is in,
+        ``groups``."""
         from utk_curio.sandbox.util import network_check
 
         try:
-            return network_check.problems(network, self.tolerance)
+            found, groups = network_check.problems_and_groups(network, self.tolerance)
         except network_check.TooDense:
             raise _refused(422, "too-dense", "too many lines lie on each other") from None
+        return {**found, "groups": groups}
 
     def counted(self, found, lines) -> dict:
         """The numbers an answer gives of what a check *found* in a network of

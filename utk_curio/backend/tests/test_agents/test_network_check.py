@@ -445,6 +445,50 @@ def test_a_title_two_map_editors_layers_share_is_refused_before_either_is_read(a
     assert (answer["view"], answer["editor"]["nodeId"], answer["lines"]) == ("right", "edits1", 3)
 
 
+def test_a_fix_is_asked_of_the_very_lines_the_check_reads(app, client, flow):
+    """``network.check`` and ``network.fix`` find the network a call names in
+    one place (``networks.named_by``, ``networks.find``). Of the two Map
+    Editors that feed one map both take the same, on one stored output, and
+    neither takes a call that may mean either. A tool with words of its own
+    for a refusal of the sandbox has them said."""
+    from flask import g
+
+    from utk_curio.backend.app.agents.application import networks
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    _two_networks(client, flow, edited=(0, 1))
+    spec = dataflow_docs.read(flow.key, flow.pid)
+    loop_ctx = {"asker": flow.alice, "target": None, "attachment_id": "network-fixer-1"}
+    second = {"layer": "Second walks"}
+
+    def snapped(line: str) -> dict:
+        return {"fix": {**second, "by": "Network Fixer", "fixes": [{"fix": "snap", "line": line, "to": "s2"}]}}
+
+    def found(named, asked):
+        return networks.find(flow.key, flow.pid, loop_ctx, spec, named, asked, words=lambda feed, code, meta: (
+            f"{feed.node_id}, {code}: {meta['fixes'][0]['why']}" if code == "misfit" else None))
+
+    with app.test_request_context(headers={"Authorization": f"Bearer {flow.tokens['alice']}"}):
+        g.user = flow.alice
+        try:
+            named = networks.named_by(flow.key, flow.pid, loop_ctx, spec, {"nodeId": "both", **second})
+            taken = [found(named, asked) for asked in ({"check": second}, snapped("s1"))]
+            with pytest.raises(networks.Refused) as misfit:
+                found(named, snapped("s9"))
+            with pytest.raises(networks.Refused) as either:
+                networks.named_by(flow.key, flow.pid, loop_ctx, spec, {"nodeId": "both"})
+        finally:
+            g.pop("user", None)
+
+    assert [(one.feed.node_id, one.editor, one.results.kind, one.answer["layer"]) for one in taken] == [
+        ("edits1", "Edits 1", "own", "input_1")] * 2
+    assert taken[1].answer["editor"] == {"layer": "input_0", "key": "segment_id", "crs": "EPSG:4326", "made": False}
+    assert len({tuple(asked["names"]) for asked in flow.sandbox["asked"]}) == 1
+    assert misfit.value.text == "edits1, misfit: no-line"
+    assert either.value.text == _message(
+        "network.which-editor", node="Both networks", editors="Edits 0 (edits0), Edits 1 (edits1)")
+
+
 # ── refusals ─────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("params, message_id, named", [
@@ -636,8 +680,8 @@ def script(monkeypatch):
     return replies
 
 
-def _signed_in(flow) -> dict:
-    return {"Authorization": f"Bearer {flow.tokens['alice']}"}
+def _signed_in(flow, who="alice") -> dict:
+    return {"Authorization": f"Bearer {flow.tokens[who]}"}
 
 
 def _attached(client, flow) -> str:
@@ -649,13 +693,13 @@ def _attached(client, flow) -> str:
     return made.get_json()["attachmentId"]
 
 
-def _turn(client, flow, script, attachment_id, *replies) -> dict:
-    """A turn of the Network Fixer alice asks, whose model answers *replies*:
+def _turn(client, flow, script, attachment_id, *replies, who="alice") -> dict:
+    """A turn of the Network Fixer *who* asks, whose model answers *replies*:
     text, or a call as ``(tool, params)``."""
     script.calls.clear()
     script.replies[:] = [reply if isinstance(reply, str) else "```curio.v1\n" + json.dumps(
         {"toolRequest": {"tool": reply[0], "params": reply[1]}}) + "\n```" for reply in replies]
-    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run", headers=_signed_in(flow),
+    ran = client.post(f"/api/agents/projects/{flow.pid}/attachments/{attachment_id}/run", headers=_signed_in(flow, who),
                       json={"message": "Check the walks."})
     assert ran.status_code == 200, ran.get_data(as_text=True)
     return ran.get_json()

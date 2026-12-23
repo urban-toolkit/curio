@@ -51,6 +51,7 @@ from utk_curio.backend.app.agents.domain import (
     contracts,
     data_pool_settings,
     kept_text,
+    network_fixes,
     networks,
     node_settings,
     plan_topology,
@@ -264,6 +265,18 @@ def _node_checks(description: str) -> dict:
         **{bound: _json_value() for bound in ("min", "above", "max", "below")},
         "values": {"type": "array", "items": _json_value()},
     }, "check")}
+
+
+def _network_fixes(description: str) -> dict:
+    """``network.fix``'s list of fixes, each named by ``fix`` from the tool's
+    own list (``network_fixes.FIXES``), with the lines it names, by their ids,
+    and the length a removal stays under."""
+    return {"type": "array", "description": description, "items": _object({
+        "fix": {"type": "string", "enum": list(network_fixes.FIXES)},
+        "line": {"type": "string"},
+        "to": {"type": "string"},
+        "shorterThan": {"type": "number"},
+    }, "fix")}
 
 
 def _appearance(say: Say) -> dict:
@@ -956,6 +969,27 @@ REGISTRY: dict[str, ToolContract] = {
             "tolerance": {"type": "number", "description": say("tolerance")},
             "kind": {"type": "string", "enum": list(networks.KINDS), "description": say("kind")},
             "from": {"type": "integer", "description": say("from")},
+        }),
+    ),
+    # Consumer: the Network Fixer. The lines a check found mended, as edits in
+    # the list of the Map Editor that feeds the map, which the sandbox works
+    # out from the lines' ids (``proposals/network_fixes.py``).
+    "network.fix": ToolContract(
+        id="network.fix",
+        contract_version="1",
+        effect="mutate",
+        label="Fix a network of lines",
+        parameter_schema=lambda say: _object({
+            "nodeId": _node_id(say),
+            "layer": _text(say("layer")),
+            "key": _text(say("key")),
+            "tolerance": {"type": "number", "description": say("tolerance")},
+            "fixes": _network_fixes(say("fixes")),
+            "left": {"type": "array", "description": say("left"), "items": _object({
+                "lines": {"type": "array", "items": {"type": "string"}},
+                "why": {"type": "string"},
+            }, "lines", "why")},
+            "save": {"type": "boolean", "description": say("save")},
         }),
     ),
 }
