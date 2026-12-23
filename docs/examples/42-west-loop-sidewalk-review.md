@@ -18,8 +18,8 @@ worth.
 Tile2Net itself runs on the server, and this example needs a GPU there. On dev.urbantk.org's, the whole
 dataflow takes a little over two minutes. On a CPU the model alone would take about twenty, and Curio
 stops a node after ten at most. The first run on a Curio downloads the model's weights, 578 MB. It also
-waits for the 1,920 tiles of the photo that the example reads, which the county's service sends in about
-four minutes on a good day and in many more on a slow one; Curio keeps them for seven days.
+waits for the 1,920 tiles of the photo that the example reads, which took the county's service about four
+minutes in one run and about fifteen in another; Curio keeps them for seven days.
 
 The numbers below are of a run on dev.urbantk.org. On another GPU, or with another build of PyTorch, a few
 lines and flags can differ.
@@ -234,8 +234,8 @@ A brush holds every line within 10 px of its axis, so its lower end is soft: the
 unsupported pixels or more. Drag a brush to move it, and click its axis beside it to take it off.
 
 A double-click on the map does the reverse: it lights a tile's line in the plot, and a second one drops it.
-From far out it takes several tiles at a time, and one alone when a tile is about a third as wide as the
-map.
+A tile that was not measured has no line to light. From far out a double-click takes several tiles at a
+time, and one alone when a tile is about a third as wide as the map.
 
 The two nodes know a tile by its `tile_id`: `selectFields` names it in the plot, and on the map `isPick`
 and `pickZoom` make the photo's own tiles of zoom 19 the ones that light up. The squares of the **Tiles**
