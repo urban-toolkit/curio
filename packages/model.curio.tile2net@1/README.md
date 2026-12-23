@@ -51,9 +51,9 @@ The photo is one of two kinds:
 
 - **A photo of tiles**, which its service gives as map tiles. The Discovery
   Catalog has aerial photos of several places, each added on its source's
-  page. The node reads the tiles its code names. Select them on an Autark map
-  of the photo, and put the selection's tag in place of `None`,
-  `tiles=[!! selection tiles !!]`, as
+  page. An Autark map draws the whole photo, and this node reads the tiles its
+  code names. Select them on that map, and put the selection's tag in place of
+  `None`, `tiles=[!! selection tiles !!]`, as
   [Select tiles on a map](../../docs/USAGE.md#select-tiles-on-a-map) says. Or
   write their ids there, such as
   `tiles=["17/33632/48716", "17/33633/48716"]`: an id of zoom 17 names the 16
