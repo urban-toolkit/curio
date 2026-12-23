@@ -12,7 +12,7 @@ County's photo, and four analyses of the network it finds.
 - The analyses are those of the package's skill: the network's length by kind
   and its connected parts, OpenStreetMap's sidewalks beside it, Project
   Sidewalk's labels by line, and the shortest walk between two places.
-- Every map opens on the same view, the sixteen windows of the blocks
+- Every map opens on the sixteen windows of the blocks, at the same size
   (``CAMERA``), so they can be compared, and the photo's maps ask for the same
   tiles.
 - The block picker, the comparison's map, the walk's two widgets and the
@@ -63,6 +63,9 @@ BLOCKS = [f"19/{x}/{y}" for y in range(194864, 194880) for x in range(134520, 13
 #: 446 px a side, so a map from 447 to 891 px a side shows them whole and asks
 #: the photo's service for the same tiles.
 CAMERA = {"center": [-87.626953, 41.873651], "zoom": 15.8}
+#: The network's map, which has no photo: the same blocks at the same size, moved
+#: up 72 px to leave its legend, five lines tall, room under them.
+NETWORK_CAMERA = {"center": [-87.626953, 41.87233], "zoom": 15.8}
 
 #: One color for each kind of line, on every map, in the plot and in the chart:
 #: the first three of Dark2, d3's scheme, which a raster and a plot take by its
@@ -103,11 +106,11 @@ MODEL_SPEC = {
     "map": [
         {
             "id": "classes",
-            "basemap": streamed("[!! input_1 !!]"),
+            "basemap": streamed("[!! input_0 !!]"),
             "camera": CAMERA,
             "layerRefs": [
                 {
-                    "dataRef": "[!! input_0:classes !!]",
+                    "dataRef": "[!! input_1:classes !!]",
                     "title": "Class of each pixel",
                     "getFnv": "band_1",
                     "colorMapInterpolator": "schemeDark2",
@@ -117,7 +120,7 @@ MODEL_SPEC = {
                 {
                     # The areas of the crosswalks, which carry the legend: a
                     # raster's own names its codes.
-                    "dataRef": "[!! input_0:crossing_polygons !!]",
+                    "dataRef": "[!! input_1:crossing_polygons !!]",
                     "title": "Class",
                     "getFnv": "f_type",
                     "colorMapDomain": list(CLASSES),
@@ -132,7 +135,7 @@ MODEL_SPEC = {
             "camera": CAMERA,
             "layerRefs": [
                 {
-                    "dataRef": "[!! input_0:confidence !!]",
+                    "dataRef": "[!! input_1:confidence !!]",
                     "title": "Confidence, 255 for sure",
                     "getFnv": "band_1",
                     "colorMapInterpolator": "interpolateGreys",
@@ -141,13 +144,13 @@ MODEL_SPEC = {
                     "transferFunction": {"opacityMin": 1, "opacityMax": 1},
                     "legend": True,
                 },
-                {"dataRef": "[!! input_0:coverage !!]", "title": "Blocks", "isSkip": True},
-                {"dataRef": "[!! input_0:sidewalk_polygons !!]", "title": "Sidewalk areas", "color": KINDS["sidewalk"],
+                {"dataRef": "[!! input_1:coverage !!]", "title": "Blocks", "isSkip": True},
+                {"dataRef": "[!! input_1:sidewalk_polygons !!]", "title": "Sidewalk areas", "color": KINDS["sidewalk"],
                  "opacity": 0.4, "stroke": False},
-                {"dataRef": "[!! input_0:crossing_polygons !!]", "title": "Crosswalk areas", "color": KINDS["crosswalk"],
+                {"dataRef": "[!! input_1:crossing_polygons !!]", "title": "Crosswalk areas", "color": KINDS["crosswalk"],
                  "opacity": 0.4, "stroke": False},
                 {
-                    "dataRef": "[!! input_0:pedestrian_network_map !!]",
+                    "dataRef": "[!! input_1:pedestrian_network_map !!]",
                     "title": "Lines",
                     "getFnv": "f_type",
                     "colorMapDomain": list(KINDS),
@@ -274,12 +277,12 @@ return pd.concat([
 SIDES = {"Tile2Net only": "#38bdf8", "OpenStreetMap only": OSM_COLOR}
 OSM_MAP_SPEC = {
     "map": {
-        "basemap": streamed("[!! input_1 !!]"),
+        "basemap": streamed("[!! input_0 !!]"),
         "camera": CAMERA,
         "layerRefs": [
-            {"dataRef": "[!! input_0 !!]", "title": "Outline", "color": "#111111", "width": 13},
+            {"dataRef": "[!! input_1 !!]", "title": "Outline", "color": "#111111", "width": 13},
             {
-                "dataRef": "[!! input_0 !!]",
+                "dataRef": "[!! input_1 !!]",
                 "title": "Found by",
                 "getFnv": "found_by",
                 "colorMapDomain": list(SIDES),
@@ -339,8 +342,6 @@ PLACES = {
 """ + "".join(f'    "{name}": {at},\n' for name, at in PLACES.items()) + """\
 }
 walk_from, walk_to = [!! walk_from !!], [!! walk_to !!]
-if walk_from == walk_to:
-    raise ValueError("Choose two different places for the walk.")
 
 lines = [!! input_0:pedestrian_network !!]
 utm = lines.estimate_utm_crs()
@@ -355,12 +356,16 @@ corners = list(graph.nodes)
 xy = np.array(corners)
 ends = gpd.GeoSeries(gpd.points_from_xy(*zip(PLACES[walk_from], PLACES[walk_to])), crs=4326).to_crs(utm)
 start, end = (corners[int(np.argmin(np.hypot(xy[:, 0] - p.x, xy[:, 1] - p.y)))] for p in ends)
-if not nx.has_path(graph, start, end):
-    raise ValueError(f"No walk joins {walk_from} and {walk_to}: they are on two parts of the network that do not meet.")
-path = nx.shortest_path(graph, start, end, weight="length_m")
+# Two places that no line joins have no walk: a table with no steps, which the map leaves out.
+path = nx.shortest_path(graph, start, end, weight="length_m") if nx.has_path(graph, start, end) else []
 steps = [graph.edges[a, b] for a, b in zip(path, path[1:])]
-length = sum(step["length_m"] for step in steps)
-print(f"{walk_from} to {walk_to}: {length:.0f} m, {length / np.hypot(start[0] - end[0], start[1] - end[1]):.2f} times the straight line")
+if steps:
+    length = sum(step["length_m"] for step in steps)
+    print(f"{walk_from} to {walk_to}: {length:.0f} m, {length / np.hypot(start[0] - end[0], start[1] - end[1]):.2f} times the straight line")
+elif path:
+    print("Choose two different places for a walk.")
+else:
+    print(f"No walk joins {walk_from} and {walk_to}: they are on two parts of the network that do not meet.")
 return gpd.GeoDataFrame(
     {"step": range(1, len(steps) + 1), "length_m": [s["length_m"] for s in steps]},
     geometry=[s["piece"] for s in steps], crs=utm,
@@ -377,13 +382,13 @@ NETWORK_SPEC = {
         "id": "network",
         "style": "light",
         "highlightColor": PICKED,
-        "camera": CAMERA,
+        "camera": NETWORK_CAMERA,
         "layerRefs": [
             {"dataRef": "[!! input_0:coverage !!]", "title": "Blocks", "color": "#e2e8f0", "stroke": False},
-            {"dataRef": "[!! input_2:osm_sidewalks_polylines !!]", "title": "OpenStreetMap", "color": OSM_COLOR,
+            {"dataRef": "[!! input_1:osm_sidewalks_polylines !!]", "title": "OpenStreetMap", "color": OSM_COLOR,
              "opacity": 0.5, "width": 16},
             {
-                "dataRef": "[!! input_1 !!]",
+                "dataRef": "[!! input_2 !!]",
                 "title": "Lines",
                 "getFnv": "f_type",
                 "colorMapDomain": list(LINES),
@@ -398,7 +403,7 @@ NETWORK_SPEC = {
     },
     "plot": {
         "id": "labels",
-        "dataRef": "[!! input_1 !!]",
+        "dataRef": "[!! input_2 !!]",
         "mark": "scatter",
         "title": "Project Sidewalk's labels by line",
         "axis": ["length_m", "labels"],
@@ -410,7 +415,7 @@ NETWORK_SPEC = {
         "events": ["click", "brush"],
         "selectFields": ["segment_id"],
         "width": "auto",
-        "height": 680,
+        "height": 590,
     },
     "links": [{"source": "labels", "target": "network", "layer": "Lines"}],
 }
@@ -437,13 +442,13 @@ PYTHON = "curio.builtin/python-computation"
 NODES = [
     (LOADER, "curio.builtin/data-loading", "County's photo",
      "Read Cook County's aerial photo of 2025, an endpoint of the Discovery Catalog, whose service streams it to the maps.",
-     LOADER_CODE, 0, 850, None, None, {}),
+     LOADER_CODE, 0, 1305, 570, 350, {}),
     (PICKER, AUTARK, "Pick the blocks",
      "Stream the photo, on which a double-click picks the blocks for Tile2Net to read or drops them.",
-     grammar(PICKER_SPEC), 645, 745, 550, 560, {}),
+     grammar(PICKER_SPEC), 645, 1200, 550, 560, {}),
     (SIDEWALKS, "model.curio.tile2net/extract-sidewalks", "Sidewalks",
      "Find the sidewalks, crosswalks and roads of the picked blocks with Tile2Net, and draw the network from them.",
-     SIDEWALKS_CODE, 1290, 850, None, None,
+     SIDEWALKS_CODE, 1290, 1560, 570, 350,
      {"widgets": TEMPLATE["widgets"],
       "selections": [{"name": "blocks", "node": PICKER, "column": "tile_id", "ids": BLOCKS}]}),
     (MODEL, AUTARK, "What the model sees, and the areas and lines it keeps",
@@ -457,43 +462,43 @@ NODES = [
      grammar(CHART_SPEC), 2580, 740, 550, 350, {}),
     (OSM, AUTARK, "OpenStreetMap",
      "Load the sidewalks and crossings that OpenStreetMap maps in the Loop from the repository's extract.",
-     grammar(OSM_SPEC), 1290, 1280, None, None, {}),
+     grammar(OSM_SPEC), 1290, 1990, 570, 350, {}),
     (AGAINST, PYTHON, "Against OSM",
      "Keep the lines that Tile2Net alone or OpenStreetMap alone has: less than half of each lies within 5 m of the other's lines.",
-     AGAINST_CODE, 1935, 1170, None, None, {}),
+     AGAINST_CODE, 1935, 1415, None, None, {}),
     (OSM_MAP, AUTARK, "What only one of them has",
      "Draw the lines that Tile2Net alone has and those that OpenStreetMap alone has on the photo.",
      grammar(OSM_MAP_SPEC), 2580, 1170, 700, 700, {}),
     (BY_LINE, PYTHON, "Labels by line",
      "Count Project Sidewalk's labels on the line nearest each, within 10 m.",
-     BY_LINE_CODE, 1935, 1950, None, None, {}),
+     BY_LINE_CODE, 1935, 2190, None, None, {}),
     (WALK, PYTHON, "The walk",
      "Find the shortest walk between two places on the network, or say that none joins them.",
-     WALK_CODE, 1935, 2380, None, None, {"widgets": WALK_WIDGETS}),
+     WALK_CODE, 1935, 2620, None, None, {"widgets": WALK_WIDGETS}),
     (NETWORK, AUTARK, "The network, its labels and a walk",
      "Draw the network by kind of line over OpenStreetMap's sidewalks, with the walk on top, beside each line's length and labels.",
-     grammar(NETWORK_SPEC), 2580, 1950, 1195, 740, {}),
+     grammar(NETWORK_SPEC), 2580, 1950, 1195, 650, {}),
     (EXPORT, "curio.builtin/data-export", "Export",
      "Hand on all that the model returned as files: the network and the areas as GeoJSON, the classes and the confidence as GeoTIFF.",
-     EXPORT_CODE, 1935, 2810, None, None, {"widgets": EXPORT_WIDGETS}),
+     EXPORT_CODE, 1935, 3050, None, None, {"widgets": EXPORT_WIDGETS}),
 ]
 #: source, target, in the order of the target's inputs: the first is input_0.
 EDGES = [
     (LOADER, PICKER), (PICKER, SIDEWALKS),
-    (SIDEWALKS, MODEL), (PICKER, MODEL),
+    (PICKER, MODEL), (SIDEWALKS, MODEL),
     (SIDEWALKS, PARTS), (PARTS, CHART),
-    (SIDEWALKS, AGAINST), (OSM, AGAINST), (AGAINST, OSM_MAP), (PICKER, OSM_MAP),
+    (SIDEWALKS, AGAINST), (OSM, AGAINST), (PICKER, OSM_MAP), (AGAINST, OSM_MAP),
     (SIDEWALKS, BY_LINE), (SIDEWALKS, WALK),
-    (SIDEWALKS, NETWORK), (BY_LINE, NETWORK), (OSM, NETWORK), (WALK, NETWORK),
+    (SIDEWALKS, NETWORK), (OSM, NETWORK), (BY_LINE, NETWORK), (WALK, NETWORK),
     (SIDEWALKS, EXPORT),
 ]
 #: The dashboard, across 1280 px: the blocks beside the comparison, then the
 #: walk's two widgets in place of its code, beside the network and its plot.
 LAYOUT = {
-    PICKER: {"dashboardX": 0, "dashboardY": 0, "dashboardWidth": 635, "dashboardHeight": 540},
-    OSM_MAP: {"dashboardX": 645, "dashboardY": 0, "dashboardWidth": 635, "dashboardHeight": 540},
-    WALK: {"dashboardX": 0, "dashboardY": 550, "dashboardWidth": 280, "dashboardHeight": 680},
-    NETWORK: {"dashboardX": 290, "dashboardY": 550, "dashboardWidth": 990, "dashboardHeight": 680},
+    PICKER: {"dashboardX": 0, "dashboardY": 0, "dashboardWidth": 635, "dashboardHeight": 500},
+    OSM_MAP: {"dashboardX": 645, "dashboardY": 0, "dashboardWidth": 635, "dashboardHeight": 500},
+    WALK: {"dashboardX": 0, "dashboardY": 510, "dashboardWidth": 280, "dashboardHeight": 650},
+    NETWORK: {"dashboardX": 290, "dashboardY": 510, "dashboardWidth": 990, "dashboardHeight": 650},
 }
 assert set(LAYOUT) <= {node[0] for node in NODES}, "A key that names no node would silently leave its tile off."
 
