@@ -30,6 +30,7 @@ from .utils import (
     INTERACTION_VIEWPORT,
     CLOSEUP_PIXEL_THRESHOLD,
     _compare_images,
+    _wait_for_map_tiles,
     _wait_for_no_node_running,
     _wait_for_reactflow_ready,
     assert_autark_drawing_fits,
@@ -1621,6 +1622,8 @@ class TestWorkflowCanvas:
         for node in self._drawing_autark_nodes():
             for view in self._autark_views(node, "plot"):
                 assert_autark_plot_drawn(self.page, node.id, view=view)
+        # Each map that draws its image as map tiles has every one its view needs.
+        assert _wait_for_map_tiles(self.page), "a map never got every map tile its view needs"
         self._save_screenshot(request)
 
         # Each Vega-Lite chart shows whole in its node, nothing past the node's
