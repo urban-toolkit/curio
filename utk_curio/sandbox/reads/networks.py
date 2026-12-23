@@ -88,7 +88,8 @@ class _InEditor(NamedTuple):
 
 class _Drawn:
     """A layer a map reads from an input: the name of its own a tab gives it,
-    and its workspace; its features (*fc*, GeoJSON) or its table (*frame*),
+    the one a table gives itself, which no tab shows (*own*), and its
+    workspace; its features (*fc*, GeoJSON) or its table (*frame*),
     neither for a raster; its place, *index* among what came with it and
     *circle*, the input ``input_<circle>`` names, and whether it came in a
     *bundle*; and, for one a Map Editor hands on, the column the node knows
@@ -96,8 +97,9 @@ class _Drawn:
 
     held: Optional[_InEditor] = None
 
-    def __init__(self, name, workspace, fc=None, frame=None, index=0, circle=0, bundle=False, key=None):
+    def __init__(self, name, workspace, fc=None, frame=None, index=0, circle=0, bundle=False, key=None, own=None):
         self.name = name
+        self.own = own
         self.workspace = workspace
         self.fc = fc
         self.frame = frame
@@ -145,6 +147,7 @@ def _brought(value, one_table) -> list:
 
     from utk_curio.sandbox.util import feature_edits, input_layers
     from utk_curio.sandbox.util.rasters import is_dataset
+    from utk_curio.sandbox.util.stored_inputs import shown_name
 
     def layer(item, index, circle, bundle, name=None):
         frame = item if isinstance(item, pd.DataFrame) else None
@@ -155,7 +158,10 @@ def _brought(value, one_table) -> list:
         if frame is None and fc is None and not is_dataset(item) and not (
                 isinstance(item, dict) and item.get("dataType") == "raster"):
             return []
-        return [_Drawn(name or input_layers._name_of(item), input_layers._workspace_of(item), fc, frame, index, circle, bundle)]
+        named = input_layers._name_of(item)
+        shown = named if frame is None else shown_name(frame)
+        return [_Drawn(name or shown, input_layers._workspace_of(item), fc, frame, index, circle, bundle,
+                       own=None if named == shown else named)]
 
     if one_table:
         return [_Drawn(None, input_layers._workspace_of(value), None, value)] if isinstance(value, pd.DataFrame) else []
@@ -218,27 +224,26 @@ class MapLayers:
         edits, keys = self.settings.get("edits") or [], self.settings.get("keys") or {}
         count = max(1, int(editor.get("circles") or 1))
         self._circles = [inputs.get(input_names.input_name(circle)) for circle in range(count)]
-        # The map of the node calls a stored table by its circle, whatever name
-        # the table gives itself.
-        tables = {input_names.input_name(circle) for circle, one in one_table.items() if one}
         first_is_one = count == 1 and bool(one_table.get(0))
         if count == 1 and not edits and not self.settings.get("newLayers"):
             drawn = _brought(self._circles[0], first_is_one)
             self.one_table = first_is_one
+            called = {id(one): name for name, one in _by_table(drawn)[1]}
             for one in drawn:
-                name = one.name or input_names.input_name(one.index)
-                one.held = _InEditor(one.index, name, frozenset({name}), False)
+                name = called.get(id(one), one.name)
+                one.held = _InEditor(one.index, name, frozenset({name, one.own}), False)
         else:
             self.edits = sum(1 for edit in edits if not (isinstance(edit, dict) and edit.get("enabled") is False))
             done, self.unmatched = self.run(self.settings)
             self.one_table, self.from_one_table = done.one_table, done.single_table
             layers, drawn = [*done.layers, *done.made], []
             for index, layer in enumerate(layers):
-                own = layer.name or (input_layers._name_of(layer.envelope) if layer.envelope is not None else None)
-                name = layer.place if layer.place in tables else own or input_names.input_name(index)
-                one = _Drawn(None if first_is_one and index == 0 else own, layer.workspace, layer.fc, layer.frame,
-                             index, index, len(layers) > 1)
-                one.held = _InEditor(index, name, frozenset({name, own, layer.place}), index >= len(done.layers))
+                shown = layer.shown or (input_layers._name_of(layer.envelope) if layer.envelope is not None else None)
+                name = shown or layer.place
+                # A node that reads several circles names each layer as its own map does.
+                one = _Drawn(name if count > 1 else shown, layer.workspace, layer.fc, layer.frame, index, index,
+                             len(layers) > 1, own=layer.own)
+                one.held = _InEditor(index, name, frozenset({name, *layer.names}), index >= len(done.layers))
                 drawn.append(one)
         for one in drawn:
             one.key = feature_edits.NEW_LAYER_KEY if one.held.made else keys.get(one.held.name) or self.settings.get("key")
@@ -302,14 +307,14 @@ class MapLayers:
         those of the first entry of the table that gives one. Every layer,
         when no map shows them."""
         if self._documents is None:
-            return [_Shown(name, None, None, layer, frozenset({name, layer.name})) for name, layer in self._own]
+            return [_Shown(name, None, None, layer, frozenset({name, layer.name, layer.own})) for name, layer in self._own]
         found: dict = {}
         for ref in self._documents:
             table, layer = self.table_of(ref)
             if layer is None:
                 continue
             key = (ref.get("workspace"), table)
-            before = found.get(key) or _Shown(table, None, None, layer, frozenset({table, layer.name}))
+            before = found.get(key) or _Shown(table, None, None, layer, frozenset({table, layer.name, layer.own}))
             found[key] = _Shown(table, before.title or ref.get("title"), before.selects or ref.get("selects"), layer,
                                 before.names | {ref.get("title"), *(ref.get("names") or [])})
         return list(found.values())
@@ -320,7 +325,8 @@ def _by_table(layers):
     each with its first name, in order. A layer is a table of its own name,
     else of the input it came on, ``input_<k>``, then ``input_<k>_<n>``; one
     whose name an earlier layer took is none. ``input_<k>`` also names the one
-    named layer of an input (``autkSourcesFrom`` in ``utils/autkInput.ts``)."""
+    named layer of an input (``autkSourcesFrom`` in ``utils/autkInput.ts``),
+    and a table answers to the name it gives itself, when no other has it."""
     from utk_curio.sandbox.util import input_names
 
     tables: dict = {}
@@ -340,6 +346,9 @@ def _by_table(layers):
     for circle, brought in circles.items():
         if len(brought) == 1 and brought[0].name:
             tables.setdefault((brought[0].workspace, input_names.input_name(circle)), brought[0])
+    for layer in layers:
+        if layer.own:
+            tables.setdefault((layer.workspace, layer.own), layer)
     return tables, own
 
 

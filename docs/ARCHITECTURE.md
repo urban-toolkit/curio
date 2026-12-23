@@ -865,8 +865,11 @@ whose code is its only state: one call of `curio_edit_features`
   a layer by it, and pytest compares the route's with it.
 - Fed by several nodes, the code hands the step every circle (`by_input=True`),
   and the step names each unnamed layer after its circle, `input_<k>`, as the
-  map does. An input's only layer goes by that name too, whatever its own
-  (`_only_layer_of`).
+  map does. An edit calls a layer as the map shows it (`_call_by_place` in
+  `feature_edits.py`, the twin of `autkSourcesFrom`): by its name, or by its
+  place where the map shows none, as of a table that names itself in its
+  `metadata` (`stored_inputs.shown_name`), and an input's only layer by that
+  input's name too.
 - Rules (`where`) and `expr` edits are one expression language written twice,
   `edit_expr.py` for runs and `editExpr.ts` for the body, neither through
   `eval`; both read `editExpr.cases.json`.

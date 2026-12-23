@@ -1199,6 +1199,36 @@ def test_a_fix_is_written_on_the_layer_the_check_read(tmp_path):
     assert {edit["layer"] for edit in settings["edits"]} == {"paths"} and "layer" not in settings
 
 
+def _names_itself(name, shown):
+    """The streets as a table that names itself, as a Python node returns one,
+    or as an Autark node then hands it on, by the name *shown*."""
+    from utk_curio.sandbox.util.stored_inputs import keep_layer_identity
+
+    table = _table()
+    table.__dict__["metadata"] = {"name": name, "layerType": "polylines"}
+    return keep_layer_identity(table, {"layerName": shown})
+
+
+@pytest.mark.parametrize("tables, written, shown, how", [
+    pytest.param(("input_0", "input_1"), "input_1", (None, None), {}, id="one-input"),
+    pytest.param(("input_1", "input_1_1"), "input_1", (None, None), {"place": 1, "several": True}, id="into-a-maps-second-circle"),
+    pytest.param(("input_0", "input_1", "input_1_1"), "input_1_1", (None, None), {"slots": (0, 1)}, id="on-one-of-two-circles"),
+    pytest.param(("lanes", "paths"), "paths", ("lanes", "paths"), {}, id="from-an-autark-node"),
+])
+def test_a_fix_is_written_under_the_name_the_nodes_own_map_shows(tmp_path, tables, written, shown, how):
+    """No map shows the name a table gives itself, so one draws nothing of
+    edits under it before a run. An ask may call the layer by it all the
+    same."""
+    value, several = [_names_itself("walks", shown[0]), _names_itself("trails", shown[1])], "slots" in how
+    how = {**how, "one_table": (True, False) if several else (False,), "editor": _editor(circles=2 if several else 1),
+           "layers": [{"table": table, "selects": "segment_id"} for table in tables]}
+    value = [_table(), value] if several else value
+
+    for asked in (tables[-1], "trails"):
+        answer, settings, _out = _mended(tmp_path, value, _snap("s1", "s2"), ask={"layer": asked}, **how)
+        assert (answer["layer"], answer["editor"]["layer"], settings["layer"]) == (tables[-1], written, written)
+
+
 @pytest.mark.parametrize("fix", [
     {}, {"fixes": []}, {"fixes": [_snap("s1", "s2")] * 51}, {"fixes": [_snap("s1", "s2")], "by": ""},
     {"fixes": [{**_snap("s1", "s2"), "at": [1, 2]}]}, {"fixes": [{"fix": "snap", "line": "s1"}]}, {"fixes": [{"fix": "weld", "to": "s1"}]},
