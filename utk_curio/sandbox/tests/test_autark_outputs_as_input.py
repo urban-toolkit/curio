@@ -377,6 +377,19 @@ class AutarkOutputsAsInputTestCase(unittest.TestCase):
             [BUILDINGS_READ, {"container": "list", "items": [ROADS_READ, BUILDINGS_READ]}, {"dict": naming}],
         )
 
+    def test_a_raster_among_the_layers_on_one_of_several_circles_reads_as_its_dataset(self):
+        """As it does among those of a node's one input, under its layer's
+        name."""
+        from .test_rasters import cases
+
+        layers = self._stored_by_autark(
+            {"dataType": "outputs", "data": [_layer("table_osm_roads", "roads", _roads()), cases()[0]["envelope"]]})
+        refs = str([{"path": layers["path"]}, {"path": self._stored_by_autark(one_layer())["path"]}])
+        code = textwrap.indent(
+            "import json\n\nheat = input_0[1]\nreturn json.dumps([type(heat).__name__, heat.width, heat.metadata])\n", "    ")
+
+        self.assertEqual(self._both(code, refs, "outputs", slots=(0, 1)), ["DatasetReader", 4, {"name": "heat"}])
+
     # -- a Data Pool's layers, handed on inline --
 
     def test_a_data_pools_several_layers_handed_on_inline_read_as_the_list_of_their_geodataframes(self):
