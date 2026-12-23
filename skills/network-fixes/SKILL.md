@@ -27,13 +27,13 @@ A network is a layer of lines that something travels along: sidewalks, streets, 
 
 network.check finds five kinds of problem. Each has a name, the one you tell the user, and, in parentheses, its key in the tool's answer:
 
-1. An end that stops short (`end`): one line's end lies within the tolerance of another line, and not on it. Two ends that face each other count once. The missing piece mends it, drawn with both its ends on a corner.
+1. An end that stops short (`end`): one line's end lies within the tolerance of another line, not on it, and the two are joined nowhere within twice the tolerance of that end. Two ends that face each other count once. The missing piece mends it, drawn with both its ends on a corner.
 2. A crossing with no shared corner (`crossing`): two lines cross and share no corner there, so no route turns from one to the other. A corner of both where they cross mends it.
 3. An end on a line with no corner there (`touch`): it looks joined, and only the line that ends has a corner there, so no route passes. It counts once for the line ended on, however many end on it. A corner on that line at that very point mends it.
 4. A line drawn twice (`duplicate`): a line runs along another all the way, within 1.5 metres of it, or within half the tolerance when that is less. The shorter is named, and its other places are left out while it is there. Removing the shorter mends it.
 5. A part cut off from the rest (`part`): lines joined to each other and to nothing else, apart from the longest group, once the places above are mended. The line that joins it mends it, or its removal when it is a mistake.
 
-openEnds counts the ends near no line, which can be real dead ends or places where a line is missing. Those at the edge of the network are left out, since the data stops there.
+openEnds counts the ends near no line but those they are joined to, which can be real dead ends or places where a line is missing. Those at the edge of the network are left out, since the data stops there.
 
 ### Checking
 
