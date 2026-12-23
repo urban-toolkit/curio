@@ -58,6 +58,9 @@ export interface NodePackageMeta {
   kind?: 'model';
   /** A model package's model type (its manifest's `model.type`). */
   modelType?: string;
+  /** The templates the package no longer has (its manifest's `removed`), each
+   *  with the sentence its nodes show. */
+  removed?: Array<{ id: string; message: string }>;
   lineage?: NodePackageLineage;
   /** When true, the package rejects factory-install / Save-As writes (manifest `readOnly`). */
   readOnly?: boolean;

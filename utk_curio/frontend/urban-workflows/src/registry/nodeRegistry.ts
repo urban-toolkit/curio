@@ -225,6 +225,23 @@ export function isPackageRegistered(packageId: string, major?: number): boolean 
 }
 
 /**
+ * What the package of *nodeType* (`<packageId>/<templateId>`, with its
+ * `@<major>` or not) says of it, a type the package no longer has: the message
+ * of its manifest's `removed`. `undefined` when it says nothing.
+ */
+export function removedTypeMessage(nodeType: string): string | undefined {
+  const [type, major] = nodeType.split('@');
+  const [packageId, templateId] = type.split('/');
+  for (const { package: pkg } of registry.values()) {
+    if (pkg?.packageId !== packageId) continue;
+    if (major !== undefined && String(pkg.major) !== major) continue;
+    const removed = pkg.removed?.find(({ id }) => id === templateId);
+    if (removed) return removed.message;
+  }
+  return undefined;
+}
+
+/**
  * Is *d* offered by a dataflow whose lockfile is *scope*?
  *
  * ``null`` scope means no dataflow is open (the project list, the catalog

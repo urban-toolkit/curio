@@ -800,6 +800,7 @@ def test_save_as_into_an_installed_package_keeps_everything_it_does_not_change(
         }],
         "backend": {"entry": "backend/handler.py",
                     "handlers": [{"name": "count", "timeoutClass": "quick"}]},
+        "removed": [{"id": "old", "message": "Use Demo instead."}, {"id": "added", "message": "Use Demo instead."}],
     }
     base_files = {
         "sources/demo.py": "import numpy\nreturn input_0\n",
@@ -837,6 +838,8 @@ def test_save_as_into_an_installed_package_keeps_everything_it_does_not_change(
     saved = json.loads((root / "manifest.json").read_text())
     assert saved["behaviorScript"] == "scripts/behaviors.js"
     assert saved["backend"] == manifest["backend"]
+    # The save defines "added" again, so the package no longer calls it removed.
+    assert saved["removed"] == [{"id": "old", "message": "Use Demo instead."}]
     by_id = {t["id"]: t for t in saved["templates"]}
     assert set(by_id) == {"demo", "added"}
     assert by_id["demo"]["badge"] == "NEW" and by_id["demo"]["grammarId"] == "demo-grammar"

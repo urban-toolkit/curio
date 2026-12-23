@@ -3,7 +3,7 @@ import { Position, useEdges, useNodes, type Edge } from "reactflow";
 
 import { useNotebookViewContext } from "../providers/flow/notebookViewContext";
 import { useNodeCatalogDrawer } from "../providers/packages/NodeCatalogDrawerProvider";
-import { isPackageRegistered, subscribeToRegistry } from "../registry/nodeRegistry";
+import { isPackageRegistered, removedTypeMessage, subscribeToRegistry } from "../registry/nodeRegistry";
 import { splitCanonicalNodeType } from "../registry/packageKeys";
 import type { HandleDef } from "../registry/types";
 import {
@@ -31,7 +31,8 @@ import { NodeHandles } from "./nodes/NodeHandles";
  * The second case now says so and offers the install. Unless the package is
  * installed and only this type is gone from it, as a saved Compare Scenarios or
  * Merge Flow node is from Builtin (#1048): then there is nothing to install,
- * and the card says the package no longer has it.
+ * and the card says the package no longer has it, then what the package's
+ * manifest says to use instead (its `removed`).
  *
  * A node of a package an invited editor of the dataflow asked its owner to add
  * (`editorRequests.ts`) waits for her review instead: on her canvas, where her
@@ -159,6 +160,11 @@ export function UnresolvedNode({
     () => packageId !== null
       && isPackageRegistered(packageId, splitCanonicalNodeType(nodeType)?.major),
     () => false,
+  );
+  const removedMessage = useSyncExternalStore(
+    subscribeToRegistry,
+    () => (packageId === null ? undefined : removedTypeMessage(nodeType)),
+    () => undefined,
   );
   const { requests, viewer } = useHeldEditorRequests();
   const waiting = waitedOn(requests, nodeId, packageId, splitCanonicalNodeType(nodeType)?.major);
@@ -300,7 +306,7 @@ export function UnresolvedNode({
           background: "#f8fafc",
           color: "#475569",
         }}
-        data-tooltip={unresolvedNodeMessage(nodeType)}
+        data-tooltip={unresolvedNodeMessage(nodeType) + (removedMessage ? `. ${removedMessage}` : "")}
         data-testid="removed-node-type"
       >
         {handles}
@@ -312,6 +318,10 @@ export function UnresolvedNode({
           <strong>{name}</strong> no longer has. It may come from an older
           version of {name}.
         </div>
+        {/* It wraps at the width the text above gives the card. */}
+        {removedMessage
+          ? <div style={{ marginTop: 4, width: 0, minWidth: "100%" }}>{removedMessage}</div>
+          : null}
       </div>
     );
   }

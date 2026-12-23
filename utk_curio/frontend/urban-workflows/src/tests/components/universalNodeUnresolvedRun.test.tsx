@@ -55,6 +55,7 @@ jest.mock("../../registry/nodeRegistry", () => ({
   tryGetNodeDescriptor: () => undefined,
   subscribeToRegistry: () => () => {},
   isPackageRegistered: (packageId: string) => packageId === "curio.builtin",
+  removedTypeMessage: () => undefined,
 }));
 jest.mock("../../registry/registryReadiness", () => ({
   isRegistryReady: () => mockRegistryReady,

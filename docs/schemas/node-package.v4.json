@@ -140,6 +140,26 @@
       "description": "Node templates this package defines. Each entry becomes a draggable node in the canvas palette. A package that defines none is a library: it ships at least one Python module in sources/, for the packages that name it in dependencies.packages, and Curio refuses one that ships neither. A model package defines at least one, the node that runs its model.",
       "items": { "$ref": "#/$defs/template" }
     },
+    "removed": {
+      "type": "array",
+      "description": "The templates this package no longer defines. A node of one, in a dataflow saved while the package had it, stays on the canvas as a card that says its type is no longer in this Curio, then says 'message'.",
+      "items": {
+        "type": "object",
+        "required": ["id", "message"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$",
+            "description": "The removed template's id, which no entry of 'templates' has."
+          },
+          "message": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "What to use instead, as plain text."
+          }
+        }
+      }
+    },
     "backend": {
       "type": "object",
       "description": "Optional server-side surface (memo dev/91): one Python entry file under backend/ exposing 'def handle(payload)', plus the declared handler names the package backend sandbox will accept. Requires the 'server-code' permission ('server-network' additionally when handlers use the network). Executed only in per-invocation sandboxed workers — never imported by the Curio host process.",
