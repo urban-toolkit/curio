@@ -50,9 +50,13 @@ import time
 
 import pytest
 
-from utk_curio.backend.app.discovery.domain.errors import ResourceNotFound
+from utk_curio.backend.app.discovery.domain.errors import RateLimited, ResourceNotFound
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
-from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
+from utk_curio.backend.app.discovery.infrastructure.transport import (
+    DiscoveryTransportError,
+    FixtureDiscoveryTransport,
+    answered,
+)
 from utk_curio.backend.app.discovery.providers import build_provider
 from utk_curio.backend.tests._support.peers import connected_to
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
@@ -136,6 +140,22 @@ def _answers(monkeypatch, url: str, body: str) -> None:
     monkeypatch.setattr(FixtureDiscoveryTransport, "get_page", _get_page)
 
 
+def _misses(monkeypatch, url: str, *failures: Exception) -> list[str]:
+    """The asks of *url* meet *failures*, one each, before ArcGIS Hub answers
+    it as recorded. Returns the asks for the layer's file, as they come."""
+    get_page, left, asked = FixtureDiscoveryTransport.get_page, list(failures), []
+
+    def _get_page(self, at, *, credential=None, headers=None):
+        if at.startswith(ITEM):
+            asked.append(at)
+        if at == url and left:
+            raise left.pop(0)
+        return get_page(self, at, credential=credential, headers=headers)
+
+    monkeypatch.setattr(FixtureDiscoveryTransport, "get_page", _get_page)
+    return asked
+
+
 def _layers_of(item: str) -> str:
     """Where the source asks ArcGIS Hub which layers *item* holds."""
     return f"https://hub.arcgis.com/api/search/v1/collections/all/items?recordId={item}&fields=layers"
@@ -203,6 +223,84 @@ class TestTheFileLandsOnceArcgisHubMadeIt:
         assert job["status"] == "failed", job
         assert "could not make the file" in job["error"], job["error"]
         assert _held_from_the_hub(client, auth) == []
+
+
+class TestAnAskWithNoAnswerIsMadeAgain:
+    """On dev (12-23) a layer's download ended with "hub.arcgis.com answered
+    500" at its first ask, and the same download landed two minutes later."""
+
+    @pytest.mark.parametrize(
+        ("missed", "asked"),
+        [(EXPORT, [EXPORT, EXPORT, EXPORT, POLL]), (POLL, [EXPORT, POLL, POLL, POLL])],
+        ids=["at the first ask", "while the file is made"],
+    )
+    @pytest.mark.parametrize(
+        "failure", [answered(EXPORT, 500), answered(EXPORT, 429), RateLimited("too many requests to this source")],
+        ids=["a server error", "too many requests", "Curio's own limit"],
+    )
+    def test_twice_in_a_row_and_the_file_lands_all_the_same(self, client, auth, live, monkeypatch, missed, asked, failure):
+        _asks_again_at_once(monkeypatch)
+        met = _misses(monkeypatch, missed, failure, failure)
+        job = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        assert job["status"] == "completed", job
+        assert met == asked, met
+
+    def test_three_in_a_row_end_the_download_with_what_the_last_one_met(self, client, auth, live, monkeypatch):
+        _asks_again_at_once(monkeypatch)
+        met = _misses(monkeypatch, POLL, answered(POLL, 503), answered(POLL, 502), answered(POLL, 500))
+        job = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        assert job["status"] == "failed", job
+        assert "hub.arcgis.com answered 500" in job["error"], job["error"]
+        assert met == [EXPORT, POLL, POLL, POLL], met
+        assert _held_from_the_hub(client, auth) == []
+
+    def test_an_answer_between_them_starts_the_count_anew(self, client, auth, live, monkeypatch):
+        """Pending is an answer: two misses, Pending, and two more end nothing."""
+        _asks_again_at_once(monkeypatch)
+        miss = answered(EXPORT, 500)
+        _misses(monkeypatch, EXPORT, miss, miss)
+        met = _misses(monkeypatch, POLL, miss, miss)
+        job = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        assert job["status"] == "completed", job
+        assert met == [EXPORT, EXPORT, EXPORT, POLL, POLL, POLL], met
+
+    def test_a_refusal_is_an_answer_and_ends_it_at_once(self, client, auth, live, monkeypatch):
+        """Guard: ArcGIS Hub answers 404 for a layer it does not have."""
+        _asks_again_at_once(monkeypatch)
+        met = _misses(monkeypatch, EXPORT, answered(EXPORT, 404))
+        job = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        assert job["status"] == "failed", job
+        assert "hub.arcgis.com answered 404" in job["error"], job["error"]
+        assert met == [EXPORT], met
+
+    @pytest.mark.parametrize(("said", "paused"), [("45", 45.0), ("1", 2.0)], ids=["longer", "shorter"])
+    def test_it_is_made_no_sooner_than_the_portal_asks(self, monkeypatch, said, paused):
+        """A ``Retry-After`` longer than the download's own pause is waited out."""
+        from utk_curio.backend.app.discovery.application import acquire as acquire_mod
+
+        pauses, answers = [], [answered(EXPORT, 429, {"Retry-After": said}), MADE]
+        monkeypatch.setattr(acquire_mod, "_pause", lambda seconds, _check: pauses.append(seconds))
+
+        def made(_again):
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        where = acquire_mod._once_it_is_made(load_source_manifest(SHIPPED_ROOT / HUB), made, lambda: None, None)
+        assert (where, pauses) == (MADE, [paused])
+
+    def test_a_pause_past_the_time_a_download_waits_ends_it(self, monkeypatch):
+        """Nothing would be asked again in that time, so it says at once what
+        the portal answered."""
+        from utk_curio.backend.app.discovery.application import acquire as acquire_mod
+
+        def made(_again):
+            raise answered(EXPORT, 429, {"Retry-After": "3600"})
+
+        monkeypatch.setattr(acquire_mod, "_pause", lambda *_: pytest.fail("the download waited"))
+        with pytest.raises(DiscoveryTransportError, match="hub.arcgis.com answered 429"):
+            acquire_mod._once_it_is_made(load_source_manifest(SHIPPED_ROOT / HUB), made, lambda: None, None)
 
 
 class _OneDocument:
