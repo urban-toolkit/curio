@@ -208,12 +208,13 @@ class DrawnMap:
     def feeds_of(self, tables) -> list:
         """The feeds that may bring *tables*, in order: where the node has
         several inputs, those of the input each table names, when each names
-        one."""
+        one, the node's own for an input no Map Editor is on."""
         places = {part_of(table.one or table.name) for table in tables} if self.inputs > 1 else {None}
         if None in places:
             return list(self.feeds)
-        return ([feed for feed in self.feeds if feed.place in places]
-                or [feed for feed in self.feeds if feed.reading is None] or list(self.feeds))
+        editors = [feed for feed in self.feeds if feed.place in places]
+        own = [feed for feed in self.feeds if feed.reading is None] if places - {feed.place for feed in editors} else []
+        return editors + own or list(self.feeds)
 
 
 def _shown_by(user_key: str, project_id: str, workflow, node) -> Optional[DrawnMap]:

@@ -432,17 +432,20 @@ def test_a_map_of_two_networks_no_map_editor_feeds_asks_for_the_layer(app, clien
     assert (answer["view"], answer["layer"], answer["lines"], answer["editor"]) == ("left", "input_0", 4, None)
 
 
-def test_a_title_two_map_editors_layers_share_is_refused_before_either_is_read(app, client, flow):
-    """Each Map Editor's input is a read of its own, which knows its layers
-    alone, so the first of them would be taken for both."""
-    _two_networks(client, flow, edited=(0, 1), titles=("Walks", "Walks"))
+@pytest.mark.parametrize("edited", [(0, 1), (0,), (1,)], ids=["two-map-editors", "the-first-below-one", "the-second-below-one"])
+def test_a_title_that_layers_of_two_inputs_share_is_refused_before_either_is_read(app, client, flow, edited):
+    """Each Map Editor's input is a read of its own, and so is what goes
+    straight into the map. Each knows its layers alone, so the first of them
+    would be taken for both."""
+    _two_networks(client, flow, edited=edited, titles=("Walks", "Walks"))
 
     assert _check(app, flow, {"nodeId": "both", "layer": "Walks"}) == ("refused", _message(
         "network.which-layer", node="Both networks", layers="'input_0', 'input_1'"), [])
     assert flow.sandbox["asked"] == []
 
     answer = _answer(app, flow, {"nodeId": "both", "layer": "input_1"})
-    assert (answer["view"], answer["editor"]["nodeId"], answer["lines"]) == ("right", "edits1", 3)
+    editor = {"nodeId": "edits1", "name": "Edits 1"} if 1 in edited else None
+    assert (answer["view"], answer["editor"], answer["lines"]) == ("right", editor, 3)
 
 
 def test_a_fix_is_asked_of_the_very_lines_the_check_reads(app, client, flow):
