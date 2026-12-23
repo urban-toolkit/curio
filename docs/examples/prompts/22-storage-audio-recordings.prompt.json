@@ -4,7 +4,7 @@
   "version": 1,
   "source": {
     "path": "docs/examples/22-storage-audio-recordings.json",
-    "sha256": "e6c337e66fe17f0a385602d36babb40dbc31e8b3a832d899b4fb97f4ac53b97b",
+    "sha256": "3c6dddcc9e5edde81649997977512486f95dd99529900f7c651b5bc6649667cd",
     "walkthrough": "docs/examples/22-storage-audio-recordings.md"
   },
   "prompt": "Load the Example noise recordings collection from the Data Catalog: WAV recordings from noise sensors in the Chicago Loop, timed by their file names. Show each recording as a spectrogram card, then split the audio into windows of a tenth of a second, measure the level of each window, and chart the level per window in Vega-Lite.",
@@ -14,8 +14,7 @@
       "data.curio.storage-noise"
     ],
     "packages": [
-      "curio.media@1",
-      "curio.rasterization@1"
+      "curio.media@1"
     ],
     "paths": []
   },

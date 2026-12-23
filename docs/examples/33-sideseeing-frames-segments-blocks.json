@@ -18,7 +18,6 @@
     "provenance_id": "sideseeing-frames-segments-blocks",
     "packages": [
       "curio.media@1",
-      "curio.rasterization@1",
       "model.curio.sam3@1"
     ],
     "datasets": [
