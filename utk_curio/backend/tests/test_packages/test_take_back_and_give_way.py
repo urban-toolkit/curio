@@ -397,9 +397,9 @@ class TestAnInstallOverACopyTakesBackAndGivesWay:
         """The Discovery Catalog's add of a model the account holds, asked
         with ``refresh``, installs the new download over the package the
         first one made (``model_acquire``, ``replace``), then its libraries
-        (``install_downloaded_model_deps``). They differ when the model's
-        runtime changed since the first download, or Curio's ranges for that
-        runtime did."""
+        (``install_what_it_needs``). They differ when the model's runtime
+        changed since the first download, or Curio's ranges for that runtime
+        did."""
         from utk_curio.backend.app.packages import service as packages_service
         from utk_curio.backend.tests._support.front_of_the_image import OTHER_TORCH, offline_pip, the_images_torch
 
@@ -417,7 +417,7 @@ class TestAnInstallOverACopyTakesBackAndGivesWay:
             user_key, _the_files_of_a_download(tmp_path, "again"), _a_downloaded_model("1.1.0", _deps(torch)),
             replace=True,
         )
-        packages_service.install_downloaded_model_deps(user_key, installed)
+        packages_service.install_what_it_needs(user_key, installed)
 
         assert installed.version == "1.1.0"
         _the_trees_torch_went(tree, user_key, "a model downloaded again", torch, image_torch)

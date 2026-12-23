@@ -126,7 +126,8 @@ export interface PackageCatalogState {
   /** Project scope only. */
   uninstallFromProject: (pkg: PackagePayload) => Promise<void>;
   /** Defaults scope: Remove from account, for a package of the account's own
-   *  that no dataflow uses; the backend refuses it while one does. */
+   *  that no dataflow uses and no other package needs; the backend refuses it
+   *  while one does. */
   removeFromAccount: (pkg: PackagePayload) => Promise<void>;
   publish: (dirName: string) => Promise<void>;
   unpublish: (target: PackagePayload | string) => Promise<void>;
@@ -242,7 +243,8 @@ export function usePackageCatalog(options: UsePackageCatalogOptions): PackageCat
       return;
     }
     // The account scope is a catalog page, which offers Remove from account
-    // only for a package no dataflow uses: the store says which (`inUse`).
+    // only for a package no dataflow uses and no other package needs: the
+    // store says which (`inUse`).
     const [cat, mine, cap, defaultsResp] = await Promise.all([
       packagesApi.catalog(),
       packagesApi.listInstalled(undefined, { usage: true }),

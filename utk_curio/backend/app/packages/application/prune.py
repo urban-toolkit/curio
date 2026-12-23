@@ -27,6 +27,7 @@ from utk_curio.backend.app.packages.domain.spec_packages import (
 from utk_curio.backend.app.packages.repositories import defaults as defaults_io
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
 from utk_curio.backend.app.packages.application import libraries as packages_libraries
+from utk_curio.backend.app.packages.application import package_dependencies as packages_dependencies
 from utk_curio.backend.app.packages.application import store_reads as packages_store_reads
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.application.seeding import BUILTIN_PACKAGE_ID
@@ -47,6 +48,10 @@ def prune_unreferenced_packages(
         defaults. (Defaults exists explicitly to keep something seeded into
         new projects — if nothing actually uses it, the seed has no future
         purpose.)
+      - But one that a package staying in the store needs
+        (``package_dependencies.needed_by``) keeps its copy and its
+        libraries, whose modules that package's nodes import, and its
+        defaults entry while the defaults hold a package that needs it.
 
     Then the libraries only the pruned packages asked for leave from where
     their install put them, and the account's tree gives way to the image
@@ -83,6 +88,8 @@ def prune_unreferenced_packages(
     referenced = packages_in_use(user_key, candidates)
 
     unreferenced = candidates - referenced
+    needs = packages_dependencies.needs_of_each(packages_store_reads._locked_store_index(user_key))
+    needed: list[str] = []
     pruned: set[str] = set()
     removed_from_defaults: set[str] = set()
     # Each package's libraries, read BEFORE its files go, for the hold below
@@ -108,7 +115,10 @@ def prune_unreferenced_packages(
             unreferenced = {dn for dn in unreferenced if not pruned_libraries[dn]}
         current_defaults = defaults_io.load_defaults(user_key)
         new_defaults = set(current_defaults)
-        for dn in unreferenced:
+        for dn in packages_dependencies.needers_first(unreferenced, needs):
+            if packages_dependencies.needed_by(dn, needs):
+                needed.append(dn)
+                continue
             try:
                 # Held before the package changes: when its lock cannot be
                 # taken, the package stays whole for a later removal.
@@ -121,7 +131,12 @@ def prune_unreferenced_packages(
             except Exception as exc:  # noqa: BLE001
                 log.warning("prune: uninstall of %s failed: %s", dn, exc)
                 continue
+            needs.pop(dn, None)
             if dn in new_defaults:
+                new_defaults.discard(dn)
+                removed_from_defaults.add(dn)
+        for dn in needed:
+            if dn in new_defaults and not new_defaults.intersection(packages_dependencies.needed_by(dn, needs)):
                 new_defaults.discard(dn)
                 removed_from_defaults.add(dn)
         if removed_from_defaults:

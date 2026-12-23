@@ -31,6 +31,7 @@ from utk_curio.backend.app.packages.repositories.python_modules import (
 )
 from utk_curio.backend.app.packages.repositories.store import package_dir
 from utk_curio.backend.app.packages.application import (
+    package_dependencies as packages_dependencies,
     project_packages as packages_project_packages,
     store_reads as packages_store_reads,
     templates as packages_templates,
@@ -51,13 +52,6 @@ def _dataflow_pins(user_key: str, project_id: str | None, majors_by_pkg: dict[st
     if not project_id or all(len(majors) < 2 for majors in majors_by_pkg.values()):
         return set()
     return packages_project_packages._lockfile_or_empty(user_key, project_id)
-
-
-def _pinned_major(package_id: str, pins: AbstractSet[str]) -> int | None:
-    """The major of *package_id* the dataflow's lockfile names, the highest
-    when it names several."""
-    majors = [int(dir_name.rsplit("@", 1)[1]) for dir_name in pins if dir_name.rsplit("@", 1)[0] == package_id]
-    return max(majors) if majors else None
 
 
 def _installed_dir_for(
@@ -83,36 +77,10 @@ def _dir_for_package(package_id: str, majors_by_pkg: dict[str, list[int]], pins:
     majors = majors_by_pkg.get(package_id) or []
     if not majors:
         return None
-    pinned = _pinned_major(package_id, pins) if len(majors) > 1 else None
+    pinned = packages_dependencies.pinned_major(package_id, pins) if len(majors) > 1 else None
     if pinned is not None:
         return f"{package_id}@{pinned}"
     return f"{package_id}@{max(majors)}"
-
-
-def dependency_dirs(
-    package_deps: object, majors_by_pkg: dict[str, list[int]], pins: AbstractSet[str] = frozenset(),
-) -> list[str]:
-    """The installed ``<packageId>@<major>`` of each ``dependencies.packages``
-    entry, read as the resolver reads them (``resolution``): ``<id>@<major>``
-    names a major, a bare id the only major installed. With several majors
-    installed, a bare id takes the one the dataflow's lockfile pins (*pins*),
-    as a node's own package is found (:func:`_installed_dir_for`); an add
-    writes it there. An entry that names no installed package, or a bare id
-    with several majors installed and none pinned, is left out."""
-    out: list[str] = []
-    for key in package_deps or {}:
-        package_id, at, major = str(key).strip().partition("@")
-        majors = majors_by_pkg.get(package_id.strip()) or []
-        if at:
-            if major.strip().isdigit() and int(major) in majors:
-                out.append(f"{package_id.strip()}@{int(major)}")
-        elif len(majors) == 1:
-            out.append(f"{package_id.strip()}@{majors[0]}")
-        else:
-            pinned = _pinned_major(package_id.strip(), pins)
-            if pinned in majors:
-                out.append(f"{package_id.strip()}@{pinned}")
-    return out
 
 
 def _module_sources(
@@ -135,7 +103,7 @@ def _module_sources(
             sources.append({"root": str(root / SOURCES_DIR), "names": sorted(names)})
         if direct_only and depth:
             continue
-        for dependency in dependency_dirs(current_manifest.package_deps, majors_by_pkg, pins):
+        for dependency in packages_dependencies.dependency_dirs(current_manifest.package_deps, majors_by_pkg, pins):
             if dependency in seen or len(seen) >= MAX_MODULE_PACKAGES:
                 continue
             seen.add(dependency)
@@ -155,7 +123,7 @@ def dependency_modules(user_key: str, package_deps: object) -> dict[str, str]:
     majors_by_pkg = packages_store_reads._installed_majors_by_pkg(user_key)
     modules: dict[str, str] = {}
     with package_seed_lock(user_key, shared=True):
-        for dir_name in dependency_dirs(package_deps, majors_by_pkg):
+        for dir_name in packages_dependencies.dependency_dirs(package_deps, majors_by_pkg):
             try:
                 manifest = load_package_manifest(package_dir(user_key, dir_name))
             except ManifestError:

@@ -188,8 +188,9 @@ export interface PackagePayload {
    *  which its nodes import (`deep_umbra`). */
   modules?: string[];
   /** The store listing asked with `usage` only: whether one of the account's
-   *  dataflows uses the package (its lockfile names it). A catalog page offers
-   *  Remove from account only when this is `false`. */
+   *  dataflows uses the package (its lockfile names it), or another package of
+   *  the account needs it. A catalog page offers Remove from account only when
+   *  this is `false`. */
   inUse?: boolean;
   /**
    * Catalog endpoint only - whether THIS user published it, and may therefore

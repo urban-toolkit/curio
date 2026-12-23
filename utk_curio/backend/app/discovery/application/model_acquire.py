@@ -259,7 +259,7 @@ class ModelAcquire:
         if needs:
             if stage is not None:
                 stage(f"Installing {', '.join(needs)}…")
-            report = packages.install_downloaded_model_deps(self.user_key, installed)
+            report = packages.install_what_it_needs(self.user_key, installed)
         model = packages.model_package_row(installed)
         return {"model": model, "dependencies": report, "alreadyPresent": False, "unchanged": False}
 

@@ -424,15 +424,17 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
       title: `Remove ${pkg.name}?`,
       // The second paragraph states the condition rather than guessing the
       // outcome: `prune_unreferenced_packages` deletes the store copy and drops
-      // it from defaults only when no other dataflow's lockfile still names it,
-      // and uninstalls only libraries Curio installed for it that nothing else
-      // asks for, from the account's own environment.
+      // it from defaults only when no other dataflow's lockfile still names it
+      // and no package that stays in the store needs it, and uninstalls only
+      // libraries Curio installed for it that nothing else asks for, from the
+      // account's own environment.
       body:
         `Remove ${pkg.name} (${pkg.dirName}) from this project?` +
-        `\n\nIf no other dataflow uses it, it is also deleted from your account, ` +
-        `and Python libraries Curio installed for it alone may be uninstalled ` +
-        `from your environment. Libraries that were already installed, or that ` +
-        `another package or your Installed libraries list uses, stay.` +
+        `\n\nIf no other dataflow uses it and no other package needs it, it is also ` +
+        `deleted from your account, and Python libraries Curio installed for it ` +
+        `alone may be uninstalled from your environment. Libraries that were ` +
+        `already installed, or that another package or your Installed libraries ` +
+        `list uses, stay.` +
         codeWarning,
       confirmLabel: "Remove",
       run: () => performUninstall(pkg),

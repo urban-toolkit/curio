@@ -682,8 +682,9 @@ def review_package_dependencies(
     *,
     installed: Mapping[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], list[Finding]]:
-    """Check ``dependencies.packages`` against the installed store: each dep
-    must be installed at a version inside the declared range.
+    """Check ``dependencies.packages`` against the installed store: each dep,
+    ``<packageId>@<major>`` or a bare id, must be installed at a version
+    inside the declared range.
 
     ``installed`` is the :func:`installed_manifests` snapshot; omitted, one is
     taken here."""
@@ -695,7 +696,7 @@ def review_package_dependencies(
     for name in sorted(package_deps):
         constraint = package_deps[name]
         row: dict[str, Any] = {"name": name, "constraint": constraint}
-        m = by_package_id.get(name)
+        m = installed.get(name) or by_package_id.get(name)
         if m is None:
             row["status"] = "missing"
             findings.append(Finding(
