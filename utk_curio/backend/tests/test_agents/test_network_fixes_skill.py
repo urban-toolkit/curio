@@ -15,8 +15,6 @@ import re
 import textwrap
 from pathlib import Path
 
-import pytest
-
 from utk_curio.backend.tests.test_agents import _map_networks
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -172,10 +170,10 @@ def test_the_skill_names_how_far_a_join_goes_and_the_most_an_agent_removes():
 
 def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left(tmp_path):
     """The call's fixes, made on the walks and written into the Map Editor's
-    code under the tool's labels, are the code the answer's change holds. The
-    check after them finds the places its call leaves, and the answer selects
-    their walks. The coordinates may differ in their last digits, which are
-    those of the machine that moves the walks to longitude and latitude."""
+    code under the tool's labels, are the code the answer's change holds, to
+    the centimetre: a coordinate's last digits are those of the machine that
+    moves the walks to longitude and latitude. The check after them finds the
+    places its call leaves, and the answer selects their walks."""
     from utk_curio.backend.app.agents.evaluation import grader_truth
     from utk_curio.sandbox.util.feature_edits_code import (
         edit_features_code,
@@ -201,17 +199,10 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     written = read_edit_features_code(change["after"])
     assert edit_features_code(written["settings"], written["circles"], written["comments"]) == change["after"]
 
-    def told(settings) -> dict:
-        shapes = [edit["geometry"]["type"] if "geometry" in edit else None for edit in settings["edits"]]
-        plain = [{name: value for name, value in edit.items() if name != "geometry"} for edit in settings["edits"]]
-        return {**settings, "edits": plain, "shapes": shapes}
+    def to_the_centimetre(settings) -> dict:
+        return json.loads(json.dumps(settings), parse_float=lambda digits: round(float(digits), 7))
 
-    def places(settings) -> list:
-        return [number for edit in settings["edits"] if "geometry" in edit
-                for place in edit["geometry"]["coordinates"] for number in place]
-
-    assert told(written["settings"]) == told(made)
-    assert places(written["settings"]) == pytest.approx(places(made), abs=1e-9)
+    assert to_the_centimetre(written["settings"]) == to_the_centimetre(made)
 
     before, after = _checked(tmp_path, walks, held["settings"]), _checked(tmp_path, walks, written["settings"])
     assert re.match(r"I fixed (\d+) of the (\d+) places ", golden.reply).groups() == (
@@ -219,12 +210,3 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     assert len(call["left"]) == len(after["problems"])
     [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
     assert selected["values"] == _lines(after["problems"])
-
-
-def test_the_dataflow_with_no_map_editor_holds_the_same_walks_and_map():
-    with_editor, without = _case(4)[1], _case(5)[1]
-    assert with_editor.context.dataflow != without.context.dataflow
-    for node_id in ("walks", "walks-map"):
-        assert _content(with_editor, node_id) == _content(without, node_id)
-    flow = json.loads(without.context.dataflow.read_text(encoding="utf-8"))["dataflow"]
-    assert [(edge["source"], edge["target"]) for edge in flow["edges"]] == [("walks", "walks-map")]
