@@ -373,6 +373,15 @@ class TestWhatATileIs:
     def test_the_words_of_an_answer_that_is_no_tile(self, head, words):
         assert R.service_words(head) == words
 
+    @pytest.mark.parametrize("opening", [b"<", b"<style"])
+    def test_a_page_whose_tags_never_close_is_read_at_once(self, opening):
+        """In a few milliseconds of this thread's own time, whatever else runs."""
+        page = opening * (R.HEAD_BYTES // len(opening))
+        started = time.thread_time()
+        assert R.service_words(page) == page[:R.WORDS_CHARS - 1].decode() + "…"
+
+        assert time.thread_time() - started < 0.1
+
 
 @pytest.fixture()
 def recorder():
