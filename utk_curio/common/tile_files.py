@@ -4,8 +4,8 @@ of a node may ask of them.
 The backend keeps the tiles (``discovery/infrastructure/tile_store.py``), and
 the sandbox gives a run its links to them (``sandbox/util/staging.py``). Each
 works out a tile's place by itself, so both ask this module: a tile the one has
-written is where the other looks. The two limits are here for the same reason,
-since both sides hold a run to them.
+written is where the other looks. The most tiles a run takes is here for the
+same reason, since both sides hold a run to it.
 """
 
 from __future__ import annotations

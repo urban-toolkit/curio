@@ -692,7 +692,6 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                     output_dir=str(output_files.run_output_dir(art_id)),
                     tiles=staged_tiles,
                     tiles_base=tiles_dir,
-                    code=code,
                 )
                 # Code that still reads `arg` or `input`, or holds a chip spelled
                 # [!! input 0 !!], is told what to write instead, rather than

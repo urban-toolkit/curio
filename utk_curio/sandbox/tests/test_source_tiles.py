@@ -50,10 +50,6 @@ NO_PHOTO = (
     "photo must be an input of the node, or curio_load_collection with the dataset's id, or a name given one of "
     "them on a line above. Curio reads it before the node runs, so it cannot be worked out by the code."
 )
-TOO_LONG = (
-    "This node's code is longer than 200,000 characters, so Curio did not read what it asks curio_load_tiles for. "
-    "Move the long text into a dataset, and read it from there."
-)
 GONE = "A map tile this node reads is no longer on Curio's server. Run this node again to download it again."
 
 
@@ -72,11 +68,11 @@ def photo_row(dataset_id=PHOTO):
     return pd.DataFrame([{"file_id": "0" * 16, "ext": "tiles", "kind": "raster", "dataset_id": dataset_id}])
 
 
-def loader(listed=None, *, code="", **arguments):
+def loader(listed=None, **arguments):
     """``curio_load_tiles`` of a run that holds *listed* for a call of
     *arguments*, with no file of any of them on this machine."""
     tiles = None if listed is None else {PHOTO: {"folder": "tiles/0", "calls": {call_key(**arguments): listed}}}
-    return make_collection_helpers(None, {}, None, tiles=tiles, tiles_base="/run", code=code)["curio_load_tiles"]
+    return make_collection_helpers(None, {}, None, tiles=tiles, tiles_base="/run")["curio_load_tiles"]
 
 
 @pytest.fixture
@@ -168,7 +164,7 @@ def test_a_call_that_comes_to_no_tile_gives_a_table_of_no_rows():
     gpd.GeoDataFrame({"name": ["a"]}, geometry=[Point(0, 0)], crs=4326),
 ], ids=lambda photo: type(photo).__name__)
 def test_anything_but_a_photo_of_tiles_comes_back_as_it_is_whatever_the_other_arguments_hold(photo):
-    for load in (loader(), loader(named(NORTH_WEST), zoom=16), loader(code="#" * 200_001)):
+    for load in (loader(), loader(named(NORTH_WEST), zoom=16)):
         assert load(photo) is photo
         assert load(photo, tiles=object(), bounds={"west": 1}, zoom="fine", most=[[1]]) is photo
 
@@ -213,20 +209,13 @@ def test_arguments_other_than_those_that_were_read_are_refused_in_words(argument
 
 
 @pytest.mark.parametrize("load, photo", [
-    (loader(), PHOTO), (loader(code="#" * 200_000), PHOTO), (loader(named(NORTH_WEST), zoom=16), "imported.other"),
-], ids=["no tiles came", "code of the greatest length", "those of another photo came"])
+    (loader(), PHOTO), (loader(named(NORTH_WEST), zoom=16), "imported.other"),
+], ids=["no tiles came", "those of another photo came"])
 def test_a_photo_no_call_was_read_for_is_refused_in_words(load, photo):
     with pytest.raises(ValueError) as refused:
         load(photo_row(photo), zoom=16)
 
     assert str(refused.value) == NO_PHOTO
-
-
-def test_in_code_too_long_to_be_read_the_function_says_so():
-    with pytest.raises(ValueError) as refused:
-        loader(code="#" * 200_001)(photo_row(), zoom=16)
-
-    assert str(refused.value) == TOO_LONG
 
 
 # ---- What a run's request may hold ----
@@ -625,10 +614,7 @@ def test_a_run_in_process_that_reads_no_tile_makes_no_folder_for_them(in_process
     assert made == []
 
 
-def test_the_code_of_a_run_is_what_says_whether_it_was_read(run, keep):
-    """The function measures the code that was sent, seen from inside a run."""
-    keep(NORTH_WEST)
+def test_a_run_ends_in_words_for_a_photo_no_call_was_read_for(run):
     code = f"import pandas as pd\ncurio_load_tiles(pd.DataFrame([{{'ext': 'tiles', 'dataset_id': '{PHOTO}'}}]))\n"
 
     assert NO_PHOTO in run(code)["stderr"]
-    assert TOO_LONG in run(code + "#" * 200_000)["stderr"]

@@ -1056,7 +1056,6 @@ def run_node(request, namespace_factory):
                 # The map tiles the parent linked, under the scratch directory.
                 tiles=request.get("tiles") or {},
                 tiles_base=scratch_dir,
-                code=code,
             )
 
             # Code that still reads `arg` or `input`, or holds a chip spelled

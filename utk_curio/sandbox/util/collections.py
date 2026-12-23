@@ -88,15 +88,10 @@ PHOTO_NOT_READ = (
     "photo must be an input of the node, or curio_load_collection with the dataset's id, or a name given one of "
     "them on a line above. Curio reads it before the node runs, so it cannot be worked out by the code."
 )
-#: ...of arguments other than those that were read...
+#: ...and of arguments other than those that were read.
 TILES_NOT_READ = (
     "tiles must be a list in the code, or a name given one on a line above. "
     "Curio reads it before the node runs, so it cannot be worked out by the code."
-)
-#: ...and in code too long to be read.
-CODE_NOT_READ = (
-    f"This node's code is longer than {tile_files.MOST_CODE:,} characters, so Curio did not read what it asks "
-    "curio_load_tiles for. Move the long text into a dataset, and read it from there."
 )
 
 #: The kinds of row the media route draws a thumbnail of: a collection's
@@ -451,7 +446,7 @@ def tile_rows(dataset_id, tiles, folder):
 
 
 def make_collection_helpers(
-    resolve_index, collections, media_dir, *, output_dir=None, output_names=None, tiles=None, tiles_base=None, code="",
+    resolve_index, collections, media_dir, *, output_dir=None, output_names=None, tiles=None, tiles_base=None,
 ):
     """The helpers for one execution: ``curio_load_collection``,
     ``curio_load_tiles``, ``curio_derived_file``, ``curio_output_file`` and
@@ -473,8 +468,7 @@ def make_collection_helpers(
     *tiles* are the map tiles that came with the run, as
     ``staging.stage_source_tiles`` links them: for each photo's dataset the
     ``folder`` of its files, below *tiles_base*, and its tiles by the call
-    they were read for (``calls``, by ``tile_grid.call_key``). *code* is the
-    node's, whose length says whether its calls were read at all.
+    they were read for (``calls``, by ``tile_grid.call_key``).
     """
     known = dict(collections or {})
     tiles_of = dict(tiles or {})
@@ -520,7 +514,7 @@ def make_collection_helpers(
             return photo
         held = tiles_of.get(dataset_id)
         if held is None:
-            raise ValueError(CODE_NOT_READ if len(code) > tile_files.MOST_CODE else PHOTO_NOT_READ)
+            raise ValueError(PHOTO_NOT_READ)
         found = held["calls"].get(tile_grid.call_key(tiles, bounds, zoom, most))
         if found is None:
             raise ValueError(TILES_NOT_READ)
