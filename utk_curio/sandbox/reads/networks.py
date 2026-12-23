@@ -88,18 +88,20 @@ class _InEditor(NamedTuple):
 
 class _Drawn:
     """A layer a map reads from an input: the name of its own a tab gives it,
-    the one a table gives itself, which no tab shows (*own*), and its
-    workspace; its features (*fc*, GeoJSON) or its table (*frame*),
-    neither for a raster; its place, *index* among what came with it and
+    the one a table gives itself, which no tab shows (*own*), what a Map
+    Editor says of it (*note*, ``codec.MAP_EDITOR``), and its workspace; its
+    features (*fc*, GeoJSON) or its table (*frame*), neither for a raster; its
+    place, *index* among what came with it and
     *circle*, the input ``input_<circle>`` names, and whether it came in a
     *bundle*; and, for one a Map Editor hands on, the column the node knows
     its features by (*key*) and how it knows the layer (*held*)."""
 
     held: Optional[_InEditor] = None
 
-    def __init__(self, name, workspace, fc=None, frame=None, index=0, circle=0, bundle=False, key=None, own=None):
+    def __init__(self, name, workspace, fc=None, frame=None, index=0, circle=0, bundle=False, key=None, own=None, note=None):
         self.name = name
         self.own = own
+        self.note = note or {}
         self.workspace = workspace
         self.fc = fc
         self.frame = frame
@@ -146,10 +148,12 @@ def _brought(value, one_table) -> list:
     left out, and counts in the places of the others."""
     import pandas as pd
 
-    from utk_curio.sandbox.util import feature_edits, input_layers
+    from utk_curio.sandbox.util import codec, feature_edits, input_layers
 
     if one_table:
-        return [_Drawn(None, input_layers._workspace_of(value), None, value)] if isinstance(value, pd.DataFrame) else []
+        if not isinstance(value, pd.DataFrame):
+            return []
+        return [_Drawn(None, input_layers._workspace_of(value), None, value, note=codec.map_editor_note(vars(value)))]
     try:
         layers, _single_table = feature_edits._layers_of(value)
     except ValueError:
@@ -157,7 +161,7 @@ def _brought(value, one_table) -> list:
     return [
         # The layer records an Autark data node hands on are all of its one input.
         _Drawn(layer.shown, layer.workspace, layer.fc, layer.frame, index,
-               0 if input_layers._is_record(layer.item) else index, len(layers) > 1, own=layer.own)
+               0 if input_layers._is_record(layer.item) else index, len(layers) > 1, own=layer.own, note=layer.note)
         for index, layer in enumerate(layers) if layer.placed
     ]
 
@@ -227,8 +231,11 @@ class MapLayers:
                 # A node that reads several circles names each layer as its own map does, one place after the other.
                 name, index = layer.shown or layer.place, at if count == 1 else len(drawn)
                 one = _Drawn(name if count > 1 else layer.shown, layer.workspace, layer.fc, layer.frame, index, index,
-                             len(layers) > 1, own=layer.own)
-                one.held = _InEditor(at, name, frozenset({name, *layer.names}), at >= len(done.layers))
+                             len(layers) > 1, own=layer.own, note=layer.note)
+                # The names it goes on under mean it too, but another's of the map's (``feature_edits._pick_layer``).
+                others = {called for each in layers if each.placed and each is not layer for called in each.names}
+                names = {name, *layer.names, *{layer.name, layer.turn} - others}
+                one.held = _InEditor(at, name, frozenset(names), at >= len(done.layers))
                 drawn.append(one)
         for one in drawn:
             one.key = feature_edits.NEW_LAYER_KEY if one.held.made else keys.get(one.held.name) or self.settings.get("key")
@@ -310,9 +317,18 @@ def _by_table(layers):
     each with its first name, in order. A layer is a table of its own name,
     else of the input it came on, ``input_<k>``, then ``input_<k>_<n>``; one
     whose name an earlier layer took is none. ``input_<k>`` also names the one
-    named layer of an input (``autkSourcesFrom`` in ``utils/autkInput.ts``),
-    and a table answers to the name it gives itself, when no other has it."""
-    from utk_curio.sandbox.util import input_names
+    named layer an input brings (``autkSourcesFrom`` in ``utils/autkInput.ts``),
+    and a table answers to the name a Map Editor's map shows it by, then to the
+    one it gives itself, when no other the map draws has it."""
+    from utk_curio.sandbox.util import feature_edits, input_names
+
+    def is_drawn(layer):
+        return (layer.fc is None and layer.frame is None) or feature_edits._has_shapes(layer)
+
+    def answers(layer, name):
+        held = tables.setdefault((layer.workspace, name), layer)
+        if not is_drawn(held) and is_drawn(layer):
+            tables[layer.workspace, name] = layer
 
     tables: dict = {}
     circles: dict = {}
@@ -329,11 +345,12 @@ def _by_table(layers):
         tables[layer.workspace, name] = layer
     own = [(name, layer) for (_workspace, name), layer in tables.items()]
     for circle, brought in circles.items():
-        if len(brought) == 1 and brought[0].name:
-            tables.setdefault((brought[0].workspace, input_names.input_name(circle)), brought[0])
-    for layer in layers:
-        if layer.own:
-            tables.setdefault((layer.workspace, layer.own), layer)
+        only = feature_edits.all_it_brings(brought)
+        if only and only.name:
+            answers(only, input_names.input_name(circle))
+    for name, layer in [*((one.note.get("name"), one) for one in layers), *((one.own, one) for one in layers)]:
+        if name:
+            answers(layer, name)
     return tables, own
 
 

@@ -10,9 +10,10 @@ last digit, and every corner it does not touch keeps its digits.
 
 - ``snap``: each open end of ``line`` within the tolerance moves onto ``to``:
   onto its nearest corner within the tolerance, as the mouse snaps an end, else
-  onto the place nearest it, which becomes a corner. An end that lies on ``to``
-  already stays, and ``to`` gets a corner at the end's own point; so it does at
-  every end on it when the fix names ``to`` alone.
+  onto the place nearest it, which becomes a corner. Where ``to`` passes the end
+  twice, it is the nearer pass. An end that lies on ``to`` already stays, and
+  ``to`` gets a corner at the end's own point; so it does at every end on it when
+  the fix names ``to`` alone.
 - ``split``: both lines are cut wherever they cross, through one point.
 - ``join``: the end of ``line`` nearest ``to`` gets one more corner, on ``to``.
 - ``remove``: a line drawn twice with ``to`` goes, and the ends that met it move
@@ -30,6 +31,7 @@ next is worked out without it.
 from __future__ import annotations
 
 import math
+from itertools import takewhile
 from typing import NamedTuple
 
 import numpy as np
@@ -179,6 +181,30 @@ class _Draft:
         corner that place lies on."""
         _place, own, at = self.place(xy)
         return self.corner_near(at, ON_A_LINE) or (own, at)
+
+    def closing(self, end, reach) -> tuple:
+        """``(there, short, flat)`` of the piece *end* is an end of: the
+        ``corner_key`` of its other end, whether it goes nowhere beyond *reach*
+        of *end*, and whether it would lie on itself with both its ends there."""
+        piece = self.pieces[end.piece]
+        left = [corner_key(own) for own, _at in (piece[:-1] if end.last else piece[:0:-1])]
+        return left[0], all(math.dist(at, end.xy) <= reach for _own, at in piece), len(set(left)) < 3
+
+    def landing(self, xy, reach, but=frozenset()):
+        """``(own, at)`` of where an end at *xy* lands: the corner nearest it
+        within *reach*, by its ``corner_key`` none of *but*, or else the place
+        nearest it. Of a line that passes *xy* twice, only the nearer pass's
+        corners count: those it leads to from that place without going out of
+        *reach*."""
+        place = self.place(xy)[0]
+        piece, middle = self.pieces[place.piece], place.segment + 1
+        passing = [
+            corner for way in (reversed(piece[:middle]), piece[middle:])
+            for corner in takewhile(lambda corner: math.dist(corner[1], xy) <= reach, way)
+            if corner_key(corner[0]) not in but
+        ]
+        near = network_tools.corner_near([(*corner[1], corner) for corner in passing], xy, reach)
+        return near[2] if near else self.nearest(xy)
 
     def hold(self, own, at) -> tuple:
         """Give the line a corner at *own*, *at* in metres, a place that lies
@@ -367,13 +393,19 @@ class Mending:
 
     def _comes_from(self, end, on) -> bool:
         """Whether the line of *end* meets the line *on* within the tolerance
-        of that end, as the check tells, and does not only go past it there."""
+        of that end, does not only go past it there, and is joined to it near
+        by, as the check tells: a line that comes back beside its own start is
+        not."""
         import shapely
 
-        near = shapely.buffer(shapely.Point(end.xy), self.tolerance)
-        around = shapely.intersection(self.network.metres[end.line], near)
-        return float(shapely.distance(around, self.network.metres[on])) <= ON_A_LINE and not any(
-            math.dist(place[2], end.xy) <= self.tolerance for place in network_check.crossings_of(self.network, [end.line], [on]))
+        at = shapely.points([end.xy])
+        around = shapely.intersection(self.network.metres[end.line], shapely.buffer(at[0], self.tolerance))
+        if float(shapely.distance(around, self.network.metres[on])) > ON_A_LINE or any(
+                math.dist(place[2], end.xy) <= self.tolerance
+                for place in network_check.crossings_of(self.network, [end.line], [on])):
+            return False
+        return bool(network_check._joined_within(
+            self.network, self.network.tree, at, np.array([0]), np.array([on]), 2 * self.tolerance)[0])
 
     def _meet(self, one, other) -> bool:
         """Whether the lines *one* and *other* lie on each other anywhere."""
@@ -400,12 +432,18 @@ class Mending:
     def _land(self, end, on) -> None:
         """Move *end*, with the ends that lie on it, onto the line *on*: onto
         its nearest corner within the tolerance, else onto the place nearest
-        it, but none whose piece has its other end there: a line keeps a length."""
-        its = self._draft(on)
-        corner = its.corner_near(end.xy, self.tolerance) or its.nearest(end.xy)
-        for moving in (end, *self._ends_at(end)):
+        it (:meth:`_Draft.landing`). A piece that has its other end there
+        closes on it, but for a short one, which is joined there already and
+        keeps its length, and one that would lie on itself, there and back,
+        which lands beside that corner."""
+        its, near = self._draft(on), 2 * self.tolerance
+        ends = [moving for moving in (end, *self._ends_at(end)) if moving.line != on]
+        closings = [self._draft(moving.line).closing(moving, near) for moving in ends]
+        corner = its.landing(end.xy, self.tolerance, {there for there, short, flat in closings if flat and not short})
+        for moving in ends:
             mine = self._draft(moving.line)
-            if moving.line == on or corner_key(corner[0]) == corner_key(mine.pieces[moving.piece][0 if moving.last else -1][0]):
+            there, short, flat = mine.closing(moving, near)
+            if corner_key(corner[0]) == there and (short or flat):
                 continue
             corner = its.hold(*corner)
             # A line that ends on the side that moves stays on it, at a corner.

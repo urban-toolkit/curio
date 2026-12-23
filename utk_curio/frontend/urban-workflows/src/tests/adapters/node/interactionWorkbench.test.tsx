@@ -6,7 +6,8 @@
  * which names that layer and its id column; the Edit form's words on how to
  * pick a feature, with the article its noun takes; a feature picked on a
  * layer other than the one the node starts on, which stays picked across the
- * node's first edit (#1111); and the tools for a network of lines: Snap ends
+ * node's first edit (#1111); a pick, and what the node lights up, under the
+ * name the map reads the layer by; and the tools for a network of lines: Snap ends
  * to corners in Add, on by default, At a point and In a box in Remove's Pick
  * by, whose pick Click keeps, and Split, a shape mode of a line picked in
  * Edit, with the edits it writes: the rest of the line keeps its values, under
@@ -22,8 +23,13 @@ jest.mock("../../../providers/FlowProvider", () => ({
   useFlowContext: () => require("react").useContext(mockFlowContext),
 }));
 let mockSources: any[] = [];
+/** The rasters the node reads beside them, by their names: they are no layer of its list. */
+let mockRasters: string[] = [];
 jest.mock("../../../utils/autkInput", () => ({
-  readAutkInput: jest.fn(() => Promise.resolve({ frames: mockSources.map((s: any) => ({ name: s.named ? s.outputTableName : null })) })),
+  ...jest.requireActual("../../../utils/autkInput"),
+  readAutkInput: jest.fn(() => Promise.resolve({
+    frames: [...mockSources.map((s: any) => ({ name: s.named ? s.outputTableName : null, ...s.frame })), ...mockRasters.map((name) => ({ name }))],
+  })),
   autkSourcesFrom: jest.fn(() => ({ sources: mockSources })),
 }));
 jest.mock("../../../adapters/node/autkGrammarBehavior", () => ({
@@ -130,6 +136,7 @@ function mountLive(canvas: { nodes?: any[]; edges?: any[] } = LINKED, before?: E
 
 beforeEach(() => {
   mockSources = [ROADS, BUILDINGS];
+  mockRasters = [];
 });
 
 test("the Edit view lists the input's layers by the geometry of their features", async () => {
@@ -311,6 +318,66 @@ test("a building picked on the second layer stays picked across the node's first
   expect(screen.getByTestId("interaction-form-submit")).toBeDisabled();
   // What the node selects still names it, for the map to light up.
   expect(sent).toHaveBeenLastCalledWith(editSelection([119], "building_id", "table_osm_buildings", NodeType.EDIT_FEATURES), NODE);
+});
+
+/** Picks building 119 on the map, which draws the node's layer *layer* as *table*: its form opens, and what the node lights up names that table. */
+async function pickedAs(layer: string, table: string, { sent, pickOnMap }: ReturnType<typeof mountLive>) {
+  fireEvent.click(await screen.findByTestId(`interaction-layer-${layer}`));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  pickOnMap(editSelection([119], "building_id", table));
+  expect(screen.getByTestId("interaction-active-layer")).toHaveTextContent("Area · 119");
+  expect(sent).toHaveBeenLastCalledWith(editSelection([119], "building_id", table, NodeType.EDIT_FEATURES), NODE);
+}
+
+test("on a map's second circle, the table after one with no shapes is picked and lit by the circle's name, as the map draws it", async () => {
+  mockSources = [{ ...BUILDINGS, outputTableName: "input_1", named: false, frame: { fromBundle: true, index: 1, circle: 0 } }];
+  await pickedAs("input_1", "input_1", mountLive({
+    nodes: [...LINKED.nodes, { id: "roads", type: "curio.builtin/data-loading", data: { title: "Roads" } }],
+    edges: [
+      { source: "roads", target: "map", sourceHandle: "out", targetHandle: "in" },
+      { ...LINKED.edges[0], targetHandle: "in_1" },
+      LINKED.edges[1],
+    ],
+  }));
+});
+
+/** The linked map, drawn: its one layer draws the table *table*. */
+const mapDraws = (table: string) => act(() => registerEditMap("map", {
+  layerManager: { searchByLayerId: (id: string) => (id === table ? { layerInfo: { id } } : undefined) },
+}));
+
+test("a layer with a name, which the map's document reads by its input's name, is picked and lit by that one", async () => {
+  mockSources = [{ ...BUILDINGS, frame: { circle: 0 } }];
+  mapDraws("input_0");
+  try {
+    await pickedAs("table_osm_buildings", "input_0", mountLive());
+  } finally {
+    act(() => registerEditMap("map", null));
+  }
+});
+
+test("a layer whose tools are open before the map draws is worked on by the name the map then draws it under", async () => {
+  mockSources = [{ ...BUILDINGS, frame: { circle: 0 } }];
+  mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-layer-table_osm_buildings"));
+  fireEvent.click(screen.getByTestId("interaction-action-edit"));
+  expect(mapSession("map")?.active?.table).toBe("table_osm_buildings");
+  mapDraws("input_0");
+  try {
+    expect(mapSession("map")?.active?.table).toBe("input_0");
+  } finally {
+    act(() => registerEditMap("map", null));
+  }
+});
+
+test("a new layer cannot take the name of a raster the node reads, which its list does not show", async () => {
+  mockRasters = ["dem"];
+  mountLive();
+  fireEvent.click(await screen.findByTestId("interaction-new-layer-open"));
+  expect(screen.queryByTestId("interaction-layer-dem")).toBeNull();
+  fireEvent.change(screen.getByTestId("interaction-new-layer-name"), { target: { value: "dem" } });
+  expect(screen.getByTestId("interaction-new-layer")).toHaveTextContent("The map already has a layer with that name");
+  expect(screen.getByTestId("interaction-new-layer-create")).toBeDisabled();
 });
 
 test("Add on a layer of lines offers Snap ends to corners, on by default, which the map's drawing takes; a layer of areas offers none", async () => {

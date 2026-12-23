@@ -55,6 +55,11 @@ export type GrammarFrame = {
   /** The autk-db workspace the table is in, when a layer record or an envelope an
    * Autark node handed on names one other than the default. */
   workspace?: string;
+  /** What the Map Editor node that handed the table on says of it beside its
+   * name (`curioMapEditor` in its GeoJSON's `metadata`): the name its map shows
+   * the table by, which a document can read the table by too, and whether it
+   * is a layer drawn there, or the single table the node had, beside one. */
+  mapEditor?: { name?: string; made?: boolean; single?: boolean };
   /** Came out of a bundle, so it is named by position when it has no name. */
   fromBundle: boolean;
   /** Its position in the bundle. */
@@ -185,6 +190,7 @@ function frameOf(
   place: { fromBundle: boolean; index: number; circle?: number; name?: string | null; layerType?: string; workspace?: string },
 ): GrammarFrame {
   const geo = dataType === "geodataframe";
+  const mapEditor = geo && isObject(payload?.metadata) ? payload.metadata.curioMapEditor : undefined;
   // Named by a layer record, an envelope, or a geodataframe's own metadata
   // (`gdf.metadata = {"workspace": "east"}`), which the sandbox sends with its rows.
   const workspace = place.workspace ?? autkWorkspaceOf(envelope)
@@ -200,6 +206,7 @@ function frameOf(
     geometryName: geo ? activeGeometryName(payload) : null,
     crsName: geo ? payload?.crs?.properties?.name ?? null : null,
     layerType: place.layerType ?? envelope?.layerType ?? (geo ? declaredLayerType(payload) : undefined),
+    ...(isObject(mapEditor) ? { mapEditor } : {}),
     fromBundle: place.fromBundle,
     index: place.index,
     circle: place.circle ?? 0,

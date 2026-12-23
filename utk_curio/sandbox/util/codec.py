@@ -504,6 +504,33 @@ def restore_table_metadata(frame, frame_metadata):
         frame.__dict__["metadata"] = kept
     return frame
 
+#: The key of a geo table's ``metadata``, in the store and in the GeoJSON a
+#: page reads (``frameOf`` in ``utils/grammarInput.ts``), that holds what a Map
+#: Editor says of the table beside it (``feature_edits._noted``): ``name``, the
+#: one its map shows the table by, which a map after it reads the table by
+#: too; ``made``, true of a layer drawn there; and ``single``, true of the one
+#: table the node had, beside such a layer, which a map after it loads in the
+#: place it has with none (``autkSourcesFrom`` in ``utils/autkInput.ts``). A
+#: frame read back holds it as an attribute of this name, apart from its
+#: ``metadata``, which node code reads; no store keeps that attribute.
+MAP_EDITOR = "curioMapEditor"
+
+def map_editor_note(held) -> dict:
+    """What a Map Editor says of a table (:data:`MAP_EDITOR`), from what holds
+    it: a frame's ``__dict__``, or a ``metadata``. Empty for any other."""
+    note = held.get(MAP_EDITOR) if isinstance(held, dict) else None
+    return note if isinstance(note, dict) else {}
+
+def restore_geo_table_metadata(frame, metadata):
+    """*frame*, a geo table read back, with the *metadata* it was stored with,
+    what a Map Editor says of it (:data:`MAP_EDITOR`) taken out of it."""
+    if isinstance(metadata, dict) and MAP_EDITOR in metadata:
+        metadata = dict(metadata)
+        frame.__dict__[MAP_EDITOR] = metadata.pop(MAP_EDITOR)
+    if metadata:
+        frame.__dict__["metadata"] = metadata
+    return frame
+
 def rows_numbered_from_0(frame):
     """*frame*, a plain table read back from its file, with a ``RangeIndex``
     from 0 when it has no columns and its index is row numbers
