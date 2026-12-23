@@ -211,7 +211,7 @@ A collection's details have a **Collection** section: its kind, **Indexed from**
 
 ### Aerial photos as map tiles
 
-A **photo of tiles** is an aerial photo added from the [Discovery Catalog](DISCOVERY-CATALOG.md#aerial-photos-as-map-tiles), a dataset of format **Endpoint**. It has one row, with the outline of the place it covers. A node's code names the map tiles it reads of the photo with `curio_load_tiles`, and Curio downloads them before the node runs. A **Python Computation** node wired from the **Data Loading** node of Cook County's photo reads a block of downtown Chicago:
+A **photo of tiles** is an aerial photo added from the [Discovery Catalog](DISCOVERY-CATALOG.md#aerial-photos-as-map-tiles), a dataset of format **Endpoint**. It has one row, with the outline of the place it covers. An **Autark** node wired from its **Data Loading** node draws it, and streams the tiles in view straight from the photo's service ([Map tiles from an endpoint](USAGE.md#map-tiles-from-an-endpoint)). A node's code names the map tiles it reads of the photo with `curio_load_tiles`, and Curio downloads them before the node runs. A **Python Computation** node wired from the **Data Loading** node of Cook County's photo reads a block of downtown Chicago:
 
 ```python
 from PIL import Image, ImageStat
@@ -235,7 +235,7 @@ The call returns a GeoDataFrame in longitude and latitude with one row per tile,
 
 A tile's `path` is for the node that asked for it: a node wired after that one opens no picture from its rows, and calls `curio_load_tiles` itself on the photo. **Simple View** still shows the pictures.
 
-A photo's details have an **Endpoint** section: the source it is **From**, how many tiles it keeps for your nodes (**Tiles downloaded**), its **Zooms**, **Tile size** and **CRS**, and its **Coverage**.
+A photo's details have an **Endpoint** section: the source it is **From**, how many tiles it keeps for your nodes (**Tiles downloaded**), its **Zooms**, **Tile size** and **CRS**, and its **Coverage**. Under it, **Address for maps** is the address a map asks the photo's service at: **Copy** it to draw the photo on a map of your own.
 
 ---
 

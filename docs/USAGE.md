@@ -2162,8 +2162,9 @@ draw the image alone, write `"layerRefs": []`. The input is one of:
   `return input_0[input_0["year"] == 2022]`. The files its rows name, by their
   `dataset_id` and `file_id`, draw side by side as one image.
 
-A [photo of tiles](DATA-CATALOG.md#aerial-photos-as-map-tiles) is none of these:
-the map says that it does not draw one, and that a node's code reads it.
+An endpoint of the Discovery Catalog, such as an aerial photo, draws by the same
+form, straight from its service: see
+[Map tiles from an endpoint](#map-tiles-from-an-endpoint).
 
 **Colors.** The image draws the raster's red, green and blue bands, by the
 colors its file names, else its first three. A raster of one or two bands draws
@@ -2233,6 +2234,11 @@ it has none. When the `attribution` is `""`, it shows the credit the photo's
 publisher asks for. Where the service gives no tile, the map shows a gap, and it
 asks again for the tiles in view after a timeout or a server error. A map draws
 one endpoint this way.
+
+To draw the photo on a map that does not have it as an input, open its details in
+the Data Catalog, copy its **Address for maps**, and write it as the map's
+`urlTemplate`, with the `attribution` its publisher asks for and the photo's
+**Zooms** as the source's `minZoom` and `maxZoom`.
 
 Once the owner of the dataflow has added the endpoint to it with **Add to
 project**, everyone who may open the dataflow sees the photo. With the map
@@ -2953,7 +2959,7 @@ For the full guide, covering the storage layers, the action matrix, computed dat
 
 ## Discovery Catalog
 
-The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. Its **endpoints** are aerial photos of several places: you add a whole photo in one click, and a node downloads the map tiles of it that it reads. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
+The Data Catalog holds datasets you already have; the **Discovery Catalog** holds the places you can get more. It lists the open data portals this install can reach (Chicago's Socrata portal, data.gov.uk, ArcGIS Hub, São Paulo's GeoSampa, and a direct-link fallback), so you can search them and download a dataset into your Data Catalog instead of writing fetch code. The Dataset Finder uses it too: a candidate row it can download has a **Download** button that runs the same download. It also lists **storage sources**: folders on the Curio machine, public S3 buckets and Hugging Face dataset repositories, whose manifests declare how their files are organized. A folder of CSV files adds as one table; a folder of orthoimagery, video frames, photos and videos, or audio adds as one **collection** whose files stay where they are. And it lists **services**: OpenStreetMap downloads buildings, roads, parks, water and land surface for an area you give, as a box or as named areas, loaded by Autark; Mapillary and Google Street View download street-level images for a box, with your own key. Its **endpoints** are aerial photos of several places: you add a whole photo in one click, an Autark map streams it straight from its service, and a node downloads the map tiles of it that it reads. **Hugging Face models** lists image segmentation models, and adding one puts it in your Model Catalog.
 
 Sources are JSON manifests under `<repo_root>/discovery/`, relocated with **`--discovery-root`** the same way `--catalog-root` relocates the dataset catalog, and under `.curio/discovery/` for your own. Users cannot import one from the app.
 
