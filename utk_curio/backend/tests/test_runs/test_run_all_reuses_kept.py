@@ -794,10 +794,10 @@ def test_a_replaced_output_and_one_past_its_days_that_is_not_the_last_are_not_re
     _post(client, token, project_id, reuse=False, code=last)
     later = naive_utc_now() + timedelta(days=kept.KEPT_DAYS + 1)
     monkeypatch.setattr(kept, "naive_utc_now", lambda: later)
-    _post(client, token, project_id, reuse=True, code=last)
-    assert sandbox.sent() == ["a", "a", "a"], "the node's last result was not reused"
     _post(client, token, project_id, reuse=True)
     assert sandbox.sent() == ["a", "a", "a", "a"], "an output past its days that is not the last was reused"
+    _post(client, token, project_id, reuse=True, code=last)
+    assert sandbox.sent() == ["a", "a", "a", "a"], "the node's last result was not reused"
 
 
 def test_a_javascript_node_that_saves_reuses_no_output_its_run_did_not_save(client, user_and_token, sandbox):
