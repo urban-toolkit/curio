@@ -438,6 +438,28 @@ class TestGeoJsonTheMapDraws:
         assert [item["layerName"] for item in out["data"]] == ["table_osm_roads", "table_osm_buildings", "table_osm_water"]
         assert _ids(out["data"][1]["data"]) == [2, 3] and out["data"][2]["data"]["features"] == []
 
+    def test_a_tuple_of_an_autark_nodes_layers_is_read_as_their_list(self):
+        assert _edit(tuple(_records()), REMOVE_1, **BUILDINGS) == _edit(_records(), REMOVE_1, **BUILDINGS)
+
+    def test_a_layers_record_beside_a_table_in_a_tuple_is_a_value(self):
+        """A map reads tables and rasters alone there: the edit is the table's."""
+        table = gpd.GeoDataFrame({"building_id": [1, 2]}, geometry=[Point(0, 0), Point(1, 1)], crs=3395)
+        edited, record = _edit((table, _records()[1]), REMOVE_1, key="building_id")
+        assert edited["building_id"].tolist() == [2] and record == _records()[1]
+
+    def test_a_record_that_is_the_whole_input_goes_on_with_no_name(self):
+        """A map reads none there; of one in a list it reads the record's."""
+        record = _records()[1]
+        alone, listed = (_edit(value, REMOVE_1, key="building_id") for value in (record, [record]))
+        assert _ids(alone["data"]) == _ids(listed["data"]) == [2, 3]
+        assert (alone.get("layerName"), listed["layerName"]) == (None, "table_osm_buildings")
+
+    def test_edited_beside_a_raster_each_goes_on_in_the_form_it_came_in(self, tmp_path):
+        left = {**_buildings(), "features": _buildings()["features"][2:]}
+        with contextlib.closing(_raster(tmp_path, "dem.tif", 2)) as dem:
+            for layer, edited in ((_buildings(), left), (_records()[1], {**_records()[1], "geojson": left})):
+                assert _edit([layer, dem], REMOVE_1, key="building_id") == [edited, dem]
+
 
 class TestNamedTables:
     def test_tables_that_keep_their_layer_names_are_edited_and_handed_on_as_an_envelope(self):
@@ -608,6 +630,27 @@ class TestByInput:
         out = _edit([roads, value], [{"op": "remove", "layer": called, "ids": [1]}], key="building_id", by_input=True)
         assert [_ids(layer["data"]) for layer in out["data"][-2:]] == left
 
+    def test_a_table_with_its_shapes_in_a_column_like_any_other_is_one_the_map_draws(self):
+        """As the store hands on a table with no geometry column set: an edit
+        that names no layer is its own, not of the rows before it."""
+        rows = pd.DataFrame({"building_id": [1, 2]})
+        shapes = rows.assign(outline=[part["geometry"] for part in _buildings()["features"][1:3]])
+        out = _edit((rows, shapes), REMOVE_1, key="building_id")
+        assert [layer["data"]["building_id"] for layer in out["data"]] == [[1, 2], [2]]
+
+    def test_two_layers_of_one_name_go_on_beside_a_raster_by_two_keys(self, tmp_path):
+        roads, _ = self._tables()
+        east = roads.copy()
+        east.__dict__["metadata"] = {"workspace": "east"}
+        with contextlib.closing(_raster(tmp_path, "dem.tif", 2)) as dem:
+            assert list(_edit([{"roads": roads}, {"roads": east, "dem": dem}], [], by_input=True)) == ["roads", "roads_1", "dem"]
+
+    def test_the_name_of_another_output_among_the_layers_takes_no_place(self):
+        roads, _ = self._tables()
+        layers = {"dataType": "outputs", "data": [{"dataType": "geodataframe", "path": "a1"}, {"dataType": "geodataframe", "data": _buildings()}]}
+        out = _edit([layers, roads], [{"op": "remove", "layer": "input_0", "ids": [1]}], key="building_id", by_input=True)
+        assert _ids(out["data"][1]["data"]) == [2, 3]
+
     def _rows_and_a_table_that_names_itself(self):
         roads, _ = self._tables()
         return [roads, [pd.DataFrame({"count": [1, 2]}), _names_itself("walks", 7, 8)]]
@@ -700,6 +743,11 @@ class TestDrawnOnTheMap:
         assert made["data"]["crs"] == CRS
         # The input's layers are handed on as they came.
         assert [item["layerName"] for item in out["data"][:2]] == ["table_osm_roads", "table_osm_buildings"]
+
+    def test_a_new_layer_takes_no_crs_from_a_table_that_holds_no_shape(self):
+        blank = gpd.GeoDataFrame({"osm_id": [7]}, geometry=[None], crs=3395)
+        out = _edit(blank, [], new_layers=[{"name": "sketch", "geometry": "Point"}], key="osm_id")
+        assert "crs" in out["data"][0]["data"] and "crs" not in out["data"][1]["data"]
 
     def test_a_new_layer_with_no_features_yet_is_handed_on_empty(self, capsys):
         out = _edit(_wrapper(), [], new_layers=[{"name": "sketch", "geometry": "Polygon"}], **BUILDINGS)

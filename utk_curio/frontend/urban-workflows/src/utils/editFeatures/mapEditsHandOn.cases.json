@@ -61,6 +61,16 @@
         { "name": "input_0_1", "kind": "table", "ids": [2] },
         { "name": "input_1", "kind": "raster" }
       ]
+    },
+    {
+      "name": "a dict whose keys are numbers goes on in the order a page reads them in",
+      "inputs": [{ "dict": { "10": "table", "9": "table", "dem": "raster" } }],
+      "edits": [{ "op": "remove", "layer": "10", "ids": [1] }],
+      "handsOn": [
+        { "name": "9", "kind": "table", "ids": [1, 2] },
+        { "name": "10", "kind": "table", "ids": [2] },
+        { "name": "dem", "kind": "raster" }
+      ]
     }
   ]
 }
