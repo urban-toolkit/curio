@@ -125,25 +125,42 @@ def test_ckan_package_search_still_nests_results_under_result():
     )
 
 
-def test_arcgis_hub_still_answers_json_api():
-    from utk_curio.backend.app.discovery.providers.arcgis import SEARCH_FIELDS
+def _arcgis_item(url: str) -> dict:
+    """The one item of ArcGIS Hub's recorded answer to *url*."""
+    payload = probe_json(url)
+    items = payload.get("features") if isinstance(payload, dict) else None
+    if not isinstance(items, list) or not items:
+        pytest.fail(f"the recorded ArcGIS Hub answer lists no item. Record it again with: {RECORD}")
+    assert isinstance(payload.get("numberMatched"), int), "numberMatched is gone - ArcgisProvider.search reads it"
+    assert "id" in items[0], "features[].id is gone - ArcgisProvider._row reads it"
+    assert isinstance(items[0].get("properties"), dict), "features[].properties is gone"
+    return items[0]
 
-    # Asked as ArcgisProvider.search asks: for the attributes it reads.
-    payload = probe_json(
-        "https://hub.arcgis.com/api/v3/datasets?page[size]=1&q=bike"
-        f"&fields[datasets]={','.join(SEARCH_FIELDS)}"
-    )
-    data = payload.get("data") if isinstance(payload, dict) else None
-    if not isinstance(data, list) or not data:
-        pytest.fail(f"the recorded ArcGIS Hub search returned no datasets. Record it again with: {RECORD}")
-    entry = data[0]
-    assert "id" in entry, "data[].id is gone - ArcgisProvider._row reads it"
-    assert isinstance(entry.get("attributes"), dict), "data[].attributes is gone"
-    assert "name" in entry["attributes"], "data[].attributes.name is gone"
-    # An answer that carries every attribute again puts a search of layers
-    # with many columns past MAX_METADATA_BYTES (#967).
-    unasked = {"fields", "layer", "layers", "statistics", "metadata"} & set(entry["attributes"])
-    assert not unasked, f"fields[datasets] is no longer honoured: the answer carries {sorted(unasked)}"
+
+def test_arcgis_hub_search_still_lists_items_with_what_a_row_reads():
+    from utk_curio.backend.app.discovery.providers.arcgis import search_url
+
+    # Asked as ArcgisProvider.search asks.
+    said = _arcgis_item(search_url("https://hub.arcgis.com", 1, 1, "bike"))["properties"]
+    for name in ("title", "type", "typeKeywords", "url", "owner", "modified"):
+        assert name in said, f"features[].properties.{name} is gone"
+    # An answer that carries the metadata of each item's service unasked puts
+    # a search of services with many columns past MAX_METADATA_BYTES (#967).
+    unasked = {"fields", "layers", "metadata", "server", "statistics"} & set(said)
+    assert not unasked, f"a search carries what it did not ask for: {sorted(unasked)}"
+
+
+def test_arcgis_hub_still_lists_the_layers_of_an_item():
+    from utk_curio.backend.app.discovery.providers.arcgis import layers_url
+
+    # Asked as ArcgisProvider._item_and_layers asks, of a service of one layer.
+    said = _arcgis_item(layers_url("https://hub.arcgis.com", "855a63a958ec4eb9b39b89c11edb1b8a"))["properties"]
+    layers = said.get("layers")
+    assert isinstance(layers, list) and layers, "features[].properties.layers is gone"
+    for name in ("id", "name", "type"):
+        assert name in layers[0], f"features[].properties.layers[].{name} is gone"
+    assert isinstance((said.get("server") or {}).get("tables"), list), "features[].properties.server.tables is gone"
+    assert "type" in (said.get("structuredLicense") or {}), "features[].properties.structuredLicense.type is gone"
 
 
 def test_geosampa_wfs_still_publishes_feature_types():

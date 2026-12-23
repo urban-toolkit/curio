@@ -282,6 +282,7 @@ class TestTheCorpusAnswersWhatTheAppAsks:
     def test_every_shipped_search_is_recorded_at_that_limit(self):
         """And the corpus on disk actually holds those recordings."""
         from pathlib import Path
+        from urllib.parse import parse_qs
 
         from utk_curio.backend.app.discovery.service import DEFAULT_SEARCH_LIMIT
 
@@ -290,15 +291,16 @@ class TestTheCorpusAnswersWhatTheAppAsks:
                 encoding="utf-8"
             )
         )
-        # The three page-size spellings the providers use, one per portal API.
-        wanted = (
-            f"limit={DEFAULT_SEARCH_LIMIT}",
-            f"rows={DEFAULT_SEARCH_LIMIT}",
-            f"page[size]={DEFAULT_SEARCH_LIMIT}",
-        )
-        for spelling in wanted:
-            assert any(spelling in url for url in index), (
-                f"no recorded search carries {spelling!r} - a portal's search is "
+        # Each portal's search, with its API's word for the page size.
+        wanted = {
+            "https://data.cityofchicago.org/api/catalog/v1": "limit",
+            "https://ckan.publishing.service.gov.uk/api/3/action/package_search": "rows",
+            "https://hub.arcgis.com/api/search/v1/collections/dataset/items": "limit",
+        }
+        for search, word in wanted.items():
+            sizes = [parse_qs(url.partition("?")[2]).get(word) for url in index if url.partition("?")[0] == search]
+            assert [str(DEFAULT_SEARCH_LIMIT)] in sizes, (
+                f"no recorded search of {search} carries {word}={DEFAULT_SEARCH_LIMIT}: it is "
                 "recorded at a page size the app never requests"
             )
 
