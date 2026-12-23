@@ -136,6 +136,8 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 
 **I want to search one portal only.** Click **Browse datasets** on its card. The source's page searches that portal alone and lists 20 results at a time; **Show more** below them adds the next 20.
 
+**I want one layer of an ArcGIS Hub dataset.** ArcGIS Hub lists a dataset as one row, and a download is one layer. The row of a dataset with several layers says so, or, where ArcGIS Hub does not tell, its **Download** does. Search the source's own page for the id either gives, or for a link that holds that id, and each layer is a row with its own **Download**.
+
 **I want only the rows inside an area.** On a Chicago Data Portal or GeoSampa row, click **Narrow…**, set the **Area**, and click **Download**. A dataset with no location column offers no **Narrow…**.
 
 **I want OpenStreetMap buildings for a neighbourhood.** Open the OpenStreetMap card's page and click **Download** on **Buildings**. Set the **Area**: a place, coordinates or a dataset's extent give a box; **Named areas** takes a place and the boundaries inside it, as OpenStreetMap names them. **Download** loads them through Autark, and the dataset is named after the area: one row per building or building part, with its tags and its `osm_id`. Footprints that touch share a `building_id`, as an Autark map draws them as one building. **All layers** adds buildings, roads, parks, water and surface as one group.
