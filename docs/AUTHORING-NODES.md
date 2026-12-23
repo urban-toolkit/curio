@@ -561,9 +561,12 @@ gives top priority in the `defaultValue` chain.
 does the gating for you: it fills only an empty editor, at most
 once, only after an input has arrived, and never over `data.defaultCode`. Give
 it a reader and a ladder; `vegaBehavior.ts` and `autkGrammarBehavior.tsx` are
-the worked examples. Return `defaultValueIsStarter: true` beside the starter,
-as they do: the editor shows it, and the dataflow keeps it as the node's spec
-only once someone edits it, so an agent's write still lands.
+the worked examples. It gives the `starter` and whether the node is still
+`choosing` one. Return `defaultValueIsStarter: true` beside the starter, as they
+do: the editor shows it, and the dataflow keeps it as the node's spec only once
+someone edits it, so an agent's write still lands. Return `choosingStarter: true`
+while it is choosing: a run that reaches the node before its starter waits for it
+and draws it.
 
 ## Things that will trip you up
 
