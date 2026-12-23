@@ -12,11 +12,10 @@ disk and renamed into it, and one that is here is never written again. The
 process that asks the services writes the tiles (``application/tile_home.py``);
 any process reads them.
 
-An account's collection holds a tile by giving its file another name, in a
-folder of its own (:func:`folder`), so a tile takes its room once however many
-use it. :func:`sweep` removes the tiles nobody holds, the least recently used
-first, down to ``curio.py --source-tiles-max-gb``. A file's modification time is
-when it was last used.
+A tile is here for ``runs/kept.py``'s ``KEPT_DAYS`` after it was fetched, used or
+not: past them the next run that reads it fetches it again, and the sweep of the
+runs' outputs removes its file too (:func:`sweep`). When a tile was fetched is
+its file's modification time.
 """
 
 from __future__ import annotations
@@ -29,7 +28,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterable, Iterator
+from typing import Iterable, Iterator
 
 from utk_curio.backend.app.common.owner_only_file import ensure_private_dir
 from utk_curio.backend.app.common.user_storage import curio_root
@@ -37,21 +36,10 @@ from utk_curio.common.tile_files import EXTS, FOLDER, file_name, is_digest, shar
 from utk_curio.common.tile_grid import Tile
 from utk_curio.sandbox.isolation import exec_folders
 
-#: What the tiles nobody holds may take (``curio.py --source-tiles-max-gb``).
-ENV_CAP = "CURIO_SOURCE_TILES_MAX_GB"
-DEFAULT_CAP_GB = 2
-
-#: How old the time a tile was last used may be before a use writes it again:
-#: a page that shows a tile over and over writes nothing.
-USED_EVERY_S = 60
-
-#: How long after its last use a tile stays whatever the room: the time from a
-#: look that finds it here to the name an account's folder gives it.
-IN_HAND_S = 10 * 60
-
-#: How old a tile's unfinished file is when the process that wrote it is surely
-#: gone.
-LEFT_BEHIND_S = 60 * 60
+#: How long past its time a file stays: a tile's, which a run that found it here
+#: just before has yet to link (``sandbox/util/staging.py``), and an unfinished
+#: one's, until the process that wrote it is surely gone.
+LATE_S = 60 * 60
 
 _FILE_RE = re.compile(r"[0-9a-f]{16}\.(?:%s)" % "|".join(EXTS))
 
@@ -81,39 +69,35 @@ def root() -> Path:
     return curio_root() / FOLDER
 
 
-def held(digest: str, tiles: Iterable[Tile], *, now: float | None = None) -> dict[Tile, Held]:
-    """Those of *tiles* that are here, each marked as used now
-    (:data:`IN_HAND_S`). A file with nothing in it is no tile."""
-    now = time.time() if now is None else now
-    photo = _photo(digest)
+def held(digest: str, tiles: Iterable[Tile]) -> dict[Tile, Held]:
+    """Those of *tiles* that are here."""
+    photo, since = _photo(digest), _here_since()
     found = {}
     for tile in tiles:
         place = photo / shard(tile)
         for ext in EXTS:
-            path = place / file_name(tile, ext)
             try:
-                status = os.stat(path)
+                status = os.stat(place / file_name(tile, ext))
             except OSError:
                 continue  # not here under this ending, or not to be read: asked for as one that is not here
-            if status.st_size:
-                _mark_used(path, status, now)
+            if _is_here(status, since):
                 found[tile] = Held(ext, status.st_size)
                 break
     return found
 
 
-def file_of(digest: str, tile: Tile, *, now: float | None = None) -> Path | None:
-    """The path of a tile's file, marked as used now, or None when it is not
-    here."""
-    here = held(digest, [tile], now=now).get(tile)
+def file_of(digest: str, tile: Tile) -> Path | None:
+    """The path of a tile's file, or None when it is not here."""
+    here = held(digest, [tile]).get(tile)
     return None if here is None else _place(digest, tile) / file_name(tile, here.ext)
 
 
-def folder(digest: str, tile: Tile) -> exec_folders.Folder:
-    """The folder a tile that is here is in, open, for the caller to close: its
-    file, by :func:`file_name`, is what ``Folder.link_in`` gives a second name
-    in a collection's folder."""
-    return exec_folders.open_base(_place(digest, tile))
+def count(digest: str) -> tuple[int, int]:
+    """How many tiles of a photo are here, and their size in bytes together."""
+    since = _here_since()
+    sizes = [status.st_size for path, status in _files(_photo(digest))
+             if _FILE_RE.fullmatch(path.name) and _is_here(status, since)]
+    return len(sizes), sum(sizes)
 
 
 def keep(digest: str, tile: Tile, data: bytes, ext: str) -> Held:
@@ -144,53 +128,34 @@ def keep(digest: str, tile: Tile, data: bytes, ext: str) -> Held:
     return Held(ext, len(data))
 
 
-def cap_bytes() -> int:
-    """What the tiles nobody holds may take, in bytes. Read on each call."""
-    try:
-        gigabytes = float(os.environ.get(ENV_CAP) or DEFAULT_CAP_GB)
-    except ValueError:
-        gigabytes = DEFAULT_CAP_GB
-    return int(max(0.0, gigabytes) * 1024**3)
-
-
-def sweep(
-    in_use: Callable[[str, str], bool], *, limit: int | None = None, now: float | None = None
-) -> int:
-    """Remove tiles, the least recently used first, until those whose files
-    have one name take at most *limit* bytes (:func:`cap_bytes`), and say how
-    many went. A file with more names, a tile used in the last
-    :data:`IN_HAND_S`, and one *in_use* says yes to by its digest and file id
-    stay. Unfinished files of a process that is gone go too."""
-    over = -(cap_bytes() if limit is None else limit)
-    now = time.time() if now is None else now
-
-    def may_go(path: Path, status: os.stat_result) -> bool:
-        return (
-            status.st_nlink == 1 and now - status.st_mtime >= IN_HAND_S
-            and not in_use(path.parent.parent.name, path.stem)
-        )
-
-    found: list[tuple[float, str, int]] = []
-    for path, status in _files():
-        if _FILE_RE.fullmatch(path.name):
-            over += status.st_size if status.st_nlink == 1 else 0
-            if may_go(path, status):
-                found.append((status.st_mtime, str(path), status.st_size))
-        elif path.name.endswith(_PART) and now - status.st_mtime >= LEFT_BEHIND_S:
-            with contextlib.suppress(OSError):
-                path.unlink()
+def sweep() -> int:
+    """Remove each tile's file, and each unfinished one, whose time was up
+    :data:`LATE_S` ago; how many tiles went."""
+    tiles_since, others_since = _here_since() - LATE_S, time.time() - LATE_S
     removed = 0
-    for _used, name, size in sorted(found):
-        if over <= 0:
-            break
-        path = Path(name)
-        with contextlib.suppress(OSError):  # gone already, or it stays until the next sweep
-            # Looked at again: it may have been used, or given a name, since.
-            if may_go(path, os.stat(path)):
-                path.unlink()
-                over -= size
-                removed += 1
+    for photo in _entries(root()):
+        for path, status in _files(Path(photo.path)):
+            is_tile = _FILE_RE.fullmatch(path.name) is not None
+            if not is_tile and not path.name.endswith(_PART):
+                continue
+            if status.st_mtime < (tiles_since if is_tile else others_since):
+                with contextlib.suppress(OSError):  # gone already, or it stays until the next sweep
+                    path.unlink()
+                    removed += is_tile
     return removed
+
+
+def _here_since() -> float:
+    """When the oldest tile that is here now was fetched, at the earliest."""
+    from utk_curio.backend.app.runs.kept import KEPT_DAYS
+
+    return time.time() - KEPT_DAYS * 24 * 60 * 60
+
+
+def _is_here(status: os.stat_result, since: float) -> bool:
+    """Whether a tile's file, by its *status*, is a tile that is here: fetched
+    *since* then, and with something in it."""
+    return status.st_size > 0 and status.st_mtime >= since
 
 
 def _photo(digest: str) -> Path:
@@ -205,25 +170,15 @@ def _place(digest: str, tile: Tile) -> Path:
     return _photo(digest) / shard(tile)
 
 
-def _mark_used(path: Path, status: os.stat_result, now: float) -> None:
-    """Make *now* the time the file *path* was last used, unless the time it
-    has is close enough (:data:`USED_EVERY_S`)."""
-    if abs(now - status.st_mtime) >= USED_EVERY_S:
-        with contextlib.suppress(OSError):  # it keeps the time it has
-            os.utime(path, (now, now))
-
-
-def _files() -> Iterator[tuple[Path, os.stat_result]]:
-    """Every file here with its status, one at a time. What cannot be read is
-    left out."""
-    for digest in _entries(root()):
-        for place in _entries(digest.path):
-            for entry in _entries(place.path):
-                with contextlib.suppress(OSError):  # gone since it was listed
-                    # Not the entry's own status, which counts no names on Windows.
-                    status = os.stat(entry.path, follow_symlinks=False)
-                    if stat.S_ISREG(status.st_mode):
-                        yield Path(entry.path), status
+def _files(photo: Path) -> Iterator[tuple[Path, os.stat_result]]:
+    """Every file in a request's folder with its status, one at a time. What
+    cannot be read is left out."""
+    for place in _entries(photo):
+        for entry in _entries(place.path):
+            with contextlib.suppress(OSError):  # gone since it was listed
+                status = entry.stat(follow_symlinks=False)
+                if stat.S_ISREG(status.st_mode):
+                    yield Path(entry.path), status
 
 
 def _entries(path) -> Iterator[os.DirEntry]:
@@ -233,6 +188,5 @@ def _entries(path) -> Iterator[os.DirEntry]:
 
 
 __all__ = [
-    "DEFAULT_CAP_GB", "ENV_CAP", "EXTS", "FOLDER", "Held", "IN_HAND_S", "LEFT_BEHIND_S", "TileNotKept",
-    "USED_EVERY_S", "cap_bytes", "file_name", "file_of", "folder", "held", "keep", "root", "sweep",
+    "EXTS", "FOLDER", "Held", "LATE_S", "TileNotKept", "count", "file_name", "file_of", "held", "keep", "root", "sweep",
 ]

@@ -4,8 +4,8 @@ An agent's Run node and each round of a Solve run a dataflow through one of its
 nodes, on a thread of their own that has neither the app's context nor a
 request. What such a run sends the sandbox, which of its failures other code
 would mend, and what it tells while the tiles come are looked at here, on the
-two photos of ``test_run_tiles.py``. Who is counted for them, and whose photo
-keeps them, is ``test_agents/test_agents_bring_tiles.py``'s.
+two photos of ``test_run_tiles.py``. Who is counted for them is
+``test_agents/test_agents_bring_tiles.py``'s.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.app.projects import output_reads
 from utk_curio.backend.tests._support import tile_runs
-from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, linked, names_of, photo_of
+from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, names_of, photo_of, stored
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
     alice,
     calls,
@@ -93,7 +93,7 @@ def test_each_node_is_sent_the_tiles_its_own_code_names(alice, photo, tiles, dig
     assert [body.get("tiles") for body in sandbox.runs] == [
         asked_for(first, photo, digest, tiles[:4]), asked_for(second, photo, digest, tiles[4:]), None,
     ]
-    assert linked(alice, photo) == names_of(tiles) and len(service.asked) == len(tiles)
+    assert stored(digest) == names_of(tiles) and len(service.asked) == len(tiles)
 
 
 def test_nodes_with_no_such_call_have_no_tiles_in_their_requests_and_nothing_is_asked(alice, sandbox, calls):
