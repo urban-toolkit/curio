@@ -4,21 +4,27 @@ Application layer of the packages package (memo dev/143, B2-b): lifted out of ``
 parse, call and serialize and carry no rules; every function keeps its body.
 
 A new package whose node loads a model the account holds is built as a model
-package of its own, a copy of that model (:func:`model_source_for_draft`).
+package of its own, a copy of that model (:func:`model_source_for_draft`). A
+node saved outside its package keeps the functions its code calls
+(:func:`depending_on_the_packages_it_calls`).
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from utk_curio.backend.app.datasets.domain.code_refs import model_ids_in_code
+from utk_curio.backend.app.execution.code_references import references_as_names
 from utk_curio.backend.app.packages.application import (
     model_packages as packages_model_packages,
+    package_dependencies as packages_dependencies,
+    package_skills as packages_package_skills,
     provisioning as packages_provisioning,
     python_modules as packages_python_modules,
     store_install as packages_store_install,
 )
+from utk_curio.backend.app.packages.domain.dependency_scanner import scan_imports_for_filename
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.builder.factory import (
     BuiltArchive,
@@ -64,6 +70,60 @@ def imported_modules_for_draft(user_key: str, draft: dict) -> frozenset[str]:
     if not isinstance(package_deps, dict) or not package_deps:
         return frozenset()
     return packages_python_modules.dependency_module_names(user_key, package_deps)
+
+
+def _imported_of(names: Iterable[str], source: object) -> list[str]:
+    """The modules of *names* that *source*, a draft's ``{"filename", "code"}``,
+    imports, its imports read as the builder reads them."""
+    if not isinstance(source, dict):
+        return []
+    filename, code = source.get("filename"), source.get("code")
+    if not isinstance(filename, str) or not isinstance(code, str):
+        return []
+    text = references_as_names(code)
+    imports = scan_imports_for_filename(filename, text)
+    return [name for name in names if scan_imports_for_filename(filename, text, frozenset({name})) != imports]
+
+
+def depending_on_the_packages_it_calls(user_key: str, draft: dict) -> dict:
+    """*draft*, with the packages whose functions its node's code calls among
+    its ``dependencies.packages``: of the modules a node of its package
+    (``savedFrom``, ``<packageId>@<major>``) may import, those its code does
+    import, each with the package that ships it.
+
+    A node's logic is in its package's functions: a Spatial Join's code calls
+    ``spatial_join``, which its own package ships, and a Mosaic Rasters'
+    ``scout_rasters``, which Media has from Rasterization. Saved into another
+    package, the copy is handed them through that dependency, as a node made
+    from a Python function is, and none of their names is taken for a library
+    to install. Raises when such a package needs the one the node is saved
+    into: neither could then be added before the other.
+    """
+    saved_from, manifest, sources = draft.get("savedFrom"), draft.get("manifest"), draft.get("sources")
+    if not isinstance(saved_from, str) or not isinstance(manifest, dict) or not isinstance(sources, dict):
+        return draft
+    dependencies = manifest.get("dependencies") or {}
+    named = dependencies.get("packages") or {}
+    target = f"{manifest.get('id')}@{(manifest.get('compatibility') or {}).get('major')}"
+    already = packages_python_modules.dependency_modules(user_key, {**named, target: "*"})
+    there = {
+        name: dir_name
+        for name, dir_name in packages_python_modules.dependency_modules(user_key, {saved_from: "*"}).items()
+        if name not in already
+    }
+    called = sorted({there[name] for source in sources.values() for name in _imported_of(there, source)})
+    for dir_name in called:
+        if target in packages_dependencies.packages_to_add(user_key, dir_name):
+            its_name = packages_package_skills.package_name(user_key, dir_name)
+            target_name = packages_package_skills.package_name(user_key, target)
+            raise PackageServiceError(
+                f"This node calls functions of {its_name}, which needs {target_name}, so it cannot be "
+                f"saved into {target_name}. Save it into a new package."
+            )
+    if not called:
+        return draft
+    dependencies = {**dependencies, "packages": {**named, **dict.fromkeys(called, "*")}}
+    return {**draft, "manifest": {**manifest, "dependencies": dependencies}}
 
 
 def refuse_read_only_draft(user_key: str, manifest_raw: object) -> None:
@@ -136,7 +196,7 @@ def _build_into(user_key: str, draft: dict, folder: Path) -> BuiltArchive:
     archive that silently destroys code when imported elsewhere.
     """
     existing_dir = installed_dir_for_draft(user_key, draft.get("manifest"))
-    draft = preserve_unedited_sources(draft, existing_dir)
+    draft = depending_on_the_packages_it_calls(user_key, preserve_unedited_sources(draft, existing_dir))
     return build_package_archive_to(
         folder / "draft.curio.zip", draft, onto=existing_dir,
         imported_modules=imported_modules_for_draft(user_key, draft),

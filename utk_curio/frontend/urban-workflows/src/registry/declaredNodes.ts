@@ -15,6 +15,7 @@
  * Pure, with no React and no provider.
  */
 import { NodeType } from '../constants';
+import { isCuriosBehavior } from './behaviorRegistry';
 import { tryGetNodeDescriptor } from './nodeRegistry';
 
 /** The name a dataflow saved before node packages gives the Data Loading node. */
@@ -66,6 +67,47 @@ const SIMPLE_VIEW_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.VIS_SIMPLE
 /** Whether a node of *nodeType* is the Simple View, or a package's that behaves as it. */
 export function isSimpleViewNodeType(nodeType: string | null | undefined): boolean {
   return declaresBehavior(nodeType, SIMPLE_VIEW_BEHAVIORS, SIMPLE_VIEW_NODE_TYPES);
+}
+
+const DATA_POOL_BEHAVIORS: ReadonlySet<string> = new Set(['data-pool']);
+const DATA_POOL_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.DATA_POOL]);
+
+/** Whether a node of *nodeType* is the Data Pool, or a package's that behaves as it. */
+export function isDataPoolNodeType(nodeType: string | null | undefined): boolean {
+  return declaresBehavior(nodeType, DATA_POOL_BEHAVIORS, DATA_POOL_NODE_TYPES);
+}
+
+const MAP_EDITOR_BEHAVIORS: ReadonlySet<string> = new Set(['edit-features']);
+const MAP_EDITOR_NODE_TYPES: ReadonlySet<string> = new Set([NodeType.EDIT_FEATURES]);
+
+/** Whether a node of *nodeType* is the Map Editor, or a package's that behaves as it. */
+export function isMapEditorNodeType(nodeType: string | null | undefined): boolean {
+  return declaresBehavior(nodeType, MAP_EDITOR_BEHAVIORS, MAP_EDITOR_NODE_TYPES);
+}
+
+/** Curio's behaviors that draw a node, or hand its input on, in the page. */
+const DRAWN_IN_THE_PAGE: ReadonlySet<string> = new Set(['vega', 'autk-grammar', 'simple-vis', 'data-pool']);
+
+/**
+ * Whether a node of *nodeType* runs with nothing of its package: Curio's own
+ * behavior draws it, or hands its input on, in the page, from what the
+ * dataflow holds. A node of any other behavior runs code its package may add
+ * modules, libraries or a backend to.
+ */
+export function runsWithoutItsPackage(nodeType: string | null | undefined): boolean {
+  const behavior = declaredBehavior(nodeType);
+  return behavior !== undefined && DRAWN_IN_THE_PAGE.has(behavior) && isCuriosBehavior(behavior);
+}
+
+/**
+ * Whether the code of a node of *nodeType* is JavaScript: its template's
+ * `engine` says so, as it does on the server. A type no descriptor is
+ * registered for is JavaScript when it is the built-in node by its id.
+ */
+export function runsJavaScript(nodeType: string | null | undefined): boolean {
+  if (!nodeType) return false;
+  const engine = tryGetNodeDescriptor(nodeType)?.engine;
+  return engine === undefined ? withoutMajor(nodeType) === NodeType.JS_COMPUTATION : engine === 'javascript';
 }
 
 /**

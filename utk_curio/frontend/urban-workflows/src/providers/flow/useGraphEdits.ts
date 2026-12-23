@@ -4,6 +4,7 @@ import React, { useCallback } from "react";
 import type { Edge, Node, NodeChange, ReactFlowInstance } from "reactflow";
 import { NodeType } from "../../constants";
 import { TrillGenerator } from "../../TrillGenerator";
+import { runsJavaScript } from "../../registry/declaredNodes";
 import {
     ensureSlotArrays,
     inputSlotOf,
@@ -306,7 +307,7 @@ export function useGraphEdits({
 
         const code: string = typeof target.data?.code === "string" ? target.data.code : "";
         // A spec's input names sit in its strings, which a code scan skips.
-        const language = getUnversionedFlowNodeType(target) === NodeType.JS_COMPUTATION ? "javascript" : "python";
+        const language = runsJavaScript(getUnversionedFlowNodeType(target)) ? "javascript" : "python";
         // Only a deleted circle with a wired circle below it moves inputs, so
         // only its references are renumbered and become `[!! input_? !!]`. One
         // below every wired circle (a node's only input, or its last) moves

@@ -12,10 +12,12 @@
  * connections run in the bar.
  *
  * A type its installed package does not have has nothing to install either
- * (#1048): it gets the card of a type Curio does not know, with no button.
+ * (#1048): it gets the card of a type Curio does not know, with no button,
+ * unless the shared catalog has a newer version of the package that holds the
+ * type. Then the card says to update it.
  */
 import React from "react";
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { faCircle } from "@fortawesome/free-solid-svg-icons";
 
@@ -26,6 +28,25 @@ jest.mock("../../providers/packages/NodeCatalogDrawerProvider", () => ({
     closeNodeCatalogDrawer: jest.fn(),
     isNodeCatalogDrawerOpen: false,
   }),
+}));
+const mockOpenModels = jest.fn();
+jest.mock("../../providers/modelCatalog", () => ({
+  useModelCatalogDrawer: () => ({
+    openModelCatalogDrawer: mockOpenModels,
+    closeModelCatalogDrawer: jest.fn(),
+    isModelCatalogDrawerOpen: false,
+  }),
+}));
+
+// The shared catalog's listing.
+const mockCatalog = jest.fn();
+jest.mock("../../services/packages/packagesApi", () => ({
+  packagesApi: { catalog: (...args: unknown[]) => mockCatalog(...args) },
+}));
+let mockServedAlone = false;
+jest.mock("../../standalone/dashboardPayload", () => ({
+  ...jest.requireActual("../../standalone/dashboardPayload"),
+  isStandaloneDashboard: () => mockServedAlone,
 }));
 
 let mockEdges: any[] = [];
@@ -59,8 +80,8 @@ import {
   packageIdFromNodeType,
 } from "../../components/UnresolvedNode";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
-import { clearPackageNodes, registerNode } from "../../registry/nodeRegistry";
-import type { NodeDescriptor } from "../../registry/types";
+import { clearPackageNodes, registerNode, withSuspendedRegistryNotifications } from "../../registry/nodeRegistry";
+import type { NodeDescriptor, NodePackageMeta } from "../../registry/types";
 import { notebookCellMinHeight, notebookHandlePlaces } from "../../utils/notebookLayout";
 
 // Example 10's Image Segmentation: DDRNet23-Slim's model package's node.
@@ -69,7 +90,9 @@ const SEGMENTATION = "model.curio.ddrnet23-slim/image-segmentation";
 const UNKNOWN = "curio.builtin/no-such-node";
 
 /** A node of *packageId* at *major*, as the registry holds each installed package's. */
-function packageNode(id: string, packageId: string, major: number): NodeDescriptor {
+function packageNode(
+  id: string, packageId: string, major: number, says: Partial<NodePackageMeta> = {},
+): NodeDescriptor {
   return {
     id,
     category: "data",
@@ -90,9 +113,34 @@ function packageNode(id: string, packageId: string, major: number): NodeDescript
       useNodeBehavior: () => ({}),
     },
     source: "package",
-    package: { packageId, major, version: `${major}.0.0` },
+    package: { packageId, major, version: `${major}.0.0`, ...says },
   };
 }
+
+/** The shared catalog lists these packages: each its id, its version, the types
+ *  of its nodes, and what else its row says. */
+function catalogLists(...rows: [string, string, string[], Record<string, unknown>?][]): void {
+  mockCatalog.mockResolvedValue({
+    packages: rows.map(([packageId, version, types, says]) => ({
+      packageId,
+      version,
+      major: Number(version.split(".")[0]),
+      name: packageDisplayName(packageId),
+      templates: types.map((id) => ({ id })),
+      ...says,
+    })),
+  });
+}
+
+/** What a catalog's row says of a node package, and of a model's. */
+const NODES = { kind: "node" };
+const MODEL = { kind: "model", model: { type: "image-segmentation" } };
+
+/** Whatever a card asked the catalog has been answered, and the card drawn on it. */
+const catalogAnswered = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
 
 // Builtin is installed everywhere, so the registry always holds its nodes.
 beforeAll(() => {
@@ -102,7 +150,11 @@ beforeAll(() => {
 beforeEach(() => {
   mockEdges = [];
   mockNodes = [];
+  mockServedAlone = false;
   mockOpenDrawer.mockClear();
+  mockOpenModels.mockClear();
+  mockCatalog.mockReset();
+  catalogLists();
 });
 
 // Builtin's nodes stay, as they do in the app; every other package's go.
@@ -216,17 +268,45 @@ describe("UnresolvedNode", () => {
     expect(handleIds(container, "source")).toEqual(["out"]);
   });
 
-  it("opens the catalog drawer on the package it needs", () => {
+  it.each([
+    ["the Model Catalog on a model's", SEGMENTATION, "model.curio.ddrnet23-slim", MODEL, mockOpenModels, mockOpenDrawer],
+    ["the Node Catalog on a node package", "curio.nowhere/thing", "curio.nowhere", NODES, mockOpenDrawer, mockOpenModels],
+  ])("opens the catalog that lists the package it needs: %s", async (_label, nodeType, search, says, opens, other) => {
     // Install stays the user's click - a package can pull large dependencies,
-    // so this hands them the decision rather than making it.
-    render(
-      <UnresolvedNode nodeId="n1" nodeType={SEGMENTATION} registryReady />,
-    );
-    return userEvent.click(screen.getByRole("button")).then(() => {
-      expect(mockOpenDrawer).toHaveBeenCalledWith({
-        search: "model.curio.ddrnet23-slim",
-      });
-    });
+    // so this hands them the decision rather than making it. The Node Catalog
+    // lists no model packages, so a model's card that opened it led nowhere.
+    catalogLists([search, "1.0.0", [`${nodeType}@1`], says]);
+    render(<UnresolvedNode nodeId="n1" nodeType={nodeType} registryReady />);
+    await userEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(opens).toHaveBeenCalledWith({ search }));
+    expect(opens).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no catalog lists its package", () => catalogLists()],
+    ["the listing cannot be read", () => mockCatalog.mockRejectedValue(new Error("HTTP 502"))],
+  ])("opens the Node Catalog on it when %s", async (_label, listing) => {
+    listing();
+    render(<UnresolvedNode nodeId="n1" nodeType="curio.nowhere/thing" registryReady />);
+    await userEvent.click(screen.getByRole("button"));
+    await waitFor(() => expect(mockOpenDrawer).toHaveBeenCalledWith({ search: "curio.nowhere" }));
+    expect(mockOpenModels).not.toHaveBeenCalled();
+  });
+
+  it("says it opens the catalog until the listing is read, and takes no second click", async () => {
+    let answer!: (listing: unknown) => void;
+    mockCatalog.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    render(<UnresolvedNode nodeId="n1" nodeType="curio.nowhere/thing" registryReady />);
+    await userEvent.click(screen.getByRole("button", { name: "Install Nowhere…" }));
+    const button = screen.getByRole("button", { name: "Opening the catalog…" });
+    expect(button).toBeDisabled();
+    await userEvent.click(button);
+    expect(mockOpenDrawer).not.toHaveBeenCalled();
+
+    await act(async () => answer({ packages: [] }));
+    expect(mockOpenDrawer).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Install Nowhere…" })).toBeEnabled();
   });
 
   it("renders a handle for every port its edges reference", () => {
@@ -305,11 +385,18 @@ describe("UnresolvedNode for a type its installed package does not have (#1048)"
     expect(screen.queryByTestId("unresolved-node")).toBeNull();
   });
 
-  it("says so for a versioned type whose major the account has", () => {
-    registerNode(packageNode("zz.test.dropped/kept@1", "zz.test.dropped", 1));
+  it.each([
+    ["named by its manifest", { version: "1.2.0", name: "Dropped nodes" }, "Dropped nodes 1.2.0"],
+    ["with no name of its own", {}, "Dropped 1.0.0"],
+  ])("says so for a versioned type whose major the account has, and which version it is, %s", (_label, says, held) => {
+    // Curio's own package comes with Curio. Any other may have the type in a
+    // version this Curio's catalog lacks, so the card no longer blames the file
+    // alone.
+    registerNode(packageNode("zz.test.dropped/kept@1", "zz.test.dropped", 1, says));
     render(<UnresolvedNode nodeId="n1" nodeType="zz.test.dropped/gone@1" registryReady />);
     expect(screen.getByTestId("unrecognized-node")).toHaveTextContent(
-      "This dataflow asks for zz.test.dropped/gone@1, which is not a node type Curio knows.",
+      `This dataflow asks for zz.test.dropped/gone@1, which ${held} does not have. ` +
+        "It may come from a newer version of the package, or from an older or hand-edited file.",
     );
     expect(screen.queryByRole("button")).toBeNull();
   });
@@ -357,6 +444,138 @@ describe("UnresolvedNode for a type its installed package does not have (#1048)"
     );
     expect(handleIds(container, "target")).toEqual(["in"]);
     expect(handleIds(container, "source").sort()).toEqual(["out", "out_points"]);
+  });
+});
+
+describe("UnresolvedNode for a type a newer version of its package has", () => {
+  const TILES = "zz.test.tiles";
+  const MAP = `${TILES}/mosaic-map@1`;
+  const KEPT = `${TILES}/kept@1`;
+
+  /** The account's copy of the package, which has no Mosaic Map. */
+  const accountHas = (version: string, says: Partial<NodePackageMeta> = {}) =>
+    withSuspendedRegistryNotifications(() => {
+      clearPackageNodes();
+      registerNode(packageNode(KEPT, TILES, 1, { version, name: "Tiles", ...says }));
+    });
+
+  it.each([
+    ["the Node Catalog", NODES, mockOpenDrawer, mockOpenModels],
+    ["the Model Catalog, for a model's", MODEL, mockOpenModels, mockOpenDrawer],
+  ])("says to update the package, and opens %s on it", async (_label, says, opens, other) => {
+    // The report: the card blamed "an older or hand-edited file", while the
+    // account's copy was the old one.
+    accountHas("1.0.0");
+    catalogLists([TILES, "1.1.0", [KEPT, MAP], says]);
+    render(<UnresolvedNode nodeId="n1" nodeType={MAP} registryReady />);
+    const card = await screen.findByTestId("unresolved-node");
+    expect(card).toHaveTextContent("Outdated node package");
+    expect(card).toHaveTextContent("This node needs a newer version of Tiles than the one in your account.");
+    expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${MAP}`);
+    expect(screen.queryByTestId("unrecognized-node")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Update Tiles…" }));
+    expect(opens).toHaveBeenCalledTimes(1);
+    expect(opens).toHaveBeenCalledWith({ search: TILES });
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it("says so for a type written without its major", async () => {
+    accountHas("1.0.0");
+    catalogLists([TILES, "1.1.0", [KEPT, MAP]]);
+    render(<UnresolvedNode nodeId="n1" nodeType={`${TILES}/mosaic-map`} registryReady />);
+    expect(await screen.findByRole("button")).toHaveTextContent("Update Tiles…");
+  });
+
+  it("says so for a node of Curio's own package too", async () => {
+    catalogLists(["curio.builtin", "1.4.0", [`${UNKNOWN}@1`], { name: "Built-in" }]);
+    render(<UnresolvedNode nodeId="n1" nodeType={UNKNOWN} registryReady />);
+    expect(await screen.findByTestId("unresolved-node")).toHaveTextContent(
+      "This node needs a newer version of Built-in than the one in your account.",
+    );
+  });
+
+  it("draws its handles, so its edges stay", async () => {
+    mockEdges = [
+      { id: "e1", source: "up", target: "n1", targetHandle: "in" },
+      { id: "e2", source: "n1", target: "join", sourceHandle: "out_points" },
+    ];
+    accountHas("1.0.0");
+    catalogLists([TILES, "1.1.0", [KEPT, MAP]]);
+    const { container } = render(<UnresolvedNode nodeId="n1" nodeType={MAP} registryReady />);
+    await screen.findByTestId("unresolved-node");
+    expect(handleIds(container, "target")).toEqual(["in"]);
+    expect(handleIds(container, "source").sort()).toEqual(["out", "out_points"]);
+  });
+
+  it.each([
+    ["the catalog has the account's version", () => catalogLists([TILES, "1.0.0", [KEPT, MAP]])],
+    ["the catalog's version is an older one", () => catalogLists([TILES, "0.9.0", [KEPT, MAP]])],
+    ["the newer version does not have the type either", () => catalogLists([TILES, "1.1.0", [KEPT]])],
+    ["another package of the catalog has a node of that name", () =>
+      catalogLists(["zz.test.others", "1.1.0", ["zz.test.others/mosaic-map@1"]], [TILES, "1.0.0", [KEPT]])],
+    ["the listing cannot be read", () => mockCatalog.mockRejectedValue(new Error("HTTP 502"))],
+  ])("offers no update when %s", async (_label, listing) => {
+    accountHas("1.0.0");
+    listing();
+    render(<UnresolvedNode nodeId="n1" nodeType={MAP} registryReady />);
+    await catalogAnswered();
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId("unrecognized-node")).toHaveTextContent(
+      `This dataflow asks for ${MAP}, which Tiles 1.0.0 does not have.`,
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it.each([
+    ["on the canvas of someone else's dataflow, whose owner's copy is the old one", () =>
+      accountHas("1.0.0", { ownersCopy: true })],
+    ["on a dashboard served alone, which has no server to ask", () => {
+      accountHas("1.0.0");
+      mockServedAlone = true;
+    }],
+    ["for a package the account does not have", () => undefined],
+  ])("does not ask the catalog %s", async (_label, given) => {
+    catalogLists([TILES, "1.1.0", [KEPT, MAP]]);
+    given();
+    render(<UnresolvedNode nodeId="n1" nodeType={MAP} registryReady />);
+    await catalogAnswered();
+    expect(mockCatalog).not.toHaveBeenCalled();
+    expect(screen.queryByText("Outdated node package")).toBeNull();
+  });
+
+  it("asks once for the cards that open together", async () => {
+    accountHas("1.0.0");
+    catalogLists([TILES, "1.1.0", [KEPT, MAP]]);
+    render(
+      <>
+        <UnresolvedNode nodeId="n1" nodeType={MAP} registryReady />
+        <UnresolvedNode nodeId="n2" nodeType={MAP} registryReady />
+        <UnresolvedNode nodeId="n3" nodeType={`${TILES}/gone@1`} registryReady />
+      </>,
+    );
+    await catalogAnswered();
+    expect(screen.getAllByText("Outdated node package")).toHaveLength(2);
+    expect(screen.getAllByTestId("unrecognized-node")).toHaveLength(1);
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("follows the account's copy: asks again once its version changes, and not before", async () => {
+    accountHas("1.0.0");
+    catalogLists([TILES, "1.1.0", [KEPT, MAP]]);
+    render(<UnresolvedNode nodeId="n1" nodeType={MAP} registryReady />);
+    await screen.findByText("Outdated node package");
+
+    // The registry reads the same packages again, as it does when a dataflow opens.
+    act(() => accountHas("1.0.0"));
+    expect(screen.getByText("Outdated node package")).toBeInTheDocument();
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+
+    // The copy is the newer one now, and the type still is not in it.
+    act(() => accountHas("1.1.0"));
+    await catalogAnswered();
+    expect(screen.getByTestId("unrecognized-node")).toHaveTextContent("which Tiles 1.1.0 does not have.");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(mockCatalog).toHaveBeenCalledTimes(2);
   });
 });
 

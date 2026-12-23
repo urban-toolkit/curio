@@ -369,10 +369,10 @@ downstream.
 > [!IMPORTANT]
 > **Save as package node cannot do this.** A new package it builds carries
 > `manifest.json` and `sources/`, never the compiled bundle a custom UI needs.
-> So the in-canvas flow always produces a node with Curio's own editor, for
-> code or for the document of a chart or a map, and forking a custom-UI package
-> that way loses its interface. Saving into an existing package keeps its
-> bundle. Tier 2 has to be authored from files.
+> So the in-canvas flow always produces a node Curio itself draws: one of code,
+> or of the kind you saved (a chart, a map, a Simple View, a Note), and forking
+> a custom-UI package that way loses its interface. Saving into an existing
+> package keeps its bundle. Tier 2 has to be authored from files.
 
 ### The loop
 
