@@ -8,7 +8,7 @@ This guide is in seven parts, plus operator notes:
 
 - [1. What is the Data Catalog?](#1-what-is-the-data-catalog): datasets, what ships, origins, ids, and the four storage layers.
 - [2. Surfaces and workflows](#2-surfaces-and-workflows): the three places you manage datasets, the action matrix, and walkthroughs.
-- [3. Using a dataset in a dataflow](#3-using-a-dataset-in-a-dataflow): drag and drop, generated loader code, collections, aerial photos, and linkage badges.
+- [3. Using a dataset in a dataflow](#3-using-a-dataset-in-a-dataflow): drag and drop, generated loader code, collections, aerial photos as map tiles, and linkage badges.
 - [4. Computed datasets (node outputs)](#4-computed-datasets-node-outputs): the save-output toggle, lineage, and bundles.
 - [5. Previews, schema, and export](#5-previews-schema-and-export): what each format supports.
 - [6. Importing, publishing, and sharing](#6-importing-publishing-and-sharing): supported formats, OSM PBF and GeoPackage, NetCDF groups, publish, unpublish, and delete.
@@ -120,7 +120,7 @@ There are three places you work with datasets, and they are **not** interchangea
 
 **I want to remove a dataset from one dataflow but keep it.** Use **Remove from project** in the drawer. Only the dataflow's ref goes, with one exception: your own upload is deleted when no other dataflow uses it, and the confirmation says so before anything is deleted.
 
-**I edit someone else's dataflow and want to add data of mine.** On a dataflow whose owner invited you to edit it ([Collaboration](COLLABORATION.md#who-edits-owner-editors-and-watchers)), your data reaches the dataflow through the owner's review. A file you drop on the canvas or on a node goes into your own Data Catalog, and that drop, **Add to project**, and a card of your Data Catalog dragged onto the canvas or a node each ask the owner to add the dataset. The node it made reads **WAITING** on its dataset pill until the owner reviews it. The owner's drawer lists your request under **Waiting for review**, with your name: **Apply** copies the dataset into the owner's Data Catalog and adds it to the dataflow, and **Dismiss** leaves nothing behind. Only the owner applies or dismisses it. A dataset of the shared catalog dragged onto the canvas asks nothing, since every account reads it. A collection of yours asks as a dataset does, and the owner's **Apply** copies with it the files of a bucket or a service your Data Catalog holds. An aerial photo of yours is copied without its map tiles: the owner's nodes bring those they read. Your **Remove from project** takes a dataset out of the dataflow and deletes nothing from the owner's Data Catalog or yours.
+**I edit someone else's dataflow and want to add data of mine.** On a dataflow whose owner invited you to edit it ([Collaboration](COLLABORATION.md#who-edits-owner-editors-and-watchers)), your data reaches the dataflow through the owner's review. A file you drop on the canvas or on a node goes into your own Data Catalog, and that drop, **Add to project**, and a card of your Data Catalog dragged onto the canvas or a node each ask the owner to add the dataset. The node it made reads **WAITING** on its dataset pill until the owner reviews it. The owner's drawer lists your request under **Waiting for review**, with your name: **Apply** copies the dataset into the owner's Data Catalog and adds it to the dataflow, and **Dismiss** leaves nothing behind. Only the owner applies or dismisses it. A dataset of the shared catalog dragged onto the canvas asks nothing, since every account reads it. A collection of yours asks as a dataset does, and the owner's **Apply** copies with it the files of a bucket or a service your Data Catalog holds. A [photo of tiles](#aerial-photos-as-map-tiles) is copied without its tiles: the owner's nodes bring those they read. Your **Remove from project** takes a dataset out of the dataflow and deletes nothing from the owner's Data Catalog or yours.
 
 **An agent builds a loader on a dataset the dataflow does not hold.** A loader an agent writes, with **Build & validate plan**, a row's **Solve**, the plan line's **Solve**, **Solve this node** or in the chat of its Node Builder, adds each dataset Curio ships that its code reads to the dataflow, as **Add to project** does. A dataset of your own Data Catalog joins only when you add it yourself. While the dataflow has editors, an agent's run of any node reads only the datasets you added to the dataflow yourself and those Curio ships: a node whose code, or the code of a node it reads from, reads another dataset of yours is not run, and you are asked to add it, from the requests in the Data Catalog's drawer, as an editor's request asks you; once you apply it, the plan's **Resume**, the row's **Solve** or **Solve this node** builds the node. With no editors, nothing is asked: your runs read your own Data Catalog, and once you take off the last editor, what your builds asked you for leaves your review. On a dataflow you edit for its owner, a node whose code reads a dataset of your own Data Catalog is not run and asks the owner for it instead, as your **Add to project** does, and a loader that reads one Curio ships asks her once its code passes; neither is written: the chat you asked from says so, the plan's pause and **Solve this node** say whose review the node waits for, and once the owner applies your request, the node is built the same way. When the owner adds the dataset herself, with **Add to project**, **Add to all projects** or **Apply** on an install card an agent showed her, or a build of hers adds a dataset Curio ships, your request leaves her review and the loader's wait ends; when she dismisses it, the loader stops waiting and says she declined, until you pick another source or change its goal.
 
@@ -159,7 +159,7 @@ The merged Python is one line, `curio_load_data("<datasetId>")` (`curio_load_dat
 | `bundle` | Every part, in the tuple, list or dict the producing node returned → `bundle`. `part="<file>"` reads one part. |
 | OSM, GeoPackage or GTFS group | A `layers` dict, one `curio_load_data` per layer. `curio_load_data("<groupId>")` loads the same dict. |
 | NetCDF group | A `layers` dict, one `curio_load_data` per variable. `curio_load_data("<groupId>")` loads the same dict. |
-| `collection` | `curio_load_collection("<datasetId>")`: the collection's index, one row per file with a readable `path` → `collection`. For an [aerial photo](#aerial-photos-as-map-tiles), its one row, which `curio_load_tiles` reads tiles of |
+| `collection` | `curio_load_collection("<datasetId>")`: the collection's index, one row per file with a readable `path` → `collection`. For a [photo of tiles](#aerial-photos-as-map-tiles), its one row, for `curio_load_tiles` |
 
 A node's output cannot be a model session or an xarray Dataset, so the loader for an `onnx` or `netcdf` dataset, or a NetCDF group, returns nothing: the node's own code uses `session` or `ds` and returns a table, a raster or a value.
 
@@ -211,7 +211,7 @@ A collection's details have a **Collection** section: its kind, **Indexed from**
 
 ### Aerial photos as map tiles
 
-An **aerial photo** added from the [Discovery Catalog](DISCOVERY-CATALOG.md#aerial-photos-as-map-tiles) is a dataset of format **Endpoint**: one row, with the outline of the place it covers. A node's code names the map tiles it reads of the photo with `curio_load_tiles`, and Curio downloads them before the node runs. In a **Python Computation** node wired from the photo's **Data Loading** node:
+A **photo of tiles** is an aerial photo added from the [Discovery Catalog](DISCOVERY-CATALOG.md#aerial-photos-as-map-tiles), a dataset of format **Endpoint**. It has one row, with the outline of the place it covers. A node's code names the map tiles it reads of the photo with `curio_load_tiles`, and Curio downloads them before the node runs. A **Python Computation** node wired from the **Data Loading** node of Cook County's photo reads a block of downtown Chicago:
 
 ```python
 from PIL import Image, ImageStat
@@ -221,7 +221,7 @@ tiles["brightness"] = [ImageStat.Stat(Image.open(path).convert("L")).mean[0] for
 return tiles
 ```
 
-`bounds` is a box: its west, south, east and north in degrees. In its place, `tiles` takes a list of tile ids, each a zoom, a column and a row, such as `tiles=["19/134528/194864"]`. `zoom` names another zoom than the one the photo's details say nodes read: one lower covers the same box with about a quarter as many tiles, whose pixels are twice as wide. Write each argument in the call, or as a name given its value once on a line above, since Curio reads it before the node runs. [Functions node code calls](../skills/node-functions/SKILL.md) lists every argument.
+The photo is an input of the node, or `curio_load_collection("<datasetId>")`. `bounds` is a box: its west, south, east and north in degrees. In its place, `tiles` takes a list of tile ids, each a zoom, a column and a row, such as `tiles=["19/134528/194864"]`. `zoom` names another zoom than the one the photo's details say nodes read: one lower covers the same box with about a quarter as many tiles, whose pixels are twice as wide. Write each argument in the call, or as a name given its value once on a line above, since Curio reads it before the node runs. [Functions node code calls](../skills/node-functions/SKILL.md) lists every argument.
 
 The call returns a GeoDataFrame in longitude and latitude with one row per tile, from the north and, in each line of tiles, from the west:
 
@@ -235,7 +235,7 @@ The call returns a GeoDataFrame in longitude and latitude with one row per tile,
 
 A tile's `path` is for the node that asked for it: a node wired after that one opens no picture from its rows, and calls `curio_load_tiles` itself on the photo. **Simple View** still shows the pictures.
 
-A photo's details have an **Endpoint** section: the source it is **From**, how many of its tiles are here for your nodes (**Tiles downloaded**), its **Zooms**, **Tile size** and **CRS**, and its **Coverage**.
+A photo's details have an **Endpoint** section: the source it is **From**, how many tiles it keeps for your nodes (**Tiles downloaded**), its **Zooms**, **Tile size** and **CRS**, and its **Coverage**.
 
 ---
 
@@ -312,9 +312,9 @@ A CSV dataset's preview reads the file's first 64 MiB; a page past them says *"T
 | `geotiff` | Not previewable: *"Raster preview is not available in the catalog yet. Use the map canvas."* |
 | `onnx`, `netcdf` | No row preview: *"An ONNX model has no rows to preview. A node reads it with curio_load_data."*, and the same for *"A NetCDF file"*. Cards and details show the format and the file's size. |
 | `shp` | Not previewable. |
-| `collection` | The index, one row per file, below a strip of its first files. For an aerial photo, its one row, below one of its tiles. |
+| `collection` | The index, one row per file, below a strip of its first files. For a photo of tiles, its one row, below one of its tiles. |
 
-**Export**, in the details, downloads the dataset as a file. A Parquet dataset is exported as **GeoJSON** for geo data or **CSV** for a plain table, matching what the preview showed. Collections, aerial photos and groups of NetCDF variables cannot be exported.
+**Export**, in the details, downloads the dataset as a file. A Parquet dataset is exported as **GeoJSON** for geo data or **CSV** for a plain table, matching what the preview showed. Collections, photos of tiles and groups of NetCDF variables cannot be exported.
 
 A bundle, a node's output of several parts and a multi-layer group (OSM, GeoPackage or GTFS) download as one **zip**, named after the dataset (`Chicago Loop Layers.zip`). It holds a file per part, named after the part's label, and a `bundle.json`:
 
@@ -403,9 +403,9 @@ A dataset whose rows show a collection's files, such as a node's frames and over
 
 **Unpublish** removes the shared listing only. Copies already added to dataflows keep working, and the confirmation says so.
 
-**Delete** removes a dataset from your account: it deletes the stored copy and strips its references from every one of your dataflows. It is offered on computed datasets and on your own imports, never on a dataset from the shared catalog. Deleting a node's saved output deletes that node's result in its dataflow too: the node opens with no result until it runs again. Deleting a collection deletes its index, thumbnails and cached files, never the files in its source. Deleting an aerial photo deletes its row and the map tiles it keeps for you, and none that another account's photo keeps.
+**Delete** removes a dataset from your account: it deletes the stored copy and strips its references from every one of your dataflows. It is offered on computed datasets and on your own imports, never on a dataset from the shared catalog. Deleting a node's saved output deletes that node's result in its dataflow too: the node opens with no result until it runs again. Deleting a collection deletes its index, thumbnails and cached files, never the files in its source. Deleting a photo of tiles deletes its row and the tiles it keeps for you, and none that another account's photo keeps.
 
-A collection or an aerial photo cannot be published: its files are in its source, not in the Data Catalog.
+Neither a collection nor a photo of tiles can be published: its files are in its source, not in the Data Catalog.
 
 Only the dataset's publisher may unpublish or delete it.
 
@@ -434,7 +434,7 @@ Only the dataset's publisher may unpublish or delete it.
 | `createdAt` / `updatedAt` | | ISO timestamps for the Curio *record*. |
 | `sourceUpdatedAt` | | Last-modified date of the *original file* at import time. |
 | `discoverySource` | | Where a Discovery Catalog download came from: the source (`sourceId`, `sourceName`), `resourceId`, `resourceUrl`, `finalUrl`, `fetchedAt`, and the bytes' `contentSha256`. A download narrowed by its answers, such as an area, records them as `parameters`, with their `parametersHash`. From a storage source: `sourcePath` for one file, `fileCount` and `fields` for several, and `narrowed` when only some of a row's files were added. A file downloaded by hand from a Dataset Finder row records its link as `resourceUrl`, `fetchedAt`, `contentSha256` and `manual: true`. See [DISCOVERY-CATALOG.md](DISCOVERY-CATALOG.md). |
-| `collection` | For `collection` | The source and resource its files belong to (`sourceId`, `resource`, `resourceId`, `path`), its `kind` (`rasters`, `frames`, `images`, `videos`, `media`, `audio` or `files`), the path `fields`, `counts` per kind, `fileCount`, `totalBytes`, `hasGps`, when it was indexed, and what an add narrowed it to. An aerial photo's has `tiles` (`size`, `zoom`, `minZoom`, `maxZoom`), by which the pages show it as an **Endpoint**. |
+| `collection` | For `collection` | The source and resource its files belong to (`sourceId`, `resource`, `resourceId`, `path`), its `kind` (`rasters`, `frames`, `images`, `videos`, `media`, `audio` or `files`), the path `fields`, `counts` per kind, `fileCount`, `totalBytes`, `hasGps`, when it was indexed, and what an add narrowed it to. That of a photo of tiles has `tiles` (`size`, `zoom`, `minZoom`, `maxZoom`), by which the pages show it as an **Endpoint**. |
 | `featureCount` / `rowCount` | | Counts for geo and tabular data. |
 | `schema` | | Object describing the fields; inferred from a preview when absent. |
 | `groupId` / `layerName` | | Multi-layer imports: every layer of one import shares a `groupId`. NetCDF variables stored a file each share one that starts with `netcdf.`, and each names its variable as `layerName`. |
