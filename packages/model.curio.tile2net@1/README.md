@@ -51,14 +51,14 @@ The photo is one of two kinds:
 
 - **A photo of tiles**, which its service gives as map tiles. The Discovery
   Catalog has aerial photos of several places, each added on its source's
-  page. The node reads the tiles its code names. Write their ids in place of
-  `None`, such as `tiles=["17/33632/48716", "17/33633/48716"]`: an id of zoom
-  17 names the 16 tiles of a window, and one of zoom 19, such as
-  `19/134528/194864`, a single tile. Or give a box instead of `tiles`, its
-  west, south, east and north in degrees, such as
-  `bounds=(-87.6269, 41.8758, -87.6243, 41.8777)`. Curio downloads the tiles
-  before the node runs. Tile2Net reads zoom 19, so it needs a photo that has
-  it.
+  page. An Autark map draws the whole photo, and this node reads the tiles
+  its code names. Write their ids in place of `None`, such as
+  `tiles=["17/33632/48716", "17/33633/48716"]`: an id of zoom 17 names the 16
+  tiles of a window, and one of zoom 19, such as `19/134528/194864`, a single
+  tile. Or give a box instead of `tiles`, its west, south, east and north in
+  degrees, such as `bounds=(-87.6269, 41.8758, -87.6243, 41.8777)`. Curio
+  downloads the tiles before the node runs. Tile2Net reads zoom 19, so it needs
+  a photo that has it.
 - **An RGB GeoTIFF**, with 8-bit red, green and blue bands, a coordinate
   system and a georeferencing transform. The line of tiles hands it on as it
   is, so the code needs no change.
