@@ -21,6 +21,7 @@ import {
   inputRow,
   prepareAutkInput,
   tablePositions,
+  tablesToLoad,
   type PreparedAutkInput,
 } from "../../utils/autkInput";
 import * as autkInput from "../../utils/autkInput";
@@ -278,7 +279,7 @@ describe("autkSourcesFrom", () => {
 
     test("a document reads it by that name too, and one that does not name it so gets the tables it always got", () => {
       const layers = read(shown("roads"), shown("paths", { index: 1 }));
-      expect(autkSourcesFrom(layers, MAP_ON("paths")).tables).toEqual(["paths", "input_0", "input_1"]);
+      expect(autkSourcesFrom(layers, MAP_ON("paths")).tables).toEqual(["input_0", "input_1", "paths"]);
       expect(autkSourcesFrom(layers, MAP_ON("input_0", "input_1")).tables).toEqual(["input_0", "input_1"]);
       // A compute step hands each on under its table's own name alone.
       expect(autkSourcesFrom(layers, MAP_ON("paths"), { alias: false }).tables).toEqual(["input_0", "input_1"]);
@@ -292,6 +293,23 @@ describe("autkSourcesFrom", () => {
       expect(drawn("roads", { name: "roads" })).toBe(second);
       expect(drawn("input_1", { name: "roads" })).toBe(second);
       expect(drawn("roads", { mapEditor: { name: "roads" } })).toBe(first);
+    });
+
+    test("a map loads them in the order the Map Editor's own map does, an OSM load's surface first, which bounds the others", () => {
+      const types = ["roads", "surface", "buildings"];
+      const refs = ["table_osm_buildings", "table_osm_roads"];
+      const loaded = (frames: GrammarFrame[], ...more: string[]) => {
+        const spec = MAP_ON(...refs, ...more);
+        return tablesToLoad(autkSourcesFrom(read(...frames), spec).sources, spec).map((table) => table.outputTableName);
+      };
+      const named = types.map((layerType, index) => frame({ fromBundle: true, index, layerType, name: `table_osm_${layerType}` }));
+      expect(loaded(named)).toEqual(["table_osm_surface", "table_osm_roads", "table_osm_buildings"]);
+      const ran = types.map((layerType, index) => shown(`table_osm_${layerType}`, { index, layerType }));
+      expect(loaded(ran)).toEqual(loaded(named));
+      // Handed on by an Autark node under their places, the first of which another input's table has.
+      const on = ran.map((one, index) => ({ ...one, name: `input_${index}`, circle: 1 }));
+      expect(loaded([frame({ fromBundle: true }), ...on], "input_0"))
+        .toEqual(["table_osm_surface", "input_0", "table_osm_roads", "table_osm_buildings"]);
     });
   });
 

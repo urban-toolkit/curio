@@ -1006,6 +1006,8 @@ export function autkSourcesFrom(
   if (read.frames.length === 0) return { sources: [], rasters: [], tables: [], unusable: [] };
 
   const sources: AutkSource[] = [];
+  // Where each goes among them: its frame's place, after the inputs' names.
+  const places = new Map<AutkSource, number>();
   const rasters: AutkRasterInput[] = [];
   const unusable: string[] = [];
   const problems: string[] = [];
@@ -1064,6 +1066,7 @@ export function autkSourcesFrom(
     } else {
       rowsIn += table.rows;
       sources.push(table.source);
+      places.set(table.source, read.frames.indexOf(frame));
     }
   }
 
@@ -1095,18 +1098,24 @@ export function autkSourcesFrom(
 
   // The alias is added only when the document reads it, as the Vega-Lite node
   // attaches geometry only when the spec draws it: in a map, a plot or a pass,
-  // or in a heatmap or a join of its data section.
+  // or in a heatmap or a join of its data section. The first table autk-db
+  // loads bounds the others (`tablesToLoad`), so a table under the name a Map
+  // Editor's map shows it by goes where it does on that map, and an OSM load's
+  // surface, which is known by its name, has that name read or not.
   const refs = new Set([...documentTableRefs(spec), ...sectionInputRefs(spec)]);
-  for (const { frame, also } of [
-    ...read.frames.map((frame) => ({ frame, also: inputOf(frame) })),
-    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name })),
+  for (const { frame, also, shown } of [
+    ...read.frames.map((frame) => ({ frame, also: inputOf(frame), shown: false })),
+    ...read.frames.map((frame) => ({ frame, also: frame.mapEditor?.name, shown: true })),
   ]) {
     const alias = aliasOf(frame, also);
     const key = alias === null ? null : autkTableKey(frame.workspace, alias);
-    if (!alias || !key || !refs.has(key)) continue;
-    const { table, taken } = became.get(frame)!;
+    const kept = became.get(frame);
+    if (!alias || !key || !kept || !(refs.has(key) || (shown && frame.layerType === OSM_SURFACE))) continue;
+    const { table, taken } = kept;
     if ("source" in table) {
-      sources.unshift({ ...table.source, outputTableName: alias });
+      const source = { ...table.source, outputTableName: alias };
+      sources.push(source);
+      places.set(source, shown ? read.frames.indexOf(frame) : -1 - frame.circle);
       if (taken) rowsIn += table.rows;
     } else if ("raster" in table) {
       rasters.unshift({ ...table.raster, outputTableName: alias });
@@ -1118,6 +1127,7 @@ export function autkSourcesFrom(
       }
     }
   }
+  sources.sort((one, other) => places.get(one)! - places.get(other)!);
 
   const prepared: PreparedAutkInput = {
     sources,
