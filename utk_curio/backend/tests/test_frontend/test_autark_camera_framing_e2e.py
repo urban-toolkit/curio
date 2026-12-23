@@ -15,6 +15,11 @@ straight down on its nine blocks, before the camera turned it, and then the
 turn: the map stands where the camera puts that framed view. The map shows
 its camera's view again once the check is over.
 
+A camera that writes a ``center`` opens its map there, wherever its layers are,
+so the check reads such a map as it opens: one centered beside the middle of the
+nine blocks passes, and one centered 2 km east of them, where no framed view
+would show the fault, does not.
+
 The maps need WebGPU, so this test runs on CI's GPU job and fails without an
 adapter.
 
@@ -82,30 +87,44 @@ FLOW = {"dataflow": {
     "edges": [],
 }}
 
+#: Maps of the same blocks that open at their camera's center: about 15 of the
+#: map's metres north of the blocks' middle, and 2 km east of them.
+CENTERED = {"camera-center-map": [-87.6316, 41.8799], "camera-away-map": [-87.607, 41.8799]}
+#: Close enough that the nine blocks take about 86% of a canvas 300 pixels high.
+CENTERED_ZOOM = 16.2
+
 _VIEWS_JS = "(id) => window.__curio_mapViews(id)"
 
 
-def test_a_map_its_camera_turns_is_checked_framed_then_turned_as_its_camera_says(app_frontend, current_server, page):
+def _draw_the_maps(app_frontend, current_server, page, flow: dict, username: str) -> list[str]:
+    """Open *flow*, run each of its maps, bring them in view, and name them."""
     stub_login_and_enter_workflow(
         page,
         frontend_url=app_frontend.base_url,
         backend_url=current_server,
         name="Map camera framing",
-        username="autark_camera_framing",
-        project_name=FLOW["dataflow"]["name"],
-        project_spec=FLOW,
+        username=username,
+        project_name=flow["dataflow"]["name"],
+        project_spec=flow,
     )
     require_owner_view(page)
-    node_locator(page, MAP).wait_for(state="visible", timeout=45000)
+    maps = [node["id"] for node in flow["dataflow"]["nodes"]]
+    node_locator(page, maps[0]).wait_for(state="visible", timeout=45000)
     adapter = webgpu_adapter(page)
     assert adapter, f"drawing an Autark map needs a WebGPU adapter, which CI's GPU job has: {adapter}"
 
-    play_node(page, MAP)
-    status = wait_for_node_settled(page, MAP, node_type="autk-grammar", timeout_ms=120000)
-    detail = read_node_error_text(node_locator(page, MAP)) if status == "error" else ""
-    assert status == "done", f"the map did not draw: {detail}"
-    assert_autark_map_drawn(page, MAP)
-    frame_nodes(page, [MAP])
+    for node in maps:
+        play_node(page, node)
+        status = wait_for_node_settled(page, node, node_type="autk-grammar", timeout_ms=120000)
+        detail = read_node_error_text(node_locator(page, node)) if status == "error" else ""
+        assert status == "done", f"the map did not draw: {detail}"
+    assert_autark_map_drawn(page, maps[0])
+    frame_nodes(page, maps)
+    return maps
+
+
+def test_a_map_its_camera_turns_is_checked_framed_then_turned_as_its_camera_says(app_frontend, current_server, page):
+    _draw_the_maps(app_frontend, current_server, page, FLOW, "autark_camera_framing")
 
     turned = page.evaluate(_VIEWS_JS, MAP)
     assert turned and len(turned) == 1 and turned[0].get("camera"), f"the map's view names no camera: {turned}"
@@ -135,3 +154,25 @@ def test_a_map_its_camera_turns_is_checked_framed_then_turned_as_its_camera_says
     assert moved <= 1e-4 * distance and turned_up <= 1e-5, (
         f"the check left the map at {after[0]}, not at its camera's view {turned[0]}"
     )
+
+
+def test_a_map_its_camera_centers_is_checked_as_it_opens(app_frontend, current_server, page):
+    documents = {
+        node: {**DOCUMENT, "map": {**DOCUMENT["map"], "camera": {"center": center, "zoom": CENTERED_ZOOM}}}
+        for node, center in CENTERED.items()
+    }
+    [node] = FLOW["dataflow"]["nodes"]
+    flow = {"dataflow": {**FLOW["dataflow"], "name": "Map camera center", "nodes": [
+        {**node, "id": map_id, "x": 900 * place, "content": json.dumps(document, indent=2)}
+        for place, (map_id, document) in enumerate(documents.items())
+    ]}}
+    near, away = _draw_the_maps(app_frontend, current_server, page, flow, "autark_camera_center")
+
+    centered = page.evaluate(_VIEWS_JS, near)
+    assert centered and centered[0].get("center"), f"the map's view names no center: {centered}"
+    framing = autark_map_framing(page, near, timeout=30000)
+    assert framing is None, framing
+
+    told = autark_map_framing(page, away, timeout=2000)
+    assert told and "it drew nothing to frame" in told, (
+        f"a map that opens 2 km from its layers is checked as if it showed them: {told}")

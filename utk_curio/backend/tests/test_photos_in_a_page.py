@@ -13,7 +13,8 @@ So what it does is held here:
 - the picture of a tile finer than those recorded, cut from the recorded tile two
   zooms out;
 - that a page with no photo may ask the stack's host alone;
-- what a map should show, and that a canvas that shows something else is told.
+- what a map should show, and that a canvas that shows something else is told;
+- that a map over a photo opens framed on the tiles its dataflow reads.
 """
 
 from __future__ import annotations
@@ -31,13 +32,14 @@ from PIL import Image
 
 from utk_curio.backend.tests._support.tile_sources import TAKEN, autark_asks
 from utk_curio.backend.tests.test_frontend.utils import (
+    AUTK_MAP_MIN_FRAMED_SPAN,
     MapView,
     no_host_but_the_stacks,
     photo_service,
     photos,
     unlike_the_photo,
 )
-from utk_curio.backend.tests.test_frontend.utils.node_drawings import zoom_distance
+from utk_curio.backend.tests.test_frontend.utils.node_drawings import _tiles_framing, zoom_distance
 from utk_curio.backend.tests.test_frontend.utils.photos import CORPUS, PhotoService, _outside_the_stack
 from utk_curio.common.tile_grid import Tile, TileError, tile_at, tile_of_file, tile_of_id, tiles_of_ids
 
@@ -423,6 +425,24 @@ def test_the_view_a_map_has_now_is_read_from_where_its_camera_stands():
     west, north = CORNER.metres[0], CORNER.metres[3]
     x, y = standing(30, high / 2).pixel(west, north)
     assert (x, y) == (pytest.approx(WIDE / 2 - 30 / (opened.metres / 2), abs=0.01), pytest.approx(HIGH / 2, abs=0.01))
+
+
+@pytest.mark.parametrize("zoom, north, why", [
+    (17.5, 0, None),
+    (16, 0, "a speck under 75% of it"),
+    (19, 0, "cut by the canvas's edges on every side it fills"),
+    (17.5, 40, "cut by the canvas's edges on every side it fills"),
+], ids=["framed", "too far", "too close", "beside"])
+def test_a_map_over_a_photo_is_framed_when_the_tiles_its_dataflow_reads_are(zoom, north, why):
+    """The photo fills the canvas at any view, so the tiles' box tells: here the
+    16 around the corner, under a camera *north* pixels north of it."""
+    view = MapView.zoomed(_corner(), zoom, WIDE, HIGH)
+    high = zoom_distance(zoom, {"crs": "EPSG:3395", "height": HIGH, "fovy": math.radians(45)})
+    here = [0, north * view.metres]
+    seen = {"eye": [*here, high], "lookAt": [*here, 0], "origin": [view.x, view.y]}
+    tiles = [Tile(19, x, y) for x in range(134528, 134532) for y in range(194864, 194868)]
+    told = _tiles_framing("the map", [seen], [WIDE, HIGH], tiles, min_span=AUTK_MAP_MIN_FRAMED_SPAN)
+    assert told is None if why is None else why in (told or "")
 
 
 def test_the_view_of_a_map_that_does_not_look_straight_down_is_refused():

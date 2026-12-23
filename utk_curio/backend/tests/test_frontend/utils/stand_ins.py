@@ -185,6 +185,15 @@ def tiles_read(spec: dict) -> list[Tile]:
     return list(read)
 
 
+def tiles_under(spec: dict, view: dict) -> list[Tile]:
+    """The map tiles the nodes of *spec*'s dataflow read (:func:`tiles_read`) of
+    the photo that *view*, a map of one of its documents, is drawn over: none
+    for a map whose basemap names no input, or where no photo is declared."""
+    from utk_curio.backend.app.agents.domain.contracts import autk_map_tiles_input
+
+    return tiles_read(spec) if autk_map_tiles_input(view) and declared_photo(spec) is not None else []
+
+
 @contextlib.contextmanager
 def photo_tiles_planted(backend_url: str, source: str, resource: str, tiles: Iterable[Tile]) -> Iterator[None]:
     """*tiles* of the photo *resource* of the source in the folder *source*,

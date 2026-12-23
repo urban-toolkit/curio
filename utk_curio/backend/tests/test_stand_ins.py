@@ -28,7 +28,7 @@ from utk_curio.backend.tests._support import tile2net_answers
 from utk_curio.backend.tests._support.tile_service import picture_of
 from utk_curio.backend.tests._support.tile_sources import autark_asks
 from utk_curio.backend.tests._unit_fixtures import app, client, db, tmp_curio, user_and_token  # noqa: F401 - fixtures
-from utk_curio.backend.tests.test_frontend.utils import declared_photo, sandbox, stand_ins, tiles_read
+from utk_curio.backend.tests.test_frontend.utils import declared_photo, sandbox, stand_ins, tiles_read, tiles_under
 from utk_curio.backend.tests.test_frontend.utils.photos import PhotoService
 from utk_curio.backend.tests.test_frontend.workflow_spec import parse_workflow_dict
 from utk_curio.backend.tests.test_photos_in_a_page import Page
@@ -81,6 +81,15 @@ def test_the_tiles_read_are_those_a_nodes_code_names(named):
 def test_a_tile_that_several_nodes_read_is_planted_once():
     read = tiles_read(_dataflow(*NAMED.values(), 'input_0, tiles=["19/134512/194864"], zoom=19'))
     assert sorted(tile.tile_id for tile in read) == sorted([*SIXTEEN, "19/134512/194864"])
+
+
+def test_the_tiles_under_a_map_are_those_read_of_the_photo_its_basemap_draws():
+    spec = _dataflow(NAMED["a tag"])
+    over_the_photo = {"basemap": {"source": {"urlTemplate": "[!! input_0 !!]", "attribution": ""}}, "layerRefs": []}
+    assert sorted(tile.tile_id for tile in tiles_under(spec, over_the_photo)) == sorted(SIXTEEN)
+    assert tiles_under(spec, {"layerRefs": []}) == []
+    spec["dataflow"]["datasets"] = []
+    assert tiles_under(spec, over_the_photo) == []
 
 
 def test_a_node_whose_run_gets_no_tiles_is_named_before_a_page_opens():
