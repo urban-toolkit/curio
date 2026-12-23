@@ -3,17 +3,14 @@
 Duplicate, and a save of a dataflow someone else shared, bring the original's
 saved outputs into the copying account's Data Catalog under the names the
 original's runs gave them (``test_datasets/test_save_a_copy_outputs.py``).
-Those runs' rows stay in the sandbox's store, each node's last for as long as
-the original has the node, and a kept session reads any kept run's row before
-a saved file. So what reads such an output on the copy, a play, a dashboard
-viewer's step or an agent's try, reads it in a session that sees no such row,
-and what it makes goes to the kept session it is kept or forgotten by
-(``node_exec._input_access``).
+What reads such an output on the copy, a play, a dashboard viewer's step or an
+agent's try, reads it from the copy's own file, and what it makes goes to the
+kept session it is kept or forgotten by (``node_exec._input_access``).
 
 Load's output is the one saved. Draw, pinned, has a Period, and two pinned
 charts show Below and Mix, which reads Load beside Draw. The sandbox is its
-own routes in this process. The copy's file is given other rows than the
-original's, so whatever read the original's shows it.
+own routes in this process. The copy's file is given rows of its own, so what
+a node made says which file it read.
 """
 from __future__ import annotations
 
@@ -221,10 +218,9 @@ def test_a_widget_that_reads_a_copys_output_reads_its_file(copied):
 
 
 @pytest.mark.parametrize("theirs_too", [False, True])
-def test_a_visitors_step_on_a_copy_reads_no_other_dataflows_output(client, copied, sandbox, theirs_too):
-    """guard: node code can name any output in a wrapper it returns, one
-    another dataflow's run kept beside the one the copy came with. The step
-    below such a wrapper does not run."""
+def test_a_visitors_step_below_a_wrapper_runs_when_all_it_names_is_the_copys(client, copied, sandbox, theirs_too):
+    """guard: and does not run when the wrapper names another dataflow's
+    output too."""
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     theirs = save_to_duckdb(pd.DataFrame({"n": [777]}), node_id="n", session_id=new_session_id())

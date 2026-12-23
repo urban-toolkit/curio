@@ -1101,10 +1101,10 @@ def _reads_a_foreign_wrapper(session_token, access: _InputAccess) -> bool:
 def _reads_what_a_copy_came_with(session_token, access: _InputAccess) -> bool:
     """Whether a run in a kept session of its own that is not kept, a
     dashboard viewer's step or an agent's try, reads a saved output its
-    dataflow came with as a copy. It has the name the original's run gave it,
-    whose row a kept session reads before the copy's own file. Never one that
-    reads what is not its dataflow's (:func:`_reads_a_foreign_wrapper`), or
-    may, nor one of more inputs than a request resolves."""
+    dataflow came with as a copy, under the name the original's run gave it:
+    it then reads each of those from the copy's own file
+    (:func:`_input_access`). A run :func:`_reads_a_foreign_wrapper` is for is
+    not one, nor is one of more inputs than a request resolves."""
     from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import made_by_a_kept_run
     from utk_curio.backend.app.runs import kept
     from utk_curio.common.kept_sessions import is_kept_session

@@ -157,9 +157,9 @@ class ExecReadsKeptInputTestCase(unittest.TestCase):
             staging.stage_input(art_id, scratch, session_id="the-tabs-sign-in")
 
     def copied_output(self):
-        """A saved output a copy of a dataflow came with: its name, which a
-        row of the original's kept run has too, and the grant of the copy's
-        own file, which holds other rows."""
+        """A saved output a copy of a dataflow came with: its name, the one
+        the original's kept run gave it, and the grant of the copy's own file,
+        given other rows here."""
         art_id, _session = self.kept_output()
         path = Path(self._tmp.name) / "copys.parquet"
         pd.DataFrame({"n": [10, 20]}).to_parquet(path)
@@ -170,7 +170,6 @@ class ExecReadsKeptInputTestCase(unittest.TestCase):
         return parsers.describe_session_artifacts([session])[session]["ids"]
 
     def test_a_run_on_a_copy_reads_its_file_and_stores_its_output_in_its_kept_session(self):
-        """Its kept session would read the original's row."""
         art_id, saved = self.copied_output()
         session = new_session_id()
 
