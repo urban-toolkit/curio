@@ -86,6 +86,7 @@ import {
 } from "./collab/docContext";
 import { HISTORY_CHANGED_EVENT } from "./history/serverHistory";
 import { EDITOR_REQUESTS_CHANGED_EVENT } from "../services/editorRequests";
+import { RUN_STARTED_EVENT } from "../services/runs/runsApi";
 import { remoteCursorStyle } from "./collab/presence";
 import { useAgentsWriting } from "./collab/agentHolds";
 import { AGENT_CHAT_CHANGED_EVENT, AGENT_TURN_EVENT } from "./agents/turnAsks";
@@ -241,6 +242,7 @@ export interface CollabContextValue {
      * (``events.py``, ``roles.py``), ``connection_dropped``
      * (``dataflow_docs.py``), ``history_changed`` (``history.py``),
      * ``editor_requests_changed`` (``projects/editor_requests.py``),
+     * ``run_started``, a program's run (``runs/routes.py``),
      * ``agent_turn``, each event of an agent's chat turn, and
      * ``agent_chat_changed``, an agent's chat the server changed outside
      * its turns' own events (both ``turns/turn_jobs.py``), which only the
@@ -286,6 +288,7 @@ const REMOTE_EVENTS = [
     AGENT_TURN_EVENT,
     AGENT_CHAT_CHANGED_EVENT,
     ATTACHMENTS_CHANGED_EVENT,
+    RUN_STARTED_EVENT,
 ] as const;
 
 export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({

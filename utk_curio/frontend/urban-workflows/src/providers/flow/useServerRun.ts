@@ -8,7 +8,8 @@
 // through usePlayAll once the server's part has ended, each reported to the run.
 //
 // A canvas opened later shows the outputs of the dataflow's last run, follows
-// it if it is still going, and offers to finish it when it waits for a tab.
+// it if it is still going, and offers to finish it when it waits for a tab. An
+// open canvas follows the same way a run a program starts (`followStarted`).
 import React, { useEffect, useRef, useState } from "react";
 import type { Node, ReactFlowInstance } from "reactflow";
 import type { useToastContext } from "../ToastProvider";
@@ -84,7 +85,7 @@ type PlayNodes = (
 
 export function useServerRun({
     reactFlow, setNodes, showToast, keepDataflow, applyNewOutput, setOutputs,
-    hydrateRestoredOutputs, markNodeErroredRef, playNodes, playAllStateRef,
+    hydrateRestoredOutputs, markNodeExecutedRef, markNodeErroredRef, playNodes, playAllStateRef,
     emittedForInputRef, outputsRef, workflowNameRef, nodeExecProv, flushInstallSyncRef,
     surfaceInstallWarnings, outcomes, onRunEnded,
 }: {
@@ -98,6 +99,7 @@ export function useServerRun({
     applyNewOutput: (output: IOutput) => void;
     setOutputs: (fnOrValue: ((prev: IOutput[]) => IOutput[]) | IOutput[]) => void;
     hydrateRestoredOutputs: (restored: IOutput[], edges?: readonly any[]) => void;
+    markNodeExecutedRef: React.MutableRefObject<(nodeId: string) => void>;
     markNodeErroredRef: React.MutableRefObject<(nodeId: string) => void>;
     playNodes: PlayNodes;
     playAllStateRef: React.MutableRefObject<PlayAllState | null>;
@@ -129,6 +131,8 @@ export function useServerRun({
     // Between the click and the run's answer: the wait for the server to hold
     // this tab's changes, then the start.
     const startingRef = useRef<{ stopped: boolean } | null>(null);
+    // The run of a program's this tab was last told of, on the open dataflow.
+    const toldRunRef = useRef<string | null>(null);
 
     // ── What reaches a node ──────────────────────────────────────────────
 
@@ -136,7 +140,7 @@ export function useServerRun({
     // passes none (a test) gets this hook's own.
     const own = useStepOutcomes({
         reactFlow, setNodes, applyNewOutput, setOutputs, hydrateRestoredOutputs,
-        markNodeErroredRef, workflowNameRef, nodeExecProv,
+        markNodeExecutedRef, markNodeErroredRef, workflowNameRef, nodeExecProv,
     });
     const { showOnNode, showResult, showSkipped } = outcomes ?? own;
 
@@ -476,6 +480,7 @@ export function useServerRun({
     const detachRun = () => {
         if (startingRef.current) startingRef.current.stopped = true;
         startingRef.current = null;
+        toldRunRef.current = null;
         const run = followedRef.current;
         if (run) stopFollowing(run, { stopped: false });
         else setServerRunActive(false);
@@ -506,11 +511,25 @@ export function useServerRun({
         if (record.status === "needs_canvas") offerFinish(record.id);
     };
 
+    /**
+     * A program started *runId* on the open dataflow (`RUN_STARTED_EVENT`):
+     * follow it, ended meanwhile or not, unless this tab started it itself.
+     */
+    const followStarted = async (runId: string) => {
+        toldRunRef.current = runId;
+        const record = await runsApi.get(runId).catch(() => null);
+        const run = followedRef.current;
+        if (!record || toldRunRef.current !== runId || startingRef.current || run?.startedHere
+            || run?.runId === runId || endedRunRef.current === runId) return;
+        if (run) stopFollowing(run, { stopped: false });
+        attach(record, { startedHere: false });
+    };
+
     // Leaving the canvas stops following; the run goes on.
     useEffect(() => () => {
         const run = followedRef.current;
         if (run) { run.done = true; run.controller.abort(); }
     }, []);
 
-    return { serverRunActive, startRun, stopRun, detachRun, attachLatestRun };
+    return { serverRunActive, startRun, stopRun, detachRun, attachLatestRun, followStarted };
 }

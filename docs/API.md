@@ -2,7 +2,7 @@
 
 A script, a notebook or a coding agent can build a dataflow: make it, add nodes and their code, connect them, run them and read what they return. A canvas that has the dataflow open shows each change as it is made.
 
-This guide is for a Curio on your own computer, started without `--deploy`. Its code is Python and needs nothing installed. Run the parts in order.
+Run this guide's code on the computer Curio runs on, your own or a server. It is Python and needs nothing installed. Run the parts in order.
 
 ## Connect
 
@@ -28,6 +28,8 @@ token = ask("POST", "/api/auth/signin/auto-guest", {})["token"]
 
 5002 is the port of Curio's backend (`--backend-port`).
 
+On a Curio with accounts, sign in with yours: in the last line, ask `/api/auth/signin` with `{"identifier": "<username>", "password": "<password>"}`.
+
 ## Make a dataflow
 
 ```python
@@ -39,7 +41,7 @@ dataflow = made["id"]
 print(f"http://localhost:8080/dataflow/{dataflow}")
 ```
 
-Open the address it prints to follow the rest on the canvas.
+Open the address it prints to follow the rest on the canvas, with the server's name for `localhost` when Curio runs on one.
 
 ## Add nodes and code
 
@@ -86,7 +88,7 @@ rows = ask("GET", f"/api/projects/{dataflow}/outputs/get-preview?fileName={outpu
 print(rows)  # {'roof': ['B'], 'area': [340]}
 ```
 
-An open canvas shows the run once you reload the page. Charts and maps draw when the dataflow is open. A run that ends as `needs_canvas` has steps only a browser can run: open the dataflow and click **Finish run**.
+Your open canvas shows the run as it goes, and draws its charts and maps. A run that ends as `needs_canvas` has steps only a browser can run: open the dataflow and click **Finish run**.
 
 ## What a change does
 
@@ -116,7 +118,7 @@ An open canvas shows the run once you reload the page. Charts and maps draw when
 | `POST /api/dataflows/<id>/datasets/install` | Adds a dataset: `{"datasetId"}` |
 | `POST /api/projects/<id>/runs` | Runs it, or with `{"target": "<node id>"}` a node and those it reads from |
 | `GET /api/runs/<run id>` | Reads a run and its steps |
-| `POST /api/runs/<run id>/cancel` | Stops a run |
+| `POST /api/runs/<run id>/cancel?dataflow=<id>` | Stops a run |
 | `GET /api/projects/<id>/outputs/get-preview?fileName=<outputPath>` | Reads what a step returned, the first 100 rows of a table |
 
 They are the calls Curio's own canvas makes, and a new release can change them.
