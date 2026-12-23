@@ -5,10 +5,10 @@ A router joins two lines only at a point both hold as a corner, so a sound
 network is one whose lines share a corner wherever they meet. The problems, in
 the order they are numbered:
 
-- ``end``: an end on no other line and within the tolerance of one that its own
-  line does not already meet there, as a short path meets the line it comes
-  from and a line that goes past another meets that one. Two ends that face
-  each other count once.
+- ``end``: an end on no other line, within the tolerance of one, and not joined
+  to that one by the lines within twice the tolerance that lie on each other: a
+  short path is joined to the line it comes from, and a line drawn past its
+  junction to those that meet there. Two ends that face each other count once.
 - ``crossing``: two lines cross inside both, and share no corner there.
 - ``touch``: another line's end lies on the line, which holds no corner at that
   very point: one for the line, however many end on it. Ends that lie on each
@@ -60,6 +60,8 @@ _CORNER = 1e8
 _LONG_SIDE = {False: 500.0, True: 0.004}
 #: How many lines are looked up at a time (:func:`_pairs`).
 _AT_A_TIME = 500
+#: How many ends' surroundings are held at a time (:func:`_joined_within`).
+_ENDS_AT_A_TIME = 100
 
 
 class TooDense(Exception):
@@ -247,7 +249,7 @@ class Network:
 def problems(network: Network, tolerance: float) -> dict:
     """``{"problems", "openEnds", "lines"}``: the problems of *network* at
     *tolerance* metres, in the order they are numbered; how many ends are near
-    no line but the one they come from, those at the edge of its bounds left
+    no line but those they are joined to, those at the edge of its bounds left
     out; and how many lines the problems name, but for the line a part is
     nearest to. A problem names its lines by their place: ``line``, ``to`` and
     ``lines``. Raises :class:`TooDense`."""
@@ -403,32 +405,29 @@ def _ends(network: Network, tree, tolerance: float, twins: dict, going, edge, gr
     end, line = _pairs(tree, points, "dwithin", distance=tolerance)
     others = line != whose[end]
     end, line = end[others], line[others]
-    apart = shapely.distance(points[end], network.metres[line])
-    # The stretch of its own line around each end: where that meets the other
-    # line, the end comes from it or passed it, and is not short of it.
-    around = shapely.intersection(network.metres[whose], shapely.buffer(points, tolerance))
-    short = np.flatnonzero(apart > ON_A_LINE)
-    comes_from = np.zeros(len(end), dtype=bool)
-    comes_from[short] = shapely.distance(around[end[short]], network.metres[line[short]]) <= ON_A_LINE
-    end, line, apart = end[~comes_from], line[~comes_from], apart[~comes_from]
-    near_none = np.ones(len(points), dtype=bool)
-    near_none[end] = False
-    open_ends = int((near_none & ~edge[network.ends]).sum())
-
+    own, apart = whose[end], shapely.distance(points[end], network.metres[line])
     # Nothing is said of how a line and its double meet.
-    own = whose[end]
     one_way = np.array([a * len(network) + b for a, b in twins], dtype=np.int64)
-    apart_ones = ~np.isin(own * len(network) + line, one_way) & ~np.isin(line * len(network) + own, one_way)
-    end, line, own, apart = end[apart_ones], line[apart_ones], own[apart_ones], apart[apart_ones]
-    on = apart <= ON_A_LINE
+    double = np.isin(own * len(network) + line, one_way) | np.isin(line * len(network) + own, one_way)
+    on = (apart <= ON_A_LINE) & ~double
     for a, b in zip(own[on].tolist(), line[on].tolist()):
         groups.join(a, b)
     on_one = np.zeros(len(points), dtype=bool)
     on_one[end[on]] = True
+    short = ~double & ~on_one[end] & ~going[own]
+    near_none = np.ones(len(points), dtype=bool)
+    near_none[end[apart <= ON_A_LINE]] = False
+
+    # An end joined near by to a line is not short of it, nor counted as near it.
+    asked = np.flatnonzero(short | near_none[end])
+    joined = np.zeros(len(end), dtype=bool)
+    joined[asked] = _joined_within(network, tree, points, end[asked], line[asked], 2 * tolerance)
+    short &= ~joined
+    near_none[end[~joined]] = False
+    open_ends = int((near_none & ~edge[network.ends]).sum())
 
     # The nearest line of each end that lies on none, one that stays first.
     nearest: dict = {}
-    short = ~on_one[end] & ~going[own]
     for at in np.lexsort((line, apart, going[line], end)).tolist():
         if short[at]:
             nearest.setdefault(int(end[at]), (int(line[at]), float(apart[at])))
@@ -444,6 +443,44 @@ def _ends(network: Network, tree, tolerance: float, twins: dict, going, edge, gr
     end, line = end[lying], line[lying]
     bare = ~network.holds(line, network.corner[network.ends[end]])
     return ends, _touches(network, end.tolist(), line.tolist(), bare.tolist()), open_ends
+
+
+def _joined_within(network: Network, tree, points, end, line, within: float):
+    """Whether each of the ends *end* is joined to the line beside it in *line*
+    within *within* metres of that end: of the pieces the lines have in that
+    circle, those that lie on each other lead from the one that holds the end
+    to the one of that line nearest it. A line that leaves the circle and
+    comes back has two pieces there."""
+    import shapely
+
+    ends, joined = np.unique(end), [np.empty(0, dtype=np.int64)]
+    for start in range(0, len(ends), _ENDS_AT_A_TIME):
+        some = ends[start:start + _ENDS_AT_A_TIME]
+        circles = shapely.buffer(points[some], within)
+        shapely.prepare(circles)
+        at, near = tree.query(circles, predicate="intersects")
+        # Only a line that goes past the circle is cut to it.
+        lines = network.metres[near]
+        past = ~shapely.contains_properly(circles[at], lines)
+        lines[past] = shapely.intersection(lines[past], circles[at[past]])
+        pieces, of = shapely.get_parts(lines, return_index=True)
+        # Of a line that only touches the circle a point is left.
+        kept = shapely.get_dimensions(pieces) == 1
+        pieces, at, near = pieces[kept], at[of[kept]], near[of[kept]]
+        apart = shapely.distance(pieces, points[some[at]])
+        reached = apart <= ON_A_LINE
+        last = np.flatnonzero(reached)
+        while len(last):
+            rest = np.flatnonzero(~reached)
+            of_each = shapely.multilinestrings(pieces[last], indices=at[last], out=np.full(len(some), None))
+            shapely.prepare(of_each)
+            last = rest[shapely.dwithin(of_each[at[rest]], pieces[rest], ON_A_LINE)]
+            reached[last] = True
+        # The piece of each line nearest the end.
+        pair, order = some[at] * len(network) + near, np.argsort(apart, kind="stable")
+        nearest = order[np.unique(pair[order], return_index=True)[1]]
+        joined.append(pair[nearest[reached[nearest]]])
+    return np.isin(end * len(network) + line, np.concatenate(joined))
 
 
 def _faces_an_earlier_end(network: Network, nearest: dict, index: int, mine: int) -> bool:

@@ -873,8 +873,8 @@ the sidewalk network", and it finds the places where they do not. Its reply show
 a card, such as "Network check: 19 problems in 39 lines", with how many there are
 of each of five kinds:
 
-- **Ends that stop short**: a line ends within 3 m of another and does not reach
-  it.
+- **Ends that stop short**: a line ends within 3 m of another, does not reach it,
+  and is joined to it nowhere within 6 m.
 - **Crossings with no shared corner**: two lines cross and have no corner in
   common there, so no route turns from one to the other.
 - **Ends on a line with no corner there**: a line ends on another that has no
