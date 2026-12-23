@@ -185,6 +185,10 @@ class KeptStepOutput(db.Model):
     # goes once no entry and no saved output names it
     # (``kept.forget_kept_media``). Empty for one that read none.
     media_folders = db.Column(db.Text, nullable=True)
+    # What made it, each of its inputs by what made that one (``kept.made_from``),
+    # by which a reopened dataflow tells whether anything changed since. Empty
+    # for a viewer's, and for one kept before outputs recorded it.
+    made_from = db.Column(db.String(64), nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=naive_utc_now)
     used_at = db.Column(db.DateTime, nullable=False, default=naive_utc_now)
     # When a later run of the same step replaced it (``kept.keep``), or None.

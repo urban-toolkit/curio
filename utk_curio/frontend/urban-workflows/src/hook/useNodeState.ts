@@ -5,7 +5,7 @@ import { Starter, useStarterContext } from '../providers/StarterProvider';
 import { useUserContext } from '../providers/UserProvider';
 import { useFlowContext } from '../providers/FlowProvider';
 import { reportFromNodeOutput, reportNodeRuntime } from '../services/nodeRuntimeReport';
-import { runKeyOf } from '../utils/references/runKeys';
+import { OUT_OF_DATE, runKeyOf } from '../utils/references/runKeys';
 import { noteCodeEdit } from '../utils/references/codeEdits';
 
 export interface NodeOutput {
@@ -96,8 +96,9 @@ export function useNodeState(data: any, nodeType: NodeTemplateId) {
     // reporting from it covers Vega, Autark, the pool, the simple
     // view, the spatial join, the export and the render boundary at once — and
     // a kind added later is covered by construction. Fire and forget: nothing
-    // is awaited, a repeat is deduplicated, and a failed report is silent.
-    const report = reportFromNodeOutput(output, {
+    // is awaited, a repeat is deduplicated, and a failed report is silent. A
+    // restored result that is out of date says nothing of the node as it is.
+    const report = output?.runKey === OUT_OF_DATE ? null : reportFromNodeOutput(output, {
       dataflowId: projectId ?? '',
       nodeId: data?.nodeId ?? '',
       code,

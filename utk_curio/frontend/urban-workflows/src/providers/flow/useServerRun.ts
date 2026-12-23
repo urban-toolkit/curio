@@ -494,7 +494,7 @@ export function useServerRun({
     /**
      * A canvas just opened *projectId*: follow its last run if it still goes,
      * and offer to finish it if it waits for a tab. What a finished run made
-     * came with the load, which shows each node's newest kept result
+     * came with the load, which shows each node's last kept result
      * (`GET /api/projects/<id>?results=last`). The run is this account's
      * own: the owner lists her editors' runs too, whose outputs are theirs.
      */

@@ -1,10 +1,10 @@
 /**
  * What a dataflow opens with. A canvas asks for the results it was left with
  * (`GET /api/projects/<id>?results=last`, `runs/reopen.py`): each node its
- * owner's runs ran shows its newest kept result, and the load builds those
- * nodes as having run. Its last run on the server is then followed only if it
- * still goes or waits for a tab. A dashboard opens with what was saved, and
- * its viewers' runs.
+ * owner's runs ran shows its last kept result, and the load builds those nodes
+ * as having run, told which results something changed since. Its last run on
+ * the server is then followed only if it still goes or waits for a tab. A
+ * dashboard opens with what was saved, and its viewers' runs.
  */
 import React from "react";
 import { render, waitFor } from "@testing-library/react";
@@ -84,7 +84,7 @@ describe("what a dataflow opens with", () => {
     expect(mockLoadTrill).toHaveBeenCalledWith(SPEC, undefined, undefined, {
       load: "1700000000000_deadbeef",
       count: "1700000000001_feedf00d",
-    });
+    }, { outOfDate: new Set() });
     expect(mockHydrateRestoredOutputs).toHaveBeenCalledWith(
       [
         { nodeId: "load", output: { path: "1700000000000_deadbeef", dataType: "dataframe" } },
@@ -94,6 +94,21 @@ describe("what a dataflow opens with", () => {
     );
     // Its last run on the server is followed only if it goes on.
     expect(mockAttachLatestRun).toHaveBeenCalledWith(ROUTE_ID);
+  });
+
+  it("on a canvas: a result something changed since too, told apart", async () => {
+    mockLoadProject.mockResolvedValue({ spec: SPEC, outputs: [OUTPUTS[0], { ...OUTPUTS[1], stale: true }] });
+    renderLoader();
+
+    await waitFor(() => expect(mockHydrateRestoredOutputs).toHaveBeenCalled());
+    expect(mockLoadTrill).toHaveBeenCalledWith(SPEC, undefined, undefined, {
+      load: "1700000000000_deadbeef",
+      count: "1700000000001_feedf00d",
+    }, { outOfDate: new Set(["count"]) });
+    expect(mockHydrateRestoredOutputs.mock.calls[0][0]).toEqual([
+      { nodeId: "load", output: { path: "1700000000000_deadbeef", dataType: "dataframe" } },
+      { nodeId: "count", output: { path: "1700000000001_feedf00d", dataType: "int" } },
+    ]);
   });
 
   it("on a dashboard: what was saved, and no run of the canvas's", async () => {

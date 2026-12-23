@@ -260,7 +260,7 @@ def get_project(project_id: str):
 def get_shared_project(project_id: str):
     """The dataflow for anyone who opens its link. With ``?results=last``, an
     editor the owner invited, signed in, gets it as his canvas left it, each
-    node his runs ran showing his newest kept result; anyone else gets its
+    node his runs ran showing his last kept result; anyone else gets its
     saved outputs."""
     from utk_curio.backend.app.users.dependencies import get_current_user
 

@@ -81,7 +81,7 @@ export type CreateCodeNodeOptions = {
     sharedSelections?: Record<string, unknown>;
     // #407: a node whose saved output a project load restored mounts as having
     // run: the output it shows, and the source that produced it.
-    output?: { code: string; content: string };
+    output?: { code: string; content: string; runKey?: string };
     executedCode?: string;
 };
 

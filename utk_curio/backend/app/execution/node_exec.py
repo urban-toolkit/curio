@@ -726,13 +726,16 @@ class _KeptRun:
     """The kept session a run of a saved dataflow runs in, whose run it is
     (*made_by*: its owner's, or an invited editor's, whose outputs are his
     alone), whether what an owner's run reads is hers alone
-    (``kept.OWNER_ONLY``), and the dataflow its output is kept on: the run's,
-    or a hosted guest's own copy of it (:func:`_hosted_guests_play`)."""
+    (``kept.OWNER_ONLY``), the dataflow its output is kept on: the run's,
+    or a hosted guest's own copy of it (:func:`_hosted_guests_play`), and what
+    made each output it reads that a kept run made, by name
+    (``kept.made_from``)."""
 
     session_id: str
     private: bool
     made_by: str = "owner"
     kept_on: str = ""
+    made: dict = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -814,7 +817,8 @@ def _kept_run(
     reach one. A saved output is read from the store first, so a name its
     manifest records that a kept run made, and the caller's runs did not
     keep, is not one: the sandbox would read that run's artifact, whoever's
-    it is.
+    it is. One the owner's runs of the dataflow kept is, for an editor's run,
+    which reads the dataflow's saved outputs anyway.
 
     The caller's kept outputs are those kept on *kept_on*: the dataflow, or a
     hosted guest's own copy of it (:func:`_hosted_guests_play`). None, for a
@@ -834,25 +838,20 @@ def _kept_run(
         return None
     if len(names) > MAX_SAVED_INPUTS:
         return None
-    private = maker == kept.MADE_BY_EDITOR
+    private, made = maker == kept.MADE_BY_EDITOR, {}
     for name in names:
         entry = _own_kept_entry(maker, kept_on, user, name)
         if entry is not None:
             private = private or entry.private_to is not None
-        elif name not in saved_inputs or (
-            made_by_a_kept_run(name) and not _saved_from_the_owners_run(maker, run.dataflow_id, name)
-        ):
+        elif name not in saved_inputs:
             return None
-    return _KeptRun(session_id=new_session_id(), private=private, made_by=maker, kept_on=kept_on)
-
-
-def _saved_from_the_owners_run(maker: str, dataflow_id: str, name: str) -> bool:
-    """Whether *name*, a saved output of *dataflow_id*, is one the owner's
-    runs of it kept, for an editor's run: the dataflow's own output, which
-    the editor reads anyway, so his kept session may read its artifact."""
-    from utk_curio.backend.app.runs import kept
-
-    return maker == kept.MADE_BY_EDITOR and kept.owner_entry(dataflow_id, name) is not None
+        else:
+            if maker == kept.MADE_BY_EDITOR:
+                entry = kept.owner_entry(run.dataflow_id, name)
+            if entry is None and made_by_a_kept_run(name):
+                return None
+        made[name] = entry.made_from if entry is not None else None
+    return _KeptRun(session_id=new_session_id(), private=private, made_by=maker, kept_on=kept_on, made=made)
 
 
 def _writes_dataflow_id(user, run: NodeRun) -> str | None:
@@ -912,7 +911,9 @@ def _forget_run_folder(run: NodeRun, user_key: str | None, media_dir: str | None
         media_dirs.forget_kept(user_key, [name])
 
 
-def _step_key_of(user, run: NodeRun, *, language: str, owners=None, dataset_paths: dict | None = None) -> str:
+def _step_key_of(
+    user, run: NodeRun, *, language: str, owners=None, dataset_paths: dict | None = None, made: dict | None = None,
+) -> tuple[str, str]:
     """The key *run*'s output is kept under, built as a dashboard viewer's
     step builds it (``runs/viewer.py``, ``kept.call_key``): the call it makes
     (its code, its engine, its input and its wired circles); the packages of
@@ -920,16 +921,21 @@ def _step_key_of(user, run: NodeRun, *, language: str, owners=None, dataset_path
     (``kept.packages_key``, *owners* :func:`owners_packages_for`); and the
     datasets its code reads, from *dataset_paths* when its run resolved them.
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
-    request that may reuse looks up (:func:`_reused`)."""
+    request that may reuse looks up (:func:`_reused`). With it, what makes
+    that output (``kept.made_from``), *made* what made its inputs."""
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.runs import kept
 
     runner = _user_dir_key(user)
     owner = owners.store_key if owners is not None else runner
     call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
-    return kept.call_key(
-        call, packages=kept.packages_key(owner, runner), node_type=run.node_type,
-        datasets=kept.datasets_read(run.code, run.dataflow_id, user, paths=dataset_paths),
+    datasets = kept.datasets_read(run.code, run.dataflow_id, user, paths=dataset_paths)
+    return (
+        kept.call_key(call, packages=kept.packages_key(owner, runner), node_type=run.node_type, datasets=datasets),
+        kept.made_from(
+            call, packages=kept.packages_named(f"{run.node_type} {run.code}", owner, runner),
+            node_type=run.node_type, datasets=datasets, made=made,
+        ),
     )
 
 
@@ -963,10 +969,12 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             print(f"[node_exec] kept no output of node {run.node_id}: the record of a saved output it read "
                   "could not be read now", flush=True)
             return
-        key = _step_key_of(user, run, language=language, owners=owners, dataset_paths=dataset_paths)
+        key, made_from = _step_key_of(
+            user, run, language=language, owners=owners, dataset_paths=dataset_paths, made=kept_run.made,
+        )
         kept.keep(
             kept_on, run.node_id, key, kept_run.session_id, output,
-            private_to=private_to, made_by=kept_run.made_by,
+            private_to=private_to, made_by=kept_run.made_by, made_from=made_from,
             media_folders=folders,
             media_bytes=_run_folder_bytes(user, media_dir),
         )
@@ -1244,7 +1252,7 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
 
     kept_run = access.kept_run
     try:
-        key = _step_key_of(user, run, language=language, owners=owners)
+        key, _made_from = _step_key_of(user, run, language=language, owners=owners)
         reply = kept.kept_reply(
             kept_run.kept_on or run.dataflow_id, key, kept.reader_of(kept_run.made_by, getattr(user, "id", None)),
             made_by=kept_run.made_by, node_id=run.node_id,

@@ -14,6 +14,10 @@ their results changed: the loader played again as it was leaves the printing
 node's result in use for a Play of the node below, after a reopen too, and
 the loader played with other code has that Play make it again.
 
+A dataflow opened again shows each node the result it was left with, and runs
+nothing: one whose loader ran again as it was, and one whose code changed
+since, whose result is not marked as run.
+
 Run::
 
     CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_run_all_reuse_e2e.py -v
@@ -21,12 +25,16 @@ Run::
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 import pytest
+from playwright.sync_api import expect
 
 from .utils import (
+    _OUTPUT_ARTIFACT_JS,
     SandboxRuns,
+    assert_vega_canvas_rendered,
     node_execution_timeout_ms,
     node_locator,
     play_node,
@@ -36,6 +44,7 @@ from .utils import (
     run_all_and_wait,
     set_node_code,
     stub_login_and_enter_workflow,
+    wait_for_changes_kept,
     wait_for_node_done,
     wait_for_node_run_to_end,
     wait_for_run_guard_released,
@@ -50,10 +59,16 @@ pytestmark = pytest.mark.accounts
 LOADER_ID = "reuse-loader"
 SAYER_ID = "reuse-sayer"
 READER_ID = "reuse-reader"
+CHART_ID = "reuse-chart"
 NODE_TYPE = "curio.builtin/python-computation"
 LOADER_CODE = "import pandas as pd\n\nreturn pd.DataFrame({'n': [1, 2, 3]})\n"
 SAYER_CODE = "print(f'<<said {len(input_0)}>>')\nreturn input_0\n"
 SAID = "<<said 3>>"
+CHART_SPEC = json.dumps({
+    "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
+    "mark": "bar",
+    "encoding": {"x": {"field": "n", "type": "ordinal"}, "y": {"field": "n", "type": "quantitative"}},
+}, indent=2)
 #: How a reused result's output panel begins.
 REUSED = "Reused the result of"
 
@@ -65,6 +80,10 @@ def _node(node_id: str, x: int, content: str) -> dict:
     }
 
 
+def _edge(source: str, target: str) -> dict:
+    return {"id": f"reactflow__edge-{source}out-{target}in", "source": source, "target": target}
+
+
 def _spec() -> dict:
     return {
         "dataflow": {
@@ -73,11 +92,39 @@ def _spec() -> dict:
             "timestamp": 1789193389280,
             "provenance_id": "Run All reuse",
             "nodes": [_node(LOADER_ID, 0, LOADER_CODE), _node(SAYER_ID, 650, SAYER_CODE)],
-            "edges": [{
-                "id": f"reactflow__edge-{LOADER_ID}out-{SAYER_ID}in", "source": LOADER_ID, "target": SAYER_ID,
-            }],
+            "edges": [_edge(LOADER_ID, SAYER_ID)],
         }
     }
+
+
+def _spec_with_a_reader() -> dict:
+    spec = _spec()
+    spec["dataflow"]["nodes"].append(_node(READER_ID, 1300, "return input_0\n"))
+    spec["dataflow"]["edges"].append(_edge(SAYER_ID, READER_ID))
+    return spec
+
+
+def _open_and_run_all(page, app_frontend, current_server, *, name: str, username: str, spec: dict) -> dict:
+    page.emulate_media(reduced_motion="reduce")
+    session = stub_login_and_enter_workflow(
+        page,
+        frontend_url=app_frontend.base_url,
+        backend_url=current_server,
+        name=name,
+        username=username,
+        project_name=name,
+        project_spec=spec,
+    )
+    require_owner_view(page)
+    node_locator(page, READER_ID).wait_for(state="visible", timeout=45000)
+    run_all_and_wait(page, timeout_ms=180000)
+    return session
+
+
+def _reopen(page, app_frontend, project_id: str) -> None:
+    page.goto(f"{app_frontend.base_url}/projects")
+    page.wait_for_load_state("domcontentloaded")
+    page.goto(f"{app_frontend.base_url}/dataflow/{project_id}")
 
 
 def _wait_for_output(page, node_id: str, needle: str, what: str) -> None:
@@ -146,25 +193,11 @@ def test_a_play_reuses_the_results_above_its_node_until_what_made_them_changes(
     current_server: str,
     page,
 ):
-    page.emulate_media(reduced_motion="reduce")
-    spec = _spec()
-    spec["dataflow"]["nodes"].append(_node(READER_ID, 1300, "return input_0\n"))
-    spec["dataflow"]["edges"].append({
-        "id": f"reactflow__edge-{SAYER_ID}out-{READER_ID}in", "source": SAYER_ID, "target": READER_ID,
-    })
-    session = stub_login_and_enter_workflow(
-        page,
-        frontend_url=app_frontend.base_url,
-        backend_url=current_server,
-        name="Play reuse",
-        username="play_reuse_e2e",
-        project_name="Play reuse",
-        project_spec=spec,
+    session = _open_and_run_all(
+        page, app_frontend, current_server,
+        name="Play reuse", username="play_reuse_e2e", spec=_spec_with_a_reader(),
     )
-    require_owner_view(page)
     project_id = session["project"]["id"]
-    node_locator(page, READER_ID).wait_for(state="visible", timeout=45000)
-    run_all_and_wait(page, timeout_ms=180000)
 
     def ran_by_playing(*node_ids: str) -> list[str]:
         """The nodes that ran as each of *node_ids* was played, in order."""
@@ -184,10 +217,39 @@ def test_a_play_reuses_the_results_above_its_node_until_what_made_them_changes(
         "the reader's Play did not make again, and once, the result made from the loader's old code"
     )
 
-    page.goto(f"{app_frontend.base_url}/projects")
-    page.wait_for_load_state("domcontentloaded")
-    page.goto(f"{app_frontend.base_url}/dataflow/{project_id}")
+    _reopen(page, app_frontend, project_id)
     wait_for_node_done(page, READER_ID, node_type=NODE_TYPE, timeout_ms=60000)
     assert ran_by_playing(LOADER_ID, READER_ID) == [LOADER_ID, READER_ID], (
         "reopened, with nothing changed, the reader's Play ran a node above it again"
     )
+
+
+def test_a_reopened_dataflow_shows_each_node_its_last_result_and_runs_nothing(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+):
+    spec = _spec_with_a_reader()
+    spec["dataflow"]["nodes"].append({**_node(CHART_ID, 1950, CHART_SPEC), "type": "curio.builtin/vis-vega"})
+    spec["dataflow"]["edges"].append(_edge(READER_ID, CHART_ID))
+    session = _open_and_run_all(
+        page, app_frontend, current_server, name="Reopened results", username="reopened_results_e2e", spec=spec,
+    )
+    project_id = session["project"]["id"]
+
+    # Played again as it was, the loader names its result anew. The reader's code changes and does not run.
+    assert play_node_and_wait_for_its_run(page, LOADER_ID, node_type=NODE_TYPE) == "done"
+    wait_for_run_guard_released(page, timeout_ms=60000)
+    set_node_code(page, READER_ID, "return input_0.head(1)\n")
+    wait_for_changes_kept(page)
+    left = {node_id: page.evaluate(_OUTPUT_ARTIFACT_JS, node_id) for node_id in (LOADER_ID, SAYER_ID, READER_ID)}
+    assert all(left.values()), f"a node shows no result before the dataflow is left: {left}"
+
+    runs = SandboxRuns(page, session["token"], project_id)
+    _reopen(page, app_frontend, project_id)
+    for node_id, name in left.items():
+        _wait_for_output(page, node_id, name, "The dataflow opened again")
+    assert_vega_canvas_rendered(page, CHART_ID, timeout=90000)
+    for node_id, marks in ((LOADER_ID, 1), (SAYER_ID, 1), (READER_ID, 0)):
+        expect(node_locator(page, node_id).locator('[data-tooltip="Executed"]')).to_have_count(marks, timeout=30000)
+    assert runs.stop() == [], "opening the dataflow again ran a node"

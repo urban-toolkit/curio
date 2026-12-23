@@ -10,7 +10,7 @@ else: alice and carol read under their own sign-ins. None of alice's kept
 outputs reaches his kept session. His kept outputs live their days and are
 bounded by them alone, as alice's are, and a dashboard viewer's run is handed
 none of them through a wrapper. He reopens her dataflow with the results his
-runs kept.
+runs kept, one something changed since marked out of date.
 
 The sandbox is a fake, as in ``test_owner_runs_kept.py``. The tests name only
 what main has, so each fails there at its own assertion.
@@ -362,3 +362,30 @@ def test_an_editor_reopens_her_dataflow_with_the_results_his_runs_kept(client, p
         "bob": _open_shared(client, people.tokens["bob"], project_id),
         "carol": _open_shared(client, people.tokens["carol"], project_id),
     } == {"bob": {"a": made}, "carol": {}}
+
+
+def test_an_editor_reopens_with_what_changed_since_marked_out_of_date(client, people, sandbox):
+    """His own last result, and alice's saved output of a node his runs never
+    ran."""
+    def nodes(last_line=""):
+        return [{"id": node, "type": CODE, "content": _content(node) + last_line} for node in ("a", "b")]
+
+    def opens():
+        resp = client.get(f"/api/projects/{project_id}/shared", query_string={"results": "last"},
+                          headers=auth_headers(people.tokens["bob"]))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        return [(o["node_id"], o["filename"], o.get("stale", False)) for o in resp.get_json()["outputs"]]
+
+    project_id = _alices(client, people, nodes())
+    his = _play_as_the_canvas(client, people.tokens["bob"], project_id, "a")
+    hers = _play_as_the_canvas(client, people.tokens["alice"], project_id, "b")
+    _record_as_saved(people.alice, project_id, {"b": hers})
+    assert sorted(opens()) == [("a", his, False), ("b", hers, False)]
+
+    resp = client.put(f"/api/projects/{project_id}", data=json.dumps({
+        "name": "Street trees",
+        "spec": {"dataflow": {"name": "Street trees", "nodes": nodes("  # edited"), "edges": []}},
+    }), headers=auth_headers(people.tokens["alice"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+
+    assert sorted(opens()) == [("a", his, True), ("b", hers, True)]

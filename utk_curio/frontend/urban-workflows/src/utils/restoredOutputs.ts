@@ -10,6 +10,13 @@ export interface SavedOutputRef {
   node_id: string;
   filename: string;
   data_type?: string;
+  /** Whether something the output was made from changed since. */
+  stale?: boolean;
+}
+
+/** The nodes whose restored output is out of date. */
+export function outOfDateNodes(refs: readonly SavedOutputRef[] | null | undefined): Set<string> {
+  return new Set((refs ?? []).filter((ref) => ref?.stale).map((ref) => ref.node_id));
 }
 
 /** The file each restored node's output is in, by node: those nodes are built as having run. */

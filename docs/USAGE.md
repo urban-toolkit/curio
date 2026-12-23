@@ -623,13 +623,13 @@ saved is saved under its title by its first run.
 
 A dataflow opened while it runs shows the run going on. Opened afterwards, in
 any browser and after signing in again, each code node of your own dataflow
-shows the last result you ran it to, for 7 days, as long as its code, its
-inputs, your packages and the datasets it reads are unchanged; charts and maps
-below it draw from it. A node with no such result shows its saved output, if its
-**Save output dataset** toggle is on. Nodes below an Autark compute node, or
-below an Autark map or plot that also loads data or runs a pass, wait for a
-run. After Curio is upgraded, only saved outputs come back. A dashboard shows
-its saved outputs.
+shows the last result you ran it to, for 7 days, and nothing runs; charts and
+maps below it draw from it. A node whose code, inputs, packages or datasets
+changed since it ran shows that result without the check mark beside its title,
+and the next run makes it again. A node with no such result shows its saved
+output, if its **Save output dataset** toggle is on. An Autark compute node, and
+an Autark map or plot that also loads data or runs a pass, waits for a run,
+unless its output is saved. A dashboard shows its saved outputs.
 
 An invited editor's runs are the editor's own: their results show on the
 editor's canvas, not the owner's, and the dataflow's saved outputs stay those of

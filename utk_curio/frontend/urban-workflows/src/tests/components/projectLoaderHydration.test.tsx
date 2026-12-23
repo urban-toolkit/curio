@@ -153,7 +153,7 @@ describe("restoring saved outputs", () => {
 
     await waitFor(() => expect(mockLoadTrill).toHaveBeenCalled());
     expect(mockLoadTrill).toHaveBeenCalledWith(
-      SPEC, undefined, undefined, { py: OUTPUTS[0].filename },
+      SPEC, undefined, undefined, { py: OUTPUTS[0].filename }, { outOfDate: new Set() },
     );
   });
 
@@ -293,7 +293,7 @@ describe("a dashboard served with its data", () => {
     await waitFor(() => expect(getByTestId("state").textContent).toBe("loaded"));
     expect(mockLoadProject).not.toHaveBeenCalled();
     expect(mockLoadSharedProject).not.toHaveBeenCalled();
-    expect(mockLoadTrill).toHaveBeenCalledWith(SPEC, undefined, undefined, { py: OUTPUTS[0].filename });
+    expect(mockLoadTrill).toHaveBeenCalledWith(SPEC, undefined, undefined, { py: OUTPUTS[0].filename }, { outOfDate: new Set() });
   });
 
   it("falls back to the page's own data when the owner's load fails", async () => {
@@ -305,6 +305,6 @@ describe("a dashboard served with its data", () => {
 
     await waitFor(() => expect(getByTestId("state").textContent).toBe("loaded"));
     expect(mockLoadSharedProject).not.toHaveBeenCalled();
-    expect(mockLoadTrill).toHaveBeenCalledWith(SPEC, undefined, undefined, { py: OUTPUTS[0].filename });
+    expect(mockLoadTrill).toHaveBeenCalledWith(SPEC, undefined, undefined, { py: OUTPUTS[0].filename }, { outOfDate: new Set() });
   });
 });

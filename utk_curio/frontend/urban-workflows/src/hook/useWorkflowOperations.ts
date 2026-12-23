@@ -1643,7 +1643,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
 
         const execStatus: Record<string, "stale" | "executed"> = {};
         for (const o of outputs) {
-            execStatus[o.node_id] = "executed";
+            execStatus[o.node_id] = o.stale ? "stale" : "executed";
         }
         setNodeExecStatus(execStatus);
         // The dataflow opens without each dataset it names whose files could
@@ -1675,7 +1675,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
 
         const execStatus: Record<string, "stale" | "executed"> = {};
         for (const o of outputs) {
-            execStatus[o.node_id] = "executed";
+            execStatus[o.node_id] = o.stale ? "stale" : "executed";
         }
         setNodeExecStatus(execStatus);
 
