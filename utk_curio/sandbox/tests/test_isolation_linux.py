@@ -1786,30 +1786,61 @@ def test_the_starts_trial_place_is_a_zygotes_and_leaves_nothing_behind(isolated_
     assert not os.path.exists(folder), f"the trial's folder {folder} is still there"
 
 
-def test_a_host_limit_on_the_nodes_cgroups_stops_the_starts_trial_place(isolated_in_places):
+@contextlib.contextmanager
+def _a_host_limit_on_the_nodes_cgroups():
     """A cap on how many cgroups the nodes may have, as a host may set on the
-    container's cgroups, stops the run's cgroup the sandbox's start tries,
-    which is how the start knows its runs would get none: ``try_a_place``
-    raises, and leaves nothing behind."""
-    import errno
-
-    from utk_curio.sandbox.isolation import node_cgroups
-
-    nodes = os.path.join(CGROUP_ROOT, "nodes")
-    folder = os.path.join(nodes, str(os.getpid()))
-    limit = os.path.join(nodes, "cgroup.max.descendants")
+    container's cgroups: none can be made while it holds."""
+    limit = os.path.join(CGROUP_ROOT, "nodes", "cgroup.max.descendants")
     with open(limit) as handle:
         before = handle.read().strip()
     with open(limit, "w") as handle:
         handle.write("0")
     try:
-        with pytest.raises(OSError) as caught:
-            node_cgroups.try_a_place(isolated_in_places.limits["memory_mb"])
+        yield
     finally:
         with open(limit, "w") as handle:
             handle.write(before)
+
+
+def test_a_host_limit_on_the_nodes_cgroups_stops_the_starts_trial_place(isolated_in_places):
+    """It stops the run's cgroup the sandbox's start tries, which is how the
+    start knows its runs would get none: ``try_a_place`` raises, and leaves
+    nothing behind."""
+    import errno
+
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    folder = os.path.join(CGROUP_ROOT, "nodes", str(os.getpid()))
+    with _a_host_limit_on_the_nodes_cgroups(), pytest.raises(OSError) as caught:
+        node_cgroups.try_a_place(isolated_in_places.limits["memory_mb"])
     assert caught.value.errno == errno.EAGAIN, caught.value
     assert not os.path.exists(folder), f"the trial's folder {folder} is still there"
+
+
+@pytest.mark.parametrize("reason", ["layout", "places"])
+def test_a_setup_that_failed_as_the_sandbox_started_is_tried_again_for_each_run(
+    request, workspace, monkeypatch, reason
+):
+    """The sandbox's start could not lay out the container's cgroups, or make
+    a run's, and neither can its zygote yet: a node keeps the address-space
+    cap. The next one, once nothing stops it, runs in a place, and only then
+    does the sandbox say its nodes have a cgroup, so a zygote after this one
+    starts with that."""
+    from utk_curio.sandbox.isolation import lifecycle, node_cgroups
+
+    # First: on a host, the layout would move every process of the host.
+    _require_places()
+    node_cgroups.lay_out()
+    failed = (node_cgroups.ADDRESS_SPACE, reason)
+    monkeypatch.setattr(lifecycle, "_laid_out", failed)
+    with contextlib.ExitStack() as running:
+        with _a_host_limit_on_the_nodes_cgroups():
+            config = running.enter_context(_a_live_zygote(request, workspace, monkeypatch))
+            assert _ran_in(config) == "/curio", "a node got a cgroup of its own where none can be made"
+            assert lifecycle.memory_limit() == failed
+        _own_place(_ran_in(config))
+        assert lifecycle.memory_limit() == (node_cgroups.CGROUP, None)
+        assert lifecycle._choose_node_memory(None) == (node_cgroups.CGROUP, None)
 
 
 #: Every cgroup write a node might try: its own limits, joining another
