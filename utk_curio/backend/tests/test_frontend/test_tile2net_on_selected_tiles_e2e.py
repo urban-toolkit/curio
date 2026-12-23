@@ -7,6 +7,7 @@ finds sidewalks on the tiles selected and on no other. Here are:
 
 - the photo, its map and Extract Sidewalks one after the other, as a person uses
   them: tiles selected, one dropped, and the dataflow opened again;
+- tiles selected that do not come with Curio, which it downloads;
 - a run on the server that no page follows;
 - the sidewalks drawn over the photo, on the map that holds the selection;
 - a chart of what Screen Tiles says of each tile, linked to the map;
@@ -18,11 +19,11 @@ finds a straight sidewalk through the middle of each row of tiles, whatever the
 photo shows. Curio's server downloads the weights before any run whose code loads
 the model, so only the last test has that line, and its runs end before it.
 
-No test reaches the photo's service: the page gets the tiles recorded of it, and
-those that Extract Sidewalks runs on come with Curio. How tiles are selected is in
-``test_autark_tile_selection_e2e.py`` and ``test_photo_tiles_select_e2e.py``,
-whose checks this module uses. The maps need WebGPU, so these run on a GPU runner
-(``runner_split.py``).
+No test reaches the photo's service: the page and Curio's server get the tiles
+recorded of it. Those that Extract Sidewalks runs on come with Curio in all tests
+but one. How tiles are selected is in ``test_autark_tile_selection_e2e.py`` and
+``test_photo_tiles_select_e2e.py``, whose checks this module uses. The maps need
+WebGPU, so these run on a GPU runner (``runner_split.py``).
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ import pytest
 from playwright.sync_api import expect
 
 from utk_curio.backend.tests._support.tiny_tile2net import PACKAGE
-from utk_curio.common.tile_grid import Tile
+from utk_curio.common.tile_grid import Tile, tiles_of_ids
 
 from .test_agent_view_pictures_e2e import _node
 from .test_agent_widget_auto_run_e2e import EXECUTED
@@ -105,6 +106,7 @@ from .utils import (
     save_dataflow,
     save_node_closeup,
     set_node_code,
+    take_out_photo_tiles,
     wait_for_node_run_to_end,
     watch_node_run,
 )
@@ -122,6 +124,8 @@ EXTRACT, SCREEN = "tiles-sidewalks", "tiles-screen"
 #: Of the 16 tiles, the one a person drops first, the 15 left, and another of them.
 DROPPED, PICKED = TILES[5], TILES[10]
 KEPT = [tile for tile in TILES if tile != DROPPED]
+#: The 16 tiles north of those, none of which comes with Curio.
+NORTH = tiles_of_ids([Tile(WHOLE.z, WHOLE.x, WHOLE.y - 1).tile_id], TILES[0].z).listed(16)
 
 # ---------------------------------------------------------------------------
 # Tile2Net's nodes
@@ -193,17 +197,20 @@ def _with_tile2net(backend: str, token: str, spec: dict, photo: str | None = Non
 WRITTEN = json.dumps({"map": {"basemap": STARTS_WITH, "layerRefs": []}}, indent=2)
 
 
-def _sidewalks_of_a_photo(backend: str, token: str, name: str, *, document: str = WRITTEN, **settings) -> str:
+def _sidewalks_of_a_photo(
+    backend: str, token: str, name: str, *, document: str = WRITTEN, tiles: tuple = (DROPPED,), **settings,
+) -> str:
     """The id of the new dataflow *name*, with *settings*: the county's photo, the
     map it feeds, which is saved with *document*, Extract Sidewalks, which reads the
     photo from the map and the tiles from its tag, and the node that returns the
     tiles it ran on. The photo is loaded and saved, so the map draws as the dataflow
-    is opened. It opens on the tile DROPPED, the only one the tag holds."""
+    is opened. The tag holds *tiles*, the tile DROPPED alone by default, and the map
+    opens on them when its document has no camera."""
     added = _add_photo(backend, token, COOK)
     loader = _node(LOADER, LOADING, 0, _loads(added), saveOutputDataset=True)
     spec = _spec(name, [
         loader, _node(MAP, AUTARK, 700, document, width=500, height=400),
-        _extract_sidewalks([DROPPED], 1250, y=560), _node(READER, PYTHON, 1800, COVERED_CODE),
+        _extract_sidewalks(list(tiles), 1250, y=560), _node(READER, PYTHON, 1800, COVERED_CODE),
     ], [(LOADER, MAP, "in"), (MAP, EXTRACT, "in"), (EXTRACT, READER, "in")])
     spec["dataflow"].update(settings)
     dataflow = _with_tile2net(backend, token, spec, added)
@@ -314,6 +321,31 @@ def test_extract_sidewalks_runs_on_the_tiles_a_person_selects_and_needs_a_run_ag
         _are_lit_on_the_photo(page, photo, left, when)
         _holds(page, _ids(left), when, node=EXTRACT)
         expect(up_to_date, f"{when}, Extract Sidewalks needs a run").to_have_count(0, timeout=15000)
+
+
+def test_a_run_downloads_the_tiles_a_person_selects_that_do_not_come_with_curio(
+    app_frontend: "FrontendPage", current_server: str, page, request,
+):
+    """A double-click selects 16 tiles that neither come with Curio nor were
+    downloaded before. Played, Extract Sidewalks finds sidewalks on them, and
+    Curio's server asked the photo's service for each of them once, and for no
+    other tile."""
+    backend, base = current_server, app_frontend.base_url
+    take_out_photo_tiles(backend, COOK, "photo", NORTH)
+    request.addfinalizer(lambda: take_out_photo_tiles(backend, COOK, "photo", NORTH))
+    token = _sign_in(page, base, backend, "sidewalk_loader")
+    # The middle of the map is on the line between these 16 tiles and the 16 of the other tests.
+    camera = {"center": _corner(TILES[2]), "zoom": 17}
+    document = json.dumps({"map": {"basemap": STARTS_WITH, "layerRefs": [], "camera": camera}}, indent=2)
+    with photo_service(page, COOK) as photo:
+        before = photo.asked_by_the_backend(backend)
+        dataflow = _sidewalks_of_a_photo(backend, token, "Sidewalks on new tiles", document=document, tiles=())
+        _open_drawn(page, base, dataflow, "owner", whose="the owner's")
+        _double_click(page, NORTH[14], zoom=17)
+        _finds_sidewalks_on(page, NORTH, "after a double-click north of the tiles that come with Curio")
+        since = Counter(photo.asked_by_the_backend(backend)) - Counter(before)
+        asked = sorted(photo.tile_asked(address).tile_id for address in since.elements())
+        assert asked == _ids(NORTH), f"Curio's server downloaded {asked}, not each of {_ids(NORTH)} once"
 
 
 def test_a_run_on_the_server_that_no_page_follows_finds_sidewalks_on_the_tiles_a_person_selected(
