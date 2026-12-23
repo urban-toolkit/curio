@@ -20,6 +20,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from http import HTTPStatus
+from pathlib import Path
 from typing import Callable, Sequence
 
 from utk_curio.backend.app.common.asker import Asker
@@ -53,14 +54,15 @@ WORKS_AGAIN_S = 1
 class Photo:
     """A photo its service gives as map tiles, as its source has it now: the
     *digest* its tiles are kept under, the *service* that is asked for them,
-    the source's *name*, a tile's *size* in pixels, and the *address* it is
-    asked for at."""
+    the source's *name*, a tile's *size* in pixels, the *address* it is asked
+    for at, and where those that come with Curio are (*shipped*)."""
 
     digest: str
     service: Service
     name: str
     size: int
     address: Callable[[Tile], str]
+    shipped: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,9 @@ class Home:
         for, and the id to ask for the others with, or why it is refused."""
         here = tile_store.held(photo.digest, tiles)
         rest = [tile for tile in tiles if tile not in here]
+        if rest and photo.shipped is not None:
+            here |= tile_store.unpack(photo.digest, photo.shipped, rest)
+            rest = [tile for tile in rest if tile not in here]
         with self._lock:
             now = time.monotonic()
             none = tuple(self._rules.without_a_picture(photo, rest, now))

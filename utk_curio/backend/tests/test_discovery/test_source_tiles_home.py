@@ -17,7 +17,7 @@ from utk_curio.backend.app.agents.infrastructure import egress
 from utk_curio.backend.app.common import egress_policy
 from utk_curio.backend.app.common.asker import Asker
 from utk_curio.backend.app.discovery.application import source_tiles, tile_home, tile_rules
-from utk_curio.backend.app.discovery.application.tile_answers import Came
+from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
 from utk_curio.backend.app.discovery.application.tile_home import Fetched, Photo
 from utk_curio.backend.app.discovery.application.tile_rules import (
     ASKED, DISK, ENDED, LEFT, NONE, REFUSED, UNANSWERED, Answer, Service, Why,
@@ -28,7 +28,7 @@ from utk_curio.backend.app.discovery.infrastructure.tile_store import TileNotKep
 from utk_curio.backend.app.discovery.infrastructure.transport import DiscoveryTransportError, answered
 from utk_curio.backend.tests._support import peers
 from utk_curio.backend.tests._support.tile_service import (
-    HELD, KEPT_S, PICTURE, StandIn, fetched_ago, load, picture_of,
+    HELD, KEPT_S, PICTURE, SHIPPED, UNPACKED, StandIn, fetched_ago, load, picture_of, ship,
 )
 from utk_curio.common.tile_grid import Tile
 
@@ -38,11 +38,11 @@ ONE, TWO = Asker("account:1", False), Asker("account:2", False)
 DIGEST = "ab" * 32
 
 
-def photo(**limits) -> Photo:
+def photo(shipped=None, **limits) -> Photo:
     numbers = {"at_once": 4, "per_minute": 600, "per_day": 20_000, **limits}
     return Photo(
         digest=DIGEST, service=Service("maps.example.org", **numbers), name="Example WMS", size=256,
-        address=lambda tile: f"https://maps.example.org/{tile.tile_id}",
+        address=lambda tile: f"https://maps.example.org/{tile.tile_id}", shipped=shipped,
     )
 
 
@@ -177,6 +177,48 @@ class TestARun:
         with pytest.raises(DiscoveryError, match="at most 16 tiles waiting") as refused:
             home.ask(begun.run, row(17))
         assert refused.value.status == 400
+
+
+class TestTilesThatComeWithCurio:
+    """They are in a zip in the folder of the photo's source."""
+
+    def test_a_run_of_them_has_them_all_whatever_the_day_or_the_service_says(self, home, service, tmp_path):
+        """It asks for none, and takes nothing of the person's day, here one
+        tile, nor waits for a service that asked for a pause."""
+        ours, busy = photo(ship(tmp_path, DIGEST, row(8) + row(8, y=1)), per_day=1), Tile(18, 0, 9)
+        assert home.begin(ours, ONE, row(8)) == Begun(DIGEST, here=dict.fromkeys(row(8), UNPACKED))
+        assert picture_of(DIGEST, Tile(18, 7, 0)) == (SHIPPED.data, "png")
+
+        service.answers[busy] = Answer(REFUSED, status=429, words="429 Too Many Requests", wait_s=600)
+        asked = Why(ASKED, words="429 Too Many Requests", minutes=10)
+        assert load(home, home.begin(ours, ONE, [busy])).over == asked, "the day paid for the others"
+        assert home.begin(ours, TWO, row(1, y=2)).refused == asked
+        assert home.begin(ours, TWO, row(8, y=1)) == Begun(DIGEST, here=dict.fromkeys(row(8, y=1), UNPACKED))
+        assert service.asked == [busy]
+
+    def test_a_run_of_others_too_asks_for_those_alone(self, home, service, tmp_path):
+        begun = home.begin(photo(ship(tmp_path, DIGEST, row(3))), ONE, row(5))
+        assert (begun.here, begun.new) == (dict.fromkeys(row(3), UNPACKED), tuple(row(5)[3:]))
+        assert load(home, begun) == Came(dict.fromkeys(row(5)[3:], HELD))
+        assert sorted(tile.x for tile in service.asked) == [3, 4]
+
+    def test_one_whose_days_are_over_goes_like_any_other_and_the_next_run_has_it_again(self, home, service, tmp_path):
+        ours = photo(ship(tmp_path, DIGEST, row(1)))
+        home.begin(ours, ONE, row(1))
+        fetched_ago(DIGEST, row(1), KEPT_S + tile_store.LATE_S + 60)
+        assert tile_store.sweep() == 1 and tile_store.count(DIGEST) == (0, 0)
+        assert home.begin(ours, ONE, row(1)) == Begun(DIGEST, here={Tile(18, 0, 0): UNPACKED})
+        assert tile_store.count(DIGEST) == (1, UNPACKED.size) and service.asked == []
+
+    def test_a_full_disk_leaves_them_to_be_asked_for(self, home, service, tmp_path, monkeypatch):
+        """Which ends the run as it ends any other, in the system's words."""
+        def full(*_):
+            raise TileNotKept("No space left on device")
+
+        monkeypatch.setattr(tile_store, "keep", full)
+        begun = home.begin(photo(ship(tmp_path, DIGEST, row(2))), ONE, row(2))
+        assert (begun.here, begun.new) == ({}, tuple(row(2)))
+        assert load(home, begun).over == Why(DISK, words="No space left on device")
 
 
 class Blocked(BaseException):
