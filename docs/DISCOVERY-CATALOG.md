@@ -1,6 +1,6 @@
 # Discovery Catalog
 
-The Discovery Catalog is where Curio lists the **open data portals**, the **storage**, the **services** and the **models** it can reach: folders on the Curio machine, public S3 buckets, Hugging Face dataset repositories, OpenStreetMap, street-level images from Mapillary and Google Street View, aerial photos of Cook County, and image segmentation models on Hugging Face. You search a portal and download a dataset, open a storage source and add one of the resources it declares, tell a service where and what and download its answer, or add a model. A dataset lands in your Data Catalog, and a model in your Model Catalog.
+The Discovery Catalog is where Curio lists the **open data portals**, the **storage**, the **services**, the **endpoints** and the **models** it can reach: folders on the Curio machine, public S3 buckets, Hugging Face dataset repositories, OpenStreetMap, street-level images from Mapillary and Google Street View, aerial photos of several places, and image segmentation models on Hugging Face. You search a portal and download a dataset, open a storage source and add one of the resources it declares, tell a service where and what and download its answer, add an endpoint for your nodes to read, or add a model. A dataset or an endpoint lands in your Data Catalog, and a model in your Model Catalog.
 
 Curio has seven catalogs: the [Node Catalog](NODE-CATALOG.md) holds the nodes you drop on the canvas, the [Data Catalog](DATA-CATALOG.md) the datasets they read, the [Model Catalog](MODEL-CATALOG.md) the models they run, the [Agent Catalog](AGENT-CATALOG.md) the assistants you attach to them, the [Skill Catalog](SKILL-CATALOG.md) the skills those assistants read, the Discovery Catalog the portals, storage, services and models you take datasets and models from, and the [Scenario Catalog](SCENARIO-CATALOG.md) the scenarios saved in your projects.
 
@@ -9,7 +9,7 @@ This guide is in eight parts, plus operator notes:
 - [1. What is the Discovery Catalog?](#1-what-is-the-discovery-catalog): sources, what ships, and where things are stored.
 - [2. Surfaces and workflows](#2-surfaces-and-workflows): the two pages, the action matrix, and walkthroughs.
 - [3. Using a discovered dataset in a dataflow](#3-using-a-discovered-dataset-in-a-dataflow): tables and collections are Data Catalog datasets.
-- [4. Downloading and adding](#4-downloading-and-adding): what a download asks, progress, formats, limits, what is copied and what is referenced, street-level images, aerial photos, and models.
+- [4. Downloading and adding](#4-downloading-and-adding): what a download asks, progress, formats, limits, what is copied and what is referenced, street-level images, aerial photos as map tiles, and models.
 - [5. API tokens](#5-api-tokens): sources that take a key, how to set yours step by step, and what a card says.
 - [6. The Dataset Finder](#6-the-dataset-finder): letting an agent search the portals for you.
 - [7. Importing, publishing, and sharing](#7-importing-publishing-and-sharing): how sources are added.
@@ -22,11 +22,12 @@ This guide is in eight parts, plus operator notes:
 
 ### Concept
 
-The unit of this catalog is a **source**. A source is not a dataset. There are four kinds:
+The unit of this catalog is a **source**. A source is not a dataset. There are five kinds:
 
 - **A portal**, such as a city's open data site. Its datasets are found live, when you search it, and you download the ones you want.
 - **A storage source**: a folder on the Curio machine, a public S3 bucket, or a Hugging Face dataset repository. Its manifest declares its **resources**, and how the files of each are organized, the way a portal's manifest declares its endpoints. Curio lists what the manifest declares and never guesses a layout.
-- **A service**, such as OpenStreetMap, Mapillary, Google Street View or Cook County's aerial photos. It has nothing to browse: you say where (an area) and what (one of the resources its manifest declares, such as Buildings or Street-level images), and it answers with one download.
+- **A service**, such as OpenStreetMap, Mapillary or Google Street View. It has nothing to browse: you say where (an area) and what (one of the resources its manifest declares, such as Buildings or Street-level images), and it answers with one download.
+- **An endpoint**: an aerial photo its service gives as map tiles, such as Cook County's. You add the whole photo in one click, which downloads nothing, and a node downloads the tiles it reads ([Aerial photos as map tiles](#aerial-photos-as-map-tiles)).
 - **A model source**, **Hugging Face models**. You search it as you search a portal, and **Add to Model Catalog** puts a model in your [Model Catalog](MODEL-CATALOG.md), for a node to run.
 
 A storage resource is one of two things:
@@ -63,12 +64,12 @@ discovery/
 | Mapillary | Mapillary | Token needed. Street-level photos for a box, each credited to its photographer (CC BY-SA 4.0), and the signs and objects detected in them, as points |
 | Google Street View | Google | Key needed; Google bills its requests to you. Street View images for a box, one per panorama and heading |
 | Overture Maps | Overture Maps | Public. Buildings, building parts, places and road segments for a box, from Overture's latest release |
-| Cook County Aerial Imagery 2025 | Request (an ArcGIS image service) | Public. One color aerial photo of a box in Cook County, Illinois, at the pixel size you choose, from the county's 2025 flight at 0.15 m. It names no license; its details quote the county's terms |
-| Rio de Janeiro Aerial Imagery 2024 | Request (an ArcGIS image service) | Public. The city's aerial photo of 2024 at 0.15 m, as map tiles (CC BY 4.0) |
-| New York State Aerial Imagery | Request (an ArcGIS map service) | Public. The most recent aerial photo of each place in the state, at about 0.3 m, as map tiles. It names no license; its details quote the state's terms |
-| Netherlands Aerial Imagery 2026 | Request (a WMS) | Public. The country's aerial photo of 2026 at 0.08 m, as map tiles (CC BY 4.0) |
-| France Aerial Imagery | Request (a WMS) | Public. The most recent aerial photo of each place in mainland France and Corsica, at 0.2 m, as map tiles (Licence Ouverte) |
-| United States Aerial Imagery (USGS) | Request (ready tiles) | Public. Aerial photos of the contiguous United States, as map tiles whose finest have pixels of about 2 m (public domain) |
+| Cook County Aerial Imagery 2025 | Endpoint (an ArcGIS image service) | Public. The 2025 aerial photo of Cook County, Illinois, at 0.15 m, as map tiles. It names no license; its details quote the county's terms |
+| Rio de Janeiro Aerial Imagery 2024 | Endpoint (an ArcGIS image service) | Public. The city's aerial photo of 2024 at 0.15 m, as map tiles (CC BY 4.0) |
+| New York State Aerial Imagery | Endpoint (an ArcGIS map service) | Public. The most recent aerial photo of each place in the state, at about 0.3 m, as map tiles. It names no license; its details quote the state's terms |
+| Netherlands Aerial Imagery 2026 | Endpoint (a WMS) | Public. The country's aerial photo of 2026 at 0.08 m, as map tiles (CC BY 4.0) |
+| France Aerial Imagery | Endpoint (a WMS) | Public. The most recent aerial photo of each place in mainland France and Corsica, at 0.2 m, as map tiles (Licence Ouverte) |
+| United States Aerial Imagery (USGS) | Endpoint (ready tiles) | Public. Aerial photos of the contiguous United States, as map tiles whose finest have pixels of about 2 m (public domain) |
 | Hugging Face models | Hugging Face | Public; a token opens the gated models your account can read. Image segmentation models a node can run |
 
 ### Storage layers
@@ -77,9 +78,10 @@ discovery/
 |---|---|---|
 | **Sources**, the portals and storage this install can reach | `<repo_root>/discovery/<sourceId>@<major>/`, or the directory `--discovery-root` names, and `.curio/discovery/` for an operator's own | The operator. Nothing in the app writes here. |
 | **Your token**, for sources that take one | Your account | You, on the **API keys** tab of **API Settings**. |
-| **Downloaded and added datasets** | Your Data Catalog store, `.curio/users/<user-key>/datasets/` | **Download** and **Add to Data Catalog**. A table is an ordinary imported dataset; a collection is its index. |
+| **Downloaded and added datasets** | Your Data Catalog store, `.curio/users/<user-key>/datasets/` | **Download** and **Add to Data Catalog**. A table is an ordinary imported dataset; a collection is its index; an aerial photo is one row. |
 | **A collection's files** | Where the source keeps them | Nobody. Curio reads them in place: a folder's on the Curio machine, and a bucket's through the deployment's mount of it, on a deployment that mounts buckets. |
-| **A service's images**, from Mapillary, Google Street View or a request source such as Cook County's aerial photos | Your Data Catalog store, with the collection | **Download**. |
+| **A service's images**, from Mapillary or Google Street View | Your Data Catalog store, with the collection | **Download**. |
+| **An aerial photo's map tiles** | `.curio/source-tiles/` on the Curio machine, one file a tile for everyone on this install | A node's run, for the tiles it reads. |
 | **A bucket collection's cached files** | Your account's media folder | **Cache files**, up to a limit per file and one per account, for a bucket the deployment does not mount. |
 | **Added models** | Your package store, each model as a model package with its weights and an **Image Segmentation** node | **Add to Model Catalog**. |
 
@@ -90,8 +92,8 @@ discovery/
 There are two pages and a drawer on the canvas, plus an agent that works on the canvas:
 
 - **The `/catalog/discovery` page** lists the sources. Reach it from **Discovery Catalog** in the top bar of `/projects` and every catalog page. Filter by provider or access in the left rail. Type in **Search every portal…** and the cards give way to results from every source at once, each tagged with the source it came from. With a filter set in the rail, the search asks only the sources the filter shows. Click a card to describe it in the right-hand drawer, or right-click it for its actions.
-- **A source's page**, `/catalog/discovery/<sourceId>@<major>`, is one source on its own. Reach it with **Browse datasets** on a card, in the drawer, or in the right-click menu, or **Add by link** for Direct URL. A portal's page lists nothing until you search, then shows that portal's matches and how many there are. Direct URL's page has a **Link to a file** field. A service's page lists what it can be asked for, a row each. A storage source's page lists its resources at once: a row for each, or for each value or file when its manifest splits it. A row has a kind (**Table**, **Rasters**, **Frames**, **Images**, **Videos**, **Photos and videos**, **Audio**, or **Files**) and its format, a line saying what it holds (files, images and videos, frames in sequences, or recordings), what its path fields cover, and its size. A collection's row also shows its first files as thumbnails, except a **Files** row, whose files have no preview.
-- **The canvas drawer**: on the canvas, the **Discovery Catalog** button in the top bar opens the sources beside the dataflow. **Search every portal…** searches every source at once; **Browse datasets** on a card opens that source in the drawer, as its page shows it, and **All portals** goes back to the cards. What you download or add lands in the Data or Model Catalog, as it does from the pages, and a model's **View model** opens the Model Catalog drawer.
+- **A source's page**, `/catalog/discovery/<sourceId>@<major>`, is one source on its own. Reach it with **Browse datasets** (**Browse endpoints** for an aerial photo) on a card, in the drawer, or in the right-click menu, or **Add by link** for Direct URL. A portal's page lists nothing until you search, then shows that portal's matches and how many there are. Direct URL's page has a **Link to a file** field. A service's page lists what it can be asked for, a row each. An endpoint's page has the photo as one row, marked **Map tiles**. A storage source's page lists its resources at once: a row for each, or for each value or file when its manifest splits it. A row has a kind (**Table**, **Rasters**, **Frames**, **Images**, **Videos**, **Photos and videos**, **Audio**, or **Files**) and its format, a line saying what it holds (files, images and videos, frames in sequences, or recordings), what its path fields cover, and its size. A collection's row also shows its first files as thumbnails, except a **Files** row, whose files have no preview.
+- **The canvas drawer**: on the canvas, the **Discovery Catalog** button in the top bar opens the sources beside the dataflow. **Search every portal…** searches every source at once; **Browse datasets** or **Browse endpoints** on a card opens that source in the drawer, as its page shows it, and **All portals** goes back to the cards. What you download or add lands in the Data or Model Catalog, as it does from the pages, and a model's **View model** opens the Model Catalog drawer.
 - **The Dataset Finder**, the agent a plan puts on each data-loading node, can search the portals for you and propose a download. See [part 6](#6-the-dataset-finder).
 
 On both pages the search is kept in the page address, so a search can be linked and survives a reload. On a storage source's page the search filters its resources by name, description and field values.
@@ -105,16 +107,17 @@ A storage source is read when it is first opened, and again when its listing is 
 | Action | Where | What it changes | What you see |
 |---|---|---|---|
 | **Search every portal** | The `/catalog/discovery` search box | Nothing | Results from every portal that can be searched, and the storage sources' matching resources, tagged by source. |
-| **Browse datasets** | Card, drawer, or right-click menu | Nothing | The source's page, searching that portal only. |
+| **Browse datasets**, or **Browse endpoints** for an aerial photo | Card, drawer, or right-click menu | Nothing | The source's page, searching that portal only. |
 | **Show more** | Below a portal's results, on its page | Nothing | The portal's next page of results, added below the ones shown. |
-| **View details** | Card, drawer, or right-click menu | Nothing | The source's endpoint, licence, formats, download limit, and token needs; a storage source's resource count. |
+| **View details** | Card, drawer, or right-click menu | Nothing | The source's address, licence, formats, download limit, and token needs; a storage source's resource count. |
 | **Add by link** | Direct URL's card, drawer, or right-click menu | Nothing | Direct URL's page, with its **Link to a file** field. |
 | **Download** | A result row, with a format picker when the portal offers more than one | Your Data Catalog gains a dataset | A progress bar, then *"Downloaded `<title>` to your Data Catalog."* with **View details**. A row that needs an answer first, such as a service row's area, opens the **Download** dialog. |
 | **Narrow…** | A portal row that can download part of itself, also once it is in your Data Catalog | Nothing until you download | The **Download** dialog, to download only the rows inside an area. |
 | **Cancel** | The row's progress bar | Nothing is kept | The download stops. |
-| **View dataset** | A row marked **In your Data Catalog** | Nothing | The dataset's details, over the page. |
+| **View dataset**, or **View endpoint** for an aerial photo | A row marked **In your Data Catalog** | Nothing | The dataset's details, over the page. |
 | **View on the portal ↗** | A result row | Nothing | The dataset's page on the portal's own site, in a new tab. |
 | **Add to Data Catalog** | A storage source's row | Your Data Catalog gains a dataset | A dialog to keep only some values of each path field, when there are any to choose from, then a progress bar, then *"Added `<title>` to your Data Catalog."* with **View details**. |
+| **Add to Data Catalog** | An aerial photo's row | Your Data Catalog gains the photo. Nothing is downloaded | *"Added `<title>` to your Data Catalog."* with **View details**. |
 | **Add again** | A storage source's row marked **In your Data Catalog** | Your Data Catalog gains a dataset, when the row's files changed | A progress bar, then *"Added `<title>` to your Data Catalog."*, or *"Nothing has changed in `<title>` since it was added."* |
 | **Files** | A storage source's row | Nothing | The row's files, 50 at a time, with thumbnails for a collection's, except a `files` resource's. Pick some and **Add N picked files** adds only those. |
 | **Rescan** | A storage source's page | Nothing | The source is read again, and its rows show what it holds. |
@@ -145,7 +148,9 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 
 **I want Google Street View images.** Set your Google Maps API key, with the Street View Static API enabled on it ([part 5](#5-api-tokens)). Open the Google Street View card's page and click **Download** on **Street View images**. Set the **Area**, the **Spacing** of the points Curio asks for a panorama, the **Headings**, **Field of view**, **Pitch** and **Size** of each image, and **Most images**. The images land as one collection, a row per panorama and heading, each with its `pano_id`, `heading`, the month it was `captured`, and its position. Google bills each request to your key.
 
-**I want an aerial photo of a block.** Open the Cook County Aerial Imagery 2025 card's page and click **Download** on **Aerial photo**. Set the **Area** to a box in Cook County and, if you like, the **Pixel size**, 0.3 m unless you change it. The photo lands as a collection of one raster: one GeoTIFF with red, green and blue bands, in UTM zone 16N (EPSG:32616) ([Downloading an aerial photo](#downloading-an-aerial-photo)).
+**I want an aerial photo of a block.** Open the page of the source that covers the place, such as Cook County Aerial Imagery 2025, and click **Add to Data Catalog**. Add the photo to a dataflow and drag it onto the canvas ([part 3](#3-using-a-discovered-dataset-in-a-dataflow)), wire its **Data Loading** node into a **Python Computation** node, and give the block there as a box, its west, south, east and north in degrees: `return curio_load_tiles(input_0, bounds=(-87.6269, 41.8758, -87.6243, 41.8777))`. Running the node downloads the 16 map tiles of that box, and a **Simple View** wired after it shows them ([Aerial photos as map tiles](#aerial-photos-as-map-tiles)).
+
+**I want the sidewalks of a block.** Wire the photo's **Data Loading** node into Tile2Net's **Extract Sidewalks**, and name the map tiles in that node's code, as its [README](../packages/model.curio.tile2net@1/README.md#nodes) shows: a box about 0.003 degrees wider than the block on each side. Tile2Net reads tiles of zoom 19, which every shipped aerial photo has but the USGS's.
 
 **I want a model a node can run.** Open the **Hugging Face models** card's page and search it, for example for `segformer`. Each row names the model's task, its weights (ONNX or safetensors), its downloads and its license. Click **Add to Model Catalog**; when it is done, the row offers **View model**. On the canvas, open the Model Catalog drawer and drag the model's card onto an **Image Segmentation** node: see [MODEL-CATALOG.md](MODEL-CATALOG.md).
 
@@ -153,7 +158,7 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 
 **A source needs a token.** Get one from the source (its **View details** links to its instructions), add it with **Add configuration** on the **API keys** tab of **API Settings**, and save. [Part 5](#5-api-tokens) walks through it step by step.
 
-**I want to know where a downloaded dataset came from.** Open the dataset's details in the Data Catalog. **Downloaded from** names the portal, links the resource on the portal's site, lists what the download was narrowed by (its **Area**, for one), and says when it was downloaded. A table added from a storage source says **Added from** instead, and how many files it was combined from. A collection has a **Collection** section: its kind, **Indexed from** the source and resource, how many files of each kind it holds, what its **Path fields** cover, the **Coverage** of its footprints or positions, and its rasters' **Raster CRS**.
+**I want to know where a downloaded dataset came from.** Open the dataset's details in the Data Catalog. **Downloaded from** names the portal, links the resource on the portal's site, lists what the download was narrowed by (its **Area**, for one), and says when it was downloaded. A table added from a storage source says **Added from** instead, and how many files it was combined from. A collection has a **Collection** section: its kind, **Indexed from** the source and resource, how many files of each kind it holds, what its **Path fields** cover, the **Coverage** of its footprints or positions, and its rasters' **Raster CRS**. An aerial photo has an **Endpoint** section instead: the source it is **From**, its **Zooms** and **Coverage**, and how many of its tiles are here for your nodes (**Tiles downloaded**).
 
 **I have a folder of orthorectified images, by year.** Its manifest declares one `rasters` resource, `orthos/{year:int}/{tile}.tif`. The catalog lists one row with the years it covers; **Add to Data Catalog**, keeping only the years you want, gives one collection with each tile's footprint. On the canvas, a Vega-Lite map draws the footprints and **Mosaic Rasters** joins one year's tiles into one raster: see [example 18](examples/18-storage-orthorectified-imagery.md).
 
@@ -176,6 +181,8 @@ On a Curio started with `--deploy`, a dataset a guest downloads or adds from her
 A download, and a table added from a storage source, lands in your Data Catalog as an ordinary imported dataset, with a preview, a schema, and the same loader code as any other. Nothing downstream needs to know where it came from.
 
 A collection lands as a dataset of format **Collection**. Its **Data Loading** node reads it with `curio_load_collection("<id>")`, which returns one row per file: the path fields, what Curio read from each file, and `path`, where the file can be opened. Rows with a position come back as a GeoDataFrame. **Simple View** shows the rows as cards; a video or a recording plays in its card. The `curio.media` package's nodes work on these rows: **Sample Video Frames**, **Split Audio**, **Split Video** and **Mosaic Rasters**. See [DATA-CATALOG.md](DATA-CATALOG.md#collections) for the columns.
+
+An aerial photo lands as a dataset of format **Endpoint**. Its **Data Loading** node gives the photo as one row, and a node after it reads the map tiles its code names, with `curio_load_tiles`: see [DATA-CATALOG.md](DATA-CATALOG.md#aerial-photos-as-map-tiles).
 
 Downloading or adding does not add the dataset to a dataflow. Add it from the Data Catalog drawer on the canvas, then drag it onto the canvas: see [DATA-CATALOG.md part 3](DATA-CATALOG.md#3-using-a-dataset-in-a-dataflow).
 
@@ -273,12 +280,16 @@ A Direct URL link to a `.parquet` file, and a bucket or Hugging Face row of `par
 - **Both** land as a collection of images whose files are copied to your Data Catalog store. Downloading again with the same answers fetches nothing and keeps the dataset you have. Such a collection does not offer **Cache files**, and a request to cache it is refused with *"`<title>` is already on this machine"*.
 - **An image that cannot be fetched** is skipped, and the download keeps the rest. The message when the download finishes says how many could not be fetched, and so does the dataset's description on its Data Catalog card. When none can be fetched, the download fails.
 
-### Downloading an aerial photo
+### Aerial photos as map tiles
 
-- **One request, one file.** Curio sends the one request the source's manifest describes ([Request sources](#request-sources)) and keeps the one GeoTIFF the service answers, as a collection of one raster whose file is copied to your Data Catalog store.
-- **Its size.** The image is the box's ground size at the **Pixel size**, in pixels: a box 100 m wide at 0.3 m is about 333 pixels wide. Cook County's image service makes images of up to 15,000 by 4,100 pixels. A larger one is refused before the service is asked, with the largest box the source takes at that pixel size: draw a smaller box or choose a larger pixel size. The box is also at most 100 km². An Autark map loads a photo of at most 8,192 pixels a side and 4,096 by 4,096 pixels in all: at 0.3 m, a box of at most about 2.46 km west to east and 1.5 km².
-- **What is refused.** An answer that is not a GeoTIFF is refused in the service's own words, such as *Cook County Aerial Imagery 2025 did not send a GeoTIFF: Invalid or missing input parameters. The requested image exceeds the size limit.* A TIFF with no coordinate system is refused too. Nothing is kept.
-- **The terms.** The dataset's description ends with the source's license as its manifest gives it. Cook County names no license for the photos: the description quotes its announcement of free GIS data and the photos' "as is" disclaimer, and gives the credit line *Cook County GIS 2025 Imagery*.
+An aerial photo's service gives it as map tiles: small square pictures on the grid web maps use, at zooms from coarse to fine.
+
+- **Adding one** puts the whole photo in your Data Catalog as one row, and downloads nothing.
+- **Reading it.** A node's code names the tiles it reads, by a box or by their ids ([DATA-CATALOG.md](DATA-CATALOG.md#aerial-photos-as-map-tiles)). Before the node runs, Curio downloads the ones that are not here yet, and the node says how far that is: *Downloading Cook County Aerial Imagery 2025: 27 of 65 tiles (41%)*.
+- **Once for everyone.** A downloaded tile is kept on the Curio machine for every account: a node that names it again, yours or someone else's, downloads nothing.
+- **How many.** A source limits the tiles one run of a node reads, and the new tiles you download in a day ([Request sources](#request-sources) has the numbers). A node that needs more stops before it downloads any, and says how many it needs and how many it may have.
+- **A service that is slow or down.** The node stops and says how many tiles are missing: *Cook County Aerial Imagery 2025 did not give every tile: 42 of 65 are here, 23 are missing (503 Service Unavailable). Run this node again in 2 minutes to ask only for the missing ones.*
+- **The terms.** The dataset's description ends with the source's license as its manifest gives it, and the credit to give. Cook County and New York State name no license: the description quotes what each says of its data.
 
 ### Adding a model
 
@@ -298,7 +309,7 @@ A Direct URL link to a `.parquet` file, and a bucket or Hugging Face row of `par
 - **Narrowing.** Keeping only some values in the **Add** dialog, or picking files under **Files**, adds a separate dataset of just those files. The row stays offered whole.
 - **A bucket's files, read in place.** On a deployment that mounts buckets, a public S3 bucket's files are read where they are, through its mount, as a folder's are: an add reads each video's duration, frame rate, size and codec, and each recording's sample rate and channels, from the file; every thumbnail, a video's poster and the player work at once; and each row's `path` is its file in the mount, which nodes open. The collection's details say *Read in place from `<host>`* and offer no **Cache files**, and nothing is copied into your account. When the bucket cannot be read, an add from it fails and says why, its details say why, and so do its videos' players and a node that loads it; its images' thumbnails are still drawn. Copies cached before the deployment mounted the bucket are not read, and go when the collection is deleted. A Hugging Face repository, an `http://` bucket and a bucket that takes your token are never mounted.
 - **A bucket's files, cached.** Elsewhere, in a collection from a bucket or a Hugging Face dataset repository, each image and raster is indexed from its first 64 KiB, and a detail stored past them stays empty. Its videos and recordings are indexed by their path and size; once **Cache files** has copied them, their duration, frame rate, size and codec, or their sample rate and channels, are read from them. Thumbnails of its images and rasters are drawn on request; a video's or recording's appears once it is cached. Nodes read its files once **Cache files** has copied them to the Curio machine; until then a row's `path` is empty.
-- **Caching limits.** **Cache files** copies files of up to 4 GiB each, or what the operator sets with `--media-cache-max-file-gb`, and up to 20 GB for your account in all, or what `--media-cache-max-gb` sets. A collection with a larger file, or with more than your account has room for, is refused before any file is copied, and the message names the files over the limit. To cache the others, pick them under **Files** and add them as a dataset of their own.
+- **Caching limits.** **Cache files** copies files of up to 4 GiB each, or what the operator sets with `--media-cache-max-file-gb`, and up to 20 GB for your account in all, or what `--media-cache-max-gb` sets. A collection with a larger file, or with more than your account has room for, is refused before any file is copied, and the message names the files over the limit. To cache the others, pick them under **Files** and add them as a dataset of their own. The map tiles your aerial photos keep count toward your account's 20 GB too: when it is full, your nodes still read their tiles, and your photos keep no more of them.
 - **Size.** 4 GiB per file from a folder, and the download limit per file from a bucket, or for what an add for an area reads ([A GeoParquet file for an area](#a-geoparquet-file-for-an-area)); 512 MiB for a GeoPackage or PBF. A combined table takes up to 10,000 files, and 16 GiB from a folder or 2 GiB from a bucket. A row lists up to 200,000 matched files, or fewer when its source's manifest sets a lower limit, and a whole listing up to 2,000,000, all its rows' together. A listing of a bucket reads the files of up to 10,000 folders, and a bucket or a Hugging Face repository lists one folder in up to 400 pages. A Hugging Face listing stops at a page whose next page is not at the source's address. A listing of a folder on the Curio machine reads 32 levels of folders below the folder its resources share. The page says when a source holds more than it lists, and which of these limits it met; of folders below those 32 levels, it says how many it skipped and names the first. Adding a row with more files than its limit is refused: pick files under **Files**, or narrow it in the **Add** dialog when its row offers **Add to Data Catalog**. Adding a row in more folders than a listing reads, with a folder past its pages, with a listing that stopped before its last page, or that may have files in a folder below those 32 levels, is refused too, and says which. So is adding a collection when the listing of its metadata table met one of these limits.
 - **Rows that cannot be added.** A row over one of these limits, a shapefile without its `.dbf` or `.shx`, and GeoPackage or PBF files declared as one table say why under the row's name, and **Add to Data Catalog** is off. A row of several files still offers **Files**, to add some of them.
 - **Publishing.** A collection cannot be published.
@@ -352,7 +363,7 @@ On a data-loading node, the card is named for the node, and **Use this source** 
 
 An external source Curio has no connector for goes to **Node Builder**, which writes code to fetch it.
 
-The Dataset Finder does not list, search or propose storage sources: you add their rows from this catalog's pages.
+The Dataset Finder does not list, search or propose storage sources, services or endpoints: you add or download their rows from this catalog's pages.
 
 To add the Dataset Finder to a dataflow, see the [Agent Catalog](AGENT-CATALOG.md).
 
@@ -378,7 +389,7 @@ What you download is yours, like any imported dataset. To offer it to everyone o
 | `compatibility.major` | | Defaults to 1. Together with `id` it forms the folder name. |
 | `description`, `publisher`, `homepage`, `license`, `tags` | | Shown on the card and in the details. |
 | `icon` | | A `.png` file in the source's folder, at most 256 KiB. Without one, the card shows the catalog's source glyph. |
-| `provider.type` | Yes | A portal: `socrata`, `ckan`, `arcgis`, `wfs`, or `direct`. Storage: `folder`, `s3`, or `huggingface`. A service: `autark-osm`, `mapillary`, `google-streetview`, `overture`, or `request`, a service whose resources each describe the one request it sends ([Request sources](#request-sources)). A model source: `huggingface-models`. |
+| `provider.type` | Yes | A portal: `socrata`, `ckan`, `arcgis`, `wfs`, or `direct`. Storage: `folder`, `s3`, or `huggingface`. A service: `autark-osm`, `mapillary`, `google-streetview`, `overture`, or `request`, a photo its service gives as map tiles, which the pages show as an **Endpoint** ([Request sources](#request-sources)). A model source: `huggingface-models`. |
 | `provider.baseUrl` | Yes, except for `direct` and `folder` | The portal's https address, the bucket's endpoint, or `https://huggingface.co`, with no trailing slash. `https://overpass-api.de` for `autark-osm`, where Autark sends its requests; `https://graph.mapillary.com` for `mapillary`; `https://maps.googleapis.com` for `google-streetview`; `https://stac.overturemaps.org`, Overture's catalog, for `overture`; for `request`, the service's address, which every request goes to or under. |
 | `provider.root` | For `folder` | The folder, as an absolute path. A source shipped in `discovery/` may give one relative to the repository. |
 | `provider.options` | | Settings for that software: the API path, `landingBase` for a CKAN portal whose pages live on another host, `prefix` for a bucket, `repo` and `revision` for a Hugging Face dataset repository, `imageHosts` for `mapillary` (the hosts its images come from; a domain covers its subdomains), `dataHosts` for `overture` (the hosts its GeoParquet files are read from), and `pipelineTag` and `node` for `huggingface-models`: the Hub task searched, `image-segmentation` by default, and the node a model it adds gets, a template of the Node or Model Catalog as `<packageId>/<templateId>`. That template's code, which must ship as its `source`, becomes the model's node with its `curio_load_model` call naming the model, and the model's package names the packages that template's package names in `dependencies.packages`, so adding the model adds them too. `source.huggingface.models` names DDRNet23-Slim's Image Segmentation, which calls the Segmentation package's `segment_images`. |
@@ -398,6 +409,7 @@ Sources that send the same key declare its `label`, `helpUrl`, `placeholder`, `n
 | `capabilities.allowOffBaseDistributions` | | Lets a download come from a host other than `baseUrl`, for a CKAN portal whose files live on each publisher's own site. Off by default. |
 | `limits.requestsPerMinute` | | Requests per minute to a portal, per user. Default 30. A storage source's requests are not counted. |
 | `limits.maxFiles` | | A storage source: how many matched files one of its rows lists and adds at once. Default and most 200,000. A whole listing holds at most 2,000,000 files, all its rows' together. |
+| `limits.tilesAtOnce`, `limits.tilesPerMinute`, `limits.tilesPerRun`, `limits.tilesPerDay` | | A `request` source: how many tiles its service is asked for ([Request sources](#request-sources)). |
 | `resources` | For storage and services | What a storage or service source offers, below. |
 | `parameters` | | What a download asks, below. A resource's own `parameters` replace the source's entries with the same `id`. |
 
@@ -407,12 +419,12 @@ Each entry of `parameters` is one question the **Download** dialog asks, and the
 
 | Field | What it declares |
 |---|---|
-| `id` | What the answer is called. A source may declare only the ids its provider reads: `area` for `socrata`, `wfs` and `autark-osm`, and `tags` for one `autark-osm` resource at a time, declared on that resource and required; `area`, `captured`, `imageType`, `size` and `maxImages` for `mapillary`; `area`, `spacing`, `headings`, `fov`, `pitch`, `size`, `outdoorOnly` and `maxImages` for `google-streetview`; `area` for `overture`, `direct`, `s3` and `huggingface`, where only a GeoParquet link or a `parquet` table row asks it; for `request`, the ids its resource's request reads ([Request sources](#request-sources)); none for the others. |
+| `id` | What the answer is called. A source may declare only the ids its provider reads: `area` for `socrata`, `wfs` and `autark-osm`, and `tags` for one `autark-osm` resource at a time, declared on that resource and required; `area`, `captured`, `imageType`, `size` and `maxImages` for `mapillary`; `area`, `spacing`, `headings`, `fov`, `pitch`, `size`, `outdoorOnly` and `maxImages` for `google-streetview`; `area` for `overture`, `direct`, `s3` and `huggingface`, where only a GeoParquet link or a `parquet` table row asks it; none for the others. |
 | `type` | `area`, `dateRange`, `choice` (one, or several with `multiple`), `number`, `integer`, `boolean`, `text` (with a `pattern`), `url` (https), or `tags` (1 to 16 OpenStreetMap tags, each `key=value` or `key=*`, in any order). |
 | `label`, `description` | What the dialog says. |
 | `required` | Whether the download needs an answer. |
 | `default`, `min`, `max`, `step`, `unit`, `options` | A number's range and a choice's options. |
-| `accepts` | For an `area`: `box`, `names`, or both. `socrata`, `wfs`, `mapillary`, `google-streetview`, `overture`, `request`, `direct`, `s3` and `huggingface` take a box; `autark-osm` takes both. |
+| `accepts` | For an `area`: `box`, `names`, or both. `socrata`, `wfs`, `mapillary`, `google-streetview`, `overture`, `direct`, `s3` and `huggingface` take a box; `autark-osm` takes both. |
 | `maxAreaKm2` | For an `area`: the largest box, in km². |
 | `suggestions` | For `tags`: OpenStreetMap keys the field offers as you type, such as `amenity` or `shop`. |
 
@@ -510,7 +522,7 @@ Curio reads public S3 buckets, and Hugging Face dataset repositories, with your 
 
 ### Request sources
 
-A `request` source is a photo its service gives as Web Mercator map tiles. Each of its resources is a `rasters` resource with a `request`: the request that asks for one tile. A **Download** adds the photo as a dataset of one row and asks its service for nothing. The photo of another place is another manifest, and needs no code.
+A `request` source is a photo its service gives as Web Mercator map tiles. The pages show it as an **Endpoint**. Each of its resources is a `rasters` resource with a `request`: the request that asks for one tile. Its `description` says what the photo covers, and its row on the page goes on from there: *Adding it downloads nothing: a node downloads only the tiles it reads.* **Add to Data Catalog** adds the photo as a dataset of one row and asks its service for nothing. The photo of another place is another manifest, and needs no code.
 
 A service is told which tile it is asked for in one of two ways, and a manifest writes the one its service understands:
 
@@ -680,9 +692,9 @@ YOLOv10n saw nothing in that image, so it gives no row.
 | `CURIO_DISCOVERY_ROOT` | `--discovery-root` | Reads the shipped sources from this directory instead of `<repo_root>/discovery`. |
 | `CURIO_DISCOVERY_MAX_DOWNLOAD_MB` | `--discovery-max-download-mb` | The largest file a download or a bucket add takes, in megabytes. Default 1024. A source's manifest may set a lower limit for itself. |
 | `CURIO_DEFAULT_SOCRATA_APP_TOKEN` | none | A Socrata app token every account inherits until it saves its own, for the City of Chicago Data Portal. A source whose manifest sets `auth.operatorDefault` reads its key's default from `CURIO_DEFAULT_` and its `auth.secretId` in capitals, with every other character as `_`, never from one of Curio's own settings such as `CURIO_DEFAULT_LLM_ENDPOINT_FILE`. |
-| `CURIO_MEDIA_CACHE_MAX_GB` | `--media-cache-max-gb` | How much each account may hold in cached bucket files and downloaded street-level images, in gigabytes. Default 20. |
+| `CURIO_MEDIA_CACHE_MAX_GB` | `--media-cache-max-gb` | How much each account may hold in cached bucket files, downloaded street-level images and the map tiles its aerial photos keep, in gigabytes. Default 20. |
 | `CURIO_MEDIA_CACHE_MAX_FILE_GB` | `--media-cache-max-file-gb` | The largest file **Cache files** copies from a bucket, in gigabytes. Default 4. |
-| `CURIO_SOURCE_TILES_MAX_GB` | `--source-tiles-max-gb` | How much the map tiles fetched from sources may take, in gigabytes, shared by every account. Past it, the least recently used are removed. A tile in an account's collection stays and does not count. Default 2. |
+| `CURIO_SOURCE_TILES_MAX_GB` | `--source-tiles-max-gb` | How much the map tiles of aerial photos that nodes download may take in `.curio/source-tiles/`, in gigabytes, for every account together. Past it, the least recently used are removed, and are downloaded again when a node reads them. A tile an account's photo keeps stays and does not count. Default 2. |
 
 **Sources ship with the deployment.** To change or remove a shipped one, edit the sources directory and restart. The Docker image bakes `discovery/` in; see [DEPLOYMENT.md § Configure the stack](DEPLOYMENT.md#1-configure-the-stack).
 
