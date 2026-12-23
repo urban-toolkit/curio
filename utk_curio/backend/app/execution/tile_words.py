@@ -48,6 +48,11 @@ class Photo:
         west, south, east, north = self.tile.bounds
         return tile_at((west + east) / 2, (south + north) / 2, self.tile.zoom)
 
+    @property
+    def middle_box(self) -> tuple[float, ...]:
+        """That tile's box, in degrees as a person writes them."""
+        return tuple(round(side, 4) for side in self.middle.degrees)
+
 
 # -- which photo, and who asks ------------------------------------------------
 

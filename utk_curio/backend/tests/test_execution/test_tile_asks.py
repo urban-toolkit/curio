@@ -171,25 +171,30 @@ OF_ONE_CALL = {
         "The code names 65,536 tiles, and this node takes at most 0 (most in its code). Select fewer, or raise that "
         "limit. Nothing was downloaded.",
     )),
-    "a text that is no id": ("tiles=['0/0/0', '12/7']", dict.fromkeys(
-        (county, harbor),
-        "In curio_load_tiles, '12/7' is not a map tile's id, which is its zoom/column/row, such as 19/134528/194864.",
-    )),
-    "a column past the last of its zoom": ("tiles=['3/8/0']", dict.fromkeys(
-        (county, harbor),
-        "In curio_load_tiles, '3/8/0' is not a map tile's id, which is its zoom/column/row, such as 19/134528/194864: "
-        "a column of zoom 3 is a whole number from 0 to 7, not 8.",
-    )),
-    "a box with its sides out of order": ("bounds=(20, 10, -20, -10)", dict.fromkeys(
-        (county, harbor),
-        "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
-        "(-87.64, 41.87, -87.62, 41.88), not (20, 10, -20, -10).",
-    )),
-    "a box past the end of the world": ("bounds=(-181, 10, 20, 30)", dict.fromkeys(
-        (county, harbor),
-        "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
-        "(-87.64, 41.87, -87.62, 41.88), not (-181, 10, 20, 30).",
-    )),
+    "a text that is no id": ("tiles=['0/0/0', '12/7']", {
+        county: "In curio_load_tiles, '12/7' is not a map tile's id, which is its zoom/column/row, such as "
+                "19/134140/194997.",
+        harbor: "In curio_load_tiles, '12/7' is not a map tile's id, which is its zoom/column/row, such as "
+                "15/30148/19663.",
+    }),
+    "a column past the last of its zoom": ("tiles=['3/8/0']", {
+        county: "In curio_load_tiles, '3/8/0' is not a map tile's id, which is its zoom/column/row, such as "
+                "19/134140/194997: a column of zoom 3 is a whole number from 0 to 7, not 8.",
+        harbor: "In curio_load_tiles, '3/8/0' is not a map tile's id, which is its zoom/column/row, such as "
+                "15/30148/19663: a column of zoom 3 is a whole number from 0 to 7, not 8.",
+    }),
+    "a box with its sides out of order": ("bounds=(20, 10, -20, -10)", {
+        county: "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
+                "(-87.8934, 41.8092, -87.8927, 41.8097), not (20, 10, -20, -10).",
+        harbor: "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
+                "(151.2158, -33.8704, 151.2268, -33.8613), not (20, 10, -20, -10).",
+    }),
+    "a box past the end of the world": ("bounds=(-181, 10, 20, 30)", {
+        county: "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
+                "(-87.8934, 41.8092, -87.8927, 41.8097), not (-181, 10, 20, 30).",
+        harbor: "In curio_load_tiles, a box is its west, south, east and north in degrees, such as "
+                "(151.2158, -33.8704, 151.2268, -33.8613), not (-181, 10, 20, 30).",
+    }),
     "a list past the code's own limit": ("tiles=['0/0/0'], zoom=8, most=768", {
         county: "The code names 65,536 tiles, and this node takes at most 768 (most in its code). Select fewer, or "
                 "raise that limit. Nothing was downloaded.",
@@ -250,12 +255,24 @@ def test_a_zoom_the_photo_has_not_is_told_before_a_tile_is_asked_for(photos):
 
 
 @pytest.mark.parametrize("name", [county, harbor])
-def test_the_example_a_message_shows_works_in_the_code(photos, name):
+@pytest.mark.parametrize("given, shown, written", [
+    ("", r"tiles=(\[.*?\])", "tiles={}"),
+    ("tiles=['a']", r"such as ([0-9/]+)", "tiles=['{}']"),
+])
+def test_the_example_a_message_shows_works_in_the_code(photos, name, given, shown, written):
     """What it shows is an id of the photo it is about."""
-    said = refused(asked(photos[name], "curio_load_tiles(input_0)"))
-    shown = re.search(r"tiles=\[.*?\]", said)[0]
+    said = refused(asked(photos[name], f"curio_load_tiles(input_0, {given})"))
+    example = written.format(re.search(shown, said)[1])
 
-    assert only(asked(photos[name], f"curio_load_tiles(input_0, {shown})")) == [photos[name].middle]
+    assert only(asked(photos[name], f"curio_load_tiles(input_0, {example})")) == [photos[name].middle]
+
+
+@pytest.mark.parametrize("name", [county, harbor])
+def test_the_box_a_message_shows_is_a_small_one_on_its_photo(photos, name):
+    said = refused(asked(photos[name], "curio_load_tiles(input_0, bounds=(1, 2))"))
+    box = re.search(r"such as (\(.*?\))", said)[1]
+
+    assert photos[name].middle in only(asked(photos[name], f"curio_load_tiles(input_0, bounds={box}, most=4)"))
 
 
 # ---- How many tiles a run takes ----
