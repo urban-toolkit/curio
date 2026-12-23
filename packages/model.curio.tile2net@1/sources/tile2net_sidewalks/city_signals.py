@@ -48,7 +48,7 @@ def verify(image, classes, confidence, recipe, tiles=None):
     if tiles is not None and is_another():
         raise ValueError(
             "These are not the tiles this extraction read. Name the same tiles in this node's "
-            "curio_load_tiles as in Extract Sidewalks."
+            "curio_load_tiles as in Extract Sidewalks. If they are the same, run Extract Sidewalks again."
         )
     grid = recipe["grid"]
     x, y, right, bottom = grid["tile_bounds"]

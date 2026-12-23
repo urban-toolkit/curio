@@ -355,7 +355,7 @@ describe("a collection's details", () => {
 
 describe("a photo of map tiles", () => {
   const PHOTO = "Cook County aerial photo 2025";
-  const KEPT = "A node downloads the tiles it reads, and they stay here for its next runs.";
+  const KEPT = "A node downloads the tiles it reads, and they stay here for 7 days.";
   const NOT_KEPT = "A node downloads the tiles it reads.";
   /** An index with footprints, by which a collection has a Footprints row. */
   const schema = { fields: [], crs: "EPSG:4326" };
