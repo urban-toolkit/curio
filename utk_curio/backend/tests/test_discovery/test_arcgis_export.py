@@ -17,8 +17,8 @@ there is a stand-in (``fixtures/download/chicago-zip-boundary.geojson``).
 
 The Download API makes the file of a layer of a map or feature service alone
 (hub.js ``canUseHubDownloadSystem.ts`` and ``canUseCreateReplica.ts``): an item
-of another kind, such as the Document Link the recorded search answers first,
-is described as one with no download.
+of another kind, such as a Document Link (``07.json``), is described as one
+with no download.
 
 Step 5.24 of the agent chat plan, item 1. On dev (11-30,
 ci-reports/batch-dev-1130, side finding 1) one layer in three,
@@ -27,12 +27,17 @@ returned a URL outside its own site": its Download API answered Completed at
 once, with the file on the layer's own ArcGIS Online service
 (``services7.arcgis.com/.../FeatureServer/replicafilescache/...``), where the
 service keeps the files its createReplica makes. Asked on 12-01, it answered
-the same (``fixtures/arcgis/05.json``), and the layer's metadata names that
-service as the layer's ``url`` (``06.json``, asked for that field alone); the
-file there is a stand-in (``fixtures/download/santa-fe-zip-boundary.geojson``).
+the same (``fixtures/arcgis/05.json``), and the metadata of the layer's item
+names that service as the item's ``url`` (``06.json``); the file there is a
+stand-in (``fixtures/download/santa-fe-zip-boundary.geojson``).
 Such a file is taken on the layer's own service, by the one check of a URL
 against a base (``egress_policy.on_base``), and nowhere else on its host,
 which other ArcGIS Online organizations share.
+
+ArcGIS Hub's search has listed items, not layers, since Esri switched off its
+older API (12-23), so an id may be an item's alone. It downloads the one layer
+its item holds, whatever that layer's number, and an item of several layers
+has no download of its own (``08.json``).
 
 Names main lacks are patched with ``raising=False`` or reached through the
 routes, so each test fails at its own check on main.
@@ -56,8 +61,10 @@ from utk_curio.backend.tests.test_discovery.test_acquire import acquire, wait_fo
 HUB = "source.esri.hub-opendata@1"
 #: The layer whose download failed on dev.
 LAYER = "855a63a958ec4eb9b39b89c11edb1b8a_0"
-#: The item the recorded search answers first: a Document Link.
+#: An item that is no layer: a Document Link.
 DOCUMENT = "a971ab89a5ca4da2ae44b5f55b06edfd"
+#: A service of five layers, "Transportation", numbered 1 to 5.
+SEVERAL = "6e5c9e97df7c4077b0f85aabea610896"
 ITEM = "https://hub.arcgis.com/api/download/v1/items/855a63a958ec4eb9b39b89c11edb1b8a"
 #: The first ask of the layer's GeoJSON, as Esri's client asks it.
 EXPORT = f"{ITEM}/geojson?redirect=false&layers=0&spatialRefId=4326"
@@ -76,8 +83,8 @@ SANTA_FE_ASK = (
     "https://hub.arcgis.com/api/download/v1/items/bbb26b7d1870430e8d8c3011435fbd9c/geojson"
     "?redirect=false&layers=0&spatialRefId=4326"
 )
-#: What the source asks ArcGIS Hub of the layer: the service its metadata names.
-SANTA_FE_META = "https://hub.arcgis.com/api/v3/datasets/bbb26b7d1870430e8d8c3011435fbd9c_0?fields[datasets]=url"
+#: What the source asks ArcGIS Hub of the layer: the service its item's metadata names.
+SANTA_FE_META = "https://hub.arcgis.com/api/search/v1/collections/all/items/bbb26b7d1870430e8d8c3011435fbd9c"
 #: The layer's own service, as that metadata names it, up to its FeatureServer.
 SANTA_FE_SERVICE = (
     "https://services7.arcgis.com/p0Gk2nDbPs7KEqSZ/arcgis/rest/services/CityZipCodeBoundary_1/FeatureServer"
@@ -127,6 +134,20 @@ def _answers(monkeypatch, url: str, body: str) -> None:
         return get_page(self, asked, credential=credential, headers=headers)
 
     monkeypatch.setattr(FixtureDiscoveryTransport, "get_page", _get_page)
+
+
+def _layers_of(item: str) -> str:
+    """Where the source asks ArcGIS Hub which layers *item* holds."""
+    return f"https://hub.arcgis.com/api/search/v1/collections/all/items?recordId={item}&fields=layers"
+
+
+def _item(item: str, layers: list, **said) -> str:
+    """ArcGIS Hub's answer there: a feature service that holds *layers*, with
+    only what the source reads of it, and *said* in place of any of it."""
+    return json.dumps({"type": "FeatureCollection", "features": [{"id": item, "type": "Feature", "properties": {
+        "title": "Zip codes", "type": "Feature Service", "layers": layers,
+        "url": "https://services.arcgis.com/abc/arcgis/rest/services/Zips/FeatureServer", **said,
+    }}]})
 
 
 def _held_from_the_hub(client, auth) -> list[dict]:
@@ -196,15 +217,6 @@ class _OneDocument:
         return self.body
 
 
-#: ArcGIS Hub's description of a layer of a feature service, with only the
-#: attributes the source reads.
-A_LAYER = {"data": {"id": LAYER, "type": "dataset", "attributes": {
-    "name": "Chicago zip code boundary", "access": "public", "type": "Feature Service",
-    "url": "https://services.arcgis.com/abc/arcgis/rest/services/Zips/FeatureServer/0",
-    "layer": {"id": 0, "name": "Zips"}, "fields": [{"name": "ZIP", "type": "esriFieldTypeString"}],
-}}}
-
-
 class TestAnItemArcgisHubMakesNoFileOfSaysSo:
     def test_the_recorded_document_link_is_described_with_no_download(self, client, auth, live):
         body = client.get(f"/api/discovery/sources/{HUB}/resources/{DOCUMENT}", headers=auth).get_json()
@@ -212,12 +224,174 @@ class TestAnItemArcgisHubMakesNoFileOfSaysSo:
         assert body["acquirable"] is False, body
         assert "Document Link" in (body.get("unavailableReason") or ""), body.get("unavailableReason")
 
+    def test_it_is_not_downloaded_by_its_id_either(self):
+        """The download is refused before anything is asked of the Download
+        API, in the words the item is described with."""
+        provider, transport = _provider()
+        said = provider.describe(DOCUMENT).unavailable_reason
+        with pytest.raises(ResourceNotFound) as refused:
+            provider.download_url(DOCUMENT, "csv")
+        assert str(refused.value) == said and "Document Link" in said, said
+        assert set(transport.calls) == {_layers_of(DOCUMENT)}, transport.calls
+
     def test_a_layer_of_a_feature_service_keeps_its_download(self):
         """Guard: the layer's description says nothing against its download."""
-        provider = _provider(_OneDocument(json.dumps(A_LAYER)))[0]
+        answer = _item(LAYER.partition("_")[0], [{"id": 0, "name": "Zips", "type": "Feature Layer"}],
+                       title="Chicago zip code boundary")
+        provider = _provider(_OneDocument(answer))[0]
         detail = provider.describe(LAYER)
         assert detail.resource.name == "Chicago zip code boundary"
         assert getattr(detail, "unavailable_reason", None) is None
+
+
+class TestAnItemsOwnIdDownloadsItsOneLayer:
+    """An id that names no layer: the source asks which layers the item holds,
+    once, and downloads the one it holds under that layer's number."""
+
+    #: City of Bend's "Bike Lanes": its one layer is numbered 4 (12-23).
+    BEND = "d2182fc37d9f43e499c4c695215c647c"
+    SERVICE = "https://services5.arcgis.com/JisFYcK2mIVg9ueP/arcgis/rest/services/Bike_Lanes/FeatureServer"
+    ITS_LAYER = [{"id": 4, "name": "Bike Lanes", "type": "Feature Layer"}]
+
+    def _transport(self, layers, **said):
+        return _ByUrl({_layers_of(self.BEND): _item(self.BEND, layers, **{"url": self.SERVICE, **said})})
+
+    def test_the_layer_is_asked_for_by_its_own_number(self):
+        transport = self._transport(self.ITS_LAYER)
+        target = _provider(transport)[0].download_url(self.BEND, "csv")
+        assert target.url == f"https://hub.arcgis.com/api/download/v1/items/{self.BEND}/csv?redirect=false&layers=4"
+        assert target.filename_hint == f"{self.BEND}.csv"
+        assert transport.calls == [_layers_of(self.BEND)], transport.calls
+
+    def test_its_file_on_the_layers_own_service_asks_nothing_more(self):
+        """The answer that named the layer named its service too."""
+        transport = self._transport(self.ITS_LAYER)
+        target = _provider(transport)[0].download_url(self.BEND, "csv")
+        made = f"{self.SERVICE}/replicafilescache/Bike_Lanes_1.csv"
+        transport.answers[target.url] = _completed_at(made)
+        assert target.made(False) == made
+        assert transport.calls == [_layers_of(self.BEND), target.url], transport.calls
+
+    def test_a_file_anywhere_else_is_refused_all_the_same(self):
+        transport = self._transport(self.ITS_LAYER)
+        target = _provider(transport)[0].download_url(self.BEND, "csv")
+        transport.answers[target.url] = _completed_at(SANTA_FE_MADE)
+        with pytest.raises(ResourceNotFound) as refused:
+            target.made(False)
+        assert str(refused.value).startswith(f"{REFUSED} on services7.arcgis.com,"), str(refused.value)
+
+    def test_a_table_is_a_layer_too(self):
+        """ArcGIS Hub lists a service's tables apart, with no kind."""
+        transport = self._transport([], server={"tables": [{"id": 2, "name": "Counts"}]})
+        target = _provider(transport)[0].download_url(self.BEND, "csv")
+        assert target.url.endswith("&layers=2"), target.url
+
+    def test_a_group_of_layers_and_a_raster_are_none(self):
+        """A map service lists them with the layers a file is made of."""
+        transport = self._transport([
+            {"id": 0, "name": "Transportation", "type": "Group Layer"},
+            {"id": 1, "name": "Bike_Lanes", "type": "Feature Layer"},
+            {"id": 2, "name": "Hillshade", "type": "Raster Layer"},
+        ], url=self.SERVICE.replace("FeatureServer", "MapServer"), type="Map Service")
+        target = _provider(transport)[0].download_url(self.BEND, "csv")
+        assert target.url.endswith("&layers=1"), target.url
+
+    @pytest.mark.parametrize("ending", ["/13", "/13/", "/13\r\n", "/13?f=json"])
+    def test_an_item_whose_address_names_a_layer_is_that_layer(self, ending):
+        """Some items are one layer of a service they do not hold. Asked for
+        another of its layers, ArcGIS Hub makes the file of a dataset that is
+        not the item's (12-23)."""
+        transport = self._transport(
+            [{"id": n, "name": f"Layer_{n}", "type": "Feature Layer"} for n in (0, 13, 14)], url=self.SERVICE + ending,
+        )
+        provider = _provider(transport)[0]
+        assert provider.download_url(self.BEND, "csv").url.endswith("&layers=13")
+        assert provider.describe(self.BEND).unavailable_reason is None
+        assert provider.describe(f"{self.BEND}_13").unavailable_reason is None
+        with pytest.raises(ResourceNotFound):
+            provider.describe(f"{self.BEND}_0")
+
+    def test_it_lands_as_the_layers_own_id_does(self, client, auth, live, monkeypatch):
+        """Through the routes, on the recorded answers of the layer dev could
+        not download: by its item's id, which is what a search lists now."""
+        _asks_again_at_once(monkeypatch)
+        item = LAYER.partition("_")[0]
+        layers = (FIXTURES / "contracts" / "hub.arcgis.com-2.json").read_text(encoding="utf-8")
+        _answers(monkeypatch, _layers_of(item), layers)
+        job = wait_for(client, auth, acquire(client, auth, HUB, item, format="geojson").get_json()["jobId"])
+        assert job["status"] == "completed", job
+        assert job["dataset"]["discoverySource"]["resourceId"] == item
+        assert job["dataset"]["discoverySource"]["resourceUrl"] == MADE, job["dataset"]["discoverySource"]
+
+    def test_a_layer_held_by_its_old_id_is_found_again(self, client, auth, live, monkeypatch):
+        """A dataset downloaded as ``<item>_0`` before: its item's id brings
+        the same file, which is held, so nothing is added."""
+        _asks_again_at_once(monkeypatch)
+        item = LAYER.partition("_")[0]
+        layers = (FIXTURES / "contracts" / "hub.arcgis.com-2.json").read_text(encoding="utf-8")
+        _answers(monkeypatch, _layers_of(item), layers)
+        before = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        again = wait_for(client, auth, acquire(client, auth, HUB, item, format="geojson").get_json()["jobId"])
+        assert (again["status"], again["alreadyPresent"]) == ("completed", True), again
+        assert again["dataset"]["id"] == before["dataset"]["id"]
+        assert len(_held_from_the_hub(client, auth)) == 1
+
+    def test_an_unchanged_layer_downloaded_again_is_no_update(self, client, auth, live, monkeypatch):
+        """Guard: the file's bytes say whether it changed, never its item's
+        date, which this API gives and the older one gave the layer's."""
+        _asks_again_at_once(monkeypatch)
+        before = wait_for(client, auth, acquire(client, auth, HUB, LAYER, format="geojson").get_json()["jobId"])
+        asked = acquire(client, auth, HUB, LAYER, format="geojson", refresh=True).get_json()
+        again = wait_for(client, auth, asked["jobId"])
+        assert (again["status"], again["unchanged"]) == ("completed", True), again
+        assert again["dataset"]["id"] == before["dataset"]["id"]
+
+
+class TestAnItemOfSeveralLayersHasNoDownloadOfItsOwn:
+    """ArcGIS Hub makes a file of one layer. The source takes none for the
+    one looked for: it says how many there are and how to list them."""
+
+    HOW = f"search for {SEVERAL} to list them"
+
+    def test_it_is_described_with_no_download_and_refused_in_the_same_words(self):
+        provider, transport = _provider()
+        said = provider.describe(SEVERAL).unavailable_reason
+        assert said.startswith("Transportation holds 5 layers,") and said.endswith(self.HOW), said
+        with pytest.raises(ResourceNotFound) as refused:
+            provider.download_url(SEVERAL, "csv")
+        assert str(refused.value) == said
+        assert set(transport.calls) == {_layers_of(SEVERAL)}, transport.calls
+
+    def test_the_download_ends_with_those_words(self, client, auth, live):
+        job = wait_for(client, auth, acquire(client, auth, HUB, SEVERAL, format="geojson").get_json()["jobId"])
+        assert job["status"] == "failed", job
+        assert "holds 5 layers" in job["error"] and self.HOW in job["error"], job["error"]
+        assert _held_from_the_hub(client, auth) == []
+
+    def test_each_of_its_layers_keeps_its_download(self):
+        provider = _provider()[0]
+        assert provider.describe(f"{SEVERAL}_3").unavailable_reason is None
+        target = provider.download_url(f"{SEVERAL}_3", "csv")
+        assert target.url == f"https://hub.arcgis.com/api/download/v1/items/{SEVERAL}/csv?redirect=false&layers=3"
+
+    def test_a_service_whose_layers_arcgis_hub_does_not_read_says_so(self):
+        """A service that is down, or gone: its item names no layer. An id
+        that names one is still asked for, as ArcGIS Hub may hold its file."""
+        item = "3ef21ecfedda4dc484585adaf8e30ebc"
+        provider = _provider(_OneDocument(_item(item, [])))[0]
+        said = provider.describe(item).unavailable_reason
+        assert said == "ArcGIS Hub reads no layer of Zip codes now, so it makes no file of it"
+        with pytest.raises(ResourceNotFound) as refused:
+            provider.download_url(item, "csv")
+        assert str(refused.value) == said
+        assert provider.describe(f"{item}_0").unavailable_reason is None
+        assert provider.download_url(f"{item}_0", "csv").url.endswith("&layers=0")
+
+    def test_an_item_arcgis_hub_does_not_hold_is_not_found(self):
+        provider = _provider(_OneDocument('{"type": "FeatureCollection", "features": []}'))[0]
+        for asked in (provider.describe, lambda resource_id: provider.download_url(resource_id, "csv")):
+            with pytest.raises(ResourceNotFound, match="is not on ArcGIS Hub Open Data"):
+                asked("0" * 32)
 
 
 class _ByUrl:
@@ -240,15 +414,15 @@ def _completed_at(result_url: str) -> str:
 
 
 def _layer_at(url) -> str:
-    """ArcGIS Hub's metadata of the Santa Fe layer, its ``url`` alone, as
-    *url* (left out when None)."""
-    attributes = {"errors": []} if url is None else {"errors": [], "url": url}
-    return json.dumps({"data": {"id": SANTA_FE, "type": "dataset", "attributes": attributes}})
+    """ArcGIS Hub's metadata of the Santa Fe layer's item, with *url* for its
+    ``url`` (left out when None)."""
+    properties = {"title": "Santa Fe Zip Code Boundary", **({} if url is None else {"url": url})}
+    return json.dumps({"id": SANTA_FE.partition("_")[0], "type": "Feature", "properties": properties})
 
 
-def _santa_fe(result_url: str, layer_url=f"{SANTA_FE_SERVICE}/0") -> tuple:
+def _santa_fe(result_url: str, layer_url=SANTA_FE_SERVICE) -> tuple:
     """The Santa Fe layer's download, its Download API answering that the file
-    is at *result_url* and its metadata naming *layer_url* as the layer's."""
+    is at *result_url* and its item's metadata naming *layer_url* as its own."""
     transport = _ByUrl({SANTA_FE_ASK: _completed_at(result_url), SANTA_FE_META: _layer_at(layer_url)})
     return _provider(transport)[0].download_url(SANTA_FE, "geojson"), transport
 
@@ -265,9 +439,9 @@ class TestAFileKeptOnTheLayersOwnServiceLands:
         assert dataset["discoverySource"]["resourceUrl"] == SANTA_FE_MADE, dataset["discoverySource"]
 
     def test_it_asks_arcgis_hub_for_the_layers_service_once_and_takes_the_file_there(self):
-        """The layer's service is read from its metadata on ArcGIS Hub's own
-        site, asked for that field alone, after the Download API named a file
-        off that site."""
+        """The layer's service is read from its item's metadata on ArcGIS Hub's
+        own site, asked for after the Download API named a file off that
+        site."""
         provider, transport = _provider()
         target = provider.download_url(SANTA_FE, "geojson")
         assert target.made(False) == SANTA_FE_MADE
@@ -279,8 +453,11 @@ class TestAFileKeptOnTheLayersOwnServiceLands:
         SANTA_FE_MADE.replace("services7.arcgis.com", "services7.arcgis.com:443"),
         f"{SANTA_FE_SERVICE}/replicafilescache/CityZipCodeBoundary_1_2764593636677654684.csv",
     ], ids=["as-recorded", "upper-case-host", "default-port", "another-file-of-the-service"])
-    def test_a_file_on_the_layers_own_service_is_taken(self, result_url):
-        target, transport = _santa_fe(result_url)
+    @pytest.mark.parametrize("layer_url", [SANTA_FE_SERVICE, f"{SANTA_FE_SERVICE}/0"],
+                             ids=["the-service", "the-layer"])
+    def test_a_file_on_the_layers_own_service_is_taken(self, result_url, layer_url):
+        """Whether the item's address names the service or a layer of it."""
+        target, transport = _santa_fe(result_url, layer_url)
         assert target.made(False) == result_url
         assert transport.calls == [SANTA_FE_ASK, SANTA_FE_META], transport.calls
 
