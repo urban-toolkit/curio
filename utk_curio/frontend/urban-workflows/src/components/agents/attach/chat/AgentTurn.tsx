@@ -6,6 +6,7 @@ import {
   DATASET_SELECT_CAPABILITY,
   declaresCapability,
   doneRunWords,
+  fixCardId,
   installsIntoAccount,
   NODE_BUILD_CAPABILITY,
   SKILL_USE_WORDS,
@@ -394,6 +395,7 @@ export const AgentTurn: React.FC<{
                 onUndo={actions.onUndoChange}
                 viewerAccount={actions.viewerAccount ?? null}
                 refusal={actions.refusalOf?.(part.changeId) ?? null}
+                refusalOfFix={(n) => actions.refusalOf?.(fixCardId(part.changeId, n)) ?? null}
                 planNodeState={planNodeStateFor(attachment, part, Boolean(actions.buildRunning), actions.planLive)}
                 onSolvePlanNode={actions.onSolvePlanNode}
                 onRunPlanNode={actions.onRunPlanNode}

@@ -19,7 +19,9 @@
  * once. A card this tab acts on (Undo, Apply, Dismiss) stays at work until
  * the chat is read after the action, the read the room's word started
  * meanwhile included, and a refusal stays on its card until the user acts on
- * it again, or until someone else's action moves the card on.
+ * it again, or until someone else's action moves the card on. The card of a
+ * network's fixes holds an Undo and a refusal for each fix, and the same is
+ * true of each.
  *
  * The room is the real `CollaborationProvider` on a fake socket, so the word
  * reaches the chat only if the provider hands it on.
@@ -81,6 +83,18 @@ import { AgentChatPanel } from "../../components/agents/attach/AgentChatPanel";
 import { AgentAttachmentsProvider, useAgentAttachmentsContext } from "../../providers/agents";
 import { CollaborationProvider } from "../../providers/CollaborationProvider";
 import { clearCurrentProject, setCurrentProject } from "../../registry/projectPackagesStore";
+import {
+  SEVEN_FIXES,
+  UNDO_ALL,
+  UNDO_ALL_BUT_ONE,
+  UNDO_ONE,
+  UNDO_REFUSED,
+  WHOLE_ANSWER,
+  answerTo,
+  cardAfter,
+  cardWithout,
+  type FixesCard,
+} from "../_support/networkChanges";
 
 const api = agentsApi as jest.Mocked<typeof agentsApi>;
 
@@ -113,6 +127,7 @@ const FINDER = attachment("a2", "agent.curio.dataset-finder@1", "Dataset Finder"
   targetId: "loader",
 });
 const NODE_BUILDER = attachment("a3", "agent.curio.node-builder@1", "Node Builder", { kind: "node", targetId: "sum" });
+const NETWORK_FIXER = attachment("a4", "agent.curio.network-fixer@1", "Network Fixer", { kind: "node", targetId: "map" });
 
 const ASKED = "Load the locations of the Chicago Public Library branches and map them.";
 const PAUSED = "CPL branches needs a source. Its Dataset Finder found 4 candidates: pick one with Use this source.";
@@ -278,6 +293,7 @@ const Chat: React.FC = () => {
       <button onClick={() => ctx.openChat("a1")}>Dataflow Builder</button>
       <button onClick={() => ctx.openChat("a2")}>Dataset Finder</button>
       <button onClick={() => ctx.openChat("a3")}>Node Builder</button>
+      <button onClick={() => ctx.openChat("a4")}>Network Fixer</button>
       <button onClick={() => ctx.closeChat()}>Close</button>
       <button onClick={() => void ctx.sendMessage("a1", "Build it.")}>Send</button>
       <button onClick={() => void ctx.clearConversation("a1")}>Clear the Dataflow Builder's chat</button>
@@ -307,7 +323,7 @@ const Panel: React.FC = () => {
         loadingHistory={ctx.hydratingId === open}
         onSend={(message) => ctx.sendMessage(open, message)}
         onClose={ctx.closeChat}
-        onUndoChange={(changeId) => ctx.undoChange(open, changeId)}
+        onUndoChange={(changeId, ...how) => ctx.undoChange(open, changeId, ...how)}
         onApplyProposal={(proposalId) => ctx.applyProposal(open, proposalId)}
         onDismissProposal={(proposalId) => ctx.dismissProposal(open, proposalId)}
         refusals={ctx.refusals?.[open]}
@@ -807,6 +823,124 @@ test.each([
     expect(within(card()).queryByRole("alert")).toBeNull();
   },
 );
+
+describe("the fixes of a network of lines, each with an Undo of its own on one card", () => {
+  const FIX = "Fix them, and leave what is real.";
+  const FIXED = "I fixed 7 places in the sidewalks, and left 3 lines as they are.";
+  const chat = `user:${FIX}|agent:${FIXED}`;
+
+  /** The server's chat holds the card of the fixes as *card*. */
+  const serverHolds = (card: FixesCard) => {
+    server.a4.turns = server.a4.turns.map((turn) => (turn.content ? { ...turn, content: [card] } : turn));
+  };
+  /** The server answers the next Undo with *answer*, its chat holding *card* by then. */
+  const undoAnswers = (card: FixesCard, answer: unknown) =>
+    api.undoChange.mockImplementationOnce(async () => {
+      serverHolds(card);
+      return answer as never;
+    });
+  const fixesCard = () => screen.getByRole("group", { name: `Change: ${SEVEN_FIXES.summary}` });
+  const titleOf = (n: number) => SEVEN_FIXES.network.fixes.find((fix) => fix.n === n)!.title;
+  const rowOf = (n: number) => within(fixesCard()).getByText(titleOf(n)).closest("li")!;
+  const undoOf = (n: number) => within(rowOf(n)).getByRole("button", { name: `Undo: ${titleOf(n)}` });
+  const clicks = (button: HTMLElement) =>
+    act(async () => {
+      fireEvent.click(button);
+    });
+  /** The card gives one reason, *why*, under the row of fix *n*. */
+  const saysWhyUnder = (n: number, why: string) => {
+    expect(within(rowOf(n)).getByRole("alert")).toHaveTextContent(why);
+    expect(within(fixesCard()).getAllByRole("alert")).toHaveLength(1);
+  };
+
+  beforeEach(() => {
+    server.a4 = {
+      turns: [said("user", FIX), { role: "agent", text: FIXED, content: [SEVEN_FIXES] }],
+      asks: [],
+    };
+    api.listAttachments.mockResolvedValue({ attachments: [BUILDER, NETWORK_FIXER] } as never);
+  });
+
+  test("one is undone by its number, and its row says so once the chat is read after it, the others as they were", async () => {
+    await anasTabInTheRoom(<Panel />);
+    await opens("Network Fixer", "a4", chat);
+
+    undoAnswers(cardAfter(UNDO_ONE), answerTo(UNDO_ONE));
+    await clicks(undoOf(5));
+    expect(api.undoChange.mock.calls).toEqual([["p1", "a4", "change-1", false, 5]]);
+    await waitFor(() => expect(within(rowOf(5)).getByText("Undone")).toBeInTheDocument());
+    expect(within(fixesCard()).getAllByText("Undone")).toHaveLength(1);
+    expect(within(fixesCard()).getByRole("button", { name: "Undo all 6" })).toBeEnabled();
+    expect(within(fixesCard()).getByText("10 edits in its list, each labelled Network Fixer.")).toBeInTheDocument();
+    expect(within(fixesCard()).queryByRole("alert")).toBeNull();
+  });
+
+  test("a refused Undo of one says why under its row, across the Undo of another, a new read of the chat and a look at another chat, until Ana asks for it again", async () => {
+    const socket = await anasTabInTheRoom(<Panel />);
+    await opens("Network Fixer", "a4", chat);
+    const why = UNDO_REFUSED.refused!.message;
+    api.undoChange.mockRejectedValueOnce(refused(UNDO_REFUSED.refused!.status, why));
+    await clicks(undoOf(2));
+    await waitFor(() => saysWhyUnder(2, why));
+    expect(undoOf(2)).toBeEnabled();
+
+    // Another fix goes: the card is as applied as it was, and says why still.
+    undoAnswers(cardAfter(UNDO_ONE), answerTo(UNDO_ONE));
+    await clicks(undoOf(5));
+    await waitFor(() => expect(within(rowOf(5)).getByText("Undone")).toBeInTheDocument());
+    saysWhyUnder(2, why);
+
+    // Another tab writes into the chat, which is read again.
+    const checked = "The network has 3 problems left.";
+    server.a4.turns.push(said("agent", checked));
+    chatChanged(socket, "a4");
+    await waitFor(() => expect(turns()).toBe(`${chat}|agent:${checked}`));
+    saysWhyUnder(2, why);
+
+    // Ana looks at the Builder's chat, then comes back.
+    await opens("Dataflow Builder", "a1", `user:${ASKED}|agent:${PAUSED}`);
+    await opens("Network Fixer", "a4", `${chat}|agent:${checked}`);
+    saysWhyUnder(2, why);
+
+    // Nothing builds on it now: asked for again, it goes, and its reason with it.
+    const without = cardWithout(cardAfter(UNDO_ONE), [2], 6);
+    undoAnswers(without, { ...answerTo(UNDO_ONE), network: without.network });
+    await clicks(undoOf(2));
+    await waitFor(() => expect(within(rowOf(2)).getByText("Undone")).toBeInTheDocument());
+    expect(within(fixesCard()).queryByRole("alert")).toBeNull();
+    expect(within(fixesCard()).getByRole("button", { name: "Undo all 5" })).toBeEnabled();
+  });
+
+  test("an Undo of all that left one says why under its row, across a new read of the chat and a look at another, until someone else undoes it", async () => {
+    const socket = await anasTabInTheRoom(<Panel />);
+    await opens("Network Fixer", "a4", chat);
+    const [{ n, message }] = UNDO_ALL_BUT_ONE.kept!;
+    undoAnswers(cardAfter(UNDO_ALL_BUT_ONE), WHOLE_ANSWER);
+    await clicks(within(fixesCard()).getByRole("button", { name: "Undo all 7" }));
+    expect(api.undoChange.mock.calls).toEqual([["p1", "a4", "change-1"]]);
+    await waitFor(() => expect(within(fixesCard()).getAllByText("Undone")).toHaveLength(6));
+    saysWhyUnder(n, message);
+    // One fix is left, whose own row is enough.
+    expect(within(fixesCard()).getAllByRole("button")).toEqual([undoOf(n)]);
+
+    const checked = "The network has 5 problems left.";
+    server.a4.turns.push(said("agent", checked));
+    chatChanged(socket, "a4");
+    await waitFor(() => expect(turns()).toBe(`${chat}|agent:${checked}`));
+    saysWhyUnder(n, message);
+    await opens("Dataflow Builder", "a1", `user:${ASKED}|agent:${PAUSED}`);
+    await opens("Network Fixer", "a4", `${chat}|agent:${checked}`);
+    saysWhyUnder(n, message);
+
+    // Ben takes the later edit out and undoes the fix in his tab: the card
+    // ends, though Ana never asked again.
+    serverHolds(cardAfter(UNDO_ALL));
+    chatChanged(socket, "a4");
+    await waitFor(() => expect(within(fixesCard()).queryByRole("button")).toBeNull());
+    expect(within(fixesCard()).queryByRole("alert")).toBeNull();
+    expect(within(fixesCard()).queryByText(/in its list/)).toBeNull();
+  });
+});
 
 test("this tab's refused ask goes when another tab clears the chat, and its next refused ask stays across a read", async () => {
   const socket = await anasTabInTheRoom();
