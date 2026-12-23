@@ -263,9 +263,9 @@ outline that carries them on roofs, trees and streets alike.
   OpenStreetMap maps as footways without calling them sidewalks.
 - **OpenStreetMap only**, in yellow: 133 lines, 6.4 km. 5.8 km of them run among the buildings, three
   meters in ten of what OpenStreetMap maps there. Follow Federal Street south from Van Buren Street: it
-  lies in the towers' shadow from end to end, and Tile2Net misses 1,007 of its 1,098 m of sidewalk.
-  South of Balbo Drive, Michigan Avenue's east sidewalk runs under a row of trees, and 390 m of it are
-  missing.
+  lies in the towers' shadow from end to end, and Tile2Net misses 735 of its 1,020 m of sidewalk. South
+  of Balbo Drive, Michigan Avenue's east sidewalk runs under a row of trees, and Tile2Net draws it in
+  pieces: 222 of its 390 m are missing.
 
 ## Step 6: Where volunteers labeled the lines (`loop-labels`)
 
@@ -366,8 +366,8 @@ Auditorium Theatre to Congress Plaza Garden: 423 m, 3.56 times the straight line
 ```
 
 Whoever crosses at Ida B. Wells Drive walks 121 m. Tile2Net draws that crosswalk in two halves that stop
-5.6 m apart in the middle of the avenue, so its walk goes round by Van Buren Street. To Logan Monument
-the walk is 884 m, 1.48 times the straight line.
+5.6 m apart, at the two sides of the island in the middle of the avenue, so its walk goes round by Van
+Buren Street. To Logan Monument the walk is 884 m, 1.48 times the straight line.
 
 Places on the network's two halves have no walk between them. Add
 `"Harold Washington Library": (-87.62821, 41.87628),` to `PLACES` and the same name to a widget's
@@ -423,7 +423,7 @@ double-click on it starts no run: to read other blocks, pick them on the canvas 
 ## What the network is worth
 
 - **What it gets right.** Three quarters of its length lies where OpenStreetMap maps a sidewalk or a
-  crossing too, and it finds 95% of those along State Street and 93% along Clark Street. It also draws
+  crossing too, and it finds 92% of those along State Street and 93% along Clark Street. It also draws
   3.9 km of Grant Park's paths, which OpenStreetMap's sidewalks lack.
 - **What it gets wrong.** It misses sidewalks in the shade of towers and under trees, whole blocks of
   them on Federal Street, and its confidence does not say so. Its lines break: a gap of 5 m on State
