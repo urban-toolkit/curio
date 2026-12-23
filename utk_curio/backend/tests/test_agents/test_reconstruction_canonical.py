@@ -426,7 +426,7 @@ class TestTheShippedCorpus:
         paths = example_paths()
         curated = [p for p in paths if p.parent.name == "examples"]
         legacy = [p for p in paths if p.parent.name == "dataflows"]
-        assert len(curated) == 40, [p.name for p in curated]
+        assert len(curated) == 41, [p.name for p in curated]
         assert len(legacy) == 31, [p.name for p in legacy]
 
     @pytest.mark.parametrize("path", example_paths(), ids=lambda p: p.stem)
@@ -487,20 +487,22 @@ class TestTheShippedCorpus:
         }
 
     def test_these_are_the_examples_whose_templates_need_a_package(self):
-        """Examples 06, 09, 10, 18, 21, 22, 24, 31 and 33 and the
+        """Examples 06, 09, 10, 18, 21, 22, 24, 31, 33 and 41 and the
         chicago-loop-shadow-towers, chicago-rain-wind-routing,
         lower-manhattan-park-shade, quad-cities-flood-vulnerability and
         scenario-comparison-charts test dataflows, whose templates themselves
         live in a package (``curio.media@1``, ``curio.rasterization@1``,
         ``curio.vega-lite@1``, ``curio.weather@1``, and the model packages
         ``model.curio.ddrnet23-slim@1``, ``model.curio.sam3@1``,
-        ``model.scout.deep-umbra@1`` and ``model.scout.weather-gnn@1``).
+        ``model.curio.tile2net@1``, ``model.scout.deep-umbra@1`` and
+        ``model.scout.weather-gnn@1``).
         Example 09's seven steps before its views are the Weather package's
         nodes, which also bring the python libraries the package's manifest
         owns.
         Example 31's package node is SAM 3's
         Track Objects, and example 33's are Media's Sample Video Frames and
-        Split Video and SAM 3's Segment Images.
+        Split Video and SAM 3's Segment Images. Example 41's is Tile2Net's
+        Extract Sidewalks.
         quad-cities-flood-vulnerability's raster nodes are its Raster
         Calculators, Rasterization's, and scenario-comparison-charts' package
         nodes are its nine charts, all the Vega-Lite package's.
@@ -531,6 +533,7 @@ class TestTheShippedCorpus:
             "24-scout-shadow-model-chicago-loop",
             "31-sideseeing-objects-along-a-walk",
             "33-sideseeing-frames-segments-blocks",
+            "41-tile2net-south-loop-sidewalks",
             "chicago-loop-shadow-towers",
             "chicago-rain-wind-routing",
             "lower-manhattan-park-shade",

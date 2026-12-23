@@ -35,6 +35,8 @@ Example 39, the sidewalk problems in the Loop, is placed by the same rules
 (2026-11-19), and so is example 40, the Loop's tallest buildings in two linked
 views (2026-12-19). Example 18 gained ``Autark`` and ``Geometries`` with
 Media's Mosaic Map, the Autark map that draws its photos (2026-12-23).
+Example 41, the South Loop's sidewalks from an aerial photo, is placed by the
+same rules (2026-12-23).
 The automatic sections must reproduce it from the files alone, and the
 hand-set ones live in the files themselves.
 """
@@ -82,7 +84,7 @@ def _spec(key: str) -> dict:
 
 def test_the_golden_file_covers_every_shipped_dataflow():
     assert set(GOLDEN) == set(SHIPPED)
-    assert len(SHIPPED) == 71
+    assert len(SHIPPED) == 72
 
 
 @pytest.mark.parametrize("key", sorted(SHIPPED))
@@ -108,7 +110,7 @@ def test_sources():
     for entry in SHIPPED.values():
         by_source.setdefault(entry.source, []).append(entry.key)
     assert sorted(by_source[SOURCE_USE_CASE]) == ["09-heterogeneous-data-linked-views"]
-    assert len(by_source[SOURCE_EXAMPLE]) == 39
+    assert len(by_source[SOURCE_EXAMPLE]) == 40
     assert len(by_source[SOURCE_TEST]) == 31
 
 
