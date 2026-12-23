@@ -126,6 +126,58 @@ def test_a_zygote_keeps_the_limit_the_sandboxs_start_laid_out(monkeypatch, faili
     assert tries == tried, f"the start and a zygote's start tried {tries}"
 
 
+def _busy_container(monkeypatch, root, seconds):
+    """A container's cgroups in the folder *root*, whose own cgroup is busy
+    for *seconds*, as while a process ends there: it is listed no more, and
+    the kernel hands no controller down yet. Returns what was handed down."""
+    import errno
+    import time
+
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    for folder in (root, root / node_cgroups.NODES):
+        folder.mkdir(exist_ok=True)
+        (folder / "cgroup.controllers").write_text("cpu memory pids\n")
+    (root / "cgroup.procs").write_text("")
+    ends = time.monotonic() + seconds
+    handed = {}
+
+    def enable(path, names):
+        if path == str(root) and time.monotonic() < ends:
+            raise OSError(errno.EBUSY, "Device or resource busy")
+        handed[path] = names
+
+    monkeypatch.setattr(node_cgroups, "_enable", enable)
+    return handed
+
+
+def test_the_layout_waits_for_a_process_that_is_ending(monkeypatch, tmp_path):
+    """A health check that runs as the sandbox starts keeps the container's
+    own cgroup busy for a moment. The layout is made once for the sandbox's
+    whole life, so it waits, rather than leave every node the address-space
+    cap."""
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    handed = _busy_container(monkeypatch, tmp_path, seconds=0.3)
+    node_cgroups.lay_out(str(tmp_path))
+    assert handed == {str(tmp_path): ["memory", "pids"],
+                      str(tmp_path / node_cgroups.NODES): ["memory", "pids"]}
+
+
+def test_the_layout_gives_up_on_a_cgroup_that_stays_busy(monkeypatch, tmp_path):
+    """The sandbox serves only once the layout ends, so the wait has an end."""
+    import errno
+
+    from utk_curio.sandbox.isolation import node_cgroups
+
+    handed = _busy_container(monkeypatch, tmp_path, seconds=3600)
+    monkeypatch.setattr(node_cgroups, "_LAYOUT_WAIT_SECONDS", 0.05)
+    with pytest.raises(OSError) as caught:
+        node_cgroups.lay_out(str(tmp_path))
+    assert caught.value.errno == errno.EBUSY, caught.value
+    assert handed == {}
+
+
 def test_memory_events_are_read_as_counters():
     from utk_curio.sandbox.isolation import node_cgroups
 

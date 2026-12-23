@@ -88,9 +88,13 @@ REASONS = {
 
 MIB = 1024 * 1024
 
-#: How many times the layout moves the container's processes before it gives
-#: up: a process can start in the root while the others move.
-_LAYOUT_ATTEMPTS = 20
+#: How long the layout keeps trying to empty the container's own cgroup, and
+#: how long it waits between two tries, in seconds. A process can start there
+#: while the others move, as a health check's does (``docker exec``), and one
+#: that ends there keeps the cgroup busy for a moment after it is no longer
+#: listed, when nothing is left to move.
+_LAYOUT_WAIT_SECONDS = 10.0
+_LAYOUT_PAUSE_SECONDS = 0.01
 
 #: How long a new zygote waits for a dead one's place to empty before it
 #: removes the place, in seconds.
@@ -243,18 +247,14 @@ def predicted():
 # ---------------------------------------------------------------------------
 
 def _move_every_process(root, servers):
-    """Move every process in *root* to *servers*, again until none is left."""
-    for _ in range(_LAYOUT_ATTEMPTS):
-        pids = _read(os.path.join(root, "cgroup.procs")).split()
-        if not pids:
-            return
-        for pid in pids:
-            try:
-                _write(os.path.join(servers, "cgroup.procs"), pid)
-            except OSError as exc:
-                # A process that exited meanwhile is not there to move.
-                if exc.errno != errno.ESRCH:
-                    raise
+    """Move every process seen in *root* to *servers*."""
+    for pid in _read(os.path.join(root, "cgroup.procs")).split():
+        try:
+            _write(os.path.join(servers, "cgroup.procs"), pid)
+        except OSError as exc:
+            # A process that exited meanwhile is not there to move.
+            if exc.errno != errno.ESRCH:
+                raise
 
 
 def lay_out(root=ROOT):
@@ -270,15 +270,17 @@ def lay_out(root=ROOT):
     nodes = os.path.join(root, NODES)
     _make(servers)
     wanted = _controllers(root)
-    for attempt in range(_LAYOUT_ATTEMPTS):
+    give_up = time.monotonic() + _LAYOUT_WAIT_SECONDS
+    while True:
         _move_every_process(root, servers)
         try:
             _enable(root, wanted)
             break
         except OSError as exc:
-            # A process that started in the root after the move: once more.
-            if exc.errno != errno.EBUSY or attempt == _LAYOUT_ATTEMPTS - 1:
+            # A process is still in the root: once more.
+            if exc.errno != errno.EBUSY or time.monotonic() >= give_up:
                 raise
+        time.sleep(_LAYOUT_PAUSE_SECONDS)
     _make(nodes)
     _enable(nodes, _controllers(nodes))
 
