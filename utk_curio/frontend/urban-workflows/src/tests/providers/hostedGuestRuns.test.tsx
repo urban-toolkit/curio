@@ -4,7 +4,7 @@
  * (`isHostedGuest`: a guest on a Curio started with --deploy), who cannot save
  * it. Without --deploy the shared guest is the one local user, saves, and so
  * runs on the server like a signed-in account. Drives the REAL FlowProvider the
- * way playAllRelease.test.tsx does, with the server run stubbed.
+ * way runAllRelease.test.tsx does, with the server run stubbed.
  */
 import React from 'react';
 import { render, act } from '@testing-library/react';
@@ -188,7 +188,7 @@ async function renderFlowAs(value: UserContextValue) {
 
 async function runAll() {
   await act(async () => {
-    api.playAllNodes();
+    api.runAllNodes();
   });
   await flush();
 }

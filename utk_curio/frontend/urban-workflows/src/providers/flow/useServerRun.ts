@@ -5,7 +5,7 @@
 // follows the run's stream: each step reaches
 // its node by the rules a run in the browser follows (executionResultOutput,
 // applyNewOutput, the provenance), and the nodes only a browser can run go
-// through usePlayAll once the server's part has ended, each reported to the run.
+// through useRunAll once the server's part has ended, each reported to the run.
 //
 // A canvas opened later shows the outputs of the dataflow's last run, follows
 // it if it is still going, and offers to finish it when it waits for a tab. An
@@ -20,7 +20,7 @@ import type { NodeOutput } from "../../hook/useNodeState";
 import type { DatasetInstallWarning } from "../../api/projectsApi";
 import type { IOutput } from "./flowTypes";
 import { madeFrom, type Emitted } from "./runLevels";
-import type { PlayAllState } from "./usePlayAll";
+import type { RunAllState } from "./useRunAll";
 import { useStepOutcomes, type StepOutcomes } from "./useStepOutcomes";
 import { runKeysOf } from "../../utils/references/runKeys";
 import {
@@ -81,13 +81,13 @@ interface FollowedRun {
 
 type PlayNodes = (
     nodeIds: string[],
-    hooks?: Pick<PlayAllState, "onNodeDone" | "onFinish">,
+    hooks?: Pick<RunAllState, "onNodeDone" | "onFinish">,
     mustRun?: readonly string[],
 ) => boolean;
 
 export function useServerRun({
     reactFlow, setNodes, showToast, keepDataflow, applyNewOutput, setOutputs,
-    hydrateRestoredOutputs, markNodeExecutedRef, markNodeErroredRef, playNodes, playAllStateRef,
+    hydrateRestoredOutputs, markNodeExecutedRef, markNodeErroredRef, playNodes, runAllStateRef,
     emittedForInputRef, outputsRef, workflowNameRef, nodeExecProv, flushInstallSyncRef,
     surfaceInstallWarnings, outcomes, onRunEnded,
 }: {
@@ -104,7 +104,7 @@ export function useServerRun({
     markNodeExecutedRef: React.MutableRefObject<(nodeId: string) => void>;
     markNodeErroredRef: React.MutableRefObject<(nodeId: string) => void>;
     playNodes: PlayNodes;
-    playAllStateRef: React.MutableRefObject<PlayAllState | null>;
+    runAllStateRef: React.MutableRefObject<RunAllState | null>;
     emittedForInputRef: React.MutableRefObject<Map<string, Emitted>>;
     outputsRef: React.MutableRefObject<IOutput[]>;
     workflowNameRef: React.MutableRefObject<string>;
@@ -365,7 +365,7 @@ export function useServerRun({
     const startRun = async (target?: string | readonly string[]) => {
         const targetNodeId = typeof target === "string" ? target : undefined;
         const targets = typeof target === "string" || !target?.length ? undefined : [...target];
-        if (followedRef.current || startingRef.current || playAllStateRef.current != null) {
+        if (followedRef.current || startingRef.current || runAllStateRef.current != null) {
             showToast(
                 "A run is already in progress. Wait for it to finish, or cancel it with the stop button.",
                 "info",

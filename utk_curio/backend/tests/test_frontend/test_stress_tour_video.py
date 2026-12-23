@@ -84,9 +84,9 @@ from .stress import (
     open_node_drawer,
     out_dir,
     package_row,
-    play_all,
     report_errored_nodes,
     reset_zoom,
+    run_all,
     write_report,
 )
 from .utils import (
@@ -1095,7 +1095,7 @@ def chapter_canvas(run: StressRun) -> None:
         dismiss_toasts(page)
 
     with run.step("Run every node from the rail"):
-        play_all(run, timeout_ms=300000)
+        run_all(run, timeout_ms=300000)
         # This canvas is deliberately a mess of unwired nodes by now - nodes
         # with no inputs and two bare transformations - so a red node here
         # is the expected outcome, not a finding. The examples chapter is where
@@ -1103,7 +1103,7 @@ def chapter_canvas(run: StressRun) -> None:
         errored = report_errored_nodes(
             run, "Run every node from the rail", severity="note",
         )
-        log(f"[stress] play-all left {len(errored)} node(s) in error")
+        log(f"[stress] run-all left {len(errored)} node(s) in error")
 
     with run.step("Save, then export the dataflow as JSON"):
         tour.click(menu(page, "File"), force=True)
@@ -2545,7 +2545,7 @@ def chapter_views(run: StressRun) -> None:
             run.snap(f"example-{filename.split('-')[0]}-loaded")
         with run.step(f"Run {filename}", may_fail=True,
                       allow=("HTTP 4\\d\\d",)):
-            play_all(run, timeout_ms=420000)
+            run_all(run, timeout_ms=420000)
             errored = report_errored_nodes(run, f"Run {filename}")
             dismiss_toasts(page)
             run.snap(f"example-{filename.split('-')[0]}-ran")
@@ -2561,7 +2561,7 @@ def chapter_views(run: StressRun) -> None:
                   may_fail=True):
         load_example(run, os.path.join(DATAFLOWS, "interaction-vega-simple.json"),
                      expected_nodes=3)
-        play_all(run, timeout_ms=300000)
+        run_all(run, timeout_ms=300000)
         canvas = page.locator("canvas").first
         if canvas.count():
             box = canvas.bounding_box()
@@ -2578,7 +2578,7 @@ def chapter_views(run: StressRun) -> None:
     with run.step("The Data Pool node scrolls its own rows", may_fail=True):
         load_example(run, os.path.join(DATAFLOWS, "data-pool-dataframe.json"),
                      expected_nodes=2)
-        play_all(run, timeout_ms=300000)
+        run_all(run, timeout_ms=300000)
         pool = node_ids_by_type(page, "data-pool")
         if pool:
             center_on(page, pool[0], zoom=1.0)
@@ -2593,26 +2593,26 @@ def chapter_views(run: StressRun) -> None:
 
     with run.step("A node with several inputs", may_fail=True):
         load_example(run, os.path.join(DATAFLOWS, "multi-input.json"), expected_nodes=4)
-        play_all(run, timeout_ms=300000)
+        run_all(run, timeout_ms=300000)
         report_errored_nodes(run, "A node with several inputs")
 
     with run.step("A JavaScript computation node", may_fail=True):
         load_example(run, os.path.join(DATAFLOWS, "js-computation.json"),
                      expected_nodes=2)
-        play_all(run, timeout_ms=300000)
+        run_all(run, timeout_ms=300000)
         report_errored_nodes(run, "A JavaScript computation node")
         run.snap("js-computation")
 
     with run.step("Widgets drive a node", may_fail=True):
         load_example(run, os.path.join(DATAFLOWS, "widget.json"), expected_nodes=4)
-        play_all(run, timeout_ms=300000)
+        run_all(run, timeout_ms=300000)
         run.snap("widgets")
 
     with run.step("Dashboard: pin, save, open the page, edit its layout, come back"):
         load_example(run, os.path.join(EXAMPLES,
                                        "04-vega-lite-multi-flow-dashboard.json"),
                      expected_nodes=21)
-        play_all(run, timeout_ms=420000)
+        run_all(run, timeout_ms=420000)
         before = len(canvas_nodes(page))
         for node in canvas_nodes(page)[:2]:
             pin = _header_icon(page, node["id"], "Pin to dashboard")

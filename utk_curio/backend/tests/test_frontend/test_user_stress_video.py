@@ -86,7 +86,7 @@ from .utils import (
     wait_for_projects_page,
 )
 
-# The tour module owns the shared canvas choreography (menus, Play All, fitView,
+# The tour module owns the shared canvas choreography (menus, Run All, fitView,
 # the agent drag, the API Settings panel). Importing it rather than restating it
 # keeps this file about the *exploration* - and means a change to the app that
 # breaks a gesture breaks it in one place.
@@ -110,8 +110,8 @@ from .test_feature_tour_video import (  # noqa: E402
     _node_client_point,
     _node_ids_by_type,
     _open_agent_drawer,
-    _play_all,
     _reset_zoom,
+    _run_all,
     scene_api_settings,
 )
 
@@ -293,10 +293,10 @@ def load_example(session: UserSession, path: str, *, expected_nodes: int,
     _fit_view(page)
 
 
-def play_all_guarded(session: UserSession, *, timeout_ms: int = 240000) -> bool:
+def run_all_guarded(session: UserSession, *, timeout_ms: int = 240000) -> bool:
     """Run every node, unless there are none to run.
 
-    ``tour._play_all`` waits on ``nodes.every(...)`` over a list that is empty
+    ``tour._run_all`` waits on ``nodes.every(...)`` over a list that is empty
     when a load failed, and an empty list never satisfies it - so a session whose
     previous step did not manage to load anything would sit here for the whole
     budget before failing for the wrong reason. Returns False if there was
@@ -304,9 +304,9 @@ def play_all_guarded(session: UserSession, *, timeout_ms: int = 240000) -> bool:
     """
     page = session.page
     if not canvas_nodes(page):
-        session.note("Play All skipped: the canvas has no nodes to run")
+        session.note("Run All skipped: the canvas has no nodes to run")
         return False
-    _play_all(
+    _run_all(
         Ctx(page=page, tour=session.tour, frontend=session.frontend,
             backend=session.backend),
         timeout_ms=timeout_ms,
@@ -1213,10 +1213,10 @@ class TestSessionRealData:
             s.note(f"the data export downloaded {download.value.suggested_filename!r}")
 
         with s.step("Run the whole graph from scratch",
-                    "Play All, in topological order.", chapter="All of it"):
+                    "Run All, in topological order.", chapter="All of it"):
             _fit_view(page)
-            if play_all_guarded(s, timeout_ms=300000):
-                report_failed_nodes(s, label="Play All over the whole graph")
+            if run_all_guarded(s, timeout_ms=300000):
+                report_failed_nodes(s, label="Run All over the whole graph")
             s.tour.beat(1800)
 
 
@@ -1253,9 +1253,9 @@ class TestSessionMapsAndInteraction:
                     "File > Load dataflow, from the shipped examples."):
             load_example(s, linked, expected_nodes=4)
 
-        with s.step("Run the whole thing", "Play All over 400k rows.",
+        with s.step("Run the whole thing", "Run All over 400k rows.",
                     quiet_console=True):
-            if play_all_guarded(s, timeout_ms=360000):
+            if run_all_guarded(s, timeout_ms=360000):
                 report_failed_nodes(s, label="the shipped linked-charts example")
             _fit_view(page, padding=0.12)
             s.tour.beat(1500)
@@ -1398,7 +1398,7 @@ class TestSessionMapsAndInteraction:
 
         with s.step("Run the map", "DuckDB-WASM reads the .pbf, WebGPU draws it.",
                     quiet_console=True):
-            if play_all_guarded(s, timeout_ms=420000):
+            if run_all_guarded(s, timeout_ms=420000):
                 report_failed_nodes(s, label="the Autark map example")
             autark_ids = _node_ids_by_type(page, "autk-grammar")
             if autark_ids:

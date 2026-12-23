@@ -11,7 +11,7 @@
  * succeeds) is the source that produced the current output, so comparing it
  * against `data.code` distinguishes a valid cache from a stale one.
  *
- * Drives the real FlowProvider, mirroring src/tests/providers/playAllFlakiness.test.tsx.
+ * Drives the real FlowProvider, mirroring src/tests/providers/runAllFlakiness.test.tsx.
  */
 import React from 'react';
 import { render, act } from '@testing-library/react';

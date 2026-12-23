@@ -9,7 +9,7 @@ node's id or the problems it found; a section names each value its check
 gives, and only those.
 
 A feature's own words are not here, even when a run reads them later: a
-node's error on Play, the run journal's reason, a probe's verdict, a card or a
+node's error in a run, the run journal's reason, a probe's verdict, a card or a
 chat record stays with its feature. A line a chat keeps for the agents, which
 they read again as their own words or as what came of the person's act, is
 here: a Dataset Finder's line when no card shows its candidates, and what
@@ -3253,7 +3253,7 @@ The user starts one with Commit edits on the node, which runs the nodes below it
 
 ## network-fix.run-play
 
-The user starts one with Play on the node.
+The user starts one with Run this node on the node.
 
 ## network-fix.guest-save
 

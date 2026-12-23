@@ -49,7 +49,7 @@ export function useApplyOutput({
 
         if (!newOutput.ranNothing) markNodeExecutedRef.current(newOutput.nodeId);
         // Schedule the install BEFORE signaling done: when this is the last node of
-        // the run, signalNodeExecDone → finishPlayAll flushes the debounce, and we
+        // the run, signalNodeExecDone → finishRunAll flushes the debounce, and we
         // need this node already queued so its dataset is included in that flush.
         // Auto-install + surface the produced dataset (debounced, gated to saver
         // producer nodes inside the handler) without a manual save.

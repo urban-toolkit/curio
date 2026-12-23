@@ -88,7 +88,7 @@ rows = ask("GET", f"/api/projects/{dataflow}/outputs/get-preview?fileName={outpu
 print(rows)  # {'roof': ['B'], 'area': [340]}
 ```
 
-Your open canvas shows the run as it goes. A step only a browser can run, such as a map that loads its own data, ends as `browser`: play it on the canvas. When other steps wait for it, the run ends as `needs_canvas`: open the dataflow and click **Finish run**.
+Your open canvas shows the run as it goes. A step only a browser can run, such as a map that loads its own data, ends as `browser`: click **Run this node** on it on the canvas. When other steps wait for it, the run ends as `needs_canvas`: open the dataflow and click **Finish run**.
 
 ## What a change does
 

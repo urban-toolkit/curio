@@ -488,7 +488,7 @@ def _auto_install_computed_outputs(
         if result is None:
             # The producing node ran, but its output artifact wasn't found in
             # shared storage at save time (or the bundle was empty) — the most
-            # common "Play All didn't generate all datasets" cause. Surface it.
+            # common "Run All didn't generate all datasets" cause. Surface it.
             _record_failure(node_id, filename, OUTPUT_NOT_FOUND)
             continue
 
@@ -1390,7 +1390,7 @@ def update_project(
         dataflow_docs.flush(project_id)
 
     # Serialize the spec read-modify-write so a concurrent dataset mutation
-    # (replace_dataflow_datasets) or Play-All can't clobber freshly-installed
+    # (replace_dataflow_datasets) or Run All can't clobber freshly-installed
     # refs. Read existing_spec INSIDE the lock so we merge/preserve against
     # the dataflow as it is now (its doc's over the file). The project row is
     # written inside it too, and only once the outputs are installed: the

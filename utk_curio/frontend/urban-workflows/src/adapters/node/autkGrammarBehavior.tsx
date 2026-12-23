@@ -1283,7 +1283,7 @@ export const useAutkGrammarBehavior = (
     // the run its entry lists, from then, as a run that overtakes nothing is
     // listed from when it reaches the node (drawGrammar).
     const runReachedRef = useRef<Date | null>(null);
-    // A run reaching the node. usePlayAll's `triggerLevel` counts the node's
+    // A run reaching the node. useRunAll's `triggerLevel` counts the node's
     // `triggerExec` up when the run runs the node, and its `skipExec` when it
     // does not, as a node feeding it failed; UniversalNode's effects, which
     // run after this hook's, react to each.

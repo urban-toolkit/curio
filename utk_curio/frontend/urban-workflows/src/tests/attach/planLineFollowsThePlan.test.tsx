@@ -32,7 +32,7 @@ const mockNodes = [
   [STREETS, "Load streets"],
 ].map(([id, title]) => ({ id, position: { x: 0, y: 0 }, data: { nodeId: id, nodeType: PYTHON, title } }));
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn(), nodes: mockNodes }),
+  useFlowContext: () => ({ runAllNodes: jest.fn(), nodes: mockNodes }),
 }));
 
 import { AgentBuilderStrip } from "../../components/agents/attach/AgentBuilderStrip";

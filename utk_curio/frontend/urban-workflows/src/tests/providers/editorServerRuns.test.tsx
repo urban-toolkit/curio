@@ -244,7 +244,7 @@ describe("an invited editor's canvas", () => {
     mockStartRun.mockResolvedValueOnce(aRun('run-all', null));
 
     await act(async () => {
-      api.playAllNodes();
+      api.runAllNodes();
     });
     await waitFor(() => expect(mockStartRun).toHaveBeenCalledTimes(1));
 
@@ -286,7 +286,7 @@ describe("the owner's canvas", () => {
     mockStartRun.mockResolvedValueOnce(aRun('run-all', null));
 
     await act(async () => {
-      api.playAllNodes();
+      api.runAllNodes();
     });
     await waitFor(() => expect(mockStartRun).toHaveBeenCalledTimes(1));
 
@@ -327,7 +327,7 @@ describe("a watcher's canvas", () => {
     await openAs('watcher');
 
     await act(async () => {
-      api.playAllNodes();
+      api.runAllNodes();
     });
     await flush();
 

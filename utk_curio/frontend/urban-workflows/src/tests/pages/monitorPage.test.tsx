@@ -781,7 +781,7 @@ describe("MonitorPage", () => {
     test("the table says what each measure counts, and that the days are kept across restarts", async () => {
       renderPage("/monitor/usage");
       expect(await screen.findByTestId("monitor-usage-kept")).toHaveTextContent(
-        /^The last 90 days are kept across restarts\. A node run is a node's code run by Play or by a run on the server/
+        /^The last 90 days are kept across restarts\. A node run is a node's code run from a tab or by a run on the server/
       );
     });
   });

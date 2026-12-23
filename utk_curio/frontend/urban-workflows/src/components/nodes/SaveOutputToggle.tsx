@@ -7,7 +7,7 @@ export interface SaveOutputToggleProps {
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
-  /** `node` — compact control beside the per-node play button; `toolbar` — Play-all rail. */
+  /** `node`: compact control beside the node's run button; `toolbar`: Run All rail. */
   variant?: "node" | "toolbar";
   id?: string;
 }

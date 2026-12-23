@@ -22,7 +22,7 @@ const mockNodes = [
   { id: STATS, position: { x: 0, y: 0 }, data: { nodeId: STATS, nodeType: PYTHON } },
 ];
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn(), nodes: mockNodes }),
+  useFlowContext: () => ({ runAllNodes: jest.fn(), nodes: mockNodes }),
 }));
 
 import { AgentBuilderStrip } from "../../components/agents/attach/AgentBuilderStrip";

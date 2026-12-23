@@ -1,10 +1,10 @@
 import React from "react";
 import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
 
-const mockPlayAllNodes = jest.fn();
+const mockRunAllNodes = jest.fn();
 let mockRunActive = false;
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: mockPlayAllNodes, isRunActive: mockRunActive }),
+  useFlowContext: () => ({ runAllNodes: mockRunAllNodes, isRunActive: mockRunActive }),
 }));
 
 import {
@@ -125,7 +125,7 @@ describe("AgentBuilderStrip (dev/52 DR-5)", () => {
     await waitFor(() => expect(onSolve).toHaveBeenCalledWith(["bad"]));
   });
 
-  it("ready phase offers Run workflow, the line's action, via the existing playAllNodes", () => {
+  it("ready phase offers Run workflow, the line's action, via the existing runAllNodes", () => {
     render(
       <AgentBuilderStrip
         attachment={attachment({
@@ -141,7 +141,7 @@ describe("AgentBuilderStrip (dev/52 DR-5)", () => {
     expect(run).toHaveAttribute("data-tooltip", RUN_HINT);
     expect(screen.queryByRole("button", { name: "Solve" })).toBeNull();
     fireEvent.click(run);
-    expect(mockPlayAllNodes).toHaveBeenCalledTimes(1);
+    expect(mockRunAllNodes).toHaveBeenCalledTimes(1);
   });
 
   it("Run workflow waits while a run is in progress", () => {

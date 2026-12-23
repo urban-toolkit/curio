@@ -7,7 +7,7 @@
  * runs may reuse. A run that ends, a node it skips and a cancelled run leave
  * no mark behind, so a later Play runs.
  *
- * These tests drive the REAL FlowProvider as playAllRelease.test.tsx does,
+ * These tests drive the REAL FlowProvider as runAllRelease.test.tsx does,
  * and post each node's request as both interpreters post it
  * (`runNodeOnBackend`), reading the body the backend is sent.
  */
@@ -175,7 +175,7 @@ async function signalDone(id: string, failed = false) {
 describe("a Run All's requests may reuse what was kept; the nodes a run is asked for run", () => {
   test("every node a Run All runs says reuseKept", async () => {
     await seedChain();
-    await act(async () => { api.playAllNodes(); });
+    await act(async () => { api.runAllNodes(); });
     await flush();
 
     expect(await requestOf('A')).toMatchObject({ reuseKept: true });
@@ -197,7 +197,7 @@ describe("a Run All's requests may reuse what was kept; the nodes a run is asked
 
   test('a run that ends, a node it skips and a cancelled run leave no mark behind', async () => {
     await seedChain();
-    await act(async () => { api.playAllNodes(); });
+    await act(async () => { api.runAllNodes(); });
     await flush();
     expect(await requestOf('A')).toMatchObject({ reuseKept: true });
     await signalDone('A', true);
@@ -206,7 +206,7 @@ describe("a Run All's requests may reuse what was kept; the nodes a run is asked
     expect(await requestOf('A')).not.toHaveProperty('reuseKept');
     expect(await requestOf('B')).not.toHaveProperty('reuseKept');
 
-    await act(async () => { api.playAllNodes(); });
+    await act(async () => { api.runAllNodes(); });
     await flush();
     await act(async () => { api.cancelRun(); });
     await flush();
@@ -215,7 +215,7 @@ describe("a Run All's requests may reuse what was kept; the nodes a run is asked
 
   test('a Play on a canvas opened after one left mid-run is not answered from what was kept', async () => {
     const leave = await seedChain();
-    await act(async () => { api.playAllNodes(); });
+    await act(async () => { api.runAllNodes(); });
     await flush();
     expect(await requestOf('A')).toMatchObject({ reuseKept: true });
     // The canvas goes while A runs: its run never ends nor is cancelled.

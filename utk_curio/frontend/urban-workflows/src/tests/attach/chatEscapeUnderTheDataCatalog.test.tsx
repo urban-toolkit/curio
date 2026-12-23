@@ -32,7 +32,7 @@ import { MemoryRouter } from "react-router-dom";
 
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
-    playAllNodes: () => undefined,
+    runAllNodes: () => undefined,
     projectDirty: false,
     projectId: null,
     viewerMode: "owner",

@@ -101,7 +101,7 @@ export const NODE_EMPTY_COPY: Record<NodeEmptyReason, NodeEmptyCopy> = {
   },
   "not-run": {
     title: "Not drawn yet",
-    hint: "Press play to draw this spec.",
+    hint: "Run this node to draw its spec.",
   },
   "rendered-empty": {
     title: "Nothing was drawn",

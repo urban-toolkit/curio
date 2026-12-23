@@ -5,7 +5,7 @@ automatic run after a widget change (#845), with no browser needed.
 on the canvas: every node, or one or several nodes and the ancestors whose
 outputs the canvas could not reuse, in the levels
 ``run_plan.topological_levels`` gives.
-:func:`run_events` walks the plan level by level, as ``usePlayAll`` does:
+:func:`run_events` walks the plan level by level, as ``useRunAll`` does:
 
 - every node of a level starts at once; the sandbox's own pool sets how many
   really run together;

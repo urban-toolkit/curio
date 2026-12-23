@@ -12,7 +12,7 @@
  *
  * Drives the REAL FlowProvider (applyNewOutput -> propagateDownstreamInputs,
  * onConnect, hydrateRestoredOutputs) with the same minimal <ReactFlow> bridge
- * as playAllFlakiness.test.tsx, over a descriptor registered here with the
+ * as runAllFlakiness.test.tsx, over a descriptor registered here with the
  * cardinality the shipped manifest declares.
  */
 import React from 'react';

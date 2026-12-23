@@ -9,7 +9,7 @@ import React from "react";
 import { render, screen } from "@testing-library/react";
 
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn() }),
+  useFlowContext: () => ({ runAllNodes: jest.fn() }),
 }));
 
 import { AgentBuilderStrip } from "../../components/agents/attach/AgentBuilderStrip";
