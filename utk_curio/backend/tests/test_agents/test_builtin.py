@@ -1350,7 +1350,10 @@ class TestResearcher:
         # two by two, with no pool (#1329 case 4, owner), charts that filter
         # their rows by it too, since no chart tells a selection again that
         # nobody made again (PR #1819).
-        "6c2e1a3d8af882bfd9e52cce3660525609e157a55bbbc5eece658b26da39d6e8"
+        # 2026-12-22: a chart linked directly marks its own selection in
+        # "interacted" too, so a pool goes between views no longer for a chart
+        # that colors its own selection by it (owner, 12-22).
+        "3cfb4c67cad5222f2a2f6c17b539390d2140a0f642f2b828288262c2e91b5b9f"
     )
 
     def test_manifest_surface(self):
