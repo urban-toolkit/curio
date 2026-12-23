@@ -1589,9 +1589,12 @@ A newly dropped `Vega-Lite` node opens **empty**. When an input arrives, and
 only while the spec buffer is still empty, the editor fills with a complete
 starter spec chosen from the input's column types. It never overwrites anything
 you have typed or anything written into the node for you (by an agent, or by
-dropping a dataset on it), and it never runs the node: you still press play.
-Until you edit it, the starter is not the node's saved spec: an agent that
-writes the node, Solve included, replaces it.
+dropping a dataset on it), and it never runs the node: you still run it, alone
+or with **Run All**. You may do so before the starter shows, such as right after
+you wire the node to one that has not run yet: the chart then draws the starter
+as soon as it is chosen. Until you edit it, the starter is not the node's saved
+spec: an agent that writes the node, Solve included, replaces it. A dataflow you
+open again draws the starter from the node's input, as it draws a spec you wrote.
 
 Connecting an edge is not enough on its own. An edge carries no column types
 until the upstream node has actually produced output, so a connected-but-unrun
@@ -2821,7 +2824,11 @@ A newly dropped `Autark` node opens **empty**, like a `Vega-Lite` node, and
 fills itself the same way: when an input arrives, and only while the editor is
 still empty, it fills with a complete starter document. It never overwrites
 anything you have typed or anything written into the node for you, and it
-never runs the node. Columns are classified as for the Vega-Lite starter.
+never runs the node. The map draws it when you run the node, alone or with
+**Run All**, and the first time you run a node it feeds, which you may do before
+the starter shows. A dataflow you open again draws the starter from the node's
+input, as it draws a document you wrote. Columns are classified as for the
+Vega-Lite starter.
 
 The first matching rule wins:
 

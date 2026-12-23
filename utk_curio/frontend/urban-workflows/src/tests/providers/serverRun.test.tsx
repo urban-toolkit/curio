@@ -35,9 +35,11 @@ import {
   STOPPED_MESSAGE,
   browserWalk,
   nodeChangeFor,
+  undrawnMaps,
 } from "../../providers/flow/serverRunSteps";
 import { nodesToRunUpTo } from "../../providers/flow/runLevels";
 import { runKeyOf } from "../../utils/references/runKeys";
+import { CURIO_UNIVERSAL_NODE_TYPE } from "../../constants";
 
 const api = runsApi as jest.Mocked<typeof runsApi>;
 
@@ -63,8 +65,8 @@ function run(id: string, steps: RunStep[], fields: Partial<Run> = {}): Run {
 const flush = () => act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 
 /** The hook over a canvas of plain nodes, with every dependency a spy. */
-function harness(initial: Array<{ id: string; data?: any }>, edges: any[] = []) {
-  let nodes = initial.map((n) => ({ id: n.id, position: { x: 0, y: 0 }, data: { ...(n.data ?? {}) } }));
+function harness(initial: Array<{ id: string; type?: string; data?: any }>, edges: any[] = []) {
+  let nodes = initial.map((n) => ({ id: n.id, type: n.type, position: { x: 0, y: 0 }, data: { ...(n.data ?? {}) } }));
   const setNodes = jest.fn((next: any) => { nodes = typeof next === "function" ? next(nodes) : next; });
   const reactFlow: any = {
     getNode: (id: string) => nodes.find((n) => n.id === id),
@@ -181,6 +183,41 @@ describe("which nodes the browser still runs", () => {
   it("a run of several nodes: as a play of each, so a chart among them draws and one outside does not (#845)", () => {
     expect(new Set(browserWalk(steps, edges, ["code", "chart"]))).toEqual(new Set(["pool", "map", "after", "chart"]));
     expect(new Set(browserWalk(steps, edges, ["code"]))).toEqual(new Set(["pool", "map", "after"]));
+  });
+
+  // A map nobody has written hands its input on, so a run on the server
+  // passes it by. One the canvas never drew is drawn by the run all the same.
+  it("a play through a map nobody has written that was never drawn: that map too", () => {
+    const passed = new Map([
+      ["code", { role: "run" as const, status: "ok" as const }],
+      ["map", { role: "forward" as const, status: "forwarded" as const }],
+      ["count", { role: "run" as const, status: "ok" as const }],
+    ]);
+    const line: any[] = [{ source: "code", target: "map" }, { source: "map", target: "count" }];
+    const undrawn = new Set(["map"]);
+    expect(browserWalk(passed, line, "count", undrawn)).toEqual(["map"]);
+    expect(browserWalk(passed, line, ["count"], undrawn)).toEqual(["map"]);
+    // Not one drawn before, nor one below the played node.
+    expect(browserWalk(passed, line, "count")).toEqual([]);
+    expect(browserWalk(passed, line, "code", undrawn)).toEqual([]);
+  });
+
+  it("a map that was never drawn is an Autark node nobody has written that shows no outcome", () => {
+    const map = "curio.builtin/autk-grammar";
+    const starter = '{"map": {"layerRefs": [{"dataRef": "input_0"}]}}';
+    const node = (id: string, nodeType: string, data: object): any => ({
+      id, type: CURIO_UNIVERSAL_NODE_TYPE, position: { x: 0, y: 0 }, data: { nodeType, ...data },
+    });
+    expect(undrawnMaps([
+      node("opened", map, { code: "", defaultCode: "" }),
+      node("dropped", `${map}@1`, { code: "{}" }),
+      node("showing its starter", map, { code: starter, starter }),
+      node("drawn", map, { code: starter, starter, output: { code: "success", content: "" } }),
+      node("failed", map, { code: "", output: { code: "error", content: "boom" } }),
+      node("typed", map, { code: '{"map": {}}', starter }),
+      node("written from outside", map, { code: starter, defaultCode: starter, starter }),
+      node("a chart", "curio.builtin/vis-vega", { code: "" }),
+    ])).toEqual(new Set(["opened", "dropped", "showing its starter"]));
   });
 });
 
@@ -441,6 +478,38 @@ describe("a run started on the canvas", () => {
     expect(api.reportStep).toHaveBeenCalledWith("r1", "count", {
       status: "error", message: "The node feeding this one failed.",
     });
+  });
+
+  it("draws a map nobody has written the first time a node below it is played, and only then", async () => {
+    const live = stream();
+    const { hook, deps, node } = harness(
+      [
+        { id: "load" },
+        {
+          id: "map", type: CURIO_UNIVERSAL_NODE_TYPE,
+          data: { nodeType: "curio.builtin/autk-grammar", code: "", defaultCode: "" },
+        },
+        { id: "count" },
+      ],
+      [{ source: "load", target: "map" }, { source: "map", target: "count" }],
+    );
+    const play = async (runId: string) => {
+      api.start.mockResolvedValue(run(runId, [
+        step("load"), step("map", { level: 1, role: "forward" }), step("count", { level: 2 }),
+      ], { trigger: "node", targetNodeId: "count", wholeDataflow: false }));
+      await act(async () => { await hook.result.current.startRun("count"); });
+      live.emit({ kind: "step_finished", nodeId: "load", status: "ok", reply: { output: { path: "art-load" } } });
+      live.emit({ kind: "step_finished", nodeId: "map", status: "forwarded" });
+      live.emit({ kind: "step_finished", nodeId: "count", status: "ok", reply: { output: { path: "art-count" } } });
+    };
+
+    await play("r1");
+    expect(deps.playNodes).toHaveBeenCalledTimes(1);
+    expect(deps.playNodes.mock.calls[0][0]).toEqual(["map"]);
+
+    node("map")!.data.output = { code: "success", content: "" };
+    await play("r2");
+    expect(deps.playNodes).toHaveBeenCalledTimes(1);
   });
 
   it("Stop gives the button back at once, cancels the run, and a running node says it stopped", async () => {

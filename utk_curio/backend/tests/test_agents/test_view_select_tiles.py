@@ -14,6 +14,10 @@ On such a map a layer's rows are selected when the call names the layer, and a
 map whose layer takes the map's picks selects that layer's rows alone. A read
 of the rows selected there says that they are tiles, and which.
 
+A map nobody has written draws the document Curio starts it with, whose tiles
+people select when a photo reaches its input. So an agent selects them there
+too, at the zoom the photo's row gives, and the map stays unwritten.
+
 alice's dataflow is ``test_view_select.py``'s, bob invited to edit it, with one
 map more, fed by the heights node.
 """
@@ -35,6 +39,7 @@ from utk_curio.backend.tests.test_agents.test_view_select import (  # noqa: F401
     _message,
     _refused,
     _said,
+    _saved,
     _undo,
     flow,
     sandbox,
@@ -61,15 +66,34 @@ def _photo(**basemap) -> dict:
 
 
 def _add(flow, document) -> None:
-    """A map of *document* joins alice's dataflow, fed by the heights node."""
+    """A map of *document*, or one nobody has written when it is None, joins
+    alice's dataflow, fed by the heights node."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
     spec = dataflow_docs.live(flow.key, flow.pid)
     spec["dataflow"]["nodes"].append({"id": "photo", "type": AUTARK, "title": "Aerial photo",
-                                      "content": json.dumps(document)})
+                                      "content": "" if document is None else json.dumps(document)})
     spec["dataflow"]["edges"].append({"id": "heights-photo", "source": "heights", "target": "photo",
                                       "targetHandle": "in"})
     dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+
+
+def _a_photo_comes_in(flow, client=None, *, zoom=17, times=1) -> None:
+    """The heights node gives the one row of a photo of tiles, read at *zoom*,
+    or that row *times* over: alice's own result with a *client* to play it
+    with, else the dataflow's saved output."""
+    import pandas as pd
+
+    name = _alices_result(client, flow) if client is not None else _saved(flow)
+    flow.sandbox["frames"][name] = pd.DataFrame(
+        {"dataset_id": ["discovered.the-county.photo"] * times, "ext": "tiles", "zoom": zoom, "path": None})
+
+
+def _content_of(flow, node_id: str) -> str:
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    nodes = dataflow_docs.live(flow.key, flow.pid)["dataflow"]["nodes"]
+    return next(node for node in nodes if node["id"] == node_id).get("content") or ""
 
 
 def _tiles(*ids) -> str:
@@ -314,6 +338,91 @@ def test_a_read_of_what_is_selected_says_it_is_tiles_and_names_them(client, flow
                                           values=_tiles(COARSER, FINER)))
     assert keyed == ("refused", _message("output-rows.values-column"))
     assert flow.sandbox["matches"] == []
+
+
+def test_tiles_land_on_a_map_nobody_has_written_that_draws_a_photo(client, flow, script):
+    """The map is as Curio starts one on a photo: people select its tiles, and
+    its document is not in the dataflow. The ids land and are counted at the
+    zoom the photo's row gives, for alice from her own result and for bob from
+    the saved one, and the map stays unwritten. A read of what is selected
+    there names the tiles."""
+    _add(flow, None)
+    _a_photo_comes_in(flow, client)
+
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "photo", "values": [COARSER, FINER]}))
+
+    assert [card[key] for key in ("view", "field", "count", "source")] == ["*", "tile_id", 16, None]
+    assert card["lines"][0] == _message("view-select.picked-tiles", count="16", s="s", zoom=17,
+                                        values=_tiles(COARSER, FINER))
+    entry = _held(flow, "photo")["*"]
+    assert (entry["field"], entry["values"]) == ("tile_id", [COARSER, FINER])
+    assert _content_of(flow, "photo") == ""
+    assert _read(client, flow, flow.token, script, {"nodeId": "photo", "selected": True}) == (
+        "error", _message("output-rows.tiles", view=repr("Aerial photo"), field="tile_id",
+                          values=_tiles(COARSER, FINER)))
+
+    _a_photo_comes_in(flow)
+    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "photo", "values": [A_TILE]}))
+    assert (card["count"], _held(flow, "photo")["*"]["asker"]["name"]) == (1, "Bob")
+
+
+def test_the_tiles_of_a_photo_that_gives_no_zoom_are_not_counted_on_a_map_nobody_has_written(
+    client, flow, script,
+):
+    _add(flow, None)
+    _a_photo_comes_in(flow, client, zoom=None)
+
+    card = _card(_ask(client, flow, flow.token, script, {"nodeId": "photo", "values": [A_TILE]}))
+
+    assert "count" not in card
+    assert card["lines"][0] == _message("view-select.picked-tiles-uncounted", view="Aerial photo",
+                                        values=_tiles(A_TILE))
+
+
+def test_a_map_nobody_has_written_is_refused_by_what_its_starter_lacks(client, flow, script):
+    """The document Curio starts a map with has tiles to select only when it
+    draws a photo. Before anything reaches the map nobody knows which one that
+    is, and a table's names no column to select rows by. Nor does one of
+    several rows, a photo's each: a photo is a table of one row."""
+    _add(flow, None)
+    call = {"nodeId": "photo", "values": [A_TILE]}
+
+    assert _message("view-select.no-data", view="Aerial photo") in _refused(
+        _ask(client, flow, flow.token, script, call), script)
+
+    _alices_result(client, flow)
+    assert _message("view-select.no-select-fields", view="Aerial photo") in _refused(
+        _ask(client, flow, flow.token, script, call), script)
+
+    _a_photo_comes_in(flow, client, times=2)
+    assert _message("view-select.no-select-fields", view="Aerial photo") in _refused(
+        _ask(client, flow, flow.token, script, call), script)
+    assert _held(flow, "photo") == {}
+
+
+def test_a_condition_is_refused_on_the_tiles_of_a_map_nobody_has_written(client, flow, script):
+    _add(flow, None)
+    _a_photo_comes_in(flow, client)
+
+    said = _refused(_ask(client, flow, flow.token, script, {
+        "nodeId": "photo", "where": {"column": "height_m", "op": ">", "value": 200}}), script)
+
+    assert _message("view-select.tiles-by-id", view="Aerial photo") in said
+
+
+def test_a_chart_nobody_has_written_is_refused_for_what_its_starter_lacks_not_as_unreadable(
+    client, flow, script,
+):
+    from utk_curio.backend.app.collaboration import dataflow_docs
+
+    spec = dataflow_docs.live(flow.key, flow.pid)
+    next(node for node in spec["dataflow"]["nodes"] if node["id"] == "chart")["content"] = ""
+    dataflow_docs.write(flow.key, flow.pid, spec, dataflow_docs.person(flow.key, "edit"))
+    _alices_result(client, flow)
+
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [3]}), script)
+
+    assert _message("view-select.no-point-selection", view="Building heights") in said
 
 
 def test_what_an_agent_reads_of_selecting_tiles_is_what_the_call_does():

@@ -23,6 +23,8 @@ What replaced it, and what each test below pins:
 * a step only a browser runs (a GPU step) is run by each visitor's page, and
   what a page sends, and what is made from it, is kept for that page alone
   (#1117);
+* a map that nobody has written only draws its input, so a run on the server goes
+  through it and leaves the page nothing to run;
 * a dataflow's scenarios each get a column of tiles under a header in their
   color, and Arrange by scenario puts the tiles back in them (#662);
 * a pinned node's own widgets are its tile's controls: a code node's in place
@@ -1764,6 +1766,60 @@ def test_a_step_only_a_browser_runs_is_run_by_each_visitors_page_for_it_alone(
     assert _catalog_ids(current_server, session["token"], project_id) == catalog_before, (
         "a visitor's run added to the Data Catalog"
     )
+
+
+#: The counts of the points a node is given, as a table.
+COUNTS_CODE = (
+    "import pandas as pd\n\n"
+    "return pd.DataFrame({'count': [int(v) for v in input_0['count']]})\n"
+)
+
+
+@pytest.mark.accounts
+def test_a_run_goes_through_a_map_that_nobody_has_written_and_leaves_the_page_no_step(
+    app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
+):
+    """A map that nobody has written draws its input and hands it on as it is.
+
+    The dataflow of the GPU step, with such a map in that step's place: Python,
+    the map, Python, and the table, which is pinned. Nothing was run before it was
+    saved, so a visitor's page gets the table from a run on the server when it
+    opens, and from another when the visitor picks another Rows. Neither run
+    leaves the page a step, since the map needs no browser for what comes after it.
+    """
+    spec = _gpu_spec()
+    for node in spec["dataflow"]["nodes"]:
+        node["content"] = {GPU_STEP: "", GPU_AFTER: COUNTS_CODE}.get(node["id"], node["content"])
+    session = _enter(page, app_frontend, current_server, prefix="dash_unwritten", spec=spec)
+    project_id = session["project"]["id"]
+    node_locator(page, POOL).wait_for(state="visible", timeout=45000)
+    _pin(page, POOL)
+    _save(page)
+    page.goto("about:blank")
+    before = _project(current_server, session["token"], project_id)
+    assert before["outputs"] == [], f"the dataflow saved outputs it never ran: {before['outputs']!r}"
+    written = _node_in_spec(before, GPU_STEP)["content"]
+    assert written.strip() in ("", "{}"), f"the map holds a document that nobody wrote: {written}"
+    hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
+
+    visitor = _Visitor(browser, current_server)
+    try:
+        visitor.opens(hosted, project_id)
+        visitor.waits_for("the three rows of the run on open", lambda: _pool_shows(visitor.page, 3))
+        visitor.waits_for_runs(1)
+        _pick(visitor.page, GPU_LOAD, "five").check()
+        visitor.waits_for("the five rows of the Rows picked", lambda: _pool_shows(visitor.page, 5))
+        visitor.waits_for_runs(2)
+        started = _runs_started(visitor.asked)
+        assert len(started) == 2, (
+            f"opening the page and one pick started {len(started)} runs, not one each" + visitor.story()
+        )
+        assert _steps_sent(visitor.asked) == [], "a run left the page a step to run" + visitor.story()
+        assert _not_a_viewer_route(visitor.asked) == [], (
+            "the dashboard asked the server for more than a viewer's run" + visitor.story()
+        )
+    finally:
+        visitor.close()
 
 
 # ---------------------------------------------------------------------------

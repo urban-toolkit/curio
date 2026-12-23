@@ -5,8 +5,9 @@
  * backend/tests/test_runs/test_autk_spec_kind.py runs the same file through
  * execution/autk_spec_kind and run_plan.node_role, so a run on the server sorts
  * an Autark node by the canvas's rule: a document that only loads data runs on
- * the server, one that only draws its input is forwarded, and the rest wait for
- * the browser, a node that draws and also loads or computes among them.
+ * the server, one that only draws its input is forwarded, and so is one nobody
+ * has written, and the rest wait for the browser, a node that draws and also
+ * loads or computes among them.
  */
 import fs from "fs";
 import path from "path";

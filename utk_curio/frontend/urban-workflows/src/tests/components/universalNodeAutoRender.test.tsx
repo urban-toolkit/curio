@@ -16,6 +16,8 @@
  *    document are there, on either route, once per input. A selection, coming
  *    back through a Data Pool or across a direct interaction edge, is not a new
  *    input: the node highlights the matched rows in the view it has.
+ *  - A starter the node chose from its input waits for a Play while somebody
+ *    wires the node up, and is drawn when a load brought that input.
  *  - On a dashboard a tile also draws again with new values of its own
  *    widgets, a viewer's controls (#1117): once per new set of values, never
  *    twice in one tick, and a value set while it draws or while a run goes is
@@ -40,6 +42,8 @@ let mockFlowEdges: any[] = [];
 let mockIsRunActive = false;
 let mockServerRunActive = false;
 let mockWebGpuSupported = true;
+// What the node's behavior says of it: nothing, unless a test sets it.
+let mockBehavior: Record<string, unknown> = {};
 // A probe a test holds open, as a GPU that is slow to answer does. Every node
 // asks the same memoised probe, so they all wait on this one answer.
 let mockWebGpuAnswer: Promise<{ supported: boolean }> | null = null;
@@ -82,7 +86,7 @@ jest.mock("../../registry/nodeRegistry", () => {
       handles: [],
       editor: {},
       container: {},
-      useNodeBehavior: () => ({}),
+      useNodeBehavior: () => mockBehavior,
     },
   });
   const byType: Record<string, any> = {
@@ -143,6 +147,7 @@ jest.mock("../../providers/CollaborationProvider", () => ({
 }));
 
 import UniversalNode from "../../components/UniversalNode";
+import { markRestored } from "../../utils/restoredInput";
 import { markSelectionEcho } from "../../utils/selectionEcho";
 
 const VEGA = "curio.builtin/vis-vega";
@@ -187,6 +192,7 @@ beforeEach(() => {
   mockServerRunActive = false;
   mockWebGpuSupported = true;
   mockWebGpuAnswer = null;
+  mockBehavior = {};
 });
 
 // The redraw rule, one table: every case runs for a Vega chart, for a package
@@ -330,6 +336,59 @@ describe.each([
     await next(utils, node({ input: INPUT_A }));
 
     expect(mockSendCode).not.toHaveBeenCalled();
+  });
+
+  describe(`a node opened with a starter ${docWord} nobody edited`, () => {
+    const brought = (path: string) => {
+      const input = { path, dataType: "dataframe" };
+      markRestored(input);
+      return input;
+    };
+    /** *input* lands in the empty editor, and the starter chosen from it a moment later. */
+    const filled = async (input: unknown) => {
+      const utils = await open(node({ code: "", input }));
+      expect(mockSendCode).not.toHaveBeenCalled();
+      mockBehavior = { defaultValueOverride: spec, defaultValueIsStarter: true };
+      await next(utils, node({ input }));
+      return utils;
+    };
+
+    test("draws it once from the input the load brought", async () => {
+      const input = brought("art_a");
+      const utils = await filled(input);
+
+      expect(mockSendCode).toHaveBeenCalledTimes(1);
+      expect(mockSendCode).toHaveBeenCalledWith(spec);
+
+      await next(utils, { ...node({ input }), output: { code: "exec", content: "" } });
+      await next(utils, { ...node({ input }), output: { code: "success", content: "" } });
+      expect(mockSendCode).toHaveBeenCalledTimes(1);
+    });
+
+    test("not from the input of a connection somebody draws", async () => {
+      await filled({ path: "art_a", dataType: "dataframe" });
+
+      expect(mockSendCode).not.toHaveBeenCalled();
+    });
+
+    test("from several inputs only when the load brought them all", async () => {
+      const together = (...data: unknown[]) => ({ dataType: "outputs", data });
+      await filled(together(brought("art_a"), { path: "art_b", dataType: "dataframe" }));
+      expect(mockSendCode).not.toHaveBeenCalled();
+
+      mockBehavior = {};
+      await filled(together(brought("art_a"), brought("art_b")));
+      expect(mockSendCode).toHaveBeenCalledTimes(1);
+    });
+
+    test(`and a ${docWord} somebody types into the empty editor waits for a Play`, async () => {
+      const input = brought("art_a");
+      const utils = await open(node({ code: "", input }));
+
+      await next(utils, node({ input }));
+
+      expect(mockSendCode).not.toHaveBeenCalled();
+    });
   });
 
   test(`but the next input draws, because the author has a ${docWord} by then`, async () => {

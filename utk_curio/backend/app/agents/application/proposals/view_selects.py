@@ -12,7 +12,8 @@ position is refused. Each tab puts the entry into the view over its own rows;
 only the asker's tab writes its tags, once.
 
 A map whose tiles people select takes their ids in ``values``, for whoever may
-ask the agent, and nothing is read for them (``view_tiles.py``).
+ask the agent, and nothing is read for them (``view_tiles.py``). A map nobody
+has written is one when a photo reaches its input, whose one row is read.
 
 The values come from the call (``values``), or from a condition read on the
 view's data (``where``, ``top``) by the sandbox's read ``output.match``
@@ -106,8 +107,9 @@ class _View:
     name in words, its key field, the input its rows come from (None when only
     a browser holds them), a map's layer, by its table, whether its rows
     are read as what reaches the node's input (a view of another grammar,
-    whose node only a browser may draw), and the *table* an Autark view reads,
-    as its document names it (:meth:`on`)."""
+    whose node only a browser may draw), the *table* an Autark view reads, as
+    its document names it (:meth:`on`), and whether its map draws the document
+    Curio starts it with (*starter*, ``dashboard_payload.draws_a_starter``)."""
 
     key: str
     name: str
@@ -118,6 +120,7 @@ class _View:
     table: Optional[networks.Table] = None
     #: Set for a map whose tiles people select, which has no rows to read.
     tiles: Optional[view_tiles.TilePicks] = None
+    starter: bool = False
 
     def on(self, one_tables: list) -> _View:
         """This view with its table named as a tab names it, *one_tables*
@@ -224,9 +227,13 @@ def _top(raw) -> _Way:
 # ── the view ─────────────────────────────────────────────────────────────────
 
 def _spec_of(node: dict, name: str) -> dict:
-    """The node's spec, its chips read as placeholders."""
+    """The node's spec, its chips read as placeholders, empty when nobody has
+    written one: the spec Curio starts a chart with declares no selection."""
+    from utk_curio.backend.app.execution.autk_spec_kind import is_unwritten
     from utk_curio.backend.app.execution.code_references import with_chip_placeholders
 
+    if is_unwritten(node.get("content")):
+        return {}
     try:
         spec = json.loads(with_chip_placeholders(str(node.get("content") or "")))
     except ValueError:
@@ -341,6 +348,11 @@ def _view(user_key: str, workflow, node: dict, name: str, params: dict, one_tabl
     if draws_with_vega_lite(node.get("type"), packages):
         return _vega_view(_spec_of(node, name), name)
     if dashboard_payload._is_autark_node(node, packages):
+        if dashboard_payload.draws_a_starter(node, packages):
+            # Of the documents Curio starts a map with, only a photo's takes a
+            # selection, and it is of the photo's tiles.
+            return _View(shared_selections.NODE_VIEW, name, view_tiles.FIELD, None,
+                         tiles=view_tiles.TilePicks(None), starter=True)
         return _autark_view(workflow, node, name, params, one_tables)
     return _declared_view(_spec_of(node, name), name, declared)
 
@@ -659,6 +671,8 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
         return _mint_clear(user_key, project_id, loop_ctx, spec, node, name, params)
     workflow = parse_workflow_dict(spec)
     view = _view(user_key, workflow, node, name, params)
+    if view.starter:
+        view = replace(view, tiles=_tiles_of_its_photo(user_key, project_id, loop_ctx, spec, node_id, view))
     if view.tiles is not None:
         return _mint_tiles(user_key, project_id, loop_ctx, spec, node_id, view, way)
     who = node_outputs.who_asks(loop_ctx, project_id)
@@ -689,6 +703,36 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
     landing = {"tool": TOOL, "summary": summary, "nodeId": node_id, "view": view.key, "viewName": view.name,
                "entry": entry, "lines": lines}
     return agents_changes.land(user_key, project_id, loop_ctx, spec, landing, part)
+
+
+def _tiles_of_its_photo(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str,
+                        view: _View) -> view_tiles.TilePicks:
+    """The tiles people select on the map *view*, which nobody has written: those
+    of the photo that reaches the node's input for the asker, a table of one
+    row, at the zoom that row gives, as the starter reads it
+    (``utils/autkDefaultSpec.ts``).
+    Refused with no stored output there, and with no photo among them."""
+    from utk_curio.backend.app.execution.run_tiles import read_first_row
+    from utk_curio.backend.app.projects import output_reads
+    from utk_curio.backend.app.projects.repositories import NotFoundError
+    from utk_curio.sandbox.util.collections import TILES_EXT
+
+    asker = node_outputs.who_asks(loop_ctx, project_id)["asker"]
+    try:
+        given = output_reads.node_input(asker, user_key, project_id, spec, node_id)
+        reads = [output_reads.output_read(asker, given.dataflow, name, sign_in=None)
+                 for name in node_outputs.output_names(given.ref or {})]
+    except NotFoundError:
+        raise _Refused(agent_text.message("mint.no-saved-spec")) from None
+    if not reads:
+        raise _Refused(agent_text.message("view-select.no-data", view=view.name))
+    account = output_reads.reader_account(asker, given.dataflow)
+    for read in reads:
+        row = read_first_row(read.file_name, session_id=read.session, saved_path=read.saved_path,
+                             account=account, owners=read.owners, alone=True)
+        if row and row.get("ext") == TILES_EXT:
+            return view_tiles.at_zoom(row.get("zoom"))
+    raise _Refused(agent_text.message("view-select.no-select-fields", view=view.name))
 
 
 def _mint_tiles(user_key: str, project_id: str, loop_ctx: dict, spec: dict, node_id: str, view: _View, way: _Way):

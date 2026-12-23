@@ -34,6 +34,7 @@ import { readsAWidget } from "../../utils/widgets/datasetWidgets";
 import { registerNodeSettingWriter, withWidgetValues } from "../../utils/nodeSettingsWriters";
 import { isAutarkNodeType, runsJavaScript } from "../../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
+import { isEmptySpecBuffer } from "../../utils/starterSpec";
 import {
     VEGA_LITE,
     describeEmptyInputs,
@@ -118,6 +119,10 @@ type NodeEditorProps = {
      *  `defaultValue` hands its spec editor one (registry/types,
      *  NodeBehaviorResult.defaultValueIsStarter). */
     starter?: string;
+    /** It is choosing that starter (NodeBehaviorResult.choosingStarter). */
+    choosingStarter?: boolean;
+    /** What the node's editor holds now. */
+    editorText?: string;
     floatCode?: any;
     provenance?: boolean;
     customWidgetsCallback?: any;
@@ -148,6 +153,8 @@ function NodeEditor({
     readOnly,
     defaultValue,
     starter,
+    choosingStarter,
+    editorText = "",
     floatCode,
     provenance,
     customWidgetsCallback,
@@ -383,8 +390,8 @@ function NodeEditor({
     // The play callback is registered once, so a run without the full Widgets
     // tab reads the scope from here, and whether WidgetsEditor resolves it.
     const editorResolves = widgetsTab && !controlsOnly;
-    const runScopeRef = useRef({ scope, emptyInputs, referenceGrammar, editorResolves });
-    runScopeRef.current = { scope, emptyInputs, referenceGrammar, editorResolves };
+    const runScopeRef = useRef({ scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter });
+    runScopeRef.current = { scope, emptyInputs, referenceGrammar, editorResolves, choosingStarter };
     // The code last handed to the widgets, its chips unresolved, and what the
     // last resolution came from, so a grammar node's spec can be written again
     // for new scenario labels.
@@ -453,11 +460,22 @@ function NodeEditor({
     // tick, so a hasWidgets=false node's synchronous route reads the stale prop
     // and would never focus its output pane again.
     const primingWidgetsRef = useRef(false);
+    // A run came while the node was choosing its starter (`sendRun`): what
+    // lands in the editor next is that run's.
+    const runWaitsRef = useRef(false);
+    /** Whether what was just resolved only primed the widgets: it does not
+     * when a run sent it, or waited for it. */
+    const endPriming = (): boolean => {
+        const answersRun = runWaitsRef.current && output?.code === "exec";
+        const priming = primingWidgetsRef.current && !answersRun;
+        primingWidgetsRef.current = false;
+        runWaitsRef.current = false;
+        return priming;
+    };
 
     const sendReplacedCode = (code: string) => {
         resolutionRef.current = { code, written: userCodeRef.current, scope: runScopeRef.current.scope };
-        const priming = primingWidgetsRef.current;
-        primingWidgetsRef.current = false;
+        const priming = endPriming();
         if (!priming && (fullscreen == "" || fullscreen == undefined) && (outputId != undefined || contentComponent != undefined)) setActiveTab("output");
         setReplacedCode(code);
         setReplacedCodeDirty((prev: number) => prev + 1);
@@ -466,9 +484,7 @@ function NodeEditor({
     /** A reference that does not resolve: on a run, the run ends with the
      * message; on a load, the Widgets tab lists it and nothing else happens. */
     const resolveError = (message: string) => {
-        const priming = primingWidgetsRef.current;
-        primingWidgetsRef.current = false;
-        if (priming) return;
+        if (endPriming()) return;
         setOutputCallback?.({ code: "error", content: message });
     };
 
@@ -505,9 +521,31 @@ function NodeEditor({
         sendCodeToWidgets(code);
     };
 
+    /** ``sendCodeToWidgets`` for a run. One that comes while the node is
+     * choosing the starter of its empty editor waits for it, on the output
+     * tab as any run. An empty spec goes as the empty document, so its run
+     * ends too. */
+    const sendRun = (code: string) => {
+        if (runScopeRef.current.choosingStarter) {
+            runWaitsRef.current = true;
+            setActiveTab("output");
+        } else {
+            sendCodeToWidgets(grammar && !code ? "{}" : code);
+        }
+    };
+    // The node stopped choosing and nothing lands: its input gives no starter
+    // or went, or someone typed. The run that waits takes what the editor
+    // holds. A starter, or a document written meanwhile, is `defaultValue`,
+    // and lands.
+    useEffect(() => {
+        if (choosingStarter || !runWaitsRef.current || !isEmptySpecBuffer(defaultValue)) return;
+        runWaitsRef.current = false;
+        if (output?.code === "exec") sendRun(editorText);
+    }, [choosingStarter]);
+
     useEffect(() => {
         // The play path deliberately gets the un-suppressed version.
-        setSendCodeCallback(sendCodeToWidgets);
+        setSendCodeCallback(sendRun);
         // Unregister on unmount. An editor the per-node ErrorBoundary has
         // replaced otherwise leaves a live-looking callback behind, so a later
         // play sets "exec", calls into a dead tree and never completes -
