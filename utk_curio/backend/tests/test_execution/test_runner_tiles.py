@@ -194,7 +194,7 @@ def test_a_node_that_fails_before_it_runs_asks_for_no_tile(
 
 
 def test_a_node_that_is_refused_its_tiles_downloads_no_weights_and_any_other_does_before_its_tiles(
-    alice, source, photo, tiles, sandbox, calls, monkeypatch,
+    alice, photo, tiles, sandbox, calls, monkeypatch,
 ):
     came = []
     monkeypatch.setattr(node_exec, "resolve_models_for", lambda *_asked, **_more: came.append("a model") or {})
@@ -203,7 +203,7 @@ def test_a_node_that_is_refused_its_tiles_downloads_no_weights_and_any_other_doe
 
     refused = _through(alice, _chain(loads + code_of(photo, [])))
 
-    assert refused["nodes"]["node-1"]["stderrTail"] == tile_words.none_named(photo_of(source))
+    assert refused["nodes"]["node-1"]["stderrTail"] == tile_words.NONE_SELECTED
     assert came == [] and sandbox.runs == []
 
     assert _through(alice, _chain(loads + code_of(photo, tiles)))["ok"]

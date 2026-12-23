@@ -330,10 +330,10 @@ def first_use(monkeypatch) -> list[str]:
 
 @pytest.mark.parametrize("kind", ["a play", *STEP_BY_STEP])
 def test_a_run_that_is_refused_its_tiles_downloads_nothing_for_its_node(
-    client, alices, source, photo, sandbox, calls, first_use, kind,
+    client, alices, photo, sandbox, calls, first_use, kind,
 ):
-    """Such as a new node that reads map tiles with a model: its code names no
-    tile yet."""
+    """Such as a new node that reads map tiles with a model: no tile is
+    selected yet."""
     code = A_MODEL + code_of(photo.id, [])
 
     if kind == "a play":
@@ -342,7 +342,7 @@ def test_a_run_that_is_refused_its_tiles_downloads_nothing_for_its_node(
         steps = {step["nodeId"]: step for event, step in _ran(kind, client, alices, code) if event == "step_finished"}
         why = steps["tiles"]["stderrTail"]
 
-    assert why == tile_words.none_named(tile_runs.photo_of(source))
+    assert why == tile_words.NONE_SELECTED
     assert first_use == [] and calls.made == [] and sandbox.runs == []
 
 

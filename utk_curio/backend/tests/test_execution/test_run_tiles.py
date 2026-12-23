@@ -346,17 +346,17 @@ def test_a_photo_only_the_code_can_tell_is_left_for_the_function_to_answer(alice
 WRONG = {
     "more than the node takes": (
         lambda photo, ids: f"tiles={ids}, most=3",
-        lambda photo: tile_words.more_than_the_node_takes(4, 3, box=False),
+        lambda photo: tile_words.more_than_the_node_takes(4, 3, by=tile_words.SELECTION),
     ),
     "more than the source gives a run": (
         lambda photo, ids: f"bounds={photo.tile.bounds}, zoom={photo.tile.max_zoom}",
         lambda photo: tile_words.more_than_the_source_gives(
-            photo, tiles_of_box(photo.tile.bounds, photo.tile.max_zoom).count, box=True,
+            photo, tiles_of_box(photo.tile.bounds, photo.tile.max_zoom).count, by=tile_words.BOX,
         ),
     ),
     "the whole world as one tile": (
         lambda photo, ids: f"tiles=['0/0/0'], zoom={photo.tile.max_zoom}",
-        lambda photo: tile_words.more_than_the_source_gives(photo, 4 ** photo.tile.max_zoom, box=False),
+        lambda photo: tile_words.more_than_the_source_gives(photo, 4 ** photo.tile.max_zoom, by=tile_words.SELECTION),
     ),
     "a list the code works out": (lambda photo, ids: f"tiles=sorted({ids})", lambda photo: tile_words.unread("tiles")),
     "no tile yet": (lambda photo, ids: "tiles=None", lambda photo: tile_words.NONE_NAMED),
@@ -397,7 +397,7 @@ def test_two_calls_that_are_too_many_together_end_the_run_with_nothing_asked(ali
 
     brought = bring(alice, f"{first}\n{code_of(photo, tiles[9:])}")
 
-    assert said(brought) == tile_words.more_than_the_source_gives(photo_of(sources["harbor"]), 43, box=False)
+    assert said(brought) == tile_words.more_than_the_source_gives(photo_of(sources["harbor"]), 43, by=tile_words.CODE)
     assert calls.made == [] and service.asked == []
 
 
