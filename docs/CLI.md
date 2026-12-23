@@ -52,8 +52,8 @@ A push sends only what you changed, so what others changed meanwhile stays. When
 ## The folder
 
 - `dataflow.json` holds the goal (`task`), the nodes and the connections, in [the dataflow format](TRILL-SPEC.md), with the name of a node's file in `file` in place of its code. Edit it to change a title, a widget's value or a connection, or to remove a node.
-- A node's file ends in `.py`, `.js`, `.json` for a chart or a map, or `.md` for a note. It keeps its name when the node's title changes.
-- `.curio-pulled.json` is what the next push compares the folder with. Leave it as it is.
+- A node's file ends in `.py`, `.js`, `.json` for a chart or a map, or `.md` for a note's text. It keeps its name when the node's title changes.
+- `.curio-pulled.json` is what the next push compares the folder with. Leave it as it is, and out of git, as the folder's `.gitignore` says. When you go back to older code in git, the next push then sends that code.
 
 ## The commands
 
@@ -70,6 +70,7 @@ A push sends only what you changed, so what others changed meanwhile stays. When
 | `run <folder> "<node>"` | Runs one node and those it reads from |
 | `output <folder> "<node>"` | Prints the first rows a node returned |
 
+- Run one command at a time in a folder. Two at once can lose a node or a connection.
 - A node goes by its title, its file or its id.
 - `add` with a type Curio does not have lists those it has. For a node of another package, add the package in the [Node Catalog](NODE-CATALOG.md) first.
 - `run` ends with exit code 0 when it is done, 1 when it failed or was stopped, and 3 when nodes are left that only a browser runs: open the canvas at the address it prints.

@@ -9,6 +9,7 @@ next push compares them with. The commands are a program over the calls of
 import argparse
 import json
 import re
+import sys
 import time
 import uuid
 from itertools import chain, count
@@ -103,11 +104,22 @@ def _new_file(folder, node, types):
                 if name != GRAPH and not (folder / name).exists())
 
 
+def _graph(folder):
+    """The folder's ``dataflow.json``, without the connections of a node taken out of it."""
+    graph = _load(folder / GRAPH)
+    ids = {node["id"] for node in graph["nodes"]}
+    return graph | {"edges": [edge for edge in graph["edges"] if {edge["source"], edge["target"]} <= ids]}
+
+
 def _write(folder, dataflow, flow, types):
     """Put *flow* in *folder*, each node's code in the file it has there or a new one. What a push compares with
-    goes last: after a pull cut short, a push sends only what the dataflow holds already."""
+    goes last, and a file that holds its node's code is left alone: after a pull cut short, a push sends only what
+    the dataflow holds already, or is refused."""
     folder.mkdir(parents=True, exist_ok=True)
-    held = _load(folder / GRAPH)["nodes"] if (folder / GRAPH).exists() else []
+    if not (folder / ".gitignore").exists():
+        # In git, it would go back with older code, which a push then takes for sent.
+        (folder / ".gitignore").write_text(PULLED + "\n", encoding="utf-8")
+    held = _graph(folder)["nodes"] if (folder / GRAPH).exists() else []
     files = {node["id"]: node["file"] for node in held if "file" in node}
     flow = {part: flow[part] for part in ("task", "nodes", "edges") if part in flow}
     nodes, written = [], set()
@@ -116,7 +128,9 @@ def _write(folder, dataflow, flow, types):
         if "content" in node and (node["content"] or name or types.get(_type(node), {}).get("ending")):
             if name is None or name in written:
                 name = _new_file(folder, node, types)
-            (folder / name).write_bytes(node["content"].encode())
+            path, code = folder / name, node["content"].encode()
+            if not path.exists() or path.read_bytes() != code:
+                path.write_bytes(code)
             written.add(name)
             node = {field: value for field, value in node.items() if field != "content"} | {"file": name}
         nodes.append(node)
@@ -128,13 +142,13 @@ def _write(folder, dataflow, flow, types):
 
 def _read(folder):
     """The id of the dataflow in *folder*, the dataflow as last pulled or pushed, and as the folder has it now."""
-    pulled, graph = _load(folder / PULLED), _load(folder / GRAPH)
+    pulled, graph = _load(folder / PULLED), _graph(folder)
     for node in graph["nodes"]:
         if "file" in node:
             path = folder / node.pop("file")
             if path.parent != folder or path.is_symlink() or not path.is_file():
                 raise SystemExit(f"{path}, the code of {_name(node)}, is not a file in {folder}.")
-            node["content"] = path.read_bytes().decode()
+            node["content"] = path.read_bytes().decode("utf-8-sig")
     return pulled["id"], pulled["dataflow"], graph
 
 
@@ -191,16 +205,18 @@ def _new(args):
 def _pull(args):
     if args.dataflow is None:
         dataflow = _all_pushed(Path(args.folder))
-        return _fetch(args, _signed_in(args), dataflow)
-    _refuse_a_pulled(args.folder)
-    ask = _signed_in(args)
-    mine = [(row["id"], (row["name"], row["id"])) for row in ask("GET", "/api/projects")]
-    _fetch(args, ask, _one(args.dataflow.split("/dataflow/")[-1], mine, "dataflows"))
+        ask = _signed_in(args)
+    else:
+        _refuse_a_pulled(args.folder)
+        ask = _signed_in(args)
+        mine = [(row["id"], (row["name"], row["id"])) for row in ask("GET", "/api/projects")]
+        dataflow = _one(args.dataflow.split("/dataflow/")[-1], mine, "dataflows")
+    _fetch(args, ask, dataflow)
 
 
 def _add(args):
     folder, ask = Path(args.folder), _signed_in(args)
-    graph, types = _load(folder / GRAPH), _node_types(ask)
+    graph, types = _graph(folder), _node_types(ask)
     name = _one(args.type, [(name, (name, name.split("/")[-1], types[name]["label"])) for name in types], "node types")
     kind = types[name]
     # To the right of every other node: a node is 525 wide, and 120 apart.
@@ -227,15 +243,15 @@ def _input(edge):
 
 
 def _connect(args):
-    path = Path(args.folder, GRAPH)
-    graph = _load(path)
+    folder = Path(args.folder)
+    graph = _graph(folder)
     source, target = _node(graph, args.source), _node(graph, args.target)
     taken = [_input(edge) for edge in graph["edges"]
              if edge["target"] == target["id"] and edge.get("type") != "Interaction"]
     free = next(n for n in count() if n not in taken)
     edge = {"id": str(uuid.uuid4()), "source": source["id"], "target": target["id"],
             "sourceHandle": "out", "targetHandle": f"in_{free}" if free else "in"}
-    _save(path, graph | {"edges": [*graph["edges"], edge]})
+    _save(folder / GRAPH, graph | {"edges": [*graph["edges"], edge]})
     print(f"{_name(target)} reads {_name(source)} as input_{free}")
 
 
@@ -244,7 +260,8 @@ def _push(args):
     dataflow, was, now = _read(folder)
     changed = _changed(was, now)
     if not changed:
-        return print("Nothing to push.")
+        print("Nothing to push.")
+        return
     ask = _signed_in(args)
     try:
         ask("POST", f"/api/projects/{dataflow}/changes", {"from": was, "to": now, "label": ", ".join(changed)[:200]})
@@ -259,7 +276,7 @@ def _push(args):
 def _run(args):
     folder, told = Path(args.folder), set()
     dataflow = _all_pushed(folder)
-    target = {"target": _node(_load(folder / GRAPH), args.node)["id"]} if args.node else {}
+    target = {"target": _node(_graph(folder), args.node)["id"]} if args.node else {}
     ask = _signed_in(args)
     run = ask("POST", f"/api/projects/{dataflow}/runs", target)
     try:
@@ -288,7 +305,7 @@ def _run(args):
 
 def _output(args):
     folder = Path(args.folder)
-    node, dataflow, ask = _node(_load(folder / GRAPH), args.node), _load(folder / PULLED)["id"], _signed_in(args)
+    node, dataflow, ask = _node(_graph(folder), args.node), _load(folder / PULLED)["id"], _signed_in(args)
     runs = (ask("GET", f"/api/runs/{run['id']}?dataflow={dataflow}")
             for run in ask("GET", f"/api/projects/{dataflow}/runs?mine=1&limit=20")["runs"])
     step = next((step for run in runs for step in run["steps"]
@@ -304,7 +321,8 @@ def _output(args):
     elif shown["dataType"] == "geodataframe":
         rows = [feature["properties"] for feature in data["features"]]
     else:
-        return print(json.dumps(data, ensure_ascii=False)[:2000])
+        print(json.dumps(data, ensure_ascii=False)[:2000])
+        return
     print(f"{shown.get('totalRows') or len(rows)} rows")
     for row in rows[:10]:
         print(json.dumps(row, ensure_ascii=False))
@@ -317,7 +335,8 @@ def _parser(prefix):
         'on a Curio with accounts, a file with yours: {"identifier": "<username>", "password": "<password>"}'))
     parser = argparse.ArgumentParser(
         prog=f"{prefix} dataflow", formatter_class=argparse.RawDescriptionHelpFormatter,
-        description="Build and run dataflows from the terminal, on the Curio that runs on this computer.",
+        description=("Build and run dataflows from the terminal, on the Curio that runs on this computer.\n"
+                     "Run one command at a time in a folder: two at once can lose a node or a connection."),
         epilog=("Guide: https://github.com/urban-toolkit/curio/blob/main/docs/CLI.md\n"
                 f"What a node's code can use, and how each feature of Curio works: {shipped.path('skills')}"))
     commands = parser.add_subparsers(metavar="command", required=True)
@@ -346,6 +365,8 @@ def _parser(prefix):
 
 
 def main(argv, prefix):
+    # Whatever a node printed, also where a pipe takes fewer characters, as on Windows.
+    sys.stdout.reconfigure(encoding="utf-8")
     args = _parser(prefix).parse_args(argv)
     try:
         return args.run(args)

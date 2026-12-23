@@ -7,6 +7,8 @@ the guide's commands, a run among them, on a whole stack.
 from __future__ import annotations
 
 import json
+import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -64,7 +66,7 @@ def _flow(folder) -> dict:
     return dataflow._read(Path(folder))[2]
 
 
-def _edit(folder, title: str, **fields) -> None:
+def _edit(folder, title: str, /, **fields) -> None:
     """Change the node *title* in the folder's ``dataflow.json``."""
     path = Path(folder, "dataflow.json")
     graph = json.loads(path.read_text(encoding="utf-8"))
@@ -79,10 +81,12 @@ def _shipped_types() -> dict:
 
 
 def test_a_dataflow_is_built_in_a_folder_and_pushed(curio):
-    Path("largest.py").write_bytes(b"return input_0.nlargest(2, 'area')\r\n")
+    # With the mark some Windows editors start a file with.
+    Path("largest.py").write_bytes(b"\xef\xbb\xbfreturn input_0.nlargest(2, 'area')\r\n")
 
     code, said = curio("new", "Roofs", "roofs")
     assert code == 0 and said.startswith("roofs: 0 nodes. Canvas: http://localhost:8080/dataflow/")
+    assert Path("roofs", ".gitignore").read_text(encoding="utf-8") == ".curio-pulled.json\n"
     curio("add", "roofs", "data-loading", "Green roofs")
     curio("add", "roofs", "Python Computation", "Largest roofs", "--code", "largest.py")
     assert curio("connect", "roofs", "Green roofs", "largest-roofs.py") == (0, "Largest roofs reads Green roofs as input_0\n")
@@ -113,7 +117,9 @@ def test_a_push_lands_beside_what_others_changed(curio, two_folders):
     (mine / "roofs.py").write_text("return 2\n", encoding="utf-8")
     assert curio("push", "mine") == (0, "Pushed:\n  Green roofs: code\n")
 
+    os.utime(mine / "roofs.py", (0, 0))
     assert curio("pull", "mine")[0] == 0
+    assert (mine / "roofs.py").stat().st_mtime == 0, "a pull cut short must not cut code nobody changed"
     roofs, note = _flow(mine)["nodes"]
     assert (roofs["title"], roofs["content"], roofs["x"], note["title"]) == ("Green roofs", "return 2\n", 900, "Their note")
     assert json.loads((mine / "dataflow.json").read_text(encoding="utf-8"))["nodes"][0]["file"] == "roofs.py"
@@ -132,15 +138,22 @@ def test_code_changed_on_both_sides_is_refused_by_its_nodes_name(curio, two_fold
     assert (mine / "roofs.py").read_text(encoding="utf-8") == "return 'mine'"
 
 
-def test_a_removed_node_goes_with_its_file(curio, two_folders):
+def test_a_removed_node_goes_with_its_file_and_its_connections(curio, two_folders):
     mine, theirs = two_folders
     curio("add", "theirs", "python-computation", "Roofs")
+    curio("connect", "theirs", "roofs.py", "roofs-2.py")
+    curio("push", "theirs")
+    curio("pull", "mine")
     graph = json.loads((theirs / "dataflow.json").read_text(encoding="utf-8"))
     (theirs / "dataflow.json").write_text(json.dumps({**graph, "nodes": graph["nodes"][1:]}), encoding="utf-8")
-    assert curio("push", "theirs") == (0, "Pushed:\n  Roofs: removed\n  Roofs: added\n")
+    assert curio("push", "theirs") == (0, "Pushed:\n  Roofs: removed\n  Roofs -> Roofs: removed\n")
+    curio("add", "theirs", "python-computation", "City roofs")
+    assert curio("connect", "theirs", "City roofs", "Roofs") == (0, "Roofs reads City roofs as input_0\n")
+    assert curio("push", "theirs")[0] == 0
 
     curio("pull", "mine")
-    assert sorted(path.name for path in mine.iterdir()) == [".curio-pulled.json", "dataflow.json", "roofs-2.py"]
+    assert sorted(path.name for path in mine.iterdir()) == [
+        ".curio-pulled.json", ".gitignore", "city-roofs.py", "dataflow.json", "roofs-2.py"]
 
 
 def test_with_accounts_the_commands_sign_in_as_the_account_a_file_names(app, client, typed, monkeypatch):
@@ -209,7 +222,7 @@ def scripted(typed, monkeypatch):
             asked.append(call), answers[call[1].split("?")[0]])[1])
         return asked
 
-    roofs = {"id": "a", "type": CODE, "title": "Roofs", "content": "return 1"}
+    roofs = {"id": "a", "type": CODE, "title": "Roofs", "content": "return 1", "x": 0, "y": 0}
     dataflow._write(Path("roofs"), "an-id", {"nodes": [roofs], "edges": []}, {})
     return script
 
@@ -221,12 +234,13 @@ def _ran(status: str, /, **step) -> dict:
 
 
 @pytest.mark.parametrize("ended, code, said", [
-    (_ran("succeeded", status="ok", stdoutTail="3 rows\n"), 0, "Roofs: done\n  3 rows\n"),
+    (_ran("succeeded", status="ok", stdoutTail="✓ 3 rows\n"), 0, "Roofs: done\n  ✓ 3 rows\n"),
     (_ran("failed", status="error", stderrTail="Traceback\nValueError"), 1, "Roofs: failed\n  Traceback\n  ValueError\n"),
     (_ran("succeeded", status="browser"), 3, "Roofs: ready, open the canvas to see it\n"),
     (_ran("needs_canvas", status="waiting", skipReason="Waits for the canvas."), 3, "Roofs: Waits for the canvas.\n"),
-])
+], ids=["done", "failed", "to-see", "waiting"])
 def test_a_runs_exit_code_says_how_it_ended(scripted, typed, monkeypatch, ended, code, said):
+    sys.stdout.reconfigure(encoding="cp1252")  # as a pipe is on Windows
     monkeypatch.setattr(dataflow, "time", SimpleNamespace(sleep=lambda seconds: None))
     asked = scripted({"/api/projects/an-id/runs": _ran("running", status="pending"), "/api/runs/a-run": ended})
     canvas = "Canvas: http://localhost:8080/dataflow/an-id\n" if code == 3 else ""
