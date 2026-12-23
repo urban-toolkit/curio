@@ -82,22 +82,32 @@ What the input may be, and what the step hands on:
 
 - the layers an Autark node hands on (its ``outputs`` envelope of
   ``{dataType, data, layerName, layerType}`` layers, one such layer, or the
-  ``[{name, type, geojson}]`` records its data section loads): the features
-  are edited as GeoJSON, every other feature, property and layer is handed on
-  as it came, and the result is the envelope ``persistLayersToBackend`` stores
-  for an Autark node (``adapters/node/autkLayerMaterialize.ts``);
+  ``[{name, type, geojson}]`` records its data section loads), or GeoJSON: the
+  features are edited as GeoJSON, every other feature, property and layer is
+  handed on as it came, and the result is the envelope
+  ``persistLayersToBackend`` stores for an Autark node
+  (``adapters/node/autkLayerMaterialize.ts``);
 - a table (a DataFrame or a GeoDataFrame): the edited table;
 - several tables: the same envelope, one layer per table, named by its
   ``metadata``, as the Autark node that handed it on names it or as the table
   names itself. A map shows no name a table gives itself: an edit may call
   such a table by its place too, as the map does (``input_<k>``), and is then
   handed on without that name, so the map the node feeds reads it as before;
+- a dict of tables, which may hold rasters and values too: a dict, each item
+  under its key and the new layers after them;
+- a raster by its file (a rasterio dataset), alone or in a list or a tuple
+  with the layers, or a value in one of those: a dict too when the map shows a
+  name of each item, else a list, every item in its place and the new layers
+  after them as records (a tuple stays one with no new layer);
 - with ``by_input``, the node's inputs, one per circle (``[input_0, input_1,
   ...]``), each any of the above: a layer with no name of its own is named
   after its circle, ``input_<k>``, then ``input_<k>_<n>`` for the n-th more of
   that name, as an Autark map names the layers it reads. The result is
-  always the envelope, every layer under its name, edited or not, so the map
-  the node feeds reads each layer by the name its document and the log use.
+  the envelope, every layer under its name, edited or not, so the map
+  the node feeds reads each layer by the name its document and the log use;
+  or a dict by those names with a raster by its file or a value among them.
+
+No edit changes a raster or a value: each is handed on as it came.
 """
 from __future__ import annotations
 
