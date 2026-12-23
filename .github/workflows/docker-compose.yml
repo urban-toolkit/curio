@@ -703,7 +703,7 @@ jobs:
             e2e-desktop-6 e2e-desktop-7 e2e-desktop-8 e2e-desktop-9 e2e-desktop-10 \
             e2e-desktop-11 e2e-desktop-12 e2e-desktop-13 e2e-desktop-14 \
             unit-backend-1 unit-backend-2 unit-backend-3 unit-backend-4 unit-backend-5 \
-            unit-backend-6 \
+            unit-backend-6 unit-backend-7 \
             test-exec-user
 
   test-gpu:
@@ -1392,7 +1392,7 @@ jobs:
 
   # The Python unit suites need the image but neither a GPU nor a browser, so
   # they run here, beside test-gpu, instead of adding nine minutes to it. The
-  # backend suite, the longest of them, runs as six balanced parts
+  # backend suite, the longest of them, runs as seven balanced parts
   # (CURIO_UNIT_PART; tests/parts.py and unit_durations.json). The count is
   # BACKEND_UNIT_PARTS in parts.py, and ciParts.test.ts holds the entries
   # below, pick-runners' keys and ci-report's job list to it.
@@ -1411,12 +1411,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: backend-1, suite: backend, part: "1/6" }
-          - { name: backend-2, suite: backend, part: "2/6" }
-          - { name: backend-3, suite: backend, part: "3/6" }
-          - { name: backend-4, suite: backend, part: "4/6" }
-          - { name: backend-5, suite: backend, part: "5/6" }
-          - { name: backend-6, suite: backend, part: "6/6" }
+          - { name: backend-1, suite: backend, part: "1/7" }
+          - { name: backend-2, suite: backend, part: "2/7" }
+          - { name: backend-3, suite: backend, part: "3/7" }
+          - { name: backend-4, suite: backend, part: "4/7" }
+          - { name: backend-5, suite: backend, part: "5/7" }
+          - { name: backend-6, suite: backend, part: "6/7" }
+          - { name: backend-7, suite: backend, part: "7/7" }
           - { name: sandbox, suite: sandbox, part: "" }
     env:
       CURIO_CI_FRESH_STACK: curio-ci
@@ -1457,10 +1458,11 @@ jobs:
       # in <name>.deselected.json for ci-report, never skipped.
       - name: 🧪 Run the ${{ matrix.name }} unit tests
         if: env.CURIO_CI_HOLDS == 'true'
-        # A part holds a sixth of the suite's test time: 72.8 minutes on arcade
-        # runners on 11-06, so about 12 a part, and 21 at the 1.7 times arcade
-        # slowed at load 420 to 680 on 192 CPUs (run 42255921921, where one of
-        # four parts ran past 25). The limit is for a hang, so it fails here
+        # A part holds a seventh of the suite's test time: 85.5 minutes on
+        # quiet arcade runners on 12-22, so about 12 a part, and 21 at the 1.7
+        # times arcade slowed at load 420 to 680 on 192 CPUs (run 42255921921).
+        # On busy runners that day the suite took 115, and one of six parts ran
+        # past 25 (run 51186343728). The limit is for a hang, so it fails here
         # rather than holding the job until its own timeout.
         timeout-minutes: ${{ inputs.repeat > 1 && 340 || 25 }}
         run: |
@@ -3101,7 +3103,7 @@ jobs:
         if: ${{ !cancelled() }}
         shell: bash
         run: |
-          python3 scripts/ci_never_run.py inputs unit-backend-{1..6} unit-sandbox \
+          python3 scripts/ci_never_run.py inputs unit-backend-{1..7} unit-sandbox \
             test-gpu test-isolated test-exec-user preview-runner e2e-desktop-{1..14}
 
       # A run that tested its whole tree green, not a re-mint, not a tests run

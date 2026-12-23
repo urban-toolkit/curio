@@ -15,7 +15,6 @@ held to a run's limit and read for the photo's digest.
 
 from contextlib import contextmanager
 import math
-import os
 from typing import NamedTuple
 import warnings
 from xml.sax.saxutils import escape
@@ -23,15 +22,14 @@ from xml.sax.saxutils import escape
 import pandas as pd
 import rasterio
 from rasterio.enums import ColorInterp
-from rasterio.errors import NotGeoreferencedWarning, RasterioError
+from rasterio.errors import NotGeoreferencedWarning
 
 from . import segmentation as seg
 
 __all__ = []
 
-#: What is read of a table's row: its tile's place on the grid, then the file of its picture.
-PLACE = ["tile_x", "tile_y", "zoom"]
-FILE = "path"
+#: What is read of a table's row: its tile's place, the file of its picture and the dataset of its photo.
+COLUMNS = {"tile_x", "tile_y", "zoom", "path", "dataset_id"}
 #: The bands of a picture Tile2Net reads. An alpha band may follow them.
 RGB = (ColorInterp.red, ColorInterp.green, ColorInterp.blue)
 #: The raster's bands, each with the band of a picture it is made of. The mask of
@@ -99,8 +97,7 @@ class Tiles:
         columns, rows = zip(*map(window_of, self.pictures))
         self.bounds = min(columns), min(rows), max(columns) + seg.STITCH_STEP, max(rows) + seg.STITCH_STEP
         self.windows = tuple(dict.fromkeys(window_of(tile) for tile, picture in self.pictures.items() if picture))
-        names = {name for name in table.get("dataset_id", ()) if isinstance(name, str)}
-        self.photo = ", ".join(sorted(names)) or None
+        self.photo = ", ".join(sorted(set(table["dataset_id"])))
 
     def plan(self, most=None):
         """``bounds``, of tiles a run may read: at most *most* windows, or any
@@ -153,7 +150,7 @@ class Tiles:
 
 def _files(table):
     """The file of each tile's picture, or None where the table names none, by the tile's column and row."""
-    if not {*PLACE, FILE} <= set(table.columns) or table[PLACE].isna().any(axis=None):
+    if not COLUMNS <= set(table.columns):
         raise ValueError("Tile2Net reads an RGB GeoTIFF, or the tiles curio_load_tiles gives, and this table is "
                          "neither. Pass the input through curio_load_tiles first, as this node's code does when it "
                          "is new.")
@@ -161,11 +158,8 @@ def _files(table):
     if other:
         raise ValueError(f"Tile2Net reads tiles of zoom {seg.ZOOM}, and these are of zoom {other[0]}. "
                          f"Write zoom={seg.ZOOM} in curio_load_tiles.")
-    files = {}
-    for x, y, path in zip(table["tile_x"], table["tile_y"], table[FILE]):
-        tile = int(x), int(y)
-        files[tile] = files.get(tile) or (path if isinstance(path, str) else None)
-    return files
+    return {(int(x), int(y)): path if isinstance(path, str) else None
+            for x, y, path in zip(table["tile_x"], table["tile_y"], table["path"])}
 
 
 def _picture(path, tile):
@@ -175,22 +169,16 @@ def _picture(path, tile):
     same: one that is transparent all over, or of one color. So a picture is a
     photo when two of its pixels that can be seen differ.
     """
-    try:
-        with rasterio.open(path) as picture:
-            if tuple(picture.colorinterp) in (RGB, (*RGB, ColorInterp.alpha)) and set(picture.dtypes) == {"uint8"}:
-                rgb, seen = picture.read((1, 2, 3)), picture.dataset_mask() > 0
-                first = rgb.reshape(3, -1)[:, seen.argmax()]
-                if not (seen & (rgb != first[:, None, None])).any():
-                    return None
-                block_height, block_width = picture.block_shapes[0]
-                return Picture(path, picture.width, picture.height, block_width, block_height)
-    except RasterioError:
-        if not os.path.isfile(path):
-            raise ValueError("The pictures of these tiles are gone: they are there only while the node that named them "
-                             "runs. Give this node the photo itself, and name the tiles in its own curio_load_tiles."
-                             ) from None
-    raise ValueError(f"Tile {seg.ZOOM}/{tile[0]}/{tile[1]} is no 8-bit picture with red, green and blue, which "
-                     "Tile2Net reads.")
+    with rasterio.open(path) as picture:
+        if tuple(picture.colorinterp) not in (RGB, (*RGB, ColorInterp.alpha)) or set(picture.dtypes) != {"uint8"}:
+            raise ValueError(f"Tile {seg.ZOOM}/{tile[0]}/{tile[1]} is no 8-bit picture with red, green and blue, which "
+                             "Tile2Net reads.")
+        rgb, seen = picture.read((1, 2, 3)), picture.dataset_mask() > 0
+        first = rgb.reshape(3, -1)[:, seen.argmax()]
+        if not (seen & (rgb != first[:, None, None])).any():
+            return None
+        block_height, block_width = picture.block_shapes[0]
+        return Picture(path, picture.width, picture.height, block_width, block_height)
 
 
 def _source(picture, band, left, top):

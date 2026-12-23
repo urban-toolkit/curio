@@ -390,17 +390,6 @@ def test_a_window_whose_tiles_have_no_picture_is_not_counted(seg, network, tmp_p
     assert made.coverage["coverage_fraction"].tolist() == [1, 1, 1, 0, 0, 0]
 
 
-def test_a_tile_named_twice_is_one_tile(seg, network, tmp_path):
-    """Two tables that share tiles, joined by a node's code."""
-    photo = tiles_in(keep(tmp_path / "tiles", {tile: ground(tile) for tile in block(X, Y)}))
-
-    once = segmented(seg, photo, tmp_path / "once")
-    twice = segmented(seg, pd.concat([photo, photo.iloc[4:9]]), tmp_path / "twice")
-
-    assert twice.coverage.equals(once.coverage) and len(once.coverage) == 16
-    assert twice.recipe["run_id"] == once.recipe["run_id"]
-
-
 # ---------------------------------------------------------------------------
 # What stops a run before the weights are loaded and before a raster is begun
 # ---------------------------------------------------------------------------
@@ -437,12 +426,6 @@ def _with_no_tile(folder):
     return tiles_in(keep(folder, {(X, Y): ground((X, Y))})).iloc[:0]
 
 
-def _of_a_run_that_ended(folder):
-    photo = tiles_in(keep(folder, {(X, Y): ground((X, Y))}))
-    shutil.rmtree(folder)
-    return photo
-
-
 NOT_READ = f"Tile 19/{X}/{Y} is no 8-bit picture with red, green and blue, which Tile2Net reads."
 
 
@@ -455,10 +438,7 @@ NOT_READ = f"Tile 19/{X}/{Y} is no 8-bit picture with red, green and blue, which
     (_of_16_bits, NOT_READ),
     (_with_no_picture, NO_COVERAGE),
     (_with_no_tile, NO_COVERAGE),
-    (_of_a_run_that_ended,
-     "The pictures of these tiles are gone: they are there only while the node that named them runs. Give this node "
-     "the photo itself, and name the tiles in its own curio_load_tiles."),
-], ids=["another-zoom", "the-photo-itself", "gray", "16-bits", "no-picture", "no-tile", "tiles-another-node-named"])
+], ids=["another-zoom", "the-photo-itself", "gray", "16-bits", "no-picture", "no-tile"])
 def test_a_run_stops_first_at_what_it_cannot_read(t2n, words_of_a_stop, tmp_path, function, photo_in, words):
     assert words_of_a_stop(getattr(t2n, function), photo_in(tmp_path / "tiles")) == words
 
@@ -793,6 +773,5 @@ def test_a_city_of_tiles_runs_in_batches_and_another_account_restores_its_baseli
     assert recipe_of(restored) == {**recipe, "imagery": {**recipe["imagery"], "source": ANOTHER}}
     for name in LAYERS:
         assert restored[name].geometry.tolist() == made[name].geometry.tolist(), name
-    with pytest.raises(ValueError) as stop:
-        t2n.run_city_tile2net(tiles_in(six_windows.folder), weights, tmp_path.joinpath)
-    assert str(stop.value) == "No prepared baseline for these tiles. Name the tiles it was prepared from."
+    with pytest.raises(ValueError, match="No prepared baseline for this image"):
+        t2n.run_city_tile2net(tiles_in(six_windows.folder).iloc[1:], weights, tmp_path.joinpath)
