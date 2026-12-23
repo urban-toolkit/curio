@@ -72,5 +72,9 @@ def test_the_autark_skill_says_which_table_sets_the_maps_area():
         "Autark cuts every later table to the box around it, and to the outline of the first that holds areas"
     )
     assert said in prompt_text("autark/SKILL.md")
+    assert (
+        "A layer of an OpenStreetMap load brings the load's surface along when the input holds it, and that "
+        "surface sets the area before any other table, whichever circle it is on."
+    ) in prompt_text("autark/SKILL.md")
     covered = {"map": {"layerRefs": [{"dataRef": "input_0", "isSkip": True}, {"dataRef": "input_1"}]}}
     assert dv.validate(AUTK, json.dumps(covered), inputs=["input_0", "input_1"]) == {"status": dv.STATUS_VALID}

@@ -188,12 +188,16 @@ def test_the_tiles_that_come_with_curio_are_left_for_a_run_to_find_and_gone_afte
     assert stack.there() == stack.there(ship) == []
 
 
+def _a_test_that_fails():
+    raise KeyError("the test's own")
+
+
 def test_a_test_that_fails_leaves_nothing_in_place_and_fails_with_its_own_words(stack):
     shipped = _files(stack.package)
 
     with pytest.raises(KeyError, match="the test's own"):
         with stack.entered(stack.page):
-            raise KeyError("the test's own")
+            _a_test_that_fails()
 
     assert stack.there() == [] and _files(stack.package) == shipped
 

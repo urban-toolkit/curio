@@ -204,7 +204,7 @@ return gpd.GeoDataFrame(
 ).to_crs(4326)
 ```
 
-A comparison with OpenStreetMap: wire, as the second input, a Data Loading node of OpenStreetMap's mapped sidewalks and crossings, `footway=sidewalk` and `footway=crossing` from the Discovery Catalog's OpenStreetMap source (Features by tag). A line is found by the other source when at least half of it lies within 5 m of the other's lines. OpenStreetMap's lines reach past the photo: cut to the tiles the model drew lines from, none beyond them counts as missed:
+A comparison with OpenStreetMap: wire, as the second input, a Data Loading node of OpenStreetMap's mapped sidewalks and crossings, `footway=sidewalk` and `footway=crossing` from the Discovery Catalog's OpenStreetMap source (Features by tag), downloaded for a box that holds every tile of the photo that the model read: a line beyond the box would count as one OpenStreetMap lacks. A line is found by the other source when at least half of it lies within 5 m of the other's lines. OpenStreetMap's lines reach past the photo: cut to the tiles the model drew lines from, none beyond them counts as missed:
 
 ```python
 import pandas as pd
