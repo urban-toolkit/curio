@@ -2,18 +2,18 @@
  * A node whose type no installed package provides, when a run triggers it.
  *
  * Run All triggers every node of a level and waits for each to report. A node
- * no package provides (a saved Compare Scenarios node, or one of a package that
- * is not installed) renders its card instead of a body, and the card never
+ * no package provides (of a type its package does not have, or of a package
+ * that is not installed) renders its card instead of a body, and the card never
  * reported: the level waited for it until the stall watchdog gave up, ten
  * minutes later, and the nodes it fed were then triggered with no input.
  *
  * It reports at once that its run failed, naming its type as its card's title
  * does, so the run moves on and skips what it feeds. Its card stays: for a type
- * its installed package dropped, as Builtin dropped Compare Scenarios, the card
- * that offers no install (#1048); for a package that is not installed, the one
- * that does. A trigger that comes while the registry may still deliver the type
- * is answered once the registry has settled without it, and a trigger from
- * before the node opened is not answered, as a node with a body does not run one.
+ * its installed package does not have, the card that offers no install (#1048);
+ * for a package that is not installed, the one that does. A trigger that comes
+ * while the registry may still deliver the type is answered once the registry
+ * has settled without it, and a trigger from before the node opened is not
+ * answered, as a node with a body does not run one.
  */
 import React from "react";
 import { act, render } from "@testing-library/react";
@@ -47,7 +47,7 @@ jest.mock("../../providers/packages/NodeCatalogDrawerProvider", () => ({
   }),
 }));
 // No installed package provides any type here. Builtin is installed, as it
-// always is, without Compare Scenarios.
+// always is.
 jest.mock("../../registry/nodeRegistry", () => ({
   getNodeDescriptor: (nodeType: string) => {
     throw new Error(`no descriptor for ${nodeType}`);
@@ -80,13 +80,13 @@ jest.mock("../../providers/CollaborationProvider", () => ({
 
 import UniversalNode from "../../components/UniversalNode";
 
-/** The type a saved Compare Scenarios node carries, which no package provides any more. */
-const COMPARE = "curio.builtin/compare-scenarios";
+/** A type Builtin does not have. */
+const UNKNOWN = "curio.builtin/no-such-node";
 /** A type of a package that is not installed. */
 const NOWHERE = "curio.nowhere/missing-node";
 
 function data(extra: Record<string, unknown> = {}) {
-  return { nodeId: "n1", nodeType: COMPARE, input: "", ...extra };
+  return { nodeId: "n1", nodeType: UNKNOWN, input: "", ...extra };
 }
 
 async function mount(nodeData: any) {
@@ -119,11 +119,11 @@ describe("a node whose type no installed package provides, when a run triggers i
     expect(mockSignalNodeExecDone).toHaveBeenCalledTimes(1);
     expect(mockSignalNodeExecDone).toHaveBeenCalledWith("n1", {
       failed: true,
-      message: `No installed package provides ${COMPARE}`,
+      message: `No installed package provides ${UNKNOWN}`,
     });
-    const card = utils.getByTestId("removed-node-type");
-    expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${COMPARE}`);
-    expect(card).toHaveTextContent("Removed node type");
+    const card = utils.getByTestId("unrecognized-node");
+    expect(card).toHaveAttribute("data-tooltip", `No installed package provides ${UNKNOWN}`);
+    expect(card).toHaveTextContent("Unrecognized node type");
   });
 
   test("a type of a package that is not installed reports the same way, and keeps the card that offers the install", async () => {
@@ -153,7 +153,7 @@ describe("a node whose type no installed package provides, when a run triggers i
     expect(mockSignalNodeExecDone).toHaveBeenCalledTimes(2);
     expect(mockSignalNodeExecDone).toHaveBeenLastCalledWith("n1", {
       failed: true,
-      message: `No installed package provides ${COMPARE}`,
+      message: `No installed package provides ${UNKNOWN}`,
     });
   });
 
@@ -190,8 +190,8 @@ describe("a node whose type no installed package provides, when a run triggers i
     expect(mockSignalNodeExecDone).toHaveBeenCalledTimes(1);
     expect(mockSignalNodeExecDone).toHaveBeenCalledWith("n1", {
       failed: true,
-      message: `No installed package provides ${COMPARE}`,
+      message: `No installed package provides ${UNKNOWN}`,
     });
-    expect(utils.getByTestId("removed-node-type")).toBeInTheDocument();
+    expect(utils.getByTestId("unrecognized-node")).toBeInTheDocument();
   });
 });

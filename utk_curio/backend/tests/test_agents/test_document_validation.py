@@ -384,10 +384,14 @@ def _shipped_autk_documents() -> list:
     A dataflow's node is read as a run reads it, with its references resolved
     (#662): a spec that places a widget as a value, ``"height_factor":
     [!! height_factor !!]``, is not JSON until a run gives it the widget's value.
+    A package's Autark node, such as Media's Mosaic Map, is one as well.
     """
-    from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
+    from utk_curio.backend.app.execution.workflow_spec import normalize_type, parse_workflow_dict
 
     found = []
+
+    def _is_autark(node_type):
+        return isinstance(node_type, str) and normalize_type(node_type) == "AUTK_GRAMMAR"
 
     def _resolver(doc):
         flow = doc.get("dataflow") if isinstance(doc, dict) else None
@@ -398,7 +402,7 @@ def _shipped_autk_documents() -> list:
 
     def _walk(value, where, resolve):
         if isinstance(value, dict):
-            if value.get("type") in ("AUTK_GRAMMAR", AUTK) and isinstance(value.get("content"), str):
+            if _is_autark(value.get("type")) and isinstance(value.get("content"), str):
                 read = resolve.get(value.get("id"))
                 found.append((f"{where}#{value.get('id')}", read() if read else value["content"]))
             for child in value.values():

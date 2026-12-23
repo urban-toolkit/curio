@@ -62,6 +62,10 @@ MOST_COLLECTIONS = 32
 CROP = "crop the raster in the node that makes it, before the map"
 FILTER = "filter the collection in a node before the map"
 
+#: What rows that name no raster file are refused with, as a filter that kept
+#: none of a collection's leaves.
+NO_FILE = "it has no raster file"
+
 #: A source is read as it is up to this many cells on a side; one larger is
 #: read at its levels, whose coarsest is no larger.
 SMALL_SIDE = 2048
@@ -474,7 +478,7 @@ def side_by_side(rows) -> dict:
     that read after the input's name and "cannot be drawn"."""
     rows = rows[rows["kind"] == "raster"]
     if rows.empty:
-        raise RasterRefused(422, "not-a-raster", "it has no raster file")
+        raise RasterRefused(422, "not-a-raster", NO_FILE)
     if len(rows) > MOST_FILES:
         raise RasterRefused(422, "too-large", (
             f"it has {len(rows):,} files, more than the {MOST_FILES:,} that are drawn side by side; {FILTER}"

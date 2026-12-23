@@ -114,7 +114,36 @@ NAMESPACED_TO_LEGACY: dict[str, str] = {
 }
 
 
-_package_code_types: dict[str, str] | None = None
+#: The built-in node a shipped package's template runs as, by what it declares
+#: (its ``behavior``, ``engine`` and ``editor``).
+_RUNS_AS = {
+    ("code", "python", "code"): "PYTHON_COMPUTATION",
+    ("autk-grammar", "python", "grammar"): "AUTK_GRAMMAR",
+}
+_package_types: dict[str, str] | None = None
+
+
+def _shipped_package_types() -> dict[str, str]:
+    """Shipped package templates that run as a built-in node does, with that
+    node's legacy id, by namespaced id: the Python code nodes
+    (:func:`package_code_types`) and the Autark nodes (Media's Mosaic Map),
+    whose document a run and the e2e suite read as the Autark node's."""
+    global _package_types
+    if _package_types is None:
+        packages_dir = shipped.path("packages")
+        found: dict[str, str] = {}
+        for entry in sorted(os.listdir(packages_dir)) if os.path.isdir(packages_dir) else []:
+            path = os.path.join(packages_dir, entry, "manifest.json")
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8") as handle:
+                manifest = json.load(handle)
+            for template in manifest.get("templates") or []:
+                runs_as = _RUNS_AS.get((template.get("behavior"), template.get("engine"), template.get("editor")))
+                if runs_as is not None:
+                    found[f"{manifest['id']}/{template['id']}"] = runs_as
+        _package_types = found
+    return _package_types
 
 
 def package_code_types() -> dict[str, str]:
@@ -128,23 +157,7 @@ def package_code_types() -> dict[str, str]:
     built-in package's count too (the Spatial Join), after
     :data:`NAMESPACED_TO_LEGACY`, which names its other ones.
     """
-    global _package_code_types
-    if _package_code_types is None:
-        packages_dir = shipped.path("packages")
-        found: dict[str, str] = {}
-        for entry in sorted(os.listdir(packages_dir)) if os.path.isdir(packages_dir) else []:
-            path = os.path.join(packages_dir, entry, "manifest.json")
-            if not os.path.isfile(path):
-                continue
-            with open(path, encoding="utf-8") as handle:
-                manifest = json.load(handle)
-            for template in manifest.get("templates") or []:
-                if (template.get("behavior"), template.get("engine"), template.get("editor")) == (
-                    "code", "python", "code",
-                ):
-                    found[f"{manifest['id']}/{template['id']}"] = "PYTHON_COMPUTATION"
-        _package_code_types = found
-    return _package_code_types
+    return {node_type: runs_as for node_type, runs_as in _shipped_package_types().items() if runs_as in PY_CODE_TYPES}
 
 
 def normalize_type(node_type: str) -> str:
@@ -161,7 +174,7 @@ def normalize_type(node_type: str) -> str:
         node_type = node_type.split("@", 1)[0]
     if node_type in NAMESPACED_TO_LEGACY:
         return NAMESPACED_TO_LEGACY[node_type]
-    return package_code_types().get(node_type, node_type)
+    return _shipped_package_types().get(node_type, node_type)
 
 
 def is_executable_kind(node_type: str, templates: dict | None = None) -> bool:

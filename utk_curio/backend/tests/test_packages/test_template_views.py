@@ -6,9 +6,9 @@ the node's document names the fields a selection of the view is keyed by
 a node whose template declares a view, and only of such a node
 (``test_agents/test_view_picture_turns.py``), reading the declaration
 through ``TemplateGrammars``: the account's copy of a package first, then
-the catalog's. The built-in Vega-Lite and Autark templates and the Vega-Lite
-package's declare it as any package would, and no other shipped template
-does.
+the catalog's. The built-in Vega-Lite and Autark templates, the Vega-Lite
+package's and Media's Mosaic Map declare it as any package would, and no
+other shipped template does.
 
 The rule for new nodes: a template that declares a view ships a views skill,
 one whose ``curio-categories`` names the view category, which tells an
@@ -166,8 +166,9 @@ def test_the_schema_describes_a_view():
 
 def test_the_shipped_views_are_the_vega_lite_and_autark_templates():
     """The built-in Vega-Lite chart and the Vega-Lite package's charts name
-    their point selections' fields, and the Autark node its pick layers' and
-    plots' ``selectFields``; no other shipped template declares a view."""
+    their point selections' fields, and the Autark node and Media's Mosaic
+    Map their pick layers' and plots' ``selectFields``; no other shipped
+    template declares a view."""
     declared = {}
     for path in sorted(PACKAGES.glob("*/manifest.json")):
         manifest = json.loads(path.read_text(encoding="utf-8"))
@@ -176,8 +177,8 @@ def test_the_shipped_views_are_the_vega_lite_and_autark_templates():
                 declared[f"{manifest['id']}/{template['id']}"] = (
                     template.get("behavior"), tuple(template["view"]["keyFields"]),
                 )
-    autark = declared.pop("curio.builtin/autk-grammar")
-    assert autark == ("autk-grammar", AUTK_VIEW)
+    autark = [declared.pop(name) for name in ("curio.builtin/autk-grammar", "curio.media/mosaic-map")]
+    assert autark == [("autk-grammar", AUTK_VIEW)] * 2
     assert set(declared.values()) == {("vega", VEGA_VIEW)}
     charts = json.loads((PACKAGES / "curio.vega-lite@1" / "manifest.json").read_text(encoding="utf-8"))
     assert set(declared) == {

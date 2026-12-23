@@ -3,8 +3,8 @@
 // An Autark node of several views is offered whole, its newest selection,
 // then each of its views with an `id` ("Node · heights").
 import { useMemo } from "react";
-import { NodeType } from "../constants";
 import { useFlowContext } from "../providers/FlowProvider";
+import { isAutarkNodeType } from "../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../registry/vegaLiteNodes";
 import { documentViews } from "../utils/autkDocumentViews";
 import { getUnversionedFlowNodeType } from "../utils/flowNodeCanonicalType";
@@ -44,7 +44,7 @@ function autkViewsOf(node: { type?: string | null; data?: any }): {
     whole: Pick<SelectionView, "tiles">;
     parts: Array<Pick<SelectionView, "view" | "layer" | "tiles">>;
 } {
-    const isAutark = getUnversionedFlowNodeType(node) === NodeType.AUTK_GRAMMAR;
+    const isAutark = isAutarkNodeType(getUnversionedFlowNodeType(node));
     const views = (isAutark ? documentViews(documentOf(node.data)) : null) ?? [];
     const ofTiles = views.filter((view) => view.tiles).length;
     const whole = ofTiles === 0 ? {} : { tiles: ofTiles === views.length ? "only" as const : "too" as const };
@@ -62,9 +62,10 @@ function autkViewsOf(node: { type?: string | null; data?: any }): {
     return { whole, parts };
 }
 
-/** A view: a Vega-Lite chart, a package's too (registry/vegaLiteNodes), or an Autark node. */
+/** A view: a Vega-Lite chart (registry/vegaLiteNodes) or an Autark node
+ * (registry/declaredNodes), a package's too. */
 function isView(kind: string): boolean {
-    return isVegaLiteNodeType(kind) || kind === NodeType.AUTK_GRAMMAR;
+    return isVegaLiteNodeType(kind) || isAutarkNodeType(kind);
 }
 
 function labelOf(node: { id: string; data?: any }): string {

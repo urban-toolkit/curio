@@ -72,7 +72,7 @@ Three patterns cover essentially every node Curio ships:
 
 | Pattern | Examples | Backend? |
 |---|---|---|
-| **Pure-frontend** | `vis-vega`, `vis-simple`, `autk-grammar`, a node made with `scripts/new_package.py --with-ui` | None. The behavior hook does its work in the browser. |
+| **Pure-frontend** | `vis-vega`, `vis-simple`, `autk-grammar`, `mosaic-map` (`curio.media@1`: the built-in `autk-grammar` behavior, opened with a document of its own), a node made with `scripts/new_package.py --with-ui` | None. The behavior hook does its work in the browser. |
 | **Sandbox-Python** | `data-loading`, `python-computation`, `data-summary`, `spatial-join` (geopandas `sjoin`, in its package's `spatial_join`), `accumulated-shadow` (`model.scout.deep-umbra@1`), `image-segmentation` (`model.curio.ddrnet23-slim@1`) | Reuses Curio's existing code sandbox at [`utk_curio/sandbox/`](../utk_curio/sandbox/) via the `code` behavior. User-provided Python runs out-of-process. A package template does the same with its own starter file and Python dependencies (§4.2). |
 | **Backend route** | `/storeOutput`, which the scaffold's node calls through `window.curio.storeOutput` | A route in Curio's backend that the behavior hook calls: `/storeOutput` is one handler in [`api/routes.py`](../utk_curio/backend/app/api/routes.py), which hands the rows a node made in the browser to the sandbox to keep as an output. A feature with several routes gets its own Flask blueprint under [`utk_curio/backend/app/<feature>/`](../utk_curio/backend/app/) (§5). Right call when the node needs server-side work the sandbox can't reasonably do. |
 

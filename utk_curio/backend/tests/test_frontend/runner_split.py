@@ -80,12 +80,23 @@ SHIPPED_DROPS_MODULE = "test_shipped_scenario_drops_e2e"
 
 @functools.lru_cache(maxsize=None)
 def dataflow_needs_webgpu(path: str) -> bool:
-    """Whether a dataflow file has an Autark node (its text names one)."""
+    """Whether a dataflow file has an Autark node: its text names Autark or
+    WebGPU, or a node is a package's Autark node, which nothing in the file
+    need say (Media's Mosaic Map)."""
+    from .workflow_spec import normalize_type
+
     try:
-        return bool(WEBGPU_RE.search(Path(path).read_text(encoding="utf-8")))
-    except OSError:
+        text = Path(path).read_text(encoding="utf-8")
+        if WEBGPU_RE.search(text):
+            return True
+        nodes = json.loads(text)["dataflow"]["nodes"]
+    except (OSError, ValueError):
         # A dataflow that cannot be read cannot be judged; keep it on utk.
         return True
+    except (KeyError, TypeError):
+        # A file that is no dataflow has no node to draw a map.
+        return False
+    return any(normalize_type(node.get("type")) == "AUTK_GRAMMAR" for node in nodes)
 
 
 @functools.lru_cache(maxsize=None)
