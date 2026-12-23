@@ -15,7 +15,7 @@
  */
 import { inputTableName } from "../../contracts/autkGrammar";
 import { interactionHandleView } from "../../contracts/interactionEdges";
-import { autkSourcesFrom, namedFrames } from "../autkInput";
+import { autkSourcesFrom, namedFrames, namesOf } from "../autkInput";
 import { systemCode } from "../geoCrs";
 import { framesFromPayload, rasterAsItCame, type GrammarFrame, type GrammarInput } from "../grammarInput";
 import { inputSlotOf, wiredInputSlots } from "../inputSlots";
@@ -103,19 +103,27 @@ export function feedsVersion(feeds: readonly EditFeed[]): string {
 }
 
 /**
- * The table the map reads the layer *table* of a node's input by (its name
- * there, or `input_<k>` for its k-th unnamed layer), when the node feeds the
- * map's circle *feed*: its own name, and every layer's name when the node
- * hands the step several circles; else an unnamed layer goes by the map's own
- * circle, `input_<position>`, then `input_<position>_<k>`, when the map has
- * several.
+ * The table the map reads the layer *table* of a node's input by, when the
+ * node, whose input is *frames* (that one layer alone, when left out), feeds
+ * the map's circle *feed*: the name the map gives it there (`namedFrames`),
+ * where a node that hands the step several circles names every layer and hands
+ * each on in a place of its own. Of the other names a document can read it by
+ * (`namesOf`), the one the map *draws*.
  */
-export function mapTableName(table: string, ownName: boolean, feed: Pick<EditFeed, "position" | "several" | "circles">): string {
-  if (ownName || feed.circles > 1 || !feed.several) return table;
-  const place = /^input_(\d+)$/.exec(table);
-  if (!place) return table;
-  const k = Number(place[1]);
-  return k === 0 ? inputTableName(feed.position) : `${inputTableName(feed.position)}_${k}`;
+export function mapTableName(
+  table: string,
+  ownName: boolean,
+  feed: Pick<EditFeed, "position" | "several" | "circles">,
+  frames: readonly GrammarFrame[] = [{ name: ownName ? table : null, fromBundle: false, index: 0, circle: 0 } as GrammarFrame],
+  draws: (name: string) => boolean = () => false,
+): string {
+  const own = namedFrames(frames);
+  const at = own.findIndex(({ name }) => name === table);
+  if (at < 0) return table;
+  const handed = own.map(({ frame, name }, i) => (feed.circles > 1 ? { ...frame, name, index: i, circle: i } : frame));
+  const there = circleFrames(null, { frames: handed }, feed);
+  const names = namesOf(there[at], there, namedFrames(there)[at].name);
+  return names.find(draws) ?? names[0];
 }
 
 /** *crs*, a CRS the node's code names (`EPSG:4326`), as the GeoJSON `crs` a layer names. */
@@ -178,8 +186,9 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
   const shared = workspaces.size === 1 ? [...workspaces][0] : undefined;
   for (const def of newLayers) {
     const mine = edits.filter((edit) => targetOf(edit, settings, only) === def.name);
-    // In the CRS the run gives a new layer, which its shapes are checked in.
-    const fc = editedCollection({ type: "FeatureCollection", features: [] as any[], ...(crs ? { crs } : {}) }, mine, NEW_LAYER_KEY);
+    // In the CRS the run gives a new layer, which its shapes are checked in, and marked as the run marks it.
+    const metadata = { curioMapEditor: { made: true } };
+    const fc = editedCollection({ type: "FeatureCollection", features: [] as any[], ...(crs ? { crs } : {}), metadata }, mine, NEW_LAYER_KEY);
     envelopes.push({
       dataType: "geodataframe",
       data: fc,
@@ -192,7 +201,7 @@ export function editedOutput(read: GrammarInput, feed: Pick<EditFeed, "settings"
 }
 
 /** The frames the map reads from the circle *feed* when its node hands on *value* (null: its input as it came). */
-function circleFrames(value: unknown, read: GrammarInput, feed: EditFeed): GrammarFrame[] {
+function circleFrames(value: unknown, read: GrammarInput, feed: Pick<EditFeed, "position" | "several">): GrammarFrame[] {
   const frames = value === null ? read.frames : framesFromPayload(value, { rasters: true }).frames;
   return feed.several ? frames.map((frame) => ({ ...frame, fromBundle: true, index: feed.position, circle: feed.position })) : frames;
 }

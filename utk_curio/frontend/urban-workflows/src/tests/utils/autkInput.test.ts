@@ -21,6 +21,7 @@ import {
   inputRow,
   prepareAutkInput,
   tablePositions,
+  tablesToLoad,
   type PreparedAutkInput,
 } from "../../utils/autkInput";
 import * as autkInput from "../../utils/autkInput";
@@ -185,6 +186,17 @@ describe("autkSourcesFrom", () => {
       expect(prepared.inputProblem).toBeUndefined();
     });
 
+    test("a layer is still its input's `input_<k>` beside one drawn there in a Map Editor; of two, neither is", () => {
+      const tablesOf = (...brought: GrammarFrame[]) => autkSourcesFrom(read(on(0), ...brought), MAP_ON("input_1")).tables;
+      const roads = on(1, { name: "roads" });
+      const findings = on(1, { name: "findings", mapEditor: { made: true } });
+      expect(tablesOf(roads, findings)).toEqual(["input_1", "input_0", "roads", "findings"]);
+      expect(tablesOf(roads, on(1, { name: "paths" }), findings)).toEqual(["input_0", "roads", "paths", "findings"]);
+      // Drawn layers with nothing beside them read as any others: one alone is its input's.
+      expect(tablesOf(findings)).toEqual(["input_1", "input_0", "findings"]);
+      expect(tablesOf(findings, on(1, { name: "notes", mapEditor: { made: true } }))).toEqual(["input_0", "findings", "notes"]);
+    });
+
     test("a layer name two inputs bring is drawn from the first, and the problem names both", () => {
       const prepared = autkSourcesFrom(
         read(on(0, { name: "roads" }), on(1, { name: "roads", payload: fc([point(2, 2), point(3, 3)]) })),
@@ -259,6 +271,66 @@ describe("autkSourcesFrom", () => {
       expect(prepared.sources.map((s) => [s.outputTableName, s.geojsonObject])).toEqual([["input_1", roads]]);
       expect(prepared.unusable).toEqual(["roads", "input_0"]);
       expect(prepared.emptyReason).toBeUndefined();
+    });
+  });
+
+  describe("a table of a Map Editor's run, which says the name its map shows it by", () => {
+    const shown = (name: string, over: Partial<GrammarFrame> = {}) => frame({ fromBundle: true, mapEditor: { name }, ...over });
+
+    test("a document reads it by that name too, and one that does not name it so gets the tables it always got", () => {
+      const layers = read(shown("roads"), shown("paths", { index: 1 }));
+      expect(autkSourcesFrom(layers, MAP_ON("paths")).tables).toEqual(["input_0", "input_1", "paths"]);
+      expect(autkSourcesFrom(layers, MAP_ON("input_0", "input_1")).tables).toEqual(["input_0", "input_1"]);
+      // A compute step hands each on under its table's own name alone.
+      expect(autkSourcesFrom(layers, MAP_ON("paths"), { alias: false }).tables).toEqual(["input_0", "input_1"]);
+    });
+
+    test("whatever a document found by that name before goes first, then the first table shown by it", () => {
+      const [first, second] = [fc([point(1, 1)]), fc([point(2, 2)])];
+      const drawn = (name: string, over: Partial<GrammarFrame>) => autkSourcesFrom(
+        read(shown(name, { payload: first }), frame({ fromBundle: true, index: 1, circle: 1, payload: second, ...over })), MAP_ON(name),
+      ).sources.find((s) => s.outputTableName === name)?.geojsonObject;
+      expect(drawn("roads", { name: "roads" })).toBe(second);
+      expect(drawn("input_1", { name: "roads" })).toBe(second);
+      expect(drawn("roads", { mapEditor: { name: "roads" } })).toBe(first);
+    });
+
+    test("a map loads them in the order the Map Editor's own map does, an OSM load's surface first, which bounds the others", () => {
+      const types = ["roads", "surface", "buildings"];
+      const refs = ["table_osm_buildings", "table_osm_roads"];
+      const loaded = (frames: GrammarFrame[], ...more: string[]) => {
+        const spec = MAP_ON(...refs, ...more);
+        return tablesToLoad(autkSourcesFrom(read(...frames), spec).sources, spec).map((table) => table.outputTableName);
+      };
+      const named = types.map((layerType, index) => frame({ fromBundle: true, index, layerType, name: `table_osm_${layerType}` }));
+      expect(loaded(named)).toEqual(["table_osm_surface", "table_osm_roads", "table_osm_buildings"]);
+      const ran = types.map((layerType, index) => shown(`table_osm_${layerType}`, { index, layerType }));
+      expect(loaded(ran)).toEqual(loaded(named));
+      // Handed on by an Autark node under their places, the first of which another input's table has.
+      const on = ran.map((one, index) => ({ ...one, name: `input_${index}`, circle: 1 }));
+      expect(loaded([frame({ fromBundle: true }), ...on], "input_0"))
+        .toEqual(["table_osm_surface", "input_0", "table_osm_roads", "table_osm_buildings"]);
+      // Handed on under the names they give themselves, which no map shows: each is its input's, and the last input's goes first.
+      const own = ["input_0", "input_1"].map((name, index) => shown(name, { index, circle: index, name: `own_${index}` }));
+      expect(loaded(own, "input_0", "input_1")).toEqual(["input_1", "input_0"]);
+    });
+
+    test("a layer drawn in a Map Editor moves no table beside it, a single one that goes on under a name for it among them", () => {
+      const on = (circle: number, over: Partial<GrammarFrame> = {}) => frame({ fromBundle: true, index: circle, circle, ...over });
+      const loaded = (...brought: GrammarFrame[]) => {
+        const spec = MAP_ON("input_0", "input_1", "findings");
+        return tablesToLoad(autkSourcesFrom(read(on(0), ...brought), spec).sources, spec).map((table) => table.outputTableName);
+      };
+      const findings = on(1, { name: "findings", mapEditor: { made: true } });
+      const single = on(1, { name: "roads", mapEditor: { single: true } });
+      expect(loaded(on(1))).toEqual(["input_0", "input_1"]);
+      expect(loaded(single, findings)).toEqual(["input_0", "input_1", "findings"]);
+      // An Autark node's layer has its name with none drawn too, and goes first either way.
+      const layer = on(1, { name: "roads" });
+      expect(loaded(layer)).toEqual(["input_1", "input_0"]);
+      expect(loaded(layer, findings)).toEqual(["input_1", "input_0", "findings"]);
+      // So does a single one that a node after the Map Editor hands on alone.
+      expect(loaded(single)).toEqual(["input_1", "input_0"]);
     });
   });
 
@@ -567,6 +639,21 @@ test("two upstream Autark nodes' layers of one name, as they arrive: each input 
   const drawn = (name: string) => prepared.sources.find((s) => s.outputTableName === name)?.geojsonObject;
   expect(drawn("input_0")).toEqual(rain);
   expect(drawn("input_1")).toEqual(wind);
+});
+
+test("a Map Editor's run of two layers, as it arrives: a dashboard's map finds each by the name the canvas's map does", async () => {
+  // The sandbox answers a list of tables, which a map calls by their places.
+  const ran = (name: string, ...places: any[]) => ({
+    dataType: "geodataframe",
+    data: { ...fc(places), geometry_name: "geometry", metadata: { name, layerType: "roads", curioMapEditor: { name } } },
+  });
+  mockFetchData.mockResolvedValue({ dataType: "list", data: [ran("roads", point(1, 1)), ran("paths", point(2, 2), point(3, 3))] });
+  const rowsBy = async (...refs: string[]) => {
+    const { sources } = await prepareAutkInput({ path: "art-edited", dataType: "list" }, MAP_ON(...refs));
+    return Object.fromEntries(sources.map((s) => [s.outputTableName, s.geojsonObject.features.length]));
+  };
+  expect(await rowsBy("roads", "paths")).toEqual({ roads: 1, paths: 2, input_0: 1, input_1: 2 });
+  expect(await rowsBy("input_0", "input_1")).toEqual({ input_0: 1, input_1: 2 });
 });
 
 describe("a layer chip in the document reads the frame its input carries (#662)", () => {

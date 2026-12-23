@@ -14,7 +14,9 @@
  */
 import { autkTableKey } from "../adapters/node/autkDataCompile";
 import { autkMapTiles, autkMapTilesOnly, autkMapTilesProblem, inputTableName } from "../contracts/autkGrammar";
-import { autkTableName, documentTableRefs, madeTables, ownTableNames, readAutkInput, sectionInputRefs } from "./autkInput";
+import {
+  autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, namesOf, ownTableNames, readAutkInput, sectionInputRefs,
+} from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
 import { storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
 
@@ -48,16 +50,15 @@ function outputNamedBy(item: any): StoredOutput | null {
   return fileName ? { fileName, part: null } : null;
 }
 
-/** The names a document can read *frame* by, among *frames*: its table's, and its input's when it is a named layer that is all its input brings. */
-function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] {
-  const alone = frame.name !== null && frames.filter(({ circle }) => circle === frame.circle).length === 1;
-  return alone ? [autkTableName(frame), inputTableName(frame.circle)] : [autkTableName(frame)];
-}
+/** The keys a document can read *frame* by as a table, among *frames*. */
+const keysOf = (frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] =>
+  namesOf(frame, frames).map((name) => autkTableKey(frame.workspace, name));
 
-/** The one of *frames* that *name* names: the table of that name, else the named layer that is all its input brings. */
+/** The one of *frames* that *name* names: the table of that name, else the named layer that is all its input brings, else the one a Map Editor's map shows by it. */
 function frameNamed(frames: readonly GrammarFrame[], name: string): GrammarFrame | undefined {
   return frames.find((frame) => autkTableName(frame) === name)
-    ?? frames.find((frame) => namesOf(frame, frames).includes(name));
+    ?? frames.find((frame) => frame.name && isAllItsInputBrings(frame, frames) && inputTableName(frame.circle) === name)
+    ?? frames.find((frame) => frame.mapEditor?.name === name);
 }
 
 /**
@@ -173,8 +174,7 @@ export async function readWithoutMapTiled(
   const drawn = withoutMapTiled(input, spec);
   if (drawn === input) return read(input);
   const some: GrammarInput = drawn === null ? { frames: [] } : await read(drawn);
-  const came = new Set(some.frames.flatMap((frame) =>
-    namesOf(frame, some.frames).map((name) => autkTableKey(frame.workspace, name))));
+  const came = new Set(some.frames.flatMap((frame) => keysOf(frame, some.frames)));
   return [...tablesRead(spec)].every((table) => came.has(table)) ? some : read(input);
 }
 
@@ -208,6 +208,5 @@ export function mapTiledFrames(frames: readonly GrammarFrame[], spec: any): Set<
   if (only.length === 0) return new Set();
   const read = tablesRead(spec);
   const tiled = only.flatMap((name) => frameNamed(frames, name) ?? []);
-  return new Set(tiled.filter((frame) =>
-    !namesOf(frame, frames).some((name) => read.has(autkTableKey(frame.workspace, name)))));
+  return new Set(tiled.filter((frame) => !keysOf(frame, frames).some((table) => read.has(table))));
 }

@@ -242,6 +242,10 @@ export interface InputScope extends IndexLevels {
   /** The layers it carries, once known, when it carries several (an Autark
    * node's tables). */
   layers?: LayerScope[] | null;
+  /** Whether a map reads one table of it by the input's own name,
+   * `input_<k>`, though it carries several layers: the only one that is no
+   * layer drawn in a Map Editor, or one with no name of its own. */
+  namesOne?: boolean;
   /** How many values it holds, once known, when it is a tuple: a bundle of
    * several values with no names, as a Python node's `return a, b` gives. */
   tuple?: number;
@@ -1050,7 +1054,7 @@ export function referenceProblem(
     }
     if (parsed.column === undefined) {
       if (language === "json") {
-        if (Array.isArray(input.layers) && input.layers.length > 1) {
+        if (Array.isArray(input.layers) && input.layers.length > 1 && !input.namesOne) {
           const names = input.layers.map((l) => l.name).join(", ");
           return `${reference}: input_${parsed.slot} carries several layers (${names}). Drag one of its layer chips here.`;
         }

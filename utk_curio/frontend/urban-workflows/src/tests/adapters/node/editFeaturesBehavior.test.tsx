@@ -22,6 +22,7 @@ jest.mock("../../../providers/FlowProvider", () => ({
 // The input, as the Autark map reads it: its layers by table name.
 let mockSources: any[] = [];
 jest.mock("../../../utils/autkInput", () => ({
+  ...jest.requireActual("../../../utils/autkInput"),
   readAutkInput: jest.fn(() => Promise.resolve({ frames: mockSources.map((s: any) => ({ name: s.named ? s.outputTableName : null })) })),
   autkSourcesFrom: jest.fn(() => ({ sources: mockSources })),
 }));
