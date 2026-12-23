@@ -427,6 +427,9 @@ NETWORK_SPEC = {
         "selectFields": ["segment_id"],
         "width": "auto",
         "height": 590,
+        # Autark's own margins but for the left, 40: it places the left title by
+        # the canvas's zoom, so there a dataflow just opened cut its letters.
+        "margins": {"left": 50, "right": 20, "top": 80, "bottom": 50},
     },
     "links": [{"source": "labels", "target": "network", "layer": "Lines"}],
 }
