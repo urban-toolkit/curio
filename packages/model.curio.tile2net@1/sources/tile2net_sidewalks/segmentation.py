@@ -459,8 +459,8 @@ def _segment(orthophoto, tiles, model_path, output_file, city, checkpoints, max_
             "classes": list(CLASSES), "class_nodata": CLASS_NODATA,
             "confidence": "floor(255 * maximum class softmax probability)", "confidence_nodata": CONFIDENCE_NODATA,
             "resampling": "bilinear with source coverage alpha",
-            "stitching": "4 × 4 adjacent RGB tiles per inference, "
-                         + ("anchored at the northwest input tile" if tiles is None else "each window one zoom-17 tile"),
+            "stitching": "4 × 4 adjacent RGB tiles per inference, " + (
+                "anchored at the northwest input tile" if tiles is None else "each window one zoom-17 tile"),
             "stitch_step": STITCH_STEP, "context_pixels": CONTEXT_PIXELS,
             "edge_padding": "black RGB before inference, nodata after inference",
             "max_black_fraction_for_vectors": MAX_BLACK_FRACTION,

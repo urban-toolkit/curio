@@ -10,7 +10,7 @@
  */
 import { NodeType, VisInteractionType } from "../../../constants";
 import {
-  agentTilesOn, emptiedSelect, selectsAfterDraw, tagsHoldOthers, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit, tilesPutBack,
+  agentTilesOn, emptiedSelect, selectsAfterDraw, tileMapsOf, tileReadsHeld, tileReadsKept, tilesBounds, tilesLit, tilesPutBack,
   tilesTold,
   type AgentTiles, type PutBack, type TileMap,
 } from "../../../adapters/node/autkTileSelection";
@@ -136,41 +136,19 @@ describe("the tiles an agent's selection stands for", () => {
   });
 });
 
-describe("the tags on a map hold others than an agent's selection of its tiles", () => {
-  const others = (tags: SelectionTag[], { map = mapAt(0), ofOneView = true } = {}) =>
-    tagsHoldOthers(tags, map, { numbers: [1, 2], count: 2, change: "asked" }, ofOneView);
-
-  test("when their tiles together are not just the agent's, whatever the zoom of their ids", () => {
-    expect(others([tag(["3/1/0"])])).toBe(true);
-    expect(others([tag(["3/1/0", "3/2/0", "3/3/0"])])).toBe(true);
-    expect(others([tag(["3/2/0"]), tag(["4/2/0"], "old")])).toBe(false);
-  });
-
-  test("not when they hold no tile, only how many or rows, nor where a click selects none", () => {
-    const { ids: _ids, ...counted } = { ...tag([]), count: 12000 };
-    const rows: SelectionTag = { name: "roads", node: "map", column: "name", ids: ["3/3/0"] };
-    for (const tags of [[], [tag([])], [counted], [rows]]) expect(others(tags)).toBe(false);
-    expect(others([tag(["3/3/0"])], { map: mapAt(0, { hasClick: false }) })).toBe(false);
-  });
-
-  test("in a node of several views, by the tags that name the map alone", () => {
-    expect(others([tag(["3/3/0"], "m0")], { ofOneView: false })).toBe(true);
-    // One on the whole node may hold another map's tiles.
-    expect(others([tag(["3/3/0"]), tag(["3/3/0"], "m1")], { ofOneView: false })).toBe(false);
-  });
-});
-
 describe("the tiles a draw puts back from the tags on the node", () => {
   test("in a node of one view, every tag's tiles come back together, of any zoom, at the map's", () => {
     expect(putBack([tag(["3/1/0"]), tag(["2/1/0"], "old")], [mapAt(0)], { ofOneView: true }))
       .toEqual({ ...nothing, back: [[0, [1, 2, 3, 10, 11], null]] });
   });
 
-  test("a tag on rows, one that holds only how many, and an empty one put nothing back", () => {
+  test("a tag on rows, one that holds only how many, and an empty one put nothing back, beside an agent's selection too", () => {
     const rows: SelectionTag = { name: "roads", node: "map", column: "name", ids: ["3/1/0"] };
     const { ids: _ids, ...counted } = { ...tag([]), count: 12000 };
     for (const ofOneView of [true, false]) {
-      expect(putBack([rows, counted, tag([])], [mapAt(0)], { ofOneView }).back).toEqual([]);
+      for (const agentTiles of [() => null, agentOn(0, [1, 2])]) {
+        expect(putBack([rows, counted, tag([])], [mapAt(0)], { ofOneView, agentTiles }).back).toEqual([]);
+      }
     }
   });
 
@@ -223,9 +201,20 @@ describe("the tiles a draw puts back from the tags on the node", () => {
     expect(putBack([tag(["3/1/0"])], [maps[0], mapAt(1, { hasClick: false })], { agentTiles: agentOn(1, [1]) }).back).toEqual([[1, [1], "asked"]]);
   });
 
-  test("a person's tiles of the whole node leave the map that shows an agent's, when another is free", () => {
+  test("one tile more than the agent's selection, or one fewer, makes them a person's, by the map's tags together", () => {
+    const given = { ofOneView: true, agentTiles: agentOn(0, [1, 2]) };
+    expect(putBack([tag(["3/1/0"])], [mapAt(0)], given).back).toEqual([[0, [1], null]]);
+    expect(putBack([tag(["3/1/0", "3/2/0", "3/3/0"])], [mapAt(0)], given).back).toEqual([[0, [1, 2, 3], null]]);
+    // Just the agent's, in two tags whose ids are of two zooms.
+    expect(putBack([tag(["3/2/0"]), tag(["4/2/0"], "old")], [mapAt(0)], given).back).toEqual([[0, [1, 2], "asked"]]);
+    // A person's do not come back where a click selects no tile.
+    expect(putBack([tag(["3/3/0"])], [mapAt(0, { hasClick: false })], given)).toEqual(nothing);
+  });
+
+  test("a person's tiles of the whole node leave the map that shows an agent's, when another is free or holds them", () => {
     expect(putBack([tag(["3/2/0"])], [mapAt(0), mapAt(1)], { agentTiles: agentOn(0, [1]) }).back).toEqual([[1, [2], null]]);
     expect(putBack([tag(["3/2/0"])], [mapAt(0)], { agentTiles: agentOn(0, [1]) }).back).toEqual([[0, [2], null]]);
+    expect(putBack([tag(["3/2/0"]), tag(["3/2/0"], "m1")], [mapAt(0), mapAt(1)], { agentTiles: agentOn(0, [1]) }).back).toEqual([[1, [2], null]]);
   });
 });
 

@@ -263,7 +263,7 @@ def test_the_autark_skill_says_how_people_select_a_basemaps_tiles():
     document check and the map do."""
     line = basemap_line()
     assert '"isPick": true beside "source" lets people select its tiles by a double-click' in line
-    assert '"pickZoom" is the zoom of the tiles they select' in line
+    assert '"pickZoom" is the zoom of the tiles they select, the image\'s finest when left out;' in line
     picks = {**tiles_of(CHIP), "isPick": True, "pickZoom": 17}
     assert checked(map_of(picks), ["input_0"]) == VALID
     assert contracts.autk_tile_picks({"map": map_of(picks)}) == [{"index": 0, "zoom": 17}]
