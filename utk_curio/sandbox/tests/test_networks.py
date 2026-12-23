@@ -1003,10 +1003,14 @@ def test_an_end_lands_on_a_corner_in_reach_else_on_the_place_nearest_it(tmp_path
     pytest.param(
         [(0, 0), (50, 0), (90, 0), (90, 4), (0, 4)], [(50, 0), (50, 2.5)],
         [(50, 0), (50, 4)], id="a-short-stub-by-the-second-pass-of-the-line-it-leaves"),
+    pytest.param(
+        [(0, 0), (50, 0), (90, 0)], [(50, 0), (50, 10), (51, 0.5)],
+        [(50, 0), (50, 10), (51, 0)], id="a-way-of-three-corners-which-would-lie-on-itself-there"),
 ])
 def test_a_snap_a_check_asks_for_mends_each_end_it_names(tmp_path, street, line, mended):
     """Beside a corner its own line already ends at too: a long line closes on
-    it, and a stub that starts there lands on the pass nearer its end."""
+    it, but one that would then run there and back over itself, which lands
+    beside it, and a stub that starts there lands on the pass nearer its end."""
     table = _lines(street, line)
     ends = [one for one in _checked(tmp_path, table)["problems"] if one["kind"] == "end"]
     assert {(one["line"], one["to"]) for one in ends} == {("s1", "s0")}
@@ -1334,6 +1338,26 @@ def test_a_map_after_a_run_reads_a_layer_by_the_name_the_nodes_map_showed_it_by(
     lanes = [{"name": "lanes", "type": "polylines", "geojson": _features(_table(_streets()[:2]))}]
     both = {"slots": (0, 1), "one_table": (False, False), "layers": [{"table": "lanes", "selects": "segment_id"}]}
     assert _checked(tmp_path, [out, lanes], **both)["lines"] == 2
+
+
+def test_a_layer_is_read_by_the_name_a_map_showed_it_by_though_rows_go_on_under_it(tmp_path, workspace):
+    """A Map Editor's map draws no rows, so the table after them on its second
+    circle is ``input_1`` there. The rows go on under that name and the table
+    as ``input_1_1``, and a map after the node, which draws no rows either,
+    draws the table by both."""
+    import pandas as pd
+
+    from utk_curio.sandbox.util.feature_edits import edit_features
+    from utk_curio.sandbox.util.parsers import load_from_duckdb
+    from utk_curio.sandbox.util.stored_inputs import read_stored
+
+    brought = [_table(_streets()[:2]), [pd.DataFrame({"count": [1]}), _table()]]
+    handed_on = edit_features(brought, [], by_input=True)
+    assert [layer["layerName"] for layer in handed_on["data"]] == ["input_0", "input_1", "input_1_1"]
+    out = read_stored(load_from_duckdb(_stored(handed_on), session_id="mine"))
+    for table in ("input_1", "input_1_1"):
+        answer = _checked(tmp_path, out, one_table=(False,), layers=[{"table": table, "selects": "segment_id"}])
+        assert (answer["layer"], answer["lines"]) == (table, 4)
 
 
 def test_an_edit_under_the_name_a_layer_goes_on_under_is_one_of_the_layers(tmp_path):

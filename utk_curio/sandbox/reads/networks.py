@@ -319,8 +319,16 @@ def _by_table(layers):
     whose name an earlier layer took is none. ``input_<k>`` also names the one
     named layer an input brings (``autkSourcesFrom`` in ``utils/autkInput.ts``),
     and a table answers to the name a Map Editor's map shows it by, then to the
-    one it gives itself, when no other has it."""
+    one it gives itself, when no other the map draws has it."""
     from utk_curio.sandbox.util import feature_edits, input_names
+
+    def is_drawn(layer):
+        return (layer.fc is None and layer.frame is None) or feature_edits._has_shapes(layer)
+
+    def answers(layer, name):
+        held = tables.setdefault((layer.workspace, name), layer)
+        if not is_drawn(held) and is_drawn(layer):
+            tables[layer.workspace, name] = layer
 
     tables: dict = {}
     circles: dict = {}
@@ -339,10 +347,10 @@ def _by_table(layers):
     for circle, brought in circles.items():
         only = feature_edits.all_it_brings(brought)
         if only and only.name:
-            tables.setdefault((only.workspace, input_names.input_name(circle)), only)
+            answers(only, input_names.input_name(circle))
     for name, layer in [*((one.note.get("name"), one) for one in layers), *((one.own, one) for one in layers)]:
         if name:
-            tables.setdefault((layer.workspace, name), layer)
+            answers(layer, name)
     return tables, own
 
 

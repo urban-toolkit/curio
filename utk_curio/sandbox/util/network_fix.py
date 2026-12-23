@@ -182,16 +182,26 @@ class _Draft:
         _place, own, at = self.place(xy)
         return self.corner_near(at, ON_A_LINE) or (own, at)
 
-    def landing(self, xy, reach):
+    def closing(self, end, reach) -> tuple:
+        """``(there, short, flat)`` of the piece *end* is an end of: the
+        ``corner_key`` of its other end, whether it goes nowhere beyond *reach*
+        of *end*, and whether it would lie on itself with both its ends there."""
+        piece = self.pieces[end.piece]
+        left = [corner_key(own) for own, _at in (piece[:-1] if end.last else piece[:0:-1])]
+        return left[0], all(math.dist(at, end.xy) <= reach for _own, at in piece), len(set(left)) < 3
+
+    def landing(self, xy, reach, but=frozenset()):
         """``(own, at)`` of where an end at *xy* lands: the corner nearest it
-        within *reach*, or else the place nearest it. Of a line that passes
-        *xy* twice, only the nearer pass's corners count: those it leads to
-        from that place without going out of *reach*."""
+        within *reach*, by its ``corner_key`` none of *but*, or else the place
+        nearest it. Of a line that passes *xy* twice, only the nearer pass's
+        corners count: those it leads to from that place without going out of
+        *reach*."""
         place = self.place(xy)[0]
         piece, middle = self.pieces[place.piece], place.segment + 1
         passing = [
             corner for way in (reversed(piece[:middle]), piece[middle:])
             for corner in takewhile(lambda corner: math.dist(corner[1], xy) <= reach, way)
+            if corner_key(corner[0]) not in but
         ]
         near = network_tools.corner_near([(*corner[1], corner) for corner in passing], xy, reach)
         return near[2] if near else self.nearest(xy)
@@ -424,15 +434,16 @@ class Mending:
         its nearest corner within the tolerance, else onto the place nearest
         it (:meth:`_Draft.landing`). A piece that has its other end there
         closes on it, but for a short one, which is joined there already and
-        keeps its length."""
-        its = self._draft(on)
-        corner = its.landing(end.xy, self.tolerance)
-        for moving in (end, *self._ends_at(end)):
+        keeps its length, and one that would lie on itself, there and back,
+        which lands beside that corner."""
+        its, near = self._draft(on), 2 * self.tolerance
+        ends = [moving for moving in (end, *self._ends_at(end)) if moving.line != on]
+        closings = [self._draft(moving.line).closing(moving, near) for moving in ends]
+        corner = its.landing(end.xy, self.tolerance, {there for there, short, flat in closings if flat and not short})
+        for moving in ends:
             mine = self._draft(moving.line)
-            piece = mine.pieces[moving.piece]
-            if moving.line == on or (
-                    corner_key(corner[0]) == corner_key(piece[0 if moving.last else -1][0])
-                    and all(math.dist(at, moving.xy) <= 2 * self.tolerance for _own, at in piece)):
+            there, short, flat = mine.closing(moving, near)
+            if corner_key(corner[0]) == there and (short or flat):
                 continue
             corner = its.hold(*corner)
             # A line that ends on the side that moves stays on it, at a corner.
