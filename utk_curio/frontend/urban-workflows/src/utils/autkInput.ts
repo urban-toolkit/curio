@@ -537,6 +537,16 @@ export function isAllItsInputBrings(frame: GrammarFrame, frames: readonly Gramma
   return came.length === 1 && came[0] === frame;
 }
 
+/**
+ * The names a document can read *frame* by among *frames*: its table's, *name*,
+ * its input's when it is a named layer that is all the input brings, and the
+ * one a Map Editor's map showed it by.
+ */
+export function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[], name: string = autkTableName(frame)): string[] {
+  const also = frame.name && isAllItsInputBrings(frame, frames) ? [inputTableName(frame.circle)] : [];
+  return [name, ...also, ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])];
+}
+
 type FrameResult =
   | { fc: FeatureCollection }
   | { reason: NodeEmptyReason; detail: string };

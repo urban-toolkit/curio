@@ -18,6 +18,7 @@ jest.mock("../../../providers/FlowProvider", () => ({
 }));
 // The node's map reads no layers here: the change comes from an agent.
 jest.mock("../../../utils/autkInput", () => ({
+  ...jest.requireActual("../../../utils/autkInput"),
   readAutkInput: jest.fn(() => Promise.resolve({ frames: [] })),
   autkSourcesFrom: jest.fn(() => ({ sources: [] })),
 }));

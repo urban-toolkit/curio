@@ -23,6 +23,7 @@ jest.mock("../../../providers/FlowProvider", () => ({
 }));
 let mockSources: any[] = [];
 jest.mock("../../../utils/autkInput", () => ({
+  ...jest.requireActual("../../../utils/autkInput"),
   readAutkInput: jest.fn(() => Promise.resolve({ frames: mockSources.map((s: any) => ({ name: s.named ? s.outputTableName : null })) })),
   autkSourcesFrom: jest.fn(() => ({ sources: mockSources })),
 }));

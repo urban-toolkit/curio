@@ -15,7 +15,7 @@
 import { autkTableKey } from "../adapters/node/autkDataCompile";
 import { autkMapTiles, autkMapTilesOnly, autkMapTilesProblem, inputTableName } from "../contracts/autkGrammar";
 import {
-  autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, ownTableNames, readAutkInput, sectionInputRefs,
+  autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, namesOf, ownTableNames, readAutkInput, sectionInputRefs,
 } from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
 import { storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
@@ -50,22 +50,14 @@ function outputNamedBy(item: any): StoredOutput | null {
   return fileName ? { fileName, part: null } : null;
 }
 
-/** The names a document can read *frame* by, among *frames*: its table's, and its input's when it is a named layer that is all its input brings. */
-function namesOf(frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] {
-  const alone = frame.name !== null && isAllItsInputBrings(frame, frames);
-  return alone ? [autkTableName(frame), inputTableName(frame.circle)] : [autkTableName(frame)];
-}
-
-/** The keys a document can read *frame* by as a table, among *frames*: of those names, and the one a Map Editor's map shows it by. */
-function keysOf(frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] {
-  return [...namesOf(frame, frames), ...(frame.mapEditor?.name ? [frame.mapEditor.name] : [])]
-    .map((name) => autkTableKey(frame.workspace, name));
-}
+/** The keys a document can read *frame* by as a table, among *frames*. */
+const keysOf = (frame: GrammarFrame, frames: readonly GrammarFrame[]): string[] =>
+  namesOf(frame, frames).map((name) => autkTableKey(frame.workspace, name));
 
 /** The one of *frames* that *name* names: the table of that name, else the named layer that is all its input brings, else the one a Map Editor's map shows by it. */
 function frameNamed(frames: readonly GrammarFrame[], name: string): GrammarFrame | undefined {
   return frames.find((frame) => autkTableName(frame) === name)
-    ?? frames.find((frame) => namesOf(frame, frames).includes(name))
+    ?? frames.find((frame) => frame.name && isAllItsInputBrings(frame, frames) && inputTableName(frame.circle) === name)
     ?? frames.find((frame) => frame.mapEditor?.name === name);
 }
 

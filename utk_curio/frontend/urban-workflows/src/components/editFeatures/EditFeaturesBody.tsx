@@ -44,6 +44,7 @@ import { historyApi } from "../../api/historyApi";
 import { autoRunTargets } from "../../providers/flow/useAutoRun";
 import { readAutkInput, autkSourcesFrom } from "../../utils/autkInput";
 import { readableBuildingFeatures } from "../../utils/buildingHeight";
+import type { GrammarFrame } from "../../utils/grammarInput";
 import { codeEditRevision, subscribeToCodeEdits } from "../../utils/references/codeEdits";
 import type { SelectionId } from "../../utils/references/selectionTags";
 import { applyEdits, type EditCounts } from "../../utils/editFeatures/applyEdits";
@@ -117,21 +118,21 @@ export interface InputLayer {
   held: { features?: any[] };
 }
 
-/** The layers of *input*, read as the Autark map reads them, and as the data holds them. */
-function useInputLayers(input: unknown): InputLayer[] | null {
-  const [layers, setLayers] = useState<InputLayer[] | null>(null);
+/** The layers of *input*, read as the Autark map reads them, and as the data holds them, and the *frames* they were read from. */
+function useInputLayers(input: unknown): { layers: InputLayer[]; frames?: GrammarFrame[] } | null {
+  const [found, setFound] = useState<{ layers: InputLayer[]; frames?: GrammarFrame[] } | null>(null);
   useEffect(() => {
     let current = true;
     if (input == null || input === "") {
-      setLayers([]);
+      setFound({ layers: [] });
       return;
     }
-    setLayers(null);
+    setFound(null);
     readAutkInput(input)
       .then((read) => {
         const named = new Map(read.frames.map((frame) => [frame.name, frame]));
         const { sources } = autkSourcesFrom(read, {}, { alias: false, asHeld: true });
-        return sources.map((source) => {
+        const layers = sources.map((source) => {
           const held = source.geojsonObject as { features?: any[] };
           return {
             table: source.outputTableName,
@@ -141,16 +142,17 @@ function useInputLayers(input: unknown): InputLayer[] | null {
             held,
           };
         });
+        return { layers, frames: read.frames };
       })
-      .catch(() => [] as InputLayer[])
-      .then((found) => {
-        if (current) setLayers(found);
+      .catch(() => ({ layers: [] as InputLayer[] }))
+      .then((all) => {
+        if (current) setFound(all);
       });
     return () => {
       current = false;
     };
   }, [input]);
-  return layers;
+  return found;
 }
 
 /** The circle an edge goes into: `in` is 0, `in_<k>` is k. */
@@ -263,7 +265,8 @@ export function EditFeaturesBody({
   const readOnly = useSharedView();
   const writable = !flow?.dashboardOn && !readOnly;
   const editable = writable && unreadable === null;
-  const layers = useInputLayers(input);
+  const found = useInputLayers(input);
+  const layers = found?.layers ?? null;
   const layer = layers ? chosenLayer(layers, settings) : undefined;
   const keys = useMemo(() => (layer ? keyColumns(layer.fc) : []), [layer]);
   const key = settings?.key && keys.includes(settings.key) ? settings.key : defaultKey(keys) ?? keys[0];
@@ -620,6 +623,7 @@ export function EditFeaturesBody({
               removePickedRef={removePickedRef}
               surfaces={surfaces}
               circles={circles}
+              frames={found?.frames}
               incoming={live?.interactions}
               onSelection={sendSelection}
               nodeId={nodeId}
