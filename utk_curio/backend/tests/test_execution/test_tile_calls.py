@@ -311,7 +311,7 @@ def test_a_call_has_the_key_of_the_arguments_it_is_made_with_and_no_other():
     "from my_tiles import curio_load_tiles\ncurio_load_tiles(input_0)",
 ])
 def test_code_that_does_not_call_the_function_has_no_call(code):
-    assert calls_in(code) == ()
+    assert calls_in(code) == []
 
 
 @pytest.mark.parametrize("code", [
@@ -324,7 +324,7 @@ def test_code_that_does_not_call_the_function_has_no_call(code):
     b"curio_load_tiles(input_0)",
 ])
 def test_code_that_does_not_parse_has_no_call(code):
-    assert calls_in(code) == ()
+    assert calls_in(code) == []
 
 
 # ---- What the code then finds ----
@@ -393,14 +393,14 @@ def test_code_past_the_greatest_length_is_not_read():
     code += "#" * (tile_files.MOST_CODE - len(code))
 
     assert len(calls_in(code)) == 1
-    assert calls_in(code + "#") == ()
+    assert calls_in(code + "#") == []
 
 
 def test_code_of_twenty_calls_is_read_and_code_of_one_more_is_not():
     code = "curio_load_tiles(input_0)\n" * 20
 
-    assert calls_in(code) == (Call(Input(0), key=call_key()),) * 20
-    assert calls_in(code + "curio_load_tiles(input_0)\n") == ()
+    assert calls_in(code) == [Call(Input(0), key=call_key())] * 20
+    assert calls_in(code + "curio_load_tiles(input_0)\n") == []
 
 
 def test_names_that_each_hold_the_one_above_twice_are_no_value_that_is_read():

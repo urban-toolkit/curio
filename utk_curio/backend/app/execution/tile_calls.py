@@ -118,7 +118,7 @@ class Call:
     unread: str | None = None
 
 
-def calls_in(code: str) -> tuple[Call, ...]:
+def calls_in(code: str) -> list[Call]:
     """Every call of ``curio_load_tiles`` in *code*, in its order.
 
     *code* is a node's as its run sends it, its lines indented as the body of a
@@ -128,10 +128,10 @@ def calls_in(code: str) -> tuple[Call, ...]:
     does not parse, whose run then says what is wrong with it.
     """
     if not isinstance(code, str) or len(code) > tile_files.MOST_CODE or FUNCTION not in code:
-        return ()
+        return []
     parsed = _parsed(code)
     if parsed is None:
-        return ()
+        return []
     tree, body = parsed
     given, found = Counter(), []
     for node in ast.walk(tree):
@@ -140,10 +140,10 @@ def calls_in(code: str) -> tuple[Call, ...]:
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == FUNCTION:
             found.append(node)
     if given[FUNCTION] or len(found) > MOST_CALLS:
-        return ()
+        return []
     names = _Names(given, body)
     # The walk goes level by level, and a code is read line by line.
-    return tuple(names.call(node) for node in sorted(found, key=lambda node: (node.lineno, node.col_offset)))
+    return [names.call(node) for node in sorted(found, key=lambda node: (node.lineno, node.col_offset))]
 
 
 class _Names:
