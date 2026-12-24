@@ -4,11 +4,14 @@ stored input, and one ask of them (:func:`answered`).
 The input is a Map Editor's, with the edits its code holds now, as the map it
 feeds draws them before any run (``drawnInput`` in
 ``utils/editFeatures/mapEditsPreview.ts``), or the map's own, for a map no Map
-Editor feeds. The three asks:
+Editor feeds. The four asks:
 
 - ``check`` (:func:`check`): the places where the lines of one layer do not
   join (``util/network_check.py``), each line named by its id in the layer's
   key column. The tool ``network.check`` asks it.
+- ``problems`` (:func:`in_problems`): the lines in the problems of some kinds,
+  or of all, as such a check finds them, by the values the map selects them by.
+  ``view.select`` asks it.
 - ``fix`` (:func:`fix`): the edits that mend such a layer as an agent asks, by
   its lines' ids (``util/network_fix.py``), for the code of the Map Editor that
   holds it. ``network.fix`` asks it, and writes them.
@@ -138,6 +141,10 @@ class _Shown(NamedTuple):
     selects: Optional[str]
     layer: _Drawn
     names: frozenset
+
+    @property
+    def workspace(self) -> Optional[str]:
+        return self.layer.workspace
 
 
 def _brought(value, one_table) -> list:
@@ -380,18 +387,19 @@ def layers_meant(layers, wanted, table) -> tuple:
     """``(meant, names)``: those of *layers* a call may mean by the name
     *wanted*, the ones whose very *table* it is, else all that have it among
     their ``names``; and what a refusal calls them, or all of *layers* when it
-    is none's, each once: by its title when that means it alone, else by its
-    table."""
+    is none's, each table of a workspace once: by its title when that means it
+    alone, else by its table."""
     def fit(name):
         return [one for one in layers if table(one) == name] or [
             one for one in layers if name is not None and name in one.names]
 
     meant, names = fit(wanted), {}
     for one in meant or layers:
+        its = one.workspace, table(one)
         if {table(other) for other in fit(one.title)} == {table(one)}:
-            names[table(one)] = one.title
-        names.setdefault(table(one), table(one))
-    return meant, list(names.values())
+            names[its] = one.title
+        names.setdefault(its, table(one))
+    return meant, list(dict.fromkeys(names.values()))
 
 
 def _asked_layer(shown, wanted):
@@ -524,6 +532,12 @@ class _Lines(NamedTuple):
     ids: list
     tolerance: float
 
+    def named(self) -> dict:
+        """What an answer names the layer by: its *name*, and its ``workspace``
+        when it is of one, since a map may draw a layer of that name of each of
+        several."""
+        return {"layer": self.name, **({"workspace": self.layer.workspace} if self.layer.workspace else {})}
+
     def found(self, network) -> dict:
         """What a check finds in *network*, these lines or what fixes leave of
         them (``network_check.problems``), with the group each line is in,
@@ -593,7 +607,8 @@ def check(layers: MapLayers, ask) -> dict:
     ``kind`` and ``from`` ask. ``card`` holds what the chat's card says beside
     them: how near two lines run that are one drawn twice (``beside``, in
     metres) and how many lines each of the first :data:`PARTS_TOLD` parts cut
-    off from the rest has (``parts``)."""
+    off from the rest has (``parts``); ``workspace``, the layer's when it is of
+    one, finds it in the map's document."""
     from utk_curio.sandbox.util import network_check
 
     kind, first = ask.get("kind"), ask.get("from", 1)
@@ -606,7 +621,7 @@ def check(layers: MapLayers, ask) -> dict:
     problems = found["problems"]
     listed, further = _page(problems, lines.ids, kind, first)
     return {
-        "layer": lines.name, "key": lines.key, "selects": lines.selects,
+        **lines.named(), "key": lines.key, "selects": lines.selects,
         "edits": layers.edits, "editsUnmatched": layers.unmatched, "tolerance": lines.tolerance,
         **lines.counted(found, len(lines.ids)), "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
         "card": {
@@ -631,6 +646,30 @@ def _page(problems, ids, kind, first):
         listed.append(told)
         chars += size
     return listed, None
+
+
+def in_problems(layers: MapLayers, ask) -> dict:
+    """What a selection of the lines in problems takes, for ``view.select``:
+    those a check of *ask*'s ``layer``, ``key`` and ``tolerance`` names
+    (:func:`check`), in the problems of its ``kinds``, or of every kind. The
+    ``values`` are what the lines hold in the field the map selects them by,
+    None for a layer that takes no selection, and ``picked`` is how many lines
+    there are. Every other number is the check's, of the whole network."""
+    import numpy as np
+
+    from utk_curio.sandbox.reads import matches
+    from utk_curio.sandbox.util import network_check
+
+    kinds = ask.get("kinds", list(network_check.KINDS))
+    if not isinstance(kinds, list) or not kinds or any(kind not in network_check.KINDS for kind in kinds):
+        raise _refused(400, "bad-read", f"kinds is a list of {', '.join(network_check.KINDS)}")
+    lines, network = _network(layers, ask)
+    found = lines.found(network)
+    picked = sorted(network_check.lines_in(one for one in found["problems"] if one["kind"] in kinds))
+    values = None if lines.selects is None else matches.values_at(
+        lines.table, lines.selects, np.flatnonzero(lines.kept)[picked])
+    return {**lines.named(), "tolerance": lines.tolerance, **lines.counted(found, len(lines.ids)),
+            "picked": len(picked), "values": values}
 
 
 def _metres(value) -> float:
@@ -848,11 +887,12 @@ def match(layers: MapLayers, ask, folder) -> dict:
 def answered(value, options, folder) -> dict:
     """The answer of the read ``map.network`` of a node's input *value*:
     *options* says which layers a map draws from it (:class:`MapLayers`) and
-    holds one ask, ``check``, ``fix`` or ``match``. DuckDB spills in *folder*."""
-    asks = [name for name in ("check", "fix", "match") if isinstance(options.get(name), dict)]
+    holds one ask, ``check``, ``problems``, ``fix`` or ``match``. DuckDB spills
+    in *folder*."""
+    asks = [name for name in ("check", "problems", "fix", "match") if isinstance(options.get(name), dict)]
     if len(asks) != 1:
-        raise _refused(400, "bad-read", "a read of a network names a check, a fix or a match")
+        raise _refused(400, "bad-read", "a read of a network names a check, its problems, a fix or a match")
     layers, ask = MapLayers(value, options), options[asks[0]]
     if asks == ["match"]:
         return match(layers, ask, folder)
-    return check(layers, ask) if asks == ["check"] else fix(layers, ask)
+    return {"check": check, "problems": in_problems, "fix": fix}[asks[0]](layers, ask)

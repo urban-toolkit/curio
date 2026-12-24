@@ -13,12 +13,12 @@ the network and the walk's two places are pinned to the dataflow's dashboard.
 > Autark relies on WebGPU. Run this example in a Chromium-based browser (Chrome / Edge) on a machine
 > with a working GPU stack.
 
-Tile2Net itself runs on the server, on its GPU when there is one. The first run on a Curio downloads the
-model's weights, 578 MB. The 256 tiles of the photo that the blocks of this example hold come with Curio.
-The tiles of other blocks are downloaded from the county's service, which sends as many in half a minute
-on a good day and in ten minutes or more on a slow one. With the weights there, the example's blocks take
-the model about three minutes on a CPU and far less on a GPU: on dev.urbantk.org's, the whole dataflow
-takes under half a minute.
+Tile2Net itself runs on the server, on its GPU when there is one. The model's weights, 578 MB, download
+when Curio starts with `--with-examples`, or at the first run. The 256 tiles of the photo that the blocks
+of this example hold come with Curio. The tiles of other blocks are downloaded from the county's service,
+which sends as many in half a minute on a good day and in ten minutes or more on a slow one. With the
+weights there, the example's blocks take the model about three minutes on a CPU and far less on a GPU:
+on dev.urbantk.org's, the whole dataflow takes under half a minute.
 
 ## Pipeline overview
 

@@ -9,7 +9,8 @@ read ``map.network``, through its route ``/network``, which ``network.check``,
 - **The read** (``reads/networks.py``): the layers a map draws from its input by
   the names a tab gives them, the Map Editor's edits applied as its node
   applies them, the column that tells the lines apart, the pages of an answer
-  and each refusal; and the features a selection names.
+  and each refusal; the features a selection names, and the lines in problems
+  of some kinds, by the values a selection goes by.
 - **The fixes** (``util/network_fix.py``): the edits each writes, put into the
   node's code as its caller puts them, run by the node's own function and
   checked again; the reasons one does not fit, and what a call may not do.
@@ -530,16 +531,21 @@ def test_an_answer_goes_on_from_where_the_last_one_stopped(tmp_path):
     assert (parts["counts"], parts["linesInProblems"], parts["next"]) == (first["counts"], first["linesInProblems"], None)
 
 
+def _crowded():
+    """120 lines that end short of a street and a part of 60 lines, all in
+    problems, with ids of 200 characters."""
+    teeth = [_line((k * 10, 0), (k * 10, 50)) for k in range(120)]
+    chain = [_line((k * 10, 300), ((k + 1) * 10, 300)) for k in range(60)]
+    street = _line((0, 52), (1200, 52))
+    return _table([*teeth, street, *chain], ids=[f"{k:0>200}" for k in range(181)])
+
+
 def test_an_answer_stops_before_it_is_cut(tmp_path):
     """Ids of 200 characters fill an answer before 100 problems do, and a part
     of many lines lists as many as fit beside its count."""
     from utk_curio.sandbox.reads import networks
 
-    teeth = [_line((k * 10, 0), (k * 10, 50)) for k in range(120)]
-    chain = [_line((k * 10, 300), ((k + 1) * 10, 300)) for k in range(60)]
-    street = _line((0, 52), (1200, 52))
-    table = _table([*teeth, street, *chain], ids=[f"{k:0>200}" for k in range(181)])
-
+    table = _crowded()
     answer = _checked(tmp_path, table)
     assert 1 < len(answer["problems"]) < networks.MOST_PROBLEMS
     assert answer["next"] == answer["problems"][-1]["n"] + 1
@@ -779,10 +785,103 @@ def test_a_match_of_a_layer_this_input_does_not_bring_is_refused(tmp_path):
     assert _refused(tmp_path, _table(), {"match": {"field": "nope", "values": ["s1"]}})[:2] == (400, "no-column")
 
 
+# ── the lines in problems, which a selection takes ───────────────────────────
+
+def _in_problems(folder, value, *kinds, ask=None, **how):
+    """What the read answers of the lines in problems of *kinds*, or of every
+    kind with none."""
+    return _ask(folder, value, {"problems": {**(ask or {}), **({"kinds": list(kinds)} if kinds else {})}}, **how)
+
+
+def test_the_lines_in_problems_are_those_a_check_names_of_the_kinds_asked(tmp_path):
+    """Each once, in the order of the table's rows, and not the line a part is
+    nearest to. The counts are of the whole network, whatever kinds are asked,
+    as the check's are."""
+    table = _table(_unsound())
+    check = _checked(tmp_path, table)
+    whole = {name: check[name] for name in ("layer", "tolerance", "lines", "linesInProblems", "counts", "openEnds")}
+
+    every = ["s0", "s1", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s10", "s11"]
+    assert _in_problems(tmp_path, table) == {**whole, "picked": 11, "values": every}
+    assert check["linesInProblems"] == 11
+    for kinds, lines in {
+        ("end",): ["s1", "s2", "s10", "s11"], ("crossing",): ["s0", "s2", "s5"], ("touch",): ["s0", "s3", "s4"],
+        ("duplicate",): ["s2", "s6"], ("part",): ["s7", "s8"], ("part", "end"): ["s1", "s2", "s7", "s8", "s10", "s11"],
+    }.items():
+        assert _in_problems(tmp_path, table, *kinds) == {**whole, "picked": len(lines), "values": lines}
+
+
+def test_the_lines_in_problems_are_more_than_an_answer_of_a_check_lists(tmp_path):
+    """An agent that writes no id selects them all, a long part's too."""
+    table = _crowded()
+    check = _checked(tmp_path, table)
+    answer = _in_problems(tmp_path, table)
+
+    assert len(check["problems"]) < 100 and check["next"] is not None
+    assert (answer["picked"], answer["values"]) == (181, table["segment_id"].tolist())
+    assert _in_problems(tmp_path, table, "part")["picked"] == 60
+
+
+def test_an_answer_says_whose_workspace_the_layer_it_read_is_of(tmp_path):
+    """Two of one name, which the map's document tells apart by it alone."""
+    lines = {"boston": _streets(), "chicago": _streets()[:3]}
+    value = [{"name": "roads", "type": "polylines", "workspace": city, "geojson": _features(_table(its))}
+             for city, its in lines.items()]
+    layers = [{"table": "roads", "workspace": city, "title": f"Streets of {city}", "selects": "segment_id"} for city in lines]
+
+    for city, its in lines.items():
+        how = {"ask": {"layer": f"Streets of {city}"}, "one_table": (False,), "layers": layers}
+        for answer in (_checked(tmp_path, value, **how), _in_problems(tmp_path, value, **how)):
+            assert (answer["layer"], answer["workspace"], answer["lines"]) == ("roads", city, len(its))
+    assert _refused(tmp_path, value, {"check": {}}, one_table=(False,), layers=layers) == (
+        400, "which-layer", {"layers": ["Streets of boston", "Streets of chicago"]})
+
+
+def test_the_lines_in_problems_are_found_at_the_tolerance_and_with_the_edits_a_check_reads(tmp_path):
+    added = {"op": "add", "id": "new-1", "geometry": _shape(_line((150, 0), (150, 98))), "values": {}, "crs": "EPSG:4326"}
+    gone = {"op": "remove", "ids": ["s1"]}
+
+    near = _in_problems(tmp_path, _table(), ask={"tolerance": 1})
+    assert (near["tolerance"], near["linesInProblems"], near["picked"], near["values"]) == (1, 0, 0, [])
+    assert _in_problems(tmp_path, _table())["values"] == ["s1", "s2"]
+    assert _in_problems(tmp_path, _table(), "end", editor=_editor(added))["values"] == ["s1", "s2", "new-1"]
+    assert _in_problems(tmp_path, _table(), "end", editor=_editor(added, gone))["values"] == ["s2", "new-1"]
+
+
+@pytest.mark.parametrize("selects, values", [
+    ("number", [8, 9]), ("half", [2.5]), ("block", ["b"]), ("nothing", []), (None, None),
+])
+def test_the_lines_in_problems_go_by_the_values_the_map_selects_them_by(tmp_path, selects, values):
+    """Whatever column tells them apart: each value once, a line that holds
+    none left out, and none at all for a layer that takes no selection. How
+    many lines there are is told beside them."""
+    table = _table(number=[7, 8, 9, 10], half=[1.5, None, 2.5, 3.5], block=["a", "b", "b", "c"], nothing=[None] * 4)
+    layer = {key: value for key, value in {**CHIP, "selects": selects}.items() if value is not None}
+
+    answer = _in_problems(tmp_path, table, layers=[layer], editor=_editor())
+    assert (answer["picked"], answer["values"]) == (2, values)
+
+
+@pytest.mark.parametrize("selects, refusal", [
+    ("nope", (400, "no-column")), ("day", (422, "key-not-comparable")), ("long", (422, "key-too-long")),
+])
+def test_a_column_a_selection_cannot_go_by_is_refused_as_a_match_by_it_is(tmp_path, selects, refusal):
+    import pandas as pd
+
+    table = _table(day=pd.to_datetime(["2026-01-01"] * 4), long=["x", "y" * 257, "z", "w"])
+    match = {"field": selects, "where": {"column": "segment_id", "op": "=", "value": "s1"}}
+
+    for ask in ({"problems": {}}, {"match": match}):
+        assert _refused(tmp_path, table, ask, layers=[{**CHIP, "selects": selects}], editor=_editor()) == (
+            *refusal, {"column": selects})
+
+
 @pytest.mark.parametrize("network", [
     {}, {"check": {}, "match": {"field": "segment_id", "values": ["s1"]}}, {"check": {"tolerance": 0.4}},
     {"check": {"tolerance": 11}}, {"check": {"tolerance": "3"}}, {"check": {"kind": "gap"}}, {"check": {"from": 0}},
     {"check": {"from": True}}, {"check": {}, "fix": {"by": "Network Fixer", "fixes": [{"fix": "snap", "to": "s2"}]}},
+    {"check": {}, "problems": {}}, {"problems": {"kinds": []}}, {"problems": {"kinds": ["end", "gap"]}},
+    {"problems": {"kinds": "end"}}, {"problems": {"tolerance": 11}},
 ])
 def test_an_ask_that_is_not_one_check_or_match_is_refused(tmp_path, network):
     assert _refused(tmp_path, _table(), network)[:2] == (400, "bad-read")
@@ -1168,6 +1267,40 @@ BROKEN = [
 ])
 def test_a_fix_that_does_not_fit_says_why(tmp_path, asked, why):
     assert _unfit(tmp_path, _lines(*BROKEN), asked) == [{"n": 1, **asked, **why}]
+
+
+#: A line that starts at a corner of ``STREET`` and ends 6 cm from it, on the street beside that corner.
+LOOP = [(50, 0), (50, -20), (30, -20), (49.947, -0.025)]
+
+
+@pytest.mark.parametrize("lines, ends, asked", [
+    pytest.param(BROKEN, "s2", {"fix": "snap", "to": "s2"}, id="a-snap-that-names-the-line-that-ends"),
+    pytest.param(BROKEN, "s2", _snap("s0", "s2"), id="a-snap-of-the-line-ended-on"),
+    pytest.param(BROKEN, "s2", _join("s0", "s2"), id="a-join-of-the-line-ended-on"),
+    pytest.param(BROKEN, "s2", _split("s0", "s2"), id="a-split"),
+    pytest.param(BROKEN, "s2", _split("s2", "s0"), id="a-split-the-other-way"),
+    pytest.param([STREET, LOOP], "s1", {"fix": "snap", "to": "s1"}, id="a-loop-that-names-itself"),
+    pytest.param([STREET, LOOP], "s1", _snap("s0", "s1"), id="a-loop-on-the-line-it-starts-from"),
+])
+def test_an_end_on_a_line_mended_the_wrong_way_round_says_which_line_takes_the_corner(tmp_path, lines, ends, asked):
+    """``s0`` has no corner where the other line ends on it. The fix the refusal
+    names gives it one, and leaves no end on a line."""
+    table = _lines(*lines)
+    assert _unfit(tmp_path, table, asked) == [{"n": 1, **asked, "why": "ends-on", "ends": ends, "id": "s0"}]
+
+    answer, _settings, _out = _mended(tmp_path, table, {"fix": "snap", "to": "s0"})
+    assert (answer["before"]["counts"]["touch"], answer["after"]["counts"]["touch"]) == (1, 0)
+    assert answer["fixes"][0]["lines"] == [ends]
+
+
+def test_an_end_on_a_line_that_shares_its_id_names_no_fix_that_would_be_refused(tmp_path):
+    """An edit of ``twice`` would redraw both its lines, so a corner on one is
+    none an agent can ask for."""
+    chain = [[(k * 10, 0), ((k + 1) * 10, 0)] for k in range(40)]
+    table = _lines(*chain, [(5, 0), (5, 40)], ids=["twice", "twice", *(f"a{k}" for k in range(39))])
+    asked = {"fix": "snap", "to": "a38"}
+
+    assert _unfit(tmp_path, table, asked) == [{"n": 1, **asked, "why": "no-end-on-it"}]
 
 
 def test_one_fix_that_does_not_fit_refuses_the_call_with_every_reason(tmp_path):

@@ -394,11 +394,12 @@ def _reach(host: str) -> str:
 def _answers(name: str, host: str, port: int, process) -> bool:
     """Whether the server *name*, *process*, comes to answer ``/health`` on
     *host*:*port* within :data:`BOOT_TIMEOUT_S`; False as soon as it exits, or
-    when the launcher stops."""
+    when the launcher stops. *process* None is one another part of the
+    launcher watches."""
     address = f"[{host}]" if ":" in host else host
     deadline = time.monotonic() + BOOT_TIMEOUT_S
     while time.monotonic() < deadline and not shutdown_flag.is_set():
-        if process.poll() is not None:
+        if process is not None and process.poll() is not None:
             return False
         try:
             with _OPENER.open(f"http://{address}:{port}/health", timeout=5) as answer:

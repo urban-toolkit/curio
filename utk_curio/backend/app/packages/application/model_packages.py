@@ -20,15 +20,17 @@ A package the store does not hold gives the node no model, and the sandbox's
 - the weights a shipped package's ``fetch`` names (its model block's
   ``fetch``, ``domain/model_fetch.py``) are in neither git nor the pip
   package: a node's first run downloads them through the same code
-  (``infrastructure/fetched_weights.py``), into the catalog's copy of the
-  package, or under the folder ``--model-weights-dir`` names, in a folder of
-  their key (their revision, or the digest of the files a URL form names),
-  where a node reads them in place
-  (:func:`fetched_weights_folder`), each file stamped with its digest, so a
+  (``infrastructure/fetched_weights.py``), under the folder
+  ``--model-weights-dir`` names, or a local start's default
+  (``catalog_dir.model_weights_dir``), in a folder of their key (their
+  revision, or the digest of the files a URL form names), or, where there is
+  neither, into the catalog's copy of the package, where a node reads them in
+  place (:func:`fetched_weights_folder`), each file stamped with its digest, so a
   later version of the package that names other digests downloads them
   again, and stacks that share the folder keep each version's.
   ``scripts/fetch_model_weights.py`` fetches them there ahead, stamped
-  alike. A download that
+  alike, and so does a start with ``--with-examples`` for the models the
+  examples run (:func:`download_weights`, ``example_downloads``). A download that
   fails is reported for the node's run, and the model still resolves. Export,
   Publish and Save as package node refuse such a package
   (:func:`refuse_fetched_weights`).
@@ -44,6 +46,7 @@ with the cell Curio writes for it (:func:`model_default_cell`).
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from dataclasses import dataclass
@@ -485,6 +488,18 @@ def _resolved(manifest: PackageManifest, folder: Path, *, download: bool) -> Res
     shipped = (packages_catalog_dir.catalog_root() / manifest.dir_name).resolve()
     home = shipped if _model_manifest(shipped) is not None else folder
     return ResolvedModel(home, None if weights in (None, home) else weights)
+
+
+def download_weights(manifest: PackageManifest, folder: Path) -> str | None:
+    """Download the weights of the catalog's model package *manifest*, in
+    *folder*, as the first run of a node that loads it does
+    (:func:`_resolved`): None once they are here, or why they could not be
+    had."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    with left_out_files.failures() as failed, contextlib.suppress(left_out_files.LeftOutFileUnavailable):
+        _resolved(manifest, folder, download=True)
+    return next(iter(failed.values()), None)
 
 
 def _resolve_models(user_key: str | None, model_ids, owners, *, download: bool) -> dict[str, ResolvedModel]:

@@ -63,17 +63,19 @@ def catalog_root() -> Path:
     return shipped.path("packages")
 
 
-#: The folder ``--model-weights-dir`` names (``utk_curio/cli/environment.py``).
+#: The folder ``--model-weights-dir`` names, or the one the launcher gives a
+#: start without it (``utk_curio/cli/environment.py``, ``_use_weights_folder``).
 _MODEL_WEIGHTS_ENV = "CURIO_MODEL_WEIGHTS_DIR"
 
 
 def model_weights_dir() -> Path | None:
     """Where this Curio keeps the weights its model packages' ``fetch`` names
     (``domain/model_fetch.py``), downloads them on first use and reads them:
-    the folder ``--model-weights-dir`` names, whose
-    ``<package id>@<major>/<key>/`` holds each package's entry for each key
-    of its weights, its revision or the digest of the files a URL form
-    names. None without the flag: each package's are then kept in its own
+    the folder ``--model-weights-dir`` names, or a local start's default, one
+    folder for each person, whose ``<package id>@<major>/<key>/`` holds each
+    package's entry for each key of its weights, its revision or the digest
+    of the files a URL form names. None for a start that has neither, an
+    isolated one or a test rig's: each package's are then kept in its own
     folder."""
     value = os.environ.get(_MODEL_WEIGHTS_ENV, "").strip()
     return Path(value).expanduser().resolve() if value else None

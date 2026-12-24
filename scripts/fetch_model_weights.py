@@ -20,9 +20,11 @@ folder, ``packages/<id>@<major>/models/<name>/``; with ``--into <dir>``, into
 the digest of the files a URL form names (``model_fetch.ModelFetch.key``): a
 folder per key, so stacks that share ``<dir>`` and run other versions of the
 package keep their own files. There a file that another folder of the package
-holds with the digest the manifest names, another key's or the one an older
-Curio placed in ``<dir>/<id>@<major>/models/<name>/``, is linked in rather
-than fetched again.
+holds with the digest the manifest names, another key's, the one an older
+Curio placed in ``<dir>/<id>@<major>/models/<name>/`` or, on the same disk,
+the package's own entry folder, is linked in rather than fetched again. So
+weights fetched without ``--into`` are found by a start that keeps them in
+another folder, as one with no ``--model-weights-dir`` does.
 
 - The token is read from ``HF_TOKEN`` alone. It goes only to a request whose
   URL is on Hugging Face's own origin, never to the host it redirects a large
@@ -352,11 +354,12 @@ def _download(opener, url: str, credential: str, target: Path, item, fetch, toke
         partial.unlink(missing_ok=True)
 
 
-def _linked(model_fetch, root: Path, entry: str, item, target: Path) -> bool:
+def _linked(model_fetch, root: Path, own: Path, entry: str, item, target: Path) -> bool:
     """Whether *item*'s file was linked into *target* from another folder of
-    the package under ``--into``'s folder that holds it with its digest
-    (``model_fetch.placed_elsewhere``), so that nothing is fetched."""
-    source = model_fetch.placed_elsewhere(root, entry, item)
+    the package that holds it with its digest, under ``--into``'s folder or
+    *own*, the package's own (``model_fetch.placed_elsewhere``), so that
+    nothing is fetched."""
+    source = model_fetch.placed_elsewhere(root, entry, item, own=own)
     if source is None:
         return False
     try:
@@ -424,7 +427,7 @@ def main(argv=None, *, opener=None, environ=None, shipped_root=None, out=None, e
             print(f"  {item.path}: {size_text(target.stat().st_size)}, already here", file=out)
             present += 1
             continue
-        if args.into and _linked(model_fetch, root, str(model["entry"]), item, target):
+        if args.into and _linked(model_fetch, root, folder, str(model["entry"]), item, target):
             print(f"  {item.path}: {size_text(target.stat().st_size)}, already here, "
                   "linked from another folder of the package", file=out)
             present += 1

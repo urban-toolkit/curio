@@ -21,6 +21,11 @@ registry): they join and wait on no other visitor's runs of the example's
 dashboard, though they keep on the example while the guest has no copy, as
 anyone's run of it does.
 
+A browser's tabs share one sign-in, so another tab can sign in or out while a
+dashboard's page is open. A start that names another dataflow than its
+sign-in's page would is refused before anything of the run is made, with the
+code the page loads itself again by (``runs/viewer_routes.py``).
+
 Here this test's process is set as one of two by the variables the launcher
 sets, as ``test_collaboration/test_owner_guard.py`` sets it, before the
 guard's first answer, on the example of ``test_guest_dashboard_copy.py``,
@@ -229,6 +234,38 @@ def test_a_dashboard_page_says_whether_it_was_asked_for_with_no_sign_in(client, 
     }
 
 
+def test_a_dashboard_page_says_whether_it_is_a_hosted_guests_own(client, dashboard, embedded, monkeypatch):
+    """Another tab can sign a hosted guest's visitor in to an account while
+    the page is open. A page that names the guest's own copy, which no account
+    has, goes on sending the guest's sign-in, and loads again once that is
+    over: it knows by this (``src/utils/authApi.ts``,
+    ``src/standalone/signInElsewhere.ts``). Nobody else's page names a copy,
+    the local guest's among them, whose example is its own dataflow. Nor does
+    a guest's page of a dataflow an account shares by its link: anyone runs
+    that one, so it stays open with the controls as they were set."""
+    example = dashboard[0]
+    account = _an_accounts_sign_in()
+    shared = client.post("/api/projects", data=json.dumps({
+        "name": "Hers", "spec": {"dataflow": {"name": "Hers", "nodes": _nodes(), "edges": EDGES}}, "outputs": [],
+    }), headers=auth_headers(account))
+    assert shared.status_code == 201, shared.get_data(as_text=True)
+
+    said = {
+        "a hosted guest": _payload(client, VISITOR_A, example).get("hosted_guest"),
+        "a hosted guest, on an account's": _payload(client, VISITOR_A, shared.get_json()["id"]).get("hosted_guest"),
+        "an account": _payload(client, account, example).get("hosted_guest"),
+        "no sign-in": _payload(client, None, example).get("hosted_guest"),
+        "a sign-in that is over": _payload(client, "a-sign-in-that-is-over", example).get("hosted_guest"),
+    }
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    said["the local guest"] = _payload(client, VISITOR_A, example).get("hosted_guest")
+
+    assert said == {
+        "a hosted guest": True, "a hosted guest, on an account's": False, "an account": False, "no sign-in": False,
+        "a sign-in that is over": False, "the local guest": False,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Its runs belong to the copy's process
 # ---------------------------------------------------------------------------
@@ -382,3 +419,103 @@ def test_a_hosted_guests_dashboard_runs_are_its_own_copys_from_its_first_visit(c
     assert len(sandbox.runs) == ran, "a guest's run ran a step a visitor's run of the same values had kept"
     for token in (VISITOR_A, VISITOR_B):
         assert not visitor_copies.is_copy(_copy_of(token, example)), f"a dashboard's run made {token} a copy"
+
+
+# ---------------------------------------------------------------------------
+# A page opened under another sign-in
+# ---------------------------------------------------------------------------
+
+def _opened_as_another(resp, who: str, status: int = 409) -> dict:
+    """*resp* refuses the start of *who*, whose page was opened under another
+    sign-in: under *status*, with the code the page loads itself again by and
+    words that say what to do. Its answer."""
+    body = resp.get_json()
+    assert (resp.status_code, body.get("code")) == (status, "opened-as-another"), (who, body.get("error"))
+    assert body["error"] == "This page was opened under another sign-in. Load it again to go on.", who
+    return body
+
+
+def test_a_start_that_names_the_dataflow_its_sign_ins_page_names_runs(client, dashboard, sandbox, embedded):
+    """Each visitor's page names a dataflow in every request, the start of a
+    run among them: a hosted guest's names its own copy, made or not yet, and
+    an account's, and that of a visitor who sends no sign-in, the example."""
+    example = dashboard[0]
+    _change(VISITOR_A, example, COPY_CODE)
+    visitors = {
+        "a hosted guest with a copy": VISITOR_A, "a hosted guest with none yet": VISITOR_B,
+        "an account": _an_accounts_sign_in(), "no sign-in": None,
+    }
+
+    named = {who: _payload(client, token, example)["copy_id"] or example for who, token in visitors.items()}
+    for who, token in visitors.items():
+        _ran(client, token, example, MONTH, names=named[who])
+
+    assert named == {
+        "a hosted guest with a copy": _copy_of(VISITOR_A, example),
+        "a hosted guest with none yet": _copy_of(VISITOR_B, example),
+        "an account": example, "no sign-in": example,
+    }
+    # The copy's code ran once, and the example's once: the others got what that run kept.
+    assert [MINE in body["code"] for _node, body in sandbox.runs] == [True, False], sandbox.runs
+
+
+def test_a_start_from_a_page_opened_under_another_sign_in_makes_no_run(client, dashboard, sandbox, monkeypatch):
+    """A hosted guest's page names the guest's copy with the sign-in another
+    tab made since, an account's or another guest's, with none after a sign-out,
+    or with its own once that is over; and an account's page names the example
+    with the sign-in of a guest another tab went on as. Each start is refused
+    before the run is asked for."""
+    from utk_curio.backend.app.runs import viewer
+
+    example = dashboard[0]
+    account = _an_accounts_sign_in()
+    guests = _copy_of(VISITOR_A, example)
+    asked: list = []
+    start_viewer_run = viewer.start_viewer_run
+
+    def start(*args, **kwargs):
+        asked.append(args)
+        return start_viewer_run(*args, **kwargs)
+
+    monkeypatch.setattr(viewer, "start_viewer_run", start)
+
+    for who, token, names in (
+        ("a guest's page with an account's sign-in", account, guests),
+        ("a guest's page with another guest's sign-in", VISITOR_B, guests),
+        ("a guest's page with no sign-in", None, guests),
+        ("a guest's page with a sign-in that is over", "a-sign-in-that-is-over", guests),
+        ("an account's page with a guest's sign-in", VISITOR_A, example),
+    ):
+        _opened_as_another(_start(client, token, example, MONTH, names=names), who)
+
+    assert asked == [] and sandbox.runs == [], "a refused start asked for a run"
+
+
+def test_every_process_refuses_a_page_opened_under_another_sign_in_with_the_same_code(
+    client, dashboard, sandbox, monkeypatch,
+):
+    """A page's start goes to the process of the dataflow it names, which
+    may not own the one its sign-in has now. The process that does refuses it
+    with a 409, and the other one with its owner guard's 421, whose words, on
+    the dataflow and its process, are the answer's ``process``. The code and
+    what the answer tells a person are the same."""
+    example = dashboard[0]
+    examples = owner_of(example)
+    copies = 1 - examples
+    guest = _visitor_whose_copy_belongs_to(example, copies)
+    own = _copy_of(guest, example)
+    account = _an_accounts_sign_in()
+
+    # The sign-in each start is sent with, the dataflow its page names, and
+    # the one the sign-in has, with the process that owns it.
+    for who, token, names, has, owner in (
+        ("a guest's page with an account's sign-in", account, own, example, examples),
+        ("an account's page with a guest's sign-in", guest, example, own, copies),
+    ):
+        as_process(monkeypatch, 1 - owner)
+        elsewhere = _opened_as_another(_start(client, token, example, MONTH, names=names), who, status=421)
+        assert_names_the_owner(elsewhere["process"], has, owner, 1 - owner)
+        as_process(monkeypatch, owner)
+        assert "process" not in _opened_as_another(_start(client, token, example, MONTH, names=names), who), who
+
+    assert sandbox.runs == [], "a refused start ran a step"

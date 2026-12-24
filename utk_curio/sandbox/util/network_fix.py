@@ -338,10 +338,9 @@ class Mending:
         when none has that very id: the places of the parts it is in now, one
         while no fix cut it."""
         wanted = asked[name]
-        places = self._places.get(_id_key(wanted)) or self._places.get(("text", js_values.string(wanted)))
+        places, count = self._named(wanted)
         if not places:
             raise Misfit("no-line", id=wanted)
-        count = max(len(places), self._held[_id_key(self._ids[places[0]])])
         if count > 1:
             raise Misfit("shared-id", id=wanted, count=count)
         now = [at for at, line in enumerate(self.lines) if line.of == places[0]]
@@ -350,6 +349,13 @@ class Mending:
         if not now:
             raise Misfit("gone", id=wanted, by=self._gone_by[places[0]])
         return now
+
+    def _named(self, wanted) -> tuple:
+        """``(places, count)``: the lines the id *wanted* names, by that very id
+        or by its text when none has it, as their places in the layer, and how
+        many of its rows hold the id."""
+        places = self._places.get(_id_key(wanted)) or self._places.get(("text", js_values.string(wanted))) or []
+        return places, max(len(places), self._held[_id_key(self._ids[places[0]])]) if places else 0
 
     def _draft(self, at) -> _Draft:
         if at not in self._drafts:
@@ -414,12 +420,27 @@ class Mending:
     def _nothing_to_do(self, one, other, why):
         """Raise why a fix of the lines *one* and *other* changes nothing: it is
         left out when a fix before it was of the two or joined them; else the
-        two were joined already, or it is *why*."""
+        one ends on the other (:meth:`_turned`), the two were joined already,
+        or it is *why*."""
         lines = [self.lines[found[0]].of for found in (one, other)]
         joined = any(_share_a_corner(self.network, a, b) for a in one for b in other)
         if frozenset(lines) in self._pairs or (joined and not _share_a_corner(self.first, *lines)):
             raise _Done
-        raise Misfit("already") if joined else why
+        raise self._turned(other, one) or self._turned(one, other) or (Misfit("already") if joined else why)
+
+    def _turned(self, ending, ons=None) -> Misfit | None:
+        """Why a fix that has nothing to do was asked the wrong way round: the
+        line *ending* has an end on another, one of *ons* or any with None,
+        which holds no corner there. A snap that names that other line alone
+        gives it one. None when there is no such end, or when the id of the
+        line it is on names another too, so that no fix takes it."""
+        for at in ending:
+            for on in _touching(self.network, [at]) if ons is None else ons:
+                of = self.lines[on].of
+                if self._named(js_values.string(self._ids[of])) == ([of], 1) and any(
+                        end.line == at for end in _bare_ends_on(self.network, on, self.tolerance)):
+                    return Misfit("ends-on", ends=self._ids[self.lines[at].of], id=self._ids[of])
+        return None
 
     def _corner_at(self, end, on) -> None:
         """Give the line *on* a corner at *end*, which lies on it, unless the
@@ -480,8 +501,10 @@ class Mending:
         for at in other:
             for end in _bare_ends_on(self.network, at, self.tolerance):
                 self._corner_at(end, at)
+        if not self._drafts and _bare_ends_on(self.first, self.lines[other[0]].of, self.tolerance):
+            raise _Done
         if not self._drafts:
-            raise _Done if _bare_ends_on(self.first, self.lines[other[0]].of, self.tolerance) else Misfit("no-end-on-it")
+            raise self._turned(other) or Misfit("no-end-on-it")
         return "corner"
 
     def _split(self, one, other) -> str:

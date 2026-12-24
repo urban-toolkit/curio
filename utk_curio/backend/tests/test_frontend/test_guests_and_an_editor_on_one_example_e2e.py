@@ -1078,3 +1078,98 @@ def test_a_pick_on_an_examples_served_dashboard_runs_after_another_tab_signs_its
     assert answer.ok, f"the server refused the pick's run: {answer.status} {answer.text()}"
     dashboard.shows_rows(5)
     assert dashboard.signed == [], f"the dashboard, served to no one, sent a sign-in: {dashboard.signed[:10]}"
+
+
+#: Whether a dashboard's page, once it is parsed, is one served to someone with
+#: no sign-in.
+_SERVED_TO_NO_ONE_JS = """() => document.readyState !== 'loading' && JSON.parse(
+    document.querySelector('script#curio-dashboard-payload')?.textContent || '{}'
+).signed_out === true"""
+
+
+def _picks(dashboard: _Dashboard, rows: str):
+    """Pick *rows* with the Rows control of *dashboard*. What the server
+    answered the start of the pick's run."""
+    with dashboard.page.expect_response(_starts_a_viewers_run, timeout=60000) as start:
+        node_locator(dashboard.page, NODE).get_by_role("radio", name=rows).check()
+    return start.value
+
+
+def _a_guests_dashboard(guest: _Tab, base: str, backend: str, hosted_pages: str) -> tuple[_Dashboard, str]:
+    """The dashboard of a new example, open in *guest*'s browser, and the
+    example. It was served with its data to a hosted guest whose own copy of
+    the example belongs to another backend process than the example's, and
+    shows the five rows the guest picked."""
+    example = _example(backend, True, _picked_rows_spec())
+    install_session_cookie(guest.page, base, _guests_off_the_examples_process(backend, example, _processes(), 1)[0])
+    dashboard = _Dashboard(guest, f"{hosted_pages}/dashboard/{example}")
+    assert dashboard.served_with_its_data(), (
+        "the page server, started as the hosted stacks start it, served the dashboard without its data"
+    )
+    dashboard.shows_rows(3)
+    answer = _picks(dashboard, "five")
+    assert answer.ok, f"the server refused the guest's pick: {answer.status} {answer.text()}"
+    dashboard.shows_rows(5)
+    return dashboard, example
+
+
+@pytest.mark.accounts
+def test_a_pick_on_a_guests_served_dashboard_stays_the_guests_after_another_tab_signs_in_to_an_account(
+    app_frontend, current_server, people, hosted_pages,
+):
+    """A hosted guest has an example's dashboard open while another tab of the
+    browser signs in to an account, which ends no other sign-in. The dashboard
+    stays the guest's, as it was served: the next pick goes out with the
+    guest's sign-in, names the guest's own copy and shows its rows. The
+    browser is still signed in to the account after it."""
+    assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
+    base, backend = app_frontend.base_url, current_server
+    visitor = people("the visitor")
+    dashboard, example = _a_guests_dashboard(visitor, base, backend, hosted_pages)
+    copy, guests = _own_copy(visitor, example), visitor.token()
+
+    accounts = stub_db_user(backend, username=PASSER_BY, name="Passer-by")["token"]
+    install_session_cookie(visitor.page, base, accounts)
+    answer = _picks(dashboard, "three")
+
+    assert answer.ok, f"the server refused the pick's run: {answer.status} {answer.text()}"
+    dashboard.shows_rows(3)
+    dashboard.names_its_copy(example, copy)
+    # Each compared before its assert, so a failure prints no sign-in.
+    as_the_guest = answer.request.headers.get("authorization") == f"Bearer {guests}"
+    assert as_the_guest, "the pick's run went out with another sign-in than the one the dashboard was served to"
+    still_the_account = visitor.token() == accounts
+    assert still_the_account, "the browser is no longer signed in to the account"
+
+
+@pytest.mark.accounts
+def test_a_pick_on_a_guests_served_dashboard_loads_it_again_after_another_tab_signs_the_guest_out(
+    app_frontend, current_server, people, hosted_pages,
+):
+    """A hosted guest has an example's dashboard open and signs out in another
+    tab of the browser, which ends the guest's sign-in and leaves no other.
+    The next pick loads the dashboard again by itself, as it is served to
+    someone with no sign-in: it shows the example's rows, and a pick on it
+    sends no sign-in and shows its rows."""
+    assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
+    base = app_frontend.base_url
+    visitor = people("the visitor")
+    dashboard = _a_guests_dashboard(visitor, base, current_server, hosted_pages)[0]
+
+    visitor.page.goto(f"{base}/projects", timeout=120000)
+    visitor.page.get_by_test_id("signout-button").click()
+    visitor.page.wait_for_url("**/auth/signin", timeout=15000)
+    node_locator(dashboard.page, NODE).get_by_role("radio", name="three").check()
+
+    try:
+        dashboard.page.wait_for_function(_SERVED_TO_NO_ONE_JS, timeout=60000, polling=250)
+    except Exception as exc:  # noqa: BLE001 - said in the test's words
+        raise AssertionError(
+            "a pick on the guest's dashboard, after the sign-out, did not load it again for someone with no sign-in"
+        ) from exc
+    dashboard.shows_rows(3)
+    dashboard.signed.clear()
+    answer = _picks(dashboard, "five")
+    assert answer.ok, f"the server refused the pick's run: {answer.status} {answer.text()}"
+    dashboard.shows_rows(5)
+    assert dashboard.signed == [], f"the dashboard, served to no one, sent a sign-in: {dashboard.signed[:10]}"

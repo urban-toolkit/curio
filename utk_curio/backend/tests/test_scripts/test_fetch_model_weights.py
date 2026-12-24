@@ -5,13 +5,13 @@ it lists from ``https://huggingface.co/<repo>/resolve/<revision>/<path>``,
 or from the URL the block names for it, into the package's entry folder or,
 with ``--into <dir>``, into ``<dir>/<id>@<major>/<key>/<entry>``, the folder
 ``--model-weights-dir`` reads, ``<key>`` being the revision or the digest of
-the files a URL form names, linking a file another key's folder holds with
-its digest. Each file streams to a temporary file, a file a URL names up to
-the size the block names, is checked, by that size first, against its
-digest, and only then is moved into place, readable by every account, and
-stamped with that digest as Curio's own download stamps it: a stamped file is
-skipped unread, one with no stamp is hashed once, and one whose stamp names
-another digest is fetched again. The token goes only to Hugging Face's own
+the files a URL form names, linking a file that another key's folder or the
+package's own holds with its digest. Each file streams to a temporary file, a
+file a URL names up to the size the block names, is checked, by that size
+first, against its digest, and only then is moved into place, readable by
+every account, and stamped with that digest as Curio's own download stamps it:
+a stamped file is skipped unread, one with no stamp is hashed once, and one
+whose stamp names another digest is fetched again. The token goes only to Hugging Face's own
 origin, and each hop is checked by the egress policy first.
 
 No test opens a socket: each hands the script an opener that answers from
@@ -349,6 +349,25 @@ def test_into_keeps_each_revision_in_a_folder_of_its_own_and_fetches_only_what_n
     assert {name: (first / name).read_bytes() for name in FILES} == FILES
     assert {name: (first / name).read_text(encoding="utf-8") for name in STAMPS} == STAMPS
     assert "Done: 1 fetched, 1 already here." in out, out
+
+
+def test_into_links_what_the_packages_own_folder_holds_and_fetches_nothing(shipped, tmp_path):
+    """As after a run without ``--into``, or after a Curio with no
+    ``--model-weights-dir`` downloaded them there."""
+    into = tmp_path / "model-weights"
+    code, _out, err = _run(shipped, PACKAGE_ID, opener=_HuggingFace(FILES))
+    assert (code, err) == (0, "")
+    own = shipped / "packages" / DIR / ENTRY
+    hugging_face = _HuggingFace()
+
+    code, out, err = _run(shipped, PACKAGE_ID, "--into", str(into), opener=hugging_face)
+
+    assert (code, err) == (0, "")
+    assert hugging_face.requests == []
+    entry = into.resolve() / DIR / REVISION / ENTRY
+    assert [os.stat(entry / name).st_ino for name in FILES] == [os.stat(own / name).st_ino for name in FILES]
+    assert {name: (entry / name).read_text(encoding="utf-8") for name in STAMPS} == STAMPS
+    assert "Done: 0 fetched, 2 already here." in out, out
 
 
 def test_a_package_that_names_nothing_to_fetch_or_that_curio_does_not_ship_is_refused(shipped):

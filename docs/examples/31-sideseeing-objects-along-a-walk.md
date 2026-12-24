@@ -2,7 +2,7 @@
 
 A walk along the sidewalks of Chicago's West Loop on 2026-10-26, recorded with the SideSeeing app on a phone that looks down at the sidewalk: 14 minutes of video, and a GPS fix about every half second. SAM 3 looks for nine kinds of sidewalk object through the whole video, a frame every 2.5 s, and `Simple View` plays the overlay it draws. The player is linked to two views by interaction edges: as the video plays, each object's bar on a swimlane turns from gray to its label's color once the video passes the moment SAM 3 first saw it, and the walk's GPS fixes on an Autark map of its streets, up to where the video stands, take Autark's highlight color in place of their colors by time.
 
-Tracking the whole walk takes about 3.5 minutes on dev.urbantk.org's GPU. The first run downloads SAM 3's weights, 3.4 GB, from Hugging Face ([Model Catalog](../MODEL-CATALOG.md)).
+Tracking the whole walk takes about 3.5 minutes on dev.urbantk.org's GPU. SAM 3's weights, 3.4 GB, download from Hugging Face when Curio starts with `--with-examples`, or at the first run ([Model Catalog](../MODEL-CATALOG.md)).
 
 ## Pipeline overview
 

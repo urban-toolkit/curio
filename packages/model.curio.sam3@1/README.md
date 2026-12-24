@@ -12,7 +12,7 @@ the canvas, offers both nodes.
 
 | Part | What it is | License |
 |---|---|---|
-| `models/checkpoint/` | The weights, Meta's `facebook/sam3`: the eight files Transformers reads, 3.4 GB, downloaded on first use from an identical copy, `jetjodh/sam3` on Hugging Face at revision `1aa50ce07302cb375f85d8084b68a0fb378b8d85`. Never shipped | SAM License (`LICENSE`), published by Meta |
+| `models/checkpoint/` | The weights, Meta's `facebook/sam3`: the eight files Transformers reads, 3.4 GB, which Curio downloads from an identical copy, `jetjodh/sam3` on Hugging Face at revision `1aa50ce07302cb375f85d8084b68a0fb378b8d85`. Never shipped | SAM License (`LICENSE`), published by Meta |
 | `sources/track-objects.py` | The Track Objects node's code: its settings and one call of `track_objects` | MIT |
 | `sources/sam3_tracking.py` | The module Track Objects calls: `track_objects`, SAM 3 through a collection's videos | MIT |
 | `sources/segment-images.py` | The Segment Images node's code: its settings and one call of `find_in_images` | MIT |
@@ -209,11 +209,12 @@ return tracks[tracks["label"] == "curb ramp"]
 
 The weights are Meta's, published as `facebook/sam3` on Hugging Face, and are
 3.4 GB, so they are in neither the Curio repository nor the pip package. The
-first time a node runs the model, Curio downloads them from an identical copy,
-`jetjodh/sam3` at revision `1aa50ce07302cb375f85d8084b68a0fb378b8d85`, and
-checks each file against the digest the manifest names, which are the digests
-of Meta's files. The SAM License lets them be shared with its text, which this
-package ships. Later runs read them where they were placed, as
+first time a node runs the model, or when it starts with `--with-examples`,
+Curio downloads them from an identical copy, `jetjodh/sam3` at revision
+`1aa50ce07302cb375f85d8084b68a0fb378b8d85`, and checks each file against the
+digest the manifest names, which are the digests of Meta's files. The SAM
+License lets them be shared with its text, which this package ships. Later
+runs read them where they were placed, as
 [DEPLOYMENT.md](../../docs/DEPLOYMENT.md#model-weights-a-package-fetches) says.
 The repository's `sam3.pt`, the checkpoint of SAM 3's original code, is not
 downloaded: Transformers reads `model.safetensors`.

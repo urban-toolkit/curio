@@ -51,12 +51,12 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
-    # The weights model packages fetch, which the server downloads here the
-    # first time a node runs the model and isolated node code reads in
-    # place: the site's command passes --model-weights-dir /model-weights,
-    # and its docker-compose.site.yml may mount another host folder at
-    # /model-weights instead. The server writes it; node code only reads it
-    # (DEPLOYMENT.md).
+    # The weights model packages fetch (--model-weights-dir below), which the
+    # server downloads here, those of the examples' models once it is up and
+    # any other the first time a node runs the model, and isolated node code
+    # reads in place. The site's docker-compose.site.yml may mount another
+    # host folder at /model-weights instead. The server writes it; node code
+    # only reads it (DEPLOYMENT.md).
     volumes:
       - ../model-weights:/model-weights
     environment:
@@ -98,6 +98,9 @@ services:
       # No longer implied by --deploy: the e2e harness boots --deploy to get the
       # login page and must NOT seed, so seeding is asked for explicitly now.
       - --with-examples
+      # The folder mounted above, which outlives the container.
+      - --model-weights-dir
+      - /model-weights
       - --no-allow-publish
       # The site's proxy (Caddy) adds the visitor's address to
       # X-Forwarded-For, which the limits per address read.
