@@ -24,6 +24,9 @@ browser's Run All asks it too, saying ``reuseKept``.
   that comes with Curio among them, and the
   dataflow keeps one last result of each node; a result an editor made with a
   package of his own, which the owner lacks, is not what hers makes;
+- a page left open keeps the result it shows when someone else runs its node
+  again; once one is gone, a Play below it reads the node's last result, and
+  one only the page's tab has is reused as it is;
 - a Play on a copy, its owner's Duplicate or another account's Save a copy,
   runs its node alone, on the outputs the copy brought;
 - a reused output is saved as a run's is: a Save turned on since the first
@@ -467,6 +470,85 @@ def test_the_node_a_run_is_asked_for_runs_and_the_nodes_above_it_reuse(client, u
         node: _outputs(first)[node] for node in ("load", "draw")
     }
     assert all(_reused(asked_run)[node] for node in ("load", "draw"))
+
+
+def test_a_rerun_by_someone_else_leaves_the_result_a_page_is_open_on(client, people, sandbox):
+    """bob runs load again with nothing changed. The sweeps of the hours
+    after leave the result alice's run made, which the pages opened before
+    his run show. Her own rerun takes her own result's place."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    alice, bob = people.tokens["alice"], people.tokens["bob"]
+    project_id = _alices(client, people, *_chain())
+
+    def left_hours_later() -> set:
+        kept.prune(naive_utc_now() + timedelta(hours=2))
+        return {entry.output_path for entry in _kept(project_id) if entry.node_id == "load"}
+
+    hers = _outputs(_run(client, alice, project_id))["load"]
+    his = _outputs(_run(client, bob, project_id, target="load"))["load"]
+    assert left_hours_later() == {hers, his}, "bob's rerun took alice's result from the pages open on it"
+
+    hers_again = _outputs(_run(client, alice, project_id, target="load"))["load"]
+    assert left_hours_later() == {his, hers_again}
+
+
+@pytest.mark.parametrize("who", ["alice", "bob"], ids=["owner", "editor"])
+def test_a_play_on_a_page_whose_result_is_gone_reads_the_nodes_last_one(client, people, sandbox, monkeypatch, who):
+    """The page opened on a result past its 7 days. dave ran its node again
+    since, so a sweep dropped it. A play of a node below, which reads it
+    through a pool, runs that node alone, on the last result."""
+    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    opened = naive_utc_now()
+
+    def days_on(days, hours=0):
+        monkeypatch.setattr(kept, "naive_utc_now", lambda: opened + timedelta(days=days, hours=hours))
+
+    monkeypatch.setattr(sandbox_artifacts, "readable", lambda reads, sessions=(): set())
+    project_id = _alices(
+        client, people,
+        [_node("load", "return 1"), _node("pool", "", type="curio.builtin/data-pool"), _node("read")],
+        [_edge("load", "pool"), _edge("pool", "read")],
+    )
+    access.add_editor(people.alice, project_id, "dave")
+    shown = {"path": _outputs(_run(client, people.tokens[who], project_id))["load"], "dataType": "dataframe"}
+    days_on(8)
+    last = _outputs(_run(client, people.tokens["dave"], project_id, target="load"))["load"]
+    days_on(8, hours=2)
+    kept.prune()
+    assert shown["path"] not in {entry.output_path for entry in _kept(project_id)}
+    ran = len(sandbox.sent())
+
+    played = _run(client, people.tokens[who], project_id, target="read", reuse={"load": shown, "pool": shown})
+
+    assert sandbox.bodies["read"]["file_path"] == last, "the play read a result that is gone"
+    assert sandbox.sent()[ran:] == ["read"], "the play ran a node whose last result the dataflow keeps"
+    assert _reused(played)["load"], played
+
+
+def test_a_play_reads_the_output_its_tab_alone_has_though_the_dataflow_keeps_another(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """guard: a run on an input that holds its value itself is not kept, so
+    the tab that ran it alone reads what it made. A play below reuses it."""
+    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+
+    _user, token = user_and_token
+    project_id = _create(client, token, *_chain())
+    _run(client, token, project_id)
+    monkeypatch.setattr(sandbox_artifacts, "readable", lambda reads, sessions=(): {
+        name for name, session in reads.items() if session == token
+    })
+
+    _run(client, token, project_id, target="draw", reuse={"load": {"path": "art-of-the-tab", "dataType": "dataframe"}})
+
+    assert sandbox.bodies["draw"]["file_path"] == "art-of-the-tab"
+    assert sandbox.sent() == [*CHAIN, "draw"]
 
 
 def test_a_run_all_reuses_what_any_member_of_the_dataflow_ran(client, people, sandbox, monkeypatch):

@@ -393,6 +393,31 @@ def follow(run: DataflowRun, *, reader=None) -> Iterator[tuple[str, dict]]:
 # Starting
 # ---------------------------------------------------------------------------
 
+def _still_there(reuse: Optional[dict], user, token: Optional[str], project) -> dict:
+    """*reuse*, the outputs a page holds, without those that are gone: while
+    the page was open, a later result of a node took the place of one, and a
+    sweep dropped it (``kept.REPLACED_HOURS``). The run answers each node that
+    held it with the node's last result, or runs it, as one with no output.
+    The sandbox is asked only of an output the dataflow neither keeps nor
+    saved, on a node it keeps another result of."""
+    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
+    from utk_curio.backend.app.projects.services import saved_output_of
+    from utk_curio.backend.app.runs import kept
+
+    names = {
+        node_id: input_names(parse_input_ref(ref))
+        for node_id, ref in (reuse or {}).items() if isinstance(ref, dict)
+    }
+    reader = kept.reader_of(user, project)
+    kept_nodes = {entry.node_id for entry in kept.dataflow_outputs(project.id, reader)}
+    unknown = {
+        name for node_id in kept_nodes & names.keys() for name in names[node_id]
+        if kept.dataflow_entry(project.id, name, reader) is None and saved_output_of(project.id, name) is None
+    }
+    gone = unknown - kept.readable_by(user.id, token, unknown)
+    return {node_id: reuse[node_id] for node_id in names if gone.isdisjoint(names[node_id])}
+
+
 def start_run(
     user,
     token: Optional[str],
@@ -428,7 +453,7 @@ def start_run(
     refusal = run_refusal(user)
     if refusal:
         raise RunError(refusal, 403)
-    _project, role, ukey = _dataflow_for_runs(user, project_id)
+    project, role, ukey = _dataflow_for_runs(user, project_id)
     # The dataflow as it is now, its open doc's over the file: the run never
     # starts from a file a second behind the doc.
     spec = dataflow_docs.read(ukey, project_id)
@@ -438,7 +463,8 @@ def start_run(
     current = storage.spec_revision(ukey, project_id)
     try:
         plan = plan_run(
-            spec, target_node_id=target_node_id, target_node_ids=target_node_ids, reuse=reuse,
+            spec, target_node_id=target_node_id, target_node_ids=target_node_ids,
+            reuse=_still_there(reuse, user, token, project),
             templates=roster_templates(ukey, project_id),
             labels=template_labels(ukey, project_id),
             packages=TemplateGrammars.for_account(ukey),

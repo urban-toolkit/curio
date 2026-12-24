@@ -11,11 +11,11 @@ them. Each output is kept for :data:`KEPT_DAYS` after it was made, under a key
 of what made it (:func:`step_key`); past that time it goes, and the next run
 that needs it makes it again. The last result of each node, the owner's or an
 editor's, stays past it while the dataflow has the node (:func:`_lasting`). An
-output kept replaces what earlier runs kept of the same node under the same
-key for the same readers (:func:`keep`), which still serve every read they
-served for :data:`REPLACED_HOURS` and go at the first sweep after: a step run
-again with the same code on the same input artifacts keeps one copy of what it
-made, files and all.
+output kept replaces what earlier runs of the same maker kept of the same node
+under the same key for the same readers (:func:`keep`), which still serve every
+read they served for :data:`REPLACED_HOURS` and go at the first sweep after: a
+step someone runs again with the same code on the same input artifacts keeps
+one copy of what their runs made, files and all.
 
 A step whose key holds an output it may read answers with it and runs
 nothing (:func:`kept_reply`): a dashboard viewer's step, whoever made the
@@ -793,7 +793,7 @@ def keep(
     (:func:`forget_unkept`).
 
     It replaces what earlier runs kept of *node_id* on *project_id* under
-    *key* for the same readers (:func:`_replaced`): it marks
+    *key*, by *made_by* for the same readers (:func:`_replaced`): it marks
     them replaced (:func:`_mark_replaced`), and they serve every read they
     served, so a page, a canvas or a run still on one finds it, until the
     first sweep :data:`REPLACED_HOURS` on drops them (:func:`prune`).
@@ -848,19 +848,17 @@ def _not_replaced():
 def _replaced(kept_id: str, project_id: str, node_id: str, key: str, made_by: str,
               private_to: Optional[str]) -> list:
     """The outputs the one kept as *kept_id* replaces: those kept before it
-    of *node_id* on *project_id* under *key* for the same readers
-    (*private_to*), whose runs made what its run made again, and that no run
-    replaced yet. Those of a viewer's run (*made_by*) are viewers', and those
-    of the owner's or an editor's the owner's and the editors'."""
-    viewers = KeptStepOutput.made_by == MADE_BY_VIEWER
+    of *node_id* on *project_id* under *key*, by *made_by* for the same
+    readers (*private_to*), whose runs made what its run made again, and that
+    no run replaced yet. One another member's run made stays its days: that
+    member's page may be open on it."""
     reader = (
         KeptStepOutput.private_to.is_(None) if private_to is None
         else KeptStepOutput.private_to == private_to
     )
     return (
         KeptStepOutput.query
-        .filter_by(project_id=project_id, node_id=node_id, step_key=key)
-        .filter(viewers if made_by == MADE_BY_VIEWER else db.not_(viewers))
+        .filter_by(project_id=project_id, node_id=node_id, step_key=key, made_by=made_by)
         .filter(reader, KeptStepOutput.id != kept_id, _not_replaced())
         .all()
     )
