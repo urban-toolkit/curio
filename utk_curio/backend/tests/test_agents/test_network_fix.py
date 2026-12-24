@@ -325,7 +325,8 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
             spared, _message("network-fix.new-lines", ids=new), _message("network-fix.columns-left", columns="tags"), ""])) + (
         " Fixes made for this message so far in Sidewalk network, fixed: 7 (1 moved a line's end onto another line, 1 gave "
         "a line a corner where others end, 1 cut two lines where they cross, 1 joined two lines across a gap, 1 removed a "
-        "line drawn twice, 1 removed a part cut off from the rest, 1 removed a dead end); their edits in its list: 11."))
+        "line drawn twice, 1 removed a part cut off from the rest, 1 removed a dead end); their edits in its list: 11. "
+        "Lines they added to the network, each a part of a line they cut: 2; lines they removed from it: 3."))
     # A model tells its user this in these words, and "call" is none of the user's.
     assert not re.search(r"\bcalls?\b", text, re.IGNORECASE), text
     assert f"The maps {NAME} feeds draw the fixes already. The other nodes below it take them at its next run" in text
@@ -333,17 +334,24 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
 
 def test_each_answer_counts_the_fixes_its_message_made_so_far(app, client, flow):
     """Many fixes take several calls, and a model that adds them up can get it
-    wrong. A refused call counts for nothing, nor does a fix that the one
-    before it had done, and the next message starts from zero."""
+    wrong, or give a wrong reason for the number of lines there are then. A
+    refused call counts for nothing, nor does a fix that the one before it had
+    done, and the next message starts from zero."""
     _played(client, flow, _network())
     message = _asking(flow)
 
+    def lines(added: int, removed: int) -> str:
+        return (f" Lines they added to the network, each a part of a line they cut: {added}; lines they removed from "
+                f"it: {removed}.")
+
     for turn, fixes, status, so_far in (
-        (message, [SNAP], "applied", "1 (1 moved a line's end onto another line); their edits in its list: 2."),
+        (message, [SNAP], "applied",
+         "1 (1 moved a line's end onto another line); their edits in its list: 2." + lines(0, 0)),
         (message, [SNAP], "refused", ""),
         (message, FIXES[1:3], "applied",
-         "2 (1 moved a line's end onto another line, 1 cut two lines where they cross); their edits in its list: 6."),
-        (_asking(flow), [FIXES[7]], "applied", "1 (1 removed a dead end); their edits in its list: 1."),
+         "2 (1 moved a line's end onto another line, 1 cut two lines where they cross); their edits in its list: 6."
+         + lines(2, 0)),
+        (_asking(flow), [FIXES[7]], "applied", "1 (1 removed a dead end); their edits in its list: 1." + lines(0, 1)),
     ):
         said, text, _cards = _fix(app, flow, {"nodeId": "map", "fixes": fixes}, turn=turn)
         assert said == status, text

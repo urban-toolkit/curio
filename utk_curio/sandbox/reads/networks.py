@@ -696,7 +696,7 @@ def _told(number, problem, ids) -> dict:
             named.append(ids[line])
         told.update(lines=named, count=len(problem["lines"]))
     if kind == "part":
-        told.update(length=round(problem["length"]), to=ids[problem["to"]], gap=_metres(problem["gap"]),
+        told.update(length=round(problem["length"]), to=ids[problem["to"]], metres=_metres(problem["gap"]),
                     atEdge=problem["atEdge"])
     elif "to" in problem:
         told["to"] = ids[problem["to"]]

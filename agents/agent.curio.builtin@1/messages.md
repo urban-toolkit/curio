@@ -3249,7 +3249,7 @@ the piece missing between {line} and {to}
 
 ## network-fix.so-far
 
-Fixes made for this message so far in {editor}: {count} ({kinds}); their edits in its list: {edits}.
+Fixes made for this message so far in {editor}: {count} ({kinds}); their edits in its list: {edits}. Lines they added to the network, each a part of a line they cut: {added}; lines they removed from it: {removed}.
 
 ## network-fix.did-snap-end
 

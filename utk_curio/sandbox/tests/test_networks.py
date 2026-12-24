@@ -402,7 +402,7 @@ def test_each_kind_names_its_lines_by_their_ids(tmp_path):
         {"kind": "crossing", "line": "s2", "to": "s5"},
         {"kind": "touch", "line": "s0", "lines": ["s3", "s4"], "count": 2},
         {"kind": "duplicate", "line": "s6", "to": "s2", "metres": 0.6},
-        {"kind": "part", "line": "s7", "lines": ["s7", "s8"], "count": 2, "length": 70, "to": "s2", "gap": 223.6,
+        {"kind": "part", "line": "s7", "lines": ["s7", "s8"], "count": 2, "length": 70, "to": "s2", "metres": 223.6,
          "atEdge": True},
     ]
     assert answer["counts"] == {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1}

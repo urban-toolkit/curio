@@ -125,11 +125,13 @@ def _did(kind: str, count: str) -> str:
 
 def so_far(made: list, editor: str) -> str:
     """The fixes one message made in the Map Editor *editor*, over all its
-    calls: *made* holds each as ``(kind, edits)``, how many edits it came out
-    as."""
-    counts = Counter(kind for kind, _edits in made)
+    calls: *made* holds each as ``(kind, edits, added, removed)``, how many
+    edits it came out as, and how many lines it added to the network and
+    removed from it."""
+    counts = Counter(kind for kind, *_numbers in made)
+    edits, added, removed = (f"{sum(fix[at] for fix in made):,}" for at in (1, 2, 3))
     return agent_text.message(
-        "network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=f"{sum(edits for _kind, edits in made):,}",
+        "network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=edits, added=added, removed=removed,
         kinds=", ".join(_did(kind, f"{counts[kind]:,}") for kind in KINDS if counts[kind]))
 
 

@@ -626,7 +626,7 @@ class TestTheSidewalkReview:
         save_node_closeup(page, STEM, MAP, test_name="selected", still=True, sweep_toasts=True)
 
         # 2. It mends them in one call: a row for each, and edits of the Map Editor that the map draws before any run.
-        why = f"are {left['gap']:g} m from the nearest line, too far to join without a look at the street"
+        why = f"are {left['metres']:g} m from the nearest line, too far to join without a look at the street"
         panel = _asked(
             fixer, page, "Mend them, and leave the part that is cut off.",
             _call("network.fix", {**there, "fixes": [_fix_of(each) for each in mended],
