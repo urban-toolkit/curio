@@ -106,17 +106,6 @@ def _example_id(key: str, user=None) -> str:
     return str(uuid.uuid5(_EXAMPLES_NAMESPACE, f"{user.id}:{key}:{link_secret().hex()}"))
 
 
-def _example_ids(key: str, user=None) -> list[str]:
-    """The ids ``user``'s copy of one shipped dataflow may have: the one it is
-    given now (:func:`_example_id`), then, for an account's, the one earlier
-    versions gave it, which a copy made then keeps.
-    """
-    given = _example_id(key, user)
-    if user is None or _is_shared_guest(user):
-        return [given]
-    return [given, str(uuid.uuid5(_EXAMPLES_NAMESPACE, f"{user.id}:{key}"))]
-
-
 def shipped_sources(user) -> dict[str, str]:
     """``project id -> source`` for every dataflow Curio seeds for ``user``.
 
@@ -126,7 +115,7 @@ def shipped_sources(user) -> dict[str, str]:
     from ``docs/examples/`` whenever it is asked for. That is also what makes a
     duplicate or an imported copy the user's own: it has a fresh id.
     """
-    return {copy_id: s.source for s in shipped_dataflows() for copy_id in _example_ids(s.key, user)}
+    return {_example_id(s.key, user): s.source for s in shipped_dataflows()}
 
 
 def example_project_ids(user) -> set[str]:
@@ -214,7 +203,7 @@ def seed_example_projects(
 
     ukey = _user_dir_key(user)
     seeded = 0
-    keep_ids = {copy_id for s in shipped for copy_id in _example_ids(s.key, user)}
+    keep_ids = {_example_id(s.key, user) for s in shipped}
     wanted = set(only_keys) if only_keys is not None else None
 
     # The agents each dataflow the walk writes is made with: the account's,
@@ -245,8 +234,7 @@ def seed_example_projects(
                 continue
 
             stem = json_path.stem
-            given, *before = _example_ids(entry.key, user)
-            project_id = next((copy_id for copy_id in before if db.session.get(Project, copy_id)), given)
+            project_id = _example_id(entry.key, user)
             name = _name_from_spec(spec) or _name_from_stem(stem)
             description = _description_from_spec(spec)
             accent = _ACCENT_CYCLE[i % len(_ACCENT_CYCLE)]
@@ -416,7 +404,7 @@ def ensure_user_examples_seeded(user) -> int:
                         row.id for row in
                         Project.query.filter(Project.user_id == user_id).all()
                     }
-                    marker_keys = {k for k in shipped_keys if ids.intersection(_example_ids(k, user))}
+                    marker_keys = {k for k in shipped_keys if _example_id(k, user) in ids}
                 recorded = marker_keys
         missing = [k for k in shipped_keys if k not in recorded]
         if not missing:

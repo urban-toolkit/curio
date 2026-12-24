@@ -174,29 +174,6 @@ def test_an_accounts_example_ids_are_its_deployments_own(app, db, user_and_token
     assert (len(set(accounts)), len(set(guests))) == (2, 1)
 
 
-def test_a_copy_an_earlier_version_made_stays_the_accounts_one_copy(app, db, user_and_token, monkeypatch):
-    """The copies an account has keep the ids they were given: each is still
-    listed as an example, is still refused a delete, and the next look for
-    what is missing makes no second copy beside it."""
-    from utk_curio.backend.app.projects import seed
-
-    user, _ = user_and_token
-    with monkeypatch.context() as earlier:
-        earlier.setattr(seed, "_example_id",
-                        lambda key, user=None: str(uuid.uuid5(_EXAMPLES_NAMESPACE, f"{user.id}:{key}")))
-        assert seed_example_projects(user) == len(_shipped_keys())
-    before = {p.id for p in list_for_user(user.id)}
-    _drop_marker(user)
-
-    assert ensure_user_examples_seeded(user) == 0
-
-    listed = {s.id: s.is_example for s in services.list_projects(user)}
-    assert listed == dict.fromkeys(before, True)
-    with pytest.raises(services.ProjectError) as refused:
-        services.delete_project(user, next(iter(before)))
-    assert refused.value.status == 403
-
-
 def test_seed_is_idempotent(app, db, user_and_token):
     user, _ = user_and_token
 
