@@ -17,8 +17,8 @@ function tokenCookie(): { name: string; path: string } {
 /** Whether this page's sign-in is over, until the page makes another. */
 let over = false;
 
-/** On a dashboard served to a hosted guest, that guest's sign-in: the browser's
- *  as the page first read it, or the one the page made since. */
+/** On a hosted guest's own dashboard, that guest's sign-in: the browser's as the
+ *  page first read it, or the one the page made since. */
 let own: string | undefined;
 
 /** The sign-in the browser holds now, if any. Its tabs share it, so another tab
@@ -32,9 +32,9 @@ export function browsersToken(): string | undefined {
  * share. A dashboard served with its data sends none for as long as it is open
  * when it was asked for with none, or once its own is over. Another tab can
  * sign the visitor in as a hosted guest meanwhile, and that guest's runs belong
- * to a copy this page does not name. A dashboard served to a hosted guest names
- * that guest's copy, so it sends the guest's sign-in until it is over, whatever
- * another tab signs in to meanwhile.
+ * to a copy this page does not name. A hosted guest's own dashboard, of their
+ * copy or of a new dataflow of theirs, sends the guest's sign-in until it is
+ * over, whatever another tab signs in to meanwhile: no other opens it.
  */
 export function getToken(): string | undefined {
   const served = getEmbeddedDashboard();
@@ -52,8 +52,8 @@ export function setToken(token: string): void {
 }
 
 /**
- * Ends this page's sign-in, and the browser's with it. A dashboard served to a
- * hosted guest leaves in the browser a sign-in another tab has made since.
+ * Ends this page's sign-in, and the browser's with it. A hosted guest's own
+ * dashboard leaves in the browser a sign-in another tab has made since.
  */
 export function clearToken(): void {
   const { name, path } = tokenCookie();

@@ -234,17 +234,25 @@ def test_a_dashboard_page_says_whether_it_was_asked_for_with_no_sign_in(client, 
     }
 
 
-def test_a_dashboard_page_says_whether_a_hosted_guest_asked_for_it(client, dashboard, embedded, monkeypatch):
+def test_a_dashboard_page_says_whether_it_is_a_hosted_guests_own(client, dashboard, embedded, monkeypatch):
     """Another tab can sign a hosted guest's visitor in to an account while
-    the page is open. The page names the guest's own copy, which no account
-    has, so it goes on sending the guest's sign-in, and it knows by this
-    (``src/utils/authApi.ts``). Nobody else's page names a copy, the local
-    guest's among them, whose example is its own dataflow."""
+    the page is open. A page that names the guest's own copy, which no account
+    has, goes on sending the guest's sign-in, and loads again once that is
+    over: it knows by this (``src/utils/authApi.ts``,
+    ``src/standalone/signInElsewhere.ts``). Nobody else's page names a copy,
+    the local guest's among them, whose example is its own dataflow. Nor does
+    a guest's page of a dataflow an account shares by its link: anyone runs
+    that one, so it stays open with the controls as they were set."""
     example = dashboard[0]
     account = _an_accounts_sign_in()
+    shared = client.post("/api/projects", data=json.dumps({
+        "name": "Hers", "spec": {"dataflow": {"name": "Hers", "nodes": _nodes(), "edges": EDGES}}, "outputs": [],
+    }), headers=auth_headers(account))
+    assert shared.status_code == 201, shared.get_data(as_text=True)
 
     said = {
         "a hosted guest": _payload(client, VISITOR_A, example).get("hosted_guest"),
+        "a hosted guest, on an account's": _payload(client, VISITOR_A, shared.get_json()["id"]).get("hosted_guest"),
         "an account": _payload(client, account, example).get("hosted_guest"),
         "no sign-in": _payload(client, None, example).get("hosted_guest"),
         "a sign-in that is over": _payload(client, "a-sign-in-that-is-over", example).get("hosted_guest"),
@@ -253,8 +261,8 @@ def test_a_dashboard_page_says_whether_a_hosted_guest_asked_for_it(client, dashb
     said["the local guest"] = _payload(client, VISITOR_A, example).get("hosted_guest")
 
     assert said == {
-        "a hosted guest": True, "an account": False, "no sign-in": False, "a sign-in that is over": False,
-        "the local guest": False,
+        "a hosted guest": True, "a hosted guest, on an account's": False, "an account": False, "no sign-in": False,
+        "a sign-in that is over": False, "the local guest": False,
     }
 
 

@@ -5,8 +5,8 @@
  * while the dashboard is open: the canvas of the same example signs a visitor
  * in as a hosted guest, and the sign-in page to an account. A page asked for
  * with no sign-in, or whose own is over, names no guest's copy, so it goes on
- * sending none. A page served to a hosted guest names that guest's copy, so it
- * goes on sending the guest's. Every other page sends the browser's.
+ * sending none. A hosted guest's own page opens for that guest alone, so it goes
+ * on sending the guest's. Every other page sends the browser's.
  */
 import { resetEmbeddedDashboardForTests } from "../../standalone/dashboardPayload";
 import { apiFetch, clearToken, getToken, setToken } from "../../utils/authApi";

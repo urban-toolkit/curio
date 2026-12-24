@@ -91,7 +91,7 @@ def test_a_guests_dashboard_page_of_its_new_dataflow_is_its_own(client, mine):
 
 
 def test_a_start_from_the_page_of_a_guests_new_dataflow_names_it_and_runs(client, mine, sandbox):
-    """The page says that a hosted guest asked for it, so it goes on sending
+    """The page says that it is a hosted guest's own, so it goes on sending
     the guest's sign-in, and it names the dataflow itself, which is no copy:
     its starts are the guest's own (``runs/viewer_routes.py``)."""
     page = client.get(f"/api/projects/{mine}/dashboard", headers=auth_headers(VISITOR_A))

@@ -1,12 +1,12 @@
 /**
  * A dashboard's page after another tab of the browser signs in or out.
  *
- * A page is made for whoever asked for it: a hosted guest's names the guest's
- * own copy of an example, anyone else's the dataflow itself. The browser's
+ * A page is made for whoever asked for it: a hosted guest's page of an example
+ * names the guest's own copy, any other the dataflow itself. The browser's
  * sign-in can be another's by the time the page asks for a run, and the server
- * then refuses the start (`runs/viewer_routes.py`). A hosted guest's page goes
- * on with the guest's sign-in (`utils/authApi.ts`, `getToken`), which can be
- * over by the time the guest comes back to it. In both cases the page loads
+ * then refuses the start (`runs/viewer_routes.py`). A hosted guest's own page
+ * goes on with the guest's sign-in (`utils/authApi.ts`, `getToken`), which can
+ * be over by the time the guest comes back to it. In both cases the page loads
  * again, for whoever is signed in now.
  */
 import dashboardRuns from "../contracts/dashboardRuns.json";
@@ -55,11 +55,12 @@ export function startTaken(projectId: string): void {
 }
 
 /**
- * On a dashboard served to a hosted guest, asks the server whether the guest's
+ * On a hosted guest's own dashboard, asks the server whether the guest's
  * sign-in still stands each time the guest comes back to the page and the
  * browser holds another one, once for each it holds. A sign-in that is over
- * loads the page again; any other answer, or none, changes nothing. Returns
- * what ends the watch.
+ * loads the page again; any other answer, or none, changes nothing. A guest's
+ * page of an account's dataflow runs with any sign-in, so it asks nothing and
+ * keeps the controls as they were set. Returns what ends the watch.
  */
 export function watchTheGuestsSignIn(): () => void {
   if (!getEmbeddedDashboard()?.hosted_guest) return () => undefined;

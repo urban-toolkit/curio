@@ -95,7 +95,10 @@ export interface EmbeddedDashboard {
   copy_id?: string | null;
   /** Whether the page was asked for with no sign-in (`utils/authApi.ts`, `getToken`). */
   signed_out?: boolean;
-  /** Whether a hosted guest asked for the page (`utils/authApi.ts`, `getToken`). */
+  /**
+   * Whether the page is a hosted guest's own: of their copy of an example, or
+   * of a new dataflow of theirs (`utils/authApi.ts`, `getToken`).
+   */
   hosted_guest?: boolean;
 }
 

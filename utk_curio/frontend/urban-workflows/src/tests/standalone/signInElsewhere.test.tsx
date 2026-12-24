@@ -272,7 +272,7 @@ describe("a start refused because the page was opened under another sign-in", ()
 });
 
 describe("a hosted guest's dashboard, as the guest comes back to it", () => {
-  /** What the page's data says of whom it was served to. */
+  /** What the data of a hosted guest's own page says. */
   const A_GUEST = { hosted_guest: true, signed_out: false };
 
   /** A dashboard that holds work the browser would ask about as it closes. */

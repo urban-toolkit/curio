@@ -10,8 +10,8 @@
  * it: the server keeps it out of the browser's cache (`cli/static_server.py`),
  * and a page the browser brings back from its memory loads again.
  *
- * A hosted guest's dashboard also loads again when the guest comes back to it
- * and the guest's sign-in is over (`signInElsewhere.ts`).
+ * A hosted guest's own dashboard also loads again when the guest comes back to
+ * it and the guest's sign-in is over (`signInElsewhere.ts`).
  *
  * Any other page moves in place.
  */
