@@ -16,6 +16,11 @@ the steps it read from, resolves for her as her own runs resolve them. She
 still reads how each step went. bob reads all of his run, and alice all of a
 run of his on a dataset her dataflow lists.
 
+A run on a result kept from an earlier run read what that run had read, which
+the result says itself (``KeptStepOutput.reads``), since no journal records an
+editor's run. On main it was not known, so alice read no reason when a run of
+bob's on his own earlier result failed, nor bob when hers did.
+
 The sandbox is a fake behind ``node_exec.sandbox_request``, as in
 ``test_editor_runs.py``. Names main lacks are imported inside the tests, so
 the module imports there and each test fails on its own.
@@ -41,6 +46,8 @@ PRINTED = {
     "bus-printed": "PRINTED-BUS Clark,22",
     "trees": "TREES-ROWS elm,oak",
     "trees-printed": "PRINTED-TREES elm,oak",
+    "keyed": "KEYED-ROWS tract,people",
+    "keyed-printed": "PRINTED-KEYED tract,people",
 }
 
 
@@ -133,11 +140,17 @@ def _alices(client, people, loader: dict, printer: dict) -> str:
 
 def _bobs_run(client, people, project_id) -> str:
     """bob runs alice's whole dataflow on the server, and it ends."""
+    return _run(client, people, "bob", project_id)
+
+
+def _run(client, people, who, project_id, **body) -> str:
+    """*who* runs alice's dataflow on the server, or the node *body* names as
+    ``target``, and it ends."""
     from utk_curio.backend.app.runs import jobs
     from utk_curio.backend.extensions import db
 
-    resp = client.post(f"/api/projects/{project_id}/runs", data=json.dumps({}),
-                       headers=auth_headers(people.tokens["bob"]))
+    resp = client.post(f"/api/projects/{project_id}/runs", data=json.dumps(body),
+                       headers=auth_headers(people.tokens[who]))
     assert resp.status_code == 202, resp.get_data(as_text=True)
     run_id = resp.get_json()["id"]
     job = jobs.REGISTRY.get_job(run_id)
@@ -246,11 +259,7 @@ def test_the_owner_reads_what_an_editors_run_on_a_dataset_her_dataflow_lists_pri
     what both steps printed, as before: the trees resolve for her, and
     ``trees-printed`` read only what ``trees`` handed it."""
     alice = people.tokens["alice"]
-    trees = _import(client, alice, "trees.csv", TREES)
-    project_id = _alices(client, people, _loads("trees", trees), _prints_its_input("trees-printed"))
-    listed = client.post(f"/api/dataflows/{project_id}/datasets/install",
-                         data=json.dumps({"datasetId": trees}), headers=auth_headers(alice))
-    assert listed.status_code == 200, listed.get_data(as_text=True)
+    project_id = _on_the_listed_trees(client, people)
 
     run_id = _bobs_run(client, people, project_id)
 
@@ -259,3 +268,98 @@ def test_the_owner_reads_what_an_editors_run_on_a_dataset_her_dataflow_lists_pri
     for node_id in ("trees", "trees-printed"):
         assert PRINTED[node_id] in record, f"alice did not read what bob's {node_id} printed: {record}"
         assert PRINTED[node_id] in stream, f"alice's stream did not hold what bob's {node_id} printed"
+
+
+# ---------------------------------------------------------------------------
+# Runs on a result an editor's earlier run kept
+# ---------------------------------------------------------------------------
+
+def _on_the_listed_trees(client, people) -> str:
+    """alice's dataflow of ``trees``, on her street trees, which it lists, and
+    ``trees-printed``, which prints what ``trees`` returns."""
+    alice = people.tokens["alice"]
+    trees = _import(client, alice, "trees.csv", TREES)
+    project_id = _alices(client, people, _loads("trees", trees), _prints_its_input("trees-printed"))
+    listed = client.post(f"/api/dataflows/{project_id}/datasets/install",
+                         data=json.dumps({"datasetId": trees}), headers=auth_headers(alice))
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+    return project_id
+
+
+@pytest.mark.parametrize("asked", [{}, {"target": "trees-printed"}], ids=["run-all", "play"])
+def test_an_editor_reads_what_the_owners_run_on_his_earlier_result_printed(client, people, sandbox, asked):
+    """bob ran ``trees``. alice's Run All reuses his result, and so does her
+    run of the node below, which prints its rows: they are of the street
+    trees, which bob may read, so his node reads what hers printed."""
+    project_id = _on_the_listed_trees(client, people)
+    _run(client, people, "bob", project_id, target="trees")
+    sandbox.bodies.clear()
+
+    _run(client, people, "alice", project_id, **asked)
+
+    assert set(sandbox.bodies) == {"trees-printed"}, "alice's run did not reuse bob's result"
+    resp = client.get(f"/nodeRuntime?dataflowId={project_id}&nodeId=trees-printed",
+                      headers=auth_headers(people.tokens["bob"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    shown = resp.get_json()["run"]
+    assert PRINTED["trees-printed"] in (shown.get("stdoutTail") or ""), f"bob reads no reason of alice's run: {shown}"
+    assert "reads" not in shown and "ranBy" not in shown, shown
+
+
+def test_the_owner_reads_what_an_editors_run_on_his_earlier_result_printed(client, people, sandbox):
+    """bob ran ``trees``, then the whole dataflow, which reuses it: the record
+    and the stream of that run show alice what ``trees-printed`` printed."""
+    project_id = _on_the_listed_trees(client, people)
+    _run(client, people, "bob", project_id, target="trees")
+    sandbox.bodies.clear()
+
+    run_id = _bobs_run(client, people, project_id)
+
+    assert set(sandbox.bodies) == {"trees-printed"}, "bob's run did not reuse his earlier result"
+    record = json.dumps(_get(client, people.tokens["alice"], run_id))
+    stream = _stream(client, people.tokens["alice"], run_id)
+    assert PRINTED["trees-printed"] in record, f"alice did not read what bob's run printed: {record}"
+    assert PRINTED["trees-printed"] in stream, "alice's stream did not hold what bob's run printed"
+
+
+def _on_a_saved_key(client, people) -> str:
+    """alice's dataflow of ``keyed``, which reads census rows with the key bob
+    saved, and ``keyed-printed``, which prints what ``keyed`` returns."""
+    resp = client.put("/api/users/me/connection-keys/census",
+                      json={"host": "api.census.gov", "value": "made-up-value-for-run-text"},
+                      headers=auth_headers(people.tokens["bob"]))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    keyed = {"id": "keyed", "type": CODE,
+             "content": '# node keyed\nrows = curio_secret("census")\nprint(rows)\nreturn rows'}
+    return _alices(client, people, keyed, _prints_its_input("keyed-printed"))
+
+
+def _on_his_bus_stops(client, people) -> str:
+    """alice's dataflow of ``bus``, on bob's own bus stops, which she has not
+    added, and ``bus-printed``, which prints what ``bus`` returns."""
+    bobs = _import(client, people.tokens["bob"], "bus_stops.csv", BUS_STOPS)
+    return _alices(client, people, _loads("bus", bobs), _prints_its_input("bus-printed"))
+
+
+@pytest.mark.parametrize("made, node_id", [(_on_a_saved_key, "keyed"), (_on_his_bus_stops, "bus")],
+                         ids=["with-his-saved-key", "on-his-own-dataset"])
+def test_the_owner_reads_only_how_an_editors_run_went_on_an_earlier_result_she_may_not_read(
+    client, people, sandbox, made, node_id,
+):
+    """guard: a result his saved key made, and one made of a dataset she
+    cannot read, hold back what a later run on it prints. She reads its status
+    and its times."""
+    project_id = made(client, people)
+    _run(client, people, "bob", project_id, target=node_id)
+    sandbox.bodies.clear()
+
+    run_id = _bobs_run(client, people, project_id)
+
+    printer = f"{node_id}-printed"
+    assert set(sandbox.bodies) == {printer}, "bob's run did not reuse his earlier result"
+    shown = _get(client, people.tokens["alice"], run_id)
+    assert PRINTED[printer] not in json.dumps(shown), shown
+    assert PRINTED[printer] not in _stream(client, people.tokens["alice"], run_id)
+    [step] = [step for step in shown["steps"] if step["nodeId"] == printer]
+    assert step["status"] == "ok" and step["startedAt"] and step["finishedAt"], step
+    assert PRINTED[printer] in json.dumps(_get(client, people.tokens["bob"], run_id))

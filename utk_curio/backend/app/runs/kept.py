@@ -812,11 +812,12 @@ def serves_its_save(output: dict, *, engine: str, saves: bool) -> bool:
 def keep(
     project_id: str, node_id: str, key: str, session_id: str, output: dict,
     private_to: Optional[str] = None, made_by: str = MADE_BY_VIEWER,
-    media_folders=None, media_bytes: int | None = 0, made_from: Optional[str] = None,
+    media_folders=None, media_bytes: int | None = 0, made_from: Optional[str] = None, reads: Optional[dict] = None,
 ) -> Optional[list]:
     """Keep a step's output under *key*, with what its session made, as one
     *made_by* made, from *made_from* (:func:`made_from`, None for a viewer's,
-    which no canvas opens with); its artifact ids. *media_folders* are the folders of the
+    which no canvas opens with), its run having read *reads*
+    (``run_text.reads``, None when not known); its artifact ids. *media_folders* are the folders of the
     runs before it whose files its rows may name, which stay while it does
     (:func:`forget_kept_media`), as its own run's folder does. *media_bytes*,
     the bytes of the files its run derived, count in its size, with its
@@ -856,7 +857,8 @@ def keep(
             project_id=project_id, node_id=node_id, step_key=key, session_id=session_id,
             output=json.dumps(output), output_path=path, artifact_ids=json.dumps(ids),
             size_bytes=size, private_to=private_to, made_by=made_by, made_from=made_from,
-            media_folders=folders, created_at=now, used_at=now,
+            media_folders=folders, reads=json.dumps(reads) if reads is not None else None,
+            created_at=now, used_at=now,
         )
         db.session.add(entry)
         db.session.flush()

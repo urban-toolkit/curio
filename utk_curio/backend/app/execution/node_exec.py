@@ -729,9 +729,10 @@ def _what_it_read(user, run: NodeRun, names, *, owners, journal_on, dataset_ids=
     collections it was handed, with what the runs that made the outputs it
     reads (*names*) had read, as the run on the server it is a step of knows
     them (``NodeRun.input_reads``), else as the dataflow's journal records
-    them: its owner's store's (*owners*' for an editor she invited), on the
-    dataflow or a hosted guest's copy of it (*journal_on*). None, not known,
-    when an output it reads was made by a run that says nothing of it."""
+    them, its owner's store's (*owners*' for an editor she invited), or the
+    output kept of it does, on the dataflow or a hosted guest's copy of it
+    (*journal_on*). None, not known, when an output it reads was made by a run
+    that says nothing of it."""
     from utk_curio.backend.app.execution import run_text, runtime_journal
 
     store = owners.store_key if owners is not None else exec_user_key(user)
@@ -995,12 +996,13 @@ def _step_key_of(
 
 def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
                      language: str, used_keys: bool, dataset_paths: dict | None,
-                     names=(), saved=None, media_dir: str | None = None, owners=None) -> None:
+                     names=(), saved=None, media_dir: str | None = None, owners=None, reads=None) -> None:
     """Keep the output of a kept run (:func:`_kept_run`) on the dataflow it
     keeps on, under the key a viewer's run of the same step computes
     (:func:`_step_key_of`), or forget its session when it made none. Whoever
     opens the dataflow reads it, but one the runner's saved keys made, or
-    anything it read, which is the runner's alone. It names its
+    anything it read, which is the runner's alone. It says what its run read
+    (*reads*, :func:`_what_it_read`). It names its
     run's own folder, *media_dir*, whose files count in its size, and the
     folders the outputs it read name (*names*, the saved ones among them
     *saved*, ``kept.folders_named_by``), since its rows may hand on theirs.
@@ -1027,7 +1029,7 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by, made_from=made_from,
             media_folders=folders,
-            media_bytes=_run_folder_bytes(user, media_dir),
+            media_bytes=_run_folder_bytes(user, media_dir), reads=reads,
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way
         print(f"[node_exec] could not keep the output of node {run.node_id}: "
@@ -1724,11 +1726,20 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if not (isinstance(output, dict) and output.get("path")):
         # No output: no row names what the run derived.
         _forget_run_folder(run, user_key, media_dir)
+    # What the run read, which decides who else reads what it printed. A run
+    # handed a saved key of its runner's read what only they may: not known.
+    run_reads = None if exec_secrets else _what_it_read(
+        user, run, access.names, owners=owners, journal_on=journal_on,
+        dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
+    )
     if kept_run is not None:
         _keep_run_output(
             user, run, kept_run, output, language=language,
             used_keys=bool(exec_secrets), dataset_paths=dataset_paths,
             names=access.names, saved=saved_inputs, media_dir=media_dir, owners=owners,
+            # What a browser made rests on what its own code loads too, which
+            # nothing here knows.
+            reads=run_reads if step is run else None,
         )
 
     t3 = time.perf_counter()
@@ -1743,12 +1754,6 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 
     installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag)
 
-    # What the run read, which decides who else reads what it printed. A run
-    # handed a saved key of its runner's read what only they may: not known.
-    run_reads = None if exec_secrets else _what_it_read(
-        user, run, access.names, owners=owners, journal_on=journal_on,
-        dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
-    )
     if not sandbox_refused:
         record_runtime_outcome(
             user,

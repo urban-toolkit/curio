@@ -193,6 +193,12 @@ class KeptStepOutput(db.Model):
     # by which a reopened dataflow tells whether anything changed since. Empty
     # for a viewer's, and for one kept before outputs recorded it.
     made_from = db.Column(db.String(64), nullable=True)
+    # What the run that made it had read (JSON), as a run's step records it
+    # (:attr:`DataflowRunStep.reads`): who reads what a run on this output
+    # prints rests on it (``runtime_journal.reads_of_outputs``). Empty, not
+    # known, for one a saved key or a browser made, for a viewer's, and for one
+    # kept before outputs recorded it. It names datasets, so no page is sent it.
+    reads = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=naive_utc_now)
     used_at = db.Column(db.DateTime, nullable=False, default=naive_utc_now)
     # When a later run of the same step replaced it (``kept.keep``), or None.

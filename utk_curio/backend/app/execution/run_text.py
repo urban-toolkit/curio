@@ -19,11 +19,14 @@ status, when it ran and for how long, and none of its text
 What a run read (its ``reads``) is what it was handed, the datasets its run
 resolved (``dataset_paths``) and its collections, with what the runs whose
 outputs it read had read (:func:`reads`): a node that prints its input prints
-the rows the run before it loaded. A record that says nothing of what it read,
-such as one written before this, a browser's report, or the run of an output
-no record names, is read by its runner alone, and so is a run handed a saved
-Node code key of its runner's (``curio_secret``), whose writers record that
-what it read is not known.
+the rows the run before it loaded. What an earlier run had read is on its
+record in the dataflow's journal and on the output it kept
+(``KeptStepOutput.reads``), which is all an invited editor's run leaves
+(``runtime_journal.reads_of_outputs``). A record that says nothing of what it
+read, such as one written before this, a browser's report, or the run of an
+output that neither says it of, is read by its runner alone, and so is a run
+handed a saved Node code key of its runner's (``curio_secret``), whose writers
+record that what it read is not known.
 
 Who reads is the account the caller names, else the request's. With neither,
 on a job's thread that names no one, it is no one: every run's text is

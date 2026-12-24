@@ -371,8 +371,9 @@ def reads_of_outputs(user_key: str, project_id: str, names, *, given: dict | Non
     """What the runs that made each of *names*, the outputs a run reads, had
     read (step 5.11): the ``reads`` of the dataflow's run record whose output
     it is, *given*'s (``{output name: reads}``, what a run on the server knows
-    of its own steps) first; None for a name no record names, or one whose
-    record says nothing of what it read. Never raises."""
+    of its own steps) first, and the kept output's own for a name neither has
+    (:func:`_kept_reads`); None for a name none of them has, or one that says
+    nothing of what its run read. Never raises."""
     names = [str(name) for name in names or () if name]
     if not names:
         return []
@@ -397,7 +398,24 @@ def reads_of_outputs(user_key: str, project_id: str, names, *, given: dict | Non
                     made[name] = data.get("reads") if isinstance(data.get("reads"), dict) else None
                     if wanted <= made.keys():
                         break
+        made.update({name: _kept_reads(project_id, name) for name in wanted - made.keys()})
     return [given[name] if name in given else made.get(name) for name in names]
+
+
+def _kept_reads(project_id: str, name: str) -> dict | None:
+    """What the run that made the output *name* had read, as the output kept
+    of it on the dataflow says (``KeptStepOutput.reads``): an invited editor's
+    run writes no journal. Looked up for no member (``kept.dataflow_entry``),
+    so what a saved key or a dashboard viewer's run made is not found. None for
+    one that says nothing, and where no database can be asked, as on a Solve's
+    thread, which reads only what it made itself."""
+    with contextlib.suppress(Exception):
+        from utk_curio.backend.app.runs import kept
+
+        entry = kept.dataflow_entry(project_id, name)
+        if entry is not None and entry.reads:
+            return json.loads(entry.reads)
+    return None
 
 
 #: dev/129: how much of a recorded failure the repair loop is handed. The
