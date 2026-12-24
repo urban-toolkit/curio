@@ -1243,7 +1243,7 @@ def _whose_files_it_reads(user, user_key: str | None, run: NodeRun, access: _Inp
     from utk_curio.backend.app.runs import kept
 
     try:
-        if not access.names or not access.kept_on or media_dirs.account_uid_of(user_key) is None:
+        if not (user_key and access.names and access.kept_on) or media_dirs.account_uid_of(user_key) is None:
             return []
         if _reader_on(user, run.dataflow_id, keeps=True) is None:
             return []
