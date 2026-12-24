@@ -1,4 +1,6 @@
-"""The weights a shipped model package's ``fetch`` names, downloaded the first time a node needs them.
+"""The weights a shipped model package's ``fetch`` names, downloaded the first time a node needs them,
+or, those of the models the examples run, by a start with ``--with-examples``
+(``application/example_downloads.py``).
 
 A model package whose weights stay out of git and the pip package names them in
 its model block's ``fetch`` (``domain/model_fetch.py``): files of a Hugging Face
@@ -35,8 +37,8 @@ out, through the same code (``datasets/infrastructure/left_out_files.py``:
   names is removed before it downloads again, so no node reads it, even
   when that download fails;
 - one download per model at a time, across processes and the stacks that share
-  a ``--model-weights-dir``: a second first use waits, then finds what the
-  first placed;
+  a ``--model-weights-dir``: a second first use waits, saying how much of the
+  weights is here (:func:`received`), then finds what the first placed;
 - into the folder reads already use (``model_packages.fetched_weights_folder``),
   its folders :data:`model_fetch.FOLDER_MODE`, which an isolated node enters to
   read them in place, and in the catalog's own copy its ``models/`` closed to
@@ -45,9 +47,10 @@ out, through the same code (``datasets/infrastructure/left_out_files.py``:
   revision or the digest of the files a URL form names
   (``model_fetch.fetched_root``), so stacks that share the folder and run
   other versions of the package keep their own files; a file another folder
-  of the package holds with the digest the block names, another key's
-  or the entry a Curio before folders per revision placed it in, is linked
-  in rather than downloaded again (``model_fetch.placed_elsewhere``);
+  of the package holds with the digest the block names, another key's, the
+  entry a Curio before folders per revision placed it in or the catalog's
+  own copy, is linked in rather than downloaded again
+  (``model_fetch.placed_elsewhere``);
 - a failure raises ``LeftOutFileUnavailable``, which the node's run reports
   (``left_out_files.failures``), naming ``scripts/fetch_model_weights.py``,
   which fetches them ahead. A long run of work, a plan's Solve, keeps it
@@ -78,6 +81,7 @@ from utk_curio.backend.app.packages.domain.model_fetch import (
     link_into_place,
     placed_elsewhere,
     source_url,
+    stamp_path,
     write_stamp,
 )
 from utk_curio.backend.app.packages.repositories import catalog_dir as packages_catalog_dir
@@ -103,15 +107,57 @@ def missing_files(fetch: ModelFetch, entry: Path) -> list[FetchedFile]:
 
 def to_download(manifest: PackageManifest, root: Path) -> list[FetchedFile]:
     """The files *manifest*'s ``fetch`` lists that a first use downloads
-    into *root*: those :func:`missing_files` names, but, under
-    ``--model-weights-dir``, any another folder of the package holds
-    stamped with the digest the block names, which it links in instead
-    (``model_fetch.placed_elsewhere``). Reads the stamps, never a file."""
+    into *root*: those :func:`missing_files` names, but any that it links in
+    from another folder of the package instead (:func:`_kept_elsewhere`).
+    Reads the stamps, never a file."""
     block = manifest.model
     missing = missing_files(block.fetch, Path(root) / block.entry)
+    return [item for item in missing if _kept_elsewhere(manifest, item, root, check_unstamped=False) is None]
+
+
+def _kept_elsewhere(
+    manifest: PackageManifest, item: FetchedFile, root: Path, *, check_unstamped: bool = True,
+) -> Path | None:
+    """Under ``--model-weights-dir``, *item*'s file where another folder of
+    the package holds it with the digest the block names, the catalog's copy
+    of the package among them, from which a first use links it into *root*
+    (``model_fetch.placed_elsewhere``). None without the flag, whose *root*
+    is that copy."""
     if packages_catalog_dir.model_weights_dir() is None:
-        return missing
-    return [item for item in missing if placed_elsewhere(root, block.entry, item, check_unstamped=False) is None]
+        return None
+    own = packages_catalog_dir.catalog_root() / manifest.dir_name
+    return placed_elsewhere(root, manifest.model.entry, item, own=own, check_unstamped=check_unstamped)
+
+
+def _partial_name(item: FetchedFile) -> str:
+    """The name of the partial file *item* downloads into, in its entry folder."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    return f".{Path(item.path).name}{left_out_files.RESUMABLE_SUFFIX}"
+
+
+def received(manifest: PackageManifest, root: Path) -> int:
+    """How many bytes of the weights *manifest*'s ``fetch`` lists are under
+    *root*: each file in place there, or that a first use links in from
+    another folder of the package (:func:`_kept_elsewhere`), and of any other
+    what a download of it has written so far. A file stamped with another
+    digest, one an earlier version of the package named, downloads again and
+    counts for nothing. Reads sizes and stamps, never a file."""
+    from utk_curio.backend.app.datasets.infrastructure.left_out_files import size_of
+
+    entry = Path(root) / manifest.model.entry
+    here = 0
+    for item in manifest.model.fetch.files:
+        placed = entry / item.path
+        # In this order: a partial file that is gone was moved into place.
+        came = size_of(entry / _partial_name(item))
+        if not came and (is_stamped(placed, item) or not stamp_path(placed).exists()):
+            came = size_of(placed)
+        if not came:
+            elsewhere = _kept_elsewhere(manifest, item, root, check_unstamped=False)
+            came = size_of(elsewhere) if elsewhere is not None else 0
+        here += came
+    return here
 
 
 def download(manifest: PackageManifest, root: Path) -> Path:
@@ -144,13 +190,16 @@ def download(manifest: PackageManifest, root: Path) -> Path:
         raise left_out_files.unavailable(
             package, _cannot_write(manifest, entry, exc), here=_here(manifest, entry),
         ) from exc
-    with left_out_files.one_download_at_a_time(lock, key=str(entry)):
+    with left_out_files.one_download_at_a_time(
+        lock, key=str(entry), what=f"the weights of {manifest.package_id}", size=block.size_bytes or 0,
+        came=lambda: received(manifest, folder),
+    ):
         # Another first use may have placed them while this one waited.
         left_out_files.remove_stale_partials(entry)
         for item in block.fetch.files:
             if _checked(left_out_files, manifest, item, entry):
                 continue
-            if shared and _linked(manifest, item, folder):
+            if _linked(manifest, item, folder):
                 continue
             kept = left_out_files.kept_message(package)
             if kept is not None:
@@ -173,10 +222,10 @@ def _here(manifest: PackageManifest, entry: Path):
 def _linked(manifest: PackageManifest, item: FetchedFile, folder: Path) -> bool:
     """Under the model's lock: whether *item*'s file, which *folder*, its
     revision's folder under ``--model-weights-dir``, lacks, was found in
-    another folder of the package there and linked in
-    (``model_fetch.placed_elsewhere``, ``link_into_place``), so that no byte
-    of it downloads again. A link that cannot be made downloads it."""
-    source = placed_elsewhere(folder, manifest.model.entry, item)
+    another folder of the package and linked in (:func:`_kept_elsewhere`,
+    ``model_fetch.link_into_place``), so that no byte of it downloads again.
+    A link that cannot be made downloads it."""
+    source = _kept_elsewhere(manifest, item, folder)
     if source is None:
         return False
     target = folder / manifest.model.entry / item.path
@@ -281,7 +330,7 @@ def _download(left_out_files, manifest: PackageManifest, item: FetchedFile, entr
         ),
         # The model's lock makes this download the one writer of its partial
         # file, so the next goes on from what one a restart killed left.
-        partial_name=f".{target.name}{left_out_files.RESUMABLE_SUFFIX}",
+        partial_name=_partial_name(item),
         what=f"{item.path}, a file of the weights of {manifest.package_id}",
     )
     try:
@@ -318,7 +367,9 @@ def _fetch_ahead(manifest: PackageManifest, *, gated: bool) -> str:
     """The command that fetches *manifest*'s weights where this Curio reads
     them, with a token when the Hugging Face repository is gated."""
     weights_dir = packages_catalog_dir.model_weights_dir()
-    into = f" --into {weights_dir}" if weights_dir is not None else ""
+    # A home folder's name may hold a space.
+    folder = f'"{weights_dir}"' if " " in str(weights_dir) else weights_dir
+    into = f" --into {folder}" if weights_dir is not None else ""
     token = "HF_TOKEN=<a token that may read it> " if gated and not manifest.model.fetch.by_url else ""
     return f"{token}python {SCRIPT} {manifest.package_id}{into}"
 

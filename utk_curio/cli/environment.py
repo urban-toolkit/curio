@@ -13,6 +13,9 @@ from utk_curio.common import env_flags, llm_endpoint
 #: creates it (see the Dockerfile's curio-exec note), which is what lets a
 #: deployment isolate without anyone naming it on the command line.
 DEFAULT_EXEC_USER = "curio-exec"
+#: Where a start with no --model-weights-dir keeps the weights it downloads for
+#: models: one folder for every clone and install of the person who starts it.
+DEFAULT_MODEL_WEIGHTS_DIR = "~/.curio/model-weights"
 
 
 def _discover_exec_user():
@@ -151,16 +154,6 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
         os.environ["CURIO_DISCOVERY_ROOT"] = str(Path(discovery_root).expanduser().resolve())
     if packages_root:
         os.environ["CURIO_PACKAGES_ROOT"] = str(Path(packages_root).expanduser().resolve())
-    # Where the weights a model package fetches are read in place
-    # (packages/repositories/catalog_dir.py), resolved like the roots above.
-    if model_weights_dir:
-        weights_dir = Path(model_weights_dir).expanduser().resolve()
-        if not weights_dir.is_dir():
-            log_warning(
-                f"--model-weights-dir {weights_dir} is not a directory yet: the first node that runs "
-                "a model whose weights download on first use makes it."
-            )
-        os.environ["CURIO_MODEL_WEIGHTS_DIR"] = str(weights_dir)
     # Where the monitor keeps its histories (backend/app/monitor/history.py),
     # one file each, which every backend process writes and a restart keeps.
     # Without it, .curio/monitor.
@@ -249,6 +242,9 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
     accounts_apply = _accounts_apply(isolation_resolved, exec_user)
     if accounts_apply:
         _name_entries_in_the_accounts_range()
+    _use_weights_folder(
+        model_weights_dir, with_examples=with_examples, isolated=isolation_resolved != isolation_mode.OFF,
+    )
     # ``is not None``, unlike the flags around it: 0 is a value an operator can
     # type, and it has to hit the clamp rather than fall through to the default.
     if exec_memory_mb is not None:
@@ -378,13 +374,53 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
         log_always(f"CURIO_PACKAGES_ROOT={os.environ['CURIO_PACKAGES_ROOT']}")
     if os.environ["CURIO_GUEST_PACKAGES"]:
         log_always(f"CURIO_GUEST_PACKAGES={os.environ['CURIO_GUEST_PACKAGES']}")
-    if model_weights_dir:
+    if os.environ.get("CURIO_MODEL_WEIGHTS_DIR"):
         log_always(f"CURIO_MODEL_WEIGHTS_DIR={os.environ['CURIO_MODEL_WEIGHTS_DIR']}")
     if monitor_dir:
         log_always(f"CURIO_MONITOR_DIR={os.environ['CURIO_MONITOR_DIR']}")
     if bucket_mounts_dir:
         log_always(f"CURIO_BUCKET_MOUNTS_DIR={os.environ['CURIO_BUCKET_MOUNTS_DIR']}")
         log_always(f"CURIO_BUCKET_MOUNT_SOCKET={os.environ['CURIO_BUCKET_MOUNT_SOCKET']}")
+
+
+def _use_weights_folder(folder, *, with_examples, isolated):
+    """Where the weights a model package fetches download to and are read in
+    place (``packages/repositories/catalog_dir.py``): the folder
+    ``--model-weights-dir`` names, resolved like the catalogs' roots, else
+    :data:`DEFAULT_MODEL_WEIGHTS_DIR`, which the first download makes.
+
+    That default is for a start whose node code runs as the person who made
+    it. A test rig has none, nor has an *isolated* start, whose node code runs
+    as accounts a home folder may be closed to, nor one that cannot write its
+    home folder: there each package's own folder keeps its weights."""
+    if folder:
+        weights_dir = Path(folder).expanduser().resolve()
+        # A start with the examples says itself where it downloads their models.
+        if not weights_dir.is_dir() and not with_examples:
+            log_warning(
+                f"--model-weights-dir {weights_dir} is not a directory yet: the first node that runs "
+                "a model whose weights download on first use makes it."
+            )
+    elif isolated or _is_testing() or os.environ.get("CURIO_MODEL_WEIGHTS_DIR"):
+        return
+    else:
+        weights_dir = _default_weights_folder()
+        if weights_dir is None:
+            return
+    os.environ["CURIO_MODEL_WEIGHTS_DIR"] = str(weights_dir)
+
+
+def _default_weights_folder():
+    """:data:`DEFAULT_MODEL_WEIGHTS_DIR`, or None where this account has no
+    home folder or cannot write there."""
+    try:
+        weights_dir = Path(DEFAULT_MODEL_WEIGHTS_DIR).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return None
+    nearest = weights_dir
+    while not os.path.exists(nearest):
+        nearest = nearest.parent
+    return weights_dir if nearest.is_dir() and os.access(nearest, os.W_OK | os.X_OK) else None
 
 
 def _use_guest_packages(value):

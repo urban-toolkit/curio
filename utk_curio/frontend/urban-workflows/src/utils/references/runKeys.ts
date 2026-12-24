@@ -10,6 +10,13 @@ import { normalizeSelections } from "./selectionTags";
 type FlowNodeLike = { id: string; data?: any };
 
 /**
+ * The run key of a result a load restored that something changed since
+ * (`runs/reopen.py`): no node's key, so the next play that reads the result
+ * runs its node again.
+ */
+export const OUT_OF_DATE = "\u0000";
+
+/**
  * What a run of a node depends on: `nodeRunKey` (its code and its widgets'
  * values), and what the node's selection tags its code names hold
  * (*selections*, the node's `data.selections`). Code that names none keeps

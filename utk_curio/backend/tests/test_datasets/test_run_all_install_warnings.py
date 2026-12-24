@@ -1,4 +1,4 @@
-"""Save-time save warnings (the "Play All" account-store save path).
+"""Save-time save warnings (the "Run All" account-store save path).
 
 When a computed output can't be saved at save time — most commonly because its
 artifact is missing on disk — ``_auto_install_computed_outputs`` skips it so one

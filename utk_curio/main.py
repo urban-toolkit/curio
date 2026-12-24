@@ -20,6 +20,7 @@ from utk_curio.cli.dependencies import (
     seed_duckdb_extensions,
 )
 from utk_curio.cli.environment import set_environment_variables
+from utk_curio.cli.example_downloads import start_example_downloads
 from utk_curio.cli.frontend_build import (
     NO_SOURCE_TO_BUILD,
     _frontend_has_source,
@@ -204,7 +205,11 @@ def main():
     )
     parser.add_argument(
         "--with-examples", action="store_true", default=False,
-        help="Seed example projects from docs/examples/ on startup (sets CURIO_SEED_EXAMPLES=1)"
+        help=(
+            "Seed example projects from docs/examples/ on startup (sets "
+            "CURIO_SEED_EXAMPLES=1), and download what they need that is not on this "
+            "machine, their models' weights included, several GB, while Curio runs."
+        ),
     )
     parser.add_argument(
         "--reseed", action="store_true", default=False,
@@ -400,11 +405,14 @@ def main():
         "--model-weights-dir", default=None, metavar="PATH",
         help=(
             "Directory the weights of model packages that fetch them download "
-            "into on first use, and are read from in place: "
+            "into, on first use or at a start with --with-examples, and are read "
+            "from in place: "
             "<PATH>/<package id>@<major>/<revision>/, as scripts/fetch_model_weights.py "
             "--into PATH writes them too (sets CURIO_MODEL_WEIGHTS_DIR). "
-            "Without it, each package's own folder. The server writes it, and "
-            "every account must be able to read it: isolated nodes read it."
+            "Defaults to ~/.curio/model-weights, one folder for all your clones "
+            "and installs, and, where nodes run isolated, as with --deploy, to "
+            "each package's own folder. The server writes it, and every "
+            "account must be able to read it: isolated nodes read it."
         ),
     )
     parser.add_argument(
@@ -721,6 +729,13 @@ def main():
                 servers.append(_kept("Sandbox", start_sandbox(args.sandbox_host, args.sandbox_port)))
             elif args.server == "frontend":
                 servers.append(_kept("Frontend", start_frontend(args.frontend_host, int(args.frontend_port), force_rebuild=args.force_rebuild, base_path=args.base_path)))
+
+        # Beside the servers, which wait for none of it.
+        if args.server in ("all", "backend"):
+            answering = [(args.backend_host, args.backend_port)]
+            if args.server == "all":
+                answering.append((args.sandbox_host, args.sandbox_port))
+            start_example_downloads(answering)
 
         # Monitor the threads
         logging_thread = threading.Thread(target=print_output_queue, daemon=True)

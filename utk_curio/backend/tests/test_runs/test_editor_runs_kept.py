@@ -10,13 +10,14 @@ else: alice and carol read under their own sign-ins. None of alice's kept
 outputs reaches his kept session. His kept outputs live their days and are
 bounded by them alone, as alice's are, and a dashboard viewer's run is handed
 none of them through a wrapper. He reopens her dataflow with the results his
-runs kept.
+runs kept, one something changed since marked out of date.
 
 The sandbox is a fake, as in ``test_owner_runs_kept.py``. The tests name only
 what main has, so each fails there at its own assertion.
 """
 from __future__ import annotations
 
+import io
 import json
 from datetime import timedelta
 from types import SimpleNamespace
@@ -109,13 +110,13 @@ def _content(node: str) -> str:
     return f"# node {node}\nreturn input_0"
 
 
-def _alices(client, people, nodes=()) -> str:
+def _alices(client, people, nodes=(), edges=()) -> str:
     """alice's dataflow of *nodes*, with bob invited to edit it."""
     from utk_curio.backend.app.projects import access
 
     resp = client.post("/api/projects", data=json.dumps({
         "name": "Street trees",
-        "spec": {"dataflow": {"name": "Street trees", "nodes": list(nodes), "edges": []}},
+        "spec": {"dataflow": {"name": "Street trees", "nodes": list(nodes), "edges": list(edges)}},
         "outputs": [],
     }), headers=auth_headers(people.tokens["alice"]))
     assert resp.status_code == 201, resp.get_data(as_text=True)
@@ -332,12 +333,13 @@ def _as_a_play_posts(code: str) -> str:
     return "".join("    " + line + "\n" for line in code.split("\n"))
 
 
-def _play_as_the_canvas(client, token, project_id, node) -> str:
+def _play_as_the_canvas(client, token, project_id, node, *, content=None, reads=None) -> str:
     """A play posted as the canvas posts it, so the dataflow keys it as a
-    run of its step: its output's name."""
+    run of its step, on the output *reads* names: its output's name."""
     resp = client.post("/processPythonCode", data=json.dumps({
-        "code": _as_a_play_posts(_content(node)), "nodeType": f"{CODE}@1",
-        "nodeId": node, "dataflowId": project_id, "input": "", "saveOutputDataset": False,
+        "code": _as_a_play_posts(content or _content(node)), "nodeType": f"{CODE}@1",
+        "nodeId": node, "dataflowId": project_id, "saveOutputDataset": False,
+        **({"input": {"path": reads, "dataType": "dataframe"}, "inputSlots": [0]} if reads else {"input": ""}),
     }), headers=auth_headers(token))
     assert resp.status_code == 200, resp.get_data(as_text=True)
     return resp.get_json()["output"]["path"]
@@ -362,3 +364,87 @@ def test_an_editor_reopens_her_dataflow_with_the_results_his_runs_kept(client, p
         "bob": _open_shared(client, people.tokens["bob"], project_id),
         "carol": _open_shared(client, people.tokens["carol"], project_id),
     } == {"bob": {"a": made}, "carol": {}}
+
+
+def test_what_an_editors_browser_made_of_a_step_is_his_alone(client, people, sandbox):
+    """An Autark step only a browser runs, on its GPU: his canvas stores what
+    it made and opens with it. Hers does not, nor is it told by its name to
+    a request of hers (``resultOf.storedAs``)."""
+    grammar, document = "curio.builtin/autk-grammar", json.dumps({"compute": [{"type": "gpgpu", "shader": "x"}]})
+    project_id = _alices(client, people, [{"id": "gpu", "type": grammar, "content": document}])
+
+    def stores(who, **step) -> str:
+        resp = client.post("/processJavaScriptCode", data=json.dumps({
+            "code": "// # node gpu\nreturn [1, 2];", "nodeType": "AUTK_GRAMMAR", "nodeId": "gpu",
+            "dataflowId": project_id, "input": "", "saveOutputDataset": False,
+            "resultOf": {"nodeType": f"{grammar}@1", "code": document, "input": "", "inputSlots": [], **step},
+        }), headers=auth_headers(people.tokens[who]))
+        assert resp.status_code == 200, resp.get_data(as_text=True)
+        return resp.get_json()["output"]["path"]
+
+    his = stores("bob")
+    hers = stores("alice", storedAs=his)
+    opened = client.get(f"/api/projects/{project_id}", query_string={"results": "last"},
+                        headers=auth_headers(people.tokens["alice"]))
+    assert opened.status_code == 200, opened.get_data(as_text=True)
+
+    assert {
+        "bob opens with": _open_shared(client, people.tokens["bob"], project_id),
+        "alice is answered": hers,
+        "alice opens with": opened.get_json()["outputs"],
+    } == {"bob opens with": {"gpu": his}, "alice is answered": "", "alice opens with": []}
+
+
+def _opens_for_bob(client, people, project_id) -> list:
+    """``[(node, the output it opens with, whether it is out of date)]``."""
+    resp = client.get(f"/api/projects/{project_id}/shared", query_string={"results": "last"},
+                      headers=auth_headers(people.tokens["bob"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return sorted((o["node_id"], o["filename"], o.get("stale", False)) for o in resp.get_json()["outputs"])
+
+
+def test_an_editor_reopens_with_her_saved_outputs_told_by_what_her_runs_read(client, people, sandbox):
+    """Here a dataset only alice's runs read: bob's would find none under its
+    id. Nothing changed, so nothing is out of date, whether what the saved
+    output was made from is saved too or not."""
+    alice = people.tokens["alice"]
+    imported = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {alice}"},
+        data={"file": (io.BytesIO(b"tree,species\n1,elm\n"), "trees.csv")}, content_type="multipart/form-data",
+    )
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+    reads_it = f'# node a\nreturn curio_load_data("{imported.get_json()["id"]}")'
+    project_id = _alices(
+        client, people,
+        [{"id": "a", "type": CODE, "content": reads_it}, {"id": "b", "type": CODE, "content": _content("b")}],
+        [{"id": "a-b", "source": "a", "target": "b", "targetHandle": "in"}],
+    )
+    made_a = _play_as_the_canvas(client, alice, project_id, "a", content=reads_it)
+    made_b = _play_as_the_canvas(client, alice, project_id, "b", reads=made_a)
+
+    _record_as_saved(people.alice, project_id, {"b": made_b})
+    assert _opens_for_bob(client, people, project_id) == [("b", made_b, False)]
+
+    _record_as_saved(people.alice, project_id, {"a": made_a, "b": made_b})
+    assert _opens_for_bob(client, people, project_id) == [("a", made_a, False), ("b", made_b, False)]
+
+
+def test_an_editor_reopens_with_what_changed_since_marked_out_of_date(client, people, sandbox):
+    """His own last result, and alice's saved output of a node his runs never
+    ran."""
+    def nodes(last_line=""):
+        return [{"id": node, "type": CODE, "content": _content(node) + last_line} for node in ("a", "b")]
+
+    project_id = _alices(client, people, nodes())
+    his = _play_as_the_canvas(client, people.tokens["bob"], project_id, "a")
+    hers = _play_as_the_canvas(client, people.tokens["alice"], project_id, "b")
+    _record_as_saved(people.alice, project_id, {"b": hers})
+    assert _opens_for_bob(client, people, project_id) == [("a", his, False), ("b", hers, False)]
+
+    resp = client.put(f"/api/projects/{project_id}", data=json.dumps({
+        "name": "Street trees",
+        "spec": {"dataflow": {"name": "Street trees", "nodes": nodes("  # edited"), "edges": []}},
+    }), headers=auth_headers(people.tokens["alice"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+
+    assert _opens_for_bob(client, people, project_id) == [("a", his, True), ("b", hers, True)]

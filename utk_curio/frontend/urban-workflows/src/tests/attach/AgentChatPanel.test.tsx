@@ -8,7 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 // suite — the strip itself is covered by AgentBuilderStrip.test.tsx.
 let mockProjectDirty = false;
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn(), projectDirty: mockProjectDirty }),
+  useFlowContext: () => ({ runAllNodes: jest.fn(), projectDirty: mockProjectDirty }),
 }));
 
 // dev/84: the package-install review flow loads the catalog + conflict probe;

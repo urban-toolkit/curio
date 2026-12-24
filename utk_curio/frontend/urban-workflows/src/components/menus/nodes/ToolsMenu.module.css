@@ -48,7 +48,7 @@
 
 /* flex-shrink: 0, as each palette root declares it, so the capped rail never
    compresses this row away. */
-.playAllRow {
+.runAllRow {
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -57,7 +57,7 @@
   flex-shrink: 0;
 }
 
-.playAllRow .toolbar {
+.runAllRow .toolbar {
   flex: 1 1 auto;
   justify-content: center;
   gap: 6px;
@@ -67,7 +67,7 @@
   border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-.playAllButton {
+.runAllButton {
   display: flex;
   justify-content: center;
   align-items: center;
@@ -84,7 +84,7 @@
 }
 
 /* A run is in flight: the same button now cancels it (#271). */
-.playAllButton[data-run-active="true"] {
+.runAllButton[data-run-active="true"] {
   border-color: var(--curio-warning-text, #b7791f);
   color: var(--curio-warning-text, #b7791f);
 }
@@ -97,10 +97,10 @@
   color: #f5c451;
 }
 
-.playAllButton:hover {
+.runAllButton:hover {
     background-color: #2c2d32;
 }
 
-.playAllButton:active {
+.runAllButton:active {
     background-color: #3a3b40;
 }

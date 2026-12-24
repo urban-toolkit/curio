@@ -102,7 +102,7 @@ def test_listing_backfills_friendly_title_from_user_store(app, user_and_token):
         user_key = _user_dir_key(user)
         node_id = "whatif-data"
         dataflow_id = "flow-titles"
-        # User store copy carries the friendly node title (as the Play-All save
+        # User store copy carries the friendly node title (as the Run All save
         # path would have written it).
         install_computed_file_for_node(
             user_key,

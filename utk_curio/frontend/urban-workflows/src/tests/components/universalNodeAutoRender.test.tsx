@@ -26,7 +26,9 @@
  *    which prepares a map's tiles, is drawn at once, in that draw's place.
  *  - Only an Autark node, a package's too: it needs WebGPU; a data or compute
  *    step never draws on its own (on the dashboard their layers come from the
- *    Data Catalog); a pinned tile with no input draws once on the dashboard.
+ *    Data Catalog); a pinned tile with no input draws once on the dashboard,
+ *    and on the canvas a map draws once from the result its dataflow opened
+ *    with, which is no run of it.
  *  - Code nodes: never. Their pane shows a run's stdout, which nothing restores,
  *    and running one would execute the user's code because a page was opened.
  */
@@ -759,6 +761,92 @@ describe.each([
     await mount(data(type, { code: MAP_SPEC, dashboardPinned: true }));
 
     expect(mockSendCode).not.toHaveBeenCalled();
+  });
+
+  describe("on a canvas that opens with results", () => {
+    const STORED = "1700000000000_aaaa0001";
+    /** A map as the load leaves it (hook/useCode): the result it shows, and the file that is in. */
+    const opened = (extra: Record<string, unknown> = {}) => data(type, {
+      code: MAP_SPEC, opensWith: STORED, output: { code: "success", content: `Saved to file: ${STORED}` }, ...extra,
+    });
+    /** One with no result of its own. */
+    const openedWithNone = () => data(type, { code: MAP_SPEC, opensWith: "" });
+    const FROM_ITS_RESULT = [{ code: "exec", content: "", opensWith: STORED }];
+    const A_DRAW = [{ code: "exec", content: "" }];
+
+    test("an unwired map draws the result it was left with, once", async () => {
+      const utils = await mount(opened());
+      await settle();
+      expect(mockSetOutput.mock.calls).toEqual([FROM_ITS_RESULT]);
+      expect(mockSendCode.mock.calls).toEqual([[MAP_SPEC]]);
+
+      await rerenderWith(utils, opened());
+      await settle();
+      expect(mockSendCode).toHaveBeenCalledTimes(1);
+    });
+
+    test("a wired one waits for its input, and draws the next one as ever", async () => {
+      mockFlowEdges = [{ id: "e", source: "up", target: "n1" }];
+      const utils = await mount(opened());
+      await settle();
+      expect(mockSendCode).not.toHaveBeenCalled();
+
+      await rerenderWith(utils, opened({ input: INPUT_A }));
+      await settle();
+      await rerenderWith(utils, opened({ input: INPUT_B }));
+      await settle();
+
+      expect(mockSetOutput.mock.calls).toEqual([FROM_ITS_RESULT, A_DRAW]);
+      expect(mockSendCode).toHaveBeenCalledTimes(2);
+    });
+
+    test("with no result of its own, a map of its basemap alone draws, and one with more to load waits for a run", async () => {
+      await mount(openedWithNone());
+      await settle();
+      expect(mockSendCode).not.toHaveBeenCalled();
+
+      mockBehavior = { drawsAlone: true };
+      await mount(openedWithNone());
+      await settle();
+      expect(mockSetOutput.mock.calls).toEqual([A_DRAW]);
+      expect(mockSendCode).toHaveBeenCalledTimes(1);
+    });
+
+    test("with nothing stored of the dataflow, no unwired map draws", async () => {
+      mockBehavior = { drawsAlone: true };
+
+      await mount(data(type, { code: MAP_SPEC }));
+      await settle();
+
+      expect(mockSendCode).not.toHaveBeenCalled();
+    });
+
+    test("not once the map ran, or a run is under way", async () => {
+      await mount(opened({ output: { code: "success", content: "Drew 1 layer" } }));
+      mockServerRunActive = true;
+      const utils = await mount(opened());
+      await settle();
+      mockServerRunActive = false;
+      await rerenderWith(utils, opened());
+      await settle();
+
+      expect(mockSendCode).not.toHaveBeenCalled();
+    });
+
+    test("nor without WebGPU, nor on a dashboard, whose tiles draw by their own rule", async () => {
+      mockWebGpuSupported = false;
+      await mount(opened());
+      await settle();
+      mockWebGpuSupported = true;
+      mockDashboardOn = true;
+      await mount(opened());
+      await settle();
+      expect(mockSendCode).not.toHaveBeenCalled();
+
+      await mount(opened({ dashboardPinned: true }));
+      await settle();
+      expect(mockSetOutput.mock.calls).toEqual([A_DRAW]);
+    });
   });
 
   test("an unwired pinned tile draws again with its own widget's new value (#1117)", async () => {

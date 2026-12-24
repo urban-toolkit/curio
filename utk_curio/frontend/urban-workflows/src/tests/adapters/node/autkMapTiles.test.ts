@@ -28,12 +28,13 @@ import { MapEvent, TILE_SOURCES } from "@urban-toolkit/autk-map";
 import {
     basemapsDrawn, countedWithBasemaps, documentWithTiles, keepTilesOpen, runWithTiles, tilesSettled,
 } from "../../../adapters/node/autkMapTiles";
+import { drawnTilesOf } from "../../../adapters/node/autkMapState";
 import { tilesForRun, type RunTiles, type TilesLink } from "../../../adapters/node/autkMapTileLinks";
 import { frameMaps } from "../../../adapters/node/autkMapView";
 import { partialRenderNote, renderOutcome, type RenderCounts } from "../../../utils/renderOutcome";
 import { grammarBuild } from "../../_support/autkComputeStandIns";
 import { inWorkspace } from "../../_support/autkDbOfMaps";
-import { layersOf, mapCanvas } from "../../_support/autkMapWithoutGpu";
+import { layersOf, mapCanvas, mapThatRunsFrames } from "../../_support/autkMapWithoutGpu";
 
 const MINUTE = 60_000;
 const HOURS_8 = 8 * 60 * MINUTE;
@@ -619,6 +620,25 @@ describe("a picture waits for the tiles its map needs", () => {
         stats = { selectedTiles: 6, readyTiles: 5, missingTiles: 1, idle: true };
         await jest.advanceTimersByTimeAsync(100);
         expect(await ended(waited)).toBe(true);
+    });
+
+    test("until the map has drawn the last to come, at its next frame", async () => {
+        const { map: photo, tilesCome } = await mapThatRunsFrames("photo");
+        photo.setView({ center: { latitude: 41.85, longitude: -87.65 }, zoom: 13 });
+        photo.loadTiles("Photo", { source: { urlTemplate: address(), attribution: "Cook County, 2023", maxZoom: 15 } });
+        // Its first frame asks for the tiles, eight at once, and its second draws those.
+        await jest.advanceTimersByTimeAsync(16);
+        expect(await tilesCome()).toBe(8);
+        await jest.advanceTimersByTimeAsync(16);
+        // The last two come. Nothing more is asked for, and two of the six in view still draw a coarser one.
+        expect(await tilesCome()).toBe(2);
+        expect(photo.getTileStats("Photo")).toMatchObject({ selectedTiles: 6, readyTiles: 4, fallbackTiles: 2, idle: true });
+        const waited = tilesSettled(photo);
+        expect(await ended(waited)).toBe(false);
+        await jest.advanceTimersByTimeAsync(100);
+        expect(await ended(waited)).toBe(true);
+        expect(drawnTilesOf(photo)).toMatchObject({ selected: 6, ready: 6, missing: 0, settled: true });
+        photo.destroy();
     });
 
     test("for ten seconds at most", async () => {

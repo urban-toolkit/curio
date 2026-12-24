@@ -252,7 +252,7 @@ OUTSIDE = {
         "junction, where the platform has no descriptor-relative calls"
     ),
     (KEPT, "_file_identity"): "reads a dataset's files to tell whether they changed: none of them a folder node code writes",
-    (KEPT, "packages_fingerprint"): "lists an account's package store to tell whether its packages changed",
+    (KEPT, "_package_folders"): "lists an account's package store to tell whether its packages changed",
 }
 
 #: The module of the forms the scan is checked on.

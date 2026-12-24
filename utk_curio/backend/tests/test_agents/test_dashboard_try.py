@@ -306,10 +306,19 @@ def test_a_try_reuses_what_a_viewers_run_kept_and_forgets_none_of_it(app, client
     assert KeptStepOutput.query.count() == 1
 
 
-def test_a_try_joins_no_visitors_run_and_no_visitor_joins_it(app, client, alices, sandbox):
+def test_a_try_joins_no_visitors_run_and_no_visitor_joins_it(app, client, alices, sandbox, monkeypatch):
     from flask import g
 
     from utk_curio.backend.app.runs import viewer
+
+    look_up, looked = viewer.kept_reply, threading.Semaphore(0)
+
+    def kept_reply(*asked):
+        found = look_up(*asked)
+        looked.release()
+        return found
+
+    monkeypatch.setattr(viewer, "kept_reply", kept_reply)
 
     def visitor():
         resp = client.post(f"/api/projects/{alices.id}/dashboard/runs", data=json.dumps({"values": MONTH}),
@@ -324,10 +333,13 @@ def test_a_try_joins_no_visitors_run_and_no_visitor_joins_it(app, client, alices
         trial = viewer.Try(alices.key, False, lambda *read: None)
         tried = viewer.start_viewer_run(alices.id, MONTH, address="", trial=trial)
     second = visitor()
+    # Neither ends before both looked for a kept output, or the later would reuse what the first one made.
+    both = [looked.acquire(timeout=30) for _run in (first, tried)]
     sandbox.gate.set()
     for run_id in {first["runId"], tried["runId"], second["runId"]}:
         viewer.REGISTRY.get_job(run_id).thread.join(timeout=30)
 
+    assert both == [True, True], "a run never looked for a kept output"
     assert tried["joined"] is False and tried["runId"] != first["runId"]
     assert second["joined"] is True and second["runId"] == first["runId"]
     assert [name for name, _body in sandbox.runs] == ["grid", "grid"]

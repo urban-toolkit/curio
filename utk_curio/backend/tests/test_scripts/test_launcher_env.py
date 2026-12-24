@@ -2069,8 +2069,8 @@ def _model_weights_dir():
 
 def test_the_model_weights_dir_flag_is_resolved_and_read_by_the_backend(tmp_path):
     """Where a model package's fetched weights are read in place
-    (``--model-weights-dir``); without the flag, none, and each package's own
-    folder is read."""
+    (``--model-weights-dir``); without the flag a test rig, as the suite is,
+    has none, and each package's own folder is read."""
     (tmp_path / "weights").mkdir()
 
     set_environment_variables(**BASE)
@@ -2079,6 +2079,80 @@ def test_the_model_weights_dir_flag_is_resolved_and_read_by_the_backend(tmp_path
     set_environment_variables(**BASE, model_weights_dir=str(tmp_path / "a" / ".." / "weights"))
     assert Path(os.environ["CURIO_MODEL_WEIGHTS_DIR"]) == (tmp_path / "weights").resolve()
     assert _model_weights_dir() == (tmp_path / "weights").resolve()
+
+
+def test_a_weights_folder_that_is_not_there_is_warned_of_but_on_a_start_that_fills_it(tmp_path, caplog):
+    """So a mistyped ``--model-weights-dir`` shows. A start with the examples
+    downloads their models into it, and says into which folder."""
+    folder = tmp_path / "weights"
+
+    set_environment_variables(**BASE, model_weights_dir=str(folder), with_examples=True)
+    assert "--model-weights-dir" not in caplog.text
+
+    set_environment_variables(**BASE, model_weights_dir=str(folder))
+    assert f"--model-weights-dir {folder.resolve()} is not a directory yet" in caplog.text
+
+
+@pytest.fixture
+def home(monkeypatch, tmp_path):
+    """An empty home folder, for the start of a person rather than of a test
+    rig."""
+    folder = tmp_path / "home"
+    folder.mkdir()
+    monkeypatch.setenv("HOME", str(folder))
+    monkeypatch.setenv("USERPROFILE", str(folder))
+    monkeypatch.delenv("CURIO_TESTING", raising=False)
+    return folder
+
+
+def test_a_persons_start_keeps_the_weights_in_one_folder_of_their_home_folder(home, tmp_path, monkeypatch, caplog):
+    """The same one from every folder they start Curio in, so a second clone
+    or install downloads no model again. The start makes no folder and warns
+    of none: the first download makes it."""
+    for launch_folder in ("a-clone", "another-clone"):
+        os.environ.pop("CURIO_MODEL_WEIGHTS_DIR", None)
+        monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path / launch_folder))
+        set_environment_variables(**BASE)
+        assert _model_weights_dir() == (home / ".curio" / "model-weights").resolve()
+
+    assert list(home.iterdir()) == []
+    assert "--model-weights-dir" not in caplog.text
+
+
+def test_the_flag_and_the_environment_name_another_folder_than_the_home_folders(home, tmp_path):
+    set_environment_variables(**BASE, model_weights_dir=str(tmp_path / "named"))
+    assert _model_weights_dir() == (tmp_path / "named").resolve()
+
+    os.environ["CURIO_MODEL_WEIGHTS_DIR"] = str(tmp_path / "set")
+    set_environment_variables(**BASE)
+    assert _model_weights_dir() == (tmp_path / "set").resolve()
+
+
+def _no_home_folder(_path):
+    raise RuntimeError("Could not determine home directory.")
+
+
+@pytest.mark.parametrize("kind", ["a test rig", "isolated", "a home folder it cannot write", "no home folder"])
+def test_a_start_the_home_folder_does_not_serve_leaves_the_weights_in_the_packages_folders(
+    home, linux_host, monkeypatch, kind,
+):
+    """A test rig, whose tests plant weights there; an isolated start, whose
+    node code runs as an account a home folder may be closed to; and an
+    account that has none, or cannot write it."""
+    if kind == "a test rig":
+        monkeypatch.setenv("CURIO_TESTING", "1")
+    elif kind == "isolated":
+        monkeypatch.setenv("CURIO_ISOLATION", "fork")
+        monkeypatch.setenv("CURIO_EXEC_USER", "somebody")
+    elif kind == "a home folder it cannot write":
+        (home / ".curio").write_text("not a folder", encoding="utf-8")
+    else:
+        monkeypatch.setattr(Path, "expanduser", _no_home_folder)
+
+    set_environment_variables(**BASE)
+
+    assert os.environ["CURIO_ISOLATION"] == ("fork" if kind == "isolated" else "off")
+    assert "CURIO_MODEL_WEIGHTS_DIR" not in os.environ and _model_weights_dir() is None
 
 
 def _monitor_folder():

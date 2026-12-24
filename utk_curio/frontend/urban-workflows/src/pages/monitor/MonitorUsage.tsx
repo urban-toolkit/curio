@@ -198,7 +198,7 @@ const MeasureTable: React.FC<{ payload: MonitorUsagePayload | null; view: Monito
       </div>
       {payload ? (
         <p className={styles.caption} data-testid="monitor-usage-kept">
-          The last {payload.maxDays} days are kept across restarts. A node run is a node's code run by Play or by
+          The last {payload.maxDays} days are kept across restarts. A node run is a node's code run from a tab or by
           a run on the server; a Run All run is a dataflow's run on the server, a dashboard viewer's among them;
           a request is the backend's answer to a page, the monitor's own, streams and files left out.
         </p>

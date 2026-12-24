@@ -35,7 +35,7 @@ import {
   subscribeOpenedDataflowFile,
   takeOpenedDataflowFile,
 } from "../utils/openedDataflowFile";
-import { restoredByNode, restoredOutputs, withOutputs } from "../utils/restoredOutputs";
+import { outOfDateNodes, restoredByNode, restoredOutputs, withOutputs, type SavedOutputRef } from "../utils/restoredOutputs";
 import { closeEveryCategory } from "./editing/widgets/stripCategories";
 
 import { SHARE_UUID_RE as UUID_RE } from "../utils/shareLinks";
@@ -211,7 +211,7 @@ export const ProjectLoader: React.FC<{
     const applyResult = (
       result: {
         spec: unknown;
-        outputs?: Array<{ node_id: string; filename: string; data_type?: string }>;
+        outputs?: SavedOutputRef[];
       },
       { trusted }: { trusted: boolean }
     ): void => {
@@ -226,7 +226,7 @@ export const ProjectLoader: React.FC<{
         }
         // The outputs the load restored, by node: those nodes are built as
         // having run, so a downstream play reuses them (#407).
-        loaded = loadTrill(spec, undefined, undefined, restoredByNode(outputs));
+        loaded = loadTrill(spec, undefined, undefined, restoredByNode(outputs), { outOfDate: outOfDateNodes(outputs) });
         // Auto-install missing deps only for the owner's own project — never
         // for a foreign shared spec (see ensureWorkflowDeps' SECURITY note), and
         // never for a dashboard: opening a page to look at it must not install
@@ -327,7 +327,7 @@ export const ProjectLoader: React.FC<{
       let openedFromLink: string | undefined;
       try {
         // A canvas opens with the results it was left with, each node its
-        // owner's runs ran showing its newest kept result; a dashboard with
+        // owner's runs ran showing its last kept result; a dashboard with
         // what was saved, and its viewers' runs (useDashboardRun).
         const result = await loadProject(id, { lastResults: !presentation, signal });
         if (signal.aborted) return;

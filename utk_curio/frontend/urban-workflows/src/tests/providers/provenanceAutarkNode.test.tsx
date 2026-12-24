@@ -243,7 +243,7 @@ test('a data node in a run on the server is filed once: the server ran it, and t
     hydrateRestoredOutputs: jest.fn(),
     markNodeErroredRef: { current: jest.fn() },
     playNodes,
-    playAllStateRef: { current: null },
+    runAllStateRef: { current: null },
     emittedForInputRef: { current: new Map() },
     outputsRef: { current: [] },
     workflowNameRef: { current: 'Flow' },

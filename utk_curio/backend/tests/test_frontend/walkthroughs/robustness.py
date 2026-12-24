@@ -333,8 +333,8 @@ def autark_without_webgpu_says_so(ctx: Ctx) -> None:
          "reopened. The run now always ends, the button shows a run in flight "
          "and cancels it, and a refused second click says so. Since #603 the "
          "nodes after a failed one are not run, and say which node they wait on.",
-    tests=["src/tests/providers/playAllRelease.test.tsx",
-           "src/tests/providers/playAllUpstreamFailed.test.tsx",
+    tests=["src/tests/providers/runAllRelease.test.tsx",
+           "src/tests/providers/runAllUpstreamFailed.test.tsx",
            "src/tests/components/toolsMenuRunAll.test.tsx",
            "src/tests/adapters/node/autkGrammarWebgpuFallback.test.tsx"],
     example=AUTARK_EXAMPLE,
@@ -403,7 +403,7 @@ def run_all_survives_a_failed_node(ctx: Ctx) -> None:
     # instead is the guard's own transitions, which a run that starts and ends
     # within one frame still leaves behind. Cancelling a run is a click this
     # scene cannot make honestly; test_run_lock_release_e2e.py makes it with a
-    # run held open, and toolsMenuRunAll / playAllRelease cover the handler.
+    # run held open, and toolsMenuRunAll / runAllRelease cover the handler.
     ctx.say("Run all again", "The second run is accepted, and it ends too.")
     second = run_all_and_wait(page, timeout_ms=180000)
     assert second["started"] >= 1, (

@@ -5,7 +5,7 @@ automatic run after a widget change (#845), with no browser needed.
 on the canvas: every node, or one or several nodes and the ancestors whose
 outputs the canvas could not reuse, in the levels
 ``run_plan.topological_levels`` gives.
-:func:`run_events` walks the plan level by level, as ``usePlayAll`` does:
+:func:`run_events` walks the plan level by level, as ``useRunAll`` does:
 
 - every node of a level starts at once; the sandbox's own pool sets how many
   really run together;
@@ -138,9 +138,11 @@ def sent_code(plan: "Plan", step: "Step", picked: Optional[dict] = None) -> str:
     indented as ``PythonInterpreter.ts`` posts it;
     JavaScript goes as written, as ``JavaScriptInterpreter.ts`` posts it (an
     indented ``import`` is no longer a module's own), and so does an Autark
-    document, whose references resolve as a spec's do. Raises
-    ``CodeReferenceError`` for a reference that names nothing."""
-    language = "json" if step.autk_data else "javascript" if step.engine == "javascript" else "python"
+    document, one only a browser runs among them, whose references resolve as
+    a spec's do. Raises ``CodeReferenceError`` for a reference that names
+    nothing."""
+    document = step.autk_data or step.role == "browser"
+    language = "json" if document else "javascript" if step.engine == "javascript" else "python"
     node = next(n for n in plan.spec.nodes if n.id == step.node_id)
     code = plan.spec.node_code(node, language, step.content, picked=picked)
     return play_indent(code) if language == "python" else code

@@ -79,6 +79,26 @@ describe('JavaScriptInterpreter', () => {
         expect('inputSlots' in bodies[1]).toBe(false);
     });
 
+    test('names the step a browser ran, when it stores what that made', async () => {
+        const reply = {
+            ok: true,
+            json: async () => ({ stdout: [], stderr: '', output: { path: 'abc', dataType: 'dict' } }),
+        };
+        (global.fetch as jest.Mock).mockResolvedValueOnce(reply).mockResolvedValueOnce(reply);
+        const send = interpreter.interpretCode.bind(interpreter) as (...args: unknown[]) => void;
+        const args = ['return {};', 'return {};', '', [], jest.fn(), NodeType.AUTK_GRAMMAR,
+            'node-1', 'workflow-1', mockNodeExecProv, 'flow-1', false, undefined, undefined];
+        const step = { nodeType: 'curio.builtin/autk-grammar@1', code: '{}', input: '', inputSlots: [] };
+
+        send(...args, step);
+        send(...args);
+        await flushPromises();
+
+        const bodies = (global.fetch as jest.Mock).mock.calls.map(([, options]) => JSON.parse(options.body));
+        expect(bodies[0]).toMatchObject({ dataflowId: 'flow-1', nodeId: 'node-1', resultOf: step });
+        expect('resultOf' in bodies[1]).toBe(false);
+    });
+
     test('calls callback with response JSON on success', async () => {
         const fakeResponse = {
             stdout: ['hello'],

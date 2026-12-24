@@ -91,14 +91,17 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files and downloaded street-level images |
 | `--media-cache-max-file-gb GB` | `4` | The largest file **Cache files** copies from a bucket. A collection holding a larger file is refused before any file is copied |
 | `--packages-root PATH` | `<repo_root>/packages/` | Where the shared Node Catalog is read from and published to. Start it from a copy of `packages/`: the built-in nodes are installed from it |
+| `--model-weights-dir PATH` | `~/.curio/model-weights`; with `--deploy`, the model packages' own folders | Where the weights that Curio downloads for models are kept. The default is one folder for all your clones and installs. See [DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches) |
 | `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output dataset** toggle starts on. Users can still flip it on each node |
 | `--allow-publish` / `--no-allow-publish` | on | Whether the node, model, data, agent and skill catalogs allow Publish/Unpublish |
 | `--testing` | off | Run against the dedicated test database under `.curio/test/` and mount the test-only `/api/testing/*` routes. Also the one exemption to `--deploy` requiring isolated execution. Never for a real instance: those routes reset the database and sign in as any user without a password |
-| `--with-examples` | off | Seed the use cases, examples and tests from `docs/examples/` |
+| `--with-examples` | off | Seed the use cases, examples and tests from `docs/examples/`, and download what the examples need that this machine does not have, their models' weights included |
 | `--reseed` | off | Force re-seeding catalog packages into the guest package store |
 | `--exec-memory-mb` / `--exec-timeout` / `--exec-parallelism` | 4096 / 300 / half the host's cores, from 2 to 8 | Limits for isolated execution. `exec-memory-mb` is the memory a node and the processes it starts may use together, the files they read included and the GPU's memory not, with a floor of 64: past it the node is stopped and says so. Where Curio's container cannot give each node a cgroup, it is instead what a node may allocate on top of the interpreter its child starts with. The real host memory ceiling is `exec-memory-mb x exec-parallelism` |
 
 `--deploy` turns on node-execution isolation, and refuses to start on a host that cannot provide it: isolation needs Linux and an unprivileged execution account, which the Docker image creates as `curio-exec`. Two environment variables override that, for test stacks and for an operator who wants it off: `CURIO_ISOLATION=off|fork` and `CURIO_EXEC_USER=<account>` (empty means none). `CURIO_ISOLATION=fork` is fail-closed: a host that cannot provide isolation refuses to start. See [ARCHITECTURE.md](ARCHITECTURE.md#isolated-node-execution-opt-in-linux-only).
+
+`--with-examples` downloads the weights of the models the examples run, about 4 GB for SAM 3 and Tile2Net together, and, in a pip install, the files [the pip package leaves out](#installation-from-pip). Curio starts first and works while they come, the smallest model first, and its output marks each line about them `[Examples]`. A run that needs a model still coming waits for it, and the node says how much has come. A model that would leave less than 2 GB of the disk free is left for the first run that needs it. The weights go to `~/.curio/model-weights`, one folder for all your clones and installs, so each model downloads once. Delete that folder to free the space: the next run that needs a model gets it again.
 
 **Server**
 
@@ -180,7 +183,7 @@ A pip install keeps the datasets, Discovery sources, models and node packages th
 
 Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from.
 
-The pip package leaves out fifteen files that Curio downloads on first use: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters), the Model Catalog's Deep Umbra model, the two files of its DDRNet23-Slim model, and the map tiles of the Discovery Catalog's Cook County Aerial Imagery 2025 that come with Curio. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. Downloaded files go to `.curio/fetched/` in the folder you start Curio from. When the map tiles cannot be downloaded from GitHub, a node gets the ones it reads from the photo's own service.
+The pip package leaves out fifteen files that Curio downloads on first use: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters), the Model Catalog's Deep Umbra model, the two files of its DDRNet23-Slim model, and the map tiles of the Discovery Catalog's Cook County Aerial Imagery 2025 that come with Curio. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. A start with `--with-examples` downloads all fifteen. Downloaded files go to `.curio/fetched/` in the folder you start Curio from. When the map tiles cannot be downloaded from GitHub, a node gets the ones it reads from the photo's own service.
 
 Offline, reading one of the other files fails with a message that gives its address on GitHub and the path to save it to. Download the file from that address on a machine that is online and copy it to that path, or install Curio from git, which holds every file.
 
@@ -223,7 +226,7 @@ After cloning the repository (see above), run the full Curio stack with:
 docker compose -f docker/docker-compose.yml up
 ```
 
-This will build and start all required servers. Curio's frontend will be available at http://localhost:8080.
+This will build and start all required servers. Curio's frontend will be available at http://localhost:8080. The container starts with the examples, and downloads their models' weights, about 4 GB, into the checkout's `.curio/model-weights/` while Curio runs.
 
 ⚠️ **Note:** Initial builds can take time. Use `--build` to rebuild if needed.
 
@@ -358,7 +361,7 @@ api_key = curio_secret("census")
 `curio_secret` is one of the functions Curio gives node code, listed with their
 arguments in [Functions node code calls](../skills/node-functions/SKILL.md).
 
-Curio resolves the name when the node runs, on Play and when an agent's Solve
+Curio resolves the name when the node runs, and when an agent's Solve
 runs it, and hands the value to the sandbox for that run only. The key never
 appears in your saved dataflow, in an agent's changes, in the chat or in the run log, and
 a key the code prints is redacted. A node that names a key you have not saved
@@ -374,9 +377,9 @@ off, every guest shares one key store.
 If the code you type or paste holds something shaped like an API key (a long
 token assigned to a name like `api_key`, `token` or `Authorization`), a bar
 above the editor names the line and offers **Save as API key**, which
-opens this form with the host from the code filled in. It is a hint: Play
-and save work, the code is never changed for you, and the detected text never
-leaves your browser. Dismiss it if the value is not a key.
+opens this form with the host from the code filled in. It is a hint: the node
+still runs and saves, the code is never changed for you, and the detected text
+never leaves your browser. Dismiss it if the value is not a key.
 
 ### Guest users
 
@@ -427,11 +430,12 @@ with its catalog: [Node Catalog](#node-catalog), [Data Catalog](#data-catalog),
 
 ## Inside a node
 
-A node's header shows **Play** at its left, the node's name and kind, and its run
-status. The name starts as the node's kind, such as "Python Computation"; click it
-to rename the node. The new name is what the node is called everywhere: in
-scenario boxes, input chips, its computed dataset and the saved dataflow. Its other buttons show while the pointer is over the node or the node is
-selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
+A node's header shows its run button, **Run this node**, at its left, then the
+node's name and kind, and its run status. The name starts as the node's kind,
+such as "Python Computation"; click it to rename the node. The new name is what
+the node is called everywhere: in scenario boxes, input chips, its computed
+dataset and the saved dataflow. Its other buttons show while the pointer is over
+the node or the node is selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
 node's runs, see [Provenance](#provenance)), the **Save output dataset** toggle,
 settings, about, pin, **Minimize** and delete.
 Code and specs sit in a gray box, and a code node's output is below its code.
@@ -587,18 +591,19 @@ opens them again.
 
 ## Running a dataflow
 
-**Run All** runs every node. A node's **Play** button, or Ctrl+Enter (Cmd+Enter
-on a Mac), runs that node and the nodes above it whose output is out of date.
-An output is out of date once something that made it changed: the code, a widget
-value, a selection or a connection of its node or of a node above it. A node run
-again with nothing changed leaves the outputs below it in use.
+**Run All** runs every node. **Run this node**, at the left of a node's header,
+or Ctrl+Enter (Cmd+Enter on a Mac), runs that node and the nodes above it whose
+output is out of date. An output is out of date once something that made it
+changed: the code, a widget value, a selection or a connection of its node or of
+a node above it. A node run again with nothing changed leaves the outputs below
+it in use.
 
 A code node whose code, inputs, packages and the datasets it reads are those of
 a result you ran it to in the last 7 days, on the same version of Curio, shows
 that result again with **Run All**, without running: its output panel says when
-the result was made. **Play** always runs the node. Play a node whose code reads
-what can change by itself, such as a web API, the clock, random numbers, a file
-by its URL or a file by a path that is no dataset, to run it again; the nodes
+the result was made. **Run this node** always runs the node. Use it on a node
+whose code reads what can change by itself, such as a web API, the clock, random
+numbers, a file by its URL or a file by a path that is no dataset; the nodes
 below it run again with the next **Run All**. What a node writes elsewhere, such
 as an export, is written again only when the node runs. A node that uses a
 module only a node above it imports fails when that node's result is shown again
@@ -622,19 +627,19 @@ saved is saved under its title by its first run.
   starts; a node already running finishes, and its result is not kept.
 
 A dataflow opened while it runs shows the run going on. Opened afterwards, in
-any browser and after signing in again, each code node of your own dataflow
-shows the last result you ran it to, for 7 days, as long as its code, its
-inputs, your packages and the datasets it reads are unchanged; charts and maps
-below it draw from it. A node with no such result shows its saved output, if its
-**Save output dataset** toggle is on. Nodes below an Autark compute node, or
-below an Autark map or plot that also loads data or runs a pass, wait for a
-run. After Curio is upgraded, only saved outputs come back. A dashboard shows
-its saved outputs.
+any browser and after signing in again, your own dataflow shows what you left:
+each node the last result you ran it to, for 7 days, and the charts and maps
+drawn from those results. An Autark map or plot that also loads data or runs a
+pass draws its own last result. No node runs. One whose code, inputs, packages
+or datasets changed since it ran shows its last result without the check mark
+beside its title, and the next run that needs it makes it again. A node with no
+such result shows its saved output, if its **Save output dataset** toggle is on,
+and otherwise waits for a run. A dashboard shows its saved outputs.
 
 An invited editor's runs are the editor's own: their results show on the
 editor's canvas, not the owner's, and the dataflow's saved outputs stay those of
 the owner's runs. Opened afterwards, the dataflow shows the editor the last
-result he ran each code node to, for 7 days, as it shows the owner hers.
+result he ran each node to, for 7 days, as it shows the owner hers.
 
 Guests, anyone who watches another account's dataflow, and a Curio started with
 `--no-project` run dataflows in the browser, and a run stops when its tab
@@ -816,7 +821,8 @@ view and its tags agree:
   or that has a brush beside a point selection, empties its tags, and so does
   a chart none of whose rows holds the ids.
 - An Autark map shows the tiles its tags hold as selected again. An Autark node
-  empties its other tags each time it draws.
+  empties its other tags each time it draws, except as the dataflow opens with
+  the node's own last result: its tags then stay as they are.
 
 A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
@@ -1915,11 +1921,12 @@ the map gives it that view again.
 
 A map or a plot redraws on its own when new data reaches it, as a `Vega-Lite`
 chart does: when a project opens with its input restored, and when the node
-feeding it runs again. It does not redraw while it is being wired up or while
-a run is going, and a selection only highlights it (see
+feeding it runs again. As a project opens, one that also loads data or runs a
+pass draws its own last result. It does not redraw while it is being wired up or
+while a run is going, and a selection only highlights it (see
 [Linking charts](#linking-charts)). A data or compute step runs only when you
-press play or run the dataflow. Without WebGPU nothing is drawn on its own;
-pressing play says why.
+run the node or the dataflow. Without WebGPU nothing is drawn on its own;
+running the node says why.
 
 ### Compute passes
 
@@ -2860,9 +2867,9 @@ return spatial_join(input_0, input_1, operation=[!! operation !!], output=[!! ou
 ```
 
 `spatial_join` is a function of the built-in package, listed under
-**Functions** above the code of every built-in Python node. Play, Run All, a
-run on the server and a dashboard's runs all join. **Operation** pairs each
-input_0 row with the input_1 rows it meets. A point on an edge follows
+**Functions** above the code of every built-in Python node. Run this node, Run
+All, a run on the server and a dashboard's runs all join. **Operation** pairs
+each input_0 row with the input_1 rows it meets. A point on an edge follows
 [shapely](https://shapely.readthedocs.io/)'s rule for each:
 
 | Operation | Pairs input_0's shape with input_1's when | A point on a polygon's edge |

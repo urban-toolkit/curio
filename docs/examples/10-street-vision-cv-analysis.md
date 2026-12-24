@@ -261,4 +261,4 @@ On the sample, route 1 finds road the dominant class in the most photos, then sk
 ## Limitations
 
 - **Models run on the CPU.** DDRNet23-Slim takes a fraction of a second per photo; a large Hugging Face model can take several seconds.
-- **Downloaded on a pip install.** A pip install downloads DDRNet23-Slim from GitHub the first time Image Segmentation runs ([Installation from pip](../USAGE.md#installation-from-pip)).
+- **Downloaded on a pip install.** A pip install downloads DDRNet23-Slim from GitHub when Curio starts with `--with-examples`, or the first time Image Segmentation runs ([Installation from pip](../USAGE.md#installation-from-pip)).

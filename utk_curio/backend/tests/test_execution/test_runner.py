@@ -724,7 +724,7 @@ class TestDev119RosterClassification:
         report = runner.run_through_node(KEY, PID, spec, "s", exec_fn=rec, templates=self.ROSTER)
         assert report["ok"] is False and report["notExecutable"] is True
         assert "no code the sandbox could run" in report["error"]
-        assert "through its own service" in report["error"] and "Play the dataflow" in report["error"]
+        assert "through its own service" in report["error"] and "Run the dataflow" in report["error"]
         assert rec.calls == []
 
     def test_a_spatial_join_runs_its_code_with_its_widgets_on_its_two_circles(self, tmp_curio):

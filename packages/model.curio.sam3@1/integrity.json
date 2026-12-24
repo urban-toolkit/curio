@@ -1,7 +1,7 @@
 {
   "sha256": {
     "LICENSE": "4dea99bfaa016e21bc860d73f344236bd1e5c4977d1a9a8fd32f822b500ae1be",
-    "README.md": "2af735b1aff6f7a2616c11ff409b03c6382b772922b34aecaed09e5c00d9c1ef",
+    "README.md": "e08fd4496228bff55410cfa4ef7033fe43431a94a0003245131bf514f15feeec",
     "manifest.json": "0bd8313715db7d2a6b7d0180a6753bf51b2732141da9293f64c2248625300e76",
     "skills/sam3-tracking/SKILL.md": "801af11e90db8b946b219d65ab0cc3f0b4d780293a244ac7d985227b8c2bde60",
     "skills/sam3-tracking/evals/evals.json": "e7977713582e600f18d8d47820e15d7d1f70f4f28deecbe0f9618a938826fdd4",

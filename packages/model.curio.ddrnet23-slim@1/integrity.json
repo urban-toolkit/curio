@@ -1,7 +1,7 @@
 {
   "sha256": {
     "LICENSE": "8616f6d26e7bb5a90328988b634529ac69cb3807ac0e2796870282c8ba769e48",
-    "README.md": "af8b49809fae8e67e013a92f6e430df3457f98f38102c6db6f1ea6ceed382a85",
+    "README.md": "42bc2a65bd496da69ec205625608da1f4362b58487e254c7256b8e77695f5c6f",
     "manifest.json": "d02eaef002e1d446d56e621ead30d598c37958f7d75772f2ffc602d1ce9d3acb",
     "models/ddrnet23_slim.data": "38add9668036fed6d244e266ffb8e454adefce48ef39e57e0b868d91846bd173",
     "models/ddrnet23_slim.onnx": "6a8f9937496acdd738171b84b2b8cc7cc0dbdacb5259bc2b934383706a82195a",

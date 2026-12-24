@@ -1,7 +1,7 @@
 /**
- * Regression tests for the "Play All" flaky dataset-generation fix.
+ * Regression tests for the "Run All" flaky dataset-generation fix.
  *
- * Drives the REAL FlowProvider orchestration (playAllNodes / triggerLevel /
+ * Drives the REAL FlowProvider orchestration (runAllNodes / triggerLevel /
  * signalNodeExecDone and the debounced install scheduler). A minimal <ReactFlow>
  * mirrors how MainCanvas wires FlowContext.nodes into the store so
  * reactFlow.getNodes() (which the runner reads) returns the seeded graph.
@@ -34,7 +34,7 @@ const mockEndPendingInstall = jest.fn();
 const mockFailPendingInstall = jest.fn();
 const mockShowToast = jest.fn();
 
-// Watchdog timeout in providers/flow/usePlayAll.ts (PLAY_ALL_STALL_TIMEOUT_MS). Kept in sync here
+// Watchdog timeout in providers/flow/useRunAll.ts (RUN_ALL_STALL_TIMEOUT_MS). Kept in sync here
 // so the recovery test advances just past it.
 const STALL_TIMEOUT_MS = 600_000;
 
@@ -103,7 +103,7 @@ const Bridge: React.FC = () => {
   const ctx = useFlowContext();
   api = ctx;
   // Mirror MainCanvas: feed FlowContext nodes/edges into the RF store so
-  // reactFlow.getNodes()/getEdges() (read by playAllNodes) stay in sync.
+  // reactFlow.getNodes()/getEdges() (read by runAllNodes) stay in sync.
   return (
     <div style={{ width: 800, height: 600 }}>
       <ReactFlow
@@ -177,7 +177,7 @@ afterEach(() => {
   jest.clearAllMocks();
 });
 
-describe('Play All orchestration — flakiness vectors', () => {
+describe('Run All orchestration: flakiness vectors', () => {
   test('happy path: a level only advances after its node signals done', async () => {
     renderFlow();
     await flush();
@@ -185,7 +185,7 @@ describe('Play All orchestration — flakiness vectors', () => {
     await addEdge('A', 'B'); // A -> B : levels [[A],[B]]
 
     await act(async () => {
-      api.playAllNodes();
+      api.runAllNodes();
     });
     await flush();
 
@@ -210,7 +210,7 @@ describe('Play All orchestration — flakiness vectors', () => {
     await addEdge('A2', 'B');
 
     await act(async () => {
-      api.playAllNodes();
+      api.runAllNodes();
     });
     await flush();
     expect(triggerExecOf('A')).toBe(1);
@@ -258,7 +258,7 @@ describe('Play All orchestration — flakiness vectors', () => {
       });
 
       await act(async () => {
-        api.playAllNodes();
+        api.runAllNodes();
       });
       await act(async () => {
         await Promise.resolve();
@@ -320,7 +320,7 @@ describe('Play All orchestration — flakiness vectors', () => {
       });
 
       await act(async () => {
-        api.playAllNodes();
+        api.runAllNodes();
       });
       await act(async () => {
         await Promise.resolve();
@@ -469,7 +469,7 @@ describe('install-sync scoping (#180): the save is told which nodes it covers', 
   });
 
   test('a debounced burst scopes the one save to every producer in it', async () => {
-    // The Play All shape: two nodes finish inside the 500ms window and collapse
+    // The Run All shape: two nodes finish inside the 500ms window and collapse
     // into a single save, which must still be allowed to warn about BOTH.
     jest.useFakeTimers();
     try {

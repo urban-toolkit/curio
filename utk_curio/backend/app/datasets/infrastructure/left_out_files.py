@@ -25,7 +25,9 @@ directory, at ``<state>/fetched/<commit>/<path>`` (``<state>`` is ``.curio``,
 or ``CURIO_STATE_DIR``): a pip install's site-packages may be read-only. The
 small files of its catalog folder are copied beside it, so the folder there
 reads as the folder in a clone: a model package's manifest and code beside
-its weights, a parquet's sidecar beside the parquet.
+its weights, a parquet's sidecar beside the parquet. A start with
+``--with-examples`` asks for each of them ahead of its first use
+(``packages/application/example_downloads.py``).
 
 - Placing is atomic (:func:`download_checked`). The bytes go to a file under
   ``.partial/`` on the same file system, are checked, are made readable by
@@ -37,8 +39,8 @@ its weights, a parquet's sidecar beside the parquet.
   where it ends: it asks for the rest alone, and checks the whole file. A
   file so made that does not match is downloaded again from its first byte.
 - One download per file at a time: a reader that finds another downloading
-  the file waits for it (:func:`one_download_at_a_time`), then reads what it
-  placed.
+  the file waits for it, saying how far it has come
+  (:func:`one_download_at_a_time`), then reads what it placed.
 - A download fails when the network sends nothing for :data:`IDLE_TIMEOUT_S`,
   or when it is still running at the deadline of every egress download
   (``egress.DOWNLOAD_DEADLINE_S``, hours), so a big file takes as long as its
@@ -65,8 +67,8 @@ which a reader then reads (:func:`appeared` says which files came). A zip of map
 tiles that cannot be had fails no run: the photo's service is asked for the tiles
 (``discovery/application/source_tiles.fetch_shipped``).
 
-The weights a shipped model package's ``fetch`` names download the first time
-a node needs them through the same code: :func:`download_checked`,
+The weights a shipped model package's ``fetch`` names download through the
+same code, the first time a node needs them or at such a start: :func:`download_checked`,
 :func:`one_download_at_a_time`, :func:`remove_stale_partials` and
 :func:`unavailable` (``packages/infrastructure/fetched_weights.py``).
 
@@ -95,7 +97,7 @@ from urllib.parse import quote
 
 from utk_curio import shipped as shipped_folders
 from utk_curio.backend.app.agents.infrastructure import egress
-from utk_curio.backend.app.common.file_locks import exclusive_lock
+from utk_curio.backend.app.common.file_locks import exclusive_lock_if_free
 from utk_curio.backend.app.common.user_storage import curio_root
 
 #: The folder that holds the ``datasets/``, ``discovery/`` and ``packages/``
@@ -124,6 +126,9 @@ RESUMABLE_SUFFIX = ".download" + PARTIAL_SUFFIX
 #: process that died mid-download: a live download writes at least once an
 #: idle timeout, after its connection and its first bytes.
 STALE_PARTIAL_S = 3 * IDLE_TIMEOUT_S
+#: How often a reader that waits for another's download looks how far it has
+#: come, and whether it is over (:func:`one_download_at_a_time`).
+LOOK_S = 1.0
 _CHUNK = 1024 * 1024
 
 #: The transport and the DNS resolver ``egress.download`` uses; ``None`` is
@@ -575,16 +580,27 @@ def fetch(repo_path: str, shipped: Path, *, expected_sha256: str | None = None, 
     _fail_if_kept(repo_path)
     _close_fetched_dir()
     lock = root / ".locks" / f"{_path_key(repo_path)}.lock"
-    with one_download_at_a_time(lock, key=f"{record.commit}/{repo_path}"):
-        # Another reader may have placed it while this one waited, or failed
-        # to download it.
-        if not target.is_file():
-            _fail_if_kept(repo_path)
-            _remove_other_releases(record.commit)
-            remove_stale_partials(root / ".partial")
-            _download(
-                repo_path, entry, record.commit, Path(shipped), target, expected_sha256=expected_sha256, what=what,
-            )
+    partial = root / ".partial" / _partial_name(repo_path)
+    try:
+        with one_download_at_a_time(
+            lock, key=f"{record.commit}/{repo_path}", what=what or repo_path, size=entry.size,
+            came=lambda: size_of(partial) or size_of(target),
+        ):
+            # Another reader may have placed it while this one waited, or failed
+            # to download it.
+            if not target.is_file():
+                _fail_if_kept(repo_path)
+                _remove_other_releases(record.commit)
+                remove_stale_partials(root / ".partial")
+                _download(
+                    repo_path, entry, record.commit, Path(shipped), target, expected_sha256=expected_sha256, what=what,
+                )
+    except egress.EgressDeadlinePassed as exc:
+        reason = "another download of it was still running when the time this one had was up"
+        raise unavailable(
+            repo_path, _could_not_download(repo_path, source_url(record.commit, repo_path), target, reason),
+            here=target.is_file,
+        ) from exc
     return target
 
 
@@ -602,19 +618,48 @@ def _path_key(repo_path: str) -> str:
     return hashlib.sha256(repo_path.encode("utf-8")).hexdigest()[:32]
 
 
+def _partial_name(repo_path: str) -> str:
+    """The name of the partial file *repo_path* downloads into."""
+    return f"{_path_key(repo_path)}{RESUMABLE_SUFFIX}"
+
+
+def size_of(path: Path) -> int:
+    """The bytes of the file *path*, 0 when it is not there."""
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
 @contextlib.contextmanager
-def one_download_at_a_time(lock: Path, *, key: str):
+def one_download_at_a_time(lock: Path, *, key: str, what: str, size: int, came: Callable[[], int]):
     """Hold the lock under which one download places what *key* names, in
-    this process and across processes (``common/file_locks.exclusive_lock``),
-    on the file *lock*, which is made readable by every account and
-    writable by its owner alone. A second reader waits for the first, then
-    finds what it placed."""
+    this process and across processes
+    (``common/file_locks.exclusive_lock_if_free``), on the file *lock*, which
+    is made readable by every account and writable by its owner alone. A
+    second reader waits for the first, then finds what it placed.
+
+    While it waits it says how far the first has come, as the first says it
+    to its own run (:func:`reporting`): that *came()* of the *size* bytes of
+    *what* are here. A wait inside an egress deadline
+    (``egress.deadline_of``) ends there, with ``EgressDeadlinePassed``."""
     lock.parent.mkdir(parents=True, exist_ok=True)
     os.close(os.open(lock, os.O_WRONLY | os.O_CREAT, 0o644))
     with contextlib.suppress(OSError):
         os.chmod(lock, 0o644)  # whatever the umask; another account's lock keeps its own mode
-    with exclusive_lock(lock, namespace="downloads-on-first-use", key=key):
-        yield
+    meter = None
+    while True:
+        with exclusive_lock_if_free(lock, namespace="downloads-on-first-use", key=key) as mine:
+            if mine:
+                yield
+                return
+        if meter is None:
+            meter = _Meter(what, size)
+            meter.total = meter.max_bytes
+        meter.at(min(came(), meter.total))
+        with egress.deadline_of(egress.DOWNLOAD_DEADLINE_S) as deadline:
+            deadline.check()
+            time.sleep(min(LOOK_S, deadline.remaining()))
 
 
 def remove_stale_partials(folder: Path) -> None:
@@ -916,7 +961,7 @@ def _download(
         before_place=lambda: _copy_folder(repo_path, shipped, root, partial_dir),
         # The file's lock makes this download the one writer of its partial
         # file, which the next goes on from when this one stops.
-        partial_name=f"{_path_key(repo_path)}{RESUMABLE_SUFFIX}",
+        partial_name=_partial_name(repo_path),
         what=what or repo_path,
     )
 

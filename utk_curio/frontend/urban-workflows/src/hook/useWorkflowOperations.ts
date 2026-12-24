@@ -1071,7 +1071,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         // by their node — matching execution-time auto-install — instead of the
         // raw generated filename. Non-CodeEditor nodes (grammar, data pool, …)
         // are persisted only via this save path, so without this they kept the
-        // filename title even after a "Play All" rerun.
+        // filename title even after a "Run All" rerun.
         const labelByNodeId = new Map<string, string>();
         const typeByNodeId = new Map<string, string>();
         for (const node of reactFlow.getNodes()) {
@@ -1336,7 +1336,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
     // Map a record's install-warnings onto friendly node labels and warn the user.
     // Without this, a computed output that failed to install (e.g. its artifact
     // was missing when it was recorded) was swallowed server-side and the dataset just
-    // never appeared — the "Play All didn't generate all datasets" symptom.
+    // never appeared: the "Run All didn't generate all datasets" symptom.
     //
     // ``scopeNodeIds`` is the set of nodes THIS install-sync covered
     // (runInstallSyncNow in providers/flow/useInstallSave.ts passes
@@ -1645,7 +1645,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
 
         const execStatus: Record<string, "stale" | "executed"> = {};
         for (const o of outputs) {
-            execStatus[o.node_id] = "executed";
+            execStatus[o.node_id] = o.stale ? "stale" : "executed";
         }
         setNodeExecStatus(execStatus);
         // The dataflow opens without each dataset it names whose files could
@@ -1677,7 +1677,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
 
         const execStatus: Record<string, "stale" | "executed"> = {};
         for (const o of outputs) {
-            execStatus[o.node_id] = "executed";
+            execStatus[o.node_id] = o.stale ? "stale" : "executed";
         }
         setNodeExecStatus(execStatus);
 

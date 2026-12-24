@@ -1,6 +1,6 @@
 /**
  * What the provider does differently for a dashboard, driven through the REAL
- * FlowProvider (the harness playAllRelease.test.tsx established).
+ * FlowProvider (the harness runAllRelease.test.tsx established).
  *
  * Three things, and each one is a way the old canvas mode would have misbehaved
  * now that the dashboard is a page someone else can open:

@@ -40,7 +40,7 @@ jest.mock("../../registry/packagesClient", () => ({ BUILTIN_PACKAGE_ID: "curio.b
 jest.mock("../../registry/packageRegistryBootstrap", () => ({ refreshPackageRegistry: jest.fn() }));
 
 const mockFlow = {
-    playAllNodes: jest.fn(),
+    runAllNodes: jest.fn(),
     cancelRun: jest.fn(),
     isRunActive: false,
 };
@@ -66,7 +66,7 @@ describe("ToolsMenu Run All button (#271)", () => {
 
         fireEvent.click(button);
 
-        expect(mockFlow.playAllNodes).toHaveBeenCalledTimes(1);
+        expect(mockFlow.runAllNodes).toHaveBeenCalledTimes(1);
         expect(mockFlow.cancelRun).not.toHaveBeenCalled();
     });
 
@@ -82,6 +82,6 @@ describe("ToolsMenu Run All button (#271)", () => {
         fireEvent.click(button);
 
         expect(mockFlow.cancelRun).toHaveBeenCalledTimes(1);
-        expect(mockFlow.playAllNodes).not.toHaveBeenCalled();
+        expect(mockFlow.runAllNodes).not.toHaveBeenCalled();
     });
 });
