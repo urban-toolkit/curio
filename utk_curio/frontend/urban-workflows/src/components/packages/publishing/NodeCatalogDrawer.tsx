@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import React, { useCallback, useEffect, useMemo, useState, useRef, useSyncExternalStore } from "react";
 import { refreshPackageRegistry } from "../../../registry/packageRegistryBootstrap";
 import { useFlowContext } from "../../../providers/FlowProvider";
+import { installingRevision, isBeingInstalled, subscribeToInstalling } from "../../../registry/installingPackages";
+import { registeredPackage, registryRevision, subscribeToRegistry } from "../../../registry/nodeRegistry";
 import { BUILTIN_PACKAGE_ID } from "../../../registry/packageKeys";
 import { useToastContext } from "../../../providers/ToastProvider";
 import {
@@ -134,6 +136,7 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
   // project's lockfile (see docs/NODE-CATALOG.md).
   const {
     projectId, projectName, packages: projectPackages, ensureProjectId: keepDataflow, projectDirty, whenChangesKept, nodes,
+    viewerMode,
   } = useFlowContext();
   const { showToast } = useToastContext();
   const hostedGuest = useHostedGuest();
@@ -246,6 +249,32 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
     [installed],
   );
 
+  // A package can reach the account while this drawer is open, and Curio
+  // installs by itself what an opened dataflow lists: `needsInstall` asks both.
+  useSyncExternalStore(subscribeToRegistry, registryRevision);
+  useSyncExternalStore(subscribeToInstalling, installingRevision);
+
+  /**
+   * Whether the dataflow lists the package and the account has no copy of it,
+   * as after an install that failed when the dataflow opened: its nodes cannot
+   * draw, and its card offers Install beside Remove. Someone else's dataflow
+   * brings its owner's copy, and a hosted guest's account takes no package.
+   */
+  const needsInstall = (dirName: string): boolean => {
+    if (hostedGuest || viewerMode === "shared") return false;
+    if (!projectInstalledDirs.has(dirName) || userStoreDirs.has(dirName)) return false;
+    const [packageId, major] = dirName.split("@");
+    return !registeredPackage(packageId, Number(major)) && !isBeingInstalled(packageId, Number(major));
+  };
+
+  // What the open review does, read as it opens: once its own install lands,
+  // the account has the package while the review still shows.
+  const reviewInstalls = useMemo(
+    () => installCandidate !== null && needsInstall(installCandidate.dirName),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [installCandidate],
+  );
+
   useEffect(() => {
     if (!presented) return;
     drawerRef.current?.focus();
@@ -294,6 +323,8 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
     ),
     [installed, projectInstalledDirs, search],
   );
+  // ...then those it lists and the account lacks, which only the catalog has.
+  const inProject = [...filteredInstalled, ...filteredCatalog.filter((p) => needsInstall(p.dirName))];
 
   // A card of this drawer dropped on the canvas, whose package the dataflow
   // has not added: the same Add as the card's button, and the node once the
@@ -543,7 +574,7 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
               </div>
             ) : null}
             {tab === "installed" ? (
-              filteredInstalled.length === 0 ? (
+              inProject.length === 0 ? (
                 <div className={shell.empty}>
                   {projectInstalledDirs.size === 0 ? copy.noneInProject : copy.noneMatch}
                 </div>
@@ -554,11 +585,12 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
                    its two tabs in two visual languages, and neither matched the
                    Data or Agent drawer, which use one card in both of theirs. */
                 <div className={shell.cardList}>
-                  {filteredInstalled.map((pkg) => (
+                  {inProject.map((pkg) => (
                     <PackageCard
                       key={pkg.dirName}
                       pkg={pkg}
                       isInstalled
+                      needsInstall={needsInstall(pkg.dirName)}
                       hasUpdate={
                         catalogByDir.get(pkg.dirName) != null
                         && isNewerPackageVersion(catalogByDir.get(pkg.dirName)!.version, pkg.version)
@@ -607,6 +639,7 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
                           key={pkg.dirName}
                           pkg={pkg}
                           isInstalled={isInstalled}
+                          needsInstall={needsInstall(pkg.dirName)}
                           hasUpdate={hasUpdate}
                           catalogRow={catalogRow}
                           busy={anyBusy}
@@ -677,8 +710,8 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
           waitingForDataflow={waitingForProject}
           onCancel={cancelInstall}
           onConfirm={() => void confirmCatalogInstall()}
-          confirmLabel={installMode === "update" ? "Update" : undefined}
-          busyLabel={installMode === "update" ? "Updating…" : undefined}
+          confirmLabel={installMode === "update" ? "Update" : reviewInstalls ? "Install" : undefined}
+          busyLabel={installMode === "update" ? "Updating…" : reviewInstalls ? "Installing…" : undefined}
         />
       ) : null}
 

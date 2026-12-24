@@ -438,6 +438,11 @@ class DiscoverySourceManifest:
     credit: str | None = None
     tags: tuple[str, ...] = ()
     icon: str | None = None
+    #: ``downloadOnFirstUse``: the ``tiles`` folder, or files in it, when the
+    #: source ships with Curio and the pip package leaves them out. A pip
+    #: install downloads a photo's zip the first time a run needs it
+    #: (``application/source_tiles.fetch_shipped``).
+    download_on_first_use: tuple[str, ...] = ()
     requests_per_minute: int = DEFAULT_REQUESTS_PER_MINUTE
     created_at: str | None = None
     updated_at: str | None = None
@@ -1206,6 +1211,29 @@ def _parse_icon(raw: object) -> str | None:
     return name
 
 
+def _parse_download_on_first_use(raw: dict[str, Any], *, where: str) -> tuple[str, ...]:
+    """The optional ``downloadOnFirstUse``, checked as the package manifests'
+    reader checks it (``packages/domain/download_on_first_use.py``, imported
+    here as ``datasets/domain/manifest.py`` imports it). A source names only what
+    is in ``tiles``, the map tiles of its photos that come with Curio."""
+    from utk_curio.backend.app.packages.domain.download_on_first_use import (
+        FIELD,
+        DownloadOnFirstUseError,
+        clean_download_on_first_use,
+    )
+
+    try:
+        paths = clean_download_on_first_use(raw.get(FIELD), where=f"{where}.{FIELD}")
+    except DownloadOnFirstUseError as exc:
+        raise ManifestError(str(exc)) from exc
+    for path in paths:
+        if path.split("/")[0] != "tiles":
+            raise ManifestError(
+                f"{where}.{FIELD} names {path!r}: a source names only what is in tiles, the map tiles of its photos"
+            )
+    return paths
+
+
 def _parse_manifest(raw: dict[str, Any], *, where: str) -> DiscoverySourceManifest:
     source_id = _require_str(raw.get("id"), "id")
 
@@ -1295,6 +1323,7 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DiscoverySourceManife
         credit=_one_line(raw.get("credit"), "credit", MAX_CREDIT_CHARS),
         tags=tuple(str(tag) for tag in tags_raw),
         icon=_parse_icon(raw.get("icon")),
+        download_on_first_use=_parse_download_on_first_use(raw, where=where),
         requests_per_minute=rpm,
         created_at=str(raw.get("createdAt") or "") or None,
         updated_at=str(raw.get("updatedAt") or "") or None,
@@ -1303,7 +1332,8 @@ def _parse_manifest(raw: dict[str, Any], *, where: str) -> DiscoverySourceManife
 
 
 def build_manifest_dict(manifest: DiscoverySourceManifest) -> dict[str, Any]:
-    """Serialise to a complete JSON-ready dict; every known key is present."""
+    """Serialise to a complete JSON-ready dict; every known key is present, but
+    ``downloadOnFirstUse`` only when it names something."""
     return {
         "id": manifest.id,
         "name": manifest.name,
@@ -1316,6 +1346,7 @@ def build_manifest_dict(manifest: DiscoverySourceManifest) -> dict[str, Any]:
         "credit": manifest.credit or None,
         "tags": list(manifest.tags),
         "icon": manifest.icon or None,
+        **({"downloadOnFirstUse": list(manifest.download_on_first_use)} if manifest.download_on_first_use else {}),
         "provider": {
             "type": manifest.provider.type,
             "baseUrl": manifest.provider.base_url,

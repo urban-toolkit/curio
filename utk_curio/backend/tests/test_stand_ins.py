@@ -239,23 +239,45 @@ def test_a_dataflow_that_lacks_nothing_asks_no_stack_and_leaves_its_page_alone(m
 NOTHING = {"paths": {}, "formats": {}, "collections": {}, "mediaDir": None, "models": {}, "packageModules": None}
 
 
-def test_the_comparison_run_hands_the_sandbox_the_tiles_of_each_node(monkeypatch):
+@pytest.fixture
+def sent(monkeypatch):
+    """What a comparison run sends the sandbox, whose answers are made-1, made-2..."""
+    bodies = []
+
+    def post(_url, **request):
+        bodies.append(request["json"])
+        output = {"path": f"made-{len(bodies)}", "dataType": "dataframe"}
+        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"output": output})
+
+    monkeypatch.setattr(sandbox, "snapshot_artifact", lambda path: {"path": path})
+    monkeypatch.setattr(requests, "post", post)
+    return bodies
+
+
+def test_the_comparison_run_runs_a_map_editor_and_hands_on_what_it_returns(monkeypatch, sent):
+    monkeypatch.setattr(sandbox, "_catalog_resolution", lambda *_args, **_on_circles: NOTHING)
+    nodes = [{"id": name, "type": f"curio.builtin/{kind}", "content": f"return {name!r}"} for name, kind in (
+        ("loads", "data-loading"), ("edits", "edit-features"), ("reads", "python-computation"))]
+    edges = [{"id": f"{above}-{below}", "source": above, "sourceHandle": "out", "target": below, "targetHandle": "in"}
+             for above, below in (("loads", "edits"), ("edits", "reads"))]
+
+    made = sandbox.execute_workflow_programmatically(
+        parse_workflow_dict({"dataflow": {"nodes": nodes, "edges": edges}}))
+
+    assert made == {"loads": {"path": "made-1"}, "edits": {"path": "made-2"}, "reads": {"path": "made-3"}}
+    assert [body["file_path"] for body in sent] == ["", "made-1", "made-2"]
+
+
+def test_the_comparison_run_hands_the_sandbox_the_tiles_of_each_node(monkeypatch, sent):
     """The input of a node goes with the question: the photo may come in there."""
     tiles = {PHOTO: {"store": "ab" * 32, "calls": {"a call": [[SIXTEEN[0], "jpg"]]}}}
-    asked, sent = [], []
+    asked = []
 
     def resolved(code, _username, _node_type, **on_circles):
         asked.append(on_circles)
         return {**NOTHING, "tiles": tiles if "curio_load_tiles" in code else {}}
 
-    def post(_url, **request):
-        sent.append(request["json"])
-        output = {"path": f"made-{len(sent)}", "dataType": "dataframe"}
-        return SimpleNamespace(status_code=200, raise_for_status=lambda: None, json=lambda: {"output": output})
-
     monkeypatch.setattr(sandbox, "_catalog_resolution", resolved)
-    monkeypatch.setattr(sandbox, "snapshot_artifact", lambda path: {"path": path})
-    monkeypatch.setattr(requests, "post", post)
 
     sandbox.execute_workflow_programmatically(parse_workflow_dict(_dataflow(NAMED["a tag"])), username="alice")
 

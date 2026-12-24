@@ -659,9 +659,9 @@ class TestTheRecorder:
         index = {}
         recorder.record_tiles("cookcounty", index)
         planned, more = list(recorder.tile_urls(SOURCE)), self.shipped_alone(recorder)
-        assert (len(planned), len(more)) == (57, 236)
+        assert (len(planned), len(more)) == (57, 1196)
         assert (service.done[::2], list(index)) == (planned + more, planned)
-        assert service.done[1::2] == [1] * 292
+        assert service.done[1::2] == [1] * 1252
         with zipfile.ZipFile(tmp_path / "cookcounty" / "tiles.zip") as kept:
             assert {kept.read(entry["member"]) for entry in index.values()} == {picture()}
 

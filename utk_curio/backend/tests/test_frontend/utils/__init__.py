@@ -231,6 +231,7 @@ from .canvas_authoring import (  # noqa: F401
     wait_for_changes_kept,
     frame_node,
     drag_to_canvas,
+    drag_onto_node,
     drag_builtin_to_canvas,
     drag_with_the_mouse_onto_canvas,
     drag_to_canvas_with_the_mouse,

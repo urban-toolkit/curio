@@ -23,7 +23,7 @@ import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
 import { markRestored, unmarkedCopy } from "../../utils/restoredInput";
-import { nodeCodeWriter } from "../../utils/nodeCodeWriters";
+import { nodeCodeWriter, writtenCode } from "../../utils/nodeCodeWriters";
 import { nodeCode } from "../../utils/editFeatures/mapLayerEdits";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
 import type { IOutput } from "./flowTypes";
@@ -129,10 +129,11 @@ export function useGraphEdits({
                 return;
             }
             const live = reactFlow.getNodes().find((n) => n.id === nodeId);
+            const written = writtenCode(content);
             setNodes((nds: Node[]) =>
                 nds.map((n) =>
                     n.id === nodeId
-                        ? { ...n, data: { ...n.data, code: content, defaultCode: content } }
+                        ? { ...n, data: { ...n.data, code: content, ...written } }
                         : n,
                 ),
             );
@@ -333,6 +334,7 @@ export function useGraphEdits({
         }
         const wired = Array.from(new Set(Array.from(handles.values()).map(inputSlotOf).filter((s) => s >= 0)))
             .sort((a, b) => a - b);
+        const written = rewritten === code ? {} : { code: rewritten, ...writtenCode(rewritten) };
 
         if (moved.size > 0) {
             setEdges((eds) => eds.map((e) => (moved.has(e.id) ? { ...e, targetHandle: moved.get(e.id) } : e)));
@@ -340,12 +342,8 @@ export function useGraphEdits({
         setNodes((nds) =>
             nds.map((node) => {
                 if (node.id !== target.id) return node;
-                const data = { ...node.data, inputSlots, sourceSlots, input: nodeInputFromSlots(inputSlots, wired) };
-                if (rewritten !== code) {
-                    data.code = rewritten;
-                    data.defaultCode = rewritten;
-                }
-                return { ...node, data };
+                const input = nodeInputFromSlots(inputSlots, wired);
+                return { ...node, data: { ...node.data, inputSlots, sourceSlots, input, ...written } };
             }),
         );
     };

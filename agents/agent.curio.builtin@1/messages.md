@@ -2873,7 +2873,7 @@ not run: {node} draws the edits of several {{template.label:curio.builtin/edit-f
 
 ## network.which-layer
 
-not run: {node} draws several layers of lines. Give layer, one of {layers}.
+not run: {node} draws several layers. Give layer, the one of lines you mean, of {layers}.
 
 ## network.no-layer
 

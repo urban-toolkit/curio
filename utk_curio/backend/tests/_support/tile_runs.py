@@ -14,13 +14,15 @@ from pathlib import Path
 import requests
 
 from utk_curio.backend.app.common.asker import Asker
+from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.discovery.application import cache_collection, source_tiles, tile_home
 from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
 from utk_curio.backend.app.discovery.domain.request_form import request_digest
 from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
 from utk_curio.backend.app.execution import tile_calls
 from utk_curio.backend.app.execution.tile_words import Photo
-from utk_curio.backend.tests._support.tile_service import StandIn
+from utk_curio.backend.tests._support.left_out_files import FakeGitHub, write_record
+from utk_curio.backend.tests._support.tile_service import StandIn, ship
 from utk_curio.backend.tests._support.tile_sources import COUNTY, HARBOR
 from utk_curio.common.tile_grid import Tile, tile_at
 
@@ -92,6 +94,23 @@ def tiles_of(source: str, count: int = 4, resource: str = "photo") -> list[Tile]
     return [Tile(middle.z, column + east, row + south) for south in range(8) for east in range(4)][:count]
 
 
+def a_pip_install(monkeypatch, source: str, tiles: list[Tile]) -> FakeGitHub:
+    """Curio as pip installs it when *tiles* of the photo of *source*, a source of
+    :func:`a_catalog`'s, come with it: the package holds no zip of them, and the
+    GitHub that has it is this one."""
+    folder = storage.source_dir(source)
+    zipped = ship(folder, digest_of(source), tiles)
+    contents = {f"discovery/{source}/tiles/{zipped.name}": zipped.read_bytes()}
+    shutil.rmtree(zipped.parent)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    (folder / "manifest.json").write_text(json.dumps({**manifest, "downloadOnFirstUse": ["tiles"]}), encoding="utf-8")
+    package = folder.parents[1]
+    record = write_record(package / "record.json", contents, contents=contents)
+    monkeypatch.setattr(left_out_files, "SHIPPED_ROOT", package)
+    monkeypatch.setattr(left_out_files, "RECORD_PATH", record)
+    return FakeGitHub(contents=contents).serve(monkeypatch)
+
+
 # -- a run of it --------------------------------------------------------------
 
 
@@ -109,11 +128,14 @@ def as_played(code: str) -> str:
     return "".join(f"    {line}\n" for line in code.split("\n"))
 
 
-def asked_for(code: str, dataset: str, digest: str, tiles: list[Tile], *, without: tuple[Tile, ...] = ()) -> dict:
+def asked_for(
+    code: str, dataset: str, digest: str, tiles: list[Tile], *, without: tuple[Tile, ...] = (), ext: str = "jpg",
+) -> dict:
     """What a run's request holds for the one call in *code*, when each of its
-    *tiles* came as a JPEG but those *without* a picture."""
+    *tiles* came as a JPEG, or with the ending *ext*, but those *without* a
+    picture."""
     [call] = tile_calls.calls_in(as_played(code))
-    here = [[tile.tile_id, None if tile in without else "jpg"] for tile in tiles]
+    here = [[tile.tile_id, None if tile in without else ext] for tile in tiles]
     return {dataset: {"store": digest, "calls": {call.key: here}}}
 
 
@@ -255,6 +277,7 @@ def row_of(photo: dict) -> dict:
 
 
 __all__ = [
-    "Calls", "PHOTOS", "Sandbox", "a_catalog", "a_service", "add_photo", "answered", "as_played", "asked_for",
-    "code_of", "digest_of", "held_by", "key_of", "names_of", "photo_of", "row_of", "share", "stored", "tiles_of",
+    "Calls", "PHOTOS", "Sandbox", "a_catalog", "a_pip_install", "a_service", "add_photo", "answered", "as_played",
+    "asked_for", "code_of", "digest_of", "held_by", "key_of", "names_of", "photo_of", "row_of", "share", "stored",
+    "tiles_of",
 ]

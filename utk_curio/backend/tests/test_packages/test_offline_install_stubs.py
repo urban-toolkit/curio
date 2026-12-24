@@ -166,8 +166,9 @@ def test_only_a_test_library_reaches_the_wheelhouse(client):
 
 def test_the_e2e_tests_have_a_test_package_each():
     # The card drop, its menu, the guest refusal, the lockfile, a lockfile
-    # whose package needs another (and the package it needs), the catalog
-    # page, and the model card drop (a model package, with its weights).
+    # whose package needs another (and the package it needs), a lockfile whose
+    # package fails to install at first, the catalog page, and the model card
+    # drop (a model package, with its weights).
     assert TEST_PACKAGE_DIRS == [
         "test.wheelhouse-catalog@1",
         "test.wheelhouse-dependency@1",
@@ -177,6 +178,7 @@ def test_the_e2e_tests_have_a_test_package_each():
         "test.wheelhouse-model@1",
         "test.wheelhouse-pair@1",
         "test.wheelhouse-probe@1",
+        "test.wheelhouse-retry@1",
     ]
     # Beside them, the one test package with no library: the node that draws
     # its own interface.

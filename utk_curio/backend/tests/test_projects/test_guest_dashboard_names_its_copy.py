@@ -208,6 +208,27 @@ def test_a_hosted_guests_dashboard_page_of_its_own_new_dataflow_names_no_copy(cl
     assert "copy_id" in page and page["copy_id"] is None, page.get("copy_id", "no copy_id at all")
 
 
+def test_a_dashboard_page_says_whether_it_was_asked_for_with_no_sign_in(client, dashboard, embedded):
+    """Another tab can sign a visitor in as a hosted guest while a page asked
+    for with no sign-in is open. That page names no copy, so it must send no
+    sign-in either, and it knows by this (``src/utils/authApi.ts``). A page
+    asked for with a sign-in that is over learns that when it asks whether it
+    may edit, and forgets the sign-in then."""
+    example = dashboard[0]
+    account = _an_accounts_sign_in()
+
+    said = {
+        "a hosted guest": _payload(client, VISITOR_A, example).get("signed_out"),
+        "an account": _payload(client, account, example).get("signed_out"),
+        "no sign-in": _payload(client, None, example).get("signed_out"),
+        "a sign-in that is over": _payload(client, "a-sign-in-that-is-over", example).get("signed_out"),
+    }
+
+    assert said == {
+        "a hosted guest": False, "an account": False, "no sign-in": True, "a sign-in that is over": False,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Its runs belong to the copy's process
 # ---------------------------------------------------------------------------

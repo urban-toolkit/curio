@@ -7,7 +7,8 @@ File > Save is a version that reaches the editor's open drawer. Then the
 owner's Undo in a Map Editor node waits, as on a slow network, while the
 editor deletes an edit there: when the Undo reaches the server the node no
 longer holds the code it began from, so nothing is undone, and the owner is
-told who changed the node.
+told who changed the node. And in one browser, an edit made again after its
+Undo reaches the server as it did the first time.
 
 Every stack with sign-in serves this: there is no switch for it.
 """
@@ -153,6 +154,12 @@ def _invite(backend: str, project_id: str, token: str) -> None:
     api_json(f"{backend}/api/projects/{project_id}/editors", token, method="POST", payload={"username": EDITOR})
 
 
+def _server_code(backend: str, project_id: str, token: str) -> str:
+    """The Map Editor node's code as the server holds it now."""
+    spec = api_json(f"{backend}/api/projects/{project_id}", token)["spec"]
+    return next(n for n in spec["dataflow"]["nodes"] if n["id"] == EDIT)["content"]
+
+
 def test_two_browsers_list_the_same_versions_and_the_owners_save_reaches_the_editor(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
@@ -258,11 +265,45 @@ def test_an_undo_after_another_persons_edit_is_refused_and_says_who_changed_the_
         owner.wait_for_timeout(1000)
         for page_node in (mine, theirs):
             expect(page_node.locator('[data-edit-list="1"]')).to_have_count(1)
-        spec = api_json(f"{current_server}/api/projects/{project_id}", token)["spec"]
-        code = next(n for n in spec["dataflow"]["nodes"] if n["id"] == EDIT)["content"]
+        code = _server_code(current_server, project_id, token)
         assert '"ids": [2]' not in code and '"ids": [1]' in code, f"the editor's deletion did not stay:\n{code}"
         versions = api_json(f"{current_server}/api/projects/{project_id}/history", token)["versions"]
         assert not [v for v in versions if v.get("kind") == "code"], f"a refused Undo made a version: {versions}"
     finally:
         close_after_routes(owner_ctx)
         close_after_routes(editor_ctx)
+
+
+def test_an_edit_made_again_after_its_undo_reaches_the_server_again(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    base = app_frontend.base_url
+    stubbed = stub_db_login(
+        page, frontend_url=base, backend_url=current_server, username=f"{OWNER}_again", name=OWNER_NAME,
+        project_name="Shared history", project_spec=_spec(),
+    )
+    project_id, token = stubbed["project"]["id"], stubbed["token"]
+    _open_as(page, base, project_id, "owner")
+    _open_tab(page, EDIT, "output")
+    node = node_locator(page, EDIT)
+    undo, redo = node.get_by_test_id("interaction-undo"), node.get_by_test_id("interaction-redo")
+
+    def holds(edits: int, after: str) -> None:
+        """The node lists *edits* edits, and so does its code on the server."""
+        expect(node.locator(f'[data-edit-list="{edits}"]')).to_have_count(1, timeout=20000)
+        deadline = time.time() + 20
+        while (code := _server_code(current_server, project_id, token)).count('"op": "remove"') != edits:
+            assert time.time() < deadline, f"after {after} the node lists {edits} edits, and the server has:\n{code}"
+            page.wait_for_timeout(250)
+
+    holds(2, "the dataflow opened")
+    # The second time writes the very code the first time wrote.
+    for deletion in ("the deletion", "the same deletion made again"):
+        node.get_by_label("Delete edit 2").click()
+        holds(1, deletion)
+        expect(undo).to_be_enabled(timeout=20000)
+        undo.click()
+        holds(2, f"the Undo of {deletion}")
+    expect(redo).to_be_enabled(timeout=20000)
+    redo.click()
+    holds(1, "the Redo")

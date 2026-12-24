@@ -644,6 +644,29 @@ export function loadableFeatures(features: any[]): { features: any[]; order: num
     return { features: order || filled ? out : features, order: order };
 }
 
+// A GeoJSON source whose features' ids autk-db takes: it refuses a table in
+// which two features have one id (told as JSON, as here), and names a feature
+// that has none by its place. A source whose ids repeat, as the row labels of a
+// `pd.concat` do, goes with none at all, as a table that comes over Arrow does,
+// so an id that several rows hold names none of them. A source whose ids are
+// all different comes back as it is, and so does one that is no GeoJSON. The
+// tables a node draws or computes over go through this function (utils/autkInput
+// `tablesToLoad`), and so do those of its input that its data section reads, in
+// both loaders (compileDataSpecToAutkDbJs embeds its source, so the body avoids
+// what loadableFeatures avoids).
+export function withDistinctIds<T extends { geojsonObject?: any }>(source: T): T {
+    const collection = source.geojsonObject;
+    const features: any[] = collection != null && Array.isArray(collection.features) ? collection.features : [];
+    const ids = features
+        .filter(function (feature: any) { return feature != null && feature.id != null; })
+        .map(function (feature: any) { return JSON.stringify(feature.id); });
+    if (new Set(ids).size === ids.length) return source;
+    const unnamed = features.map(function (feature: any) {
+        return feature && Object.assign({}, feature, { id: undefined });
+    });
+    return Object.assign({}, source, { geojsonObject: Object.assign({}, collection, { features: unnamed }) });
+}
+
 // A layer's features as an Autark node hands them on: each OpenStreetMap
 // feature with its OSM id in an `osm_id` property, as the Discovery Catalog's
 // OpenStreetMap downloads name a row, so a Map Editor node or a selection can
@@ -1067,30 +1090,31 @@ if (__tableProblem) throw new Error(__tableProblem);
 // drops read, found in the inputs the sandbox gives the run before anything
 // loads (inputTablesFrom, as the host defines it): one the input does not
 // carry fails with the words the host gives it, and so does one in a system
-// Autark cannot place (layerSystem). Each is loaded just before the first entry
-// that reads it, in that entry's workspace (withInputTables), and handed on
-// only when a join wrote its columns onto it or an update changed it
-// (handedOn).
+// Autark cannot place (layerSystem). Each is loaded, with ids autk-db takes
+// (withDistinctIds), just before the first entry that reads it, in that entry's
+// workspace (withInputTables), and handed on only when a join wrote its columns
+// onto it or an update changed it (handedOn).
 const __inputTables = ${JSON.stringify(wanted)};
 const __inputTablesFrom = ${inputTablesFrom.toString()};
 const __systemCode = ${systemCode.toString()};
 const __firstCoordinate = ${firstCoordinate.toString()};
 const __layerSystem = ${layerSystem.toString()};
 const __withInputTables = ${withInputTables.toString()};
+const __withDistinctIds = ${withDistinctIds.toString()};
 const __inputKeys = ${JSON.stringify(wanted.map((table) => autkTableKey(table.workspace, table.name)))};
 const __carried = __inputTablesFrom(typeof __inputs === 'undefined' ? {} : __inputs, __inputTables).map((table) => {
   const { format, problem } = __layerSystem(table.rows, table.name, __systemCode, __firstCoordinate);
   if (problem) throw new Error(problem);
   return {
     before: table.before,
-    source: {
+    source: __withDistinctIds({
       type: 'geojson',
       outputTableName: table.name,
       geojsonObject: table.rows,
       coordinateFormat: format,
       ...(table.layerType ? { layerType: table.layerType } : {}),
       ...(table.workspace ? { workspace: table.workspace } : {}),
-    },
+    }),
   };
 });
 const __runs = __withInputTables(__sources, __carried);

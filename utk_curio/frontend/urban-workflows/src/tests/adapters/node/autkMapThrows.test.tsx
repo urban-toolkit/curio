@@ -10,13 +10,15 @@
  *   framing of a run throws; the R key, the resize that frames a hidden map
  *   and the tour report it.
  * - adapters/node/autkRasters `bleedRasterEdges`: a raster whose edges cannot
- *   be bled is reported, and the others are bled.
+ *   be bled is reported, and the others are bled; one autk-map cannot color
+ *   throws what autk-map said.
  * - adapters/node/autkMapDrawing `renderMapsForReading`: a map that cannot be
  *   asked for a frame leaves the others asked.
  * - utils/editFeatures/mapEditGeometry: the Map Editor's camera moves.
  * - adapters/node/autkGrammarBehavior: a run whose map cannot be framed and
- *   turned fails, destroys its maps and leaves the node ready for the next
- *   run; the R key of a drawn map warns and leaves the node done.
+ *   turned, or with a raster autk-map cannot color, fails, destroys its maps
+ *   and leaves the node ready for the next run; the R key of a drawn map warns
+ *   and leaves the node done.
  *
  * The grammar is the stand-in of _support/autkNodeMocks, and its `applyCamera`
  * is autk-grammar's own (_support/autkApplyCamera).
@@ -49,7 +51,7 @@ import { attachSpecCameras, frameMaps, keepMapViews, mapViews } from '../../../a
 import { bleedRasterEdges } from '../../../adapters/node/autkRasters';
 import { MAP_METRES } from '../../../utils/editFeatures/layerCoordinates';
 import { cameraView, projectionOf, showView } from '../../../utils/editFeatures/mapEditGeometry';
-import { drawnMaps, grammarRuns, resetAutkNodeMocks, showToast } from '../../_support/autkNodeMocks';
+import { drawnExports, drawnMaps, grammarRuns, resetAutkNodeMocks, showToast } from '../../_support/autkNodeMocks';
 import { lastSelection, mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
 import { grammarThatRan } from '../../_support/autkGrammarMaps';
 import { grammarApplyCamera } from '../../_support/autkApplyCamera';
@@ -60,6 +62,13 @@ const mockApplyCamera = jest.fn(grammarApplyCamera());
 /** What autk-map or the grammar throws in these tests. */
 const BROKE = 'the camera broke';
 const breaksOnce = () => mockApplyCamera.mockImplementationOnce(() => { throw new Error(BROKE); });
+
+/** A raster layer autk-map cannot color, which it says at the first read of its colors. */
+const NO_SCHEME = 'Unknown color scheme "viridis"';
+const uncolored = () => ({
+  layerInfo: { typeLayer: 'raster' },
+  get rasterData(): Float32Array { throw new Error(NO_SCHEME); },
+});
 
 type View = { eye: number[]; lookAt: number[]; up: number[] };
 
@@ -231,6 +240,14 @@ describe("a raster's edges", () => {
     expect(rain.makeLayerDataDirty).toHaveBeenCalled();
     expect(map.requestRender).toHaveBeenCalled();
   });
+
+  test('a raster autk-map cannot color throws what autk-map said, and is not reported as drawn', () => {
+    const map = { layerManager: { searchByLayerId: uncolored }, requestRender: jest.fn() };
+    const grammar = { mapLayers: (table: string) => [{ map, layerId: table }] };
+    const report = jest.fn();
+    expect(() => bleedRasterEdges(grammar, { map: { layerRefs: [{ dataRef: 'rain' }] } }, report)).toThrow(NO_SCHEME);
+    expect(report).not.toHaveBeenCalled();
+  });
 });
 
 describe('the maps read for a capture', () => {
@@ -296,6 +313,23 @@ describe('an Autark node', () => {
     expect(node.lastOutput()).toMatchObject({ code: 'success' });
     act(() => grammarRuns[1].pick([0]));
     expect(lastSelection(node)).toMatchObject({ layerRef: 'input_0' });
+  });
+
+  test('a run with a raster autk-map cannot color fails saying why, destroys its maps, and the next run draws', async () => {
+    drawnExports.of = (_table, handed) => handed;
+    drawnMaps.make = () => {
+      const map = shownMap();
+      map.layerManager.searchByLayerId = uncolored;
+      return map;
+    };
+    const node = mountAutkNode('throws-3');
+    await node.run({ map: { layerRefs: LAYERS } });
+    expect(node.lastOutput()).toMatchObject({ code: 'error', content: NO_SCHEME });
+    expect(grammarRuns[0].maps[0].destroy).toHaveBeenCalled();
+
+    drawnMaps.make = shownMap;
+    await node.run({ map: { layerRefs: LAYERS } });
+    expect(node.lastOutput()).toMatchObject({ code: 'success' });
   });
 
   test("the R key of a drawn map whose camera then cannot turn it warns the person, and the node stays done", async () => {

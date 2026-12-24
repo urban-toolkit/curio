@@ -612,6 +612,38 @@ describe("drawnRows", () => {
   });
 });
 
+// autk-db refuses a table in which two features have one id, and names a
+// feature that has none by its place.
+describe("the feature ids autk-db is handed", () => {
+  const labelled = (...ids: any[]): any => {
+    const held = fc(ids.map((_, i) => point(i, i)));
+    return { ...held, features: held.features.map((feature, i) => (ids[i] == null ? feature : { ...feature, id: ids[i] })) };
+  };
+  const idsOf = (held: any) => held.features.map((feature: any) => feature.id ?? null);
+  const handed = (payload: any) => {
+    const spec = MAP_ON("input_0");
+    return tablesToLoad(autkSourcesFrom(read(frame({ payload })), spec).sources, spec)[0].geojsonObject;
+  };
+
+  test("a table read as JSON whose row labels repeat, as a pd.concat's do, goes with none", () => {
+    const held = labelled("0", "1", "0", "1");
+    expect(idsOf(handed(held))).toEqual([null, null, null, null]);
+    expect(handed(held).features.map((f: any) => f.properties.value)).toEqual([0, 1, 2, 3]);
+    // The input is never changed.
+    expect(idsOf(held)).toEqual(["0", "1", "0", "1"]);
+  });
+
+  test("so does a table of the document's own whose column id repeats", () => {
+    const stops = { type: "geojson", outputTableName: "stops", geojsonObject: labelled("r1", "r1", "r2") };
+    expect(idsOf(tablesToLoad([stops], MAP_ON("stops"), [stops])[0].geojsonObject)).toEqual([null, null, null]);
+  });
+
+  test("guard: ids that are all different stay, the same table", () => {
+    const held = labelled("0", 0, "a", null);
+    expect(handed(held)).toBe(held);
+  });
+});
+
 test("prepareAutkInput reads the input through the shared reader", async () => {
   mockFetchData.mockResolvedValue({ dataType: "geodataframe", data: fc([point(1, 1)]) });
   const prepared = await prepareAutkInput({ path: "art", dataType: "geodataframe" }, MAP_ON("input_0"));

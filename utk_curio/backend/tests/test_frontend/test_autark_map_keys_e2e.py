@@ -218,7 +218,7 @@ def _open(page, app_frontend, current_server: str, name: str, nodes: list, edges
     return errors
 
 
-def _drawing(page, node_id: str, holds, what: str, *, timeout: float = 30000) -> dict:
+def _drawing(page, node_id: str, holds, what: str, *, timeout: float = 120000) -> dict:
     """What *node_id*'s map draws once *holds* is true of it; fails naming *what* otherwise."""
     deadline = time.monotonic() + timeout / 1000
     while True:

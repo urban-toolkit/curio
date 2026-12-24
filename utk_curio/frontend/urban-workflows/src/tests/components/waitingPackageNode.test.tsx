@@ -2,7 +2,7 @@
  * A node of a package bob, an editor alice invited, asked her to add, on a
  * canvas whose account does not hold the package: hers until she reviews his
  * request, or another editor's. The card says it waits for her review, in
- * place of the Missing node package card, whose Install leads nowhere: his
+ * place of the Missing node package card, which has nothing to offer: his
  * package is in no catalog she can add it from. On her canvas the card says
  * who asks and opens her review in the Node Catalog drawer; on another
  * editor's it says it waits for her.
@@ -38,6 +38,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     projectId: null,
     viewerMode: "owner",
     projectName: "Bus plan",
+    packages: [],
     outputs: [],
     nodes: [],
     pendingInstalls: [],

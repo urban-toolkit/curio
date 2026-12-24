@@ -459,6 +459,11 @@ def get_dashboard_payload(project_id: str):
     ``copy_id`` names a hosted guest's own copy of a dataflow its account
     owns, made or not yet, as ``GET /api/projects/<id>`` answers it: the page
     names it in its requests from then on. ``null`` for anyone else.
+
+    ``signed_out`` is whether the page was asked for with no sign-in. Such a
+    page sends none for as long as it is open (``src/utils/authApi.ts``,
+    ``getToken``): another tab can sign its visitor in as a hosted guest
+    meanwhile, whose copy the page does not name.
     """
     from utk_curio.backend.app.projects.dashboard_payload import (
         DashboardCannotBeStandaloneError,
@@ -494,6 +499,7 @@ def get_dashboard_payload(project_id: str):
         }), 413
     except ProjectError as exc:
         return _error(str(exc), exc.status)
+    payload["signed_out"] = get_current_token() is None
 
     # Not jsonify, which sorts every key: the payload puts each embedded
     # frame's columns back in the frame's own order (#1166), and sorting them

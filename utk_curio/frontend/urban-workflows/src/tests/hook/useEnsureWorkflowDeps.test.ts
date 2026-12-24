@@ -9,7 +9,8 @@
  * /workflow-deps/check and /workflow-deps/install). What was untested is the
  * decision logic here: when to install at all, and - critically - that a
  * best-effort check failure never escalates into a spurious install or a
- * misleading toast.
+ * misleading toast. Then that each package is installed on its own, and what
+ * the canvas and an open catalog hear while they are.
  *
  * The companion security rule ("never for a foreign shared spec") lives in
  * ProjectLoader and is covered in projectLoaderTrustedDeps.test.ts.
@@ -31,8 +32,10 @@ jest.mock("../../registry/packageRegistryBootstrap", () => ({
 }));
 
 import { useEnsureWorkflowDeps } from "../../providers/packages/useEnsureWorkflowDeps";
+import { PACKAGE_CATALOG_REFRESH_EVENT } from "../../services/packages/modelPackages";
 import { packagesApi } from "../../services/packages/packagesApi";
 import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap";
+import { clearToken, setToken } from "../../utils/authApi";
 
 const mockCheck = packagesApi.checkWorkflowDeps as jest.Mock;
 const mockInstall = packagesApi.installWorkflowDeps as jest.Mock;
@@ -168,6 +171,179 @@ describe("useEnsureWorkflowDeps - failure handling", () => {
       expect.anything(),
       "error",
     );
+  });
+});
+
+describe("useEnsureWorkflowDeps - several packages, each on its own", () => {
+  const FAILS = "a.b.c@1";
+  const LANDS = "d.e.f@2";
+  const both = { dataflow: { packages: [FAILS, LANDS] } };
+
+  let errors: jest.SpyInstance;
+  beforeEach(() => {
+    errors = jest.spyOn(console, "error").mockImplementation(() => {});
+    mockCheck.mockResolvedValue({ packages: [FAILS, LANDS] });
+  });
+  afterEach(() => {
+    errors.mockRestore();
+    mockShowToast.mockReset();
+    clearToken();
+  });
+
+  const couldNotInstall = (names: string) =>
+    [`Could not install ${names}. Nodes may fail until these are installed manually.`, "error"];
+
+  /** An install of FAILS that fails, as when pip does, and of any other that lands. */
+  const oneFails = async ([dirName]: string[]) => {
+    if (dirName === FAILS) throw new Error("pip exploded");
+    return { installedPackages: [dirName], importErrors: {} };
+  };
+
+  it("one that fails keeps no other out, and each toast names its own", async () => {
+    // They were asked for together, and the first failure ended the rest: a
+    // package that could be installed stayed out, reported as one that could not.
+    mockInstall.mockImplementation(oneFails);
+    await ensure(both);
+    expect(mockInstall.mock.calls).toEqual([[[FAILS]], [[LANDS]]]);
+    // The failure as it happens, before the rest are in.
+    const said = mockShowToast.mock.calls.slice(1);
+    expect(said).toEqual([couldNotInstall(FAILS), [`Installed ${LANDS}.`, "success"]]);
+  });
+
+  it("those that fail share one message, the last taking the one before it down", async () => {
+    // An error stays until someone dismisses it, so one for each would pile up
+    // where nothing can be installed, as on a machine that is offline.
+    const takenDown: string[] = [];
+    mockShowToast.mockImplementation((message: string) => () => takenDown.push(message));
+    mockInstall.mockRejectedValue(new Error("pip exploded"));
+    await ensure(both);
+    expect(mockShowToast.mock.calls.slice(1)).toEqual([couldNotInstall(FAILS), couldNotInstall(`${FAILS}, ${LANDS}`)]);
+    expect(takenDown).toEqual([couldNotInstall(FAILS)[0]]);
+  });
+
+  it("asks for no more once another session is signed in, whose account the rest would go to", async () => {
+    setToken("the session the dataflow was opened in");
+    mockInstall.mockImplementation(async (dirNames: string[]) => {
+      setToken("the next one");
+      return { installedPackages: dirNames, importErrors: {} };
+    });
+    await ensure(both);
+    expect(mockInstall.mock.calls).toEqual([[[FAILS]]]);
+  });
+
+  it("the registry and an open catalog read the account again after each, a failed one too", async () => {
+    // A failed install takes its copy back out of the account, and the package
+    // that landed draws its nodes without waiting for the rest.
+    const order: string[] = [];
+    mockInstall.mockImplementation(async (dirNames: string[]) => {
+      order.push(`install ${dirNames[0]}`);
+      return oneFails(dirNames);
+    });
+    mockRefresh.mockImplementation(async () => { order.push("registry"); });
+    const catalogs = () => order.push("catalogs");
+    window.addEventListener(PACKAGE_CATALOG_REFRESH_EVENT, catalogs);
+    try {
+      await ensure(both);
+    } finally {
+      window.removeEventListener(PACKAGE_CATALOG_REFRESH_EVENT, catalogs);
+    }
+    expect(order).toEqual([
+      `install ${FAILS}`, "registry", "catalogs",
+      `install ${LANDS}`, "registry", "catalogs",
+    ]);
+  });
+
+  it("names every library that arrived broken, whichever package brought it", async () => {
+    mockInstall.mockImplementation(async ([dirName]: string[]) => ({
+      installedPackages: [dirName],
+      importErrors: dirName === FAILS ? { rasterio: "DLL load failed" } : { fiona: "no libgdal" },
+    }));
+    await ensure(both);
+    const [message, level] = mockShowToast.mock.calls.at(-1)!;
+    expect(level).toBe("error");
+    expect(message).toContain(`Installed ${FAILS}, ${LANDS}`);
+    expect(message).toContain("rasterio");
+    expect(message).toContain("fiona");
+  });
+});
+
+describe("useEnsureWorkflowDeps - the packages on their way in", () => {
+  /** Which of the two packages Curio says it is installing. Required here, not
+   *  imported, so the module's absence fails its tests alone. */
+  const beingInstalled = (): string[] => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { isBeingInstalled } = require("../../registry/installingPackages");
+    return ["a.b.c", "d.e.f"].filter((packageId) => isBeingInstalled(packageId));
+  };
+
+  /** A promise the test answers itself. */
+  function held<T>() {
+    let answer!: (value: T) => void;
+    let fail!: (reason: Error) => void;
+    const promise = new Promise<T>((resolve, reject) => { answer = resolve; fail = reject; });
+    return { promise, answer, fail };
+  }
+
+  let errors: jest.SpyInstance;
+  beforeEach(() => { errors = jest.spyOn(console, "error").mockImplementation(() => {}); });
+  afterEach(() => errors.mockRestore());
+
+  it("are marked from the open on, each until its own install has ended", async () => {
+    const check = held<{ packages: string[] }>();
+    const first = held<unknown>();
+    const second = held<unknown>();
+    mockCheck.mockReturnValue(check.promise);
+    mockInstall.mockImplementation(([dirName]: string[]) => (dirName === "a.b.c@1" ? first.promise : second.promise));
+
+    // Before the server says which are missing: no node of one says meanwhile
+    // that its package is missing.
+    await ensure({ dataflow: { packages: ["a.b.c@1", "d.e.f@2"] } });
+    expect(beingInstalled()).toEqual(["a.b.c", "d.e.f"]);
+
+    await act(async () => check.answer({ packages: ["a.b.c@1", "d.e.f@2"] }));
+    expect(beingInstalled()).toEqual(["a.b.c", "d.e.f"]);
+
+    await act(async () => first.fail(new Error("pip exploded")));
+    expect(beingInstalled()).toEqual(["d.e.f"]);
+
+    await act(async () => second.answer({ installedPackages: ["d.e.f@2"] }));
+    expect(beingInstalled()).toEqual([]);
+  });
+
+  it("end after the registry has read the account, so no card says between the two that the package is missing", async () => {
+    const atRefresh: string[][] = [];
+    mockCheck.mockResolvedValue({ packages: ["a.b.c@1"] });
+    mockRefresh.mockImplementation(async () => { atRefresh.push(beingInstalled()); });
+    await ensure({ dataflow: { packages: ["a.b.c@1"] } });
+    expect(atRefresh).toEqual([["a.b.c"]]);
+    expect(beingInstalled()).toEqual([]);
+  });
+
+  it.each([
+    ["the check fails", () => mockCheck.mockRejectedValue(new Error("404 route missing"))],
+    ["the account has them all", () => mockCheck.mockResolvedValue({ packages: [] })],
+    ["the registry cannot be read", () => {
+      mockCheck.mockResolvedValue({ packages: ["a.b.c@1"] });
+      mockRefresh.mockRejectedValue(new Error("registry hiccup"));
+    }],
+  ])("are none once %s", async (_label, given) => {
+    given();
+    await ensure({ dataflow: { packages: ["a.b.c@1", "d.e.f@2"] } });
+    expect(beingInstalled()).toEqual([]);
+  });
+
+  it("of two dataflows opened one after the other end each with its own", async () => {
+    const first = held<{ packages: string[] }>();
+    mockCheck.mockReturnValue(first.promise);
+    await ensure({ dataflow: { packages: ["a.b.c@1"] } });
+
+    // The second needs nothing: its end leaves the first's as they are.
+    mockCheck.mockResolvedValue({ packages: [] });
+    await ensure({ dataflow: { packages: ["a.b.c@1", "d.e.f@2"] } });
+    expect(beingInstalled()).toEqual(["a.b.c"]);
+
+    await act(async () => first.answer({ packages: [] }));
+    expect(beingInstalled()).toEqual([]);
   });
 });
 

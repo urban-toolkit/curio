@@ -5,7 +5,8 @@
  * the canvas writes nothing of it, since two writes of one text merge into
  * two copies, files no entry and leaves the dataflow as it was saved. On a
  * canvas bound to no doc, the canvas writes the code and files the change's
- * entry, named after the agent, with the code it replaced.
+ * entry, named after the agent, with the code it replaced. Each such write is
+ * marked, so code written again just as it was reaches the node's editor again.
  */
 import { renderHook } from "@testing-library/react";
 
@@ -33,7 +34,7 @@ function edits(doc: AppliedCodeDoc | null) {
         markDirtyRef: { current: markDirty },
         codeDocRef: { current: doc },
     }));
-    return { apply: result.current.applyNodeContent, setNodes, agentEditProv, markDirty };
+    return { apply: result.current.applyNodeContent, setNodes, agentEditProv, markDirty, node };
 }
 
 test("on a bound canvas the agent's code is not written here, and nothing is filed or left unsaved", () => {
@@ -50,4 +51,14 @@ test("on a canvas bound to no doc the code is written here, and its entry holds 
     expect(setNodes).toHaveBeenCalledTimes(1);
     expect(agentEditProv).toHaveBeenCalledWith("n", AFTER, "Node Builder", BEFORE);
     expect(markDirty).toHaveBeenCalled();
+});
+
+test("on a canvas bound to no doc, the same code written again is a new write for the node's editor", () => {
+    const { apply, setNodes, node } = edits({ bound: () => false });
+    apply("n", AFTER, "Node Builder");
+    apply("n", AFTER, "Node Builder");
+    const [first, again] = setNodes.mock.calls.map(([update]) => update([node])[0].data);
+    expect(first).toMatchObject({ code: AFTER, defaultCode: AFTER });
+    expect(again).toMatchObject({ code: AFTER, defaultCode: AFTER });
+    expect(again.codeWrite).toBeGreaterThan(first.codeWrite);
 });

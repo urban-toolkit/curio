@@ -1,6 +1,8 @@
 /**
- * autk-map colors a raster with one color scale, built once for the whole
- * raster (urban-toolkit/autark#118, in autk-map 5.0.0).
+ * autk-map colors a raster once, as it is drawn: with one color scale, built
+ * once for the whole raster (urban-toolkit/autark#118, in autk-map 5.0.0), and
+ * each of its distinct values once (urban-toolkit/autark#174, in the copy
+ * Curio vendors).
  *
  * autk-map 4.1.1 built a d3 scale for every cell, through autk-core's
  * `ColorMap.getColor`, which kept the page busy for seconds while a map drew a
@@ -8,9 +10,9 @@
  * build their scale with `ColorMap.buildInterpolator`: once per cell through
  * `getColor` in 4.1.1, once per raster through `getColorFunction` in
  * autark#118. autk-map 5 requires autk-core's package, so the builder is
- * spied on where autk-map calls it. The first tests count the scales
- * `loadRaster` builds on the build the app bundles; the others check that
- * every cell keeps the color `getColor` gives it.
+ * spied on where autk-map calls it. The first tests count the scales a raster
+ * takes, and the values colored, on the build the app bundles; the others check
+ * that every cell keeps the color `getColor` gives it.
  */
 import * as path from "path";
 
@@ -76,8 +78,27 @@ describe("autk-map's raster colors", () => {
         // From here on: the layer was made, and may have colored its raster then.
         const built = jest.spyOn(ColorMap, "buildInterpolator");
         layer.loadRaster(values);
+        // The cells are colored as the map reads their colors to draw them.
+        expect(layer.rasterData).toHaveLength(values.length * 4);
         expect({ cells: values.length, colorScalesBuilt: built.mock.calls.length })
             .toEqual({ cells: width * height, colorScalesBuilt: 1 });
+    });
+
+    test("a raster of few values, loaded in the default colors and again in its layer's, has each value colored once", () => {
+        const values = Float32Array.from({ length: 64 * 48 }, (_, i) => (i % 97 === 0 ? NaN : (i % 5) * 10));
+        const colored: number[] = [];
+        const build = ColorMap.getColorFunction.bind(ColorMap);
+        jest.spyOn(ColorMap, "getColorFunction").mockImplementation((...args: unknown[]) => {
+            const colorOf = build(...args);
+            return (value: number) => {
+                colored.push(value);
+                return colorOf(value);
+            };
+        });
+        const { layer } = rasterLayer(64, 48, values);
+        layer.loadRaster(values);
+        expect(layer.rasterData).toHaveLength(values.length * 4);
+        expect(colored.sort((a, b) => a - b)).toEqual([0, 10, 20, 30, 40]);
     });
 
     test.each(SIZES)("each cell of a %i by %i raster keeps the color getColor gives it", (width, height) => {
