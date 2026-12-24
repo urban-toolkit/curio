@@ -45,6 +45,8 @@ from utk_curio.backend.app.projects.schemas import ProjectCreate
 REAL_CATALOG = Path(__file__).resolve().parents[4] / "packages"
 UHVI_DIR = "ai.utk.uhvi@1"
 UHVI_TEMPLATE_REF = "ai.utk.uhvi/uhvi-load@1"
+#: A package neither an account nor the catalog has.
+NOWHERE_DIR = "curio.nowhere@1"
 
 
 def _auth(token):
@@ -687,6 +689,36 @@ class TestUninstallRefusesWhileNodesUseThePackage:
         assert resp.status_code == 409
         assert resp.get_json()["error"] == "1 node on this canvas uses ai.utk.uhvi@1. Delete it first."
 
+    def test_a_package_nobody_has_is_refused_by_a_type_that_names_no_major(
+        self, app, user_and_token, alice_project,
+    ):
+        """The store has no copy to read the type's major from: it means the
+        package the dataflow lists."""
+        user, _ = user_and_token
+        user_key = _user_key_for(user)
+        _with_nodes(user_key, alice_project, [{"id": "n1", "type": "curio.nowhere/missing-node"}],
+                    packages=[NOWHERE_DIR])
+
+        with pytest.raises(packages_services.PackageServiceError) as exc:
+            packages_services.uninstall_from_project(user_key, alice_project, NOWHERE_DIR)
+        assert exc.value.status == 409
+        assert str(exc.value) == "1 node on this canvas uses curio.nowhere@1. Delete it first."
+        assert projects_storage.read_spec(user_key, alice_project)["dataflow"]["packages"] == [NOWHERE_DIR]
+
+    def test_a_type_that_names_no_major_keeps_the_accounts_copy_alone(self, app, user_and_token, alice_project):
+        """The dataflow lists a second major, which nobody has: no node uses it."""
+        user, _ = user_and_token
+        user_key = _user_key_for(user)
+        packages_services.install_to_project(user_key, alice_project, UHVI_DIR)
+        _with_nodes(user_key, alice_project, [{"id": "n1", "type": "ai.utk.uhvi/uhvi-load"}],
+                    packages=[UHVI_DIR, "ai.utk.uhvi@2"])
+
+        result = packages_services.uninstall_from_project(user_key, alice_project, "ai.utk.uhvi@2")
+        assert result["packages"] == [UHVI_DIR]
+        with pytest.raises(packages_services.PackageServiceError) as exc:
+            packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
+        assert exc.value.status == 409
+
 
 # ---------------------------------------------------------------------------
 # Uninstalling from the store detaches the package from the lockfiles too
@@ -880,6 +912,22 @@ class TestModelRefsCountAsInUse:
         assert exc.value.status == 409
         assert f"1 node on this canvas uses {DDRNET_DIR}" in str(exc.value)
         assert DDRNET_DIR in projects_storage.read_spec(user_key, alice_project)["dataflow"]["packages"]
+
+    def test_remove_from_project_is_refused_while_a_node_is_bound_to_a_model_nobody_has(
+        self, app, user_and_token, alice_project,
+    ):
+        """The binding names no major, and the store has no copy to read one from."""
+        user, _ = user_and_token
+        user_key = _user_key_for(user)
+        nowhere_id = NOWHERE_DIR.partition("@")[0]
+        _with_nodes(user_key, alice_project, [_python_node("bound", bound=True, model_ref=nowhere_id, runs=nowhere_id)],
+                    packages=[NOWHERE_DIR])
+
+        with pytest.raises(packages_services.PackageServiceError) as exc:
+            packages_services.uninstall_from_project(user_key, alice_project, NOWHERE_DIR)
+        assert exc.value.status == 409
+        assert f"1 node on this canvas uses {NOWHERE_DIR}" in str(exc.value)
+        assert projects_storage.read_spec(user_key, alice_project)["dataflow"]["packages"] == [NOWHERE_DIR]
 
     def test_a_call_in_code_alone_keeps_no_model(self, app, user_and_token, alice_project):
         user, _ = user_and_token

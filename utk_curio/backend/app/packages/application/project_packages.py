@@ -381,9 +381,12 @@ def uninstall_from_project(
     # that reported success — the drawer showed the package installed again
     # on every reload with no explanation. Name the count instead.
     spec = projects_storage.read_spec(user_key, project_id)
-    users = referencing_nodes(
-        spec, dir_name, packages_store_reads._installed_majors_by_pkg(user_key), model_ids_in_code,
-    )
+    # A node type or a model ref that names no major means the account's copy
+    # of the package. With none there, it means the one being removed.
+    majors = packages_store_reads._installed_majors_by_pkg(user_key)
+    package_id, _, major = dir_name.partition("@")
+    majors.setdefault(package_id, [int(major)])
+    users = referencing_nodes(spec, dir_name, majors, model_ids_in_code)
     if users:
         one = len(users) == 1
         raise PackageServiceError(
