@@ -2,7 +2,8 @@
 catalog has, as when the dataflow comes from another Curio.
 
 * The Node Catalog drawer's In project tab has a row for it, as for every
-  package the tab counts.
+  package the tab counts. The row says that nobody has the package, with Remove
+  from project alone.
 * Nothing can install it, so opening the dataflow asks for no install and shows
   no notice, the first time and the next.
 * Remove from project, on its row, takes it off the dataflow's list for good.
@@ -34,6 +35,7 @@ from .utils import (
     api_json,
     node_locator,
     require_owner_view,
+    save_workflow_test_screenshot,
     stub_login_and_enter_workflow,
 )
 
@@ -144,6 +146,24 @@ def test_the_in_project_tab_has_a_row_for_every_package_it_counts(
     shown = _in_project(page, {"number": len(LISTED), "rows": LISTED})
     assert shown["number"] == len(shown["rows"]) and NOBODY_HAS in shown["rows"], (
         f"the In project tab counts {shown['number']} packages and lists {shown['rows']}"
+    )
+
+
+def test_its_row_says_that_nobody_has_it_and_offers_remove_alone(
+    app_frontend: "FrontendPage", current_server: str, page,
+):
+    _enter(page, app_frontend, current_server, prefix="nobody_row", node_type=PYTHON_TYPE)
+    drawer = _open_in_project(page)
+
+    row = drawer.locator(f'[data-pkg-dir="{NOBODY_HAS}"]')
+    expect(row).to_contain_text("Neither your account nor the catalog has this package.", timeout=30000)
+    expect(row).to_contain_text("curio.nowhere · v1")
+    buttons = row.get_by_role("button")
+    expect(buttons).to_have_text(["Remove from project"])
+    expect(buttons).to_be_enabled()
+    save_workflow_test_screenshot(
+        page, "package-nobody-has", test_name="in-project-row", fit_reactflow=False,
+        clip_selector=f'{DRAWER_ROOT} [data-pkg-dir="{NOBODY_HAS}"]', sweep_toasts=True,
     )
 
 

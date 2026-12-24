@@ -37,6 +37,7 @@ import {
   withPackageStarter,
 } from '../adapters/node';
 import { packagesApi } from '../services/packages';
+import type { PackagePayload } from '../services/packages';
 import { getToken } from '../utils/authApi';
 import { requestHeaders } from '../utils/requestHeaders';
 import {
@@ -49,6 +50,7 @@ import { loadIconRefs, resolveIconRef } from './iconRegistry';
 import {
   clearPackageNodes,
   registerNode,
+  setOwnersCopies,
   withSuspendedRegistryNotifications,
 } from './nodeRegistry';
 import type {
@@ -523,13 +525,13 @@ function dirNameOf(pkg: RawPackage): string {
  * `GET /api/packages/dataflows/<id>`, each marked `ownersCopy`. The canvas
  * draws their nodes as it does any other: an invited editor's runs use the
  * owner's copy, and a watcher's canvas has no Play for them, but for a chart,
- * a map or another that runs without its package (`UniversalNode`). None on
- * the account's own dataflow, and none when the listing fails.
+ * a map or another that runs without its package (`UniversalNode`). `null` on
+ * the account's own dataflow, and when the listing fails.
  */
-async function packagesOfTheOpenedDataflow(own: RawPackage[]): Promise<RawPackage[]> {
+async function packagesOfTheOpenedDataflow(own: RawPackage[]): Promise<RawPackage[] | null> {
   try {
     const opened = getOpenedFromLink();
-    if (!opened) return [];
+    if (!opened) return null;
     const { packages } = await packagesApi.listForDataflow(opened);
     const held = new Set(own.map(dirNameOf));
     return ((packages ?? []) as RawPackage[])
@@ -537,7 +539,7 @@ async function packagesOfTheOpenedDataflow(own: RawPackage[]): Promise<RawPackag
       .map((pkg) => ({ ...pkg, ownersCopy: true }));
   } catch (error) {
     console.warn('Failed to load the packages of the open dataflow:', error);
-    return [];
+    return null;
   }
 }
 
@@ -556,7 +558,8 @@ export async function loadInstalledPackages(): Promise<NodeDescriptor[]> {
       ? { packages: embedded.registry?.packages ?? [] }
       : await packagesApi.listInstalled();
     const own = (packages ?? []) as RawPackage[];
-    const filtered = embedded ? own : [...own, ...(await packagesOfTheOpenedDataflow(own))];
+    const owners = embedded ? null : await packagesOfTheOpenedDataflow(own);
+    const filtered = [...own, ...(owners ?? [])];
     const scope = getCurrentProjectPackages();
     // Behavior scripts are served from this account's own copies only.
     const scoped =
@@ -590,6 +593,7 @@ export async function loadInstalledPackages(): Promise<NodeDescriptor[]> {
     // Notify subscribers only after clear + register so React Flow keeps package node types wired.
     return withSuspendedRegistryNotifications(() => {
       clearPackageNodes();
+      setOwnersCopies(owners as PackagePayload[] | null);
       return registerPackageTemplates(filtered);
     });
   } catch (error) {

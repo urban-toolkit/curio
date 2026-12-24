@@ -32,15 +32,18 @@ def check_workflow_deps(user_key: str, packages: list) -> dict:
     from under it), each looked for where its install put it
     (``provisioning.missing_libraries``), OR a package it needs
     (``dependencies.packages``) is not in the store: installing it brings that
-    package. A dep of node code that is installed at a satisfying version and
-    still does not import is reported apart from ``packages`` as ``broken``,
-    because reinstalling does not fix that.
+    package. One that neither the store nor the shared catalog has is left out,
+    since nothing can install it. While the catalog's folder is missing or
+    cannot be read it stays in, and its install says why it failed. A dep of
+    node code that is installed at a satisfying version and still does not
+    import is reported apart from ``packages`` as ``broken``, because
+    reinstalling does not fix that.
     Returns ``{"packages": [...], "broken": [...]}``.
     """
     wanted = [
         dn for dn in packages if isinstance(dn, str) and PACKAGE_DIR_RE.match(dn)
     ]
-    # Read only for a package whose needed package the store lacks.
+    # Read only for a package the store lacks, or one that needs such a package.
     catalog = packages_dependencies.catalog()
     # Store membership + declared deps in ONE seed-lock hold (memo dev/99);
     # the pip presence probes run after release.
@@ -64,7 +67,8 @@ def check_workflow_deps(user_key: str, packages: list) -> dict:
     finds = packages_provisioning.node_code_finds(user_key)
     for dir_name in wanted:
         if dir_name not in in_store:
-            need.add(dir_name)
+            if not catalog.lacks(dir_name):
+                need.add(dir_name)
             continue
         # Installed in the store - flag only if a declared dep went missing.
         missing = packages_provisioning.missing_libraries(

@@ -2,10 +2,10 @@ import { isPackageDir } from './packageKeys';
 
 /**
  * The packages Curio is installing by itself: those a dataflow lists, from the
- * moment it opens until each is in the account or its install has failed
- * (`useEnsureWorkflowDeps`). A node of one says so on its card
- * (`UnresolvedNode`), and the catalog drawer offers no Install of it, which
- * would run beside the one under way.
+ * moment it opens until each is in the account, its install has failed or the
+ * check finds none to make (`useEnsureWorkflowDeps`). A node of one says so on
+ * its card (`UnresolvedNode`), and so does its card in the catalog drawer, in
+ * place of an Install that would run beside the one under way.
  */
 const batches = new Set<Set<string>>();
 const listeners = new Set<() => void>();

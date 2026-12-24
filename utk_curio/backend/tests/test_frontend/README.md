@@ -808,7 +808,8 @@ Other things that surprise people here:
   fresh project's Node and Data drawers therefore offer `Add to project`, even
   though `.curio/users/*/packages/` persists across runs. A package the
   lockfile names and the store lacks, as after an install that failed, has
-  `Install` beside `Remove from project`. Its Agent Catalog
+  `Install` beside `Remove from project`; one the catalog lacks too has a row
+  that says so, with `Remove from project` alone. Its Agent Catalog
   drawer offers `Remove from project` on every card: each new dataflow starts
   with the seven agents, so a test about adding one first takes it out through
   the API (`DELETE /api/agents/projects/<id>/<coord>`, or

@@ -28,7 +28,9 @@ interface DataflowSpec {
  * Each package is asked for on its own, so one that cannot be installed keeps
  * no other out, and what the page shows of a package follows as soon as it is
  * in or has failed: its nodes, whose cards say meanwhile that it is being
- * installed (`registry/installingPackages`), and an open catalog drawer.
+ * installed (`registry/installingPackages`), and an open catalog drawer. Those
+ * the check does not name, in the account already or in neither the account
+ * nor the catalog, stop saying so as soon as it answers.
  *
  * Call this whenever a dataflow is loaded through a deliberate user action
  * (opening your own project, importing a workflow file, generating one from
@@ -65,6 +67,10 @@ export function useEnsureWorkflowDeps() {
         } catch (err) {
           console.error("Workflow dependency check failed:", err);
           return;
+        }
+        // Nothing is installed for the others, however long these take.
+        for (const dirName of packages) {
+          if (!needed.includes(dirName)) doneInstalling(dirName);
         }
 
         // Installed, version-satisfying, and still not importable — a wheel

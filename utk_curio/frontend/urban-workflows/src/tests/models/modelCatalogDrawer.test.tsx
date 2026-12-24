@@ -3,8 +3,9 @@
  * model packages (kind `model`) through the same services, with the same tabs,
  * Add, Remove, Import and restart notice. The Node Catalog drawer lists none of
  * them. A package the dataflow lists and the account does not have, as after an
- * install that failed, offers Install beside Remove, in either catalog. And a
- * model dropped from a card onto a node.
+ * install that failed, offers Install beside Remove, in either catalog. One the
+ * catalog lacks too has a row that says so. Someone else's dataflow offers no
+ * Remove. And a model dropped from a card onto a node.
  *
  * The drop itself is handled in `NodeContainer` (components/styles.tsx), which
  * needs the whole provider stack to render (see nodeContainerBorder.test.tsx).
@@ -25,7 +26,10 @@ import { MemoryRouter } from "react-router-dom";
 import { ModelCatalogDrawer } from "../../components/models/catalog/ModelCatalogDrawer";
 import { NodeCatalogDrawer } from "../../components/packages/publishing/NodeCatalogDrawer";
 import { ModelCatalogDrawerProvider, useModelCatalogDrawer } from "../../providers/modelCatalog";
+import { startInstalling } from "../../registry/installingPackages";
 import { clearPackageNodes, registerNode } from "../../registry/nodeRegistry";
+import { setCurrentProjectPackages } from "../../registry/projectPackagesStore";
+import { registryLoadSettled, registryLoadStarted } from "../../registry/registryReadiness";
 import type { NodeDescriptor } from "../../registry/types";
 import {
   builtinPackage,
@@ -91,6 +95,8 @@ jest.mock("../../registry/projectPackagesStore", () => ({
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const packages = require("../../services/packages");
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const nodeRegistry = require("../../registry/nodeRegistry");
 
 const SRC = path.resolve(__dirname, "../..");
 const read = (rel: string) => fs.readFileSync(path.join(SRC, rel), "utf8");
@@ -119,6 +125,12 @@ function renderModelDrawer() {
     </MemoryRouter>,
   );
 }
+
+const nodeDrawer = () => (
+  <MemoryRouter>
+    <NodeCatalogDrawer presented onRequestClose={jest.fn()} onExitComplete={jest.fn()} />
+  </MemoryRouter>
+);
 
 function card(root: string, dirName: string): HTMLElement | null {
   return document.querySelector(`${root} article[data-pkg-dir="${dirName}"]`);
@@ -586,8 +598,6 @@ describe("a package the dataflow lists and the account does not have", () => {
   });
 
   test("Curio installing it by itself is no time for Install, which is there once that has failed", async () => {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { startInstalling } = require("../../registry/installingPackages");
     const done = startInstalling([DEEP_UMBRA]);
     renderModelDrawer();
     const deepUmbra = await modelCard(DEEP_UMBRA);
@@ -595,6 +605,41 @@ describe("a package the dataflow lists and the account does not have", () => {
     expect(button(deepUmbra, "Remove from project")).toBeEnabled();
     act(() => done());
     expect(button(deepUmbra, "Install")).toBeEnabled();
+  });
+
+  test.each(["Browse all", "In project"] as const)("%s says Installing… meanwhile, on that one alone", async (name) => {
+    const done = startInstalling([DEEP_UMBRA]);
+    renderModelDrawer();
+    await modelCard(DDRNET);
+    fireEvent.click(tab(name));
+    const deepUmbra = await modelCard(DEEP_UMBRA);
+    const said = within(deepUmbra).getAllByRole("button").map((each) => each.textContent);
+    expect(said.slice(-2)).toEqual(["Installing…", "Remove from project"]);
+    expect(button(deepUmbra, "Installing…")).toBeDisabled();
+    expect(button(await modelCard(DDRNET), "Installing…")).toBeNull();
+    act(() => done());
+    expect(button(deepUmbra, "Installing…")).toBeNull();
+  });
+
+  test("Remove says that nothing else changes, unless Curio is installing it meanwhile", async () => {
+    const done = startInstalling([DEEP_UMBRA]);
+    renderModelDrawer();
+    const deepUmbra = await modelCard(DEEP_UMBRA);
+    const question = async () => {
+      fireEvent.click(button(deepUmbra, "Remove from project")!);
+      return screen.findByRole("dialog", { name: "Remove Deep Umbra (accumulated shadows)?" });
+    };
+    const meanwhile = await question();
+    expect(meanwhile).toHaveTextContent("it is also deleted from your account");
+    fireEvent.click(within(meanwhile).getByRole("button", { name: "Cancel" }));
+
+    act(() => done());
+    mockApi.usage.mockClear();
+    const asked = await question();
+    expect(asked).toHaveTextContent("Your account has no copy of it, so nothing else changes.");
+    expect(asked).not.toHaveTextContent("deleted from your account");
+    // No code stops working with a copy that is not there.
+    expect(mockApi.usage).not.toHaveBeenCalled();
   });
 
   test("a package that reached the account while the drawer is open offers no Install", async () => {
@@ -613,12 +658,324 @@ describe("a package the dataflow lists and the account does not have", () => {
     expect(button(await modelCard(DEEP_UMBRA), "Install")).toBeNull();
   });
 
+  test.each(["Browse all", "In project"] as const)(
+    "%s of someone else's dataflow lists it with the others, and only its owner takes any of them off",
+    async (name) => {
+      mockViewerMode = "shared";
+      renderModelDrawer();
+      await modelCard(DDRNET);
+      expect(tab("In project")).toHaveTextContent(/^In project2$/);
+      fireEvent.click(tab(name));
+      expect(button(await modelCard(DEEP_UMBRA), "View details")).toBeEnabled();
+      expect(card(MODEL_DRAWER, DDRNET)).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Remove from project" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+    },
+  );
+
   test("a package whose copy in the account is an older one keeps Update", async () => {
     mockApi.listInstalled.mockResolvedValue(accountHas(deepUmbraPackage({ version: "0.9.0" })));
     renderModelDrawer();
     const deepUmbra = await modelCard(DEEP_UMBRA);
     expect(button(deepUmbra, "Update")).toBeEnabled();
     expect(button(deepUmbra, "Install")).toBeNull();
+  });
+});
+
+describe("a package the dataflow lists and neither the account nor the catalog has", () => {
+  // As in a dataflow someone shared whose package they never did. The In
+  // project tab counted it and had no row for it.
+  const NOISE_MAP = "citylab.noise-map@1";
+  const RASTERIZATION = "curio.rasterization@1";
+  const BUILTIN = "curio.builtin@1";
+  const NOT_THE_ACCOUNT = "Neither your account nor the catalog has this package.";
+  const NOT_THE_OWNER = "Neither the dataflow's owner nor the catalog has this package.";
+
+  let warnings: jest.SpyInstance;
+  beforeEach(() => {
+    mockLockfile = [RASTERIZATION, NOISE_MAP];
+    // The registry has read the account's packages, as on a canvas that is open.
+    registryLoadStarted();
+    registryLoadSettled();
+    warnings = jest.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    act(() => {
+      clearPackageNodes();
+      nodeRegistry.setOwnersCopies?.(null);
+    });
+    warnings.mockRestore();
+  });
+
+  /** The Node Catalog drawer on its In project tab, once its listings are read. */
+  async function openInProject() {
+    const drawer = render(nodeDrawer());
+    await waitFor(() => expect(card(NODE_DRAWER, BUILTIN)).not.toBeNull());
+    fireEvent.click(tab("In project"));
+    return drawer;
+  }
+
+  /** The packages of the open tab's cards, in their order. */
+  const rows = () =>
+    Array.from(document.querySelectorAll(`${NODE_DRAWER} article`), (each) => each.getAttribute("data-pkg-dir"));
+  const row = () => card(NODE_DRAWER, NOISE_MAP)!;
+  const buttons = (each: HTMLElement) =>
+    within(each).queryAllByRole("button").map((one) => one.getAttribute("aria-label") ?? one.textContent);
+
+  /** The registry holds a node of the package: the account's copy, or its owner's. */
+  const registerNoiseMap = (says: { ownersCopy?: boolean } = {}) =>
+    registerNode({
+      id: "citylab.noise-map/levels@1",
+      label: "Noise levels",
+      category: "computation",
+      source: "package",
+      package: {
+        packageId: "citylab.noise-map", major: 1, version: "1.4.0", name: "City noise", publisher: "City Lab", ...says,
+      },
+    } as unknown as NodeDescriptor);
+  /** The registry has read what someone else's dataflow uses of its owner's packages: *rows*. */
+  const ownerHas = (...rows: unknown[]) => nodeRegistry.setOwnersCopies?.(rows);
+
+  /** The question its row's Remove asks. */
+  const askToRemove = () => {
+    fireEvent.click(within(row()).getByRole("button", { name: "Remove from project" }));
+    return screen.findByRole("dialog", { name: "Remove Noise Map?" });
+  };
+  const confirm = (question: HTMLElement) =>
+    act(async () => {
+      fireEvent.click(within(question).getByRole("button", { name: "Remove" }));
+    });
+
+  test("has a row that says so, with Remove alone, as the tab counts it", async () => {
+    await openInProject();
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    expect(tab("In project")).toHaveTextContent(/^In project3$/);
+    expect(within(row()).getByRole("heading", { name: "Noise Map" })).toBeInTheDocument();
+    expect(within(row()).getByText("citylab.noise-map · v1")).toBeInTheDocument();
+    expect(within(row()).getByText(NOT_THE_ACCOUNT)).toBeInTheDocument();
+    expect(buttons(row())).toEqual(["Remove from project"]);
+    expect(within(row()).getByRole("button")).toBeEnabled();
+    expect(row()).not.toHaveAttribute("draggable");
+    expect(document.querySelectorAll(`[data-pkg-dir="${NOISE_MAP}"]`)).toHaveLength(1);
+  });
+
+  test("the Model Catalog neither counts nor lists it: that is the Node Catalog's to say", async () => {
+    mockLockfile = ["model.curio.ddrnet23-slim@1", NOISE_MAP];
+    renderModelDrawer();
+    await modelCard("model.curio.ddrnet23-slim@1");
+    expect(tab("In project")).toHaveTextContent(/^In project1$/);
+    fireEvent.click(tab("In project"));
+    expect(card(MODEL_DRAWER, "model.curio.ddrnet23-slim@1")).not.toBeNull();
+    expect(card(MODEL_DRAWER, NOISE_MAP)).toBeNull();
+  });
+
+  test("on someone else's dataflow the row says it of the owner, and no card of either tab has Remove", async () => {
+    // Rasterization is in the catalog and not in this account.
+    mockViewerMode = "shared";
+    mockApi.listInstalled.mockResolvedValue({ packages: [builtinPackage()] });
+    ownerHas();
+    await openInProject();
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    expect(tab("In project")).toHaveTextContent(/^In project3$/);
+    expect(row()).toHaveTextContent(NOT_THE_OWNER);
+    expect(buttons(row())).toEqual([]);
+    expect(buttons(card(NODE_DRAWER, RASTERIZATION)!)).toEqual(["View Rasterization details", "View details"]);
+
+    fireEvent.click(tab("Browse all"));
+    expect(rows()).toContain(RASTERIZATION);
+    expect(screen.queryByRole("button", { name: "Remove from project" })).toBeNull();
+  });
+
+  test("on someone else's dataflow one its owner has is an ordinary card, once the registry has it", async () => {
+    mockViewerMode = "shared";
+    registryLoadStarted();
+    await openInProject();
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION]);
+
+    act(() => {
+      registerNoiseMap({ ownersCopy: true });
+      registryLoadSettled();
+    });
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    expect(within(row()).getByRole("heading", { name: "City noise" })).toBeInTheDocument();
+    expect(within(row()).getByText("City Lab · v1.4.0 · computation · 1 node")).toBeInTheDocument();
+    expect(row()).not.toHaveTextContent("Neither");
+    // No listing says more of it, so it has no details to open.
+    expect(buttons(row())).toEqual(["View City noise details"]);
+    expect(within(row()).getByRole("button")).toBeDisabled();
+  });
+
+  test("on someone else's dataflow one of its owner's that defines no node is an ordinary card too", async () => {
+    // A package of modules alone: no node of the registry names it.
+    mockViewerMode = "shared";
+    ownerHas(rasterizationPackage({
+      packageId: "citylab.noise-map", dirName: NOISE_MAP, name: "City noise", publisher: "City Lab", version: "1.4.0",
+      templates: [],
+    }));
+    await openInProject();
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    expect(within(row()).getByText("City Lab · v1.4.0 · package · 0 nodes")).toBeInTheDocument();
+    expect(row()).not.toHaveTextContent("Neither");
+  });
+
+  test("on someone else's dataflow no row says so while its owner's packages have not been read", async () => {
+    // As after a read of them that failed.
+    mockViewerMode = "shared";
+    await openInProject();
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION]);
+    act(() => ownerHas());
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    expect(row()).toHaveTextContent(NOT_THE_OWNER);
+    act(() => nodeRegistry.setOwnersCopies(null));
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION]);
+  });
+
+  test("one that has reached the account since the listing is an ordinary card", async () => {
+    await openInProject();
+    // The owner's copy of a dataflow that was left is none of the account's.
+    act(() => registerNoiseMap({ ownersCopy: true }));
+    expect(row()).toHaveTextContent(NOT_THE_ACCOUNT);
+
+    act(() => registerNoiseMap());
+    expect(row()).toHaveTextContent("City Lab · v1.4.0");
+    expect(row()).not.toHaveTextContent(NOT_THE_ACCOUNT);
+    expect(buttons(row())).toEqual(["View City noise details", "Remove from project"]);
+  });
+
+  test("a search finds the row by its name and by its id, and leaves it out otherwise", async () => {
+    await openInProject();
+    const search = (text: string) => {
+      fireEvent.change(screen.getByPlaceholderText("Search packages, publishers, tags…"), { target: { value: text } });
+      return rows();
+    };
+    expect(search("noise m")).toEqual([NOISE_MAP]);
+    expect(search("citylab")).toEqual([NOISE_MAP]);
+    expect(search("raster")).toEqual([RASTERIZATION]);
+    expect(search("nothing of the kind")).toEqual([]);
+    expect(screen.getByText("No packages match the current filters.")).toBeInTheDocument();
+    expect(tab("In project")).toHaveTextContent(/^In project3$/);
+  });
+
+  test.each(["catalog", "listInstalled"] as const)("no row says so while %s is still to be read", async (listing) => {
+    const answer = await mockApi[listing]();
+    let read!: (answer: unknown) => void;
+    mockApi[listing].mockReturnValue(new Promise((resolve) => { read = resolve; }));
+    render(nodeDrawer());
+    await act(async () => { fireEvent.click(tab("In project")); });
+    expect(rows()).toEqual([]);
+
+    await act(async () => read(answer));
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+  });
+
+  test("no row says so when the listings cannot be read: the drawer says that", async () => {
+    const answer = await mockApi.catalog();
+    const failed = () => screen.queryByText("Couldn't load catalog: no network");
+    mockApi.catalog.mockRejectedValue(new Error("no network"));
+    render(nodeDrawer());
+    fireEvent.click(tab("In project"));
+    await waitFor(() => expect(failed()).toBeInTheDocument());
+    expect(rows()).toEqual([]);
+
+    mockApi.catalog.mockResolvedValue(answer);
+    await act(async () => packages.notifyPackageCatalogRefresh());
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss error" }));
+    mockApi.catalog.mockRejectedValue(new Error("no network"));
+    await act(async () => packages.notifyPackageCatalogRefresh());
+    expect(failed()).toBeInTheDocument();
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION]);
+  });
+
+  test("one just listed waits for the registry, and a row that is there stays as it reads again", async () => {
+    // An agent's install and a node saved as a package put the package on the
+    // list as the registry starts to read the account.
+    mockLockfile = [RASTERIZATION];
+    await openInProject();
+    mockLockfile = [RASTERIZATION, NOISE_MAP];
+    act(() => registryLoadStarted());
+    expect(tab("In project")).toHaveTextContent(/^In project3$/);
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION]);
+
+    act(() => registryLoadSettled());
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    act(() => registryLoadStarted());
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    act(() => registryLoadSettled());
+  });
+
+  test("one being imported is never said to be missing before the account is listed again", async () => {
+    const imported = rasterizationPackage({ packageId: "citylab.noise-map", dirName: NOISE_MAP, name: "City noise" });
+    mockLockfile = [RASTERIZATION];
+    mockApi.uploadArchive.mockResolvedValue({ package: imported });
+    mockApi.installToProject.mockResolvedValue({ packages: [RASTERIZATION, NOISE_MAP] });
+    (setCurrentProjectPackages as jest.Mock).mockImplementationOnce((dirNames: string[]) => {
+      mockLockfile = dirNames;
+    });
+    const drawer = await openInProject();
+    let listed!: (rows: unknown) => void;
+    mockApi.listInstalled.mockReturnValue(new Promise((resolve) => { listed = resolve; }));
+
+    const input = document.querySelector(`${NODE_DRAWER} input[type="file"]`) as HTMLInputElement;
+    await act(async () => {
+      fireEvent.change(input, { target: { files: [new File(["zip"], "noise-map.curio.zip")] } });
+    });
+    await waitFor(() => expect(mockApi.listInstalled).toHaveBeenCalledTimes(2));
+    drawer.rerender(nodeDrawer());
+    expect(tab("In project")).toHaveTextContent(/^In project3$/);
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION]);
+
+    await act(async () => listed({ packages: [builtinPackage(), rasterizationPackage(), imported] }));
+    expect(rows()).toEqual([BUILTIN, RASTERIZATION, NOISE_MAP]);
+    expect(row()).toHaveTextContent("City noise");
+    expect(row()).not.toHaveTextContent("Neither");
+  });
+
+  test("while Curio looks for it, as the dataflow opens, the row is the same", async () => {
+    // Curio installs from the catalog alone: there is no install to wait for.
+    const done = startInstalling([NOISE_MAP]);
+    await openInProject();
+    const meanwhile = row().textContent;
+    act(() => done());
+    expect(meanwhile).toContain(NOT_THE_ACCOUNT);
+    expect(meanwhile).toBe(row().textContent);
+  });
+
+  test("Remove says that nothing else changes, and takes it off the dataflow's list", async () => {
+    let removed!: (result: unknown) => void;
+    mockApi.uninstallFromProject.mockReturnValue(new Promise((resolve) => { removed = resolve; }));
+    await openInProject();
+    const question = await askToRemove();
+    expect(question).toHaveTextContent("Remove Noise Map (citylab.noise-map@1) from this project?");
+    expect(question).toHaveTextContent("Your account has no copy of it, so nothing else changes.");
+    expect(question).not.toHaveTextContent("deleted from your account");
+    expect(mockApi.uninstallFromProject).not.toHaveBeenCalled();
+
+    await confirm(question);
+    await waitFor(() => expect(mockApi.uninstallFromProject).toHaveBeenCalledWith("p1", NOISE_MAP));
+    expect(within(row()).getByRole("button", { name: "Remove from project" })).toBeDisabled();
+    await act(async () => removed({ packages: [RASTERIZATION] }));
+    expect(mockShowToast).toHaveBeenCalledWith("Removed Noise Map from this project.", "success");
+  });
+
+  test("Remove of a package the account has says what may go with it", async () => {
+    await openInProject();
+    fireEvent.click(within(card(NODE_DRAWER, RASTERIZATION)!).getByRole("button", { name: "Remove from project" }));
+    const question = await screen.findByRole("dialog", { name: "Remove Rasterization?" });
+    expect(question).toHaveTextContent(
+      "If no other dataflow uses it and no other package needs it, it is also deleted from your account",
+    );
+    expect(question).not.toHaveTextContent("Your account has no copy of it");
+  });
+
+  test("a Remove refused while a node uses it says why, and leaves the row", async () => {
+    const why = "1 node on this canvas uses citylab.noise-map@1. Delete it first.";
+    mockApi.uninstallFromProject.mockRejectedValue(Object.assign(new Error("HTTP 409"), { body: { error: why } }));
+    await openInProject();
+    await confirm(await askToRemove());
+    expect(await screen.findByText(`Couldn't remove Noise Map: ${why}`)).toBeInTheDocument();
+    expect(within(row()).getByRole("button", { name: "Remove from project" })).toBeEnabled();
   });
 });
 

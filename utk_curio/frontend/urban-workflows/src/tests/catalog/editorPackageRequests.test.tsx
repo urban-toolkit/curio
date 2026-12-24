@@ -7,6 +7,8 @@
  *   account and asks her;
  * - his drop of the card of a package her dataflow does not use makes its node
  *   at once and asks her, naming the node;
+ * - his drawers take no package off her dataflow, and say which one of those it
+ *   lists neither she nor the catalog has;
  * - a model of his dropped on a node is the model package its card names;
  * - alice's Node Catalog drawer shows his request on the review card an
  *   agent's package install has: its name, version, publisher and what it may
@@ -66,8 +68,9 @@ import { PackageMetaHeader } from "../../components/packages/editing/PackageMeta
 import { DatasetCatalogDrawerProvider } from "../../providers/datasetCatalog";
 import { PackagePaletteProvider } from "../../providers/packages/PackagePaletteContext";
 import { clearCurrentProject, setCurrentProject } from "../../registry/projectPackagesStore";
+import { registryLoadSettled, registryLoadStarted } from "../../registry/registryReadiness";
 import { invalidateDatasetCatalogCache } from "../../services/datasetCatalog";
-import { endModelCardDrag, writeModelCardDrag, type PackagePayload } from "../../services/packages";
+import { endModelCardDrag, writeModelCardDrag, type PackageKind, type PackagePayload } from "../../services/packages";
 import { template } from "../_support/modelPackages";
 
 const ALICES = "alices-dataflow";
@@ -109,7 +112,7 @@ const BUS_MODEL = row({
   name: "Bus model",
   kind: "model",
   templates: [template({ id: "test.bus-model/run@1", templateId: "run", label: "Run" })],
-  model: { type: "node-regression", runtime: "onnx", entry: "models/w.onnx" },
+  model: { type: "node-regression", runtime: "onnx", entry: "models/w.onnx", labels: [], sizeBytes: 0, license: "MIT" },
 });
 /** bob's request for his package, as the server lists it. */
 const BOBS_REQUEST = {
@@ -193,15 +196,30 @@ function writes(): string[] {
   return sent.filter((request) => request.method !== "GET").map((request) => `${request.method} ${request.path}`);
 }
 
-/** The canvas's Node Catalog drawer, open, inside the provider that reads the requests. */
-function openNodeDrawer() {
+/** The canvas's Node Catalog drawer, or its Model Catalog's, open, inside the
+ *  provider that reads the requests. */
+function openNodeDrawer(packageKind: PackageKind = "node") {
   return render(
     <MemoryRouter>
       <DatasetCatalogDrawerProvider>
-        <NodeCatalogDrawer presented onRequestClose={() => undefined} onExitComplete={() => undefined} />
+        <NodeCatalogDrawer
+          presented
+          onRequestClose={() => undefined}
+          onExitComplete={() => undefined}
+          packageKind={packageKind}
+        />
       </DatasetCatalogDrawerProvider>
     </MemoryRouter>,
   );
+}
+
+/** The card of *dirName* in the open drawer, once it is there. */
+function cardOf(dirName: string): Promise<HTMLElement> {
+  return waitFor(() => {
+    const found = document.querySelector(`article[data-pkg-dir="${dirName}"]`);
+    expect(found).not.toBeNull();
+    return found as HTMLElement;
+  });
 }
 
 describe("bob's own package asks alice", () => {
@@ -286,6 +304,46 @@ describe("bob's own package asks alice", () => {
     } finally {
       endModelCardDrag();
     }
+  });
+});
+
+describe("the packages alice's dataflow lists, in bob's drawers", () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const nodeRegistry = require("../../registry/nodeRegistry");
+  afterEach(() => nodeRegistry.setOwnersCopies?.(null));
+  const inProject = () => fireEvent.click(screen.getByRole("button", { name: /^In project/ }));
+
+  test("one that neither she nor the catalog has says so, and he can still ask her to add one of his", async () => {
+    on("editor");
+    mockFlow = { ...mockFlow, packages: ["test.tram-map@1"] };
+    // The registry has read both accounts, and her store has none of it.
+    registryLoadStarted();
+    nodeRegistry.setOwnersCopies?.([]);
+    registryLoadSettled();
+    const view = openNodeDrawer();
+    expect(within(await cardOf(BUS_DIR)).getByRole("button", { name: "Add to project" })).toBeEnabled();
+
+    inProject();
+    const tramMap = await cardOf("test.tram-map@1");
+    expect(within(tramMap).getByRole("heading", { name: "Tram Map" })).toBeInTheDocument();
+    expect(tramMap).toHaveTextContent("Neither the dataflow's owner nor the catalog has this package.");
+    expect(within(tramMap).queryByRole("button")).toBeNull();
+    view.unmount();
+  });
+
+  test.each([
+    ["Node", "node", BUS_DIR],
+    ["Model", "model", MODEL_DIR],
+  ] as const)("his %s Catalog offers no Remove in either tab: only she takes one off", async (_name, kind, dirName) => {
+    on("editor");
+    mockFlow = { ...mockFlow, packages: [BUS_DIR, MODEL_DIR] };
+    const view = openNodeDrawer(kind);
+    await cardOf(dirName);
+    expect(screen.queryByRole("button", { name: "Remove from project" })).toBeNull();
+    inProject();
+    expect(within(await cardOf(dirName)).getByRole("button", { name: "View details" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Remove from project" })).toBeNull();
+    view.unmount();
   });
 });
 

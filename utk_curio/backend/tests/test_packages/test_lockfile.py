@@ -659,7 +659,7 @@ class TestUninstallRefusesWhileNodesUseThePackage:
         with pytest.raises(packages_services.PackageServiceError) as exc:
             packages_services.uninstall_from_project(user_key, alice_project, UHVI_DIR)
         assert exc.value.status == 409
-        assert "2 nodes on this canvas use ai.utk.uhvi@1 — delete them first" in str(exc.value)
+        assert str(exc.value) == "2 nodes on this canvas use ai.utk.uhvi@1. Delete them first."
 
     def test_after_the_nodes_go_the_uninstall_succeeds(self, app, user_and_token, alice_project):
         user, _ = user_and_token
@@ -685,7 +685,7 @@ class TestUninstallRefusesWhileNodesUseThePackage:
             f"/api/packages/projects/{alice_project}/{UHVI_DIR}", headers=_auth(token),
         )
         assert resp.status_code == 409
-        assert "delete it first" in resp.get_json()["error"]
+        assert resp.get_json()["error"] == "1 node on this canvas uses ai.utk.uhvi@1. Delete it first."
 
 
 # ---------------------------------------------------------------------------
@@ -699,11 +699,10 @@ def test_uninstall_detaches_the_package_from_every_project(
 
     Deleting a package from the user store used to leave every dataflow that
     had installed it naming a package that is no longer there. The canvas
-    reinstalls anything in the lockfile it cannot find (``useEnsureWorkflowDeps``),
-    so reopening that dataflow retried an install that cannot succeed and
-    ended in "Could not install <coordinate>" -- every time, for good. It
-    also broke the next sideload of the same archive, which is how the e2e
-    package roundtrip started failing under load.
+    installs what the lockfile names, the store lacks and the catalog has
+    (``useEnsureWorkflowDeps``), so opening that dataflow would bring the
+    package back into the account. It also broke the next sideload of the same
+    archive, which is how the e2e package roundtrip started failing under load.
     """
     user, token = user_and_token
     user_key = _user_key_for(user)

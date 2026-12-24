@@ -13,6 +13,16 @@ export function packageInitial(name: string): string {
   return trimmed.slice(0, 2).toUpperCase();
 }
 
+/** A readable name for a package id: `curio.weather` -> `Weather`. */
+export function packageNameFromId(packageId: string): string {
+  const tail = packageId.split(".").pop() || packageId;
+  return tail
+    .split("-")
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(" ");
+}
+
 /**
  * Returns the primary human-readable category for a package.
  * Collapses all "vis*" categories to a single "vis" label.

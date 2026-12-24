@@ -7,6 +7,8 @@
  * a signed-in account keep today's behavior: the save creates the dataflow and
  * the action goes on. An Add's review shows at once and waits for that save,
  * or for a dataflow still opening, with its confirm off until the id comes.
+ * In project has a row with Remove of each package the dataflow lists, for all
+ * three: of one the account lacks, and of one the catalog lacks too.
  *
  * The harness is modelCatalogDrawer.test.tsx's, with a dataflow that has no id.
  */
@@ -18,6 +20,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ModelCatalogDrawer } from "../../components/models/catalog/ModelCatalogDrawer";
 import { NodeCatalogDrawer } from "../../components/packages/publishing/NodeCatalogDrawer";
 import { UserContext } from "../../providers/userContext";
+import { registryLoadSettled, registryLoadStarted } from "../../registry/registryReadiness";
 import type { UserData } from "../../utils/authApi";
 import {
   builtinPackage,
@@ -56,7 +59,8 @@ const mockShowToast = jest.fn();
 jest.mock("../../providers/ToastProvider", () => ({
   useToastContext: () => ({ showToast: mockShowToast }),
 }));
-const mockLockfile = ["curio.rasterization@1", "model.curio.ddrnet23-slim@1"];
+const LISTED = ["curio.rasterization@1", "model.curio.ddrnet23-slim@1"];
+let mockLockfile = LISTED;
 // What every Add, Remove and Import asks first on a dataflow with no id: the
 // dataflow made, as its first save would make it, and its id.
 const mockEnsureProjectId = jest.fn();
@@ -189,6 +193,24 @@ async function importArchive(root: string) {
   });
 }
 
+/** The Node Catalog drawer's In project tab on a dataflow that lists a package
+ *  the account lacks and the catalog has, and one that nobody has. */
+async function openInProjectAs(value: UserContextValue) {
+  mockLockfile = ["curio.rasterization@1", "citylab.noise-map@1"];
+  mockApi.listInstalled.mockResolvedValue({ packages: [builtinPackage()] });
+  registryLoadStarted();
+  registryLoadSettled();
+  renderNodeDrawerAs(value);
+  await waitFor(() => expect(card(NODE_DRAWER, "curio.rasterization@1")).not.toBeNull());
+  fireEvent.click(tab("In project"));
+}
+
+/** What the card of *dirName* offers to do. */
+function actionsOf(dirName: string): Array<string | null> {
+  const offered = within(card(NODE_DRAWER, dirName)!).getAllByRole("button", { name: /^(Add|Install|Update|Remove)/ });
+  return offered.map((button) => button.textContent);
+}
+
 /** Let the handlers' awaited calls settle. */
 async function settle() {
   await act(async () => {
@@ -204,6 +226,7 @@ function signInToasts(): string[] {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockLockfile = LISTED;
   mockApi.catalog.mockResolvedValue({
     packages: [ddrnetPackage(), deepUmbraPackage(), builtinPackage(), rasterizationPackage()],
     families: [],
@@ -291,6 +314,17 @@ describe("a hosted guest, on a dataflow it never saved", () => {
     expect(await offered(HOSTED_GUEST)).toEqual(["Remove from project"]);
     expect(await offered(SIGNED_IN_USER)).toEqual(["Install", "Remove from project"]);
   });
+
+  test("has a row of each package its dataflow lists, with Remove alone where its account has no copy", async () => {
+    await openInProjectAs(HOSTED_GUEST);
+    expect(tab("In project")).toHaveTextContent(/^In project3$/);
+    expect(card(NODE_DRAWER, "curio.builtin@1")).not.toBeNull();
+    expect(actionsOf("curio.rasterization@1")).toEqual(["Remove from project"]);
+    expect(actionsOf("citylab.noise-map@1")).toEqual(["Remove from project"]);
+    expect(card(NODE_DRAWER, "citylab.noise-map@1")).toHaveTextContent(
+      "Neither your account nor the catalog has this package.",
+    );
+  });
 });
 
 describe.each([
@@ -351,6 +385,25 @@ describe.each([
     );
     expect(mockEnsureProjectId).toHaveBeenCalledTimes(1);
     expect(signInToasts()).toEqual([]);
+  });
+
+  test("removes a package nobody has the same way, which its button says first", async () => {
+    await openInProjectAs(value);
+    expect(actionsOf("curio.rasterization@1")).toEqual(["Install", "Remove from project"]);
+    const noiseMap = card(NODE_DRAWER, "citylab.noise-map@1")!;
+    expect(noiseMap).toHaveTextContent("Neither your account nor the catalog has this package.");
+    const remove = within(noiseMap).getByRole("button", { name: "Remove from project" });
+    expect(remove).toHaveAttribute("data-tooltip", "Remove Noise Map; this saves the dataflow first");
+
+    fireEvent.click(remove);
+    const confirm = await screen.findByRole("dialog", { name: "Remove Noise Map?" });
+    await act(async () => {
+      fireEvent.click(within(confirm).getByRole("button", { name: "Remove" }));
+    });
+    await waitFor(() =>
+      expect(mockApi.uninstallFromProject).toHaveBeenCalledWith("p-new", "citylab.noise-map@1"),
+    );
+    expect(mockEnsureProjectId).toHaveBeenCalledTimes(1);
   });
 
   test("imports a package archive into the dataflow the save created", async () => {

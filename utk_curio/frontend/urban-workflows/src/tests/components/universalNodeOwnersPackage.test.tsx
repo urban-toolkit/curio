@@ -13,7 +13,8 @@
  * chart, a map, a Simple View or a Data Pool alice saved as her package's draws
  * from its input in erin's page as the built-in one does. A package the account
  * holds stays its own copy, and alice's canvas of her own dataflow asks for
- * nothing more.
+ * nothing more. The registry also keeps the packages that listing gave, one
+ * with no node among them, for the catalog drawer.
  *
  * Drives the real registry through `refreshPackageRegistry`, as ProjectLoader
  * calls it once a dataflow opened from its link has loaded
@@ -125,7 +126,7 @@ import "../../registry/builtinBehaviors";
 import "../../registry/iconRegistry";
 import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap";
 import { clearCurrentProject, setCurrentProject } from "../../registry/projectPackagesStore";
-import { clearPackageNodes, tryGetNodeDescriptor } from "../../registry/nodeRegistry";
+import { clearPackageNodes, registeredPackage, tryGetNodeDescriptor } from "../../registry/nodeRegistry";
 import UniversalNode from "../../components/UniversalNode";
 
 /** alice's dataflow. */
@@ -196,20 +197,26 @@ const FLOOD_TOOLS = {
   ],
 };
 
+/** What the listing of her dataflow's packages answers: hers, read-only. */
+const hersAlone = (): unknown[] => [{ ...FLOOD_TOOLS, readOnly: true }];
+
 /** The backend: *own* are the packages of the signed-in account's store, and
- *  her dataflow uses her package, which its listing gives read-only. */
-function backendHolds(own: unknown[]): void {
+ *  her dataflow uses her package, or what *hers* lists. */
+function backendHolds(own: unknown[], hers = hersAlone): void {
   mockApiFetch.mockImplementation(async (path: string) => {
     if (path === "/api/packages") return { packages: own };
-    if (path === `/api/packages/dataflows/${PID}`) return { packages: [{ ...FLOOD_TOOLS, readOnly: true }] };
+    if (path === `/api/packages/dataflows/${PID}`) return { packages: hers() };
     throw Object.assign(new Error(`not found: ${path}`), { status: 404 });
   });
 }
 
 /** The canvas opens alice's dataflow: pinned, loaded, then the registry is
  *  refreshed, with the dataflow's id when it was opened from its link. */
-async function open(own: unknown[], { fromItsLink }: { fromItsLink: boolean }): Promise<void> {
-  backendHolds(own);
+async function open(
+  own: unknown[],
+  { fromItsLink, hers }: { fromItsLink: boolean; hers?: () => unknown[] },
+): Promise<void> {
+  backendHolds(own, hers);
   setCurrentProject(PID, [TOOLS_DIR]);
   await act(async () => {
     await (fromItsLink ? refreshPackageRegistry({ openedFromLink: PID }) : refreshPackageRegistry());
@@ -262,6 +269,45 @@ describe("alice's dataflow, opened from its link by an account that does not hol
 
     expect(queryByTestId("unresolved-node")).toBeNull();
     expect(play(container)).toBeNull();
+  });
+});
+
+describe("her packages as the catalog drawer reads them from the registry", () => {
+  /** A package of hers that is modules alone. */
+  const MODULES = {
+    ...FLOOD_TOOLS, packageId: "ai.test.flood-modules", dirName: "ai.test.flood-modules@1", templates: [],
+  };
+  // Read through `require`: main lacks it, so main fails test by test.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const ownersCopies = () => require("../../registry/nodeRegistry").getOwnersCopies();
+
+  test("one that defines no node is among them, which no node of the registry names", async () => {
+    await open([], { fromItsLink: true, hers: () => [...hersAlone(), MODULES] });
+    expect(ownersCopies()).toEqual([
+      expect.objectContaining({ dirName: TOOLS_DIR }),
+      expect.objectContaining({ dirName: MODULES.dirName }),
+    ]);
+    expect(registeredPackage(TOOLS)).toMatchObject({ ownersCopy: true });
+    expect(registeredPackage(MODULES.packageId)).toBeUndefined();
+  });
+
+  test("a listing that fails leaves them unread, until one answers", async () => {
+    const warnings = jest.spyOn(console, "warn").mockImplementation(() => {});
+    await open([], { fromItsLink: true, hers: () => { throw new Error("HTTP 500"); } });
+    expect(ownersCopies()).toBeNull();
+
+    await open([], { fromItsLink: true, hers: () => [] });
+    expect(ownersCopies()).toEqual([]);
+    warnings.mockRestore();
+  });
+
+  test("a dataflow of the account's own has none", async () => {
+    await open([], { fromItsLink: true });
+    expect(ownersCopies()).toHaveLength(1);
+
+    clearCurrentProject();
+    await open([FLOOD_TOOLS], { fromItsLink: false });
+    expect(ownersCopies()).toBeNull();
   });
 });
 

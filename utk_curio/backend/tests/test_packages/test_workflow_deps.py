@@ -85,8 +85,9 @@ def test_ddrnets_model_package_installs_with_the_dataflow_that_declares_it(clien
 
 
 def test_check_holds_no_declared_package_back(client, user_and_token, tmp_curio):
-    """Every package a dataflow declares and lacks is reported as needed, and
-    the answer has no other list: opening the dataflow installs them all."""
+    """Every package a dataflow declares, the store lacks and the catalog has is
+    reported as needed, and the answer has no other list: opening the dataflow
+    installs them all."""
     _, token = user_and_token
     body = _check(client, token, ["model.curio.ddrnet23-slim@1", "curio.weather@1"]).get_json()
     assert body == {"packages": ["curio.weather@1", "model.curio.ddrnet23-slim@1"], "broken": []}
@@ -408,7 +409,7 @@ def test_install_abandons_the_partial_set_on_a_mid_loop_failure(
 # ---------------------------------------------------------------------------
 
 def test_check_is_a_pure_probe_and_installs_nothing(
-    client, user_and_token, tmp_curio, monkeypatch
+    client, user_and_token, tmp_curio, monkeypatch, ui_package_in_the_catalog
 ):
     """/check must not have side effects.
 

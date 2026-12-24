@@ -99,6 +99,7 @@ describe("every catalog card root carries its identity attribute", () => {
     ["agent browse", "pages/agents/AgentCatalogBrowseCard.tsx", "data-agent-coord"],
     ["node browse", "pages/catalog/PackageBrowseCard.tsx", "data-pkg-dir"],
     ["node drawer", "components/packages/publishing/PackageCard.tsx", "data-pkg-dir"],
+    ["missing package", "components/packages/publishing/MissingPackageCard.tsx", "data-pkg-dir"],
     ["agent drawer", "components/agents/catalog/AgentCatalogDrawer.tsx", "data-agent-coord"],
     // A model package's cards are the package cards, which carry its id too.
     ["model browse", "pages/catalog/PackageBrowseCard.tsx", "data-model-id"],

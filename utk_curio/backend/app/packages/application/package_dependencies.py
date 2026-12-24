@@ -44,6 +44,15 @@ class PackageFolder(Mapping):
             ) if self._root.is_dir() else []
         return self._names
 
+    def lacks(self, dir_name: str) -> bool:
+        """Whether the folder can be read and holds no folder *dir_name*. False
+        for one whose manifest does not read, and while the folder is missing
+        or refuses its listing, which says nothing of what it holds."""
+        try:
+            return self._root.is_dir() and dir_name not in self._listed()
+        except OSError:
+            return False
+
     def __getitem__(self, dir_name: str) -> PackageManifest:
         if dir_name not in self._read:
             manifest = None

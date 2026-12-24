@@ -36,6 +36,9 @@ export interface PackageCardProps {
   /** The dataflow lists the package and the account has no copy of it, as
    *  after an install that failed: Install brings the copy. */
   needsInstall?: boolean;
+  /** Curio is installing the package by itself: the card says so where Install
+   *  would stand. */
+  installing?: boolean;
   hasUpdate: boolean;
   /** The catalog entry for this package, used to show the target update version. */
   catalogRow: PackagePayload | undefined;
@@ -58,6 +61,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
   pkg,
   isInstalled,
   needsInstall = false,
+  installing = false,
   hasUpdate,
   catalogRow,
   busy,
@@ -140,7 +144,7 @@ export const PackageCard: React.FC<PackageCardProps> = ({
               : `${styles.cardIcon} ${styles.cardAvatarButton}`
           }
           /* Short: the name is in its accessible name. */
-          data-tooltip="View details"
+          data-tooltip={onOpenDetails ? "View details" : undefined}
           aria-label={`View ${pkg.name} details`}
           disabled={!onOpenDetails}
           onClick={() => onOpenDetails?.(pkg)}
@@ -237,6 +241,10 @@ export const PackageCard: React.FC<PackageCardProps> = ({
             onClick={() => onInstall(pkg)}
           >
             Add to project
+          </button>
+        ) : installing ? (
+          <button type="button" className={styles.btnInstall} disabled>
+            Installing…
           </button>
         ) : needsInstall ? (
           <button

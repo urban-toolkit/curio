@@ -4,6 +4,7 @@ import {
   getCurrentProjectPackages,
   subscribe as subscribeProjectPackages,
 } from './projectPackagesStore';
+import type { PackagePayload } from '../services/packages';
 
 /**
  * The node-kind registry.
@@ -223,6 +224,25 @@ export function registeredPackage(packageId: string, major?: number): NodePackag
     return pkg;
   }
   return undefined;
+}
+
+/**
+ * The packages another account's dataflow, opened here from its link, uses
+ * and this account does not hold, as its owner's store lists them. One that
+ * defines no node is here alone, since the registry names a package by its
+ * nodes. `null` while they have not been read: on the account's own dataflow,
+ * and after a load that could not.
+ */
+let ownersCopies: readonly PackagePayload[] | null = null;
+
+export function getOwnersCopies(): readonly PackagePayload[] | null {
+  return ownersCopies;
+}
+
+/** A load keeps the ones it read beside the nodes it registers. */
+export function setOwnersCopies(packages: readonly PackagePayload[] | null): void {
+  ownersCopies = packages;
+  pulseRegistryListeners();
 }
 
 /**

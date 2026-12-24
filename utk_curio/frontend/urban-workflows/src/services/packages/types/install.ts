@@ -77,7 +77,8 @@ export interface WorkflowDepImportFailure {
 /** Response from `POST /api/packages/workflow-deps/check`. */
 export interface WorkflowDepsCheckResponse {
   /** Declared dependency packages (dirNames) that aren't installed yet, or
-   *  are installed but missing one of their declared python deps. */
+   *  are installed but missing one of their declared python deps. One that
+   *  isn't installed and that the shared catalog lacks too is left out. */
   packages: string[];
   /** Deps that are present and version-satisfying but unimportable. Reinstalling
    *  does NOT fix these — pip reports "already satisfied" and does nothing — so
