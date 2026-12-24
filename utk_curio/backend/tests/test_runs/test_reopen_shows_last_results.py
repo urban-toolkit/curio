@@ -236,7 +236,8 @@ def _gone(project_id, node):
     keeps none, saved its output."""
     from utk_curio.backend.extensions import db
 
-    assert KeptStepOutput.query.filter_by(project_id=project_id, node_id=node).delete()
+    went = KeptStepOutput.query.filter_by(project_id=project_id, node_id=node).delete()
+    assert went
     db.session.commit()
 
 

@@ -512,5 +512,6 @@ def test_what_a_saved_key_made_and_what_was_made_from_it_is_its_runners_alone(
     }
     for name in theirs.values():
         reads = {who: _read(client, sandbox, token, name, project_id) for who, token in people.tokens.items()}
-        assert is_kept_session(reads.pop(runner)), f"{runner} does not read {name}"
+        runners_own = reads.pop(runner)
+        assert is_kept_session(runners_own), f"{runner} does not read {name}"
         assert reads == {who: token for who, token in people.tokens.items() if who != runner}
