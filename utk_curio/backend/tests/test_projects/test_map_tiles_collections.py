@@ -187,8 +187,8 @@ def test_an_editors_own_collection_draws_for_everyone_once_the_owner_adds_it(
     asked = client.post(f"/api/dataflows/{flow}/datasets/requests", json={"datasetId": own["id"], "add": True},
                         headers=tiles.auth(editors))
     assert asked.status_code == 201, asked.get_data(as_text=True)
-    applied = client.post(f"/api/dataflows/{flow}/datasets/requests/{asked.get_json()['request']['id']}/apply",
-                          headers=tiles.auth(token))
+    request = asked.get_json()["request"]["proposalId"]
+    applied = client.post(f"/api/dataflows/{flow}/datasets/requests/{request}/apply", headers=tiles.auth(token))
     assert applied.status_code == 200, applied.get_data(as_text=True)
     for route, signed_in in others:
         template = tiles.link(client, route, "his", token=signed_in)["urlTemplate"]

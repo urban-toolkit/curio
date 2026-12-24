@@ -20,7 +20,8 @@ browser's Run All asks it too, saying ``reuseKept``.
 - a Play runs its node and reuses the nodes above it that it runs; so does an
   automatic run of named nodes;
 - a Run All of the owner's or of any editor's reuses what any of them ran, an
-  editor's first one all of it, whoever has the dataset a node reads, and the
+  editor's first one all of it, whoever has the dataset a node reads, one
+  that comes with Curio among them, and the
   dataflow keeps one last result of each node; a result an editor made with a
   package of his own, which the owner lacks, is not what hers makes;
 - a Play on a copy, its owner's Duplicate or another account's Save a copy,
@@ -61,6 +62,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import threading
 from datetime import timedelta
@@ -531,6 +533,26 @@ def test_a_run_all_reuses_a_result_whoever_has_the_dataset_it_was_made_from(clie
     changed = _run(client, people.tokens[others[0]], project_id)
     assert sandbox.sent() == ["step", "step"], "a Run All reused a result of rows the dataset no longer holds"
     assert _reused(changed)["step"] is None
+
+
+@pytest.mark.parametrize("first, second", [("alice", "bob"), ("bob", "alice")], ids=["an-editors-second", "the-owners-second"])
+def test_a_run_all_reuses_a_result_made_from_a_dataset_that_comes_with_curio(client, people, sandbox, first, second):
+    """guard: alice added the dataset to her dataflow, so her account holds a
+    copy of it, older than the file that comes with Curio once Curio is
+    updated. Her runs and bob's read the one that comes with Curio."""
+    from utk_curio.backend.app.common.user_storage import users_base
+
+    areas = "data.cityofchicago.neighborhoods"
+    project_id = _alices(client, people, [_node("step", f'areas = curio_load_data("{areas}")\nreturn areas')])
+    _listed(client, people.tokens["alice"], project_id, areas)
+    [copy] = (users_base() / str(people.alice.id) / "datasets" / f"{areas}@1" / "data").glob("*.geojson")
+    os.utime(copy, (0, 0))
+
+    made = _run(client, people.tokens[first], project_id)
+    again = _run(client, people.tokens[second], project_id)
+
+    assert sandbox.sent() == ["step"], "a Run All ran a node again for a dataset that comes with Curio"
+    assert _outputs(again) == _outputs(made) and _reused(again)["step"], again
 
 
 @pytest.mark.parametrize("copied_by", ["alice", "bob"], ids=["duplicate", "another-accounts-copy"])

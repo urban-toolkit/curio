@@ -521,8 +521,8 @@ def test_nobody_but_an_editor_draws_the_files_of_their_collection_until_the_owne
         _refused(_asked_for(backend, route, table, token=token), 403, "collection-not-readable")
 
     requests = f"{backend}/api/dataflows/{dataflow}/datasets/requests"
-    asked = api_json(requests, editor, method="POST", payload={"datasetId": collection, "add": True})["request"]["id"]
-    api_json(f"{requests}/{asked}/apply", owner, method="POST", payload={}, timeout=PATIENCE_S)
+    asked = api_json(requests, editor, method="POST", payload={"datasetId": collection, "add": True})["request"]
+    api_json(f"{requests}/{asked['proposalId']}/apply", owner, method="POST", payload={}, timeout=PATIENCE_S)
     for route, token in everyone_else:
         _draws_the_first(backend, route, table, token)
 

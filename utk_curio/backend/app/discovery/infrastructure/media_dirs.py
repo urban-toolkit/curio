@@ -14,8 +14,9 @@ Two places, for two readers:
   runs work in. Where each account runs as a system account of its own
   (``isolation/accounts.py``), a node runs as its account's, or as the hosted
   guests' for a hosted guest's run, ``.curio/users`` is closed to it, and the
-  folder is the account's own, which the runs of an editor it invited read
-  by name through its group; anywhere else a node runs as the sandbox's own
+  folder is the account's own, which the runs of an editor it invited, and
+  those of a dataflow's members over a result its run made, read by name
+  through its group; anywhere else a node runs as the sandbox's own
   user. With isolation off they sit in the user's store. The server reaches
   what is in it by descriptor, following no link (:func:`media_folder`).
 

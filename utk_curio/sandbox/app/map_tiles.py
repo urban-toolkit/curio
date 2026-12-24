@@ -4,9 +4,10 @@
 (:func:`tile`), and ``/artifacts/sweep`` removes the sources that are done with
 (:func:`sweep`).
 
-An output is opened each time it is asked for, as its reader, and what was
-opened names the source: its file, or its collections' files. So readers of one
-file share a source, and a name that opens nothing reaches none.
+An output is opened each time it is asked for, as the account the backend reads
+it for, and what was opened names the source: its file, or its collections'
+files. So readers of one file share a source, and a name that opens nothing
+reaches none.
 
 The reads are ``reads/map_tiles.py``'s, made in the places
 ``isolation/map_tile_places.py`` gives them. What each answers is taken as data:

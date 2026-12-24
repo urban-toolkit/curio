@@ -335,10 +335,11 @@ _STORAGE_KEY_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 def library_keys(raw, user_key=None):
     """The storage keys of the accounts other than the run's own, *user_key*,
     whose node libraries a run reads, from an ``/exec`` body's
-    ``library_keys``: the dataflow owner's, for a run of an editor she invited
-    (the backend's ``node_exec.library_keys_of``, which alone decides). Each
-    a plain storage key, in order, at most :data:`MAX_LIBRARY_KEYS`;
-    anything else, and the run's own key, is left out."""
+    ``library_keys``: the dataflow owner's, for a run of an editor she invited,
+    then those of the members whose files its inputs name (the backend's
+    ``node_exec.library_keys_of``, which alone decides). Each a plain storage
+    key, in order, at most :data:`MAX_LIBRARY_KEYS`; anything else, and the
+    run's own key, is left out."""
     if not isinstance(raw, (list, tuple)):
         return []
     found = []

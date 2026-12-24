@@ -32,6 +32,9 @@ session, so a play or a save installs it as a run's output is installed.
   player's signed link, also while a saved output's record cannot be read,
   and its dashboard's page, with no sign-in, by the links it is given;
   through no dataflow, each account reads its own alone;
+- where each account's node code runs as a system account of its own, a run
+  of the owner's or of an editor's opens the files another's result names,
+  and one of someone who has only the link does not;
 - Save a copy into another account brings the files its outputs name, those
   it saved and those its runs kept, an editor's copy and a copy by someone
   who has only the link alike; and the owner's save of an editor's result
@@ -765,6 +768,54 @@ def test_a_dashboards_card_shows_the_files_of_an_editors_result(client, people, 
     [link] = asked.get_json()["links"]
     shown = client.get(f"{link['url']}?variant=original")
     assert (shown.status_code, shown.data == _png(COLOURS["red"])) == (200, True), shown.status_code
+
+
+@pytest.mark.parametrize("drew, runs, named, opened", [
+    ("bob", "alice", ["bob"], ["bob"]),
+    ("alice", "bob", ["alice"], ["alice"]),
+    ("alice", "alice", [], []),
+    ("bob", "bob", ["alice"], []),
+    ("alice", "carol", [], []),
+    ("bob", "carol", [], []),
+], ids=["the-owner-over-an-editors", "an-editor-over-the-owners", "the-owner-over-her-own", "an-editor-over-his-own",
+        "by-the-link-over-the-owners", "by-the-link-over-an-editors"])
+def test_a_members_run_is_given_the_files_of_another_members_result(
+    client, people, sandbox, monkeypatch, drew, runs, named, opened,
+):
+    """guard, the owner's rule: where each account's node code runs as a
+    system account of its own, a run of alice's or of bob's, whom she
+    invited, over a row the other's run derived has that run's folder opened
+    before it starts and names the other's account, as
+    ``test_isolation_accounts_grants.py`` reads the file. Over its runner's
+    own row it opens nothing, nor does a run of carol's, who has only the
+    link. bob's runs name alice's account whatever they read, for her
+    packages."""
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.tests._support import folder_links, sandbox_reads
+
+    keys = {who: str(getattr(people, who).id) for who in ("alice", "bob")}
+    run, open_folders, did = node_exec.sandbox_request, media_grants._open, []
+
+    def ran(method, path, **kwargs):
+        did.append(("ran for", json.loads(kwargs["data"]).get("library_keys", [])))
+        return run(method, path, **kwargs)
+
+    def opens(key, uid, folders, sweep):
+        did.append(("opened", key, list(folders)))
+        return open_folders(key, uid, folders, sweep)
+
+    monkeypatch.setattr(node_exec, "sandbox_request", ran)
+    monkeypatch.setattr(media_grants, "_open", opens)
+    sandbox_reads.answered_here(monkeypatch)
+    project_id = _alices(client, people)
+    with folder_links.confined(monkeypatch):
+        drawn = _play(client, sandbox, people.tokens[drew], project_id, "red")
+        did.clear()
+        _hand_on(client, people.tokens[runs], project_id, drawn.artifact)
+
+    folder = _kept_of(drawn.row["image_url"])
+    assert did == [*(("opened", keys[who], [folder]) for who in opened), ("ran for", [keys[who] for who in named])]
 
 
 @pytest.mark.parametrize("record_is", ["refused", "a-link"])
