@@ -85,7 +85,7 @@ The box goes from Damen Avenue to just past the Kennedy Expressway, and from the
 Street down to Jackson Boulevard. It holds 960 tiles of about 57 m a side, which the model reads in 60
 windows of 4 by 4, so the node's **Maximum windows per run** is 60.
 
-The model finds 775 areas of sidewalk and 491 of crosswalk, and draws 4,525 lines from them, 82.8 km:
+The model finds 774 areas of sidewalk and 491 of crosswalk, and draws 4,525 lines from them, 82.8 km:
 71.9 km of sidewalks, 7.4 km of crosswalks, and the short lines that join the two. The lines fall into 159
 parts that do not meet, and the longest holds 59% of their length.
 
@@ -164,17 +164,15 @@ return [!! input_0:pedestrian_network_map !!]
 return [!! input_0:tiles !!]
 ```
 
-`drawn-areas` puts the areas of the sidewalks and of the crosswalks in one table. Autark keeps a map's
-shapes on a grid of a centimeter, on which one of these areas would touch itself and stop the whole layer,
-so the node puts them on that grid first, which mends it.
+`drawn-areas` puts the areas of the sidewalks and of the crosswalks in one table, in the map's coordinates
+too.
 
 ```python
 import pandas as pd
 
-# The areas Tile2Net found, in the map's coordinates, on the centimeter grid the map keeps them on.
-areas = pd.concat([[!! input_0:sidewalk_polygons !!], [!! input_0:crossing_polygons !!]], ignore_index=True).to_crs(3395)
-areas = areas.set_geometry(areas.geometry.set_precision(0.01))
-return areas.loc[~areas.is_empty, ["f_type", "geometry"]]
+# The areas Tile2Net found, in the map's coordinates.
+areas = pd.concat([[!! input_0:sidewalk_polygons !!], [!! input_0:crossing_polygons !!]], ignore_index=True)
+return areas[["f_type", "geometry"]].to_crs(3395)
 ```
 
 `tile-review`, **Review the tiles**, draws them all on the photo. Its first input is the Map Editor of Step

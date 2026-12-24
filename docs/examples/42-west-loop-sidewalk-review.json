@@ -123,7 +123,7 @@
         "type": "curio.builtin/python-computation",
         "x": 1402,
         "y": 860,
-        "content": "import pandas as pd\n\n# The areas Tile2Net found, in the map's coordinates, on the centimeter grid the map keeps them on.\nareas = pd.concat([[!! input_0:sidewalk_polygons !!], [!! input_0:crossing_polygons !!]], ignore_index=True).to_crs(3395)\nareas = areas.set_geometry(areas.geometry.set_precision(0.01))\nreturn areas.loc[~areas.is_empty, [\"f_type\", \"geometry\"]]\n",
+        "content": "import pandas as pd\n\n# The areas Tile2Net found, in the map's coordinates.\nareas = pd.concat([[!! input_0:sidewalk_polygons !!], [!! input_0:crossing_polygons !!]], ignore_index=True)\nreturn areas[[\"f_type\", \"geometry\"]].to_crs(3395)\n",
         "out": "DEFAULT",
         "in": "DEFAULT",
         "goal": "Take the areas of the sidewalks and crosswalks, in the map's own coordinates.",

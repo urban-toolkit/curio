@@ -95,16 +95,13 @@ return curio_edit_features([input_0, input_1], [
 ], key="segment_id", layer="input_0", keys={"input_1": "tile_id"}, new_layers=[{"name": "findings", "geometry": "Polygon", "properties": [{"name": "verdict", "type": "choice", "required": True, "choices": ["Looks right", "Unclear", "Mapping issue"]}, {"name": "discrepancy", "type": "choice", "choices": ["Missing or broken", "Extra mapping", "Misaligned", "Wrong connection", "Other issue"]}, {"name": "condition", "type": "choice", "choices": ["Driveway apron", "Open paving", "Tree canopy", "Shadows", "Raised curb", "Crossing", "Unpaved edge", "Other", "Condition unclear"]}, {"name": "observation", "type": "text"}, {"name": "tile_id", "type": "text"}]}], crs="EPSG:3395", by_input=True)
 """
 
-#: The areas the model found, for the map. Autark keeps a map's shapes on a grid
-#: of a centimeter and draws none of a table when one of them would touch itself
-#: there, as one of the sidewalks' areas does.
+#: The areas the model found, for the map.
 AREAS_CODE = """\
 import pandas as pd
 
-# The areas Tile2Net found, in the map's coordinates, on the centimeter grid the map keeps them on.
-areas = pd.concat([[!! input_0:sidewalk_polygons !!], [!! input_0:crossing_polygons !!]], ignore_index=True).to_crs(3395)
-areas = areas.set_geometry(areas.geometry.set_precision(0.01))
-return areas.loc[~areas.is_empty, ["f_type", "geometry"]]
+# The areas Tile2Net found, in the map's coordinates.
+areas = pd.concat([[!! input_0:sidewalk_polygons !!], [!! input_0:crossing_polygons !!]], ignore_index=True)
+return areas[["f_type", "geometry"]].to_crs(3395)
 """
 
 #: What is picked or lit, on the map and in the plot alike.
