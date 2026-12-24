@@ -1,7 +1,7 @@
 # Example: Which places of a sidewalk map should a person check first?
 
 Tile2Net, by VIDA-NYU, finds the sidewalks in an aerial photo and draws the pedestrian network from
-them. Here it draws 146 km of lines in Chicago's West Loop, on Cook County's photo of 2025, which the map
+them. Here it draws 83 km of lines in Chicago's West Loop, on Cook County's photo of 2025, which the map
 streams from the county's service. That is far more than a person can check line by line. So the **Screen
 Tiles** node names the map tiles where the model's mask of the sidewalks and the lines drawn from it
 disagree. A person brushes those tiles in a plot, sees them light up on the photo, writes down a judgment
@@ -16,14 +16,15 @@ worth.
 > with a working GPU stack.
 
 Tile2Net itself runs on the server, and this example needs a GPU there. On dev.urbantk.org's, the whole
-dataflow takes a little over two minutes. On a CPU the model alone would take about twenty, and Curio
-stops a node after ten at most. The first run on a Curio downloads the model's weights, 578 MB. It also
-waits for the 1,920 tiles of the photo that the example reads, which Curio keeps for seven days: with those
-to fetch from the county's service, the whole dataflow took about six minutes in one run and more than
-seventeen in another.
+dataflow takes a little over a minute. On a CPU the model alone would take about ten minutes, the longest
+that Curio lets a node run. The first run on a Curio downloads the model's weights, 578 MB. The 960 tiles of
+the photo that the example reads come with Curio. The tiles of another box are downloaded from the county's
+service, which sent 960 in a minute and a half, and can take many minutes on a slow day.
 
-The numbers below are of a run on dev.urbantk.org. On another GPU, or with another build of PyTorch, a few
-of them can differ.
+The numbers below are of a run on dev.urbantk.org. On another GPU, or with another build of PyTorch, the
+model can answer a little differently. Most numbers then hardly change, but the flags can, since they follow
+from the looks that the screen names (Step 2). With answers that differed a little, it named three looks on
+the same photo and not five, and flagged 114 tiles and not 140, 108 of them the same.
 
 ## Pipeline overview
 
@@ -76,26 +77,29 @@ photo's tiles of zoom 19 in it.
 from tile2net_sidewalks import run_tile2net
 
 model = curio_load_model("model.curio.tile2net")
-photo = curio_load_tiles(input_0, bounds=(-87.676, 41.87, -87.644, 41.89), zoom=19, most=16 * [!! max_windows !!])
+photo = curio_load_tiles(input_0, bounds=(-87.676, 41.8778, -87.644, 41.8879), zoom=19, most=16 * [!! max_windows !!])
 return run_tile2net(photo, model, curio_output_file, max_windows=int([!! max_windows !!]))
 ```
 
-The box goes from Damen Avenue to just past the Kennedy Expressway, and from Hubbard Street down to Taylor
-Street. It holds 1,920 tiles of about 57 m a side, which the model reads in 120 windows of 4 by 4, so the
-node's **Maximum windows per run** is 120.
+The box goes from Damen Avenue to just past the Kennedy Expressway, and from the rail tracks north of Fulton
+Street down to Jackson Boulevard. It holds 960 tiles of about 57 m a side, which the model reads in 60
+windows of 4 by 4, so the node's **Maximum windows per run** is 60.
 
-The model finds 1,587 areas of sidewalk and 721 of crosswalk, and draws 8,014 lines from them, 146.5 km:
-130.5 km of sidewalks, 10.8 km of crosswalks, and the short lines that join the two. The lines fall into
-392 parts that do not meet, and the longest holds 43% of their length.
+The model finds 775 areas of sidewalk and 491 of crosswalk, and draws 4,525 lines from them, 82.8 km:
+71.9 km of sidewalks, 7.4 km of crosswalks, and the short lines that join the two. The lines fall into 159
+parts that do not meet, and the longest holds 59% of their length.
 
-To check another place, write its box in this node and, word for word, in the next one, and move the map's
-`camera` there (Step 3). Take the four judgments of this area out of the Map Editor, with the red cross
-beside each, then **Commit edits** (Step 5). Two things to know about the box:
+To check another place, write its box in this node and, word for word, in the next one, raise **Maximum
+windows per run** when the box holds more of them, and move the map's `camera` there (Step 3). Take the four
+judgments of this area out of the Map Editor, with the red cross beside each, then **Commit edits** (Step 5).
+Three things to know about the box:
 
+- Curio downloads its tiles from the county's service in the first run, and keeps them for seven days.
 - A window is one tile of zoom 17. Where the box cuts one, the model may draw no line in it, and the node
   says in how many. So take the box a little larger than the place.
 - The screen of Step 2 needs many places to compare, so take a box about as large as this one. In a trial box
-  of 400 tiles, 256 of them in whole windows, it had none to point out.
+  of 400 tiles, 256 of them in whole windows, it had none to point out. A box this large can have none
+  either: of 28 boxes of 960 tiles in and around the West Loop, 4 got no look, and so no flag.
 
 ## Step 2: Ask where the model disagrees with itself (`tile-screen`)
 
@@ -107,7 +111,7 @@ its code names the same box.
 ```python
 from tile2net_sidewalks import screen_tiles
 
-photo = curio_load_tiles(input_0, bounds=(-87.676, 41.87, -87.644, 41.89), zoom=19)
+photo = curio_load_tiles(input_0, bounds=(-87.676, 41.8778, -87.644, 41.8879), zoom=19)
 return screen_tiles(photo, input_1, seed=int([!! seed !!]), excluded=[!! excluded !!])
 ```
 
@@ -122,9 +126,8 @@ to that point, within 5 m of it. Its `tiles` table has a row for each tile, with
 | `unsupported_pixels` | Those of the strip that lie more than 2 m from every sidewalk line; a crosswalk's line does not count. The tile disagrees when they are more than a fifth of the strip. |
 | `flagged` | 1 when the tile disagrees and shows one of the looks the screen names. |
 
-A flag is a disagreement between the mask and its lines, not a verified error. The node measures 1,365 of
-the 1,920 tiles; the others hold too little of the mask, or none. 421 tiles disagree, and 249 of those are
-flagged.
+A flag is a disagreement between the mask and its lines, not a verified error. The node measures 727 of the
+960 tiles; the others hold too little of the mask, or none. 181 tiles disagree, and 140 of those are flagged.
 
 A look is what is around the point, in one word or two. `Green`, `Light` and `Gray` are pixels beside the
 strip, `Dark` and `Mixed` pixels on it, `Road` and `Edge` a road close by, `Cross` a crosswalk close by, and
@@ -142,6 +145,10 @@ View** to the node and open its `candidates` tab, which has a row for each look.
 The farther `with_signal` is above `without_signal`, the more the look has to do with the disagreement.
 Two counts close together, or a handful of pairs, say little.
 
+Here the screen had 74 places to compare. It wants 108 before it searches further, so the `status` in its
+`screen` table, of which a Simple View shows only the start, says `insufficient exploration blocks`. The looks
+it names in this box rest on few places, then, and a box a little to the side can have others.
+
 ## Step 3: See the places on the photo (`drawn-network`, `drawn-areas`, `screened-tiles`, `tile-review`)
 
 Three short Python nodes take the tables the map needs. `drawn-network` takes the lines in the map's own
@@ -158,8 +165,8 @@ return [!! input_0:tiles !!]
 ```
 
 `drawn-areas` puts the areas of the sidewalks and of the crosswalks in one table. Autark keeps a map's
-shapes on a grid of a centimeter, on which two of these areas would touch themselves and stop the whole
-layer, so the node puts them on that grid first, which mends them.
+shapes on a grid of a centimeter, on which one of these areas would touch itself and stop the whole layer,
+so the node puts them on that grid first, which mends it.
 
 ```python
 import pandas as pd
@@ -180,7 +187,7 @@ return areas.loc[~areas.is_empty, ["f_type", "geometry"]]
     "isPick": true,
     "pickZoom": 19
   },
-  "camera": { "center": [-87.659912, 41.879775], "zoom": 14.4 },
+  "camera": { "center": [-87.655989, 41.882854], "zoom": 15.2 },
   "highlightColor": "#2962ff",
   "layerRefs": [
     { "dataRef": "[!! input_0:input_1 !!]", "title": "Tiles", "opacity": 0.1 },
@@ -205,7 +212,7 @@ walkway is one too many. The map opens on the whole area; zoom in with the mouse
 ## Step 4: Brush the tiles to look at first (`tile-plot`)
 
 **The tiles' measures** is a parallel coordinates plot: an axis for each of the five columns above, and a
-line for each of the 1,365 tiles that were measured, amber when the tile is flagged. Its `filter` leaves out
+line for each of the 727 tiles that were measured, amber when the tile is flagged. Its `filter` leaves out
 the other tiles, which have no strip: their `unresolved` is 1.
 
 ```json
@@ -224,19 +231,19 @@ the other tiles, which have no strip: their `unresolved` is 1.
 }
 ```
 
-1. On the **Flagged** axis, press at about 0.9 and drag up past the top. The 249 flagged tiles turn blue in
+1. On the **Flagged** axis, press at about 0.9 and drag up past the top. The 140 flagged tiles turn blue in
    the plot and light up on the map.
-2. On the **Unsupported** axis, press at about 600 and drag up past the top. A line now has to pass both
-   brushes, so 26 tiles stay lit: the flagged ones with the most mask that no line follows. Look at those
+2. On the **Unsupported** axis, press at about 400 and drag up past the top. A line now has to pass both
+   brushes, so 23 tiles stay lit: the flagged ones with the most mask that no line follows. Look at those
    first.
 3. Zoom in on one of them on the map, and compare its lines with the photo.
 
-A brush holds every line within 10 px of its axis, so its lower end is soft: the 26 tiles have 551
+A brush holds every line within 10 px of its axis, so its lower end is soft: the 23 tiles have 386
 unsupported pixels or more. Drag a brush to move it, and click its axis beside it to take it off.
 
 A double-click on the map does the reverse: it lights a tile's line in the plot, and a second one drops it.
 A tile that was not measured has no line to light. From far out a double-click takes several tiles at a
-time, and one alone when a tile is about a third as wide as the map.
+time, and one alone once a tile is about a sixth as wide as the map.
 
 The two nodes know a tile by its `tile_id`: `selectFields` names it in the plot, and on the map `isPick`
 and `pickZoom` make the photo's own tiles of zoom 19 the ones that light up. The squares of the **Tiles**
@@ -256,26 +263,27 @@ look light up. Brush **Flagged** too, and only its flagged tiles stay lit.
 | Tile | Where on the map | Judgment |
 |---|---|---|
 | `19/134500/194847` | Upper right, on the Kennedy Expressway just north of Lake Street | **Mapping issue**, extra mapping: "This is a sign bridge over the Kennedy Expressway, drawn as a crosswalk. Nobody walks here." |
-| `19/134488/194861` | Right of the middle, on Adams Street just east of Aberdeen Street | **Mapping issue**, missing or broken, under a tree canopy: "The north sidewalk has no line for about 60 m from the corner, where street trees cover it." |
-| `19/134456/194863` | At the left edge, below the round white roof of an arena | **Unclear**, on open paving: "Lines zigzag across a paved courtyard between two buildings. From above I cannot tell where people walk." |
-| `19/134461/194870` | Lower left, in a park south of the Eisenhower Expressway | **Looks right**, on open paving: "Park paths meet at a wide paved corner, and each path has its line. Nothing to mend." |
+| `19/134488/194861` | At the bottom, just right of the middle, on Adams Street just east of Aberdeen Street | **Mapping issue**, missing or broken, under a tree canopy: "The north sidewalk has no line for about 60 m from the corner, where street trees cover it." |
+| `19/134457/194863` | In the lower left corner, below the round white roof of an arena | **Unclear**, on open paving: "Lines zigzag across a paved courtyard between two buildings. From above I cannot tell where people walk." |
+| `19/134459/194859` | Lower left, along the edge of that roof | **Looks right**, on open paving: "A wide paved walk runs along the arena's south side, and one line follows it from end to end. Nothing to mend." |
 
 Each judgment has one of three verdicts. **Mapping issue** says that the map is wrong. **Unclear** says that
 the photo cannot tell. **Looks right** is for a flag that is no mistake: a wide sidewalk or a plaza can be
 flagged for its width alone, since its edges lie more than 2 m from the line down its middle. Write that
 down too, so that nobody has to look at the place again.
 
-To judge a place yourself, take tile `19/134464/194868`, lower left, where lines run along the Eisenhower
-Expressway beside the rail tracks:
+To judge a place yourself, take tile `19/134498/194855`, one of the 23 of Step 4, on the right beside the
+Kennedy Expressway. It lies on Halsted Street just north of Madison Street, where the line of the east
+sidewalk stops though the sidewalk goes on:
 
 1. Zoom in on the place on the map.
 2. In the Map Editor, choose the `findings` layer, then **Add areas**. When the node shows its code, as in a
    dataflow just opened, the **Output** button of its header brings up its layers.
 3. On the map, click the corners of an area around the place, and double-click the last one.
 4. Fill in the form: a verdict, then for a mapping issue what is wrong with the map and what the photo shows
-   there, an observation in your own words, and the tile. Click **Add area**. The new finding is on the map
-   at once, in blue while it is picked.
-5. **Commit edits** runs the nodes below with it, in about four seconds.
+   there, an observation in your own words, and the tile. Click **Add area**. The map goes blank for a few
+   seconds, as after every edit, and draws again with the new finding, in blue while it is picked.
+5. **Commit edits** runs the nodes below with it, in about five seconds.
 
 To read a tile's id, choose the **Tiles** layer, then **Edit areas**, and click the tile on the map: the id
 heads the form. Choosing a layer in the Map Editor clears the brushed tiles, and while a tool is open a brush
@@ -289,10 +297,10 @@ The Map Editor mends the network too. Take the sign bridge out of it:
    area.
 2. In the Map Editor, choose the **Network** layer, then **Remove lines**, and click that line on the map. It
    is a crosswalk of 56 m.
-3. Click **Remove 1 line**. The map draws 8,009 lines, one fewer than before.
-4. **Commit edits**. The file of the next step then holds 8,009 lines.
+3. Click **Remove 1 line**. The map draws 4,521 lines, one fewer than before.
+4. **Commit edits**. The file of the next step then holds 4,521 lines.
 
-**Undo** in the node puts the line back, and **Commit edits** hands on all 8,010 again. The node's
+**Undo** in the node puts the line back, and **Commit edits** hands on all 4,522 again. The node's
 **Provenance** drawer lists every edit and every run as well: open an earlier one, and **Put this code back
 in the node**.
 
@@ -307,8 +315,8 @@ another build of PyTorch can be another.
 return [!! input_0:input_0 !!].to_crs(4326)
 ```
 
-`network-file` is a Data Export node: **Download west-loop-network.geojson** gives the lines, 2.1 MB, each
-with its `segment_id` and its kind, `f_type`. They are 8,010 of the 8,014: four, each shorter than a
+`network-file` is a Data Export node: **Download west-loop-network.geojson** gives the lines, 1.2 MB, each
+with its `segment_id` and its kind, `f_type`. They are 4,522 of the 4,525: three, each shorter than a
 centimeter, are not drawn on a map.
 
 The Map Editor's **Save output dataset** toggle, the database icon in its header, is on. Each run keeps the
@@ -321,13 +329,13 @@ Data Catalog, and keeps the file.
 
 ## The dashboard
 
-**Share → Open dashboard** opens the map beside the plot. A viewer brushes the plot and picks tiles on the
+**Share → Open dashboard** opens the map above the plot. A viewer brushes the plot and picks tiles on the
 map as on the canvas, and sees the findings of the last run. The Map Editor is not on the dashboard, so a
 viewer writes no judgment there and mends no line.
 
 ## What the review is worth
 
-- **What it saves.** Two brushes bring 1,920 tiles down to 26 to look at first.
+- **What it saves.** Two brushes bring 960 tiles down to 23 to look at first.
 - **What a flag is worth.** All four places judged here were flagged. Two are mistakes of the map, one
   cannot be told from above, and one is right. So the number of flags is not a number of mistakes.
 - **What it misses.** The screen measures one point of each tile, and only where the model saw a sidewalk. A

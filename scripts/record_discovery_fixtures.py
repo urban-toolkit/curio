@@ -790,7 +790,7 @@ TILE_PLAN = {
             *(f"9/{column}/{row}" for row in range(189, 192) for column in range(129, 133)),
             *(f"8/{column}/{row}" for row in (94, 95) for column in (64, 65, 66)),
         ],
-        "ships": ["41-tile2net-south-loop-sidewalks.json"],
+        "ships": ["41-tile2net-south-loop-sidewalks.json", "42-west-loop-sidewalk-review.json"],
     },
     "source.riodejaneiro.aerial-imagery-2024@1": {
         "slug": "riodejaneiro",

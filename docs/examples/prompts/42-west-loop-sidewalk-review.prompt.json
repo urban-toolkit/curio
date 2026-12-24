@@ -4,10 +4,10 @@
   "version": 1,
   "source": {
     "path": "docs/examples/42-west-loop-sidewalk-review.json",
-    "sha256": "6ebdac6a20a83b28c54975715ee94615b33ff969dc4d8378ff1c20edce2c2b58",
+    "sha256": "4bd69d4a8f8edbea81338afcfb2c7d24de97e554443ce46c21242f6e17dbaf3a",
     "walkthrough": "docs/examples/42-west-loop-sidewalk-review.md"
   },
-  "prompt": "Which places of a sidewalk map should I check first? Take Cook County's aerial photo of 2025, from the Data Catalog, and run Tile2Net on its zoom-19 tiles of Chicago's West Loop, in the box from 87.676 to 87.644 degrees west and from 41.87 to 41.89 degrees north, 1,920 tiles that make 120 windows, to find the sidewalks and the crosswalks there and to draw the pedestrian network. Then have Tile2Net screen the same tiles for those where its mask and its lines disagree. Put the network and the screened tiles in a Map Editor, where I can remove and draw lines, and write down my judgment of a place on a layer of its own named findings: a verdict I must choose, Looks right, Unclear or Mapping issue, then what is wrong with the map, what the photo shows there, an observation in my own words, and the tile's id. Keep what that editor hands on in the Data Catalog at every run, so that I can use it in another dataflow. Draw it all on one Autark map over the photo, open on the whole box: the tiles as thin outlines that hide nothing, the areas the model found, sidewalk and crosswalk each in a color, with a legend, then my findings, and the network on top. An edit I make should show on that map at once. Beside it, draw an Autark parallel coordinates plot with a line for each tile that could be measured, and no line for the others, over five of its measures: its sidewalk pixels, its uncertain pixels, the pixels of its strip, those of the strip that no line supports, and whether it is flagged, the flagged tiles in a color of their own. When I brush the plot, light those tiles of the photo on the map, and when I pick a tile on the map, light its line in the plot. Last, give me the mended network alone, in longitude and latitude, as a GeoJSON file. Put the map and the plot on the dashboard.",
+  "prompt": "Which places of a sidewalk map should I check first? Take Cook County's aerial photo of 2025, from the Data Catalog, and run Tile2Net on its zoom-19 tiles of Chicago's West Loop, in the box from 87.676 to 87.644 degrees west and from 41.8778 to 41.8879 degrees north, 960 tiles that make 60 windows, to find the sidewalks and the crosswalks there and to draw the pedestrian network. Then have Tile2Net screen the same tiles for those where its mask and its lines disagree. Put the network and the screened tiles in a Map Editor, where I can remove and draw lines, and write down my judgment of a place on a layer of its own named findings: a verdict I must choose, Looks right, Unclear or Mapping issue, then what is wrong with the map, what the photo shows there, an observation in my own words, and the tile's id. Keep what that editor hands on in the Data Catalog at every run, so that I can use it in another dataflow. Draw it all on one Autark map over the photo, open on the whole box: the tiles as thin outlines that hide nothing, the areas the model found, sidewalk and crosswalk each in a color, with a legend, then my findings, and the network on top. An edit I make should show on that map at once. Then draw an Autark parallel coordinates plot with a line for each tile that could be measured, and no line for the others, over five of its measures: its sidewalk pixels, its uncertain pixels, the pixels of its strip, those of the strip that no line supports, and whether it is flagged, the flagged tiles in a color of their own. When I brush the plot, light those tiles of the photo on the map, and when I pick a tile on the map, light its line in the plot. Last, give me the mended network alone, in longitude and latitude, as a GeoJSON file. Put the map on the dashboard, and the plot under it.",
   "context": null,
   "required": {
     "datasets": [
@@ -238,12 +238,12 @@
     "skip": [
       {
         "when": "external-network",
-        "reason": "The map streams the photo from the county's service, which also sends the tiles that Tile2Net's two nodes read, and Tile2Net's weights are downloaded on its first run; the plan and apply half of this fixture still runs offline.",
+        "reason": "The map streams the photo from the county's service, and Tile2Net's weights are downloaded on its first run; the plan and apply half of this fixture still runs offline.",
         "scope": "execution"
       },
       {
         "when": "gpu",
-        "reason": "The Autark map and plot need hardware WebGPU, and Tile2Net reads 120 windows within a node's time limit only on a GPU; the plan and apply half of this fixture still runs offline.",
+        "reason": "The Autark map and plot need hardware WebGPU, and Tile2Net reads 60 windows within a node's time limit only on a GPU; the plan and apply half of this fixture still runs offline.",
         "scope": "execution"
       }
     ]
