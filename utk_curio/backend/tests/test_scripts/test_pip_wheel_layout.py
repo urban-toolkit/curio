@@ -335,7 +335,8 @@ def test_the_wheel_installs_nothing_but_utk_curio_and_its_dist_info(release):
 def test_the_sdist_keeps_the_folders_where_the_repository_has_them(release):
     """Each folder Curio ships beside ``utk_curio/``, and what it ships of
     ``docs/``, is in the sdist at its repository path, byte for byte, and
-    neither archive holds a file the package leaves out."""
+    neither archive holds a file the package leaves out, though the sdist
+    holds the manifest that names it."""
     for folder in FOLDERS:
         # The picture the project adds is test_the_pip_package_carries_a_skills_picture's.
         in_sdist = {rel: digest for rel, digest in _in_sdist(release, folder).items()
@@ -347,6 +348,8 @@ def test_the_sdist_keeps_the_folders_where_the_repository_has_them(release):
         assert repo_path not in release.sdist, f"the sdist holds {repo_path}, which the package leaves out"
         held = [name for name in release.wheel_names if name.endswith(f"/{repo_path}") or name == repo_path]
         assert not held, f"the wheel holds {held}, which the package leaves out"
+        kind, folder, *_rest = repo_path.split("/")
+        assert f"{kind}/{folder}/manifest.json" in release.sdist, f"the sdist holds no manifest that names {repo_path}"
 
 
 def test_neither_archive_carries_a_test_suite(release):
@@ -543,8 +546,11 @@ def test_a_pip_install_reads_what_it_downloads_from_the_manifests_it_ships(pip_i
     """The manifests ship without the files they name in
     ``downloadOnFirstUse``, and the installed copy counts as left out exactly
     the files the release left out."""
+    from utk_curio import shipped
+
     found = _read(pip_install, "left_out")
-    assert found["named"] == found["files"] == sorted(listed())
+    assert found["named"] == sorted(shipped.downloaded_on_first_use(REPO))
+    assert found["files"] == sorted(listed())
     package = pip_install.site / IN_THE_WHEEL
     for repo_path in listed():
         kind, folder, *_rest = repo_path.split("/")

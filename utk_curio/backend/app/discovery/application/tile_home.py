@@ -55,7 +55,8 @@ class Photo:
     """A photo its service gives as map tiles, as its source has it now: the
     *digest* its tiles are kept under, the *service* that is asked for them,
     the source's *name*, a tile's *size* in pixels, the *address* it is asked
-    for at, and where those that come with Curio are (*shipped*)."""
+    for at, and the zip of those that come with Curio (*shipped*), when it is
+    here."""
 
     digest: str
     service: Service

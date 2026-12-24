@@ -87,5 +87,5 @@ prune utk_curio/frontend/urban-workflows/node_modules
 
 # setup.py leaves out of both archives the files a pip install downloads from
 # GitHub the first time Curio needs them, so each stays under PyPI's 100 MiB
-# limit: those a dataset's or model package's manifest names in
+# limit: those a manifest in datasets/, discovery/ or packages/ names in
 # downloadOnFirstUse.

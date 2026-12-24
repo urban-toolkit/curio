@@ -36,6 +36,7 @@ import {
   sectionOwnTables,
   sourcesAfterPasses,
   tablesReadBy,
+  withDistinctIds,
 } from "../adapters/node/autkDataCompile";
 import {
   deriveBuildingHeight,
@@ -179,8 +180,10 @@ const OSM_LAYERS: ReadonlySet<string> = new Set([OSM_SURFACE, "parks", "water", 
  * of such a load, and its layers are the tables named and typed as they are.
  * A load's layers and its surface are in one workspace, so a layer brings
  * the surface of its own workspace only.
+ *
+ * Each goes with feature ids autk-db takes (`withDistinctIds`).
  */
-export function tablesToLoad<T extends { outputTableName?: unknown; layerType?: unknown; workspace?: unknown }>(
+export function tablesToLoad<T extends { outputTableName?: unknown; layerType?: unknown; workspace?: unknown; geojsonObject?: unknown }>(
   tables: readonly T[],
   spec: any,
   own: readonly T[] = [],
@@ -226,7 +229,7 @@ export function tablesToLoad<T extends { outputTableName?: unknown; layerType?: 
   }
   const brought = (table: T) => surfaceLoad(table) !== null && surfaces.has(tableKeyOf(table));
   const loaded = tables.filter((table) => own.includes(table) || named.has(tableKeyOf(table)) || brought(table));
-  return [...loaded.filter(brought), ...loaded.filter((table) => !brought(table))];
+  return [...loaded.filter(brought), ...loaded.filter((table) => !brought(table))].map(withDistinctIds);
 }
 
 /** A table a compute pass of the document writes. */

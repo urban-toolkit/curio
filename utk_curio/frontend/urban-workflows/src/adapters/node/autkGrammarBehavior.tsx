@@ -758,11 +758,14 @@ export const useAutkGrammarBehavior = (
     /** The index of the map the Map Editor node edits among *panes*: the map its edge names, else the first. */
     const editIndexOf = (panes: ViewPanes | null): number => Math.max(mapIndexOf(panes, editViewRef.current), 0);
     // A pick a Map Editor node's tools make on the map the node edits, whose
-    // select it is.
+    // select it is. autk-map hears none of it: a click on nothing that clears
+    // a pick lights the views again, by what they receive.
     const sendEditSelection = useCallback((selection: SentSelection) => {
         const view = { kind: 'map' as const, index: editIndexOf(panesRef.current) };
+        const before = heldSelectsRef.current.get(selectionKeyOf(panesRef.current, view));
         personPicked(view);
         sendOwnSelection(selection, view);
+        if (holdsSelection(before) && !holdsSelection(selection[EDIT_SELECTION])) syncHighlightsNow();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sendOwnSelection]);
 
@@ -2322,8 +2325,15 @@ export const useAutkGrammarBehavior = (
                 // panes of the document it ran.
                 const panes = arrangeViews(spec).panes;
                 // A raster whose edges cannot be bled is drawn as autk-map drew
-                // it, and the person is told.
-                bleedRasterEdges(grammar, spec, reportMapProblem);
+                // it, and the person is told. One autk-map cannot color, by a
+                // scheme it does not know, fails the run, saying why, and no
+                // node keeps its maps.
+                try {
+                    bleedRasterEdges(grammar, spec, reportMapProblem);
+                } catch (err) {
+                    destroyLastMaps();
+                    throw err;
+                }
                 // Each map is framed on its layers and the map tiles this draw
                 // selects on it again, then turned by the camera
                 // its own entry writes, through the grammar's applyCamera,

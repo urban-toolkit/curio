@@ -6,6 +6,9 @@
  * between two views, and what the node picks, or a rule matches, goes back
  * the same way and lights up on the map. A map the node feeds but is not
  * linked to draws the edits, and a click there selects nothing in the node.
+ * What a plot linked to the map lit stays lit until the node, or a click on
+ * the map, selects: choosing a layer, or an action that ends, takes off no more
+ * than the node's own pick.
  * A layer the node makes is drawn on top once it has features. The map keeps
  * its view when an edit draws it again, and after Commit edits. A click on the
  * map picks the feature under it, and a shift-click adds or drops one, while
@@ -81,6 +84,7 @@ import { useAutkViewBehavior } from "../../../adapters/node/autkViewBehavior";
 import { useNodeState } from "../../../hook/useNodeState";
 import { useInteractions } from "../../../providers/flow/useInteractions";
 import ProvenanceProvider, { useProvenanceContext } from "../../../providers/ProvenanceProvider";
+import { NodeType, VisInteractionType } from "../../../constants";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
 import { mapSession, toMercator } from "../../../utils/editFeatures/mapEditBus";
@@ -118,22 +122,27 @@ const KEYED: EditFeaturesSettings = { layer: "input_0", key: "building_id" };
 
 const LINK = { id: "link", source: NODE, target: MAP, sourceHandle: "in/out", targetHandle: "in/out", type: "BIDIRECTIONAL_EDGE" };
 
+const PLOT = "plot";
+
 /**
  * The node fed by the loader, feeding the map, and, with *link*, joined to
- * it by an interaction edge; its code holds *settings*.
+ * it by an interaction edge; its code holds *settings*. With *plot*, a plot of
+ * the buildings is joined to the map too.
  */
-function mountCanvas({ settings = KEYED, link = true }: { settings?: EditFeaturesSettings; link?: boolean } = {}) {
+function mountCanvas({ settings = KEYED, link = true, plot = false }: { settings?: EditFeaturesSettings; link?: boolean; plot?: boolean } = {}) {
   const code = editFeaturesCode(settings, 1);
   const firstEdges: any[] = [
     { id: "data-in", source: LOADER, target: NODE, sourceHandle: "out", targetHandle: "in" },
     { id: "data-out", source: NODE, target: MAP, sourceHandle: "out", targetHandle: "in" },
     ...(link ? [LINK] : []),
+    ...(plot ? [{ ...LINK, id: "plot-link", source: PLOT }] : []),
   ];
   const outputCallback = jest.fn();
   const seed: any[] = [
     { id: LOADER, type: "curio.builtin/data-loading", data: { nodeId: LOADER, title: "Buildings" } },
     { id: NODE, type: EDIT_FEATURES, data: { nodeId: NODE, input: LOADED, code, defaultCode: code } },
     { id: MAP, type: "curio.builtin/autk-grammar", data: { nodeId: MAP, title: "Downtown map", input: COMMITTED, code: MAP_SPEC, defaultCode: MAP_SPEC, outputCallback } },
+    ...(plot ? [{ id: PLOT, type: NodeType.VIS_VEGA, data: { nodeId: PLOT, title: "Heights" } }] : []),
   ];
   const latest: {
     nodes: any[];
@@ -222,6 +231,12 @@ function mountCanvas({ settings = KEYED, link = true }: { settings?: EditFeature
     sendAsMap: (details: Record<string, any>) =>
       act(() => {
         dataOf(MAP).interactionsCallback(details, MAP);
+      }),
+    /** A person's brush of the plot, over the buildings *ids*. */
+    brush: (ids: number[]) =>
+      act(() => {
+        const data = ids.map((building_id) => ({ building_id }));
+        dataOf(PLOT).interactionsCallback({ brush: { type: VisInteractionType.POINT, data, priority: 1, source: NodeType.VIS_VEGA } }, PLOT);
       }),
     /** The map's play: its document run, to the end of the run. */
     playMap: async () => {
@@ -354,6 +369,69 @@ test("what the Map Editor node picks, or a rule matches, lights up on the map, b
   fireEvent.click(screen.getByTestId("interaction-back"));
   fireEvent.click(screen.getByText("← All layers"));
   await waitFor(() => expect(litUp()).toEqual([]));
+});
+
+test("what a linked plot lit on the map stays lit as a layer is chosen in the node, and as an action opens and ends with nothing picked", async () => {
+  const canvas = mountCanvas({ plot: true });
+  await canvas.playMap();
+  canvas.brush([136]);
+  await waitFor(() => expect(litUp()).toEqual([1]));
+  await openAction("remove");
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  fireEvent.click(screen.getByText("← All layers"));
+  // The node selected nothing, and the map heard nothing of it.
+  expect(canvas.interactionsOf(MAP)).toEqual([expect.objectContaining({ nodeId: PLOT })]);
+  expect(litUp()).toEqual([1]);
+});
+
+test("what a linked plot lights after the node's own pick stays lit as the action ends and the node lets its pick go", async () => {
+  const canvas = mountCanvas({ plot: true });
+  await canvas.playMap();
+  await openAction("remove");
+  pickOnMap([0]);
+  await waitFor(() => expect(litUp()).toEqual([0]));
+  canvas.brush([136]);
+  await waitFor(() => expect(litUp()).toEqual([1]));
+  fireEvent.click(screen.getByTestId("interaction-back"));
+  expect(canvas.interactionsOf(MAP)).toEqual([expect.objectContaining({ nodeId: PLOT })]);
+  expect(litUp()).toEqual([1]);
+});
+
+test("the node's own pick takes the place of what a linked plot lit, and once it is gone, by Escape or a click on nothing, nothing is lit", async () => {
+  const canvas = mountCanvas({ plot: true });
+  await canvas.playMap();
+  canvas.brush([136]);
+  await openAction("remove");
+  pickOnMap([0]);
+  await waitFor(() => expect(litUp()).toEqual([0]));
+  fireEvent.keyDown(body(), { key: "Escape" });
+  await waitFor(() => expect(litUp()).toEqual([]));
+
+  // A click on nothing takes off what the plot lit after the pick too.
+  pickOnMap([0]);
+  await waitFor(() => expect(litUp()).toEqual([0]));
+  canvas.brush([200]);
+  await waitFor(() => expect(litUp()).toEqual([2]));
+  pickOnMap([]);
+  await waitFor(() => expect(litUp()).toEqual([]));
+});
+
+test("a click on nothing with an action open takes off a pick made on the map before the layer was chosen", async () => {
+  const putBack = layOutCanvases();
+  try {
+    drawnMaps.make = projectingMap;
+    const canvas = mountCanvas();
+    await canvas.playMap();
+    // autk-map lights its own pick: the node asks the map to light nothing.
+    pickOnMap([1]);
+    const { highlights } = grammarRuns[grammarRuns.length - 1];
+    highlights.length = 0;
+    await openAction("remove");
+    clickMap([3.5, 0.5]);
+    await waitFor(() => expect(highlights).toContainEqual(["input_0", []]));
+  } finally {
+    putBack();
+  }
 });
 
 test("on a map the node feeds but is not linked to, the edits show and a click selects nothing", async () => {

@@ -281,7 +281,7 @@ ALLOWED = {
     ("sandbox/util/staging.py", "_wrapper_refs"): Parse(
         1, (NODE,), "a node's stored JSON, told as an input's outputs wrapper", caps=("WRAPPER_PARSED_HERE",),
     ),
-    ("shipped.py", "_named_in"): Parse(1, (CURIO,), "a shipped dataset's or model's manifest.json"),
+    ("shipped.py", "_named_in"): Parse(1, (CURIO,), "a shipped dataset's, source's or model's manifest.json"),
 }
 
 #: Each form of a reference the scan counts, in a function ``f`` of a module

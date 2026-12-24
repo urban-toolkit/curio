@@ -1,15 +1,15 @@
-"""``downloadOnFirstUse``: the files of a shipped dataset or model package that the pip package leaves out.
+"""``downloadOnFirstUse``: the files of a shipped catalog entry that the pip package leaves out.
 
 PyPI takes no file over 100 MiB, so the release leaves the catalogs' biggest
 files out of the pip package (``setup.py``), and a pip install downloads each
 from GitHub the first time Curio needs it
-(``datasets/infrastructure/left_out_files.py``). The manifest of a dataset or
-of a model package names them, by their paths in its folder; a folder's path
-covers every file in it.
+(``datasets/infrastructure/left_out_files.py``). The manifest of a dataset, of
+a Discovery Catalog source or of a model package names them, by their paths in
+its folder; a folder's path covers every file in it.
 
-Both catalogs' manifest readers check the field here, so they read it alike;
-each then holds it to the files its readers download: a dataset's data file,
-a model package's weights.
+The three catalogs' manifest readers check the field here, so they read it
+alike; each then holds it to the files its readers download: a dataset's data
+file, the map tiles of a source's photos, a model package's weights.
 """
 
 from __future__ import annotations

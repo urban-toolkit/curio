@@ -815,13 +815,15 @@ def test_the_server_compiled_load_refuses_a_source_whose_after_is_not_compute(tm
     ), result["stderr"]
 
 
-def test_the_server_compiled_load_bins_a_table_of_the_nodes_input(tmp_path, monkeypatch):
+@pytest.mark.parametrize("labels", ["different", "repeated"])
+def test_the_server_compiled_load_bins_a_table_of_the_nodes_input(labels, tmp_path, monkeypatch):
     """A heatmap that bins ``input_0``, the node's input: the readings a Python
     node returned, stored as their GeoDataFrame is, which the sandbox gives the
     run as ``input_0``, as it gives a JavaScript node its input. The load finds
     them there, loads them first, so they give the workspace its extent as a
     table the section loads first does, bins them, and hands on the heatmap
-    alone, not the readings again."""
+    alone, not the readings again. Row labels that repeat, as those of a
+    ``pd.concat`` do, bin alike."""
     import geopandas as gpd
     import numpy as np
     from shapely.geometry import Point
@@ -843,6 +845,8 @@ def test_the_server_compiled_load_bins_a_table_of_the_nodes_input(tmp_path, monk
         geometry=[Point(LOOP[0] + east, LOOP[1] + north) for east, north, _db in LEVELS],
         crs="EPSG:3395",
     )
+    if labels == "repeated":
+        readings.index = [row % 5 for row in range(len(readings))]
     stored = save_to_duckdb(readings, node_id="readings", session_id=None)
     of_the_input = {"data": [{**LEVEL_HEATMAP["data"][1], "joinDataRef": "input_0"}]}
     result = execute_js_code(

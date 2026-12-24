@@ -510,6 +510,73 @@ def test_every_end_on_a_line_of_either_network_is_a_corner_of_it(t2n, topology, 
     assert layers["pedestrian_network"]["length_m"].tolist() == drawn["length_m"].tolist()
 
 
+def test_a_map_draws_every_area_a_run_hands_on(t2n, seg, tmp_path, monkeypatch):
+    """An Autark map rounds an area's corners to 1e-7 of a degree, then to a
+    centimetre of EPSG:3395, and draws no layer that holds an area with
+    nothing left. A sliver Tile2Net cut in Chicago's West Loop, 1.3 cm2, goes,
+    and a crossing 4 mm wide at its middle comes in the two parts beside it.
+    Every other area lies where it was, to the centimetre, and each has the
+    id its shape gave it before."""
+    import geopandas as gpd
+    import pandas as pd
+    from shapely.geometry import Polygon, box
+
+    x, y = -9_757_000, 5_117_000
+    pinched = shapely.unary_union([
+        box(x, y, x + 3, y + 8), box(x + 1, y + 8, x + 1.004, y + 9), box(x, y + 9, x + 3, y + 17),
+    ])
+    sliver = Polygon([
+        (-87.6727250838573, 41.87948479623803), (-87.67272508768747, 41.87948484536176),
+        (-87.67272450662476, 41.87948480771653),
+    ])
+    drawn = _geometry()
+    for name, kind, shape, crs in (
+        ("sidewalk_polygons", "sidewalk", sliver, 4326), ("crossing_polygons", "crosswalk", pinched, 3395),
+    ):
+        first = gpd.GeoDataFrame({"f_type": [kind]}, geometry=[shape], crs=crs).to_crs(4326)
+        drawn[name] = pd.concat([first, drawn[name]], ignore_index=True)
+    expected = t2n._with_ids(drawn)
+    expected["sidewalk_polygons"] = expected["sidewalk_polygons"].drop(index=0).reset_index(drop=True)
+
+    monkeypatch.setattr(seg, "_session", lambda _: FixtureSession())
+    monkeypatch.setattr(t2n, "build_geometry", lambda *args, **kwargs: drawn)
+    with rasterio.open(_striped(seg, tmp_path, 1024, 1024)) as orthophoto:
+        layers = t2n.run_tile2net(orthophoto, tmp_path, tmp_path.joinpath)
+    layers["classes"].close()
+    layers["confidence"].close()
+    for name in ("sidewalk_polygons", "crossing_polygons"):
+        areas, before = layers[name], expected[name]
+        assert areas.drop(columns="geometry").equals(before.drop(columns="geometry")), name
+        assert areas.crs == before.crs, name
+        moved = areas.geometry.to_crs(3395).bounds - before.geometry.to_crs(3395).bounds
+        assert moved.abs().to_numpy().max() < 0.01, name
+        on_the_page = areas.geometry.transform(lambda xy: np.round(xy, 7)).to_crs(3395)
+        assert on_the_page.transform(lambda xy: np.round(xy, 2)).is_valid.all(), name
+    assert layers["crossing_polygons"].geom_type.tolist() == ["MultiPolygon", "Polygon"]
+
+
+def test_an_area_that_crosses_itself_in_degrees_fails_no_run(t2n):
+    """Tile2Net's steps can draw an area that touches itself at a point. It is
+    valid in metres and can cross itself in degrees, by a billionth of a square
+    metre, and GEOS rounds no such area: this one, which those steps drew from
+    noise, failed a run as it ended. It comes whole, and a map draws it."""
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+
+    areas = gpd.GeoDataFrame({"crossing_id": ["cw-1"]}, geometry=[Polygon([
+        (-87.644791222, 41.879444105), (-87.644770965, 41.879433332), (-87.644756693, 41.879436874),
+        (-87.644776913, 41.879443695), (-87.644724486, 41.879449272), (-87.644755500, 41.879445973),
+        (-87.644756973, 41.879426562), (-87.644776172, 41.879428604), (-87.644784322, 41.879418492),
+        (-87.644796135, 41.879425088), (-87.644779748, 41.879429155),
+    ])], crs=4326)
+    assert not areas.is_valid.any()
+    drawn = t2n._drawable(areas)
+    assert drawn["crossing_id"].tolist() == ["cw-1"]
+    plane = drawn.geometry.to_crs(3395)
+    assert plane.area.tolist() == pytest.approx(areas.to_crs(3395).area.tolist(), rel=0.01)
+    assert drawn.is_valid.all() and plane.set_precision(0.01).is_valid.all()
+
+
 def test_tiles_are_polygonized_per_context_before_regional_merge(topology):
     build_geometry, transform = topology
     classes = np.full((1024, 2048), 3, dtype=np.uint8)

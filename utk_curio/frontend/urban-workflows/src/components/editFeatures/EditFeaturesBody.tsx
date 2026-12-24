@@ -46,7 +46,7 @@ import { readAutkInput, autkSourcesFrom } from "../../utils/autkInput";
 import { readableBuildingFeatures } from "../../utils/buildingHeight";
 import type { GrammarFrame } from "../../utils/grammarInput";
 import { codeEditRevision, subscribeToCodeEdits } from "../../utils/references/codeEdits";
-import type { SelectionId } from "../../utils/references/selectionTags";
+import { holdsSelection, type SelectionId } from "../../utils/references/selectionTags";
 import { applyEdits, type EditCounts } from "../../utils/editFeatures/applyEdits";
 import {
   defaultKey,
@@ -204,20 +204,18 @@ export function editMapDocument(layers: readonly InputLayer[], table: string): s
 
 type Row = Record<string, unknown>;
 
-/** The layer's features' properties as the log leaves them (null for a removed one), or why the log cannot apply. */
-function editedRows(
-  fc: { features?: any[] } | undefined,
-  settings: EditFeaturesSettings | undefined,
+/** What *edits* change in the layer *fc*, whose features *key* names, or why they cannot apply. */
+function editsOnLayer(
+  fc: { features?: any[] },
+  edits: readonly FeatureEdit[],
   key: string | undefined,
-): { rows: (Row | null)[]; counts: EditCounts; problem: string | null } {
-  const input: Row[] = (fc?.features ?? []).map((feature) => (feature?.properties ?? {}) as Row);
+): { counts: EditCounts; problem: string | null } {
   const none = { remove: 0, set: 0, restore: 0 };
-  if (!key || !settings?.edits?.length) return { rows: input, counts: none, problem: null };
+  if (!key || edits.length === 0) return { counts: none, problem: null };
   try {
-    const { state, counts } = applyEdits(input, settings.edits, key);
-    return { rows: state, counts, problem: null };
+    return { counts: applyEdits((fc.features ?? []).map((feature) => (feature?.properties ?? {}) as Row), edits, key).counts, problem: null };
   } catch (error) {
-    return { rows: input, counts: none, problem: error instanceof Error ? error.message : String(error) };
+    return { counts: none, problem: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -279,34 +277,23 @@ export function EditFeaturesBody({
   const removePickedRef = useRef<(() => boolean) | null>(null);
 
   // What the node selects, sent once for each change: the interaction edges
-  // carry it to the maps, which light it up.
+  // carry it to the maps, which light it up. That it selects nothing goes out
+  // only after it selected something, and with no *details*, no click on
+  // nothing, at priority 0, as a selection nobody made: it clears what the
+  // node lit, and what another view lit since stays (`staysNewest`,
+  // providers/flow/interactionRoutes).
   const sentRef = useRef<string | null>(null);
   const lastSentRef = useRef<Record<string, any> | null>(null);
   const sendSelection = (details: Record<string, any> | null) => {
-    // Nothing selected: what the maps lit up last is cleared, once.
-    const last = lastSentRef.current?.[EDIT_SELECTION];
-    const next = details ?? (last && (last.data?.length ?? 0) > 0 ? { [EDIT_SELECTION]: { ...last, type: VisInteractionType.UNDETERMINED, data: [] } } : null);
-    if (!next) return;
+    const last = lastSentRef.current;
+    if (!holdsSelection(details) && !holdsSelection(last)) return;
+    const next = details ?? { [EDIT_SELECTION]: { ...last![EDIT_SELECTION], type: VisInteractionType.UNDETERMINED, data: [], priority: 0 } };
     const text = JSON.stringify(next);
     if (text === sentRef.current) return;
     sentRef.current = text;
     lastSentRef.current = next;
     live?.interactionsCallback?.(next, nodeId);
   };
-
-  // The layer as the log leaves it, applied to the layer as the data holds it,
-  // as the node's run applies it: what the counts read.
-  const logKey = JSON.stringify(settings?.edits ?? []);
-  const nodeEdits = useMemo(
-    () => (settings?.edits ?? []).filter((e) => !e.layer || e.layer === (settings?.layer ?? layer?.name ?? undefined)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [logKey, settings?.layer, layer?.name],
-  );
-  const edited = useMemo(
-    () => editedRows(layer?.held, settings ? { ...settings, edits: nodeEdits } : settings, key),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [layer, nodeEdits, key],
-  );
 
   // Every layer the Edit view offers: the input's, each with its id column,
   // then the node's own.
@@ -344,6 +331,23 @@ export function EditFeaturesBody({
     return [...input, ...made];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [layers, labels, settings?.keys, ownLayer, settings?.key, JSON.stringify(settings?.newLayers ?? [])]);
+
+  // What the log changes, in all its layers: each layer's edits applied to it
+  // as the data holds it, as the node's run applies them.
+  const logKey = JSON.stringify(settings?.edits ?? []);
+  const edited = useMemo(() => {
+    const own = layer ? layer.name ?? layer.table : undefined;
+    const counts: Required<EditCounts> = { remove: 0, set: 0, restore: 0, add: 0, geometry: 0 };
+    let problem: string | null = null;
+    for (const on of workbenchLayers) {
+      const its = (settings?.edits ?? []).filter((edit) => (edit.layer && edit.layer !== settings?.layer ? edit.layer : own) === on.name);
+      const made = editsOnLayer(on.held ?? on.fc, its, on.name === own ? key : on.key);
+      for (const kind of Object.keys(counts) as (keyof EditCounts)[]) counts[kind] += made.counts[kind] ?? 0;
+      problem ??= made.problem;
+    }
+    return { counts, problem };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [workbenchLayers, logKey, layer, key]);
 
   /** The column an edit names its features by, in *of* (the node's code). */
   const keyOf = (edit: FeatureEdit, of: EditFeaturesSettings | undefined = settings) =>
@@ -512,8 +516,8 @@ export function EditFeaturesBody({
           <span className={styles.hint} data-testid="interaction-counts">
             {`${edited.counts.remove} removed, ${edited.counts.set} changed`}
             {edited.counts.restore > 0 ? `, ${edited.counts.restore} restored` : ""}
-            {(edited.counts.geometry ?? 0) > 0 ? `, ${edited.counts.geometry} redrawn` : ""}
-            {(edited.counts.add ?? 0) > 0 ? `, ${edited.counts.add} added` : ""}
+            {edited.counts.geometry > 0 ? `, ${edited.counts.geometry} redrawn` : ""}
+            {edited.counts.add > 0 ? `, ${edited.counts.add} added` : ""}
           </span>
         ) : null}
         {editable ? (

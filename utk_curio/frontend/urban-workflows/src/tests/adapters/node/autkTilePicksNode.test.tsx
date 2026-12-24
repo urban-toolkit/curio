@@ -870,6 +870,18 @@ describe("the tiles picked on a map stay selected", () => {
         expect(told(node)).toEqual([{ autk_selection: ofTiles([NW]) }]);
     });
 
+    test("as do those a linked chart lit, which go out while a Map Editor node has an action open", async () => {
+        editedBy();
+        const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
+        await node.play();
+        await node.receive(chart([{ tile_id: SE }]));
+        expect(lit()).toEqual([SE]);
+        act(() => publishMapSession("map", "edits", ACTION));
+        expect(lit()).toEqual([]);
+        act(() => publishMapSession("map", "edits", null));
+        expect(lit()).toEqual([SE]);
+    });
+
     test.each([
         ["shows a layer alone", ALONE],
         ["has an action open", ACTION],
