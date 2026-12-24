@@ -34,6 +34,7 @@
  * loaded at its own size, with `nearest` resampling and its CRS
  * (utils/raster/rasterLoad).
  */
+import dashboardRuns from '../../contracts/dashboardRuns.json';
 import { fetchRaster } from '../../services/api';
 import { writtenTables, type AutkRasterInput } from '../../utils/autkInput';
 import { GRAMMAR_RASTER_SOURCES, autkTableKey, autkWorkspaceOf } from './autkDataCompile';
@@ -95,7 +96,12 @@ export type ResolvedRasters = {
     unusable: string[];
     /** Why, one sentence each. */
     problems: string[];
+    /** The outputs that name one of them which a dashboard's dataflow no longer has. */
+    gone: string[];
 };
+
+/** Why a raster cannot be drawn, with the output that names it when a dashboard's dataflow no longer has it. */
+type RasterRefused = { refused: string; gone?: string };
 
 /**
  * A raster collection with its grid as a source the grammar loads: written to
@@ -124,13 +130,13 @@ export function rasterSourceOf(
     };
 }
 
-async function resolveOne(raster: AutkRasterInput): Promise<CurioRasterSource | { refused: string }> {
+async function resolveOne(raster: AutkRasterInput): Promise<CurioRasterSource | RasterRefused> {
     const resolved = await resolveCells(raster);
     // It is loaded into the workspace it came from.
     return 'refused' in resolved || !raster.workspace ? resolved : { ...resolved, workspace: raster.workspace };
 }
 
-async function resolveCells(raster: AutkRasterInput): Promise<CurioRasterSource | { refused: string }> {
+async function resolveCells(raster: AutkRasterInput): Promise<CurioRasterSource | RasterRefused> {
     const name = raster.outputTableName;
     const payload: any = raster.payload;
     if (payload && 'envelope' in payload) {
@@ -149,7 +155,10 @@ async function resolveCells(raster: AutkRasterInput): Promise<CurioRasterSource 
         const oversize = fetched.status === 413 && meta
             ? oversizeSentence(name, Number(meta.width), Number(meta.height), 'node', Number(meta.count))
             : null;
-        return { refused: oversize ?? `${name} cannot be drawn: ${fetched.message}` };
+        return {
+            refused: oversize ?? `${name} cannot be drawn: ${fetched.message}`,
+            ...(payload.namedBy && fetched.code === dashboardRuns.rasterGone ? { gone: payload.namedBy } : {}),
+        };
     }
     const plan = planForMeta(name, fetched.meta);
     if ('refused' in plan) return plan;
@@ -165,12 +174,13 @@ async function resolveCells(raster: AutkRasterInput): Promise<CurioRasterSource 
 
 /** The rasters an input brings, as sources the grammar can load. */
 export async function resolveRasterInputs(rasters: AutkRasterInput[]): Promise<ResolvedRasters> {
-    const resolved: ResolvedRasters = { sources: [], unusable: [], problems: [] };
+    const resolved: ResolvedRasters = { sources: [], unusable: [], problems: [], gone: [] };
     for (const raster of rasters) {
         const result = await resolveOne(raster);
         if ('refused' in result) {
             resolved.unusable.push(autkTableKey(autkWorkspaceOf(raster), raster.outputTableName));
             resolved.problems.push(result.refused);
+            if (result.gone) resolved.gone.push(result.gone);
         } else {
             resolved.sources.push(result);
         }

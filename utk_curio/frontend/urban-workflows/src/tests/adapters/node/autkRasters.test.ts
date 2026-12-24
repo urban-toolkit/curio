@@ -132,6 +132,26 @@ describe("resolveRasterInputs", () => {
     const resolved = await resolveRasterInputs([{ outputTableName: "heat", payload: { envelope } }]);
     expect(resolved.problems).toEqual(["heat cannot be drawn: it does not say which grid its cells lie on."]);
   });
+
+  test("one its dashboard's dataflow no longer has is told by the output that named it, and one refused for another reason is not", async () => {
+    const goneOf = async (answer: object, namedBy?: string) => {
+      mockFetchRaster.mockResolvedValue({ ok: false, status: 404, message: "the server's words", ...answer });
+      const resolved = await resolveRasterInputs([
+        { outputTableName: "input_1", payload: { artifact: "art-tuple", part: 1, ...(namedBy ? { namedBy } : {}) } },
+      ]);
+      // Whatever the reason, the map is told what it goes without, and why.
+      expect(resolved.unusable).toEqual(["input_1"]);
+      expect(resolved.problems).toEqual(["input_1 cannot be drawn: the server's words"]);
+      return resolved.gone;
+    };
+    expect(await goneOf({ code: "gone" }, "art-autk")).toEqual(["art-autk"]);
+    expect(await goneOf({ code: "closed" }, "art-autk")).toEqual([]);
+    expect(await goneOf({ code: "not-found" }, "art-autk")).toEqual([]);
+    expect(await goneOf({ code: "unavailable", status: 503 }, "art-autk")).toEqual([]);
+    expect(await goneOf({}, "art-autk")).toEqual([]);
+    // A raster that reached the map on its own has no output to make again.
+    expect(await goneOf({ code: "gone" })).toEqual([]);
+  });
 });
 
 describe("withRasterSources", () => {

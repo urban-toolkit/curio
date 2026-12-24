@@ -194,6 +194,12 @@ describe("a start refused because the page was opened under another sign-in", ()
       });
       return page;
     }],
+    ["the one for a raster its map was told is gone", async () => {
+      serverAnswers(REFUSED);
+      const page = await openTheDashboard();
+      await page.does(() => page.hook.result.current.drawn("chart", ["saved-grid"]));
+      return page;
+    }],
   ];
 
   test.each(STARTS)("%s: the page loads again, and says nothing meanwhile", async (_start, refused) => {

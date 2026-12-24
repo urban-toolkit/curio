@@ -23,6 +23,7 @@
  * tiles it kept.
  */
 import { autkMapTiles } from '../../contracts/autkGrammar';
+import dashboardRuns from '../../contracts/dashboardRuns.json';
 import { mapTilesRoute, mintMapTiles, type MapTilesAnswer } from '../../services/api';
 import { getToken } from '../../utils/authApi';
 import type { GrammarInput } from '../../utils/grammarInput';
@@ -169,21 +170,27 @@ export type RunTiles = {
     outputs: Map<string, StoredOutput>;
     /** The link to the tiles of each. */
     links: Map<string, TilesLink>;
-    /** Why the maps go without the image of one whose files its reader may not see: the rest of the document draws. */
+    /**
+     * Why the maps go without the image of one: its reader may not see its
+     * files, or a dashboard's dataflow no longer has it. The rest of the
+     * document draws.
+     */
     unread: Map<string, string>;
     /** Why the document is not drawn. */
     problem: string | null;
+    /** The outputs that name one of them which a dashboard's dataflow no longer has. */
+    gone: string[];
 };
 
 /** What a run has of them when its document draws no input as map tiles. */
-export const NO_TILES: RunTiles = { outputs: new Map(), links: new Map(), unread: new Map(), problem: null };
+export const NO_TILES: RunTiles = { outputs: new Map(), links: new Map(), unread: new Map(), problem: null, gone: [] };
 
 /**
  * What a run of *spec* has of the inputs of *input* its maps draw as map
  * tiles, all asked for at once; null once it was stopped. *read* reads the
  * node's input (`mapTiledOutputs`): one that fails is why the document is not
- * drawn. The first one refused, but for files its reader may not see, ends the
- * asking for the others.
+ * drawn. The first one refused ends the asking for the others, unless the maps
+ * go without it (`unread`).
  */
 export async function tilesForRun(
     input: any,
@@ -194,7 +201,7 @@ export async function tilesForRun(
         outputs: new Map<string, StoredOutput>(),
         problem: `${autkMapTiles(spec)[0].input} cannot be drawn: ${describeError(error).replace(/\.+$/, '')}.`,
     }));
-    const tiles: RunTiles = { outputs, links: new Map(), unread: new Map(), problem };
+    const tiles: RunTiles = { outputs, links: new Map(), unread: new Map(), problem, gone: [] };
     if (problem === null) {
         const asking = new AbortController();
         const stop = () => asking.abort();
@@ -204,7 +211,10 @@ export async function tilesForRun(
             const answer = await tilesLink(output, { ...ask, signal: asking.signal });
             if (answer?.state === 'ready') tiles.links.set(name, answer);
             else if (answer?.code === NOT_READABLE) tiles.unread.set(name, tilesRefusal(name, answer));
-            else if (answer) {
+            else if (output.namedBy && answer?.code === dashboardRuns.rasterGone) {
+                tiles.unread.set(name, tilesRefusal(name, answer));
+                tiles.gone.push(output.namedBy);
+            } else if (answer) {
                 tiles.problem ??= tilesRefusal(name, answer);
                 stop();
             }

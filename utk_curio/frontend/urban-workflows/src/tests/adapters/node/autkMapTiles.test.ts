@@ -52,6 +52,7 @@ const tilesOf = (links: Record<string, object>): RunTiles => ({
     ])),
     unread: new Map(),
     problem: null,
+    gone: [],
 });
 const PHOTO = tilesOf({ input_0: {} });
 /** Two addresses of a tile service: one names a tile by its place, with rows counted from the south, one by its edges. */

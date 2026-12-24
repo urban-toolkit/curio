@@ -8,17 +8,20 @@
  * why it has none.
  */
 const mockMint = jest.fn();
+const mockFetchData = jest.fn();
 let mockRoute = "";
 let mockSignIn = "";
 jest.mock("../../../services/api", () => ({
     mintMapTiles: (...args: unknown[]) => mockMint(...args),
     mapTilesRoute: () => mockRoute,
+    fetchData: (path: string) => mockFetchData(path),
 }));
 jest.mock("../../../utils/authApi", () => ({ getToken: () => mockSignIn }));
 
 import {
     tilesForRun, tilesLink, tilesRefusal, type RunTiles, type TilesAsk, type TilesLink,
 } from "../../../adapters/node/autkMapTileLinks";
+import { readAutkInput } from "../../../utils/autkInput";
 
 const MINUTE = 60_000;
 const HOURS_8 = 8 * 60 * MINUTE;
@@ -341,6 +344,48 @@ describe("what a run of a document has of its map tiles", () => {
         expect(tiles).not.toBe("still asking");
         expect(said(tiles)).toEqual({ links: [], unread: {}, problem: "input_1 cannot be drawn: it has no raster file." });
         expect(jest.getTimerCount()).toBe(0);
+    });
+
+    describe("an image of a Python node's raster that an Autark node's output names", () => {
+        const FLOOD = { path: "flood", dataType: "dict" };
+        const told = (tiles: RunTiles | null | "still asking") => ({ ...said(tiles), gone: (tiles as RunTiles).gone });
+        const WHY = "input_0 cannot be drawn: the server's words.";
+        const GONE = refused(404, "gone", "the server's words");
+
+        beforeEach(() => {
+            mockFetchData.mockReset();
+            mockFetchData.mockResolvedValue({
+                dataType: "dict", data: { dataType: "raster", data: "/store/depth.tif", artifact: "tuple", part: 1 },
+            });
+        });
+
+        test("is left out once its dashboard's dataflow no longer has it, and told by that output", async () => {
+            mockMint.mockResolvedValue(GONE);
+            const tiles = await byNow(tilesForRun(FLOOD, { map: map("input_0") }, { read: readAutkInput }));
+            expect(told(tiles)).toEqual({ links: [], unread: { input_0: WHY }, problem: null, gone: ["flood"] });
+            expect(mockMint.mock.calls.map(([fileName, { part }]) => [fileName, part])).toEqual([["tuple", 1]]);
+        });
+
+        test("left out so leaves the others to be asked for until they come", async () => {
+            mockMint.mockImplementation(async (fileName: string) => (fileName === "tuple" ? GONE : PREPARING));
+            const several = { dataType: "outputs", data: [FLOOD, { path: "photo", dataType: "raster" }] };
+            const asking = tilesForRun(several, { map: [map("input_0"), map("input_1")] }, { read: readAutkInput });
+            expect(await byNow(asking)).toBe("still asking");
+            mockMint.mockResolvedValue(ready());
+            await jest.advanceTimersByTimeAsync(1_000);
+            expect(told(await byNow(asking))).toEqual({
+                links: ["input_1"], unread: { input_0: WHY }, problem: null, gone: ["flood"],
+            });
+        });
+
+        test.each([["closed", 404], ["not-found", 404], ["unavailable", 503]])(
+            "refused as %s is why the document is not drawn, and no output is told",
+            async (code, status) => {
+                mockMint.mockResolvedValue(refused(status, code, "the server's words"));
+                const tiles = await byNow(tilesForRun(FLOOD, { map: map("input_0") }, { read: readAutkInput }));
+                expect(told(tiles)).toEqual({ links: [], unread: {}, problem: WHY, gone: [] });
+            },
+        );
     });
 
     test("it has nothing once the run is stopped", async () => {

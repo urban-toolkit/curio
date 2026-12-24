@@ -65,13 +65,15 @@ def _refuse_a_page_opened_as_another(project_id: str) -> None:
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/runs", methods=["POST"])
 def start(project_id: str):
-    """``{values: {nodeId: {widget: value}}, browserOutputs?}``: run the
-    dashboard with those values, or join the run of them already going. 202
-    with the run and its token, or 200 with no run when nothing needs to run.
-    ``browserOutputs`` (``{nodeId: path}``) are the page's results of the
-    steps a run left to it, under that run's token. A start whose page was
-    opened under another sign-in is refused before anything of the run is made
-    (:func:`_refuse_a_page_opened_as_another`)."""
+    """``{values: {nodeId: {widget: value}}, browserOutputs?, again?}``: run
+    the dashboard with those values, or join the run of them already going.
+    202 with the run and its token, or 200 with no run when nothing needs to
+    run. ``browserOutputs`` (``{nodeId: path}``) are the page's results of the
+    steps a run left to it, under that run's token. ``again`` (``[path]``) are
+    the saved outputs its maps were told name a raster that is gone, to be
+    made again where that is so (``projects/handed_on_rasters.to_make_again``).
+    A start whose page was opened under another sign-in is refused before
+    anything of the run is made (:func:`_refuse_a_page_opened_as_another`)."""
     body = request.get_json(silent=True) or {}
     values = body.get("values", {})
     if not isinstance(values, dict):
@@ -80,7 +82,7 @@ def start(project_id: str):
         _refuse_a_page_opened_as_another(project_id)
         started = viewer.start_viewer_run(
             project_id, values, address=request.remote_addr or "",
-            token=_token(), browser_outputs=body.get("browserOutputs"),
+            token=_token(), browser_outputs=body.get("browserOutputs"), again=body.get("again"),
         )
     except RunError as exc:
         return _error(exc)

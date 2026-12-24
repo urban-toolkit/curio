@@ -3052,8 +3052,12 @@ the page opens. A node there whose last result **Run All** would show again
   So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
   that image alone. A Python node's raster that reaches a map through an Autark node that
   loads or computes comes from the server too, so that raster does not draw while the
-  server is unreachable. An [endpoint's map tiles](#map-tiles-from-an-endpoint) come
-  straight from its service. Only its owner edits its layout.
+  server is unreachable. When the dataflow no longer has that raster, as a copy of a
+  dataflow may not, the page first draws what it has, then runs those nodes again and
+  draws the raster too. With a chart on the page that reads the same Autark node, nothing
+  runs and the chart keeps its saved rows: the map goes without the raster until you run
+  the nodes on the canvas and save. An [endpoint's map tiles](#map-tiles-from-an-endpoint)
+  come straight from its service. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either

@@ -20,6 +20,18 @@
 // without WebGPU, shows why, and the nodes and tiles below say which step
 // could not run (`stopped`).
 //
+// A map can be told that a raster is gone: a Python node's, which an Autark
+// node handed on by its name, so the map reads the Autark node's saved output
+// and the raster is no longer there. It draws its other layers. Once every
+// tile has drawn, the page asks one time for the raster to be made again, by a
+// start that names the output (`again`), of which the server runs what it
+// finds gone (projects/handed_on_rasters.py). It asks only when each tile that
+// reads the output was told so: a chart beside the map keeps its saved rows.
+// A start so asked for that is refused, or a run that fails, says nothing, and
+// the tiles stay as they were. Every later start names the output too, or a
+// change of another control would put the saved one back, unless a run could
+// not make it again.
+//
 // A start the server refuses because another tab of the browser signed in or
 // out since the page opened loads the page again, its tiles computing until it
 // does (standalone/signInElsewhere.ts).
@@ -33,14 +45,30 @@ import {
     askPage, forgetPageSteps, keepPageResult, pageResultNotKept, whyNotKept,
 } from "../../services/runs/dashboardRunSteps";
 import { loadsAgainFor, startTaken } from "../../standalone/signInElsewhere";
-import { dashboardSourceNodeIds } from "../../utils/dashboardLayout";
+import { dashboardSourceNodeIds, producersFeeding } from "../../utils/dashboardLayout";
+import { sandboxArtifactId } from "../../utils/flowOutputRef";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
 import { dashboardValues, type DashboardValues } from "../../utils/widgets/dashboardControls";
 import type { IOutput } from "./flowTypes";
+import { directedEdgesOf } from "./runLevels";
 import { STOPPED_MESSAGE, nodeChangeFor, showRunning, type NodeChange } from "./serverRunSteps";
 import type { StepOutcomes } from "./useStepOutcomes";
 
-interface FollowedDashboardRun {
+/** What starts a run: a control a visitor changed, the page's opening, or a raster its tiles were told is gone. */
+type StartedBy = "change" | "opening" | "raster";
+
+/** What a run was started with, which the start after the page's part repeats. */
+interface StartedWith {
+    by: StartedBy;
+    /** The values the run was started with: the page's part runs on them too. */
+    values: DashboardValues;
+    /** The saved outputs asked for again, by name. */
+    again: string[];
+    /** What the page made of the steps earlier runs of these values left to it. */
+    pageOutputs: Record<string, string>;
+}
+
+interface FollowedDashboardRun extends StartedWith {
     runId: string;
     token: string;
     controller: AbortController;
@@ -48,10 +76,6 @@ interface FollowedDashboardRun {
     applied: Set<string>;
     /** Nodes this run showed as running. */
     started: Set<string>;
-    /** The values the run was started with: the page's part runs on them too. */
-    values: DashboardValues;
-    /** What the page made of the steps earlier runs of these values left to it. */
-    pageOutputs: Record<string, string>;
     /** The steps only a browser runs, which this run left to the page. */
     browserSteps: string[];
     /** The steps below them, which wait for what the page makes. */
@@ -115,11 +139,14 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     const startingRef = useRef(false);
     const followedRef = useRef<FollowedDashboardRun | null>(null);
     const savedRef = useRef<Saved | null>(null);
-    // Whether the last start was the page's own, on opening: no control has
-    // changed since, so no tile shows the results of other values.
-    const openingRef = useRef(false);
     // The nodes showing an output a viewer's run made.
     const changedRef = useRef(new Set<string>());
+    // What each tile that draws told last (`drawn`).
+    const drawnRef = useRef(new Map<string, string[] | null>());
+    // The saved outputs the page asked for again, their raster gone, and
+    // whether its next starts name them too.
+    const askedRef = useRef(new Map<string, boolean>());
+    const askTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
     /** Put each node's saved output back, as the page opened with it. */
     const restoreSaved = (nodeIds: Iterable<string>) => {
@@ -134,8 +161,21 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         }
     };
 
+    /**
+     * Say why a run came to nothing: on the tiles left with nothing, and in a
+     * toast. One that was to make a raster again leaves the page as it was.
+     */
+    const sayStopped = (by: StartedBy, why: string, kind: "error" | "warning") => {
+        if (by === "raster") return;
+        setStopped(why);
+        showToast(why, kind);
+    };
+
     const apply = (run: FollowedDashboardRun, nodeId: string, change: NodeChange | null) => {
         if (!change) return;
+        // Of a run that makes a raster again, a node takes what it made, and
+        // keeps what it shows when it made nothing.
+        if (run.by === "raster" && !(change.kind === "result" && change.reply?.output?.path)) return;
         // A running node says what its run does, such as how far what it
         // reads has downloaded, as on the canvas (useServerRun).
         if (showRunning(change, nodeId, run, outcomes.showOnNode)) return;
@@ -157,6 +197,11 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         run.done = true;
         run.controller.abort();
         if (followedRef.current === run) followedRef.current = null;
+        // An output still shown is one the run could not make again.
+        for (const { output } of outputsRef.current) {
+            const name = sandboxArtifactId(output);
+            if (name && run.again.includes(name)) askedRef.current.set(name, false);
+        }
         setActive(false);
         setDownloads({});
     };
@@ -187,6 +232,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
      * in the words of the run's answer when it said why (a store out of room).
      */
     const showWaitingSkipped = (run: FollowedDashboardRun, failed: string[]) => {
+        if (run.by === "raster") return;
         const said = whyNotKept(failed[0]);
         const why = said
             ? `"${stepName(failed[0])}" ran, but its result could not be kept: ${said}`
@@ -201,17 +247,20 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
      * A run that ended short of the tiles: a step failed on the server, or the
      * run was stopped. What a tile left with nothing says, naming the step and
      * no node to open, where "Computing..." would wait for nothing. A tile
-     * that shows an output keeps it, so after a change the page says it too.
+     * that shows an output keeps it, so after a change the page says it too:
+     * on opening no control has changed, and no tile shows the results of
+     * other values.
      */
     const showEndedShort = (run: FollowedDashboardRun, status: string) => {
+        if (run.by === "raster") return;
         if (run.failed.length > 0) {
             const failed = `"${stepName(run.failed[0])}" failed.`;
             setStopped(failed);
-            if (!openingRef.current) showToast(`${failed} The views that use it keep the results they had.`, "error");
+            if (run.by === "change") showToast(`${failed} The views that use it keep the results they had.`, "error");
         } else if (status === "cancelled" || status === "interrupted") {
             const interrupted = "This dashboard's run was interrupted. Change a control to run it again.";
             setStopped(interrupted);
-            if (!openingRef.current) showToast(interrupted, "warning");
+            if (run.by === "change") showToast(interrupted, "warning");
         }
     };
 
@@ -225,7 +274,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             end(run);
             return;
         }
-        askPage(projectId, run.runId, run.token, run.browserSteps);
+        askPage(projectId, run.runId, run.token, run.browserSteps, run.by === "raster");
         try {
             // The results before these steps reach them a tick after they land,
             // as a load's do (useApplyOutput's hydrateRestoredOutputs), and a
@@ -257,8 +306,9 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
                 end(run);
                 return;
             }
-            const next = await dashboardRunsApi.start(projectId, run.values, {
-                token: run.token, browserOutputs: pageOutputs,
+            const { by, values, again } = run;
+            const next = await dashboardRunsApi.start(projectId, values, {
+                token: run.token, browserOutputs: pageOutputs, ...(again.length > 0 ? { again } : {}),
             });
             if (followedRef.current !== run) return;
             if (!next.runId || !next.token) {
@@ -268,12 +318,10 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             // The run carries on as the next one: the tiles keep waiting.
             run.done = true;
             run.controller.abort();
-            follow(projectId, next.runId, next.token, run.values, pageOutputs);
+            follow(projectId, next.runId, next.token, { by, values, again, pageOutputs });
         } catch (err: any) {
             if (loadsAgainFor(err, projectId)) return;
-            const unfinished = err?.message || "This dashboard could not finish its run.";
-            showToast(unfinished, "error");
-            setStopped(unfinished);
+            sayStopped(run.by, err?.message || "This dashboard could not finish its run.", "error");
             end(run);
         } finally {
             forgetPageSteps();
@@ -321,13 +369,10 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         apply(run, event.nodeId, nodeChangeFor(event, undefined, { started: run.started.has(event.nodeId) }));
     };
 
-    const follow = (
-        projectId: string, runId: string, token: string,
-        values: DashboardValues, pageOutputs: Record<string, string> = {},
-    ) => {
+    const follow = (projectId: string, runId: string, token: string, startedWith: StartedWith) => {
         const run: FollowedDashboardRun = {
-            runId, token, controller: new AbortController(), applied: new Set(), started: new Set(),
-            values, pageOutputs, browserSteps: [], waiting: [], failed: [], handedToPage: false, done: false,
+            ...startedWith, runId, token, controller: new AbortController(), applied: new Set(), started: new Set(),
+            browserSteps: [], waiting: [], failed: [], handedToPage: false, done: false,
         };
         followedRef.current = run;
         dashboardRunsApi
@@ -335,9 +380,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             .then(() => { if (!run.handedToPage) end(run); }, () => {
                 if (run.handedToPage) return;
                 if (!run.done) {
-                    const lost = "Lost track of this dashboard's run. Change a control to run it again.";
-                    showToast(lost, "warning");
-                    setStopped(lost);
+                    sayStopped(run.by, "Lost track of this dashboard's run. Change a control to run it again.", "warning");
                 }
                 end(run);
             });
@@ -348,24 +391,24 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
      * run of those values already going. Nothing to run (the values are the
      * saved ones): every node shows its saved output again.
      */
-    const start = async (opening = false) => {
+    const start = async (by: StartedBy = "change") => {
         const projectId = projectIdRef.current;
         if (!enabled || !projectId || followedRef.current || startingRef.current) return;
         startingRef.current = true;
-        openingRef.current = opening;
         setActive(true);
-        setStopped(null);
+        if (by !== "raster") setStopped(null);
         setDownloads({});
         const values = dashboardValues(reactFlow.getNodes());
+        const again = [...askedRef.current].filter(([, named]) => named).map(([name]) => name);
         let started;
         try {
-            started = await dashboardRunsApi.start(projectId, values);
+            started = await (again.length > 0
+                ? dashboardRunsApi.start(projectId, values, { again })
+                : dashboardRunsApi.start(projectId, values));
         } catch (err: any) {
             if (loadsAgainFor(err, projectId)) return;
-            const refused = err?.message || "This dashboard could not run.";
             setActive(false);
-            setStopped(refused);
-            showToast(refused, err?.status === 429 ? "warning" : "error");
+            sayStopped(by, err?.message || "This dashboard could not run.", err?.status === 429 ? "warning" : "error");
             return;
         } finally {
             startingRef.current = false;
@@ -378,8 +421,57 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             setActive(false);
             return;
         }
-        follow(projectId, started.runId, started.token, values);
+        follow(projectId, started.runId, started.token, { by, values, again, pageOutputs: {} });
     };
+
+    /**
+     * Ask, one time for each, for the saved outputs whose raster is gone, as
+     * every tile that reads one was told. Not while a run goes, and not before
+     * each tile whose sources hold an output has drawn: a run holds back the
+     * drawings that have yet to begin.
+     */
+    const askForRasters = () => {
+        if (followedRef.current || startingRef.current) return;
+        const nodes = reactFlow.getNodes();
+        const edges = directedEdgesOf(reactFlow.getEdges());
+        const tiles = nodes.filter((node) => node.data?.dashboardPinned).map((node) => ({
+            reads: [...producersFeeding([node.id], nodes, edges)],
+            told: drawnRef.current.get(node.id),
+        }));
+        const holdsOutput = (nodeId: string) => outputsRef.current.some((output) => output.nodeId === nodeId);
+        if (tiles.some(({ reads, told }) => told === null && reads.every(holdsOutput))) return;
+        const gone = [...(savedRef.current?.outputs ?? [])].flatMap(([nodeId, { output }]) => {
+            const name = sandboxArtifactId(output);
+            const readers = tiles.filter(({ reads }) => reads.includes(nodeId));
+            const allTold = readers.length > 0 && readers.every(({ told }) => !!name && told?.includes(name));
+            return name && allTold && !askedRef.current.has(name) ? [name] : [];
+        });
+        if (gone.length === 0) return;
+        gone.forEach((name) => askedRef.current.set(name, true));
+        void start("raster");
+    };
+
+    // Asked for in a moment of its own: a tile about to draw again has said so
+    // by then, and a change that waited for a run to end has started its own.
+    const askSoon = () => {
+        clearTimeout(askTimerRef.current);
+        askTimerRef.current = setTimeout(askForRasters, 0);
+    };
+
+    /**
+     * The tile *nodeId* drew, or said why it cannot, and was told that the
+     * outputs *gone* name a raster the dataflow no longer has; null while it
+     * has yet to (UniversalNode).
+     */
+    const drawn = (nodeId: string, gone: string[] | null) => {
+        drawnRef.current.set(nodeId, gone);
+        if (gone) askSoon();
+    };
+
+    // What the tiles were told while a run went is asked for once it ended.
+    useEffect(() => {
+        if (enabled && !active) askSoon();
+    }, [active]);
 
     /**
      * The dashboard of *projectId* opened: what its nodes are saved with is
@@ -393,7 +485,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             outputs: new Map(outputsRef.current.map((output) => [output.nodeId, output])),
         };
         const sources = dashboardSourceNodeIds(nodes, reactFlow.getEdges());
-        if ([...sources].some((nodeId) => !savedRef.current?.outputs.has(nodeId))) void start(true);
+        if ([...sources].some((nodeId) => !savedRef.current?.outputs.has(nodeId))) void start("opening");
     };
 
     // Leaving the page stops following; what the runs made is not read again,
@@ -401,10 +493,11 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     useEffect(() => () => {
         const run = followedRef.current;
         if (run) { run.done = true; run.controller.abort(); }
+        clearTimeout(askTimerRef.current);
         forgetDashboardRunFiles();
         forgetDashboardMedia();
         forgetPageSteps();
     }, []);
 
-    return { active, stopped, downloads, start, opened };
+    return { active, stopped, downloads, start, opened, drawn };
 }

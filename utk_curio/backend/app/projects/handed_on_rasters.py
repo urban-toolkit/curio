@@ -8,7 +8,9 @@ whoever opens the dashboard, or raises :class:`NotHandedOn`, which says why it
 is not drawn: a card reads the output that names it, that output names it, and
 the node that made it feeds the node that hands it on. The last of these alone
 (:func:`feeding_a_node`) decides what a page may hand on itself, in the result
-of a step it ran (``runs/viewer.keep_tab_result``).
+of a step it ran (``runs/viewer.keep_tab_result``). When the raster is gone, a
+run of the dashboard makes it again, with the nodes that hand it on
+(:func:`to_make_again`).
 
 A raster is read as every other output of the dashboard is
 (``output_reads.card_read``), for the account whose run made it.
@@ -22,13 +24,15 @@ from typing import TYPE_CHECKING, Optional
 from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
 from utk_curio.backend.app.projects import output_reads, services, visitor_copies
 from utk_curio.backend.app.projects.repositories import NotFoundError
+from utk_curio.common import shared_constants
 
 if TYPE_CHECKING:
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
 #: The code of a raster that nothing on the dataflow, or on a hosted guest's
-#: own copy of it, holds any more: the nodes have to run again.
-GONE = "gone"
+#: own copy of it, holds any more: the nodes have to run again. The page that
+#: is answered with it asks for that run (``useDashboardRun``).
+GONE = shared_constants.read("dashboardRuns")["rasterGone"]
 
 #: How many outputs' rasters this process remembers (:func:`_told`), and the
 #: most one output names: one that names more names none.
@@ -135,12 +139,52 @@ def _why_not(project_id: str, file_name: str, *, held: bool, makers: set) -> Not
     return NotHandedOn(404, GONE, "this dataflow no longer has it; the node that makes it has to run again")
 
 
+def to_make_again(project_id: str, file_names) -> set:
+    """The nodes a run of *project_id*'s dashboard makes again, though their
+    outputs are saved, when its page names the outputs *file_names*. For each
+    name that is a saved output of a node a card reads, as the visitor who
+    asks sees the dashboard, and that names a raster which is :data:`GONE`:
+    that node, and every Autark node the raster can come to it through, whose
+    output names it too. None for any other name, for a raster that is still
+    here or closed, and when the sandbox does not say what the output names."""
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    again: set = set()
+    for file_name in file_names:
+        try:
+            output = services.card_output(project_id, file_name)
+            rasters = {name for name, _part in rasters_named_by(output)} if output.entry is None else ()
+            if any(_is_gone(project_id, output.node_id, name) for name in rasters):
+                spec = services.dashboard_as_shown(project_id)["spec"]
+                again |= _way_up(spec, output.node_id, TemplateGrammars.for_account(output.owner))[1]
+        except (NotFoundError, NotHandedOn):
+            continue  # no card reads it, or what it names is not known now
+    return again
+
+
+def _is_gone(project_id: str, node_id: str, file_name: str) -> bool:
+    """Whether the raster *file_name*, which an output of *node_id* names, is
+    :data:`GONE` for every page of *project_id*'s dashboard."""
+    try:
+        feeding_a_node(project_id, node_id, file_name, token=None)
+    except NotHandedOn as why:
+        return why.code == GONE
+    return False
+
+
 def makers_above(spec: dict, node_id: str, packages: "TemplateGrammars") -> set:
-    """The nodes of *spec* whose rasters can reach *node_id*: up from it along
-    the edges that carry data (``run_plan.directed_edges``), through each
-    Autark node and each node that shows what reaches it
-    (``dashboard_payload.passes_through``), to the first other node on each
-    path."""
+    """The nodes of *spec* whose rasters can reach *node_id*: the first node
+    on each path up from it that does not hand on what reaches it
+    (:func:`_way_up`)."""
+    return _way_up(spec, node_id, packages)[0]
+
+
+def _way_up(spec: dict, node_id: str, packages: "TemplateGrammars") -> tuple[set, set]:
+    """The way up from *node_id* along the edges of *spec* that carry data
+    (``run_plan.directed_edges``), through each Autark node and each node that
+    shows what reaches it (``dashboard_payload.passes_through``), to the first
+    other node on each path: those nodes, and the ones the way goes through,
+    *node_id* among them."""
     from utk_curio.backend.app.execution.run_plan import directed_edges
     from utk_curio.backend.app.projects.dashboard_payload import _is_autark_node, passes_through
 
@@ -164,7 +208,7 @@ def makers_above(spec: dict, node_id: str, packages: "TemplateGrammars") -> set:
                 left.append(source)
             else:
                 makers.add(source)
-    return makers
+    return makers, walked
 
 
 # ---------------------------------------------------------------------------

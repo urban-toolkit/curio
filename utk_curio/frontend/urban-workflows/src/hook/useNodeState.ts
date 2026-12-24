@@ -32,6 +32,12 @@ export interface NodeOutput {
    * with, in this file. It is no run of the node (autkGrammarBehavior).
    */
   opensWith?: string;
+  /**
+   * On a map's outcome, on a dashboard: the outputs it read that name a
+   * raster the dataflow no longer has, which the page asks to be made again
+   * (useDashboardRun).
+   */
+  gone?: string[];
 }
 
 export function useNodeState(data: any, nodeType: NodeTemplateId) {

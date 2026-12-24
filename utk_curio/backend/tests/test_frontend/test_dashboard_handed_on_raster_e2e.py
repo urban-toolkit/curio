@@ -17,7 +17,9 @@ streets, which lie on the borders between the image's areas. The image comes:
   another value of the control that changes it;
 - behind the same two nodes, as map tiles, before such a pick and after it;
 - out of a tuple, behind a node that computes, as map tiles, where a hosted
-  guest changed the Python node in their own copy of an example.
+  guest changed the Python node in their own copy of an example;
+- out of a tuple, behind a node that computes, as a layer, on the dashboard of
+  a saved copy, which has no image until the visitor's page has it made again.
 
 The owner's canvas, or the guest's, draws the map first. Then a browser with no
 sign-in, or the guest's, opens the dashboard as the hosted stacks serve it. Its
@@ -38,8 +40,20 @@ import pytest
 from utk_curio.backend.app.common.signed_links import without_tokens
 
 from .test_agent_view_pictures_e2e import _node
-from .test_autark_map_keys_e2e import _drawing, _feature, _layer, _source, _square
-from .test_dashboard_page_e2e import _enter, _pick, _serve_hosted, _Visitor, _with_choice
+from .test_autark_map_keys_e2e import _DRAWING_JS, _drawing, _feature, _layer, _source, _square
+from .test_dashboard_page_e2e import (
+    POOL as ROWS_POOL,
+    PRODUCER,
+    ROWS_PRODUCER_CODE,
+    _enter,
+    _pick,
+    _pool_shows,
+    _project,
+    _serve_hosted,
+    _starts_a_run,
+    _Visitor,
+    _with_choice,
+)
 from .test_guests_and_an_editor_on_one_example_e2e import _example
 from .test_map_tiles_e2e import (
     AUTARK,
@@ -53,6 +67,7 @@ from .test_map_tiles_e2e import (
     STREETS_CODE,
     TITLE,
     TileRequests,
+    _KEEP_TOASTS_JS,
     _canvas_shows,
     _open,
     _play_the_map,
@@ -61,10 +76,12 @@ from .test_map_tiles_e2e import (
 )
 from .utils import (
     allow_guest_login_env,
+    api_json,
     assert_autark_map_drawn,
     assert_map_scale,
     named_dataflow,
     require_webgpu,
+    run_node_and_wait,
     save_dataflow,
     set_node_code,
     wait_for_changes_kept,
@@ -235,6 +252,18 @@ def _shows_the_tiles(page, asked: TileRequests, backend: str, dataflow: str, end
 class _MapVisitor(_Visitor):
     """A visitor of a dashboard with the map. A failure says first what the
     map's card held, and prints no token of a map tile's address."""
+
+    def __init__(self, browser, current_server: str):
+        #: Each start of a run the page asked for: what it sent, and the layers
+        #: its map drew by then.
+        self.starts: list[tuple[dict, list[str]]] = []
+        super().__init__(browser, current_server)
+
+    def _to_backend(self, route, request) -> None:
+        if _starts_a_run(request):
+            drawn = self.page.evaluate(_DRAWING_JS, MAP) or {}
+            self.starts.append((request.post_data_json, [layer["id"] for layer in drawn.get("layers", [])]))
+        super()._to_backend(route, request)
 
     def story(self) -> str:
         return without_tokens(_told(self.page) + super().story())
@@ -426,3 +455,56 @@ def test_a_hosted_guest_sees_map_tiles_of_the_raster_their_own_copy_makes_behind
         guest.sees(lambda: _shows_the_tiles(
             guest.page, guests, current_server, copy, (40, 60), "the map tiles on the guest's dashboard",
             mirrored=True), card)
+
+
+def test_a_visitor_of_a_saved_copy_sees_the_raster_their_page_has_made_again(
+    app_frontend: "FrontendPage", current_server: str, page, browser, monkeypatch,
+):
+    """An Autark node of a dataflow doubles the streets' width and hands the
+    image on. The owner saves a copy of it: the copy has that node's saved
+    output, and nothing of the Python node that makes the image. The page of a
+    visitor of the copy draws the streets first. Then it starts one run by
+    itself, for that output, and its map draws the image under the streets.
+    Once the visitor changed another control, the map draws it still. No notice
+    shows."""
+    session = _enter(page, app_frontend, current_server, prefix="handed_on", spec=_dataflow("Raster of a copy", [
+        _node(IMAGE, PYTHON, 0, BOTH_CODE, saveOutputDataset=False),
+        _autark(FIRST, 700, _doubles("width", "doubled")),
+        _map(1400, _on_the_layer("doubled")),
+        _with_choice(_node(PRODUCER, PYTHON, 0, ROWS_PRODUCER_CODE, y=520), "rows", "Rows", ["three", "five"]),
+        _node(ROWS_POOL, "curio.builtin/data-pool", 700, "", y=520, dashboardPinned=True),
+    ], [_wire(IMAGE, FIRST), _wire(FIRST, MAP), _wire(PRODUCER, ROWS_POOL)]))
+    require_webgpu(page)
+    run_node_and_wait(page, PRODUCER, node_type="python-computation")
+    _play_the_map(page)
+    owners = _owner_sees(page, lambda: _shows_the_layers(page, (40, 60), "the owner's map"), FIRST)
+    dataflow, token = session["project"]["id"], session["token"]
+    kept = _project(current_server, token, dataflow)
+    copy = api_json(f"{current_server}/api/projects", token, method="POST", payload={
+        "name": "Raster of a copy (copy)", "spec": kept["spec"], "outputs": kept["outputs"], "copy_of": dataflow,
+    })
+    saved = {output["node_id"]: output["filename"] for output in copy["outputs"]}
+    assert set(saved) == {FIRST, PRODUCER}, f"the copy has the saved outputs of {sorted(saved)}"
+
+    with closing(_MapVisitor(browser, current_server)) as visitor:
+        visitor.page.add_init_script(_KEEP_TOASTS_JS)
+        visitor.opens(_serve_hosted(app_frontend, current_server, monkeypatch), copy["id"])
+        visitor.waits_for("the image made again", lambda: _drawing(
+            visitor.page, MAP, lambda drawn: _layer(drawn, TITLE), "the image made again"))
+        visitor.sees(lambda: _shows_the_layers(visitor.page, (40, 60), "the visitor's map"), owners)
+        # The run, then the start that hands in what the page made of the Autark node.
+        visitor.waits_for_runs(2)
+        by_itself = [(sent.get("again"), STREETS in drawn, TITLE in drawn)
+                     for sent, drawn in visitor.starts if "browserOutputs" not in sent]
+        assert by_itself == [([saved[FIRST]], True, False)], (
+            f"the page asked by itself for {by_itself}, not one time for {saved[FIRST]}, once its map had drawn "
+            f"the streets{visitor.story()}")
+
+        watch_node_run(visitor.page, MAP)
+        _pick(visitor.page, PRODUCER, "five").check()
+        visitor.waits_for("the rows of the value picked", lambda: _pool_shows(visitor.page, 5))
+        visitor.waits_for("the map's drawing after the pick", lambda: wait_for_node_run_to_end(
+            visitor.page, MAP, timeout_ms=120000))
+        visitor.sees(lambda: _shows_the_layers(visitor.page, (40, 60), "the visitor's map after the pick"), owners)
+        said = visitor.page.evaluate("() => window.__curioSaid")
+        assert said == [], f"the page's notices said {said}{visitor.story()}"

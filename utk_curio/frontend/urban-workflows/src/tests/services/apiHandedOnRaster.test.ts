@@ -5,7 +5,8 @@
  * run that made that output. What the page carries and what a viewer's run
  * made come first, as for any raster. A raster the dashboard does not find is
  * then asked for where the reads of whoever is signed in go; any other answer
- * is the answer. A canvas asks no dashboard.
+ * is the answer, and so is the dashboard's when the raster is not there
+ * either, with the code of its reason. A canvas asks no dashboard.
  */
 import { fetchRaster } from "../../services/api";
 import { setOpenDataflow } from "../../services/dataflowReads";
@@ -22,8 +23,9 @@ const META = { width: 1, height: 1 };
 
 const originalFetch = global.fetch;
 let asked: Array<{ url: string; headers: Record<string, string> }>;
-/** What the dashboard's route answers; every other route has the raster. */
+/** What the dashboard's route answers, and every other route, which has the raster unless a test says not. */
 let dashboardAnswers: { status: number; body?: unknown };
+let othersAnswer: { status: number; body?: unknown };
 
 function onPage(path: string) {
     window.history.pushState({}, "", path);
@@ -49,9 +51,10 @@ beforeEach(() => {
     setOpenDataflow(DASH);
     asked = [];
     dashboardAnswers = { status: 200 };
+    othersAnswer = { status: 200, body: null };
     global.fetch = jest.fn(async (url: string, init?: { headers?: Record<string, string> }) => {
         asked.push({ url: String(url), headers: { ...(init?.headers ?? {}) } });
-        const { status, body } = String(url).includes("/dashboard/") ? dashboardAnswers : { status: 200, body: null };
+        const { status, body } = String(url).includes("/dashboard/") ? dashboardAnswers : othersAnswer;
         return {
             ok: status === 200,
             status,
@@ -99,7 +102,7 @@ describe("a raster an Autark node handed on, on a dashboard's page", () => {
     it("not found there, is refused in the dashboard's words to a visitor who is not signed in", async () => {
         dashboardAnswers = { status: 404, body: { error: "not-found", message: "no card of this dashboard reads it" } };
         expect(await fetchRaster("tuple", HANDED_ON)).toEqual({
-            ok: false, status: 404, meta: undefined, message: "no card of this dashboard reads it",
+            ok: false, status: 404, meta: undefined, code: "not-found", message: "no card of this dashboard reads it",
         });
         expect(urls()).toEqual([OF_THE_DASHBOARD]);
     });
@@ -110,6 +113,25 @@ describe("a raster an Autark node handed on, on a dashboard's page", () => {
         expect(await fetchRaster("tuple", HANDED_ON)).toMatchObject({ ok: true, meta: META });
         expect(urls()).toEqual([OF_THE_DASHBOARD, OF_ITS_DATAFLOW]);
         expect(asked[1].headers.Authorization).toBe("Bearer an-editors");
+    });
+
+    it("found in neither, is refused to someone signed in as the dashboard refused it, which says that it is gone", async () => {
+        setToken("an-editors");
+        dashboardAnswers = { status: 404, body: { error: "gone", message: "this dataflow no longer has it" } };
+        othersAnswer = { status: 404, body: { error: "not-found", message: "no such output" } };
+        expect(await fetchRaster("tuple", HANDED_ON)).toEqual({
+            ok: false, status: 404, meta: undefined, code: "gone", message: "this dataflow no longer has it",
+        });
+        expect(urls()).toEqual([OF_THE_DASHBOARD, OF_ITS_DATAFLOW]);
+    });
+
+    it("not found there, is refused in the dataflow's words to someone signed in when it cannot read it now", async () => {
+        setToken("an-editors");
+        dashboardAnswers = { status: 404, body: { error: "gone", message: "this dataflow no longer has it" } };
+        othersAnswer = { status: 503, body: { error: "unavailable", message: "the sandbox did not answer" } };
+        expect(await fetchRaster("tuple", HANDED_ON)).toEqual({
+            ok: false, status: 503, meta: undefined, code: "unavailable", message: "the sandbox did not answer",
+        });
     });
 
     it.each([413, 422, 503])("is asked for once when the dashboard answers %s, whoever asks", async (status) => {

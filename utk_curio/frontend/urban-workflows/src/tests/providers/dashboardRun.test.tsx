@@ -20,12 +20,15 @@
  *   said why, else in words of its own;
  * - several such steps, as two scenarios of two GPU steps leave four, are
  *   played together, each one's result is sent, and the run starts again once,
- *   after the last; one the page cannot run leaves the nodes below naming it.
+ *   after the last; one the page cannot run leaves the nodes below naming it;
+ * - a saved output whose raster is gone, as every tile that reads it was told,
+ *   is asked for again once every tile has drawn, one time; every later start
+ *   names it too, and a run that comes to nothing leaves the page as it was.
  */
 import { act, renderHook, waitFor } from "@testing-library/react";
 
 import { dashboardRunRead, forgetDashboardRunFiles } from "../../services/runs/dashboardRunFiles";
-import { askedOfPage, keepPageResult } from "../../services/runs/dashboardRunSteps";
+import { askedOfPage, askedQuietly, keepPageResult } from "../../services/runs/dashboardRunSteps";
 import { useDashboardRun } from "../../providers/flow/useDashboardRun";
 import { dashboardValues } from "../../utils/widgets/dashboardControls";
 
@@ -62,14 +65,16 @@ const EDGES = [{ id: "grid-chart", source: "grid", target: "chart" }];
 const SAVED_GRID = { nodeId: "grid", output: { path: "saved-grid", dataType: "str" } };
 
 function setUp(
-    { saved = [SAVED_GRID], playNodes = jest.fn(() => true), extra = [] }: { saved?: any[]; playNodes?: jest.Mock; extra?: any[] } = {},
+    { saved = [SAVED_GRID], playNodes = jest.fn(() => true), extra = [], edges = EDGES }: {
+        saved?: any[]; playNodes?: jest.Mock; extra?: any[]; edges?: any[];
+    } = {},
 ) {
     const nodes = [...makeNodes(), ...extra];
     const outcomes = { showOnNode: jest.fn(), showResult: jest.fn(), showSkipped: jest.fn() };
     const showToast = jest.fn();
     const reactFlow: any = {
         getNodes: () => nodes,
-        getEdges: () => EDGES,
+        getEdges: () => edges,
         getNode: (id: string) => nodes.find((node) => node.id === id),
     };
     const outputsRef: { current: any[] } = { current: [...saved] };
@@ -740,6 +745,298 @@ describe("four steps only a browser runs, two to a scenario", () => {
         expect(mockFollow).toHaveBeenCalledTimes(1);
         expect(showToast).not.toHaveBeenCalled();
         expect(GPU_STEPS.some((nodeId) => askedOfPage(nodeId))).toBe(false);
+    });
+});
+
+/**
+ * Depth, a Python node, makes a raster, and Flood, an Autark node, hands it on
+ * by its name to the map. The map reads Flood's saved output, and can be told
+ * that the raster it names is gone. Each tile that draws says to the page which
+ * outputs those are once it has drawn, and null while it has yet to
+ * (UniversalNode); the server decides what is made again.
+ */
+describe("a raster that is gone, which an Autark node handed on by its name", () => {
+    const AUTARK = "curio.builtin/autk-grammar@1";
+    const VALUES = { param: { period: "Date" } };
+    const MONTH = { param: { period: "Month" } };
+    const AGAIN = { again: ["saved-flood"] };
+    const STARTED = { runId: "r1", token: "t1", joined: false, nodeIds: ["depth", "flood"] };
+    const NOTHING_TO_RUN = { runId: null, token: null, joined: false, nodeIds: [] };
+
+    const node = (id: string, data: object = {}) => ({ id, data: { nodeId: id, ...data } });
+    const autark = (id: string, document: object, data: object = {}) =>
+        ({ ...node(id, { nodeType: AUTARK, code: JSON.stringify(document), ...data }), type: AUTARK });
+    /** An Autark node that computes, and one that only draws its input, pinned. */
+    const step = (id: string) => autark(id, { compute: [{ dataRef: "input_0" }] });
+    const map = (id: string) => autark(id, { map: { layerRefs: [{ dataRef: "input_0" }] } }, { dashboardPinned: true });
+    const feeds = (source: string, target: string) => ({ id: `${source}-${target}`, source, target });
+    const savedOf = (nodeId: string) => ({ nodeId, output: { path: `saved-${nodeId}`, dataType: "dict" } });
+    const ended = (status: string) => ({ kind: "run_finished", status, ok: 1, failed: 0, skipped: 0, waiting: 0 });
+    /** Long enough for the page to ask, which it does in a moment of its own. */
+    const aMoment = () => act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 0)); });
+
+    /**
+     * A dashboard open on its saved outputs. Its chart reads Grid, and a brush
+     * on the map reaches it; the map reads the last of *through*, the Autark
+     * nodes the raster goes through, and the tiles *beside* it read that node
+     * too. The page plays a step of a run into an output of its own, unless
+     * *browser* says that it cannot.
+     */
+    async function open({ through = ["flood"], beside = [], saved }: { through?: string[]; beside?: any[]; saved?: any[] } = {}) {
+        const browser = { cannotRun: false };
+        const quiet: boolean[] = [];
+        const last = through[through.length - 1];
+        const playNodes = jest.fn((nodeIds: string[], hooks: any) => {
+            for (const nodeId of nodeIds) {
+                quiet.push(askedQuietly(nodeId));
+                if (!browser.cannotRun) {
+                    page.outputsRef.current = [
+                        ...page.outputsRef.current.filter((output) => output.nodeId !== nodeId),
+                        { nodeId, output: { path: `page-${nodeId}`, dataType: "dict" } },
+                    ];
+                }
+                hooks.onNodeDone(nodeId, { failed: browser.cannotRun, message: browser.cannotRun ? "no WebGPU" : undefined });
+            }
+            hooks.onFinish();
+            return true;
+        });
+        const page = setUp({
+            saved: saved ?? [SAVED_GRID, ...through.map(savedOf)],
+            playNodes,
+            extra: [node("depth"), ...through.map(step), map("map"), ...beside],
+            edges: [
+                ...EDGES,
+                ...["depth", ...through].slice(0, -1).map((source, at) => feeds(source, through[at])),
+                ...["map", ...beside.map(({ id }) => id)].map((id) => feeds(last, id)),
+                { ...feeds("map", "chart"), sourceHandle: "in/out", targetHandle: "in/out" },
+            ],
+        });
+        const tells = async (nodeId: string, gone: string[] | null) => {
+            act(() => { page.hook.result.current.drawn(nodeId, gone); });
+            await aMoment();
+        };
+        await act(async () => { page.hook.result.current.opened("dash-1"); });
+        return { ...page, browser, quiet, tells, last };
+    }
+    type Page = Awaited<ReturnType<typeof open>>;
+
+    /** Every tile has drawn, the map its other layers. */
+    const everyTileDrew = async (page: Page) => {
+        await page.tells("chart", []);
+        await page.tells("map", [`saved-${page.last}`]);
+    };
+    /** The run the page asked for as every tile had drawn. */
+    const theRunAskedFor = async (page: Page) => {
+        mockStart.mockResolvedValueOnce(STARTED);
+        await everyTileDrew(page);
+        return followed();
+    };
+    const depthIsMade = { kind: "step_finished", nodeId: "depth", status: "ok", output: { path: "art-depth", dataType: "raster" } };
+    const isThePages = (nodeId: string) => ({ kind: "step_finished", nodeId, status: "browser" });
+    /** *run* makes Depth again, the page Flood, and the map draws what came. */
+    const madeAgain = async (page: Page, run: ReturnType<typeof followed>) => {
+        mockStart.mockResolvedValueOnce(NOTHING_TO_RUN);
+        run.emit(depthIsMade);
+        run.emit(isThePages("flood"));
+        await act(async () => { run.emit(ended("succeeded")); });
+        await waitFor(() => expect(page.hook.result.current.active).toBe(false));
+        await page.tells("map", []);
+    };
+    /** A control the visitor changes, once the change settled. */
+    const picksMonth = async (page: Page) => {
+        page.nodes[0].data.widgets = [{ ...period, value: "Month" }] as any;
+        await act(async () => { await page.hook.result.current.start(); });
+    };
+
+    test("is asked for again once every tile has drawn, one time, by a start that names the output", async () => {
+        const page = await open();
+        await page.tells("chart", null);
+        await page.tells("map", null);
+        // The map drew its other layers. The chart has yet to draw, and a run would hold it back.
+        await page.tells("map", ["saved-flood"]);
+        // It draws, and begins another drawing at once: its input came meanwhile.
+        act(() => {
+            page.hook.result.current.drawn("chart", []);
+            page.hook.result.current.drawn("chart", null);
+        });
+        await aMoment();
+        expect(mockStart).not.toHaveBeenCalled();
+
+        mockStart.mockResolvedValueOnce(STARTED);
+        await page.tells("chart", []);
+        expect(mockStart.mock.calls).toEqual([["dash-1", VALUES, AGAIN]]);
+        expect(followed()).toMatchObject({ projectId: "dash-1", runId: "r1", token: "t1" });
+
+        // The page plays Flood, which says nothing if it fails, and the run goes on from what it made.
+        await madeAgain(page, followed());
+        expect(page.quiet).toEqual([true]);
+        expect(mockStart.mock.calls.slice(1)).toEqual([
+            ["dash-1", VALUES, { token: "t1", browserOutputs: { flood: "page-flood" }, ...AGAIN }],
+        ]);
+        // Gone once more, the map goes without it.
+        await page.tells("map", ["page-flood"]);
+        await page.tells("map", ["saved-flood"]);
+        expect(mockStart).toHaveBeenCalledTimes(2);
+        expect(page.showToast).not.toHaveBeenCalled();
+    });
+
+    test.each<[string, any, string[] | undefined, number]>([
+        ["is not asked for with a chart of the same rows beside the map, which keeps them", node("rows", { dashboardPinned: true }), [], 0],
+        ["nor with a table of them, which tells the page nothing", node("rows", { dashboardPinned: true }), undefined, 0],
+        ["is asked for once a second map of it was told so too", map("rows"), ["saved-flood"], 1],
+    ])("%s", async (_what, tile, told, starts) => {
+        const page = await open({ beside: [tile] });
+        mockStart.mockResolvedValue(STARTED);
+        await everyTileDrew(page);
+        if (told) await page.tells("rows", told);
+        expect(mockStart).toHaveBeenCalledTimes(starts);
+        expect(page.outcomes.showResult).not.toHaveBeenCalled();
+    });
+
+    test("is named by each later start too, or a change of another control would put the saved output back", async () => {
+        const page = await open();
+        await madeAgain(page, await theRunAskedFor(page));
+        mockStart.mockClear();
+
+        mockStart.mockResolvedValueOnce({ runId: "r2", token: "t2", joined: false, nodeIds: ["grid", "depth", "flood"] });
+        await picksMonth(page);
+        await madeAgain(page, followed());
+
+        expect(mockStart.mock.calls).toEqual([
+            ["dash-1", MONTH, AGAIN],
+            ["dash-1", MONTH, { token: "t2", browserOutputs: { flood: "page-flood" }, ...AGAIN }],
+        ]);
+        expect(page.outcomes.showResult.mock.calls.map(([nodeId, change]) => [nodeId, change.reply.output.path])).toEqual([
+            ["depth", "art-depth"], ["depth", "art-depth"],
+        ]);
+        // The visitor's own run says it when a step of it fails.
+        expect(page.quiet).toEqual([true, false]);
+    });
+
+    test("comes through two Autark nodes in a row, each played on what the one above made, every start naming the output", async () => {
+        const page = await open({ through: ["flood", "lanes"] });
+        const run = await theRunAskedFor(page);
+        run.emit(depthIsMade);
+        run.emit(isThePages("flood"));
+        run.emit({ kind: "step_finished", nodeId: "lanes", status: "waiting", skipReason: "Waits for the canvas" });
+        mockStart.mockResolvedValueOnce({ runId: "r2", token: "t1", joined: false, nodeIds: ["lanes"] });
+        await act(async () => { run.emit(ended("needs_canvas")); });
+        await waitFor(() => expect(mockFollow).toHaveBeenCalledTimes(2));
+        const next = followed();
+        next.emit(isThePages("lanes"));
+        mockStart.mockResolvedValueOnce(NOTHING_TO_RUN);
+        await act(async () => { next.emit(ended("succeeded")); });
+        await waitFor(() => expect(page.hook.result.current.active).toBe(false));
+
+        const again = ["saved-lanes"];
+        expect(mockStart.mock.calls).toEqual([
+            ["dash-1", VALUES, { again }],
+            ["dash-1", VALUES, { token: "t1", browserOutputs: { flood: "page-flood" }, again }],
+            ["dash-1", VALUES, { token: "t1", browserOutputs: { flood: "page-flood", lanes: "page-lanes" }, again }],
+        ]);
+        expect(page.playNodes.mock.calls.map(([nodeIds]) => nodeIds)).toEqual([["flood"], ["lanes"]]);
+        expect(page.quiet).toEqual([true, true]);
+        expect(page.outcomes.showSkipped).not.toHaveBeenCalled();
+    });
+
+    test("waits for the run of a control changed before that, which goes as it would, and is asked for once it ended", async () => {
+        const page = await open();
+        await page.tells("chart", null);
+        await page.tells("map", ["saved-flood"]);
+        mockStart.mockResolvedValueOnce({ runId: "r0", token: "t0", joined: false, nodeIds: ["grid"] });
+        await picksMonth(page);
+        await page.tells("chart", []);
+        expect(mockStart.mock.calls).toEqual([["dash-1", MONTH]]);
+
+        mockStart.mockResolvedValueOnce(STARTED);
+        followed().emit(ended("succeeded"));
+        await aMoment();
+        expect(mockStart.mock.calls.slice(1)).toEqual([["dash-1", MONTH, AGAIN]]);
+    });
+
+    test("does not wait for a tile left with nothing, whose reason stays", async () => {
+        // Grid has no saved output: the page runs it as it opens, and it fails.
+        mockStart.mockResolvedValueOnce({ runId: "r0", token: "t0", joined: false, nodeIds: ["grid"] });
+        const page = await open({ saved: [savedOf("flood")] });
+        await page.tells("chart", null);
+        await page.tells("map", null);
+        const opening = followed();
+        opening.emit({ kind: "step_finished", nodeId: "grid", status: "error", output: { path: "", dataType: "str" }, stderrTail: "KeyError" });
+        opening.emit(ended("failed"));
+        await aMoment();
+        // The run held the map back: it has yet to draw.
+        expect(mockStart).toHaveBeenCalledTimes(1);
+
+        mockStart.mockResolvedValueOnce(STARTED);
+        await page.tells("map", ["saved-flood"]);
+        expect(mockStart.mock.calls.slice(1)).toEqual([["dash-1", VALUES, AGAIN]]);
+        expect(page.hook.result.current.stopped).toBe('"grid" failed.');
+    });
+
+    /**
+     * Each way the run can come to nothing, and what the next change names:
+     * the output, unless a run could not make it again.
+     */
+    const COMES_TO_NOTHING: [string, (page: Page) => Promise<void>, object[]][] = [
+        ["the server refuses the start", async (page) => {
+            mockStart.mockRejectedValueOnce(Object.assign(new Error("Too many runs from here at once"), { status: 429 }));
+            await everyTileDrew(page);
+        }, [AGAIN]],
+        ["the server finds nothing to make again", async (page) => {
+            mockStart.mockResolvedValueOnce(NOTHING_TO_RUN);
+            await everyTileDrew(page);
+        }, [AGAIN]],
+        ["Depth fails", async (page) => {
+            const run = await theRunAskedFor(page);
+            run.emit({ kind: "step_started", nodeId: "depth", startedAt: 1 });
+            run.emit({ kind: "step_finished", nodeId: "depth", status: "error", output: { path: "", dataType: "str" }, stderrTail: "KeyError" });
+            run.emit({ kind: "step_finished", nodeId: "flood", status: "skipped", skipReason: "Depth failed" });
+            run.emit(ended("failed"));
+        }, []],
+        ["the server stops the run", async (page) => {
+            const run = await theRunAskedFor(page);
+            run.emit({ kind: "step_started", nodeId: "depth", startedAt: 1 });
+            run.emit({ kind: "step_finished", nodeId: "depth", status: "interrupted" });
+            run.emit(ended("interrupted"));
+        }, []],
+        ["the page loses track of the run", async (page) => {
+            let lose: (err: Error) => void = () => {};
+            mockFollow.mockImplementationOnce(() => new Promise((_resolve, reject) => { lose = reject; }));
+            await theRunAskedFor(page);
+            await act(async () => { lose(new Error("stream closed")); });
+        }, []],
+        ["the page cannot run Flood", async (page) => {
+            page.browser.cannotRun = true;
+            const run = await theRunAskedFor(page);
+            run.emit(isThePages("flood"));
+            run.emit({ kind: "step_finished", nodeId: "after", status: "waiting", skipReason: "Waits for the canvas" });
+            await act(async () => { run.emit(ended("needs_canvas")); });
+        }, []],
+        ["the server refuses the start after the page's part", async (page) => {
+            const run = await theRunAskedFor(page);
+            run.emit(isThePages("flood"));
+            mockStart.mockRejectedValueOnce(new Error("This run's token has expired."));
+            await act(async () => { run.emit(ended("succeeded")); });
+        }, [AGAIN]],
+    ];
+
+    test.each(COMES_TO_NOTHING)("when %s, the page stays as it was, says nothing, and asks no second time", async (_how, comes, named) => {
+        const page = await open();
+        await comes(page);
+        await waitFor(() => expect(page.hook.result.current.active).toBe(false));
+
+        expect(page.showToast).not.toHaveBeenCalled();
+        expect(page.hook.result.current.stopped).toBeNull();
+        expect(page.outcomes.showOnNode).not.toHaveBeenCalled();
+        expect(page.outcomes.showSkipped).not.toHaveBeenCalled();
+        expect(page.outcomes.showResult).not.toHaveBeenCalled();
+        mockStart.mockClear();
+        await page.tells("map", ["saved-flood"]);
+        expect(mockStart).not.toHaveBeenCalled();
+
+        mockStart.mockResolvedValueOnce(NOTHING_TO_RUN);
+        await picksMonth(page);
+        expect(mockStart.mock.calls).toEqual([["dash-1", MONTH, ...named]]);
     });
 });
 

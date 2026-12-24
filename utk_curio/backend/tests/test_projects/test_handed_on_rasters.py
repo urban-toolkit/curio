@@ -12,7 +12,8 @@ No card reads ``scenes``, whose output the dataflow saved and no run kept.
 The outputs are in the store and in the dataflow's saved datasets, and the
 sandbox's own routes answer the backend here
 (``sandbox_reads.every_call_answered_here``). The tests of the same raster as
-map tiles (``projects/map_tiles.py``) have the stand-in of
+map tiles (``projects/map_tiles.py``), and of the run of the dashboard that
+makes one that is gone again (``runs/viewer.py``), have the stand-in of
 ``_support/map_tiles.py`` for the sandbox instead, and nothing in the store.
 """
 from __future__ import annotations
@@ -509,14 +510,19 @@ def _change_copy(guest, token: str, example: str, node_id: str, content: str) ->
 # A sandbox that does not answer
 # ---------------------------------------------------------------------------
 
+def _silent_sandbox() -> SimpleNamespace:
+    """What the backend asks the sandbox over, with no answer to any request."""
+    def silent(*_url, **_asked):
+        raise requests.ConnectionError("the sandbox is starting")
+
+    return SimpleNamespace(get=silent, post=silent)
+
+
 def test_a_sandbox_that_did_not_say_what_an_output_names_is_asked_again(client, alice, tmp_path, monkeypatch):
     """Asked over HTTP, as a backend that does not own the store asks it, and
     under a session of its own. The answer it gives then is remembered."""
     from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
     from utk_curio.sandbox.util import db as store
-
-    def silent(*_url, **_asked):
-        raise requests.ConnectionError("the sandbox is starting")
 
     token = alice[1]
     scenes = _returned(tmp_path, "scenes", token)
@@ -525,7 +531,7 @@ def test_a_sandbox_that_did_not_say_what_an_output_names_is_asked_again(client, 
     answering = sandbox_artifacts._session
     monkeypatch.setattr(store, "_writer_process", False)
 
-    monkeypatch.setattr(sandbox_artifacts, "_session", SimpleNamespace(get=silent, post=silent))
+    monkeypatch.setattr(sandbox_artifacts, "_session", _silent_sandbox())
     assert _refusal(_raster(client, flow, scenes, 1)) == UNANSWERED
     assert _rasters_read(asked) == []
 
@@ -739,3 +745,111 @@ def test_a_guests_map_tiles_are_of_the_examples_raster_until_their_copy_makes_it
     assert len(sandbox.openings) == opened
     for who in (VISITOR_B, None):
         tiles.link(client, route, example.scenes, part=1, named_by=blend, token=who)
+
+
+# ---------------------------------------------------------------------------
+# A raster that is gone, made again by a run of the dashboard
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def nodes_run(client, sandbox, monkeypatch):
+    """The nodes in the run that a dashboard's page starts with its saved
+    controls, naming *again*, the outputs that its maps were told name a
+    raster that is gone. No node runs here."""
+    from utk_curio.backend.app.runs import viewer
+
+    viewer.reset()
+    monkeypatch.setattr(viewer.REGISTRY, "start", lambda **_run: None)
+
+    def started(flow, again, *, token=None) -> list:
+        answer = client.post(f"/api/projects/{flow.id}/dashboard/runs", headers=tiles.auth(token),
+                             data=json.dumps({"values": {}, "again": again}))
+        assert answer.status_code in (200, 202), answer.get_data(as_text=True)
+        return sorted(answer.get_json()["nodeIds"])
+
+    return started
+
+
+def test_a_run_makes_again_a_raster_that_is_gone_and_no_other(client, alice, sandbox, nodes_run):
+    """``scenes`` runs, and ``blend`` with it though its output is saved, when
+    one of the rasters that output names is gone. One that is still here has
+    nothing run, nor has one that is closed: made with the account's saved
+    key, whose node saved no output, or by a node that does not feed
+    ``blend``."""
+    user, token = alice
+
+    def run_for(*rasters) -> list:
+        flow = SimpleNamespace(id=_created(client, token, "Layers"))
+        tiles.keep(sandbox, flow.id, tiles.Output("with-a-key"), made_by="owner", private_to=kept.OWNER_ONLY)
+        saved = {name: tiles.save(sandbox, user, flow.id, tiles.Output(name), node_id=name)
+                 for name in rasters if name in ("scenes", "aside")}
+        return nodes_run(flow, [_naming(sandbox, user, flow, *((saved.get(name, name), 1) for name in rasters))])
+
+    made = [run_for(*rasters) for rasters in (("nowhere",), ("scenes", "nowhere"))]
+    assert made == [["blend", "scenes"]] * 2
+    assert [run_for(name) for name in ("scenes", "with-a-key", "aside")] == [[], [], []]
+
+
+def test_a_run_makes_nothing_again_for_a_name_that_is_no_saved_output_a_card_reads(client, alice, sandbox, nodes_run):
+    """No card reads ``aside`` or ``scenes``, and ``visit`` is what a visitor's
+    run kept of ``blend``. What is no list of names makes nothing either."""
+    user, _token = alice
+    flow = _tiled(client, sandbox, alice)
+    blend, aside = (
+        _naming(sandbox, user, flow, ("nowhere", 1), node_id=node_id) for node_id in ("blend", "aside")
+    )
+    tiles.keep(sandbox, flow.id, tiles.Output("visit", rasters=(("nowhere", 1),)), node_id="blend")
+    others = [aside, flow.scenes, "visit", "nowhere", "no-such-output", None, 7, [blend]]
+
+    for again in ([], None, blend, {blend: True}, *([name] for name in others)):
+        assert nodes_run(flow, again) == [], again
+    assert nodes_run(flow, [*others, blend]) == ["blend", "scenes"]
+
+
+def test_a_run_makes_nothing_again_while_the_sandbox_does_not_say_what_an_output_names(
+    client, alice, sandbox, nodes_run, monkeypatch,
+):
+    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+
+    user, _token = alice
+    flow = _tiled(client, sandbox, alice)
+    blend = _naming(sandbox, user, flow, ("nowhere", 1))
+
+    with monkeypatch.context() as starting:
+        starting.setattr(sandbox_artifacts, "_session", _silent_sandbox())
+        assert nodes_run(flow, [blend]) == []
+    assert nodes_run(flow, [blend]) == ["blend", "scenes"]
+
+
+def test_a_run_makes_again_each_autark_node_the_raster_comes_through(client, alice, sandbox, nodes_run):
+    """``relay``, an Autark node too, hands on what ``blend`` handed it, and a
+    card reads each of them. The output of ``blend`` names the raster as that
+    of ``relay`` does, which is the one asked for."""
+    user, token = alice
+    flow = _tiled(client, sandbox, alice)
+    _rewire(client, token, flow, ("scenes", "blend"), ("blend", "relay"), ("relay", "map"), ("blend", "beside"), add=[
+        {"id": "relay", "type": AUTARK, "content": COMPUTE, "x": 300, "y": 300},
+        {"id": "beside", "type": AUTARK, "content": MAP, "x": 600, "y": 300, "dashboardPinned": True},
+    ])
+    blend, relay = (
+        _naming(sandbox, user, flow, ("nowhere", 1), node_id=node_id) for node_id in ("blend", "relay")
+    )
+
+    assert nodes_run(flow, [relay]) == ["blend", "relay", "scenes"]
+    assert nodes_run(flow, [blend]) == ["blend", "scenes"]
+
+
+def test_a_guests_run_makes_again_the_examples_raster_that_their_copy_shows(
+    client, guest, sandbox, nodes_run, monkeypatch,
+):
+    """A's copy changed its card, and shows what the example saved of
+    ``blend``. B and a page with no sign-in see the example."""
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    example = _tiled(client, sandbox, (guest, VISITOR_A), name="Example")
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    blend = _naming(sandbox, guest, example, ("nowhere", 1))
+    _change_copy(guest, VISITOR_A, example.id, "map", json.dumps({"map": {"layerRefs": [{"dataRef": "input_1"}]}}))
+
+    for who in (VISITOR_A, VISITOR_B, None):
+        assert nodes_run(example, [blend], token=who) == ["blend", "scenes"], who
+        assert nodes_run(example, [], token=who) == [], who

@@ -740,6 +740,7 @@ const FlowProvider = ({
                 requestAutoRun: autoRunner.requestAutoRun,
                 runDownstream,
                 dashboardOpened: dashboardOn ? dashboardRun.opened : undefined,
+                dashboardDrawn: dashboardOn ? dashboardRun.drawn : undefined,
 
                 // NEW CODE
                 dashboardPins,

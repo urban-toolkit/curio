@@ -266,7 +266,14 @@ export const RASTER_META_HEADER = "X-Curio-Raster";
 
 export type FetchedRaster =
     | { ok: true; bytes: ArrayBuffer; meta: any }
-    | { ok: false; status: number; meta?: any; message: string };
+    | {
+        ok: false;
+        status: number;
+        meta?: any;
+        /** What the server calls the reason, when it names one. */
+        code?: string;
+        message: string;
+    };
 
 /** The raster as the network would have answered, from what the page carries. */
 function rasterFromPage(raster: EmbeddedRaster): FetchedRaster {
@@ -294,7 +301,8 @@ function rasterFromPage(raster: EmbeddedRaster): FetchedRaster {
  * A standalone dashboard carries the answer, given when the page was built, but
  * for a raster an Autark node handed on, which its page asks the dashboard for,
  * saying which output named it (`namedBy`). One the dashboard does not find is
- * asked for as anywhere else by a page someone is signed in on.
+ * asked for as anywhere else by a page someone is signed in on, and when it is
+ * not found there either, the dashboard's answer is the answer: it says why.
  */
 export async function fetchRaster(
     fileName: string,
@@ -314,6 +322,7 @@ export async function fetchRaster(
     const token = getToken();
     const run = dashboardRunRead(fileName, "raster", params);
     const dashboard = pageDashboard();
+    let notThere: FetchedRaster | null = null;
     if (!run && dashboard && opts.namedBy) {
         const query = new URLSearchParams(params);
         query.set("namedBy", opts.namedBy);
@@ -322,9 +331,11 @@ export async function fetchRaster(
             requestHeaders(token, dashboardRunHeaders(opts.namedBy)),
         );
         if (answer.ok || answer.status !== 404 || !token) return answer;
+        notThere = answer;
     }
     const url = run?.url ?? dataflowRead("raster", params) ?? `${backendUrl()}/raster?${params.toString()}`;
-    return rasterAt(url, requestHeaders(token, run?.headers));
+    const answer = await rasterAt(url, requestHeaders(token, run?.headers));
+    return notThere && !answer.ok && answer.status === 404 ? notThere : answer;
 }
 
 /** What a raster route answers at *url*: the GeoTIFF with its description, or why there is none. */
@@ -341,6 +352,7 @@ async function rasterAt(url: string, headers: Record<string, string>): Promise<F
             ok: false,
             status: response.status,
             meta: body?.meta,
+            code: typeof body?.error === "string" ? body.error : undefined,
             message: typeof body?.message === "string" ? body.message : `HTTP ${response.status}`,
         };
     }

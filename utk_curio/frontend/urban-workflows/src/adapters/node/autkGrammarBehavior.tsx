@@ -114,6 +114,7 @@ import { viewDots } from './handleHelpers';
 import { documentViews, viewDotIds } from '../../utils/autkDocumentViews';
 import { interactionHandleView, isInteractionEdge } from '../../contracts/interactionEdges';
 import type { ViewArrangement } from '@urban-toolkit/autk-grammar';
+import { askedQuietly } from '../../services/runs/dashboardRunSteps';
 import { mapSession, onMapSession, registerEditMap } from '../../utils/editFeatures/mapEditBus';
 import {
     drawnFeatureAt, drawnTablesOf, featurePositions, handedFeaturesOf, layerIdFor, mapDrawingOf, mapLayerOf, mapStateOf, pickOn,
@@ -522,9 +523,10 @@ export const useAutkGrammarBehavior = (
     const leftPage = () => !mountedRef.current;
     // What a run tells the person, while its node is on the page and the
     // drawing under way is still wanted (`supersede`, below).
-    // A map drawn as its dataflow opens (`opensWith`, below) raises no toast.
+    // A map drawn as its dataflow opens (`opensWith`, below) raises no toast,
+    // nor does a step a dashboard's page runs to have a raster made again.
     const showToast: typeof toasts.showToast = (...args) =>
-        leftPage() || drawingRef.current?.cancel.signal.aborted || drawingRef.current?.opensWith
+        leftPage() || drawingRef.current?.cancel.signal.aborted || drawingRef.current?.opensWith || askedQuietly(data.nodeId)
             ? () => undefined
             : toasts.showToast(...args);
     // What a run hands to the nodes this one feeds, while it is on the page,
@@ -1264,10 +1266,12 @@ export const useAutkGrammarBehavior = (
     // what the node's tags keep, as a drawing does as it draws (`tagsTold`).
     // The file of the stored result it draws as its dataflow opens
     // (`opensWith`, NodeOutput): no run of the node, so it loads nothing on
-    // the server, hands nothing on, and leaves the node as it opened.
+    // the server, hands nothing on, and leaves the node as it opened. On a
+    // dashboard, the outputs that name a raster it was told the dataflow no
+    // longer has (`gone`, NodeOutput).
     type Drawing = {
         trigger: number; overtaken: boolean; preview: boolean; cancel: AbortController; cancelled: boolean;
-        letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean; opensWith?: string;
+        letLastGo: boolean; awaitsTiles: boolean; stopped: boolean; tagsTold: boolean; opensWith?: string; gone: string[];
     };
     const drawingRef = useRef<Drawing | null>(null);
     // A drawing no longer wanted: its node left the page, or a document that
@@ -1511,14 +1515,17 @@ export const useAutkGrammarBehavior = (
         // What fails the run before it draws, as the checks below do: no
         // grammar is kept, and the node and a toast say why. So does the
         // node's body, as it says why a layer's raster is not drawn: a
-        // dashboard's tile says nothing else once the toast is gone.
+        // dashboard's tile says nothing else once the toast is gone. A
+        // dashboard's tile whose raster is gone says it there alone, with no
+        // toast: its page asks for the raster to be made again (useDashboardRun).
+        const rasterGone = () => !!drawing?.gone.length;
         const refuse = (message: string) => {
             grammarRef.current = null;
             specRef.current = null;
             inputProblemRef.current = { reason: 'input-type-rejected', detail: message };
             showInputProblem('render');
             emit({ code: 'error', content: message });
-            showToast(message, 'error');
+            if (!rasterGone()) showToast(message, 'error');
         };
         // The links to the inputs its maps draw as map tiles come first
         // (autkMapTileLinks): the server can take minutes to prepare an image.
@@ -1541,6 +1548,7 @@ export const useAutkGrammarBehavior = (
             if (asked === null) return;
             wrapperRef.current?.replaceChildren();
             clearEmptyState(wrapperRef.current);
+            if (dashboardOn) drawing?.gone.push(...asked.gone);
             if (asked.problem !== null) {
                 refuse(asked.problem);
                 return;
@@ -1622,6 +1630,7 @@ export const useAutkGrammarBehavior = (
                 }
                 if ((hasMaps || hasPlot) && prepared.rasters.length > 0) {
                     const resolved = await resolveRasterInputs(prepared.rasters);
+                    if (dashboardOn) drawing?.gone.push(...resolved.gone);
                     rasterSources = resolved.sources;
                     if (resolved.problems.length > 0) {
                         prepared = {
@@ -2138,8 +2147,9 @@ export const useAutkGrammarBehavior = (
                     spec = drawn;
                 }
                 // Why the maps go without an image whose files this reader may
-                // not see: the node's error when nothing else of the document
-                // draws, else said once it has drawn.
+                // not see, or whose raster is gone: the node's error when
+                // nothing else of the document draws, else said once it has
+                // drawn.
                 const unread = [...tiles.unread.values()];
                 if (unread.length > 0 && maps.length === 0 && plots.length === 0) {
                     refuse(unread.join(' '));
@@ -2196,10 +2206,13 @@ export const useAutkGrammarBehavior = (
                 if (outcome.empty) {
                     grammarRef.current = null;
                     specRef.current = null;
+                    if (rasterGone()) {
+                        inputProblemRef.current ??= { reason: 'input-type-rejected', detail: preparedInput?.inputProblem };
+                    }
                     showInputProblem('render');
                     emit({ code: 'error', content: outcome.message,
                            kind: emptyRenderKind(outcome.cause) } as any);
-                    showToast(outcome.message, 'error');
+                    if (!rasterGone()) showToast(outcome.message, 'error');
                     return;
                 }
 
@@ -2967,7 +2980,7 @@ export const useAutkGrammarBehavior = (
         // This drawing, as a run that reaches the node sees it.
         const drawing: Drawing = {
             trigger: triggerSeenRef.current, overtaken: false, preview, cancel: new AbortController(), cancelled: false,
-            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith,
+            letLastGo: false, awaitsTiles: false, stopped: false, tagsTold: !!opensWith, opensWith, gone: [],
         };
         drawingRef.current = drawing;
         if (opensWith) onTagsKeptRef.current?.(null);
@@ -3006,8 +3019,8 @@ export const useAutkGrammarBehavior = (
                 });
                 return;
             }
-            if (o.code === 'error' && marksNodeErrored) markNodeErrored?.(data.nodeId);
-            nodeState.setOutput(o);
+            if (o.code === 'error' && marksNodeErrored && !askedQuietly(data.nodeId)) markNodeErrored?.(data.nodeId);
+            nodeState.setOutput(settled && drawing.gone.length > 0 ? { ...o, gone: drawing.gone } : o);
             if (settled) listRun(o.code);
         };
         // The net itself lives in autkRunSettlement so it can be tested; see the
