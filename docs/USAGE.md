@@ -91,14 +91,17 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--media-cache-max-gb GB` | `20` | How much each account may hold in cached bucket files and downloaded street-level images |
 | `--media-cache-max-file-gb GB` | `4` | The largest file **Cache files** copies from a bucket. A collection holding a larger file is refused before any file is copied |
 | `--packages-root PATH` | `<repo_root>/packages/` | Where the shared Node Catalog is read from and published to. Start it from a copy of `packages/`: the built-in nodes are installed from it |
+| `--model-weights-dir PATH` | `~/.curio/model-weights`; with `--deploy`, the model packages' own folders | Where the weights that Curio downloads for models are kept. The default is one folder for all your clones and installs. See [DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches) |
 | `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output dataset** toggle starts on. Users can still flip it on each node |
 | `--allow-publish` / `--no-allow-publish` | on | Whether the node, model, data, agent and skill catalogs allow Publish/Unpublish |
 | `--testing` | off | Run against the dedicated test database under `.curio/test/` and mount the test-only `/api/testing/*` routes. Also the one exemption to `--deploy` requiring isolated execution. Never for a real instance: those routes reset the database and sign in as any user without a password |
-| `--with-examples` | off | Seed the use cases, examples and tests from `docs/examples/` |
+| `--with-examples` | off | Seed the use cases, examples and tests from `docs/examples/`, and download what the examples need that this machine does not have, their models' weights included |
 | `--reseed` | off | Force re-seeding catalog packages into the guest package store |
 | `--exec-memory-mb` / `--exec-timeout` / `--exec-parallelism` | 4096 / 300 / half the host's cores, from 2 to 8 | Limits for isolated execution. `exec-memory-mb` is the memory a node and the processes it starts may use together, the files they read included and the GPU's memory not, with a floor of 64: past it the node is stopped and says so. Where Curio's container cannot give each node a cgroup, it is instead what a node may allocate on top of the interpreter its child starts with. The real host memory ceiling is `exec-memory-mb x exec-parallelism` |
 
 `--deploy` turns on node-execution isolation, and refuses to start on a host that cannot provide it: isolation needs Linux and an unprivileged execution account, which the Docker image creates as `curio-exec`. Two environment variables override that, for test stacks and for an operator who wants it off: `CURIO_ISOLATION=off|fork` and `CURIO_EXEC_USER=<account>` (empty means none). `CURIO_ISOLATION=fork` is fail-closed: a host that cannot provide isolation refuses to start. See [ARCHITECTURE.md](ARCHITECTURE.md#isolated-node-execution-opt-in-linux-only).
+
+`--with-examples` downloads the weights of the models the examples run, about 4 GB for SAM 3 and Tile2Net together, and, in a pip install, the files [the pip package leaves out](#installation-from-pip). Curio starts first and works while they come, the smallest model first, and its output marks each line about them `[Examples]`. A run that needs a model still coming waits for it, and the node says how much has come. A model that would leave less than 2 GB of the disk free is left for the first run that needs it. The weights go to `~/.curio/model-weights`, one folder for all your clones and installs, so each model downloads once. Delete that folder to free the space: the next run that needs a model gets it again.
 
 **Server**
 
@@ -180,7 +183,7 @@ A pip install keeps the datasets, Discovery sources, models and node packages th
 
 Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from.
 
-The pip package leaves out fifteen files that Curio downloads on first use: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters), the Model Catalog's Deep Umbra model, the two files of its DDRNet23-Slim model, and the map tiles of the Discovery Catalog's Cook County Aerial Imagery 2025 that come with Curio. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. Downloaded files go to `.curio/fetched/` in the folder you start Curio from. When the map tiles cannot be downloaded from GitHub, a node gets the ones it reads from the photo's own service.
+The pip package leaves out fifteen files that Curio downloads on first use: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters), the Model Catalog's Deep Umbra model, the two files of its DDRNet23-Slim model, and the map tiles of the Discovery Catalog's Cook County Aerial Imagery 2025 that come with Curio. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. A start with `--with-examples` downloads all fifteen. Downloaded files go to `.curio/fetched/` in the folder you start Curio from. When the map tiles cannot be downloaded from GitHub, a node gets the ones it reads from the photo's own service.
 
 Offline, reading one of the other files fails with a message that gives its address on GitHub and the path to save it to. Download the file from that address on a machine that is online and copy it to that path, or install Curio from git, which holds every file.
 
@@ -223,7 +226,7 @@ After cloning the repository (see above), run the full Curio stack with:
 docker compose -f docker/docker-compose.yml up
 ```
 
-This will build and start all required servers. Curio's frontend will be available at http://localhost:8080.
+This will build and start all required servers. Curio's frontend will be available at http://localhost:8080. The container starts with the examples, and downloads their models' weights, about 4 GB, into the checkout's `.curio/model-weights/` while Curio runs.
 
 ⚠️ **Note:** Initial builds can take time. Use `--build` to rebuild if needed.
 

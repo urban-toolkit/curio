@@ -165,6 +165,7 @@ from utk_curio.backend.app.packages.infrastructure.backend_runtime import (
     user_node_overlay_dir,
 )
 from utk_curio.backend.app.packages.infrastructure.pip_runner import install_python_deps
+from utk_curio.backend.app.packages.application.example_downloads import download_for_examples
 from utk_curio.backend.app.packages.application.seeding import example_dep_package_ids
 from utk_curio.backend.app.packages.application.package_dependencies import catalog_packages_to_add
 
@@ -190,6 +191,7 @@ __all__ = [
     "dep_destinations",
     "dep_destinations_raw",
     "install_python_deps",
+    "download_for_examples",
     "example_dep_package_ids",
     "catalog_packages_to_add",
     "catalog_starters",

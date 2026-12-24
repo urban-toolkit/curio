@@ -1,13 +1,15 @@
 /**
  * The weights a model package's fetch names are in neither git, the image
- * nor the pip package. The server downloads them the first time a node runs
- * the model, into a host folder a deployment mounts at /model-weights, which
+ * nor the pip package. The server downloads those of the examples' models
+ * once a start with --with-examples is up, and any other model's the first
+ * time a node runs it, into a folder that outlives the container, which
  * isolated node code reads in place: docker-compose.deploy.yml mounts
- * ./model-weights there, and each stack of the Deploy workflow mounts the one
- * folder both share instead and passes --model-weights-dir /model-weights,
- * for a release whose launcher reads it. The server writes the folder, so it
- * is mounted writable, and it is root's, the account the container's server
- * runs as: every account reads it and no other writes it.
+ * ./model-weights at /model-weights and names it, and each stack of the
+ * Deploy workflow mounts the one folder both share instead and passes
+ * --model-weights-dir /model-weights itself, for a release whose launcher
+ * reads it. The server writes the folder, so it is mounted writable, and it
+ * is root's, the account the container's server runs as: every account reads
+ * it and no other writes it.
  */
 import { read } from "./_support/workflowPaths";
 
@@ -60,6 +62,17 @@ describe("The deploy's fetched model weights", () => {
         // From docker/, where Compose resolves the overlay's paths: the checkout's model-weights/.
         expect(overlay).toMatch(/^ {6}- \.\.\/model-weights:\/model-weights$/m);
         expect(overlay).not.toMatch(/model-weights:ro/);
+    });
+
+    test("a start with the examples downloads their models into a folder that outlives the container", () => {
+        const overlay = read("docker/docker-compose.deploy.yml");
+        expect(overlay).toMatch(/^ {6}- --with-examples$/m);
+        expect(overlay).toMatch(/^ {6}- --model-weights-dir\n {6}- \/model-weights$/m);
+        // The image's own start, as docker-compose.yml runs it: into .curio, which that file mounts.
+        const start: string[] = JSON.parse(/^CMD (\[.*\])$/m.exec(read("docker/Dockerfile"))?.[1] ?? "[]");
+        expect(start).toContain("--with-examples");
+        expect(start[start.indexOf("--model-weights-dir") + 1]).toBe("/app/.curio/model-weights");
+        expect(read("docker/docker-compose.yml")).toMatch(/^ {6}- \.\.\/\.curio:\/app\/\.curio(?: |$)/m);
     });
 
     test("the weights are in neither git nor the image", () => {

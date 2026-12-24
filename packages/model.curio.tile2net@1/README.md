@@ -14,7 +14,7 @@ dataflow that uses it how to wire, review and analyze what it returns.
 
 | Part | What it is | License |
 |---|---|---|
-| `models/tile2net/satellite_2021.pth` | The weights, Tile2Net's authors' trained checkpoint, 578 MB, downloaded on first use from their files on figshare ([10.6084/m9.figshare.33315570.v1](https://doi.org/10.6084/m9.figshare.33315570.v1)). Never shipped | No license stated on figshare |
+| `models/tile2net/satellite_2021.pth` | The weights, Tile2Net's authors' trained checkpoint, 578 MB, which Curio downloads from their files on figshare ([10.6084/m9.figshare.33315570.v1](https://doi.org/10.6084/m9.figshare.33315570.v1)). Never shipped | No license stated on figshare |
 | `sources/extract-sidewalks.py` | The Extract Sidewalks node's code: the photo's tiles, its setting and one call of `run_tile2net` | MIT |
 | `sources/screen-tiles.py` | The Screen Tiles node's code: the photo's tiles, its settings and one call of `screen_tiles` | MIT |
 | `sources/tile2net_sidewalks/` | The module both nodes call, from Luiza Melo's work: the photo read on the map's tiles, the network run on each window, the polygons and lines, their ids, and the screen | MIT |
@@ -169,10 +169,11 @@ return lines.groupby("f_type", as_index=False).agg(lines=("segment_id", "size"),
 
 The weights are Tile2Net's authors' trained checkpoint, `satellite_2021.pth`,
 578 MB, so they are in neither the Curio repository nor the pip package. The
-first time a node runs the model, Curio downloads them from the URL the
-manifest names, the authors' file on figshare, and checks the file against
-the size and SHA-256 digest the manifest names. figshare states no license for
-them. Later runs read them where they were placed, as
+first time a node runs the model, or when it starts with `--with-examples`,
+Curio downloads them from the URL the manifest names, the authors' file on
+figshare, and checks the file against the size and SHA-256 digest the manifest
+names. figshare states no license for them. Later runs read them where they
+were placed, as
 [DEPLOYMENT.md](../../docs/DEPLOYMENT.md#model-weights-a-package-fetches) says.
 
 The module checks the file's size and digest again before it loads it, and

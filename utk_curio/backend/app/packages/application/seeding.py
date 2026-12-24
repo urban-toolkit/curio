@@ -173,9 +173,13 @@ def _latest_builtin_dir(catalog_root: Path) -> Path | None:
 
 
 def _max_mtime(root: Path) -> float:
-    """Return the newest mtime under ``root`` (0.0 if the tree is empty)."""
+    """Return the newest mtime under ``root`` (0.0 if the tree is empty), but
+    of a model package's ``models/``: its weights may be downloaded into it
+    at any time, which is no new version of the package."""
     newest = 0.0
     for path in root.rglob("*"):
+        if is_weight_path(path.relative_to(root).as_posix()):
+            continue
         try:
             mtime = path.stat().st_mtime
         except OSError:
