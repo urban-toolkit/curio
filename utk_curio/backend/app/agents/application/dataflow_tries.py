@@ -178,9 +178,10 @@ def _problems(spec: dict, named: list, values: dict) -> list:
 def _shown(asker, user_key: str, project_id: str, spec: dict) -> dict:
     """What each node of *spec*, the dataflow *project_id* that *user_key*
     stores, shows *asker* now, ``{nodeId: {"path", "dataType"}}``, as their
-    canvas opens it (``runs/reopen.py``'s ``last_results``), from the
-    results ``output_reads.shown_to`` names, the rule ``node.output.read``
-    reads by. Nothing runs and nothing is written."""
+    canvas opens it (``runs/reopen.py``'s ``last_results``), less what
+    something changed since, from the results ``output_reads.shown_to``
+    names, the rule ``node.output.read`` reads by. Nothing runs and nothing
+    is written."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.runs.reopen import last_results
 

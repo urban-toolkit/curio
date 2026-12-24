@@ -39,7 +39,7 @@ jest.mock("../../registry", () => ({
 jest.mock("../../registry/packagesClient", () => ({ BUILTIN_PACKAGE_ID: "curio.builtin" }));
 jest.mock("../../registry/packageRegistryBootstrap", () => ({ refreshPackageRegistry: jest.fn() }));
 jest.mock("../../providers/FlowProvider", () => ({
-    useFlowContext: () => ({ playAllNodes: jest.fn() }),
+    useFlowContext: () => ({ runAllNodes: jest.fn() }),
 }));
 jest.mock("../../providers/UserProvider", () => ({
     useUserContext: () => ({ user: { id: 1 } }),

@@ -668,7 +668,7 @@ class SolveBatch:
         if evidence.get("documentUnchecked") and not evidence.get("documentPassive"):
             reason = (
                 "written nothing: " + kept_text.kept(evidence["documentUnchecked"], None, 200)
-                + "; Play the dataflow to see whether it renders"
+                + "; Run the dataflow to see whether it renders"
             )
             self.results[node_id] = {"status": "pending", "reason": reason, **trail}
             return {"nodeId": node_id, "status": "pending", "reason": reason, **trail}

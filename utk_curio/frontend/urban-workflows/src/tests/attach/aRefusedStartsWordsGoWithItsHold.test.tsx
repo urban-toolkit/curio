@@ -16,7 +16,7 @@ import React from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn(), isRunActive: false }),
+  useFlowContext: () => ({ runAllNodes: jest.fn(), isRunActive: false }),
 }));
 
 import { AgentBuilderStrip, PLAN_ACTIONS } from "../../components/agents/attach/AgentBuilderStrip";

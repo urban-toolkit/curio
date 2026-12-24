@@ -21,8 +21,8 @@ import { useInRouterContext } from "react-router-dom";
 import { useConnect } from "./flow/useConnect";
 import { useGraphEdits, type AppliedCodeDoc } from "./flow/useGraphEdits";
 import { useDashboardPins, useDashboardPinSave } from "./flow/useDashboardPins";
-import { usePlayAll } from "./flow/usePlayAll";
-import type { PlayAllState } from "./flow/usePlayAll";
+import { useRunAll } from "./flow/useRunAll";
+import type { RunAllState } from "./flow/useRunAll";
 import type { Emitted } from "./flow/runLevels";
 import { useApplyOutput } from "./flow/useApplyOutput";
 import { useInteractions } from "./flow/useInteractions";
@@ -185,7 +185,7 @@ export const FlowContext = createContext<FlowContextProps>({
     markNodeExecuted: () => {},
     markNodeStale: () => {},
     markNodeErrored: () => {},
-    playAllNodes: () => {},
+    runAllNodes: () => {},
     playNodesUpTo: () => {},
     signalNodeExecDone: () => {},
     isRunActive: false,
@@ -240,8 +240,8 @@ const FlowProvider = ({
     }, [setEdges]);
     const [outputs, _setOutputs] = useState<IOutput[]>([]);
     const outputsRef = useRef<IOutput[]>([]);
-    const playAllStateRef = useRef<PlayAllState | null>(null);
-    // Mirrors "playAllStateRef.current != null" as React state. The ref is what
+    const runAllStateRef = useRef<RunAllState | null>(null);
+    // Mirrors "runAllStateRef.current != null" as React state. The ref is what
     // the runner reads; this is what the UI reads. The guard used to live only
     // in the ref, so every play control stayed enabled and a click during (or
     // after a wedged) run silently did nothing (#271).
@@ -267,7 +267,7 @@ const FlowProvider = ({
     // auto-install + surface a produced dataset without a manual disk-icon save.
     const scheduleInstallSyncRef = useRef<(nodeId: string) => void>(() => {});
     // Forces the debounced outputs record to run NOW (assigned below, next to
-    // scheduleInstallSyncRef), resolving once it is done. The Play-All runner
+    // scheduleInstallSyncRef), resolving once it is done. The Run All runner
     // calls it on completion, File > Save before its version, and the provider
     // on unmount, so the final burst is never lost to the timer.
     const flushInstallSyncRef = useRef<() => Promise<void> | void>(() => {});
@@ -409,8 +409,8 @@ const FlowProvider = ({
         workflowNameRef, outputsRef,
     });
 
-    const { cancelRun, signalNodeExecDone, playAllNodes, playNodesUpTo, playNodes } = usePlayAll({
-        playAllStateRef, setIsRunActive, flushInstallSyncRef, showToast, reactFlow,
+    const { cancelRun, signalNodeExecDone, runAllNodes, playNodesUpTo, playNodes } = useRunAll({
+        runAllStateRef, setIsRunActive, flushInstallSyncRef, showToast, reactFlow,
         markNodeErroredRef, setNodes, emittedForInputRef,
     });
 
@@ -585,7 +585,7 @@ const FlowProvider = ({
         reactFlow, setNodes, showToast,
         keepDataflow: keepRunDataflow,
         applyNewOutput, setOutputs, hydrateRestoredOutputs, markNodeExecutedRef, markNodeErroredRef,
-        playNodes, playAllStateRef, emittedForInputRef, outputsRef, workflowNameRef,
+        playNodes, runAllStateRef, emittedForInputRef, outputsRef, workflowNameRef,
         nodeExecProv, flushInstallSyncRef,
         surfaceInstallWarnings: workflowOps.surfaceInstallWarnings,
         outcomes: stepOutcomes,
@@ -711,7 +711,7 @@ const FlowProvider = ({
                 isDashboardSource,
                 applyNewOutput,
                 hydrateRestoredOutputs,
-                playAllNodes: runsOnServer ? () => { void serverRun.startRun(); } : playAllNodes,
+                runAllNodes: runsOnServer ? () => { void serverRun.startRun(); } : runAllNodes,
                 // A run on the server takes one target node, so a list (a
                 // scenario's levers) runs in the browser, once no server run
                 // is going.

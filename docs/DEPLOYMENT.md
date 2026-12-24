@@ -934,8 +934,8 @@ the tab over the last 24 hours in 5-minute steps, the last 7 days hour by hour
   step, and of each measure's count, average time and 95th percentile time at
   each step, on a log scale, and a table of each measure's count, failures,
   average and 95th percentile time. The measures:
-  - **Python node runs** and **JavaScript node runs**: a node's code run by
-    Play or by a run on the server, from the backend's call to its reply;
+  - **Python node runs** and **JavaScript node runs**: a node's code run
+    from a tab or by a run on the server, from the backend's call to its reply;
     failed when its output names no file. A node that shows the result its
     last run kept, without running, is no node run.
   - **Run All runs**: a dataflow's run on the server (Run All, a run up to a

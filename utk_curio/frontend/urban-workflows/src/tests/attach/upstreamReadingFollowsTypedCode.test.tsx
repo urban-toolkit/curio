@@ -40,7 +40,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     workflowGoal: "",
     setWorkflowGoal: () => undefined,
     workflowNameRef: { current: "wf" },
-    playAllNodes: () => undefined,
+    runAllNodes: () => undefined,
     projectDirty: false,
   }),
 }));

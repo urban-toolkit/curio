@@ -314,7 +314,7 @@ async function open(kind: Kind, content: Record<string, unknown>) {
 
 const rowsOf = (kind: Kind) => ({ path: ROWS, dataType: kind.rows.dataType });
 
-/** The run reaches the node, with *changes*, as usePlayAll triggers it. */
+/** The run reaches the node, with *changes*, as useRunAll triggers it. */
 function runComes(changes: Record<string, unknown> = {}) {
   mockFlow = { ...mockFlow, isRunActive: true };
   hand({ ...changes, triggerExec: 1 });

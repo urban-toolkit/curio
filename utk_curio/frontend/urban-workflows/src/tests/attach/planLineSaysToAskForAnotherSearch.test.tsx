@@ -1,9 +1,9 @@
 import React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 
-const mockPlayAllNodes = jest.fn();
+const mockRunAllNodes = jest.fn();
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: mockPlayAllNodes }),
+  useFlowContext: () => ({ runAllNodes: mockRunAllNodes }),
 }));
 
 import { AgentBuilderStrip } from "../../components/agents/attach/AgentBuilderStrip";

@@ -7,15 +7,22 @@ dataflow gives its step: its code as a run sends it, its input as the nodes
 above it are restored, the owner's packages and the datasets its code reads.
 An editor sees the newest his own runs kept, keyed as they keep them: with
 the owner's packages and his own (``kept.packages_key``) and the datasets as
-his runs read them. A node with no such
-output shows its saved output, as before; past the kept outputs' days, or
-after Curio changes version, every node does.
+his runs read them. Her saved outputs are told by the ones her runs read.
+
+A key names the inputs its run read, which a node above run again names anew,
+and it holds Curio's version and every package, so a result nothing in the
+dataflow changed can be under another key. Then what made it tells
+(``kept.made_from``). A node with neither shows its saved output, and one
+with no saved output either, or whose saved output a run made from something
+else, the last result it was run to, marked out of date (``OutputRef.stale``).
+Past the kept outputs' days every node shows its saved output.
 
 The nodes are walked in a run's order (``run_engine.plan_run``), so a node's
-input is what the nodes above it show: one a run forwards hands its input on,
-and one only the browser makes (an Autark compute node, or an Autark map or
-plot that also loads data or runs a pass) leaves the nodes below it nothing to
-key, its data being the tab's. Nothing runs and nothing is written.
+input is what the nodes above it show: one a run forwards hands its input on.
+One only the browser makes (an Autark compute node, or an Autark map or plot
+that also loads data or runs a pass) shows, on a canvas alone, the last result
+a browser stored of it (``node_exec.NodeRun.result_of``), told as any other,
+or its saved output. Nothing runs and nothing is written.
 """
 from __future__ import annotations
 
@@ -53,17 +60,24 @@ def _datasets_by_node(codes: dict, project_id: str, owner) -> dict:
 
 def last_results(
     owner, user_key: str, project_id: str, spec: dict, saved: list, *, editor=None, editor_key=None,
-    kept_on=None,
+    kept_on=None, stale: bool = False,
 ) -> list:
     """The outputs *project_id* opens with for its owner, as ``OutputRef``s:
-    *saved*, each node that the owner's runs kept a result for under its key
-    showing the newest such result instead. With *editor*, an editor the
-    owner invited whose store is *editor_key*, the results his runs kept
-    stand in, keyed as his runs keep them; the dataflow is planned from the
-    owner's store (*user_key*), as his runs plan it. With *kept_on*, a hosted
-    guest's own copy of the dataflow (``projects/visitor_copies.py``), the
-    results their plays kept on it stand in, keyed as those plays key them:
-    with the dataflow's datasets."""
+    *saved*, each node that the owner's runs kept a result for under its key,
+    or from what makes it now, showing the newest such result instead. With
+    *editor*, an editor the owner invited whose store is *editor_key*, the
+    results his runs kept stand in, keyed as his runs keep them; the dataflow
+    is planned from the owner's store (*user_key*), as his runs plan it. With
+    *kept_on*, a hosted guest's own copy of the dataflow
+    (``projects/visitor_copies.py``), the results their plays kept on it stand
+    in, keyed as those plays key them: with the dataflow's datasets.
+
+    With *stale*, as a canvas opens, a node with none of these shows its last
+    result, marked out of date, and the nodes below are told by that result:
+    one made from it is not out of date itself, as on the canvas that was
+    left. Without it, as an agent reads the dataflow and tries it, such a node
+    shows nothing, nor does one whose result was made from what it showed, or
+    from what only a browser makes."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.run_engine import (
         PlanError,
@@ -77,13 +91,11 @@ def last_results(
     from utk_curio.backend.app.projects.schemas import OutputRef
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
-    if editor is None:
-        entries = kept.owner_outputs_by_key(kept_on or project_id)
-        keyer, keyer_key = owner, user_key
-    else:
-        entries = kept.editor_outputs_by_key(project_id, getattr(editor, "id", None))
-        keyer, keyer_key = editor, editor_key
-    if not entries or not isinstance(spec, dict):
+    entries = owners = kept.owner_outputs(kept_on or project_id)
+    keyer, keyer_key = owner, user_key
+    if editor is not None:
+        entries, keyer, keyer_key = kept.editor_outputs(project_id, getattr(editor, "id", None)), editor, editor_key
+    if not (entries or owners) or not isinstance(spec, dict):
         return list(saved)
     try:
         plan = plan_run(
@@ -95,8 +107,10 @@ def last_results(
         return list(saved)
 
     sent, codes = {}, {}
+    # What only a browser makes shows on a canvas alone.
+    kinds = ("run", "browser") if stale else ("run",)
     for node_id, step in plan.steps.items():
-        if step.role != "run":
+        if step.role not in kinds:
             continue
         try:
             sent[node_id] = sent_code(plan, step)
@@ -107,36 +121,69 @@ def last_results(
     datasets = _datasets_by_node(codes, project_id, keyer)
     # An editor's runs key with the owner's packages and his own, as they run.
     packages = kept.packages_key(user_key, keyer_key)
+    # The newest of each, the entries being so ordered.
+    by_key, by_made, last = {}, {}, {}
+    for entry in entries:
+        by_key.setdefault(entry.step_key, entry)
+        by_made.setdefault(entry.made_from, entry)
+        last.setdefault(entry.node_id, entry)
+    # Every kept output by each name its run gave it, since a JavaScript node's saved output is its table: the
+    # owner's too for an editor, whose dataflow opens with her saved ones.
+    by_name = {
+        name: entry for entry in (*owners, *entries)
+        for name in (entry.output_path, *json.loads(entry.artifact_ids or "[]"))
+    }
+    made = {name: entry.made_from for name, entry in by_name.items()}
+    # What tells what a run now would make: the package stores and the datasets it reads, and what made its inputs. The
+    # keyer's run, and for an editor the owner's too, whose runs made her saved outputs.
+    runs = [((user_key, keyer_key), datasets, made)]
+    if editor is not None:
+        runs.append(((user_key,), _datasets_by_node(codes, project_id, owner), dict(made)))
     saved_by_node = {ref.node_id: ref for ref in saved}
     outputs: dict = {}
     shown: dict = {}
+    left_out: set = set()
     for level in plan.levels:
         for node_id in level:
-            step = plan.steps[node_id]
+            step, ref = plan.steps[node_id], saved_by_node.get(node_id)
             input_ref = None if reads_no_input(step) else node_input(plan.spec, node_id, outputs)
             if step.role == "forward":
                 if input_ref is not None:
                     outputs[node_id] = input_ref
                 continue
-            if step.role != "run":
-                continue
-            entry = None
+            entry, now = None, [None]
             # A node waiting on a missing input has nothing to key.
             if node_id in sent and (input_ref is not None or reads_no_input(step) or not plan.spec.upstream_nodes(node_id)):
                 call = kept.step_call(plan, step, sent[node_id], input_ref)
-                entry = entries.get(kept.call_key(
-                    call, packages=packages, node_type=step.node_type, datasets=datasets[node_id],
-                ))
-            if entry is not None:
-                output = json.loads(entry.output or "{}")
-                shown[node_id] = OutputRef(
-                    node_id=node_id, filename=entry.output_path, data_type=output.get("dataType") or "",
-                )
-                outputs[node_id] = passed_on(output)
-            elif node_id in saved_by_node:
-                ref = saved_by_node[node_id]
-                outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
-    restored = [shown.get(ref.node_id, ref) for ref in saved]
+                now = [
+                    kept.made_from(
+                        call, packages=kept.packages_named(f"{step.node_type} {call.code}", *stores),
+                        node_type=step.node_type, datasets=read[node_id], made=known,
+                    ) for stores, read, known in runs
+                ]
+                key = kept.call_key(call, packages=packages, node_type=step.node_type, datasets=datasets[node_id])
+                entry = by_key.get(key) or by_made.get(now[0])
+            if entry is None and ref is not None and not all(kept.changed(made.get(ref.filename), by) for by in now):
+                if stale or step.role == "run":
+                    outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
+                continue
+            old = entry is None
+            if old and stale and step.role in kinds:
+                entry = last.get(node_id) or (ref and by_name[ref.filename])
+            if entry is None:
+                # It shows nothing: the nodes below it are told by what a run of it now would make.
+                left_out.add(node_id)
+                if now[0]:
+                    outputs[node_id] = {"path": now[0]}
+                    for (_stores, _read, known), by in zip(runs, now):
+                        known[now[0]] = by
+                continue
+            output = json.loads(entry.output or "{}")
+            shown[node_id] = OutputRef(
+                node_id=node_id, filename=entry.output_path, data_type=output.get("dataType") or "", stale=old,
+            )
+            outputs[node_id] = passed_on(output)
+    restored = [shown.get(ref.node_id, ref) for ref in saved if ref.node_id not in left_out]
     return restored + [ref for node_id, ref in shown.items() if node_id not in saved_by_node]
 
 

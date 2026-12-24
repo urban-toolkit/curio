@@ -13,7 +13,7 @@ const OUTPUT = { path: '1763905925123_ab12cd', dataType: 'dataframe' };
 const WHEN = new Date(MADE_AT).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const REUSED_LINE =
   `Reused the result of ${WHEN}: same code, inputs and datasets, so the node did not run. ` +
-  'Play the node to run it again.';
+  'Click Run this node to run it again.';
 
 describe('a reused result', () => {
   test('says when it was made and that the node did not run, in place of its logs', () => {

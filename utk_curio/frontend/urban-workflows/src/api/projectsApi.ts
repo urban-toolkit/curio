@@ -14,6 +14,9 @@ export interface OutputRef {
   /** Producing node's type slug (e.g. ``curio.builtin/autk-grammar``), so the
    * computed dataset's manifest records producer lineage. */
   node_type?: string;
+  /** Whether something the output was made from changed since, in what a
+   * canvas opens with. */
+  stale?: boolean;
 }
 
 export interface GraphPreviewNode {
@@ -188,7 +191,7 @@ export const projectsApi = {
   /**
    * The dataflow, its spec and its outputs: the saved ones, or with
    * `lastResults` the results its canvas was left with, each node its
-   * owner's runs ran showing its newest kept result where one matches.
+   * owner's runs ran showing its last kept result.
    */
   get(id: string, options?: LoadOptions): Promise<LoadResponse> {
     return apiFetch<LoadResponse>(`/api/projects/${id}${options?.lastResults ? "?results=last" : ""}`, {
@@ -199,7 +202,7 @@ export const projectsApi = {
   /**
    * The dataflow as anyone who opens its link reads it. With `lastResults`,
    * an editor the owner invited gets it as his canvas left it, each node his
-   * runs ran showing his newest kept result; anyone else gets its saved
+   * runs ran showing his last kept result; anyone else gets its saved
    * outputs.
    */
   getShared(id: string, options?: LoadOptions): Promise<LoadResponse> {

@@ -10,7 +10,9 @@ import { usePosition } from "./usePosition";
 import { deoverlapNodes } from "../utils/deoverlapLayout";
 import { rekeyNodeProvenance } from "../utils/nodeProvenanceKeys";
 import type { OutputOptions } from "../providers/flow/flowTypes";
-import { runKeyOf } from "../utils/references/runKeys";
+import { OUT_OF_DATE, runKeyOf } from "../utils/references/runKeys";
+import { restoredLine } from "../utils/restoredOutputs";
+import { autkOnlyDrawsItsInputString } from "../utils/autkSpecKind";
 import { buildCodeNode, canvasEdgeFromTrill, nodeMetaFromTrill, type CreateCodeNodeOptions } from "./codeNodes";
 
 // Module-level singletons so every node shares the same interpreter
@@ -26,9 +28,11 @@ export interface LoadedGraph {
 }
 
 /** `fit: false`: the load leaves the view as it is; the caller frames what it
- *  added (a dropped scenario's box, #769). */
+ *  added (a dropped scenario's box, #769). `outOfDate`: the nodes whose
+ *  restored output something changed since. */
 export interface LoadTrillOptions {
     fit?: boolean;
+    outOfDate?: ReadonlySet<string>;
 }
 
 interface IUseCode {
@@ -88,6 +92,7 @@ export function useCode(): IUseCode {
 
         let nodes = [];
         let edges = [];
+        const opensWithResults = Object.keys(restoredOutputs ?? {}).length > 0;
 
         for(const node of trill.dataflow.nodes){
             const nodeMeta: any = nodeMetaFromTrill(node, getPosition);
@@ -99,9 +104,15 @@ export function useCode(): IUseCode {
             if (restored !== undefined) {
                 // The same content a run shows (CodeEditor), and the source
                 // playNodesUpTo compares against to tell a valid result.
-                nodeMeta.output = { code: "success", content: "Saved to file: " + restored };
+                nodeMeta.output = { code: "success", content: restoredLine(restored) };
                 nodeMeta.executedCode = runKeyOf(node.content, nodeMeta.widgets, nodeMeta.selections);
+                // One something changed since is shown too, and a play runs its node again.
+                if (options?.outOfDate?.has(node.id)) {
+                    nodeMeta.output.runKey = nodeMeta.executedCode = OUT_OF_DATE;
+                }
             }
+            // A map that only draws its input makes no result of its own.
+            if (opensWithResults) nodeMeta.opensWith = autkOnlyDrawsItsInputString(node.content) ? "" : restored ?? "";
 
             nodes.push(generateCodeNode(node.type, nodeMeta));
 

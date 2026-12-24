@@ -11,7 +11,7 @@
  * A failure travels in the signal that completes the node, so the runner
  * decides what to skip from the signal itself rather than from React state
  * that may not have committed yet. Drives the REAL FlowProvider the way
- * playAllRelease.test.tsx does.
+ * runAllRelease.test.tsx does.
  */
 import React from 'react';
 import { render, act } from '@testing-library/react';
@@ -147,9 +147,9 @@ function dataOf(id: string): any {
 
 const triggerExecOf = (id: string): number => (dataOf(id).triggerExec as number) ?? 0;
 
-async function playAll() {
+async function runAll() {
   await act(async () => {
-    api.playAllNodes();
+    api.runAllNodes();
   });
   await flush();
 }
@@ -183,7 +183,7 @@ afterEach(() => {
 describe('Run All stops below a failed node (#603)', () => {
   test('the child of a failed node is never run, and the run still ends', async () => {
     await seed([makeNode('A', 'Load parcels'), makeNode('B')], [['A', 'B']]);
-    await playAll();
+    await runAll();
     expect(triggerExecOf('A')).toBe(1);
 
     await fail('A');
@@ -197,7 +197,7 @@ describe('Run All stops below a failed node (#603)', () => {
       [makeNode('A'), makeNode('B'), makeNode('C'), makeNode('D')],
       [['A', 'B'], ['C', 'D']],
     );
-    await playAll();
+    await runAll();
     expect(triggerExecOf('A')).toBe(1);
     expect(triggerExecOf('C')).toBe(1);
 
@@ -214,7 +214,7 @@ describe('Run All stops below a failed node (#603)', () => {
 
   test('the stop is transitive: nothing below the failed node runs', async () => {
     await seed([makeNode('A'), makeNode('B'), makeNode('C')], [['A', 'B'], ['B', 'C']]);
-    await playAll();
+    await runAll();
 
     await fail('A');
 
@@ -225,7 +225,7 @@ describe('Run All stops below a failed node (#603)', () => {
 
   test('a node with one failed input and one good input is not run', async () => {
     await seed([makeNode('A'), makeNode('C'), makeNode('B')], [['A', 'B'], ['C', 'B']]);
-    await playAll();
+    await runAll();
 
     await succeed('C');
     await fail('A');
@@ -236,7 +236,7 @@ describe('Run All stops below a failed node (#603)', () => {
 
   test('a node that was not run says which node feeding it failed', async () => {
     await seed([makeNode('A', 'Load parcels'), makeNode('B', 'Index'), makeNode('C')], [['A', 'B'], ['B', 'C']]);
-    await playAll();
+    await runAll();
 
     await fail('A');
 
@@ -255,7 +255,7 @@ describe('Run All stops below a failed node (#603)', () => {
     // A chart emits its rows, which completes it, and may then report that it
     // drew nothing. By then the level has moved on.
     await seed([makeNode('A'), makeNode('B')], [['A', 'B']]);
-    await playAll();
+    await runAll();
 
     await succeed('A');
     await fail('A');
@@ -265,11 +265,11 @@ describe('Run All stops below a failed node (#603)', () => {
 
   test('the next Run All runs the stopped nodes again', async () => {
     await seed([makeNode('A'), makeNode('B')], [['A', 'B']]);
-    await playAll();
+    await runAll();
     await fail('A');
     expect(triggerExecOf('B')).toBe(0);
 
-    await playAll();
+    await runAll();
     await succeed('A');
 
     expect(triggerExecOf('B')).toBe(1);

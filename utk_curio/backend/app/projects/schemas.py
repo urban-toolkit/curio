@@ -36,6 +36,9 @@ class OutputRef:
     # client-side so the computed dataset's manifest records producer lineage even
     # when the spec node lookup can't resolve it.
     node_type: Optional[str] = None
+    # Whether something the output was made from changed since, as a canvas
+    # opens with it (``runs/reopen.py``).
+    stale: bool = False
 
 
 @dataclass

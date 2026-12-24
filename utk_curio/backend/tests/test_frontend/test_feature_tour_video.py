@@ -454,7 +454,7 @@ def _new_dataflow_from_menu(ctx: Ctx) -> None:
     page.wait_for_timeout(1200)
 
 
-def _play_all(
+def _run_all(
     ctx: Ctx, *, timeout_ms: int = 240000,
     settle: list[tuple[str, str]] | None = None,
 ) -> None:
@@ -1626,12 +1626,12 @@ def scene_linked_views(ctx: Ctx) -> None:
     )
     _load_example(ctx, EXAMPLE_LINKED, expected_nodes=4)
     tour.say(
-        "Play All runs the graph in topological order",
+        "Run All runs the graph in topological order",
         "400k rows are trimmed at load, aggregated, then handed to both charts.",
         hold=3000,
     )
     tour.hush()
-    _play_all(ctx)
+    _run_all(ctx)
     tour.say(
         "Two views from one computation",
         "A bar chart per camera and a total-by-year line, fed by the same node.",
@@ -1733,7 +1733,7 @@ def scene_interaction(ctx: Ctx) -> None:
         hold=2800,
     )
     tour.hush()
-    _play_all(ctx)
+    _run_all(ctx)
 
     vega_ids = _node_ids_by_type(page, "vis-vega")
     if not vega_ids:
@@ -1782,7 +1782,7 @@ def scene_autark(ctx: Ctx) -> None:
     tour.hush()
     # Each node is waited for by itself, so one that fails stops the scene
     # instead of passing for settled.
-    _play_all(ctx, settle=[(n, "autk-grammar") for n in (AUTARK_LOAD, AUTARK_PLOT, AUTARK_MAP)])
+    _run_all(ctx, settle=[(n, "autk-grammar") for n in (AUTARK_LOAD, AUTARK_PLOT, AUTARK_MAP)])
     tour.say(
         "A histogram and a map, linked",
         "Brushing building heights highlights those buildings on the WebGPU map.",
@@ -1935,7 +1935,7 @@ def scene_heat(ctx: Ctx) -> None:
     tour.hush()
     maps = _node_ids_by_type(page, "autk-grammar")
     charts = _node_ids_by_type(page, "vis-vega")
-    _play_all(
+    _run_all(
         ctx, timeout_ms=420000,
         settle=[(i, "autk-grammar") for i in maps] + [(i, "vis-vega") for i in charts],
     )
@@ -2048,7 +2048,7 @@ def scene_catalogs(ctx: Ctx) -> None:
         "() => document.querySelectorAll('.react-flow__node').length >= 4", timeout=45000,
     )
     tour.hush()
-    _play_all(ctx, timeout_ms=300000, settle=[(GEO_MAP, "autk-grammar"), (GEO_CHART, "vis-vega")])
+    _run_all(ctx, timeout_ms=300000, settle=[(GEO_MAP, "autk-grammar"), (GEO_CHART, "vis-vega")])
     page.set_viewport_size(STILL_SIZE)
     page.wait_for_timeout(1500)
     # Clear of the left rail, the dataflow's title and the agent bar above, and
@@ -2258,7 +2258,7 @@ def scene_scenarios(ctx: Ctx) -> None:
     ctx.state["whatif"] = project
     _open_project(ctx, project, [WHATIF_DATA, *WHATIF_MAPS])
     tour.hush()
-    _play_all(
+    _run_all(
         ctx, timeout_ms=600000,
         settle=[(m, "autk-grammar") for m in WHATIF_MAPS]
         + [(WHATIF_EDIT, "edit-features")]
@@ -2396,7 +2396,7 @@ def scene_shadows(ctx: Ctx) -> None:
     project = _account_project(ctx, SHADOW_NAME)
     _open_project(ctx, project, list(SHADOW_MAPS.values()))
     tour.hush()
-    _play_all(
+    _run_all(
         ctx, timeout_ms=600000,
         settle=[(m, "autk-grammar") for m in SHADOW_MAPS.values()] + [(SHADOW_STATS, "raster-calculator")],
     )
@@ -2428,7 +2428,7 @@ def scene_selection_tag(ctx: Ctx) -> None:
     page, tour = ctx.page, ctx.tour
     _open_project(ctx, _account_project(ctx, ZIPS_NAME), [ZIPS_LOADER, ZIPS_MAP])
     tour.hush()
-    _play_all(ctx, timeout_ms=300000, settle=[(ZIPS_MAP, "autk-grammar"), (ZIPS_BARS, "vis-vega")])
+    _run_all(ctx, timeout_ms=300000, settle=[(ZIPS_MAP, "autk-grammar"), (ZIPS_BARS, "vis-vega")])
 
     # The new node goes above and right of the map, where the canvas is empty,
     # and reads the loader's ZIP codes.

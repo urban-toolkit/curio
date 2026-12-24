@@ -488,7 +488,7 @@ run knows, such as a node's id or the problems found, is a `{name}` place the
 call fills. A message is text a check addresses to the model about what the
 model wrote: a refusal, a correction, or the notes its next attempt is given,
 even when a card shows it too. A feature's own record or data is no message,
-even when a run reads it later: an error on Play, the run journal's reason, a
+even when a run reads it later: a node's error, the run journal's reason, a
 probe's verdict and a candidate's download steps, the reason an Apply or a
 card gives, an HTTP error, a chat record, the command line's and the logs'
 text stay with their feature, in Python. `test_messages.py` checks every call

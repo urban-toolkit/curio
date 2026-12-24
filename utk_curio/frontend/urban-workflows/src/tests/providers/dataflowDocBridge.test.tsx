@@ -537,7 +537,7 @@ describe("the dataflow's own fields, connections and scenarios", () => {
         const triggersOfM = () => canvasNode("m").data.triggerExec ?? 0;
         const turns: Array<[ending: string, other: string]> = [["k", "n"], ["n", "k"]];
         for (const [ending, other] of turns) {
-            act(() => api.playAllNodes());
+            act(() => api.runAllNodes());
             await flush();
             expect(api.isRunActive).toBe(true);
             const triggered = triggersOfM();
@@ -558,7 +558,7 @@ describe("the dataflow's own fields, connections and scenarios", () => {
 
     test("an output its node ran nothing for goes on, and leaves the run waiting and a stale node stale", async () => {
         await open(serverDoc(spec().dataflow));
-        act(() => api.playAllNodes());
+        act(() => api.runAllNodes());
         await flush();
         expect(api.isRunActive).toBe(true);
         act(() => api.markNodeStale("n"));

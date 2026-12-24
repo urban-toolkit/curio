@@ -149,7 +149,7 @@ describe("a dashboard's tile while a viewer's run makes what it shows, or after 
 
   test("a map or chart that drew nothing is computing while the run goes, even with some inputs in", () => {
     // A grammar node is asked only while it shows nothing; with some of its
-    // inputs in it would otherwise say "Press play to draw this spec".
+    // inputs in it would otherwise say "Run this node to draw its spec".
     const partial = { connected: true, hasInput: true, hasSpec: true, hasRun: false };
     expect(resolveGrammarEmptyReason({ ...partial, upstreamRunning: true })).toBe("upstream-running");
     expect(resolveGrammarEmptyReason({ ...partial, upstreamStopped: "stopped" })).toBe("upstream-stopped");

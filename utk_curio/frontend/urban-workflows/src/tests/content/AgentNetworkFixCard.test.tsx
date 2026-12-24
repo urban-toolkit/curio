@@ -27,7 +27,7 @@ jest.mock("../../services/agents/agentsApi", () => ({
 // The turn's cards reach the flow provider's module graph (vega and the
 // rest); the chat panel's own suite keeps it out the same way.
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ playAllNodes: jest.fn(), projectDirty: false }),
+  useFlowContext: () => ({ runAllNodes: jest.fn(), projectDirty: false }),
 }));
 jest.mock("../../services/packages/packagesApi", () => ({
   packagesApi: { catalog: jest.fn(), listInstalled: jest.fn(), resolve: jest.fn() },

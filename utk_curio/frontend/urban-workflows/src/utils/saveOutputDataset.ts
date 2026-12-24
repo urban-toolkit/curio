@@ -88,7 +88,7 @@ export function resolveSaveOutputDataset(
   // A dataset-palette node just loads an already-installed listing — it must
   // never regenerate a dataset, so saving is force-disabled regardless of the
   // per-node toggle or workflow default. buildSaveableLiveOutputs routes through
-  // here, so this also keeps "Play all" from auto-installing these nodes.
+  // here, so this also keeps "Run all" from auto-installing these nodes.
   if (isDatasetPaletteNode(data)) {
     return false;
   }

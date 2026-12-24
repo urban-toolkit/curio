@@ -358,7 +358,7 @@ api_key = curio_secret("census")
 `curio_secret` is one of the functions Curio gives node code, listed with their
 arguments in [Functions node code calls](../skills/node-functions/SKILL.md).
 
-Curio resolves the name when the node runs, on Play and when an agent's Solve
+Curio resolves the name when the node runs, and when an agent's Solve
 runs it, and hands the value to the sandbox for that run only. The key never
 appears in your saved dataflow, in an agent's changes, in the chat or in the run log, and
 a key the code prints is redacted. A node that names a key you have not saved
@@ -374,9 +374,9 @@ off, every guest shares one key store.
 If the code you type or paste holds something shaped like an API key (a long
 token assigned to a name like `api_key`, `token` or `Authorization`), a bar
 above the editor names the line and offers **Save as API key**, which
-opens this form with the host from the code filled in. It is a hint: Play
-and save work, the code is never changed for you, and the detected text never
-leaves your browser. Dismiss it if the value is not a key.
+opens this form with the host from the code filled in. It is a hint: the node
+still runs and saves, the code is never changed for you, and the detected text
+never leaves your browser. Dismiss it if the value is not a key.
 
 ### Guest users
 
@@ -427,11 +427,12 @@ with its catalog: [Node Catalog](#node-catalog), [Data Catalog](#data-catalog),
 
 ## Inside a node
 
-A node's header shows **Play** at its left, the node's name and kind, and its run
-status. The name starts as the node's kind, such as "Python Computation"; click it
-to rename the node. The new name is what the node is called everywhere: in
-scenario boxes, input chips, its computed dataset and the saved dataflow. Its other buttons show while the pointer is over the node or the node is
-selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
+A node's header shows its run button, **Run this node**, at its left, then the
+node's name and kind, and its run status. The name starts as the node's kind,
+such as "Python Computation"; click it to rename the node. The new name is what
+the node is called everywhere: in scenario boxes, input chips, its computed
+dataset and the saved dataflow. Its other buttons show while the pointer is over
+the node or the node is selected: the editor's tabs (code, widgets, spec, output), **Provenance** (the
 node's runs, see [Provenance](#provenance)), the **Save output dataset** toggle,
 settings, about, pin, **Minimize** and delete.
 Code and specs sit in a gray box, and a code node's output is below its code.
@@ -587,18 +588,19 @@ opens them again.
 
 ## Running a dataflow
 
-**Run All** runs every node. A node's **Play** button, or Ctrl+Enter (Cmd+Enter
-on a Mac), runs that node and the nodes above it whose output is out of date.
-An output is out of date once something that made it changed: the code, a widget
-value, a selection or a connection of its node or of a node above it. A node run
-again with nothing changed leaves the outputs below it in use.
+**Run All** runs every node. **Run this node**, at the left of a node's header,
+or Ctrl+Enter (Cmd+Enter on a Mac), runs that node and the nodes above it whose
+output is out of date. An output is out of date once something that made it
+changed: the code, a widget value, a selection or a connection of its node or of
+a node above it. A node run again with nothing changed leaves the outputs below
+it in use.
 
 A code node whose code, inputs, packages and the datasets it reads are those of
 a result you ran it to in the last 7 days, on the same version of Curio, shows
 that result again with **Run All**, without running: its output panel says when
-the result was made. **Play** always runs the node. Play a node whose code reads
-what can change by itself, such as a web API, the clock, random numbers, a file
-by its URL or a file by a path that is no dataset, to run it again; the nodes
+the result was made. **Run this node** always runs the node. Use it on a node
+whose code reads what can change by itself, such as a web API, the clock, random
+numbers, a file by its URL or a file by a path that is no dataset; the nodes
 below it run again with the next **Run All**. What a node writes elsewhere, such
 as an export, is written again only when the node runs. A node that uses a
 module only a node above it imports fails when that node's result is shown again
@@ -622,19 +624,19 @@ saved is saved under its title by its first run.
   starts; a node already running finishes, and its result is not kept.
 
 A dataflow opened while it runs shows the run going on. Opened afterwards, in
-any browser and after signing in again, each code node of your own dataflow
-shows the last result you ran it to, for 7 days, as long as its code, its
-inputs, your packages and the datasets it reads are unchanged; charts and maps
-below it draw from it. A node with no such result shows its saved output, if its
-**Save output dataset** toggle is on. Nodes below an Autark compute node, or
-below an Autark map or plot that also loads data or runs a pass, wait for a
-run. After Curio is upgraded, only saved outputs come back. A dashboard shows
-its saved outputs.
+any browser and after signing in again, your own dataflow shows what you left:
+each node the last result you ran it to, for 7 days, and the charts and maps
+drawn from those results. An Autark map or plot that also loads data or runs a
+pass draws its own last result. No node runs. One whose code, inputs, packages
+or datasets changed since it ran shows its last result without the check mark
+beside its title, and the next run that needs it makes it again. A node with no
+such result shows its saved output, if its **Save output dataset** toggle is on,
+and otherwise waits for a run. A dashboard shows its saved outputs.
 
 An invited editor's runs are the editor's own: their results show on the
 editor's canvas, not the owner's, and the dataflow's saved outputs stay those of
 the owner's runs. Opened afterwards, the dataflow shows the editor the last
-result he ran each code node to, for 7 days, as it shows the owner hers.
+result he ran each node to, for 7 days, as it shows the owner hers.
 
 Guests, anyone who watches another account's dataflow, and a Curio started with
 `--no-project` run dataflows in the browser, and a run stops when its tab
@@ -816,7 +818,8 @@ view and its tags agree:
   or that has a brush beside a point selection, empties its tags, and so does
   a chart none of whose rows holds the ids.
 - An Autark map shows the tiles its tags hold as selected again. An Autark node
-  empties its other tags each time it draws.
+  empties its other tags each time it draws, except as the dataflow opens with
+  the node's own last result: its tags then stay as they are.
 
 A node that reads an emptied tag needs a new run, which reads `[]`. A run that
 started before the view was drawn again reads the ids the tag held when it
@@ -1913,11 +1916,12 @@ the map gives it that view again.
 
 A map or a plot redraws on its own when new data reaches it, as a `Vega-Lite`
 chart does: when a project opens with its input restored, and when the node
-feeding it runs again. It does not redraw while it is being wired up or while
-a run is going, and a selection only highlights it (see
+feeding it runs again. As a project opens, one that also loads data or runs a
+pass draws its own last result. It does not redraw while it is being wired up or
+while a run is going, and a selection only highlights it (see
 [Linking charts](#linking-charts)). A data or compute step runs only when you
-press play or run the dataflow. Without WebGPU nothing is drawn on its own;
-pressing play says why.
+run the node or the dataflow. Without WebGPU nothing is drawn on its own;
+running the node says why.
 
 ### Compute passes
 
@@ -2858,9 +2862,9 @@ return spatial_join(input_0, input_1, operation=[!! operation !!], output=[!! ou
 ```
 
 `spatial_join` is a function of the built-in package, listed under
-**Functions** above the code of every built-in Python node. Play, Run All, a
-run on the server and a dashboard's runs all join. **Operation** pairs each
-input_0 row with the input_1 rows it meets. A point on an edge follows
+**Functions** above the code of every built-in Python node. Run this node, Run
+All, a run on the server and a dashboard's runs all join. **Operation** pairs
+each input_0 row with the input_1 rows it meets. A point on an edge follows
 [shapely](https://shapely.readthedocs.io/)'s rule for each:
 
 | Operation | Pairs input_0's shape with input_1's when | A point on a polygon's edge |

@@ -20,12 +20,13 @@ jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({ projectId: "p1", nodes: [] }),
 }));
 jest.mock("../../services/nodeRuntimeReport", () => ({
-  reportFromNodeOutput: () => null,
+  reportFromNodeOutput: jest.fn(() => null),
   reportNodeRuntime: jest.fn(),
 }));
 
 import { useNodeState } from "../../hook/useNodeState";
-import { runKeyOf } from "../../utils/references/runKeys";
+import { reportFromNodeOutput, reportNodeRuntime } from "../../services/nodeRuntimeReport";
+import { OUT_OF_DATE, runKeyOf } from "../../utils/references/runKeys";
 
 const CODE = "ids = [!! selection picked !!]\nreturn input_0[input_0['osm_id'].isin(ids)]";
 const picked = (ids: number[]) => [{ name: "picked", node: "scatter", column: "osm_id", ids }];
@@ -53,4 +54,25 @@ test("a result that carries no key is stamped with the node's current one", () =
   act(() => hook.result.current.setOutput({ code: "success", content: "Saved to file: art" }));
 
   expect(data.executedCode).toBe(runKeyOf(CODE, undefined, picked([])));
+});
+
+/** The data of a node a load built with a restored result, once it mounted. */
+function restoredNode(runKey?: string) {
+  const data: any = {
+    nodeId: "count", code: "return 1", output: { code: "success", content: "Saved to file: art", runKey },
+  };
+  renderHook(() => useNodeState(data, "curio.builtin/python-computation" as any));
+  return data;
+}
+
+test("a restored result that is out of date is stamped with no node's key, and reported as no outcome", () => {
+  (reportFromNodeOutput as jest.Mock).mockReturnValue({ status: "ok" });
+
+  expect(restoredNode().executedCode).toBe(runKeyOf("return 1", undefined));
+  expect(reportNodeRuntime).toHaveBeenCalledTimes(1);
+
+  const outOfDate = restoredNode(OUT_OF_DATE);
+  expect(outOfDate.executedCode).toBe(OUT_OF_DATE);
+  expect(outOfDate.executedCode).not.toBe(runKeyOf("return 1", undefined));
+  expect(reportNodeRuntime).toHaveBeenCalledTimes(1);
 });

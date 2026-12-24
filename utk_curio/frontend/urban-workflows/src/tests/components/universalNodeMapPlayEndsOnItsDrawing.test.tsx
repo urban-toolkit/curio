@@ -35,7 +35,7 @@
  * grammar a commit later, through the widgets pass, and GrammarEditor hands it
  * to the grammar while the node shows it runs. A test can hold that pass, or
  * take the editor's play entry point away. The run is the map's level of a
- * run as usePlayAll holds it: the first signal that the map is done ends it,
+ * run as useRunAll holds it: the first signal that the map is done ends it,
  * with what the node shows then, which is what useServerRun reports to the
  * server.
  */
@@ -73,7 +73,7 @@ const mockEdges = [{ id: "loader-map", source: "loader", target: "map" }];
 const mockExecStatus = { loader: "executed" };
 const mockWorkflowName = { current: "Map play" };
 
-/** usePlayAll's signal: the one that completes the map ends its level, and a later one is ignored. */
+/** useRunAll's signal: the one that completes the map ends its level, and a later one is ignored. */
 const mockSignalNodeExecDone = jest.fn((nodeId: string, outcome?: { failed?: boolean }) => {
   const failed = !!outcome?.failed;
   const what = failed ? "error" : "success";
@@ -346,7 +346,7 @@ async function playsServerPart(view: ReturnType<typeof render>, input: unknown =
   await hand(view, { serverOutput: { seq: 1, output: { code: "exec", content: "" } }, input });
 }
 
-/** The run's part on the server ends, and its browser part reaches the map, as usePlayAll triggers it. */
+/** The run's part on the server ends, and its browser part reaches the map, as useRunAll triggers it. */
 async function playsBrowserPart(view: ReturnType<typeof render>) {
   mockServerRunActive = false;
   mockIsRunActive = true;
@@ -446,7 +446,7 @@ test("repro: a map whose own drawing refuses while its Play comes ends the run o
 
 test("repro: a run that does not run the map, as a node feeding it failed, still says why once the map's own drawing ends", async () => {
   const view = await drawingOnItsOwn();
-  // The run stops above the map (usePlayAll's triggerLevel), and the map
+  // The run stops above the map (useRunAll's triggerLevel), and the map
   // shows why (UniversalNode).
   mockIsRunActive = true;
   await hand(view, { skipExec: 1, skipReason: SKIPPED });

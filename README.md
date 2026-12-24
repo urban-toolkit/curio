@@ -116,7 +116,7 @@ Curio is a framework for collaborative urban visual analytics that uses a datafl
 - 🧬 **Provenance.** Curio keeps each dataflow's history as it changes, and a drawer lists every version, with each branch under the version it left from, and each node's runs and edits.
 - 📓 **Jupyter ↔ dataflow conversion.** Turn a notebook into a dataflow and a dataflow into a notebook.
 - 💾 **Every change kept.** The server keeps each change to a saved dataflow as it is made, and the top bar says whether it has them all (Saved, Saving..., Offline).
-- ▶️ **Runs on the server.** **Run All** runs every node in order, and a node's play first runs the nodes above it whose output is out of date. On your own dataflows, and on those you are invited to edit, a run is made on the server and goes on when you close the tab.
+- ▶️ **Runs on the server.** **Run All** runs every node in order, and **Run this node** first runs the nodes above it whose output is out of date. On your own dataflows, and on those you are invited to edit, a run is made on the server and goes on when you close the tab.
 - 👥 **Session-level multi-user isolation.** Across backend, sandbox, and frontend.
 - 📊 **Shareable dashboards.** Pinned nodes get a page of their own at `/dashboard/<id>`, drawn from the dataflow's saved outputs. Share the link; nobody has to run anything.
 - 🦆 **DuckDB-native artifact I/O.** Type-safe data exchange between sandbox and backend.
