@@ -97,6 +97,52 @@ test("a hosted guest's dashboard whose sign-in is over leaves the one another ta
   expect(await signInOfARun()).toBeUndefined();
 });
 
+test("a hosted guest's dashboard whose sign-in is over takes it out of the browser, which still holds it", async () => {
+  setToken("a-guests");
+  serve(false, { hosted_guest: true });
+  expect(await signInOfARun()).toBe("Bearer a-guests");
+
+  clearToken();
+
+  expect(document.cookie).not.toContain("session_token");
+  expect(await signInOfARun()).toBeUndefined();
+});
+
+test("a hosted guest's dashboard keeps the sign-in it found in the browser as it opened", () => {
+  document.cookie = "session_token=a-guests; path=/";
+  serve(false, { hosted_guest: true });
+  // Its own load of the page's modules, which has made no sign-in.
+  jest.isolateModules(() => {
+    const page: typeof import("../../utils/authApi") = require("../../utils/authApi");
+    expect(page.getToken()).toBe("a-guests");
+
+    anotherTabSignsIn();
+
+    expect(page.getToken()).toBe("a-guests");
+  });
+});
+
+test("a hosted guest's dashboard sends the sign-in it makes itself, once it has made one", () => {
+  setToken("a-guests");
+  serve(false, { hosted_guest: true });
+  expect(getToken()).toBe("a-guests");
+
+  setToken("made-in-this-page");
+  anotherTabSignsIn();
+
+  expect(getToken()).toBe("made-in-this-page");
+});
+
+test("an account's dashboard sends the browser's, whichever tab made it", async () => {
+  setToken("an-accounts");
+  serve(false, { hosted_guest: false });
+  expect(await signInOfARun()).toBe("Bearer an-accounts");
+
+  anotherTabSignsIn();
+
+  expect(await signInOfARun()).toBe("Bearer made-in-another-tab");
+});
+
 test("a page that reads its data from the server sends the browser's, whichever tab made it", async () => {
   clearToken();
   expect(await signInOfARun()).toBeUndefined();

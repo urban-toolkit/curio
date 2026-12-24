@@ -10,6 +10,9 @@
  * it: the server keeps it out of the browser's cache (`cli/static_server.py`),
  * and a page the browser brings back from its memory loads again.
  *
+ * A hosted guest's dashboard also loads again when the guest comes back to it
+ * and the guest's sign-in is over (`signInElsewhere.ts`).
+ *
  * Any other page moves in place.
  */
 import React, { useEffect, useRef, useState } from "react";
@@ -18,8 +21,9 @@ import type { To } from "react-router-dom";
 
 import { letPageClose } from "../providers/flow/useSaveState";
 import { basePath } from "../utils/basePath";
-import { loadPage, reloadPage } from "../utils/pageLoad";
+import { loadPage } from "../utils/pageLoad";
 import { isStandaloneDashboard } from "./dashboardPayload";
+import { loadAgain, watchTheGuestsSignIn } from "./signInElsewhere";
 
 interface PageRouterProps {
   children: React.ReactNode;
@@ -50,10 +54,6 @@ function ServedDashboardRouter({ basename, children }: PageRouterProps & { basen
 
   useEffect(() => {
     const dashboard = window.location.pathname;
-    const loadAgain = (): void => {
-      letPageClose();
-      reloadPage();
-    };
     // Brought back from the browser's memory, the page is as it was left. What
     // it went on to can have changed the dataflow since, or signed a visitor in.
     const onPageShow = (event: PageTransitionEvent): void => {
@@ -71,6 +71,7 @@ function ServedDashboardRouter({ basename, children }: PageRouterProps & { basen
       window.removeEventListener("popstate", onPopState);
     };
   }, []);
+  useEffect(watchTheGuestsSignIn, []);
 
   return (
     <Router basename={basename} location={window.location} navigator={byPageLoads}>

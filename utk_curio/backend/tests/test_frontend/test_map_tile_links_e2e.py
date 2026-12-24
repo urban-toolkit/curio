@@ -302,11 +302,14 @@ def _answered_by(backend: str, dataflow: str, *, names: str | None = None) -> in
     *dataflow*, with no header, as a map asks for a tile, or with one that
     names *names*. A process runs the dashboards of its own dataflows alone:
     any other one refuses (421), naming the process that owns *dataflow* and
-    itself. Every card's output is saved, so nothing is run."""
+    itself. The one that owns it refuses a request that names another dataflow
+    too, as one of a page opened under another sign-in (409). Every card's
+    output is saved, so nothing is run."""
     processes = _processes()
     owner = shard_of(dataflow, processes)
     answer = _ask(f"{backend}/api/projects/{dataflow}/dashboard/runs", sent={"values": {}}, names=names)
-    if answer.status == 200:
+    named_another = names not in (None, dataflow) and answer.status == 409
+    if answer.status == 200 or (named_another and answer.said().get("code") == "opened-as-another"):
         return owner
     refusal = re.search(
         rf"Dataflow {dataflow} belongs to backend process {owner}, and this is process (\d+) of {processes}\b",

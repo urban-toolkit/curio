@@ -90,6 +90,20 @@ def test_a_guests_dashboard_page_of_its_new_dataflow_is_its_own(client, mine):
         assert refused.status_code == 404, (token, path, refused.get_data(as_text=True))
 
 
+def test_a_start_from_the_page_of_a_guests_new_dataflow_names_it_and_runs(client, mine, sandbox):
+    """The page says that a hosted guest asked for it, so it goes on sending
+    the guest's sign-in, and it names the dataflow itself, which is no copy:
+    its starts are the guest's own (``runs/viewer_routes.py``)."""
+    page = client.get(f"/api/projects/{mine}/dashboard", headers=auth_headers(VISITOR_A))
+    assert page.status_code == 200, page.get_data(as_text=True)
+    body = json.loads(page.get_data(as_text=True))
+    assert (body["hosted_guest"], body["copy_id"]) == (True, None)
+
+    _ran(client, VISITOR_A, mine, {}, names=mine)
+
+    assert [node for node, _body in sandbox.runs] == ["shade"]
+
+
 def test_a_guests_dashboard_runs_its_new_dataflow_and_keeps_on_it_for_it_alone(client, mine, sandbox, relayed):
     # A's page opens with no saved output: Shade runs with its saved Period,
     # and again with the Period A picks.

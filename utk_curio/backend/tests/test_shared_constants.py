@@ -168,6 +168,8 @@ def test_what_a_dashboard_viewer_never_changes_and_the_run_token_header_are_the_
     data = _file("dashboardRuns")
     assert viewer.READ_ONLY_WIDGET_KINDS == set(data["readOnlyWidgetKinds"])
     assert viewer.RUN_TOKEN_HEADER == RUN_TOKEN_HEADER == data["runTokenHeader"]
+    # The code by which a page opened under another sign-in loads itself again.
+    assert viewer.OPENED_AS_ANOTHER == data["openedAsAnother"]
 
 
 def test_the_router_keys_on_the_header_and_the_query_the_file_names(tmp_path):

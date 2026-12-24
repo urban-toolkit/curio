@@ -46,6 +46,7 @@ from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import (
 )
 from utk_curio.backend.tests.test_projects.test_guest_store_leaks import _listing
 from utk_curio.backend.tests.test_runs.test_dashboard_viewer_runs import FakeSandbox, _wait
+from utk_curio.common.backend_processes import ROUTE_HEADER
 
 CODE = "curio.builtin/python-computation"
 CHART = "curio.builtin/vis-vega"
@@ -235,15 +236,18 @@ def _load(client, token, example) -> dict:
     return resp.get_json()
 
 
-def _start(client, token, example, values):
+def _start(client, token, example, values, names=None):
+    """The visitor signed in as *token* asks for the dashboard's run of
+    *values*, in a request that names the dataflow *names*, as a page's do, or
+    none."""
     return client.post(f"/api/projects/{example}/dashboard/runs", data=json.dumps({"values": values}),
-                       headers=_headers(token))
+                       headers={**_headers(token), **({ROUTE_HEADER: names} if names else {})})
 
 
-def _ran(client, token, example, values) -> dict:
+def _ran(client, token, example, values, names=None) -> dict:
     """The visitor signed in as *token* starts the dashboard's run of
-    *values*, which runs to its end; its start's answer."""
-    resp = _start(client, token, example, values)
+    *values*, which runs to its end (:func:`_start`); its start's answer."""
+    resp = _start(client, token, example, values, names)
     assert resp.status_code == 202, resp.get_data(as_text=True)
     body = resp.get_json()
     _wait(body["runId"])

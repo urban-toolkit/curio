@@ -16,6 +16,10 @@ from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.runs import viewer
 from utk_curio.backend.app.runs.service import RunError
+from utk_curio.common.backend_processes import ROUTE_HEADER
+
+#: What a start says when its page was opened under another sign-in.
+OPENED_AS_ANOTHER_MESSAGE = "This page was opened under another sign-in. Load it again to go on."
 
 dashboard_runs_bp = Blueprint("dashboard_runs_api", __name__)
 # Every JSON answer without a saved key, a leaf at a time (``sink_keys``).
@@ -30,18 +34,49 @@ def _token():
     return request.headers.get(viewer.RUN_TOKEN_HEADER) or None
 
 
+def _refuse_a_page_opened_as_another(project_id: str) -> None:
+    """Refuse a start whose page was opened under another sign-in than the
+    start is sent with: another tab of the browser signed in or out since.
+
+    A page names the dataflow it was opened on in every request
+    (``ROUTE_HEADER``): a hosted guest's own copy of *project_id*, made or not
+    yet (``visitor_copies.dashboard_copy_id``), and for anyone else
+    *project_id*. A start that names another dataflow than its sign-in's page
+    would is refused with the code ``viewer.OPENED_AS_ANOTHER``, by which the
+    page loads itself again: 409, or, in a process that does not own the
+    sign-in's dataflow, the owner guard's 421, with its words as ``process``.
+    A start that names none is its sign-in's."""
+    from utk_curio.backend.app.collaboration import owner_guard
+    from utk_curio.backend.app.projects import visitor_copies
+
+    named = request.headers.get(ROUTE_HEADER)
+    own = visitor_copies.dashboard_copy_id(project_id) or project_id
+    if not named or named == own:
+        return
+    try:
+        owner_guard.refuse(own, what="a dashboard's run")
+    except owner_guard.NotTheOwner as exc:
+        raise RunError(
+            OPENED_AS_ANOTHER_MESSAGE, exc.code, code=viewer.OPENED_AS_ANOTHER, process=exc.description,
+        ) from exc
+    raise RunError(OPENED_AS_ANOTHER_MESSAGE, 409, code=viewer.OPENED_AS_ANOTHER)
+
+
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/runs", methods=["POST"])
 def start(project_id: str):
     """``{values: {nodeId: {widget: value}}, browserOutputs?}``: run the
     dashboard with those values, or join the run of them already going. 202
     with the run and its token, or 200 with no run when nothing needs to run.
     ``browserOutputs`` (``{nodeId: path}``) are the page's results of the
-    steps a run left to it, under that run's token."""
+    steps a run left to it, under that run's token. A start whose page was
+    opened under another sign-in is refused before anything of the run is made
+    (:func:`_refuse_a_page_opened_as_another`)."""
     body = request.get_json(silent=True) or {}
     values = body.get("values", {})
     if not isinstance(values, dict):
         return jsonify({"error": "'values' must map node ids to their widgets' values"}), 400
     try:
+        _refuse_a_page_opened_as_another(project_id)
         started = viewer.start_viewer_run(
             project_id, values, address=request.remote_addr or "",
             token=_token(), browser_outputs=body.get("browserOutputs"),

@@ -537,6 +537,32 @@ class TestAPageOpenedUnderAnotherSignIn:
         assert "another sign-in" in body["error"] and "Load it again" in body["error"]
         assert sandbox.runs == []
 
+    @pytest.mark.parametrize("signed_in, named", [(True, True), (False, True), (False, False)],
+                             ids=["its-owner", "its-owner-signed-out-elsewhere", "naming-none"])
+    def test_a_start_that_names_the_dashboards_own_dataflow_or_none_runs(
+        self, client, user_and_token, sandbox, saved, signed_in, named,
+    ):
+        """The page of the dataflow's owner names the dataflow itself, as it
+        does for anyone who opens its link: once another tab signs out, its
+        start is a visitor's who sends no sign-in. A program that asks for the
+        run names no dataflow."""
+        from utk_curio.common.backend_processes import ROUTE_HEADER
+
+        _, token = user_and_token
+        pid = _create(client, token)
+
+        resp = client.post(
+            f"/api/projects/{pid}/dashboard/runs", data=json.dumps({"values": {"grid": {"period": "Month"}}}),
+            headers={
+                "Content-Type": "application/json", **({ROUTE_HEADER: pid} if named else {}),
+                **(_auth(token) if signed_in else {}),
+            },
+        )
+
+        assert resp.status_code == 202, resp.get_data(as_text=True)
+        _wait(resp.get_json()["runId"])
+        assert [node for node, _ in sandbox.runs] == ["grid"]
+
 
 class TestNothingIsSaved:
     def test_the_spec_manifest_catalog_runs_and_journal_are_untouched(self, client, db, user_and_token, sandbox, saved, monkeypatch):
