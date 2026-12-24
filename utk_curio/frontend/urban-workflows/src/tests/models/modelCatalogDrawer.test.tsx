@@ -5,7 +5,8 @@
  * them. A package the dataflow lists and the account does not have, as after an
  * install that failed, offers Install beside Remove, in either catalog. One the
  * catalog lacks too has a row that says so. Someone else's dataflow offers no
- * Remove. And a model dropped from a card onto a node.
+ * Remove. Until its listings are read, either drawer says that it is loading.
+ * And a model dropped from a card onto a node.
  *
  * The drop itself is handled in `NodeContainer` (components/styles.tsx), which
  * needs the whole provider stack to render (see nodeContainerBorder.test.tsx).
@@ -514,6 +515,47 @@ describe("the canvas Node Catalog drawer", () => {
     );
     await waitFor(() => expect(card(NODE_DRAWER, "curio.rasterization@1")).not.toBeNull());
     await expectThePinToLetThePageWork(NODE_DRAWER, "Node Catalog");
+  });
+});
+
+describe("a drawer whose listings have not arrived", () => {
+  // It said that nothing matched the filters, as it does of a search.
+  const DRAWERS: Array<[string, string, () => unknown]> = [
+    ["Node Catalog", "packages", () => render(nodeDrawer())],
+    ["Model Catalog", "models", renderModelDrawer],
+  ];
+  const TABS = ["Browse all", "In project"] as const;
+  /** What the open tab says in place of cards. */
+  const says = () => screen.queryByText(/^(Loading|No) (packages|models)/);
+
+  test.each(DRAWERS)("the %s says it is loading, in either tab", async (_name, items, open) => {
+    const answer = await mockApi.listInstalled();
+    let read!: (answer: unknown) => void;
+    mockApi.listInstalled.mockReturnValue(new Promise((resolve) => { read = resolve; }));
+    open();
+    for (const name of TABS) {
+      fireEvent.click(tab(name));
+      expect(says()).toHaveTextContent(`Loading ${items}…`);
+      expect(says()).toHaveAttribute("aria-busy", "true");
+    }
+
+    await act(async () => read(answer));
+    for (const name of TABS) {
+      fireEvent.click(tab(name));
+      expect(says()).toBeNull();
+    }
+  });
+
+  test.each(DRAWERS)("the %s says only that they could not be read, when they could not", async (_name, _items, open) => {
+    const warnings = jest.spyOn(console, "warn").mockImplementation(() => {});
+    mockApi.catalog.mockRejectedValue(new Error("no network"));
+    open();
+    expect(await screen.findByText("Couldn't load catalog: no network")).toBeInTheDocument();
+    for (const name of TABS) {
+      fireEvent.click(tab(name));
+      expect(says()).toBeNull();
+    }
+    warnings.mockRestore();
   });
 });
 
