@@ -992,7 +992,9 @@ def test_a_visitor_with_no_sign_in_gets_a_copy_of_their_own_from_an_examples_ser
     """A visitor with no sign-in opens an example's dashboard and follows its
     Open dataflow, which signs them in as a hosted guest, as the dataflow's
     own link does. The canvas is the guest's own copy, to change and to play
-    in the browser."""
+    in the browser. Back shows the dashboard as it is served to that guest:
+    the run it starts for its rows names the copy, whose process alone runs
+    it."""
     assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
     example = _example(current_server, True, _dashboard_spec())
     visitor = people("the visitor")
@@ -1004,4 +1006,11 @@ def test_a_visitor_with_no_sign_in_gets_a_copy_of_their_own_from_an_examples_ser
         "named": "Shared Guest", "in its bar": IN_THE_BAR, "read-only": False,
         "its plays ran": "in the browser", "holds the dashboard's data": False,
     }, "the visitor's canvas")
-    visitor.names_its_copy(example, _own_copy(visitor, example))
+    copy = _own_copy(visitor, example)
+    visitor.names_its_copy(example, copy)
+
+    visitor.page.go_back()
+    visitor.page.wait_for_url(f"**/dashboard/{example}", timeout=30000)
+    _shows_the_served_dashboard(visitor)
+    assert visitor.sent_to("/dashboard/runs"), "the dashboard, back, started no run for its rows as the guest"
+    visitor.names_its_copy(example, copy)

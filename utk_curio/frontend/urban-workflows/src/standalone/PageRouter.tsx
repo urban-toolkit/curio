@@ -6,44 +6,84 @@
  * (`getEmbeddedDashboard`), and every part that asks `isStandaloneDashboard`
  * goes by it. So nothing else opens in it. Open dataflow, the logo and Sign out
  * load the address they go to, as a plain link does, and the page that comes
- * asks the server for what it shows.
+ * asks the server for what it shows. So does the dashboard when Back leads to
+ * it: the server keeps it out of the browser's cache (`cli/static_server.py`),
+ * and a page the browser brings back from its memory loads again.
  *
  * Any other page moves in place.
  */
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { BrowserRouter, Router, createPath } from "react-router-dom";
 import type { To } from "react-router-dom";
 
 import { letPageClose } from "../providers/flow/useSaveState";
 import { basePath } from "../utils/basePath";
-import { loadPage } from "../utils/pageLoad";
+import { loadPage, reloadPage } from "../utils/pageLoad";
 import { isStandaloneDashboard } from "./dashboardPayload";
+
+interface PageRouterProps {
+  children: React.ReactNode;
+}
 
 /** *to* as the browser reads it: the router has put the base path on it. */
 const createHref = (to: To): string => (typeof to === "string" ? to : createPath(to));
 
-function leaveFor(to: To, replace: boolean): void {
-  // As a move in place, this one asks about an unsaved layout in the page's
-  // own dialog alone, before it comes here.
-  letPageClose();
-  loadPage(createHref(to), replace);
-}
+/** The router of a page that stays the dashboard it was served as. */
+function ServedDashboardRouter({ basename, children }: PageRouterProps & { basename?: string }) {
+  /** Whether one of the page's own ways out has closed it. */
+  const left = useRef(false);
+  const [byPageLoads] = useState(() => {
+    const leaveFor = (to: To, replace: boolean): void => {
+      left.current = true;
+      // As a move in place, this one asks about an unsaved layout in the
+      // page's own dialog alone, before it comes here.
+      letPageClose();
+      loadPage(createHref(to), replace);
+    };
+    return {
+      createHref,
+      go: (delta: number): void => window.history.go(delta),
+      push: (to: To): void => leaveFor(to, false),
+      replace: (to: To): void => leaveFor(to, true),
+    };
+  });
 
-const byPageLoads = {
-  createHref,
-  go: (delta: number): void => window.history.go(delta),
-  push: (to: To): void => leaveFor(to, false),
-  replace: (to: To): void => leaveFor(to, true),
-};
+  useEffect(() => {
+    const dashboard = window.location.pathname;
+    const loadAgain = (): void => {
+      letPageClose();
+      reloadPage();
+    };
+    // Brought back from the browser's memory, the page is as it was left. What
+    // it went on to can have changed the dataflow since, or signed a visitor in.
+    const onPageShow = (event: PageTransitionEvent): void => {
+      if (event.persisted && left.current) loadAgain();
+    };
+    // A reload of a dashboard that had opened in place shares its history with
+    // the page before it, so Back changes the address alone.
+    const onPopState = (): void => {
+      if (window.location.pathname !== dashboard) loadAgain();
+    };
+    window.addEventListener("pageshow", onPageShow);
+    window.addEventListener("popstate", onPopState);
+    return () => {
+      window.removeEventListener("pageshow", onPageShow);
+      window.removeEventListener("popstate", onPopState);
+    };
+  }, []);
 
-export function PageRouter({ children }: { children: React.ReactNode }) {
-  const basename = basePath() || undefined;
-  if (!isStandaloneDashboard()) {
-    return <BrowserRouter basename={basename}>{children}</BrowserRouter>;
-  }
   return (
     <Router basename={basename} location={window.location} navigator={byPageLoads}>
       {children}
     </Router>
+  );
+}
+
+export function PageRouter({ children }: PageRouterProps) {
+  const basename = basePath() || undefined;
+  return isStandaloneDashboard() ? (
+    <ServedDashboardRouter basename={basename}>{children}</ServedDashboardRouter>
+  ) : (
+    <BrowserRouter basename={basename}>{children}</BrowserRouter>
   );
 }

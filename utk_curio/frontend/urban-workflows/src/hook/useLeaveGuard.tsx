@@ -20,8 +20,9 @@ export const LEAVE_DASHBOARD: LeaveGuardCopy = {
 /**
  * Every way out of unsaved work asks the same question, in the same dialog.
  *
- * `beforeunload` covers a reload or a closed tab, never an in-app navigation,
- * so each in-app exit has to ask for itself. The top menu, the dashboard bar,
+ * `beforeunload` covers a reload or a closed tab, never a move inside Curio,
+ * one that loads a page (`standalone/PageRouter.tsx`) included, so each in-app
+ * exit has to ask for itself. The top menu, the dashboard bar,
  * the dashboard's empty state, links inside a dataset's details and links in
  * agent chat all did or should have; this is the one implementation they share,
  * so none of them can skip the question or word it differently.
