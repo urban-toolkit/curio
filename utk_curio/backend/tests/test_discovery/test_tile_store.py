@@ -1,6 +1,7 @@
 """The one store of map tiles every account shares (``tile_store.py``): a tile
 is whole or not here, one file however many use it, and here for the days after
-it was fetched, however often it is used."""
+it was fetched, however often it is used. One that comes with Curio is put here
+when a run asks for it."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ import pytest
 from utk_curio.backend.app.discovery.infrastructure import tile_store
 from utk_curio.backend.app.discovery.infrastructure.tile_store import Held
 from utk_curio.backend.app.runs import kept
-from utk_curio.backend.tests._support.tile_service import KEPT_S, picture_of
+from utk_curio.backend.tests._support.tile_service import KEPT_S, SHIPPED, UNPACKED, picture_of, ship
 from utk_curio.common.tile_grid import Tile
 from utk_curio.sandbox.isolation import exec_folders
 
@@ -152,6 +153,61 @@ def test_only_a_requests_digest_names_a_folder():
             tile_store.held(named, [TILE])
         with pytest.raises(ValueError):
             tile_store.count(named)
+
+
+# -- the tiles that come with Curio -------------------------------------------
+
+
+def test_those_asked_for_are_taken_out_of_their_zip_and_no_other(tmp_path):
+    zipped = ship(tmp_path, PHOTO, map(tile, range(4)))
+
+    came = tile_store.unpack(PHOTO, zipped, [tile(0), tile(3), tile(9)])
+
+    assert came == {tile(0): UNPACKED, tile(3): UNPACKED}
+    assert tile_store.held(PHOTO, map(tile, range(10))) == came
+    assert picture_of(PHOTO, tile(3)) == (SHIPPED.data, "png")
+
+
+def test_one_that_is_here_already_stays_as_it_is(tmp_path):
+    tile_store.keep(PHOTO, TILE, b"a picture", "jpg")
+
+    assert tile_store.unpack(PHOTO, ship(tmp_path, PHOTO, [TILE]), [TILE]) == {TILE: Held("jpg", 9)}
+
+    assert picture_of(PHOTO, TILE) == (b"a picture", "jpg")
+    assert not path_of(TILE, ext="png").exists()
+
+
+def test_a_disk_that_fills_up_keeps_those_written_so_far(tmp_path, monkeypatch):
+    zipped, room, fsync = ship(tmp_path, PHOTO, map(tile, range(4))), [1, 2], os.fsync
+
+    def fills_up(fd):
+        if not room:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        room.pop()
+        fsync(fd)
+
+    monkeypatch.setattr(tile_store.os, "fsync", fills_up)
+
+    came = tile_store.unpack(PHOTO, zipped, map(tile, range(4)))
+
+    assert came == dict.fromkeys([tile(0), tile(1)], UNPACKED) == tile_store.held(PHOTO, map(tile, range(4)))
+
+
+@pytest.mark.parametrize("harmed", [
+    lambda data: data[:40], lambda data: data.replace(SHIPPED.data, SHIPPED.data.upper()),
+], ids=["cut short", "with another picture in a tile's place"])
+def test_a_zip_that_cannot_be_read_holds_none_and_the_log_says_so(tmp_path, caplog, harmed):
+    zipped = ship(tmp_path, PHOTO, [TILE])
+    zipped.write_bytes(harmed(zipped.read_bytes()))
+
+    assert tile_store.unpack(PHOTO, zipped, [TILE]) == {} == tile_store.held(PHOTO, [TILE])
+
+    assert [record.getMessage() for record in caplog.records] == [f"could not read the map tiles in {zipped}"]
+
+
+def test_a_photo_of_which_none_comes_with_curio_is_no_news(tmp_path, caplog):
+    assert tile_store.unpack(PHOTO, tile_store.shipped_zip(tmp_path, PHOTO), [TILE]) == {}
+    assert caplog.records == []
 
 
 # -- how long a tile is here --------------------------------------------------

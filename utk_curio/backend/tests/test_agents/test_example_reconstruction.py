@@ -228,6 +228,9 @@ class TestReachability:
             "31-sideseeing-objects-along-a-walk", "33-sideseeing-frames-segments-blocks",
             # Its Python node's Minimum height, its dashboard's control.
             "40-loop-tallest-buildings-linked-views",
+            # Extract Sidewalks' windows, the walk's two places and the
+            # export's file name and part.
+            "41-tile2net-south-loop-sidewalks",
         }
         for fixture in with_widgets:
             example = _example(fixture)

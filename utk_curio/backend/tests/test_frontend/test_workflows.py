@@ -11,6 +11,8 @@ from urllib.parse import quote
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from utk_curio.common.tile_grid import Tile
+
 # from .utils import (
     # save_workflow_test_screenshot,
     # get_shared_data_dir,
@@ -77,6 +79,7 @@ from .utils import (
     node_execution_timeout_ms,
     play_node,
     read_node_error_text,
+    tiles_under,
     wait_for_node_capture,
     wait_for_node_done,
     wait_for_node_settled,
@@ -991,6 +994,12 @@ class TestWorkflowCanvas:
             return range(0)
         return range(len(grammar[kind])) if isinstance(grammar[kind], list) else range(1)
 
+    def _photo_tiles_under(self, node: NodeSpec, view: int) -> list[Tile]:
+        """See ``utils.tiles_under``, of map number *view* of an Autark node."""
+        maps = json.loads(self.spec.node_code(node, "json"))["map"]
+        with open(self.spec.filepath, encoding="utf-8") as handle:
+            return tiles_under(json.load(handle), maps[view] if isinstance(maps, list) else maps)
+
     def _closeup_nodes(self) -> list[NodeSpec]:
         """The nodes compared on their own, up close, after the run: each
         Autark map or plot (``_drawing_autark_nodes``), then each Vega-Lite
@@ -1698,8 +1707,9 @@ class TestWorkflowCanvas:
         # the middle of the map, nor a crop past its edges. That is every
         # Autark map, the one a Map Editor node edits on among them; a map its
         # document's camera turns is read at the view it was framed at, then
-        # its turn. Checked once every close-up is taken, and for every map
-        # before failing on one.
+        # its turn, one its camera centers as it opens, and one over an aerial
+        # photo by the photo's tiles that the dataflow reads. Checked once
+        # every close-up is taken, and for every map before failing on one.
         maps = [
             node.id for node in self._drawing_autark_nodes()
             if "map" in json.loads(self.spec.node_code(node, "json"))
@@ -1711,13 +1721,14 @@ class TestWorkflowCanvas:
                 )
         # Each map of a node, by its place among the node's maps.
         map_views = [
-            (node.id, view) for node in self._drawing_autark_nodes() for view in self._autark_views(node, "map")
+            (node, view) for node in self._drawing_autark_nodes() for view in self._autark_views(node, "map")
         ]
         unframed = [
             problem for problem in (
-                autark_map_framing(self.page, m, view=view,
-                                   min_span=FRAMED_DRAWING_SPAN.get(m, AUTK_MAP_MIN_FRAMED_SPAN))
-                for m, view in map_views
+                autark_map_framing(self.page, node.id, view=view,
+                                   min_span=FRAMED_DRAWING_SPAN.get(node.id, AUTK_MAP_MIN_FRAMED_SPAN),
+                                   photo_tiles=self._photo_tiles_under(node, view))
+                for node, view in map_views
             ) if problem
         ]
         assert not unframed, "\n".join(unframed)

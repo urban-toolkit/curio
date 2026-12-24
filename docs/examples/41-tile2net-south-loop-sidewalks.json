@@ -1,0 +1,709 @@
+{
+  "dataflow": {
+    "categories": {
+      "city": [
+        "Chicago"
+      ],
+      "topic": [
+        "Mobility and streets"
+      ],
+      "complexity": [
+        "Advanced"
+      ]
+    },
+    "nodes": [
+      {
+        "id": "loop-photo",
+        "type": "curio.builtin/data-loading",
+        "x": 0,
+        "y": 1322,
+        "width": 570,
+        "height": 350,
+        "content": "collection = curio_load_collection(\"data.cookcounty.aerial-photo-2025\")\n\nreturn collection\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Read Cook County's aerial photo of 2025, an endpoint of the Discovery Catalog, whose service streams it to the maps.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "County's photo"
+      },
+      {
+        "id": "block-picker",
+        "type": "curio.builtin/autk-grammar",
+        "x": 690,
+        "y": 1617,
+        "width": 550,
+        "height": 560,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": {\n        \"urlTemplate\": \"[!! input_0 !!]\",\n        \"attribution\": \"\"\n      },\n      \"isPick\": true,\n      \"pickZoom\": 19\n    },\n    \"camera\": {\n      \"center\": [\n        -87.626953,\n        41.873651\n      ],\n      \"zoom\": 15.8\n    },\n    \"layerRefs\": []\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Stream the photo, on which a double-click picks the blocks for Tile2Net to read or drops them.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Pick the blocks",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 0,
+        "dashboardWidth": 635,
+        "dashboardHeight": 500
+      },
+      {
+        "id": "sidewalks",
+        "type": "model.curio.tile2net/extract-sidewalks",
+        "x": 1360,
+        "y": 1084,
+        "width": 570,
+        "height": 350,
+        "content": "from tile2net_sidewalks import run_tile2net\n\nmodel = curio_load_model(\"model.curio.tile2net\")\nphoto = curio_load_tiles(input_0, tiles=[!! selection blocks !!], zoom=19, most=16 * [!! max_windows !!])\nreturn run_tile2net(photo, model, curio_output_file, max_windows=int([!! max_windows !!]))\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the sidewalks, crosswalks and roads of the picked blocks with Tile2Net, and draw the network from them.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "max_windows",
+              "type": "number",
+              "label": "Maximum windows per run",
+              "default": 48,
+              "options": {
+                "min": 1,
+                "step": 1
+              }
+            }
+          ],
+          "selections": [
+            {
+              "name": "blocks",
+              "node": "block-picker",
+              "column": "tile_id",
+              "ids": [
+                "19/134520/194864",
+                "19/134521/194864",
+                "19/134522/194864",
+                "19/134523/194864",
+                "19/134524/194864",
+                "19/134525/194864",
+                "19/134526/194864",
+                "19/134527/194864",
+                "19/134528/194864",
+                "19/134529/194864",
+                "19/134530/194864",
+                "19/134531/194864",
+                "19/134532/194864",
+                "19/134533/194864",
+                "19/134534/194864",
+                "19/134535/194864",
+                "19/134520/194865",
+                "19/134521/194865",
+                "19/134522/194865",
+                "19/134523/194865",
+                "19/134524/194865",
+                "19/134525/194865",
+                "19/134526/194865",
+                "19/134527/194865",
+                "19/134528/194865",
+                "19/134529/194865",
+                "19/134530/194865",
+                "19/134531/194865",
+                "19/134532/194865",
+                "19/134533/194865",
+                "19/134534/194865",
+                "19/134535/194865",
+                "19/134520/194866",
+                "19/134521/194866",
+                "19/134522/194866",
+                "19/134523/194866",
+                "19/134524/194866",
+                "19/134525/194866",
+                "19/134526/194866",
+                "19/134527/194866",
+                "19/134528/194866",
+                "19/134529/194866",
+                "19/134530/194866",
+                "19/134531/194866",
+                "19/134532/194866",
+                "19/134533/194866",
+                "19/134534/194866",
+                "19/134535/194866",
+                "19/134520/194867",
+                "19/134521/194867",
+                "19/134522/194867",
+                "19/134523/194867",
+                "19/134524/194867",
+                "19/134525/194867",
+                "19/134526/194867",
+                "19/134527/194867",
+                "19/134528/194867",
+                "19/134529/194867",
+                "19/134530/194867",
+                "19/134531/194867",
+                "19/134532/194867",
+                "19/134533/194867",
+                "19/134534/194867",
+                "19/134535/194867",
+                "19/134520/194868",
+                "19/134521/194868",
+                "19/134522/194868",
+                "19/134523/194868",
+                "19/134524/194868",
+                "19/134525/194868",
+                "19/134526/194868",
+                "19/134527/194868",
+                "19/134528/194868",
+                "19/134529/194868",
+                "19/134530/194868",
+                "19/134531/194868",
+                "19/134532/194868",
+                "19/134533/194868",
+                "19/134534/194868",
+                "19/134535/194868",
+                "19/134520/194869",
+                "19/134521/194869",
+                "19/134522/194869",
+                "19/134523/194869",
+                "19/134524/194869",
+                "19/134525/194869",
+                "19/134526/194869",
+                "19/134527/194869",
+                "19/134528/194869",
+                "19/134529/194869",
+                "19/134530/194869",
+                "19/134531/194869",
+                "19/134532/194869",
+                "19/134533/194869",
+                "19/134534/194869",
+                "19/134535/194869",
+                "19/134520/194870",
+                "19/134521/194870",
+                "19/134522/194870",
+                "19/134523/194870",
+                "19/134524/194870",
+                "19/134525/194870",
+                "19/134526/194870",
+                "19/134527/194870",
+                "19/134528/194870",
+                "19/134529/194870",
+                "19/134530/194870",
+                "19/134531/194870",
+                "19/134532/194870",
+                "19/134533/194870",
+                "19/134534/194870",
+                "19/134535/194870",
+                "19/134520/194871",
+                "19/134521/194871",
+                "19/134522/194871",
+                "19/134523/194871",
+                "19/134524/194871",
+                "19/134525/194871",
+                "19/134526/194871",
+                "19/134527/194871",
+                "19/134528/194871",
+                "19/134529/194871",
+                "19/134530/194871",
+                "19/134531/194871",
+                "19/134532/194871",
+                "19/134533/194871",
+                "19/134534/194871",
+                "19/134535/194871",
+                "19/134520/194872",
+                "19/134521/194872",
+                "19/134522/194872",
+                "19/134523/194872",
+                "19/134524/194872",
+                "19/134525/194872",
+                "19/134526/194872",
+                "19/134527/194872",
+                "19/134528/194872",
+                "19/134529/194872",
+                "19/134530/194872",
+                "19/134531/194872",
+                "19/134532/194872",
+                "19/134533/194872",
+                "19/134534/194872",
+                "19/134535/194872",
+                "19/134520/194873",
+                "19/134521/194873",
+                "19/134522/194873",
+                "19/134523/194873",
+                "19/134524/194873",
+                "19/134525/194873",
+                "19/134526/194873",
+                "19/134527/194873",
+                "19/134528/194873",
+                "19/134529/194873",
+                "19/134530/194873",
+                "19/134531/194873",
+                "19/134532/194873",
+                "19/134533/194873",
+                "19/134534/194873",
+                "19/134535/194873",
+                "19/134520/194874",
+                "19/134521/194874",
+                "19/134522/194874",
+                "19/134523/194874",
+                "19/134524/194874",
+                "19/134525/194874",
+                "19/134526/194874",
+                "19/134527/194874",
+                "19/134528/194874",
+                "19/134529/194874",
+                "19/134530/194874",
+                "19/134531/194874",
+                "19/134532/194874",
+                "19/134533/194874",
+                "19/134534/194874",
+                "19/134535/194874",
+                "19/134520/194875",
+                "19/134521/194875",
+                "19/134522/194875",
+                "19/134523/194875",
+                "19/134524/194875",
+                "19/134525/194875",
+                "19/134526/194875",
+                "19/134527/194875",
+                "19/134528/194875",
+                "19/134529/194875",
+                "19/134530/194875",
+                "19/134531/194875",
+                "19/134532/194875",
+                "19/134533/194875",
+                "19/134534/194875",
+                "19/134535/194875",
+                "19/134520/194876",
+                "19/134521/194876",
+                "19/134522/194876",
+                "19/134523/194876",
+                "19/134524/194876",
+                "19/134525/194876",
+                "19/134526/194876",
+                "19/134527/194876",
+                "19/134528/194876",
+                "19/134529/194876",
+                "19/134530/194876",
+                "19/134531/194876",
+                "19/134532/194876",
+                "19/134533/194876",
+                "19/134534/194876",
+                "19/134535/194876",
+                "19/134520/194877",
+                "19/134521/194877",
+                "19/134522/194877",
+                "19/134523/194877",
+                "19/134524/194877",
+                "19/134525/194877",
+                "19/134526/194877",
+                "19/134527/194877",
+                "19/134528/194877",
+                "19/134529/194877",
+                "19/134530/194877",
+                "19/134531/194877",
+                "19/134532/194877",
+                "19/134533/194877",
+                "19/134534/194877",
+                "19/134535/194877",
+                "19/134520/194878",
+                "19/134521/194878",
+                "19/134522/194878",
+                "19/134523/194878",
+                "19/134524/194878",
+                "19/134525/194878",
+                "19/134526/194878",
+                "19/134527/194878",
+                "19/134528/194878",
+                "19/134529/194878",
+                "19/134530/194878",
+                "19/134531/194878",
+                "19/134532/194878",
+                "19/134533/194878",
+                "19/134534/194878",
+                "19/134535/194878",
+                "19/134520/194879",
+                "19/134521/194879",
+                "19/134522/194879",
+                "19/134523/194879",
+                "19/134524/194879",
+                "19/134525/194879",
+                "19/134526/194879",
+                "19/134527/194879",
+                "19/134528/194879",
+                "19/134529/194879",
+                "19/134530/194879",
+                "19/134531/194879",
+                "19/134532/194879",
+                "19/134533/194879",
+                "19/134534/194879",
+                "19/134535/194879"
+              ]
+            }
+          ]
+        },
+        "title": "Sidewalks"
+      },
+      {
+        "id": "model-view",
+        "type": "curio.builtin/autk-grammar",
+        "x": 2050,
+        "y": 2150,
+        "width": 1195,
+        "height": 660,
+        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 8\n  },\n  \"map\": [\n    {\n      \"id\": \"classes\",\n      \"basemap\": {\n        \"source\": {\n          \"urlTemplate\": \"[!! input_0 !!]\",\n          \"attribution\": \"\"\n        }\n      },\n      \"camera\": {\n        \"center\": [\n          -87.626953,\n          41.873651\n        ],\n        \"zoom\": 15.8\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_1:classes !!]\",\n          \"title\": \"Class of each pixel\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"schemeDark2\",\n          \"colorMapDomain\": [\n            \"0\",\n            \"2\",\n            \"4\",\n            \"5\",\n            \"6\",\n            \"7\",\n            \"8\",\n            \"1\"\n          ],\n          \"opacity\": 0.65\n        },\n        {\n          \"dataRef\": \"[!! input_1:crossing_polygons !!]\",\n          \"title\": \"Class\",\n          \"getFnv\": \"f_type\",\n          \"colorMapDomain\": [\n            \"sidewalk\",\n            \"crosswalk\",\n            \"road\"\n          ],\n          \"colorMapCategoryColors\": [\n            \"#1b9e77\",\n            \"#d95f02\",\n            \"#666666\"\n          ],\n          \"stroke\": false,\n          \"legend\": true\n        }\n      ]\n    },\n    {\n      \"id\": \"areas\",\n      \"camera\": {\n        \"center\": [\n          -87.626953,\n          41.873651\n        ],\n        \"zoom\": 15.8\n      },\n      \"layerRefs\": [\n        {\n          \"dataRef\": \"[!! input_1:confidence !!]\",\n          \"title\": \"Confidence, 255 for sure\",\n          \"getFnv\": \"band_1\",\n          \"colorMapInterpolator\": \"interpolateGreys\",\n          \"colorMapReverse\": true,\n          \"colorMapRange\": [\n            0,\n            255\n          ],\n          \"transferFunction\": {\n            \"opacityMin\": 1,\n            \"opacityMax\": 1\n          },\n          \"legend\": true\n        },\n        {\n          \"dataRef\": \"[!! input_1:coverage !!]\",\n          \"title\": \"Blocks\",\n          \"isSkip\": true\n        },\n        {\n          \"dataRef\": \"[!! input_1:sidewalk_polygons !!]\",\n          \"title\": \"Sidewalk areas\",\n          \"color\": \"#1b9e77\",\n          \"opacity\": 0.4,\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"[!! input_1:crossing_polygons !!]\",\n          \"title\": \"Crosswalk areas\",\n          \"color\": \"#d95f02\",\n          \"opacity\": 0.4,\n          \"stroke\": false\n        },\n        {\n          \"dataRef\": \"[!! input_1:pedestrian_network_map !!]\",\n          \"title\": \"Lines\",\n          \"getFnv\": \"f_type\",\n          \"colorMapDomain\": [\n            \"sidewalk\",\n            \"crosswalk\",\n            \"sidewalk_connection\"\n          ],\n          \"colorMapCategoryColors\": [\n            \"#1b9e77\",\n            \"#d95f02\",\n            \"#7570b3\"\n          ],\n          \"width\": 3\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the class of each pixel over the photo, beside the model's confidence under the areas and the lines drawn from it.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "What the model sees, and the areas and lines it keeps"
+      },
+      {
+        "id": "network-file",
+        "type": "curio.builtin/data-export",
+        "x": 2385,
+        "y": 0,
+        "content": "return curio_export(input_0, [!! file_name !!], part=[!! part !!])\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Hand on all that the model returned as files: the network and the areas as GeoJSON, the classes and the confidence as GeoTIFF.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "file_name",
+              "type": "text",
+              "label": "File name",
+              "default": "south-loop"
+            },
+            {
+              "name": "part",
+              "type": "text",
+              "label": "Part",
+              "default": ""
+            }
+          ]
+        },
+        "title": "Export"
+      },
+      {
+        "id": "network-parts",
+        "type": "curio.builtin/python-computation",
+        "x": 2385,
+        "y": 430,
+        "content": "import networkx as nx\nimport pandas as pd\nimport shapely\n\nlines = [!! input_0:pedestrian_network !!]\n# Split the lines where they cross or touch, to the centimeter, in meters in\n# the area's UTM zone: pieces meet where they share an end.\nmetric = lines.to_crs(lines.estimate_utm_crs())\ngraph = nx.MultiGraph()\nfor piece in shapely.get_parts(shapely.union_all(metric.geometry.values, grid_size=0.01)):\n    graph.add_edge(piece.coords[0], piece.coords[-1], length_m=piece.length)\n\n# The connected parts, the longest first, and each line's part, by its first corner.\nparts = sorted(nx.connected_components(graph), key=lambda corners: -graph.subgraph(corners).size(\"length_m\"))\npart_of = {corner: part for part, corners in enumerate(parts, 1) for corner in corners}\nstarts = shapely.get_coordinates(shapely.set_precision(shapely.get_point(metric.geometry.values, 0), 0.01))\nlines[\"part\"] = [part_of.get(tuple(start)) for start in starts]\n\ndangling = sum(1 for _, degree in graph.degree() if degree == 1)\nprint(f\"{len(lines):,} lines, {lines['length_m'].sum() / 1000:.1f} km, in {len(parts)} parts, with {dangling} dangling ends\")\nreturn lines.groupby([\"part\", \"f_type\"], as_index=False).agg(lines=(\"segment_id\", \"size\"), length_m=(\"length_m\", \"sum\"))\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Count the network's lines and their length by kind and by connected part, and its dangling ends.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Kinds and parts"
+      },
+      {
+        "id": "length-chart",
+        "type": "curio.builtin/vis-vega",
+        "x": 3688,
+        "y": 372,
+        "width": 550,
+        "height": 350,
+        "content": "{\n  \"$schema\": \"https://vega.github.io/schema/vega-lite/v6.json\",\n  \"description\": \"The network's length in its two longest connected parts and in all the others, by kind of line.\",\n  \"transform\": [\n    {\n      \"joinaggregate\": [\n        {\n          \"op\": \"max\",\n          \"field\": \"part\",\n          \"as\": \"parts\"\n        },\n        {\n          \"op\": \"sum\",\n          \"field\": \"length_m\",\n          \"as\": \"all\"\n        }\n      ]\n    },\n    {\n      \"calculate\": \"min(datum.part, 3)\",\n      \"as\": \"rank\"\n    },\n    {\n      \"calculate\": \"['Longest part', 'Second part', 'The other ' + (datum.parts - 2)][datum.rank - 1]\",\n      \"as\": \"of\"\n    }\n  ],\n  \"encoding\": {\n    \"y\": {\n      \"field\": \"of\",\n      \"type\": \"nominal\",\n      \"title\": null,\n      \"sort\": {\n        \"field\": \"rank\",\n        \"op\": \"min\"\n      },\n      \"axis\": {\n        \"labelFontSize\": 12\n      }\n    }\n  },\n  \"layer\": [\n    {\n      \"mark\": {\n        \"type\": \"bar\",\n        \"height\": {\n          \"band\": 0.62\n        }\n      },\n      \"encoding\": {\n        \"x\": {\n          \"aggregate\": \"sum\",\n          \"field\": \"length_m\",\n          \"type\": \"quantitative\",\n          \"title\": \"Length (m)\"\n        },\n        \"color\": {\n          \"field\": \"f_type\",\n          \"type\": \"nominal\",\n          \"title\": \"Kind of line\",\n          \"scale\": {\n            \"domain\": [\n              \"sidewalk\",\n              \"crosswalk\",\n              \"sidewalk_connection\"\n            ],\n            \"range\": [\n              \"#1b9e77\",\n              \"#d95f02\",\n              \"#7570b3\"\n            ]\n          },\n          \"legend\": {\n            \"orient\": \"top\"\n          }\n        },\n        \"tooltip\": [\n          {\n            \"field\": \"of\",\n            \"type\": \"nominal\",\n            \"title\": \"Part\"\n          },\n          {\n            \"field\": \"f_type\",\n            \"type\": \"nominal\",\n            \"title\": \"Kind of line\"\n          },\n          {\n            \"aggregate\": \"sum\",\n            \"field\": \"lines\",\n            \"type\": \"quantitative\",\n            \"title\": \"Lines\"\n          },\n          {\n            \"aggregate\": \"sum\",\n            \"field\": \"length_m\",\n            \"type\": \"quantitative\",\n            \"title\": \"Length (m)\",\n            \"format\": \",.0f\"\n          }\n        ]\n      }\n    },\n    {\n      \"transform\": [\n        {\n          \"aggregate\": [\n            {\n              \"op\": \"sum\",\n              \"field\": \"length_m\",\n              \"as\": \"m\"\n            },\n            {\n              \"op\": \"max\",\n              \"field\": \"all\",\n              \"as\": \"all\"\n            }\n          ],\n          \"groupby\": [\n            \"of\",\n            \"rank\"\n          ]\n        },\n        {\n          \"calculate\": \"format(datum.m, ',.0f') + ' m, ' + format(datum.m / datum.all, '.0%')\",\n          \"as\": \"label\"\n        },\n        {\n          \"calculate\": \"datum.m * 1.3\",\n          \"as\": \"room\"\n        }\n      ],\n      \"encoding\": {\n        \"x\": {\n          \"field\": \"m\",\n          \"type\": \"quantitative\"\n        }\n      },\n      \"layer\": [\n        {\n          \"mark\": {\n            \"type\": \"text\",\n            \"align\": \"left\",\n            \"dx\": 6,\n            \"fontSize\": 12\n          },\n          \"encoding\": {\n            \"text\": {\n              \"field\": \"label\"\n            }\n          }\n        },\n        {\n          \"mark\": {\n            \"type\": \"rule\",\n            \"opacity\": 0\n          },\n          \"encoding\": {\n            \"x2\": {\n              \"field\": \"room\"\n            }\n          }\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Chart the length of the network's two longest parts and of all the others, by kind of line.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Length by part"
+      },
+      {
+        "id": "loop-osm",
+        "type": "curio.builtin/autk-grammar",
+        "x": 0,
+        "y": 1752,
+        "width": 570,
+        "height": 350,
+        "content": "{\n  \"data\": [\n    {\n      \"type\": \"osm\",\n      \"pbfFileUrl\": \"docs/examples/data/chicago_loop.osm.pbf\",\n      \"queryArea\": {\n        \"bbox\": [\n          -87.6382474,\n          41.8673,\n          -87.6024757,\n          41.8906361\n        ]\n      },\n      \"outputTableName\": \"osm\",\n      \"tagSets\": [\n        {\n          \"name\": \"sidewalks\",\n          \"type\": \"polylines\",\n          \"tags\": [\n            {\n              \"key\": \"footway\",\n              \"value\": \"sidewalk\"\n            },\n            {\n              \"key\": \"footway\",\n              \"value\": \"crossing\"\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Load the sidewalks and crossings that OpenStreetMap maps in the Loop from the repository's extract.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "OpenStreetMap"
+      },
+      {
+        "id": "against-osm",
+        "type": "curio.builtin/python-computation",
+        "x": 2385,
+        "y": 1720,
+        "content": "import pandas as pd\nfrom shapely import box\n\nlines = [!! input_0:pedestrian_network !!]\ntiles = [!! input_0:coverage !!]\n# In meters, in the area's UTM zone, OpenStreetMap's lines cut to the tiles that\n# Tile2Net draws lines from: none of a window with fewer than 13 of its 16.\nutm = lines.estimate_utm_crs()\nours, osm = lines.to_crs(utm), [!! input_1:osm_sidewalks_polylines !!].to_crs(utm)\ntheirs = osm.clip(tiles[tiles[\"vectorized_context\"]].to_crs(utm).union_all())\n# A line is found by the other when at least half of it lies within 5 m of the\n# other's lines.\ntheirs_near = theirs.intersection(ours.buffer(5).union_all()).length\n# The extract is of the Loop alone, so a line that reaches beyond it is left out.\nknown = lines.within(box(*osm.to_crs(4326).total_bounds))\nif not known.all():\n    print(f\"{(~known).sum()} of Tile2Net's {len(ours)} lines reach beyond this extract of OpenStreetMap and are left out\")\nours = ours[known]\nours_near = ours.intersection(osm.buffer(5).union_all()).length\nif len(ours):\n    print(f\"{ours_near.sum() / ours.length.sum():.0%} of Tile2Net's {ours.length.sum() / 1000:.1f} km lie within 5 m of OpenStreetMap's lines\")\nif len(theirs):\n    print(f\"{theirs_near.sum() / theirs.length.sum():.0%} of OpenStreetMap's {theirs.length.sum() / 1000:.1f} km lie within 5 m of Tile2Net's lines\")\nonly_ours = ours.loc[ours_near / ours.length < 0.5, [\"segment_id\", \"f_type\", \"length_m\", \"geometry\"]]\nonly_theirs = theirs.loc[theirs_near / theirs.length < 0.5, [\"geometry\"]]\nreturn pd.concat([\n    only_ours.assign(found_by=\"Tile2Net only\"),\n    only_theirs.assign(found_by=\"OpenStreetMap only\", length_m=only_theirs.length),\n], ignore_index=True).to_crs(4326)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Keep the lines that Tile2Net alone or OpenStreetMap alone has: less than half of each lies within 5 m of the other's lines.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Against OSM"
+      },
+      {
+        "id": "osm-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3646,
+        "y": 1592,
+        "width": 632,
+        "height": 720,
+        "content": "{\n  \"map\": {\n    \"basemap\": {\n      \"source\": {\n        \"urlTemplate\": \"[!! input_0 !!]\",\n        \"attribution\": \"\"\n      }\n    },\n    \"camera\": {\n      \"center\": [\n        -87.626953,\n        41.873651\n      ],\n      \"zoom\": 15.8\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Outline\",\n        \"color\": \"#111111\",\n        \"width\": 13\n      },\n      {\n        \"dataRef\": \"[!! input_1 !!]\",\n        \"title\": \"Found by\",\n        \"getFnv\": \"found_by\",\n        \"colorMapDomain\": [\n          \"Tile2Net only\",\n          \"OpenStreetMap only\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#38bdf8\",\n          \"#e6ab02\"\n        ],\n        \"width\": 7,\n        \"legend\": true\n      }\n    ]\n  }\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the lines that Tile2Net alone has and those that OpenStreetMap alone has on the photo.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Only in Tile2Net, or only in OpenStreetMap",
+        "dashboardPinned": true,
+        "dashboardX": 645,
+        "dashboardY": 0,
+        "dashboardWidth": 635,
+        "dashboardHeight": 500
+      },
+      {
+        "id": "loop-labels",
+        "type": "curio.builtin/python-computation",
+        "x": 2385,
+        "y": 860,
+        "content": "import geopandas as gpd\nimport pandas as pd\n\nlines = [!! input_0:pedestrian_network !!]\nlabels = curio_load_data(\"data.projectsidewalk.chicago-labels\")\ntiles = [!! input_0:coverage !!]\n# Project Sidewalk's labels in the tiles that Tile2Net draws lines from, each\n# counted on the line nearest it, within 10 m, and on one line alone where two\n# are as near, as at a corner.\nutm = lines.estimate_utm_crs()\nlabels = labels.to_crs(utm).clip(tiles[tiles[\"vectorized_context\"]].to_crs(utm).union_all())\nnear = gpd.sjoin_nearest(labels, lines.to_crs(utm)[[\"segment_id\", \"geometry\"]], max_distance=10)\nnear = near[~near.index.duplicated()]\nprint(f\"{len(near)} of the {len(labels)} labels in the blocks lie within 10 m of a line\")\ncounts = pd.crosstab(near[\"segment_id\"], near[\"label_type\"])\ncounts[\"labels\"] = counts.sum(axis=1)\nout = lines.join(counts, on=\"segment_id\")\nout[list(counts.columns)] = out[list(counts.columns)].fillna(0).astype(int)\nreturn out\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Count Project Sidewalk's labels on the line nearest each, within 10 m.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "Labels by line"
+      },
+      {
+        "id": "loop-walk",
+        "type": "curio.builtin/python-computation",
+        "x": 2385,
+        "y": 1290,
+        "content": "import geopandas as gpd\nimport networkx as nx\nimport numpy as np\nimport shapely\n\n# The places a walk starts and ends at, as longitude and latitude.\nPLACES = {\n    \"Auditorium Theatre\": (-87.62527, 41.87608),\n    \"Congress Plaza Garden\": (-87.62394, 41.87592),\n    \"Columbia College library\": (-87.62451, 41.87358),\n    \"Hilton Chicago\": (-87.62458, 41.8725),\n    \"8th Street Fountain\": (-87.62335, 41.87189),\n    \"Logan Monument\": (-87.62346, 41.87062),\n}\nwalk_from, walk_to = [!! walk_from !!], [!! walk_to !!]\n\nlines = [!! input_0:pedestrian_network !!]\nutm = lines.estimate_utm_crs()\n# Split the lines where they cross or touch, to the centimeter, and keep the\n# shorter of two pieces between the same ends.\ngraph = nx.Graph()\nfor piece in shapely.get_parts(shapely.union_all(lines.to_crs(utm).geometry.values, grid_size=0.01)):\n    a, b = piece.coords[0], piece.coords[-1]\n    if a != b and piece.length < graph.get_edge_data(a, b, {\"length_m\": np.inf})[\"length_m\"]:\n        graph.add_edge(a, b, length_m=piece.length, piece=piece)\ncorners = list(graph.nodes)\nxy = np.array(corners)\nends = gpd.GeoSeries(gpd.points_from_xy(*zip(PLACES[walk_from], PLACES[walk_to])), crs=4326).to_crs(utm)\naway = [np.hypot(xy[:, 0] - p.x, xy[:, 1] - p.y) for p in ends]\nstart, end = (corners[int(np.argmin(meters))] for meters in away)\n\n# Two places that no line joins, or one with no line near it, have no walk: a\n# table with no steps, which the map leaves out.\noff = [name for name, meters in zip((walk_from, walk_to), away) if meters.min() > 50]\npath = nx.shortest_path(graph, start, end, weight=\"length_m\") if not off and nx.has_path(graph, start, end) else []\nsteps = [graph.edges[a, b] for a, b in zip(path, path[1:])]\nif steps:\n    length = sum(step[\"length_m\"] for step in steps)\n    print(f\"{walk_from} to {walk_to}: {length:.0f} m, {length / np.hypot(start[0] - end[0], start[1] - end[1]):.2f} times the straight line\")\nelif walk_from == walk_to:\n    print(\"Choose two different places for a walk.\")\nelif off:\n    print(f\"No line lies within 50 m of {' or '.join(off)}: pick the blocks around it.\")\nelif start == end:\n    print(f\"The same corner of the network is the nearest to {walk_from} and to {walk_to}.\")\nelse:\n    print(f\"No walk joins {walk_from} and {walk_to}: they are on two parts of the network that do not meet.\")\nreturn gpd.GeoDataFrame(\n    {\"step\": range(1, len(steps) + 1), \"length_m\": [s[\"length_m\"] for s in steps]},\n    geometry=[s[\"piece\"] for s in steps], crs=utm,\n).to_crs(4326)\n",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Find the shortest walk between two places on the network, or say that none joins them.",
+        "metadata": {
+          "keywords": [],
+          "widgets": [
+            {
+              "name": "walk_from",
+              "type": "choice",
+              "label": "Walk from",
+              "default": "Auditorium Theatre",
+              "options": {
+                "choices": [
+                  "Auditorium Theatre",
+                  "Congress Plaza Garden",
+                  "Columbia College library",
+                  "Hilton Chicago",
+                  "8th Street Fountain",
+                  "Logan Monument"
+                ],
+                "display": "dropdown"
+              }
+            },
+            {
+              "name": "walk_to",
+              "type": "choice",
+              "label": "Walk to",
+              "default": "Congress Plaza Garden",
+              "options": {
+                "choices": [
+                  "Auditorium Theatre",
+                  "Congress Plaza Garden",
+                  "Columbia College library",
+                  "Hilton Chicago",
+                  "8th Street Fountain",
+                  "Logan Monument"
+                ],
+                "display": "dropdown"
+              }
+            }
+          ]
+        },
+        "title": "The walk",
+        "dashboardPinned": true,
+        "dashboardX": 0,
+        "dashboardY": 510,
+        "dashboardWidth": 280,
+        "dashboardHeight": 650
+      },
+      {
+        "id": "network-map",
+        "type": "curio.builtin/autk-grammar",
+        "x": 3365,
+        "y": 802,
+        "width": 1195,
+        "height": 710,
+        "content": "{\n  \"layout\": {\n    \"type\": \"horizontal\",\n    \"gap\": 8\n  },\n  \"map\": {\n    \"id\": \"network\",\n    \"style\": \"light\",\n    \"highlightColor\": \"#111111\",\n    \"camera\": {\n      \"center\": [\n        -87.626953,\n        41.87233\n      ],\n      \"zoom\": 15.8\n    },\n    \"layerRefs\": [\n      {\n        \"dataRef\": \"[!! input_0:coverage !!]\",\n        \"title\": \"Blocks\",\n        \"color\": \"#e2e8f0\",\n        \"stroke\": false\n      },\n      {\n        \"dataRef\": \"[!! input_1:osm_sidewalks_polylines !!]\",\n        \"title\": \"OpenStreetMap\",\n        \"color\": \"#e6ab02\",\n        \"opacity\": 0.5,\n        \"width\": 18\n      },\n      {\n        \"dataRef\": \"[!! input_2 !!]\",\n        \"title\": \"Lines\",\n        \"getFnv\": \"f_type\",\n        \"colorMapDomain\": [\n          \"sidewalk\",\n          \"crosswalk\",\n          \"sidewalk_connection\",\n          \"OpenStreetMap\",\n          \"walk\"\n        ],\n        \"colorMapCategoryColors\": [\n          \"#1b9e77\",\n          \"#d95f02\",\n          \"#7570b3\",\n          \"#e6ab02\",\n          \"#1d4ed8\"\n        ],\n        \"width\": 9,\n        \"isPick\": true,\n        \"selectFields\": [\n          \"segment_id\"\n        ],\n        \"legend\": true\n      },\n      {\n        \"dataRef\": \"[!! input_3 !!]\",\n        \"title\": \"Walk\",\n        \"color\": \"#1d4ed8\",\n        \"width\": 16\n      }\n    ]\n  },\n  \"plot\": {\n    \"id\": \"labels\",\n    \"dataRef\": \"[!! input_2 !!]\",\n    \"mark\": \"scatter\",\n    \"title\": \"Project Sidewalk's labels by line\",\n    \"axis\": [\n      \"length_m\",\n      \"labels\"\n    ],\n    \"axisLabels\": [\n      \"Length of the line (m)\",\n      \"Labels within 10 m\"\n    ],\n    \"color\": \"f_type\",\n    \"categoricalColorMapInterpolator\": \"schemeDark2\",\n    \"colorMapDomain\": [\n      \"sidewalk\",\n      \"crosswalk\",\n      \"sidewalk_connection\"\n    ],\n    \"highlightColor\": \"#111111\",\n    \"events\": [\n      \"click\",\n      \"brush\"\n    ],\n    \"selectFields\": [\n      \"segment_id\"\n    ],\n    \"width\": \"auto\",\n    \"height\": 590,\n    \"margins\": {\n      \"left\": 50,\n      \"right\": 20,\n      \"top\": 80,\n      \"bottom\": 50\n    }\n  },\n  \"links\": [\n    {\n      \"source\": \"labels\",\n      \"target\": \"network\",\n      \"layer\": \"Lines\"\n    }\n  ]\n}",
+        "out": "DEFAULT",
+        "in": "DEFAULT",
+        "goal": "Draw the network by kind of line over OpenStreetMap's sidewalks, with the walk on top, beside each line's length and labels.",
+        "metadata": {
+          "keywords": []
+        },
+        "title": "The network, its labels and a walk",
+        "dashboardPinned": true,
+        "dashboardX": 290,
+        "dashboardY": 510,
+        "dashboardWidth": 990,
+        "dashboardHeight": 650
+      }
+    ],
+    "edges": [
+      {
+        "id": "reactflow__edge-loop-photoout-block-pickerin",
+        "source": "loop-photo",
+        "sourceHandle": "out",
+        "target": "block-picker",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-block-pickerout-sidewalksin",
+        "source": "block-picker",
+        "sourceHandle": "out",
+        "target": "sidewalks",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-block-pickerout-model-viewin",
+        "source": "block-picker",
+        "sourceHandle": "out",
+        "target": "model-view",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-sidewalksout-model-viewin_1",
+        "source": "sidewalks",
+        "sourceHandle": "out",
+        "target": "model-view",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-sidewalksout-network-partsin",
+        "source": "sidewalks",
+        "sourceHandle": "out",
+        "target": "network-parts",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-network-partsout-length-chartin",
+        "source": "network-parts",
+        "sourceHandle": "out",
+        "target": "length-chart",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-sidewalksout-against-osmin",
+        "source": "sidewalks",
+        "sourceHandle": "out",
+        "target": "against-osm",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-loop-osmout-against-osmin_1",
+        "source": "loop-osm",
+        "sourceHandle": "out",
+        "target": "against-osm",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-block-pickerout-osm-mapin",
+        "source": "block-picker",
+        "sourceHandle": "out",
+        "target": "osm-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-against-osmout-osm-mapin_1",
+        "source": "against-osm",
+        "sourceHandle": "out",
+        "target": "osm-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-sidewalksout-loop-labelsin",
+        "source": "sidewalks",
+        "sourceHandle": "out",
+        "target": "loop-labels",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-sidewalksout-loop-walkin",
+        "source": "sidewalks",
+        "sourceHandle": "out",
+        "target": "loop-walk",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-sidewalksout-network-mapin",
+        "source": "sidewalks",
+        "sourceHandle": "out",
+        "target": "network-map",
+        "targetHandle": "in"
+      },
+      {
+        "id": "reactflow__edge-loop-osmout-network-mapin_1",
+        "source": "loop-osm",
+        "sourceHandle": "out",
+        "target": "network-map",
+        "targetHandle": "in_1"
+      },
+      {
+        "id": "reactflow__edge-loop-labelsout-network-mapin_2",
+        "source": "loop-labels",
+        "sourceHandle": "out",
+        "target": "network-map",
+        "targetHandle": "in_2"
+      },
+      {
+        "id": "reactflow__edge-loop-walkout-network-mapin_3",
+        "source": "loop-walk",
+        "sourceHandle": "out",
+        "target": "network-map",
+        "targetHandle": "in_3"
+      },
+      {
+        "id": "reactflow__edge-sidewalksout-network-filein",
+        "source": "sidewalks",
+        "sourceHandle": "out",
+        "target": "network-file",
+        "targetHandle": "in"
+      }
+    ],
+    "name": "Tile2Net: the South Loop's sidewalks from an aerial photo",
+    "description": "Tile2Net finds the sidewalks, crosswalks and roads of blocks of Chicago's South Loop that a person picks on Cook County's aerial photo of 2025, which the maps stream from the county's service, and draws the pedestrian network from them. One node maps what the model sees and how sure it is, and four analyses say what the network is worth: its length by kind of line and in how many parts, the lines that it or OpenStreetMap alone has, Project Sidewalk's labels along each line, in a plot linked to the map, and the shortest walk between two named places. The block picker, the comparison's map, the walk's two choices and the network's map are pinned to the dashboard, and an export hands on every output as files.",
+    "task": "See how good a sidewalk map a model draws from an aerial photo of Chicago's South Loop.",
+    "timestamp": 0,
+    "provenance_id": "tile2net-south-loop-sidewalks",
+    "packages": [
+      "model.curio.tile2net@1"
+    ],
+    "datasets": [
+      {
+        "datasetId": "data.cookcounty.aerial-photo-2025",
+        "dirName": "data.cookcounty.aerial-photo-2025@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-23T00:00:00Z"
+      },
+      {
+        "datasetId": "data.projectsidewalk.chicago-labels",
+        "dirName": "data.projectsidewalk.chicago-labels@1",
+        "origin": "imported",
+        "producerNodeId": null,
+        "consumerNodeIds": [],
+        "installedAt": "2026-12-23T00:00:00Z"
+      }
+    ]
+  }
+}

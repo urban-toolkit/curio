@@ -1,0 +1,309 @@
+{
+  "$schema": "https://curio.dev/schemas/example-prompt-fixture.v1.json",
+  "fixtureId": "41-tile2net-south-loop-sidewalks",
+  "version": 1,
+  "source": {
+    "path": "docs/examples/41-tile2net-south-loop-sidewalks.json",
+    "sha256": "60c0b8a6a5bc929f99c2a228db20c8666c6f549676cfc7aea60e3f6620606e9b",
+    "walkthrough": "docs/examples/41-tile2net-south-loop-sidewalks.md"
+  },
+  "prompt": "How good is the sidewalk map a model draws from an aerial photo? Stream Cook County's aerial photo of 2025, from the Data Catalog, onto an Autark map of Chicago's South Loop where I can select the photo's zoom-19 tiles, and run Tile2Net on the tiles I select to find each sidewalk, crosswalk and road there and to draw the pedestrian network. Open every map on the same place. Show me what the model saw: the class of each pixel over the photo, and beside it the model's confidence under the areas and the lines it keeps. Then tell me what that network is worth. Count its lines and their length by kind of line and by connected part, and its dangling ends, and chart the two longest parts and all the others in Vega-Lite. Load what OpenStreetMap tags as a sidewalk or a crossing from the extract in this checkout, docs/examples/data/chicago_loop.osm.pbf, and draw on the photo the lines that Tile2Net alone has and those that OpenStreetMap alone has, where less than half of a line lies within 5 m of the other's. Count Project Sidewalk's Chicago labels, from the Data Catalog, on the line nearest each, within 10 m. Find the shortest walk on the network between two places that I choose by name, such as the Auditorium Theatre and Congress Plaza Garden, and tell me when no walk joins them. Draw the network by kind of line over OpenStreetMap's lines, with that walk on top, beside a scatter plot of each line's length and its labels, linked so that a line I pick in one lights in the other. Hand me everything the model returned as files. Put the map where I select the tiles, the comparison with OpenStreetMap, my two choices for the walk and the network with its plot on the dashboard.",
+  "context": null,
+  "required": {
+    "datasets": [
+      "data.cookcounty.aerial-photo-2025",
+      "data.projectsidewalk.chicago-labels"
+    ],
+    "packages": [
+      "model.curio.tile2net@1"
+    ],
+    "paths": [
+      "docs/examples/data/chicago_loop.osm.pbf"
+    ]
+  },
+  "expected": {
+    "nodes": [
+      {
+        "ref": "visualization1",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization2",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization3",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization4",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization5",
+        "type": "curio.builtin/autk-grammar",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "export1",
+        "type": "curio.builtin/data-export",
+        "role": "export",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "loader1",
+        "type": "curio.builtin/data-loading",
+        "role": "loader",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis1",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis2",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis3",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis4",
+        "type": "curio.builtin/python-computation",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      },
+      {
+        "ref": "visualization6",
+        "type": "curio.builtin/vis-vega",
+        "role": "visualization",
+        "executable": false,
+        "hasContent": true
+      },
+      {
+        "ref": "analysis5",
+        "type": "model.curio.tile2net/extract-sidewalks",
+        "role": "analysis",
+        "executable": true,
+        "hasContent": true
+      }
+    ],
+    "edges": [
+      {
+        "from": "visualization1",
+        "to": "visualization4",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization1",
+        "to": "analysis1",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "visualization5",
+        "to": "visualization2",
+        "kind": "data"
+      },
+      {
+        "from": "visualization5",
+        "to": "visualization3",
+        "kind": "data"
+      },
+      {
+        "from": "visualization5",
+        "to": "analysis5",
+        "kind": "data"
+      },
+      {
+        "from": "loader1",
+        "to": "visualization5",
+        "kind": "data"
+      },
+      {
+        "from": "analysis1",
+        "to": "visualization2",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis2",
+        "to": "visualization4",
+        "kind": "data",
+        "slot": 2
+      },
+      {
+        "from": "analysis3",
+        "to": "visualization4",
+        "kind": "data",
+        "slot": 3
+      },
+      {
+        "from": "analysis4",
+        "to": "visualization6",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization3",
+        "kind": "data",
+        "slot": 1
+      },
+      {
+        "from": "analysis5",
+        "to": "visualization4",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "export1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis1",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis2",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis3",
+        "kind": "data"
+      },
+      {
+        "from": "analysis5",
+        "to": "analysis4",
+        "kind": "data"
+      }
+    ],
+    "sources": {
+      "datasetIds": [
+        "data.cookcounty.aerial-photo-2025",
+        "data.projectsidewalk.chicago-labels"
+      ],
+      "paths": [
+        "docs/examples/data/chicago_loop.osm.pbf"
+      ],
+      "urls": []
+    }
+  },
+  "intents": [
+    {
+      "ref": "analysis1",
+      "mustMention": [
+        "OpenStreetMap"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis2",
+      "mustMention": [
+        "label"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis3",
+      "mustMention": [
+        "walk"
+      ],
+      "outputKind": "geodataframe"
+    },
+    {
+      "ref": "analysis4",
+      "mustMention": [
+        "part"
+      ],
+      "outputKind": "dataframe"
+    }
+  ],
+  "execution": {
+    "mode": "sandbox",
+    "browserOnlyKinds": [
+      "curio.builtin/autk-grammar",
+      "curio.builtin/vis-vega"
+    ],
+    "notes": null
+  },
+  "capability": {
+    "tier": "T3",
+    "needs": [
+      "external-network",
+      "gpu",
+      "package-enlist:templates"
+    ],
+    "skip": [
+      {
+        "when": "external-network",
+        "reason": "The maps stream the photo from the county's service, and Tile2Net's weights are downloaded on its first run; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      },
+      {
+        "when": "gpu",
+        "reason": "The Autark maps need hardware WebGPU; the plan and apply half of this fixture still runs offline.",
+        "scope": "execution"
+      }
+    ]
+  },
+  "thresholds": {
+    "pass": 0.9,
+    "templates": 1.0,
+    "topology": 0.9,
+    "dependencies": 1.0
+  },
+  "split": "train",
+  "review": {
+    "status": "pending-owner-review",
+    "draftedBy": "an agent session, from the example JSON and its walkthrough, 2026-12-23",
+    "reviewedBy": null,
+    "reviewedAt": null
+  },
+  "consent": {
+    "dataContent": "identifiers-only",
+    "licence": "MIT (this repository)",
+    "notes": "The prompt, the expected graph and the plan target are authored in this repository; the datasets appear only as ids. Cook County names no licence for its photo; its credit is Cook County GIS 2025 Imagery.",
+    "sourceLicences": [
+      {
+        "datasetId": "data.cookcounty.aerial-photo-2025",
+        "licence": "No license is named. Cook County's announcement of 9 December 2013, https://www.cookcountyil.gov/news/county-eliminates-charge-gis-data, says of its GIS data from 1 January 2014: “County open data will be free to all noncommercial users looking to use it for charitable, educational, or research purposes. Commercial users are authorized to utilize the Open GIS Data to further their commercial enterprise if they are compiling it with other data.” The imagery's item, https://www.arcgis.com/home/item.html?id=779996bcf5e24559817e296203acc8aa, says Cook County provides the data for use “as is”. Credit: Cook County GIS 2025 Imagery."
+      },
+      {
+        "datasetId": "data.projectsidewalk.chicago-labels",
+        "licence": "Project Sidewalk API terms"
+      }
+    ]
+  },
+  "notes": "Tile2Net's Extract Sidewalks, a model package's node, on the tiles of an endpoint that a person selects on an Autark map: its outputs over the photo, four analyses of its network, a map and a plot of one node linked by segment_id, and a Data Export of the files."
+}
