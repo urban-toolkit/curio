@@ -587,6 +587,12 @@ REACHED = {
         "catches", ("installer.update_collection",), "a Cache files job, which ends failed in its error's words",
         DOWNLOAD,
     ),
+    ("packages/application/example_downloads.py", "download_for_examples"): Reached(
+        "catches, loops", FETCHES,
+        "a start's downloads of what the examples read, each file and each model on its own: one that cannot be had "
+        "is said in the start's output, and left to its first use",
+        FETCH,
+    ),
     ("packages/application/factory_install.py", "model_source_for_draft"): Reached(
         "loops", FETCHES, "the model a new package's node loads", FETCH,
     ),
