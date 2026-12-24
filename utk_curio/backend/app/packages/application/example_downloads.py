@@ -36,40 +36,69 @@ def download_for_examples(say, warn) -> None:
     files a pip install left out of its catalogs, then the weights of each
     model whose package they declare, the smallest model first.
 
-    *say* is told of each model as it begins and once it is here, and *warn*
-    why a file could not be had: the others still come."""
+    *say* is told of each as it begins and once it is here, and *warn* why
+    one could not be had: the others still come."""
+    _download_files(say, warn)
+    for manifest, folder in _models_of_the_examples():
+        try:
+            _download_weights(manifest, folder, say, warn)
+        except Exception as exc:  # noqa: BLE001 - one model's failure keeps no other from coming
+            warn(f"Curio could not download the weights of {manifest.name}: {exc}")
+
+
+def _download_files(say, warn) -> None:
+    """The files a pip install left out of its catalogs and has not
+    downloaded yet, but the models' weights: :func:`_download_weights` holds
+    those to their package's ``integrity.json`` too."""
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
 
-    for repo_path in left_out_files.left_out_paths():
-        if repo_path.startswith("packages/"):
-            continue  # a model's: below, held to its package's integrity.json too
+    lacking = [
+        repo_path for repo_path in left_out_files.left_out_paths()
+        if not repo_path.startswith("packages/")
+        and left_out_files.placed(repo_path, shipped_folders.path(repo_path)) is None
+    ]
+    if not lacking:
+        return
+    files = f"{len(lacking)} file{'s' if len(lacking) > 1 else ''} that the pip package leaves out"
+    size = sum(left_out_files.recorded_size(repo_path) or 0 for repo_path in lacking)
+    say(f"Downloading {files} into {left_out_files.fetched_dir()}: {left_out_files.size_text(size)} to come")
+    failed = []
+    for repo_path in lacking:
         try:
             left_out_files.fetch(repo_path, shipped_folders.path(repo_path))
         except Exception as exc:  # noqa: BLE001 - one file's failure keeps no other from coming
-            warn(str(exc))
-    for manifest, folder in _models_of_the_examples():
-        if not model_packages.weights_on_first_use(manifest, folder):
-            continue
-        size = manifest.model.size_bytes
-        weights = f"the weights of {manifest.name}"
-        if manifest.model.fetch is not None:
-            into = model_packages.fetched_weights_root(manifest, folder)
-            size -= fetched_weights.received(manifest, into)
-        else:
-            into = left_out_files.fetched_dir()
-        lack = _lack_of_room(into, size)
-        if lack:
-            warn(f"Not downloading {weights}: {lack}")
-            continue
-        say(f"Downloading {weights} into {into}: {left_out_files.size_text(size)} to come")
-        try:
-            problem = model_packages.download_weights(manifest, folder)
-        except Exception as exc:  # noqa: BLE001 - as above
-            problem = f"Curio could not download {weights}: {exc}"
-        if problem:
-            warn(problem)
-        else:
-            say(f"Downloaded {weights}")
+            failed.append(str(exc))
+    if failed:
+        # Without a network they all fail alike: one line, not one a file.
+        warn(f"Downloaded {len(lacking) - len(failed)} of {files}. The rest downloads when it is needed. {failed[0]}")
+    else:
+        say(f"Downloaded {files}")
+
+
+def _download_weights(manifest: PackageManifest, folder: Path, say, warn) -> None:
+    """The weights of the model package *manifest*, in *folder*, unless they
+    are here."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    if not model_packages.weights_on_first_use(manifest, folder):
+        return
+    size = manifest.model.size_bytes
+    weights = f"the weights of {manifest.name}"
+    if manifest.model.fetch is not None:
+        into = model_packages.fetched_weights_root(manifest, folder)
+        size -= fetched_weights.received(manifest, into)
+    else:
+        into = left_out_files.fetched_dir()
+    lack = _lack_of_room(into, size)
+    if lack:
+        warn(f"Not downloading {weights}: {lack}")
+        return
+    say(f"Downloading {weights} into {into}: {left_out_files.size_text(size)} to come")
+    problem = model_packages.download_weights(manifest, folder)
+    if problem:
+        warn(problem)
+    else:
+        say(f"Downloaded {weights}")
 
 
 def _models_of_the_examples() -> list[tuple[PackageManifest, Path]]:

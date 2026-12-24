@@ -102,11 +102,15 @@ describe("CI's image and the deploy's", () => {
         const composed = files("docker", ".yml")
             .filter((file) => file !== "docker/docker-compose.deploy.yml")
             .map(uncommented);
-        const scripted = [...files("scripts", ".sh"), ...files(".github/workflows", ".yml")].flatMap((file) =>
-            uncommented(file)
-                .replace(/\\\n/g, " ")
-                .split("\n")
-                .filter((line) => /curio\.py"? start\b/.test(line)),
+        const actions = fs
+            .readdirSync(path.join(REPO_ROOT, ".github/actions"))
+            .flatMap((name) => files(`.github/actions/${name}`, ".yml"));
+        const scripted = [...files("scripts", ".sh"), ...files(".github/workflows", ".yml"), ...actions].flatMap(
+            (file) =>
+                uncommented(file)
+                    .replace(/\\\n/g, " ")
+                    .split("\n")
+                    .filter((line) => /\bcurio(\.py"?)? start\b/.test(line)),
         );
         const withExamples = [...composed, ...scripted].filter((start) => start.includes("--with-examples"));
         expect(withExamples.length).toBeGreaterThanOrEqual(7);

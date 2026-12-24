@@ -80,6 +80,7 @@ from utk_curio.backend.app.packages.domain.model_fetch import (
     link_into_place,
     placed_elsewhere,
     source_url,
+    stamp_path,
     write_stamp,
 )
 from utk_curio.backend.app.packages.repositories import catalog_dir as packages_catalog_dir
@@ -126,14 +127,21 @@ def _partial_name(item: FetchedFile) -> str:
 def received(manifest: PackageManifest, root: Path) -> int:
     """How many bytes of the weights *manifest*'s ``fetch`` lists are under
     *root*: each file in place there, and of any other what a download of it
-    has written so far. Reads sizes, never a file."""
+    has written so far. A file stamped with another digest, one an earlier
+    version of the package named, downloads again and counts for nothing.
+    Reads sizes and stamps, never a file."""
     from utk_curio.backend.app.datasets.infrastructure.left_out_files import size_of
 
     entry = Path(root) / manifest.model.entry
-    # In this order: a partial file that is gone was moved into place.
-    return sum(
-        size_of(entry / _partial_name(item)) or size_of(entry / item.path) for item in manifest.model.fetch.files
-    )
+    here = 0
+    for item in manifest.model.fetch.files:
+        placed = entry / item.path
+        # In this order: a partial file that is gone was moved into place.
+        came = size_of(entry / _partial_name(item))
+        if not came and (is_stamped(placed, item) or not stamp_path(placed).exists()):
+            came = size_of(placed)
+        here += came
+    return here
 
 
 def download(manifest: PackageManifest, root: Path) -> Path:

@@ -988,6 +988,24 @@ def test_a_later_version_that_names_other_digests_downloads_those_files_again(ca
     assert _stamps(first / ENTRY) == STAMPS
 
 
+def test_a_file_an_earlier_version_named_counts_for_nothing_of_what_is_here(catalog):
+    """Without the flag, two versions' weights lie at the same paths. What a
+    start says is still to come, and what a first use that waits says is
+    here, leave out a file the next version downloads again."""
+    from utk_curio.backend.app.packages.infrastructure.fetched_weights import received
+
+    root = _fetch_into(catalog / DIR)
+    following = _parse(_manifest(model=_block(fetch=NEXT_FETCH)))
+
+    assert received(_parse(_manifest()), root) == len(CONFIG) + len(WEIGHTS)
+    assert received(following, root) == len(CONFIG)
+    # What has come of its own download counts, and a file placed by hand,
+    # which has no stamp until a first use reads it.
+    (root / ENTRY / ".model.safetensors.download.part").write_bytes(NEXT_WEIGHTS[:100])
+    assert received(following, root) == len(CONFIG) + 100
+    assert received(following, _place_by_hand(catalog / "by-hand", NEXT_FILES)) == len(CONFIG) + len(NEXT_WEIGHTS)
+
+
 def test_two_curios_that_share_the_flags_folder_each_keep_their_versions_weights(
     catalog, weights_dir, tmp_curio, monkeypatch,
 ):
