@@ -155,7 +155,7 @@ def test_the_order_the_skill_gives_the_fixes_leaves_no_stub_and_no_fix_of_a_line
     assert (status, [(one["n"], one["why"]) for one in answer["meta"]["fixes"]]) == (422, [(2, "gone")])
 
 
-def test_the_skill_names_how_far_a_join_goes_and_the_most_an_agent_removes():
+def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_agent_removes():
     from utk_curio.sandbox.reads import networks
     from utk_curio.sandbox.util import network_fix
 
@@ -164,6 +164,7 @@ def test_the_skill_names_how_far_a_join_goes_and_the_most_an_agent_removes():
     assert (5 * network_fix.JOIN_TIMES, network_fix.JOIN_MOST) == (25, 25)
     assert "may take 3 lines, or more while they stay within a tenth of its length." in said
     assert (networks.MOST_LINES_REMOVED, networks.MOST_REMOVED) == (3, 0.1)
+    assert f"A call makes at most {networks.MOST_FIXES}: with more, ask for the first {networks.MOST_FIXES} in that order" in said
 
 
 # ── its evaluations ──────────────────────────────────────────────────────────
@@ -173,8 +174,8 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     code under the tool's labels, are the code the answer's change holds, to
     the centimetre: a coordinate's last digits are those of the machine that
     moves the walks to longitude and latitude. The check after them finds the
-    places its call leaves, and the answer selects their walks. Its card's lines
-    are the tool's."""
+    places its call leaves, and the answer selects their walks, by the problems,
+    which the sandbox finds again in that code. Its card's lines are the tool's."""
     from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import grader_truth
     from utk_curio.sandbox.util.feature_edits_code import (
@@ -216,4 +217,9 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
         str(len(before["problems"]) - len(after["problems"])), str(len(before["problems"])))
     assert len(call["left"]) == len(after["problems"])
     [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
-    assert selected["values"] == _lines(after["problems"])
+    assert selected == {"nodeId": "walks-map", "layer": after["layer"], "problems": {"tolerance": after["tolerance"]}}
+    [entry] = [node["changes"]["metadata.sharedSelections"]["after"]["*"]
+               for node in golden.changes["changed"]["nodes"]["changed"] if node["id"] == "walks-map"]
+    status, found = _answered(tmp_path, walks, written["settings"], problems=selected["problems"])
+    assert (status, found["values"]) == (200, entry["values"])
+    assert sorted(entry["values"]) == _lines(after["problems"])

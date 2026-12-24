@@ -278,15 +278,21 @@ def problems_and_groups(network: Network, tolerance: float) -> tuple:
         for line, (to, apart) in sorted(goes.items())
     ]
     found = [*ends, *crossings, *touches, *duplicates, *_parts(network, groups, edge)]
+    places = network.on_the_globe([problem.pop("xy") for problem in found])
+    for problem, (lon, lat) in zip(found, places.tolist()):
+        problem["at"] = [round(lon, 6), round(lat, 6)]
+    return {"problems": found, "openEnds": open_ends, "lines": len(lines_in(found))}, groups.of_each()
+
+
+def lines_in(found) -> set:
+    """The lines the problems *found* name, but for the one a part is nearest
+    to, which is in none of its trouble."""
     named: set = set()
     for problem in found:
         named.update([problem["line"], *problem.get("lines", ())])
         if problem["kind"] != "part" and "to" in problem:
             named.add(problem["to"])
-    places = network.on_the_globe([problem.pop("xy") for problem in found])
-    for problem, (lon, lat) in zip(found, places.tolist()):
-        problem["at"] = [round(lon, 6), round(lat, 6)]
-    return {"problems": found, "openEnds": open_ends, "lines": len(named)}, groups.of_each()
+    return named
 
 
 def _sharing_corners(network: Network) -> _Groups:

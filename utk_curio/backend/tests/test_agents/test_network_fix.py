@@ -510,6 +510,19 @@ def test_one_fix_that_does_not_fit_refuses_them_all_with_each_reason(app, client
         _message("network-fix.too-far", line="d1", to="f1", metres="80", fix="join", reach="15")))
 
 
+def test_a_corner_asked_of_the_line_that_ends_there_names_the_fix_that_gives_it(app, client, flow):
+    """d1 ends on a1, which has no corner there: named by itself, or with the
+    two the wrong way round, it is refused with the very fix, which lands."""
+    _played(client, flow, _network())
+    says = _message("network-fix.ends-on", line="d1", id="a1")
+    assert '{"fix": "snap", "to": "a1"}' in says
+
+    for fix in ({"fix": "snap", "to": "d1"}, {"fix": "snap", "line": "a1", "to": "d1"}, {"fix": "join", "line": "a1", "to": "d1"}):
+        _refused(app, flow, {"nodeId": "map", "fixes": [fix]}, _misfits(says))
+
+    _landed(app, flow, {"fix": "snap", "to": "a1"})
+
+
 def test_what_it_removes_leaves_the_network_whole(app, client, flow):
     """A line of the longest part stays, and so does one whose going cuts
     another off, however much alike two lines are drawn."""

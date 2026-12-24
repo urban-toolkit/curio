@@ -4,11 +4,14 @@ stored input, and one ask of them (:func:`answered`).
 The input is a Map Editor's, with the edits its code holds now, as the map it
 feeds draws them before any run (``drawnInput`` in
 ``utils/editFeatures/mapEditsPreview.ts``), or the map's own, for a map no Map
-Editor feeds. The three asks:
+Editor feeds. The four asks:
 
 - ``check`` (:func:`check`): the places where the lines of one layer do not
   join (``util/network_check.py``), each line named by its id in the layer's
   key column. The tool ``network.check`` asks it.
+- ``problems`` (:func:`in_problems`): the lines in the problems of some kinds,
+  or of all, as such a check finds them, by the values the map selects them by.
+  ``view.select`` asks it.
 - ``fix`` (:func:`fix`): the edits that mend such a layer as an agent asks, by
   its lines' ids (``util/network_fix.py``), for the code of the Map Editor that
   holds it. ``network.fix`` asks it, and writes them.
@@ -633,6 +636,30 @@ def _page(problems, ids, kind, first):
     return listed, None
 
 
+def in_problems(layers: MapLayers, ask) -> dict:
+    """What a selection of the lines in problems takes, for ``view.select``:
+    those a check of *ask*'s ``layer``, ``key`` and ``tolerance`` names
+    (:func:`check`), in the problems of its ``kinds``, or of every kind. The
+    ``values`` are what the lines hold in the field the map selects them by,
+    None for a layer that takes no selection, and ``picked`` is how many lines
+    there are. Every other number is the check's, of the whole network."""
+    import numpy as np
+
+    from utk_curio.sandbox.reads import matches
+    from utk_curio.sandbox.util import network_check
+
+    kinds = ask.get("kinds", list(network_check.KINDS))
+    if not isinstance(kinds, list) or not kinds or any(kind not in network_check.KINDS for kind in kinds):
+        raise _refused(400, "bad-read", f"kinds is a list of {', '.join(network_check.KINDS)}")
+    lines, network = _network(layers, ask)
+    found = lines.found(network)
+    picked = sorted(network_check.lines_in(one for one in found["problems"] if one["kind"] in kinds))
+    values = None if lines.selects is None else matches.values_at(
+        lines.table, lines.selects, np.flatnonzero(lines.kept)[picked])
+    return {"layer": lines.name, "tolerance": lines.tolerance, **lines.counted(found, len(lines.ids)),
+            "picked": len(picked), "values": values}
+
+
 def _metres(value) -> float:
     """A gap in metres to 0.1, never 0: a gap is what makes it a problem."""
     return max(0.1, round(value, 1))
@@ -848,11 +875,12 @@ def match(layers: MapLayers, ask, folder) -> dict:
 def answered(value, options, folder) -> dict:
     """The answer of the read ``map.network`` of a node's input *value*:
     *options* says which layers a map draws from it (:class:`MapLayers`) and
-    holds one ask, ``check``, ``fix`` or ``match``. DuckDB spills in *folder*."""
-    asks = [name for name in ("check", "fix", "match") if isinstance(options.get(name), dict)]
+    holds one ask, ``check``, ``problems``, ``fix`` or ``match``. DuckDB spills
+    in *folder*."""
+    asks = [name for name in ("check", "problems", "fix", "match") if isinstance(options.get(name), dict)]
     if len(asks) != 1:
-        raise _refused(400, "bad-read", "a read of a network names a check, a fix or a match")
+        raise _refused(400, "bad-read", "a read of a network names a check, its problems, a fix or a match")
     layers, ask = MapLayers(value, options), options[asks[0]]
     if asks == ["match"]:
         return match(layers, ask, folder)
-    return check(layers, ask) if asks == ["check"] else fix(layers, ask)
+    return {"check": check, "problems": in_problems, "fix": fix}[asks[0]](layers, ask)

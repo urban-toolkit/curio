@@ -126,6 +126,8 @@ def misfit(fix: dict) -> str:
         return agent_text.message("network-fix.no-open-end", line=line)
     if why == "no-end-on-it":
         return agent_text.message("network-fix.no-end-on-it", to=to)
+    if why == "ends-on":
+        return agent_text.message("network-fix.ends-on", line=named(fix["ends"]), id=line_id)
     if why == "do-not-cross":
         return agent_text.message("network-fix.do-not-cross", line=line, to=to)
     if why == "several-pieces":

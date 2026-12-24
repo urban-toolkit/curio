@@ -802,6 +802,15 @@ def test_a_call_the_model_can_fix_is_refused_with_what_to_give_and_changes_nothi
     assert _held(flow) == {}
 
 
+def test_the_view_analyst_which_checks_no_network_selects_none_of_its_problems(client, flow, script):
+    """``problems`` are what network.check finds, which it does not hold: it is
+    told which agent to name, and nothing is read."""
+    said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "parks", "problems": {"kinds": ["end"]}}), script)
+
+    assert _message("view-select.no-check") in said and "Network Fixer" in said
+    assert _held(flow, "parks") == {} and flow.sandbox["networks"] == []
+
+
 # ── a layer of a map ─────────────────────────────────────────────────────────
 
 EDITOR = "curio.builtin/edit-features"

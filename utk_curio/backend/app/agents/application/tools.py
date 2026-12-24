@@ -598,6 +598,11 @@ REGISTRY: dict[str, ToolContract] = {
                 "n": {"type": "integer"},
                 "order": {"type": "string", "enum": ["largest", "smallest"]},
             }, "column", "n"), "description": say("top")},
+            "problems": {**_object({
+                "kinds": {"type": "array", "items": {"type": "string", "enum": list(networks.KINDS)}},
+                "tolerance": {"type": "number"},
+                "key": {"type": "string"},
+            }), "description": say("problems")},
             "clear": {"type": "boolean", "description": say("clear")},
         }),
     ),

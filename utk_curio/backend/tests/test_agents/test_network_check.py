@@ -763,9 +763,10 @@ def test_the_network_fixers_turn_keeps_the_card_and_its_next_turn_reads_it_as_on
 
 def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, client, flow, script):
     """The first evaluation of the skill network-fixes, made with the tools.
-    Before Walks runs, the check says to run it. After it, the lines the
-    golden answer selects are those of the problems, its reply counts them,
-    and its change and its card are the ones the selection leaves."""
+    Before Walks runs, the check says to run it. After it, the golden answer
+    selects by the problems, at the check's tolerance, and the lines its change
+    holds are those the problems name. Its reply counts them, and its change
+    and its card are the ones the selection leaves."""
     from utk_curio.backend.app.agents.evaluation import grader_truth, skill_evals
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.tools import skill_eval_worker
@@ -789,7 +790,9 @@ def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, cl
         if problem["kind"] in ("end", "crossing", "duplicate"):
             lines.add(problem["to"])
     [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
-    assert selected == {"nodeId": "walks-map", "layer": answer["layer"], "values": sorted(lines)}
+    assert selected == {"nodeId": "walks-map", "layer": answer["layer"], "problems": {"tolerance": answer["tolerance"]}}
+    [map_node] = golden.changes["changed"]["nodes"]["changed"]
+    assert map_node["changes"]["metadata.sharedSelections"]["after"]["*"]["values"] == sorted(lines)
     assert [int(count) for count in re.findall(r"^- (\d+) ", golden.reply, re.M)] == list(answer["counts"].values())
 
     attached = _attached(client, flow)
