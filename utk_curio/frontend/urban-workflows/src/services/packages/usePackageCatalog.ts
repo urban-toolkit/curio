@@ -237,6 +237,7 @@ export function usePackageCatalog(options: UsePackageCatalogOptions): PackageCat
       installedByDirRef.current = new Map(mine.packages.map((p) => [p.dirName, p]));
       setCatalogPublishAllowed(cap.catalogPublish);
       setLoaded(true);
+      setLoadFailed(false);
       if (projLock && Array.isArray(projLock.packages) && onProjectLockfile) {
         await onProjectLockfile(projLock.packages, token);
       }
@@ -257,19 +258,17 @@ export function usePackageCatalog(options: UsePackageCatalogOptions): PackageCat
     setCatalogPublishAllowed(cap.catalogPublish);
     setDefaults(new Set(defaultsResp.packages));
     setLoaded(true);
+    setLoadFailed(false);
   }, [scope.kind, projectId, beforeReload, onProjectLockfile]);
 
   // A failed load keeps the rows already listed, and `loaded` as it was. While
   // it asks again a page with none says it is loading, not that it failed.
   const retryLoad = useCallback(() => {
     setLoadFailed(false);
-    void reload().then(
-      () => setLoadFailed(false),
-      (err) => {
-        setLoadFailed(true);
-        reportActionError("Couldn't load catalog", err);
-      },
-    );
+    void reload().catch((err) => {
+      setLoadFailed(true);
+      reportActionError("Couldn't load catalog", err);
+    });
   }, [reload, reportActionError]);
 
   useEffect(() => {
