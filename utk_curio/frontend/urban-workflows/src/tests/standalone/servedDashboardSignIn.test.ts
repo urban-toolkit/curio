@@ -1,24 +1,28 @@
 /**
  * The sign-in the requests of a dashboard served with its data carry.
  *
- * A browser's tabs share one sign-in, a cookie, so another tab can sign a
- * visitor in while the dashboard is open: the canvas of the same example does,
- * as a hosted guest. A page asked for with no sign-in, or whose own is over,
- * names no guest's copy, so it goes on sending none. Every other page sends the
- * browser's.
+ * A browser's tabs share one sign-in, a cookie, so another tab can change it
+ * while the dashboard is open: the canvas of the same example signs a visitor
+ * in as a hosted guest, and the sign-in page to an account. A page asked for
+ * with no sign-in, or whose own is over, names no guest's copy, so it goes on
+ * sending none. A page served to a hosted guest names that guest's copy, so it
+ * goes on sending the guest's. Every other page sends the browser's.
  */
 import { resetEmbeddedDashboardForTests } from "../../standalone/dashboardPayload";
-import { apiFetch, clearToken, setToken } from "../../utils/authApi";
+import { apiFetch, clearToken, getToken, setToken } from "../../utils/authApi";
 
 const PAYLOAD_ID = "curio-dashboard-payload";
 const RUNS = "/api/projects/11111111-2222-3333-4444-555555555555/dashboard/runs";
 
-/** The page as the page server served it, asked for with no sign-in when *signedOut*. */
-function serve(signedOut: boolean) {
+/**
+ * The page as the page server served it, asked for with no sign-in when
+ * *signedOut*, with whatever else its data says.
+ */
+function serve(signedOut: boolean, more: Record<string, unknown> = {}) {
   const element = document.createElement("script");
   element.id = PAYLOAD_ID;
   element.type = "application/json";
-  element.textContent = JSON.stringify({ meta: {}, spec: {}, outputs: {}, signed_out: signedOut });
+  element.textContent = JSON.stringify({ meta: {}, spec: {}, outputs: {}, signed_out: signedOut, ...more });
   document.body.appendChild(element);
   resetEmbeddedDashboardForTests();
 }
@@ -44,9 +48,10 @@ const originalFetch = global.fetch;
 
 afterEach(() => {
   global.fetch = originalFetch;
-  clearToken();
   document.getElementById(PAYLOAD_ID)?.remove();
   resetEmbeddedDashboardForTests();
+  // A page with no data of its own takes the cookie away, whichever tab made it.
+  clearToken();
 });
 
 test("a dashboard asked for with no sign-in sends none, after another tab signs in too", async () => {
@@ -66,6 +71,29 @@ test("a dashboard asked for with a sign-in sends it until it is over, then none,
   clearToken();
   anotherTabSignsIn();
 
+  expect(await signInOfARun()).toBeUndefined();
+});
+
+test("a hosted guest's dashboard goes on sending the guest's sign-in after another tab signs in", async () => {
+  setToken("a-guests");
+  serve(false, { hosted_guest: true });
+  expect(await signInOfARun()).toBe("Bearer a-guests");
+
+  anotherTabSignsIn();
+
+  expect(getToken()).toBe("a-guests");
+  expect(await signInOfARun()).toBe("Bearer a-guests");
+});
+
+test("a hosted guest's dashboard whose sign-in is over leaves the one another tab made since, and sends none", async () => {
+  setToken("a-guests");
+  serve(false, { hosted_guest: true });
+  expect(await signInOfARun()).toBe("Bearer a-guests");
+
+  anotherTabSignsIn();
+  clearToken();
+
+  expect(document.cookie).toContain("session_token=made-in-another-tab");
   expect(await signInOfARun()).toBeUndefined();
 });
 
