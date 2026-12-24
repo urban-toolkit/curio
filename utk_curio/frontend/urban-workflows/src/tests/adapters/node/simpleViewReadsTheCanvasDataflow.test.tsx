@@ -1,14 +1,15 @@
 /**
  * A Simple View card reads a collection's files through the dataflow of the
- * canvas, by the rule its Data Catalog lists with (`useAgentsDataflowId`): the
- * owner's canvas the dataflow it saves, an invited editor's the dataflow its
- * route opened, a watcher's none. The backend then serves an editor the files
- * of a collection the owner's dataflow lists, from her store, where with no
+ * canvas: the owner's canvas the dataflow it saves, an invited editor's and a
+ * watcher's the dataflow their route opened (`useAgentsDataflowId`,
+ * `openDataflowId`). The backend then serves whoever opens the dataflow the
+ * files of a collection it lists, from its owner's store, where with no
  * dataflow it answers 404: the card's thumbnail, and the signed link its Play
  * asks for.
  *
  * The test draws the same collection row on three canvases of alice's
- * dataflow, hers, an editor's and a watcher's, and compares what each asked.
+ * dataflow, hers, an editor's and a watcher's, and on one never saved, and
+ * compares what each asked.
  */
 import React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -51,6 +52,7 @@ jest.mock("../../../utils/authApi", () => ({
 
 import { useSimpleVisBehavior } from "../../../adapters/node/simpleVisBehavior";
 import { clearCurrentProject, setCurrentProject } from "../../../registry/projectPackagesStore";
+import { setOpenDataflow } from "../../../services/dataflowReads";
 
 const ALICES = "alices-dataflow";
 const SURVEY = "imported.xsurvey";
@@ -85,15 +87,27 @@ function SimpleView({ input = COLLECTION_ROWS }: { input?: unknown }) {
   return <>{contentComponent}</>;
 }
 
-type Canvas = "owner" | "editor" | "watcher";
+type Canvas = "owner" | "editor" | "watcher" | "unsaved";
 
-/** Three tabs on alice's dataflow, each opened from its route. Only hers saves
- *  it, so only hers has the flow state's `projectId`. */
-const CANVASES: Record<Canvas, { flow: Record<string, unknown>; role: string | null }> = {
-  owner: { flow: { projectId: ALICES, viewerMode: "owner" }, role: "owner" },
-  editor: { flow: { projectId: null, viewerMode: "shared" }, role: "editor" },
-  watcher: { flow: { projectId: null, viewerMode: "shared" }, role: "watcher" },
+/** Three tabs on alice's dataflow, each opened from its route, and one on a
+ *  canvas never saved, which opened none. Only hers saves it, so only hers has
+ *  the flow state's `projectId`. */
+const CANVASES: Record<Canvas, { flow: Record<string, unknown>; role: string | null; opened: string | null }> = {
+  owner: { flow: { projectId: ALICES, viewerMode: "owner" }, role: "owner", opened: ALICES },
+  editor: { flow: { projectId: null, viewerMode: "shared" }, role: "editor", opened: ALICES },
+  watcher: { flow: { projectId: null, viewerMode: "shared" }, role: "watcher", opened: ALICES },
+  unsaved: { flow: { projectId: null, viewerMode: "owner" }, role: null, opened: null },
 };
+
+/** The tab *canvas*, with what `ProjectLoader` keeps of the dataflow it opened. */
+function open(canvas: Canvas): void {
+  const { flow, role, opened } = CANVASES[canvas];
+  mockFlow = flow;
+  mockRole = role;
+  setOpenDataflow(opened);
+  if (opened) setCurrentProject(opened, []);
+  else clearCurrentProject();
+}
 
 let fetched: string[] = [];
 
@@ -110,17 +124,16 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setOpenDataflow(null);
   clearCurrentProject();
   mockFlow = {};
   mockRole = null;
 });
 
-test("a collection's thumbnail and Play read through the dataflow on the owner's canvas and an editor's, and through none on a watcher's", async () => {
+test("a collection's thumbnail and Play read through the dataflow on every canvas that opened it, and through none on one never saved", async () => {
   const seen = {} as Record<Canvas, { thumbnail: string[]; link: string[] }>;
   for (const canvas of Object.keys(CANVASES) as Canvas[]) {
-    mockFlow = CANVASES[canvas].flow;
-    mockRole = CANVASES[canvas].role;
-    setCurrentProject(ALICES, []);
+    open(canvas);
     fetched = [];
     mockApiFetch.mockClear();
     let view!: ReturnType<typeof render>;
@@ -146,7 +159,11 @@ test("a collection's thumbnail and Play read through the dataflow on the owner's
       thumbnail: [`${THUMBNAIL}&dataflowId=${ALICES}`],
       link: [`${LINK}?dataflowId=${ALICES}`],
     },
-    watcher: { thumbnail: [THUMBNAIL], link: [LINK] },
+    watcher: {
+      thumbnail: [`${THUMBNAIL}&dataflowId=${ALICES}`],
+      link: [`${LINK}?dataflowId=${ALICES}`],
+    },
+    unsaved: { thumbnail: [THUMBNAIL], link: [LINK] },
   });
 });
 
@@ -169,12 +186,10 @@ const ROWS_NAMING_A_DATAFLOW = {
   },
 };
 
-test("a row's thumbnail is read through the canvas's dataflow, whatever dataflow its URL names, and through none on a watcher's canvas", async () => {
+test("a row's thumbnail is read through the canvas's dataflow, whatever dataflow its URL names, and through none on one never saved", async () => {
   const seen = {} as Record<Canvas, string[]>;
   for (const canvas of Object.keys(CANVASES) as Canvas[]) {
-    mockFlow = CANVASES[canvas].flow;
-    mockRole = CANVASES[canvas].role;
-    setCurrentProject(ALICES, []);
+    open(canvas);
     fetched = [];
     let view!: ReturnType<typeof render>;
     await act(async () => {
@@ -187,6 +202,7 @@ test("a row's thumbnail is read through the canvas's dataflow, whatever dataflow
   expect(seen).toEqual({
     owner: [`${THUMBNAIL}&dataflowId=${ALICES}`, `${OTHER_THUMBNAIL}&dataflowId=${ALICES}`],
     editor: [`${THUMBNAIL}&dataflowId=${ALICES}`, `${OTHER_THUMBNAIL}&dataflowId=${ALICES}`],
-    watcher: [THUMBNAIL, OTHER_THUMBNAIL],
+    watcher: [`${THUMBNAIL}&dataflowId=${ALICES}`, `${OTHER_THUMBNAIL}&dataflowId=${ALICES}`],
+    unsaved: [THUMBNAIL, OTHER_THUMBNAIL],
   });
 });

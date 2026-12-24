@@ -16,7 +16,8 @@ the loader played with other code has that Play make it again.
 
 A dataflow opened again shows each node the result it was left with, and runs
 nothing: one whose loader ran again as it was, and one whose code changed
-since, whose result is not marked as run.
+since, whose result is not marked as run. So does one opened by someone who
+has only its link, and by an invited editor, whose Run All then runs nothing.
 
 Run::
 
@@ -34,6 +35,7 @@ from playwright.sync_api import expect
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
     SandboxRuns,
+    api_json,
     assert_vega_canvas_rendered,
     node_execution_timeout_ms,
     node_locator,
@@ -43,6 +45,7 @@ from .utils import (
     require_owner_view,
     run_all_and_wait,
     set_node_code,
+    stub_db_login,
     stub_login_and_enter_workflow,
     wait_for_changes_kept,
     wait_for_node_done,
@@ -101,6 +104,13 @@ def _spec_with_a_reader() -> dict:
     spec = _spec()
     spec["dataflow"]["nodes"].append(_node(READER_ID, 1300, "return input_0\n"))
     spec["dataflow"]["edges"].append(_edge(SAYER_ID, READER_ID))
+    return spec
+
+
+def _spec_with_a_chart() -> dict:
+    spec = _spec_with_a_reader()
+    spec["dataflow"]["nodes"].append({**_node(CHART_ID, 1950, CHART_SPEC), "type": "curio.builtin/vis-vega"})
+    spec["dataflow"]["edges"].append(_edge(READER_ID, CHART_ID))
     return spec
 
 
@@ -229,11 +239,9 @@ def test_a_reopened_dataflow_shows_each_node_its_last_result_and_runs_nothing(
     current_server: str,
     page,
 ):
-    spec = _spec_with_a_reader()
-    spec["dataflow"]["nodes"].append({**_node(CHART_ID, 1950, CHART_SPEC), "type": "curio.builtin/vis-vega"})
-    spec["dataflow"]["edges"].append(_edge(READER_ID, CHART_ID))
     session = _open_and_run_all(
-        page, app_frontend, current_server, name="Reopened results", username="reopened_results_e2e", spec=spec,
+        page, app_frontend, current_server, name="Reopened results", username="reopened_results_e2e",
+        spec=_spec_with_a_chart(),
     )
     project_id = session["project"]["id"]
 
@@ -253,3 +261,45 @@ def test_a_reopened_dataflow_shows_each_node_its_last_result_and_runs_nothing(
     for node_id, marks in ((LOADER_ID, 1), (SAYER_ID, 1), (READER_ID, 0)):
         expect(node_locator(page, node_id).locator('[data-tooltip="Executed"]')).to_have_count(marks, timeout=30000)
     assert runs.stop() == [], "opening the dataflow again ran a node"
+
+
+def test_whoever_opens_the_dataflow_sees_its_results_and_an_editors_run_all_runs_nothing(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+    browser,
+):
+    """guard, the owner's rule: a dataflow's results are read by anyone who
+    opens it, though none was saved, and an editor's Run All reuses them."""
+    session = _open_and_run_all(
+        page, app_frontend, current_server, name="Shared results", username="shared_results_e2e",
+        spec=_spec_with_a_chart(),
+    )
+    project_id = session["project"]["id"]
+    made = {node_id: page.evaluate(_OUTPUT_ARTIFACT_JS, node_id) for node_id in (LOADER_ID, SAYER_ID, READER_ID)}
+    assert all(made.values()), f"a node shows no result after the owner's Run All: {made}"
+
+    for username, invited in (("shared_results_link_e2e", False), ("shared_results_editor_e2e", True)):
+        context = browser.new_context(reduced_motion="reduce")
+        try:
+            theirs = context.new_page()
+            token = stub_db_login(
+                theirs, frontend_url=app_frontend.base_url, backend_url=current_server, username=username, name=username,
+            )["token"]
+            if invited:
+                api_json(f"{current_server}/api/projects/{project_id}/editors", session["token"],
+                         method="POST", payload={"username": username})
+            theirs.goto(f"{app_frontend.base_url}/projects")
+            theirs.wait_for_load_state("domcontentloaded")
+            runs = SandboxRuns(theirs, token, project_id) if invited else SandboxRuns(theirs)
+            theirs.goto(f"{app_frontend.base_url}/dataflow/{project_id}")
+            for node_id, name in made.items():
+                _wait_for_output(theirs, node_id, name, f"{username} opened the dataflow")
+            assert_vega_canvas_rendered(theirs, CHART_ID, timeout=90000)
+            if invited:
+                theirs.locator('[data-curio-room-role="editor"]').wait_for(state="attached", timeout=30000)
+                run_all_and_wait(theirs, timeout_ms=180000)
+                _wait_for_output(theirs, SAYER_ID, REUSED, "After the editor's first Run All")
+            assert runs.stop() == [], f"{username} ran a node that the owner ran and nothing changed since"
+        finally:
+            context.close()

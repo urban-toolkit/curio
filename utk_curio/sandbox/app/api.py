@@ -1234,12 +1234,14 @@ MIN_SWEEP_AGE_MS = 24 * 3600 * 1000
 @require_sandbox_token
 def artifacts_sweep():
     """Delete what the store holds that was made before ``madeBefore``, epoch
-    milliseconds, and no kept run holds (``parsers.forget_made_before``), then
-    the sources of map tiles that are done with, a raster's whose file went
-    among them (``map_tiles.sweep``). The store's connection is held for the
-    first alone, since the second looks at files."""
+    milliseconds, and no kept run holds (``parsers.forget_made_before``), but
+    what the kept sessions ``keep`` lists made, then the sources of map tiles
+    that are done with, a raster's whose file went among them
+    (``map_tiles.sweep``). The store's connection is held for the first alone,
+    since the second looks at files."""
     import time
 
+    from utk_curio.common.kept_sessions import is_kept_session
     from utk_curio.sandbox.app import map_tiles
     from utk_curio.sandbox.util.parsers import forget_made_before
 
@@ -1249,8 +1251,11 @@ def artifacts_sweep():
         abort(400, "madeBefore must be a time in epoch milliseconds")
     if made_before > int(time.time() * 1000) - MIN_SWEEP_AGE_MS:
         abort(400, "the store keeps what it made in the last day")
+    keep = body.get('keep', [])
+    if not isinstance(keep, list) or not all(is_kept_session(session) for session in keep):
+        abort(400, "keep must list the sessions of kept runs")
     with connection_in_use():
-        forgotten = forget_made_before(made_before)
+        forgotten = forget_made_before(made_before, keep)
     return jsonify({'forgotten': forgotten, 'mapTiles': map_tiles.sweep()})
 
 
@@ -1593,6 +1598,16 @@ def _node_input(file_path, data_type):
     return str(file_path)
 
 
+def _output_session():
+    """``{"output_session": <a kept session>}`` when the request names the
+    kept session its output is tagged with, apart from the session it reads
+    its input in (``node_exec._kept_run``), else nothing."""
+    from utk_curio.common.kept_sessions import is_kept_session
+
+    named = request.json.get('output_session')
+    return {'output_session': named} if is_kept_session(named) else {}
+
+
 @app.route('/exec', methods=['POST'])
 @require_sandbox_token
 def exec():
@@ -1612,6 +1627,7 @@ def exec():
     imports_session = request.json.get('imports_session')
     if not isinstance(imports_session, str) or not imports_session:
         imports_session = session_id
+    output_session = _output_session()
     # The wired circles, in circle order: which input_k each value is.
     input_slots = parse_slots(request.json.get('input_slots'))
     save_dataset = request.json.get('save_dataset', True)
@@ -1683,9 +1699,9 @@ def exec():
     package_modules = package_modules_util.shape(request.json.get('package_modules'))
     # {name: {path or session, dataType}}: the inputs that are saved outputs of
     # the run's dataflow, with the file its owner's store holds, or outputs its
-    # owner's runs kept, with the kept session that made them, resolved by the
-    # backend like dataset_paths. Read so when the store has no row for them
-    # that this session may read.
+    # runs kept, with the kept session that made them, resolved by the backend
+    # like dataset_paths. Read so when the store has no row for them that this
+    # session may read.
     saved_paths = shape_saved_paths(request.json.get('saved_paths'))
     # The key /stop ends the run by, for a run that can be stopped.
     stop_key = _stop_key(request.json.get('stop_key'))
@@ -1720,6 +1736,7 @@ def exec():
                 secrets=secrets, collections=collections, media_dir=media_dir, models=models,
                 dataset_formats=dataset_formats, package_modules=package_modules,
                 input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
+                **output_session,
                 **({"library_keys": library_keys} if library_keys else {}),
                 **({"model_weights": model_weights} if model_weights else {}),
                 **({"visitor": True} if visitor else {}),
@@ -1731,6 +1748,7 @@ def exec():
             dataset_paths=dataset_paths, secrets=secrets, collections=collections, media_dir=media_dir,
             models=models, dataset_formats=dataset_formats, package_modules=package_modules,
             input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
+            **output_session,
             **({"model_weights": model_weights} if model_weights else {}),
             **({"tiles": tiles} if tiles else {}),
         )
@@ -1756,8 +1774,9 @@ def exec_js():
     if isinstance(save_dataset, str):
         save_dataset = save_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
     # As /exec takes them: the inputs that are saved or kept outputs of the
-    # run's dataflow.
+    # run's dataflow, and the session of what it makes.
     saved_paths = shape_saved_paths(request.json.get('saved_paths'))
+    output_session = _output_session()
     # As /exec takes them too: the account the run is for, by its storage
     # key, and those whose files it reads for it, the dataflow owner's for
     # a run of an editor she invited. Where each account runs as a system
@@ -1785,7 +1804,7 @@ def exec_js():
             code, _node_input(file_path, data_type), str(node_type), str(data_type), launch_dir,
             session_id=session_id, save_dataset=bool(save_dataset), input_slots=input_slots,
             saved_paths=saved_paths, read_isolation=_read_isolation,
-            user_key=user_key, library_keys=library_keys, visitor=visitor,
+            user_key=user_key, library_keys=library_keys, visitor=visitor, **output_session,
         )
 
     return _reply_when_run('/execJs', node_type, run, key=stop_key)

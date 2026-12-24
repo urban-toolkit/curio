@@ -11,6 +11,10 @@ The backend names, for each such input, the kept session that made it
 (``parsers.shape_saved_paths``). These pin that both execution paths read it
 there: in-process (``/exec``, ``parsers.load_artifact``) and isolated
 (``staging.stage_input``, which stages inputs for a forked child).
+
+A kept run can read its input as its caller too, one on a copy of a dataflow:
+what it makes then goes to the kept session ``output_session`` names, on both
+paths and for a JavaScript node.
 """
 
 import os
@@ -45,14 +49,15 @@ class ExecReadsKeptInputTestCase(unittest.TestCase):
         init_db()
         self.frame = pd.DataFrame({"n": [1, 2, 3], "label": ["a", "b", "c"]})
 
-    def exec_on(self, file_path, data_type, code, saved_paths=None):
-        response = self.client.post("/exec", json={
+    def exec_on(self, file_path, data_type, code, saved_paths=None, *, route="/exec", **more):
+        response = self.client.post(route, json={
             "code": textwrap.indent(code, "    "),
             "file_path": file_path,
             "nodeType": "PYTHON_COMPUTATION",
             "dataType": data_type,
             "session_id": "the-tabs-sign-in",
             "saved_paths": saved_paths or {},
+            **more,
         })
         self.assertEqual(response.status_code, 200, response.data)
         return response.get_json()
@@ -150,6 +155,75 @@ class ExecReadsKeptInputTestCase(unittest.TestCase):
 
         with self.assertRaises(KeyError):
             staging.stage_input(art_id, scratch, session_id="the-tabs-sign-in")
+
+    def copied_output(self):
+        """A saved output a copy of a dataflow came with: its name, the one
+        the original's kept run gave it, and the grant of the copy's own file,
+        given other rows here."""
+        art_id, _session = self.kept_output()
+        path = Path(self._tmp.name) / "copys.parquet"
+        pd.DataFrame({"n": [10, 20]}).to_parquet(path)
+        return art_id, {art_id: {"path": str(path), "dataType": "dataframe"}}
+
+    def made_in(self, session):
+        """The names of what the store holds of *session*."""
+        return parsers.describe_session_artifacts([session])[session]["ids"]
+
+    def test_a_run_on_a_copy_reads_its_file_and_stores_its_output_in_its_kept_session(self):
+        art_id, saved = self.copied_output()
+        session = new_session_id()
+
+        body = self.exec_on(art_id, "dataframe", "return int(input_0['n'].sum())\n", saved, output_session=session)
+
+        made = body["output"]["path"]
+        self.assertEqual((body["stderr"], parsers.load_from_duckdb(made)), ("", 30))
+        self.assertEqual((self.made_in(session), self.made_in("the-tabs-sign-in")), ([made], []))
+
+    def test_so_does_a_javascript_run_and_its_table(self):
+        art_id, saved = self.copied_output()
+        session = new_session_id()
+
+        body = self.exec_on(art_id, "dataframe", "return input_0;\n", saved, route="/execJs", output_session=session)
+
+        self.assertEqual(body["stderr"], "")
+        value, table = body["output"]["path"], body["output"]["dataset"]
+        self.assertEqual(parsers.load_from_duckdb(value), [{"n": 10}, {"n": 20}])
+        self.assertEqual(list(parsers.load_from_duckdb(table)["n"]), [10, 20])
+        self.assertEqual(sorted(self.made_in(session)), sorted([value, table]))
+        self.assertEqual(self.made_in("the-tabs-sign-in"), [])
+
+    def test_so_does_an_isolated_run_and_one_below_a_wrapper_that_names_it(self):
+        """The wrapper is one a run on the copy kept: the node reads the list
+        of what it names."""
+        from utk_curio.sandbox.app import api
+        from utk_curio.sandbox.isolation import runner, supervisor
+        from utk_curio.sandbox.tests.test_autark_outputs_as_input import _ChildHere
+
+        art_id, saved = self.copied_output()
+        wrapper, its_session = self.kept_output(
+            {"dataType": "outputs", "data": [{"path": art_id, "dataType": "dataframe"}]})
+        saved[wrapper] = {"session": its_session}
+        session = new_session_id()
+        config = runner.IsolationConfig(socket_path="no-socket", limits={}, wall_timeout=5)
+
+        with (unittest.mock.patch.object(api, "_isolation_state", (runner.execute_isolated, config)),
+              unittest.mock.patch.object(supervisor, "ZygoteClient", _ChildHere)):
+            ran = [
+                self.exec_on(name, kind, f"return int({table}['n'].sum())\n", saved, output_session=session)
+                for name, kind, table in ((art_id, "dataframe", "input_0"), (wrapper, "dict", "input_0[0]"))
+            ]
+
+        made = [body["output"]["path"] for body in ran]
+        self.assertEqual([body["stderr"] for body in ran], ["", ""])
+        self.assertEqual([parsers.load_from_duckdb(name) for name in made], [30, 30])
+        self.assertEqual((sorted(self.made_in(session)), self.made_in("the-tabs-sign-in")), (sorted(made), []))
+
+    def test_an_output_session_that_is_no_kept_session_is_dropped(self):
+        """No run stores its output as another sign-in's."""
+        body = self.exec_on("", "str", "return 1\n", output_session="someone-elses-sign-in")
+
+        self.assertEqual(self.made_in("the-tabs-sign-in"), [body["output"]["path"]])
+        self.assertEqual(self.made_in("someone-elses-sign-in"), [])
 
 
 if __name__ == "__main__":

@@ -330,11 +330,11 @@ export type AgentChangeKind =
   | "selection"
   | "network";
 
-/** Where an agent's selection took its values from: the asker's own results
- * (`own`), the dataflow's saved output (`saved`), or, in a view whose data
+/** Where an agent's selection took its values from: the dataflow's last
+ * results (`last`), its saved output (`saved`), or, in a view whose data
  * the server does not hold, the owner's agent's values (`unchecked`). Its
- * card's lines say which, and why. */
-export type AgentSelectionSource = "own" | "saved" | "unchecked";
+ * card's lines say which. */
+export type AgentSelectionSource = "last" | "saved" | "unchecked";
 
 export type AgentChangeStatus = "applied" | "undone";
 

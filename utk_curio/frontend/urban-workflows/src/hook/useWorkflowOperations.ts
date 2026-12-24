@@ -1568,8 +1568,8 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         if (dirtyGenerationRef.current === dirtyAtSend) setProjectDirty(false);
     }, [reactFlow]);
 
-    // ``copyOf``: the dataflow the copy is made from, whose saved outputs the
-    // copy gets for each node still showing one.
+    // ``copyOf``: the dataflow the copy is made from, whose results the copy
+    // gets for each node still showing one that it saves.
     const saveAsNewProject = useCallback(async (name: string, copyOf?: string | null) => {
         if (blockGuestSaves) {
             throw new Error("Guest users cannot save projects");

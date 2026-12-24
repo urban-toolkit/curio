@@ -10,8 +10,9 @@ saved gets that saved output, copied from its owner's Data Catalog into the
 copying account's as Duplicate copies one: its files linked, its manifest
 naming the copy's dataflow and node. So the copy reads it after the store
 and the owner have let theirs go. Anyone who may open a dataflow may read its
-saved outputs (``load_shared_project``). Nothing comes from the store, and no
-result the owner's runs kept is copied (#1143).
+saved outputs (``load_shared_project``), and what its runs kept: a result it
+did not save is installed from the store, as a save installs one, but for one
+a person's saved key made, which is theirs alone.
 """
 from __future__ import annotations
 
@@ -74,9 +75,10 @@ def _create(client, token, name, spec, outputs, **extra) -> dict:
     return resp.get_json()
 
 
-def _kept_by(db, project_id, node_id, art_id, session, key):
+def _kept_by(db, project_id, node_id, art_id, session, key, *, private_to=None):
     """*art_id*, made in the kept session *session*, kept for the runs of
-    *project_id*'s owner under the step key *key*."""
+    *project_id*'s owner under the step key *key*, for whoever opens it, or
+    for *private_to* alone."""
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
 
@@ -84,7 +86,7 @@ def _kept_by(db, project_id, node_id, art_id, session, key):
     db.session.add(KeptStepOutput(
         project_id=project_id, node_id=node_id, step_key=key, session_id=session,
         output=json.dumps({"path": art_id, "dataType": "dataframe"}), output_path=art_id,
-        artifact_ids=json.dumps([art_id]), private_to=None, made_by=kept.MADE_BY_OWNER,
+        artifact_ids=json.dumps([art_id]), private_to=private_to, made_by=kept.MADE_BY_OWNER,
         created_at=now, used_at=now,
     ))
     db.session.commit()
@@ -232,28 +234,36 @@ def test_saving_the_copy_leaves_the_owners_files_as_they_were(client, user_and_t
     _reads_both(client, token, copy["id"])
 
 
-def test_a_copy_brings_no_result_the_owners_runs_kept(client, db, user_and_token, bobs):
-    """A newer result kept for a node that saved one, and one kept for a node
-    that saved none, are the owner's alone."""
+def test_a_copy_brings_the_results_the_dataflows_runs_kept(client, db, user_and_token, bobs):
+    """guard, the owner's rule: whoever opens the dataflow reads its results,
+    so a copy brings a newer result kept for a node that saved one, and one
+    kept for a node that saved none, and reads them once the store lets go of
+    Bob's. One his saved key made is his alone, and does not come."""
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
     from utk_curio.common.kept_sessions import new_session_id
 
     alice, token = user_and_token
-    session = new_session_id()
-    newer = _stored(pd.DataFrame({"zone": ["Bob's kept zone"]}), session)
-    unsaved = _stored(pd.DataFrame({"n": [3]}), session)
-    _kept_by(db, bobs.id, "table-node", newer, session, "a" * 64)
-    _kept_by(db, bobs.id, "kept-node", unsaved, session, "b" * 64)
+    made = {}
+    for node, rows, private_to in (
+        ("table-node", {"zone": ["Bob's kept zone"]}, None), ("kept-node", {"zone": ["Bob's unsaved zone"]}, None),
+        ("keyed-node", {"zone": ["Bob's keyed zone"]}, "owner"),
+    ):
+        session = new_session_id()
+        made[node] = _stored(pd.DataFrame(rows), session)
+        _kept_by(db, bobs.id, node, made[node], session, node, private_to=private_to)
     name = "A copy of what Bob's runs kept"
 
     copy = _create(
-        client, token, name, _spec(name, *NODES, "kept-node"),
-        [_ref("table-node", newer), _ref("kept-node", unsaved)], copy_of=bobs.id,
+        client, token, name, _spec(name, *NODES, "kept-node", "keyed-node"),
+        [_ref(node, artifact) for node, artifact in made.items()], copy_of=bobs.id,
     )
 
-    assert _outputs(copy) == []
-    assert _warnings(copy) == {"table-node": MISSING, "kept-node": MISSING}
-    assert _no_dataset_of(alice, copy["id"], "table-node")
-    assert _no_dataset_of(alice, copy["id"], "kept-node")
+    assert (_outputs(copy), _warnings(copy)) == (["kept-node", "table-node"], {"keyed-node": MISSING})
+    assert _no_dataset_of(alice, copy["id"], "keyed-node")
+    _forget_the_store()
+    for node, zone in (("table-node", "Bob's kept zone"), ("kept-node", "Bob's unsaved zone")):
+        rows = client.get(f"/api/datasets/{computed_dataset_id(node, copy['id'])}/preview", headers=auth_headers(token))
+        assert (rows.status_code, zone in rows.get_data(as_text=True)) == (200, True), (node, rows.status_code)
 
 
 def test_a_copy_of_no_dataflow_or_of_a_name_it_did_not_save_brings_nothing(client, user_and_token, bobs):

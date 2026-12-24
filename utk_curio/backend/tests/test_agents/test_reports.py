@@ -60,14 +60,14 @@ REPORT = {"verdict": VERDICT, "findings": FINDINGS, "tried": TRIED}
 #: check of Parcels, whose rows not everyone may see.
 CHECKED = [
     {"nodeId": "chart", "status": "no-output", "title": "Building heights"},
-    {"nodeId": "loop", "source": "own", "rows": 1284, "title": "Loop buildings", "rowsShown": True,
+    {"nodeId": "loop", "source": "last", "rows": 1284, "title": "Loop buildings", "rowsShown": True,
      "checks": [{"check": "height_m above 0", "passed": False, "failing": 3,
                  "failingRows": {"columns": ["building_id"], "rows": [{"building_id": 2231}]}},
                 {"check": "Rows between 1 and 5,000", "passed": True, "count": 1284}]},
-    {"nodeId": "parcels", "source": "own", "rows": 9, "title": "Parcels", "rowsShown": False,
+    {"nodeId": "parcels", "source": "last", "rows": 9, "title": "Parcels", "rowsShown": False,
      "checks": [{"check": "parcel_id values are unique", "passed": False, "failing": 2,
                  "failingRows": {"columns": ["parcel_id"], "rows": [{"parcel_id": 41}, {"parcel_id": 41}]}}]},
-    {"nodeId": "loop", "source": "own", "rows": 1284, "title": "Loop buildings", "rowsShown": True,
+    {"nodeId": "loop", "source": "last", "rows": 1284, "title": "Loop buildings", "rowsShown": True,
      "checks": [{"check": "height_m above 0", "passed": False, "failing": 2,
                  "failingRows": {"columns": ["building_id"], "rows": [{"building_id": 3107}]}}]},
 ]
@@ -254,12 +254,12 @@ def test_the_report_holds_what_the_turn_checked_and_tried_beside_what_its_model_
                      FINDINGS[2]],
         "checks": [
             {"nodeId": "chart", "title": "Building heights", "status": "no-output", "checks": []},
-            {"nodeId": "loop", "title": "Loop buildings", "source": "own", "rows": 1284, "checks": [
+            {"nodeId": "loop", "title": "Loop buildings", "source": "last", "rows": 1284, "checks": [
                 {"check": "height_m above 0", "passed": False, "failing": 2,
                  "failingRows": {"columns": ["building_id"], "rows": [{"building_id": 3107}]}},
                 {"check": "Rows between 1 and 5,000", "passed": True, "count": 1284},
             ]},
-            {"nodeId": "parcels", "title": "Parcels", "source": "own", "rows": 9, "checks": [
+            {"nodeId": "parcels", "title": "Parcels", "source": "last", "rows": 9, "checks": [
                 {"check": "parcel_id values are unique", "passed": False, "failing": 2, "rowsLeftOut": True},
             ]},
         ],

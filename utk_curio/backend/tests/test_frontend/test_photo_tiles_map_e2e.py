@@ -264,7 +264,7 @@ def _data_catalog(backend: str, token: str) -> set[str]:
 
 def _play_and_save(backend: str, token: str, dataflow: str, spec: dict) -> None:
     """Play the nodes that feed the maps of *dataflow*, as its owner's canvas
-    does, and save what they made, which whoever opens the dataflow then reads."""
+    does, and save what they made."""
     outputs = []
     for node in spec["dataflow"]["nodes"]:
         if node["type"] != AUTARK:

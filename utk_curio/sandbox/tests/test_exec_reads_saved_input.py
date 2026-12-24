@@ -24,6 +24,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
+import pytest
 
 from utk_curio.sandbox.app import app
 from utk_curio.sandbox.util import parsers, staging
@@ -130,3 +131,64 @@ class ExecReadsSavedInputTestCase(unittest.TestCase):
         self.assertEqual(spec["kind"], "dataframe")
         staged = pd.read_parquet(scratch / spec["file"])
         self.assertEqual(int(staged["n"].sum()), 6)
+
+
+#: What a JavaScript node returns that is saved as a table, and what a Python
+#: node reads that table as.
+JAVASCRIPT_TABLES = {
+    "rows": ("return [{n: 1}, {n: 2}];", "DataFrame"),
+    "features": (
+        "return {type: 'FeatureCollection', features: [1, 2].map((n) => ({type: 'Feature', properties: {n}, "
+        "geometry: {type: 'Point', coordinates: [n, 0]}}))};",
+        "GeoDataFrame",
+    ),
+}
+
+
+def _output_of(route, code, session_id, **more):
+    """The output of a node of *code*, run by *route* under *session_id*."""
+    body = app.test_client().post(route, json={
+        "code": code, "file_path": "", "nodeType": "node", "dataType": "", "session_id": session_id,
+        "save_dataset": False, **more,
+    }).get_json()
+    assert body["output"]["path"], body["stderr"]
+    return body["output"]
+
+
+@pytest.mark.parametrize("returned", list(JAVASCRIPT_TABLES))
+def test_a_javascript_nodes_saved_table_is_an_input_with_isolation_on_as_with_it_off(
+    read_children, monkeypatch, returned,
+):
+    """What a JavaScript node returned is recorded as the list or dict it is,
+    and the file saved of it holds its rows as a table. Under the next sign-in
+    a Python node and a JavaScript node below it read that table, whether
+    isolation is on or off."""
+    from utk_curio.sandbox.app import api
+
+    code, kind = JAVASCRIPT_TABLES[returned]
+    made = _output_of("/execJs", code, "old-session", save_dataset=True)
+    saved = read_children.folder / "saved.parquet"
+    shutil.copy(read_children.folder / "data" / "artifacts" / f"{made['dataset']}.parquet", saved)
+    its_input = {
+        "file_path": made["dataset"], "dataType": made["dataType"], "input_slots": [0],
+        "saved_paths": {made["dataset"]: {"path": str(saved), "dataType": made["dataType"]}},
+    }
+
+    def run_the_nodes_below():
+        nodes = {
+            "/exec": "    return [type(input_0).__name__, input_0['n'].tolist()]\n",
+            "/execJs": "return input_0;",
+        }
+        return [_output_of(route, node, "next-session", **its_input)["path"] for route, node in nodes.items()]
+
+    isolated = run_the_nodes_below()
+    monkeypatch.setattr(api, "_isolation_state", False)
+    monkeypatch.setenv("CURIO_ISOLATION", "off")
+    in_process = run_the_nodes_below()
+
+    # Read once isolation is off: with it on, this process parses no node's JSON.
+    read_isolated, read_in_process = (
+        [parsers.load_from_duckdb(path) for path in paths] for paths in (isolated, in_process)
+    )
+    assert read_isolated[0] == [kind, [1, 2]]
+    assert read_isolated == read_in_process

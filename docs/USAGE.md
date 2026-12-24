@@ -599,15 +599,16 @@ a node above it. A node run again with nothing changed leaves the outputs below
 it in use.
 
 A code node whose code, inputs, packages and the datasets it reads are those of
-a result you ran it to in the last 7 days, on the same version of Curio, shows
-that result again with **Run All**, without running: its output panel says when
-the result was made. **Run this node** always runs the node. Use it on a node
-whose code reads what can change by itself, such as a web API, the clock, random
-numbers, a file by its URL or a file by a path that is no dataset; the nodes
-below it run again with the next **Run All**. What a node writes elsewhere, such
-as an export, is written again only when the node runs. A node that uses a
-module only a node above it imports fails when that node's result is shown again
-in a new sign-in: import the module in the node itself.
+its last result, however old, or of another from the last 7 days, on the same
+version of Curio, shows that result again with **Run All**, without running,
+whether you, the dataflow's owner or an editor they invited ran it: its output
+panel says when the result was made. **Run this node** always runs the node. Use
+it on a node whose code reads what can change by itself, such as a web API, the
+clock, random numbers, a file by its URL or a file by a path that is no dataset;
+the nodes below it run again with the next **Run All**. What a node writes
+elsewhere, such as an export, is written again only when the node runs. A node
+that uses a module only a node above it imports fails when that node's result is
+shown again in a new sign-in: import the module in the node itself.
 
 On your own dataflow, and on one whose owner invited you to edit it, a run is
 made on the server, so it goes on when you close the tab. A dataflow you never
@@ -624,22 +625,24 @@ saved is saved under its title by its first run.
   below it, in a tab. The tab that started the run runs them by itself;
   otherwise opening the dataflow offers **Finish run**.
 - While a run goes, **Run All** stops it. The run ends before its next node
-  starts; a node already running finishes, and its result is not kept.
+  starts; a node already running finishes, and the next **Run All** shows its
+  result.
 
 A dataflow opened while it runs shows the run going on. Opened afterwards, in
-any browser and after signing in again, your own dataflow shows what you left:
-each node the last result you ran it to, for 7 days, and the charts and maps
-drawn from those results. An Autark map or plot that also loads data or runs a
-pass draws its own last result. No node runs. One whose code, inputs, packages
-or datasets changed since it ran shows its last result without the check mark
-beside its title, and the next run that needs it makes it again. A node with no
-such result shows its saved output, if its **Save output dataset** toggle is on,
-and otherwise waits for a run. A dashboard shows its saved outputs.
+any browser and after signing in again, it shows what was left: each node its
+last result, and the charts and maps drawn from those results. An Autark map or
+plot that also loads data or runs a pass draws its own last result. No node
+runs. One whose code, inputs, packages or datasets changed since it ran shows
+its last result without the check mark beside its title, and the next run that
+needs it makes it again. A node with no such result shows its saved output, if
+its **Save output dataset** toggle is on, and otherwise waits for a run. A
+[dashboard](#dashboards) shows its saved outputs.
 
-An invited editor's runs are the editor's own: their results show on the
-editor's canvas, not the owner's, and the dataflow's saved outputs stay those of
-the owner's runs. Opened afterwards, the dataflow shows the editor the last
-result he ran each node to, for 7 days, as it shows the owner hers.
+A dataflow has one last result of each node, whether its owner or an invited
+editor ran the node, and shows it to everyone who opens the dataflow, by its
+link too. What a node made with a [key of yours](#keys-for-node-code), and what
+was made from it, shows to you alone. The dataflow's saved outputs are those of
+the owner's runs.
 
 Guests, anyone who watches another account's dataflow, and a Curio started with
 `--no-project` run dataflows in the browser, and a run stops when its tab
@@ -2274,16 +2277,12 @@ and *Imagery from this dataflow* when there is neither.
 **First draw.** Curio prepares a large raster the first time a map draws it,
 which takes seconds, or up to 5 minutes for the largest. Meanwhile the node
 shows that it is running, and a dashboard's tile says *Computing...*. After that
-the image opens at once, for everyone who draws the same file. A raster that
-reads its cells from other files, such as a VRT, is prepared once for each
-account.
+the image opens at once, for everyone who draws the same file.
 
-**Who sees it.** A raster shows to everyone who opens the dataflow or its
-dashboard. One that reads its cells from other files shows in the dataflow only
-to those who may open these files. A collection's images show to the dataflow's
-owner and the editors they invited, and, with the map pinned, to everyone who
-opens the dashboard or the dataflow. Anyone else sees the map's other layers,
-and a message that says that pinning the map shows them the images.
+**Who sees it.** The image shows to everyone who opens the dataflow or, with the
+map pinned, its dashboard. An editor's own collection shows there to the editor
+alone until the dataflow's owner adds it to the dataflow. Anyone else sees the
+map's other layers, and a message that says so.
 
 **Limits.**
 
@@ -3003,7 +3002,8 @@ page scrolls.
 A dataflow's dashboard is a page of its own at `/dashboard/<dataflow id>`: the nodes you
 pinned, and nothing else. Anyone with the link can open it. The tiles draw the outputs
 saved with the dataflow, and a tile with none runs the nodes before it on the server when
-the page opens.
+the page opens. A node there whose last result **Run All** would show again
+([Running a dataflow](#running-a-dataflow)) shows it without running.
 
 - **Pin** the nodes to show, with the pin control in each node's header. Pinning saves
   the outputs feeding those nodes to your Data Catalog, which is what the page draws

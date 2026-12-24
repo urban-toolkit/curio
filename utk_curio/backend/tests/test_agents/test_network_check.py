@@ -5,9 +5,9 @@ alice owns a dataflow and invited bob to edit it: a Python node of four
 sidewalks, one of which ends 1.8 m short of another, a Map Editor of hers
 below it and a map of that, its layer written as a chip, beside a map of the
 sidewalks alone, an Autark map that loads its own parks and a chart. The check
-reads the Map Editor's input as the asker's canvas holds it when alice reads
-every dataset it read, else the saved output, with the edits the Map Editor's
-code holds now, before any run. The map and its Map Editor name the same lines.
+reads the Map Editor's input in the dataflow's last result, whoever ran it,
+else in its saved output, with the edits the Map Editor's code holds now,
+before any run. The map and its Map Editor name the same lines.
 
 The answer names lines, their column and their places, and the card everyone
 in the dataflow sees holds the counts alone: no other value of the data is in
@@ -118,7 +118,8 @@ def sandbox(monkeypatch, tmp_path):
         body = kwargs["json"]
         named = body["file_path"]
         names = [named] if isinstance(named, str) else [ref["path"] for ref in named]
-        state["asked"].append({"names": names, "network": body["network"], "account": kwargs.get("account")})
+        state["asked"].append({"names": names, "network": body["network"], "account": kwargs.get("account"),
+                               "owners": kwargs.get("owners")})
         status, answer = state["answers"].get(names[0]) or _map_networks.answered(state["frames"], body, str(tmp_path))
         return _Reply(answer) if status == 200 else _Refusal(status, answer)
 
@@ -211,7 +212,7 @@ def _message(message_id, **named) -> str:
 
 
 def _played(client, flow, table=None, who="alice", node="walks") -> str:
-    """*who*'s play of *node*, their own result: *table*, or the sidewalks."""
+    """*who*'s play of *node*, whose result is *table*, or the sidewalks."""
     name = _play(client, flow.tokens[who], flow.pid, node)
     flow.sandbox["frames"][name] = _walks() if table is None else table
     return name
@@ -219,7 +220,7 @@ def _played(client, flow, table=None, who="alice", node="walks") -> str:
 
 # ── the answer ───────────────────────────────────────────────────────────────
 
-def test_the_owners_map_is_checked_on_her_own_result_with_its_map_editors_edits(app, client, flow):
+def test_the_owners_map_is_checked_on_the_last_result_with_its_map_editors_edits(app, client, flow):
     from utk_curio.backend.app.projects import output_reads
 
     mine = _played(client, flow)
@@ -230,7 +231,7 @@ def test_the_owners_map_is_checked_on_her_own_result_with_its_map_editors_edits(
     answer = json.loads(text)
     [problem] = answer.pop("problems")
     assert answer == {
-        "nodeId": "map", "editor": {"nodeId": "edits", "name": "Mend the walks"}, "source": "own",
+        "nodeId": "map", "editor": {"nodeId": "edits", "name": "Mend the walks"}, "source": "last",
         "layer": "input_0", "key": "segment_id", "selects": "segment_id", "edits": 0, "editsUnmatched": 0,
         "tolerance": 3, "lines": 4, "linesInProblems": 2, "sharedIds": 0, "counts": ONE_END, "openEnds": 0, "next": None}
     assert {key: problem[key] for key in ("n", "kind", "line", "to", "metres")} == {
@@ -513,7 +514,7 @@ def test_a_fix_is_asked_of_the_very_lines_the_check_reads(app, client, flow):
             g.pop("user", None)
 
     assert [(one.feed.node_id, one.editor, one.results.kind, one.answer["layer"]) for one in taken] == [
-        ("edits1", "Edits 1", "own", "input_1")] * 2
+        ("edits1", "Edits 1", "last", "input_1")] * 2
     assert taken[1].answer["editor"] == {"layer": "input_0", "key": "segment_id", "crs": "EPSG:4326", "made": False}
     assert len({tuple(asked["names"]) for asked in flow.sandbox["asked"]}) == 1
     assert misfit.value.text == "edits1, misfit: no-line"
@@ -657,43 +658,45 @@ def test_with_nothing_on_the_server_to_read_it_says_what_to_run(app, client, flo
 
 # ── whose results ────────────────────────────────────────────────────────────
 
-def _bobs(client, db, flow, reads=None) -> str:
-    """bob's play of the sidewalks, three of them; with *reads*, his run on
-    the server that made it, which records what it read."""
-    from utk_curio.backend.app.runs.models import DataflowRun, DataflowRunStep
+def test_the_last_lines_are_checked_for_the_owner_and_an_editor_whoever_ran_them(app, client, flow):
+    """bob ran the sidewalks, three of them, so his agent and alice's check
+    those; once alice ran them after, both check her four."""
+    his = _played(client, flow, _walks(STREETS[:3]), who="bob")
+    of_his = [_answer(app, flow, {"nodeId": "map"}, who=who) for who in ("bob", "alice")]
+    hers = _played(client, flow)
+    of_hers = [_answer(app, flow, {"nodeId": "map"}, who=who) for who in ("bob", "alice")]
 
-    name = _played(client, flow, _walks(STREETS[:3]), who="bob")
-    if reads is not None:
-        run = DataflowRun(project_id=flow.pid, user_id=flow.bob.id, trigger="manual", status="succeeded")
-        db.session.add(run)
-        db.session.flush()
-        db.session.add(DataflowRunStep(run_id=run.id, node_id="walks", output_path=name, status="succeeded",
-                                       reads=json.dumps({"datasets": reads, "collections": []})))
-        db.session.commit()
-    return name
+    assert [(answer["source"], answer["lines"]) for answer in of_his + of_hers] == [("last", 3)] * 2 + [("last", 4)] * 2
+    alices, bobs = str(flow.alice.id), str(flow.bob.id)
+    assert [(asked["names"], asked["account"]) for asked in flow.sandbox["asked"]] == [
+        ([his], bobs), ([his], bobs), ([hers], alices), ([hers], alices)]
 
 
-def test_an_editors_own_lines_are_checked_when_the_owner_reads_what_they_read(app, client, db, flow):
-    his = _bobs(client, db, flow, reads=[])
+def test_lines_the_owner_and_an_editor_ran_are_read_for_the_editors_account(app, client, flow):
+    """Both inputs of a map come in one read. alice ran the first walks and
+    bob the second, so it is made for his account, with the files of hers,
+    and never for hers."""
+    _two_networks(client, flow, edited=())
+    _played(client, flow, _walks(STREETS[:3]), who="bob", node="more")
 
-    answer = _answer(app, flow, {"nodeId": "map"}, who="bob")
+    for who in ("alice", "bob"):
+        assert _answer(app, flow, {"nodeId": "both", "layer": "First walks"}, who=who)["lines"] == 4
 
-    assert (answer["source"], answer["lines"]) == ("own", 3)
-    assert [asked["names"] for asked in flow.sandbox["asked"]] == [[his]]
+    alices, bobs = str(flow.alice.id), str(flow.bob.id)
+    assert [(asked["account"], {*asked["owners"], bobs}) for asked in flow.sandbox["asked"]] == [
+        (bobs, {alices, bobs})] * 2
 
 
-@pytest.mark.parametrize("reads, message_id, named", [
-    (None, "network.own-unknown-no-saved", {}),
-    (["survey_walks"], "network.own-unreadable-no-saved", {"datasets": "survey_walks"}),
-], ids=["what-they-read-is-not-known", "the-owner-does-not-read-it"])
-def test_an_editors_lines_the_owner_may_not_see_give_way_to_the_saved_output(
-    app, client, db, flow, reads, message_id, named,
-):
-    """Everyone in the dataflow reads the card and the agent's words, so bob's
-    own lines are not checked. With no saved output he is told why."""
-    _bobs(client, db, flow, reads)
+def test_lines_a_saved_key_of_an_editors_made_give_way_to_the_saved_output(app, client, flow, monkeypatch):
+    """Everyone in the dataflow reads the card and the agent's words, so the
+    lines a key bob saved made, which he alone reads, are not checked. With no
+    saved output he is told why."""
+    from utk_curio.backend.app.execution import node_exec
+
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"k": "v"})
+    _played(client, flow, _walks(STREETS[:3]), who="bob")
     assert _check(app, flow, {"nodeId": "map"}, who="bob") == (
-        "error", _message(message_id, name="Bob", owner="Alice", **named), [])
+        "error", _message("network.private-no-saved", name="Bob", owner="Alice"), [])
     assert flow.sandbox["asked"] == []
 
     _record_as_saved(flow.key, flow.pid, {"walks": "art-saved"})

@@ -11,6 +11,7 @@ runs. The sandbox is the fake ``test_guest_copy_leaks.py`` plays against.
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 
 import pytest
 
@@ -74,6 +75,21 @@ def test_a_hosted_guests_run_all_reuses_what_their_copy_kept_and_another_guest_r
 
     _request(client, VISITOR_B, example, "a", reuse=True)
     assert sent == ["a", "a"], "a guest's Run All reused what another guest's copy kept"
+
+
+def test_a_hosted_guests_run_all_runs_a_node_again_once_its_result_is_past_its_days(
+    client, example, sent, monkeypatch,
+):
+    """guard: only a dataflow with a row keeps a node's last result past them."""
+    from utk_curio.backend.app.runs import kept
+
+    _request(client, VISITOR_A, example, "a", reuse=True)
+    later = kept.naive_utc_now() + timedelta(days=kept.KEPT_DAYS + 1)
+    monkeypatch.setattr(kept, "naive_utc_now", lambda: later)
+
+    _request(client, VISITOR_A, example, "a", reuse=True)
+
+    assert sent == ["a", "a"]
 
 
 def test_a_hosted_guests_play_runs_though_their_copy_kept_its_output(client, example, sent):

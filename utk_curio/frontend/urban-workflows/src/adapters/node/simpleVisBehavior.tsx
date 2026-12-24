@@ -10,6 +10,7 @@ import type { IInteraction } from '../../providers/flow/flowTypes';
 import { useFlowContext } from '../../providers/FlowProvider';
 import { useAgentsDataflowId } from '../../providers/agents/useAgentsDataflowId';
 import { useToastContext } from '../../providers/ToastProvider';
+import { openDataflowId } from '../../services/dataflowReads';
 import { refusalIn } from '../../services/refusedReads';
 import { formatDate, mapTypes } from '../../utils/formatters';
 import { ICodeDataContent } from '../../types';
@@ -288,8 +289,9 @@ export const useSimpleVisBehavior: NodeBehaviorHook = (data, nodeState) => {
   dataRef.current = data;
   // The dataflow the cards read a collection's files through, as the canvas's
   // Data Catalog lists them (`useAgentsDataflowId`): on an invited editor's
-  // canvas, the owner's, whose collections the editor's runs load.
-  const dataflowId = useAgentsDataflowId();
+  // canvas, the owner's, whose collections the editor's runs load. For anyone
+  // else, the one the page opened, whose results the cards show.
+  const dataflowId = useAgentsDataflowId() ?? openDataflowId();
   const { showToast } = useToastContext();
   // The read of the input that arrived last, until it ends: what a run that
   // asks the view waits for (`untilHandedOn`, below).

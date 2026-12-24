@@ -3,9 +3,8 @@ fixed list on the whole of what a node made, as the person who asked sees it.
 
 alice owns a dataflow, a Python node of buildings feeding a chart, beside an
 Autark map that loads its own parks, and invited bob to edit it. Each check
-runs on the whole stored table the asker's canvas shows: their own last
-result, else the dataflow's saved output, never another person's, so bob's
-agent checks his own result or the saved output, never alice's. Each answers
+runs on the whole stored table the asker's canvas shows: the dataflow's last
+result, whichever of them ran it, else its saved output. Each answers
 passed or failed in words that say what it checked, with how many rows fail
 it and the first five of them, holding none of the asker's saved keys. A
 node only a browser runs, and one with no output, are named, and nothing is
@@ -197,7 +196,7 @@ def _ids(result) -> list:
     return [row["building_id"] for row in result["failingRows"]["rows"]]
 
 
-def test_each_check_runs_over_the_whole_of_the_askers_own_result(app, client, flow):
+def test_each_check_runs_over_the_whole_of_the_last_result(app, client, flow):
     from utk_curio.backend.app.projects import output_reads
 
     mine = _play(client, flow.tokens["alice"], flow.pid, "heights")
@@ -207,7 +206,7 @@ def test_each_check_runs_over_the_whole_of_the_askers_own_result(app, client, fl
 
     assert status == "ok", text
     record = json.loads(text)
-    assert (record["nodeId"], record["source"], record["rows"]) == ("heights", "own", 30)
+    assert (record["nodeId"], record["source"], record["rows"]) == ("heights", "last", 30)
     found = record["checks"]
     assert found[0] == {"check": _message("node-check.said-column", column="height_m"), "passed": True}
     assert found[1] == {"check": _message("node-check.said-column", column="height"), "passed": False,
@@ -243,8 +242,8 @@ def test_each_check_runs_over_the_whole_of_the_askers_own_result(app, client, fl
     assert flow.sandbox["asked"] == [{"name": mine, "body": {"checks": EVERY_CHECK},
                                       "account": output_reads.reader_account(flow.alice, flow.pid)}]
     assert flow.sandbox["other"] == []
-    # Kept for the report, whose card everyone in the dataflow sees: alice
-    # owns the dataflow, so the rows her own result fails may show there.
+    # Kept for the report, whose card everyone in the dataflow sees: they all
+    # read this result, so the rows that fail may show there.
     assert loop_ctx["nodeChecks"] == [{**record, "title": "Heights", "rowsShown": True}]
 
 
@@ -280,56 +279,50 @@ def test_a_saved_key_in_a_failing_row_comes_back_redacted(app, client, flow):
     assert f"«redacted:{name}»" in low["failingRows"]["rows"][0]["name"]
 
 
-def test_an_editors_agent_checks_his_own_result_and_never_the_owners(app, client, flow):
-    """alice's result holds three buildings 0 m high, bob's none: each
-    asker's agent checks what their own canvas shows."""
-    hers = _play(client, flow.tokens["alice"], flow.pid, "heights")
-    his = _play(client, BOB_TOKEN, flow.pid, "heights")
-    flow.sandbox["frames"][hers] = _buildings()
-    flow.sandbox["frames"][his] = _buildings(zero_high=())
+def test_an_agent_checks_the_last_result_whoever_ran_it(app, client, flow):
+    """alice's result holds three buildings 0 m high, and bob's agent checks
+    it; bob's, which he runs after, holds none, and alice's agent checks that
+    one. Each is read for the account whose run made it."""
     above_zero = {"nodeId": "heights", "checks": [{"check": "range", "column": "height_m", "above": 0}]}
-
+    hers = _play(client, flow.tokens["alice"], flow.pid, "heights")
+    flow.sandbox["frames"][hers] = _buildings()
     bobs = _answer(app, flow, above_zero, who="bob")
+    his = _play(client, BOB_TOKEN, flow.pid, "heights")
+    flow.sandbox["frames"][his] = _buildings(zero_high=())
     alices = _answer(app, flow, above_zero)
 
-    assert (bobs["source"], bobs["checks"][0]["passed"]) == ("own", True)
-    assert (alices["source"], alices["checks"][0]["passed"], alices["checks"][0]["failing"]) == ("own", False, 3)
-    assert [asked["name"] for asked in flow.sandbox["asked"]] == [his, hers]
+    assert (bobs["source"], bobs["checks"][0]["passed"], bobs["checks"][0]["failing"]) == ("last", False, 3)
+    assert (alices["source"], alices["checks"][0]["passed"]) == ("last", True)
+    assert [(asked["name"], asked["account"]) for asked in flow.sandbox["asked"]] == [
+        (hers, str(flow.alice.id)), (his, str(flow.bob.id))]
 
 
-def test_the_rows_a_check_fails_show_to_everyone_only_as_view_select_picks_rows_for_everyone(
+def test_the_rows_a_check_fails_show_to_everyone_but_those_of_a_result_an_editors_key_made(
         app, client, flow, monkeypatch):
     """The report's card, which everyone in the dataflow sees, shows the rows
-    a check fails as view.select picks rows for everyone: those of the
-    owner's own result, and of the saved output, but those of an editor's
-    own result only when the owner reads every dataset it read. bob played
-    his result in his tab, so no run on the server says what it read."""
-    from utk_curio.backend.app.agents.application import node_outputs
-    from utk_curio.backend.app.projects import output_reads
+    a check fails as view.select picks rows for everyone: those of a result
+    they all read, and of one a saved key of the owner's made, but not those
+    of one a saved key of an editor's made, which he alone reads."""
+    from utk_curio.backend.app.execution import node_exec
 
-    hers = _play(client, flow.tokens["alice"], flow.pid, "heights")
-    his = _play(client, BOB_TOKEN, flow.pid, "heights")
-    flow.sandbox["frames"][hers] = _buildings()
-    flow.sandbox["frames"][his] = _buildings()
     above_zero = {"nodeId": "heights", "checks": [{"check": "range", "column": "height_m", "above": 0}]}
 
-    _status, _text, alices = _check(app, flow, above_zero)
-    _status, _text, bobs = _check(app, flow, above_zero, who="bob")
-    monkeypatch.setattr(node_outputs, "owner_reads", lambda *args: (True, ()))
-    _status, _text, read_by_alice = _check(app, flow, above_zero, who="bob")
+    def checked_by(who, plays=None) -> dict:
+        if plays:
+            flow.sandbox["frames"][_play(client, flow.tokens[plays], flow.pid, "heights")] = _buildings()
+        return _check(app, flow, above_zero, who=who)[2]["nodeChecks"][0]
 
-    assert [ctx["nodeChecks"][0]["source"] for ctx in (alices, bobs, read_by_alice)] == ["own"] * 3
-    assert [ctx["nodeChecks"][0]["rowsShown"] for ctx in (alices, bobs, read_by_alice)] == [True, False, True]
+    everyones = [checked_by("alice", plays="alice"), checked_by("bob")]
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"k": "v"})
+    keyed = [checked_by("alice", plays="alice"), checked_by("bob", plays="bob")]
+
+    assert [kept["source"] for kept in (*everyones, *keyed)] == ["last"] * 4
+    assert [kept["rowsShown"] for kept in (*everyones, *keyed)] == [True, True, True, False]
     # The model reads the rows either way: only the card everyone sees leaves them out.
-    assert _ids(bobs["nodeChecks"][0]["checks"][0]) == list(ZERO_HIGH)
-    saved = output_reads.OutputRead(file_name="art-saved", session="read-1", saved_path="saved", own=False)
-    found = node_outputs.ToRead(None, flow.bob, flow.pid, (saved,), {})
-    assert node_outputs.shown_to_everyone(found, saved, user_key=flow.key, project_id=flow.pid)
+    assert _ids(keyed[1]["checks"][0]) == list(ZERO_HIGH)
 
 
-def test_with_no_result_of_his_own_an_editors_agent_checks_the_saved_output_not_the_owners(app, client, flow):
-    hers = _play(client, flow.tokens["alice"], flow.pid, "heights")
-    flow.sandbox["frames"][hers] = _buildings()
+def test_with_no_last_result_an_agent_checks_the_saved_output(app, client, flow):
     _record_as_saved(flow.key, flow.pid, {"heights": "art-saved"})
     flow.sandbox["frames"]["art-saved"] = _buildings(zero_high=())
 
@@ -346,7 +339,7 @@ def test_a_chart_is_checked_on_the_data_it_is_given(app, client, flow):
 
     record = _answer(app, flow, {"nodeId": "chart", "checks": [{"check": "rows", "min": 1}]})
 
-    assert (record["nodeId"], record["source"], record["rows"]) == ("chart", "own", 30)
+    assert (record["nodeId"], record["source"], record["rows"]) == ("chart", "last", 30)
     assert [asked["name"] for asked in flow.sandbox["asked"]] == [mine]
 
 

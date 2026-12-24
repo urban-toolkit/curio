@@ -1,5 +1,6 @@
 """The runs' folders an account's saved outputs record, opened to the runs of
-the editors it invited.
+the editors it invited, and those the results of a dataflow name, opened to
+a run of another of its members that reads them (:func:`open_to_a_run`).
 
 Where each account runs as a system account of its own
 (``sandbox/isolation/accounts.py``), what a run derives in its run's folder
@@ -176,6 +177,25 @@ def open_to_invited_editors(data_path, folders) -> int:
         )
         _open_again(key)
     return opened or 0
+
+
+def open_to_a_run(keys, folders) -> list:
+    """The accounts among *keys*, the storage keys of a dataflow's members,
+    whose media folders hold one of the runs' folders *folders*, which the
+    rows of a run's inputs name, each opened to its account's group as a save
+    opens it (:func:`_open`): the run carries those groups
+    (``node_exec.library_keys_of``), so it opens the files of a result
+    another member's run made by their paths. None where node code does not
+    run as a system account of its own. What it cannot open is left as it
+    is, and the run then says what it could not read."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.sandbox.isolation import exec_folders
+
+    uids = {key: _account_uid(key) for key in keys}
+    held = media_dirs.holders([key for key, uid in uids.items() if uid is not None], folders)
+    for key, names in held.items():
+        _open(key, uids[key], names, exec_folders.Sweep())
+    return list(held)
 
 
 def _open_again(key) -> None:

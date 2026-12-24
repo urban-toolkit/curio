@@ -36,6 +36,7 @@ from utk_curio.backend.app.datasets.domain.layer_group import (
     build_layer_group_item,
     collapse_layer_groups,
     group_of,
+    in_the_shared_catalog,
     layer_group_execution_format,
     members_of,
 )
@@ -604,7 +605,8 @@ class CatalogListing:
         owner's store resolves there first, before the editor's own index: a
         dataset of the editor's the owner added to her dataflow is her copy of
         it, under its own id (``editor_requests.apply``), which his runs read
-        as hers do.
+        as hers do. What the shared catalog holds resolves there for both, so
+        one of them reuses what the other's run made of it.
         """
         if not dataset_ids:
             return {}
@@ -633,7 +635,10 @@ class CatalogListing:
                 if formats is not None:
                     formats[dataset_id] = execution_format(item)
 
-        owners = self._listed_from_the_owners_store(dataflow_id)
+        owners = {
+            dataset_id: item for dataset_id, item in self._listed_from_the_owners_store(dataflow_id).items()
+            if not in_the_shared_catalog(item)
+        }
         for dataset_id in dataset_ids:
             if dataset_id in owners:
                 resolve(dataset_id, owners[dataset_id])

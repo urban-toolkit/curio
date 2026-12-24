@@ -63,8 +63,8 @@ VISITORS = NO_ACCOUNT + 1
 LAST = 35_554_431
 
 #: The most accounts whose files one run reads besides its own: those of
-#: the dataflow's owner, for a run of an editor she invited
-#: (``supervisor.library_keys``).
+#: the dataflow's owner, for a run of an editor she invited, and of the
+#: members whose files its inputs name (``supervisor.library_keys``).
 MAX_OWNERS = 4
 
 

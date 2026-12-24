@@ -30,7 +30,7 @@
     {
       "id": 3,
       "prompt": "Select the 3 zip codes with the most vegetated roof area in the bar chart.",
-      "expected_output": "A view.select call on the bar chart with top: the 3 rows with the largest VEGETATED_SQFT; the answer says which data the rows came from and why, as the result says, and types no zip code it did not read.",
+      "expected_output": "A view.select call on the bar chart with top: the 3 rows with the largest VEGETATED_SQFT; the answer says which data the rows came from, as the result says, and types no zip code it did not read.",
       "assertions": [
         "The answer calls view.select on node b601d363-50fd-4209-bee2-9997dcb050f3 with top over VEGETATED_SQFT, n 3 and the largest values.",
         "The answer says which data the selected rows came from, as the call's result says, or why the call was refused.",

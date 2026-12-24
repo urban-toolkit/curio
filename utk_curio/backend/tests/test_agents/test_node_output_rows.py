@@ -5,8 +5,8 @@ heights feeding a chart whose point selection names its rows by
 ``building_id``, and bob invited to edit it. A call that names ``where``,
 ``top``, ``values`` or ``selected`` gives how many rows match and at most 50
 of them, each with its position in the output and its cells, read from the
-output the read of its summary reads: the asker's own result, else the
-dataflow's saved output. ``values`` reads the column the call names, or a
+output the read of its summary reads: the dataflow's last result, whoever ran
+it, else its saved output. ``values`` reads the column the call names, or a
 view's key field; ``selected``, the agents' selection in a view. A saved key
 in a cell or in a column's name comes back redacted; the rows past what a
 result holds are named by their positions, and a read past the byte cap
@@ -95,13 +95,13 @@ def _column(found: dict, name: str) -> list:
 
 
 def test_where_top_values_and_selected_each_give_the_count_and_the_rows_at_their_positions(client, flow, script):
-    """alice's own result holds 30 buildings, the 21 from the tenth on 250 m
+    """alice's result holds 30 buildings, the 21 from the tenth on 250 m
     high. Each way of naming rows gives how many match and the rows
     themselves, each at its position in the output, from 0."""
     _alices_result(client, flow)
 
     where = _rows(client, flow, flow.token, script, TALL)
-    assert (where["nodeId"], where["source"], where["count"]) == ("heights", "own", 21)
+    assert (where["nodeId"], where["source"], where["count"]) == ("heights", "last", 21)
     assert where["asked"] == {"where": TALL["where"]}
     assert _positions(where) == list(range(9, 30)) and _column(where, "building_id") == list(range(10, 31))
     assert where["rows"][0]["cells"]["name"] == "b10" and "notShown" not in where
@@ -130,7 +130,7 @@ def test_where_top_values_and_selected_each_give_the_count_and_the_rows_at_their
 
 
 def test_a_map_whose_layer_is_a_chip_reads_the_rows_the_layer_draws(client, flow, script):
-    """A tab reads the layer by its input's table, alice's own result, so the
+    """A tab reads the layer by its input's table, alice's result, so the
     rows of the agent's selection in the map, and those of values of its key
     field, are read from it."""
     mine = _alices_result(client, flow)
@@ -139,7 +139,7 @@ def test_a_map_whose_layer_is_a_chip_reads_the_rows_the_layer_draws(client, flow
 
     selected = _rows(client, flow, flow.token, script, {"nodeId": "map", "selected": True})
     assert (selected["count"], _positions(selected), _column(selected, "building_id")) == (2, [9, 10], [10, 11])
-    assert (selected["source"], selected["asked"]) == ("own", {"selected": {"column": "building_id", "values": 2}})
+    assert (selected["source"], selected["asked"]) == ("last", {"selected": {"column": "building_id", "values": 2}})
 
     keyed = _rows(client, flow, flow.token, script, {"nodeId": "map", "values": [12]})
     assert (keyed["count"], _positions(keyed)) == (1, [11])
@@ -162,7 +162,7 @@ def test_a_selection_in_one_of_two_chips_of_one_table_is_read_back(client, flow,
 
 
 def test_a_top_whose_cut_falls_in_a_tie_says_how_many_rows_past_it_tie_and_where(client, flow, script):
-    """alice's own result holds 9 buildings 150 m high: the 3 smallest are 3
+    """alice's result holds 9 buildings 150 m high: the 3 smallest are 3
     of them, and the 6 past the cut, as high, are left out by their order
     alone. The read says so: the value, how many rows past the cut hold it,
     and their positions. A cut between two values says nothing more."""
@@ -209,14 +209,14 @@ def test_at_most_50_rows_and_the_rest_past_what_a_result_holds_named_by_their_po
     assert "note_59" not in long["rows"][0]["cells"]
 
 
-def test_a_saved_key_in_a_cell_and_in_a_columns_name_comes_back_redacted(client, db, flow, script):
+def test_a_saved_key_in_a_cell_and_in_a_columns_name_comes_back_redacted(client, flow, script):
     import pandas as pd
 
     from utk_curio.backend.app.users.connection_keys import default_store
 
     name, host, value = BOB_KEY
     default_store().put(str(flow.bob.id), name, host, value, "query:key")
-    his = _bobs_result(client, db, flow)
+    his = _bobs_result(client, flow)
     flow.sandbox["frames"][his] = pd.DataFrame({
         "building_id": [1, 2], "height_m": [250.0, 150.0],
         "source": [f"https://{host}/v1?key={value}", "plain"], f"by {value}": ["x", "y"],
@@ -244,23 +244,25 @@ def test_a_columns_name_and_a_value_are_never_read_as_sql(client, flow, script):
     assert len(flow.sandbox["frames"][name]) == 30
 
 
-def test_each_asker_reads_the_rows_of_their_own_result_else_the_saved_outputs(client, db, flow, script):
-    """bob, an editor, reads the saved output's rows before he runs the node,
-    then his own; alice reads hers. Each read is made for its asker's account."""
+def test_each_asker_reads_the_rows_of_the_last_result_else_the_saved_outputs(client, flow, script):
+    """bob, an editor, reads the saved output's rows before anyone ran the
+    node; once he ran it he and alice read his, and hers once she ran it
+    after. Each read is made for the account whose run made the result, and
+    the owner's for a saved output, whoever asks."""
     from utk_curio.backend.app.projects import output_reads
 
     saved = _saved(flow)
     before = _rows(client, flow, BOB_TOKEN, script, TALL)
-    his = _bobs_result(client, db, flow)
-    after = _rows(client, flow, BOB_TOKEN, script, TALL)
+    his = _bobs_result(client, flow)
+    of_his = [_rows(client, flow, token, script, TALL) for token in (BOB_TOKEN, flow.token)]
     hers = _alices_result(client, flow)
-    alices = _rows(client, flow, flow.token, script, TALL)
+    of_hers = [_rows(client, flow, token, script, TALL) for token in (BOB_TOKEN, flow.token)]
 
-    assert [(found["source"], found["count"]) for found in (before, after, alices)] == [
-        ("saved", 21), ("own", 7), ("own", 21)]
-    assert [match["name"] for match in flow.sandbox["matches"]] == [saved, his, hers]
-    assert flow.sandbox["matches"][1]["account"] == output_reads.reader_account(flow.bob, flow.pid)
-    assert flow.sandbox["matches"][2]["account"] == output_reads.reader_account(flow.alice, flow.pid)
+    assert [(found["source"], found["count"]) for found in (before, *of_his, *of_hers)] == [
+        ("saved", 21), ("last", 7), ("last", 7), ("last", 21), ("last", 21)]
+    assert [match["name"] for match in flow.sandbox["matches"]] == [saved, his, his, hers, hers]
+    bobs, alices = (output_reads.reader_account(person, flow.pid) for person in (flow.bob, flow.alice))
+    assert [match["account"] for match in flow.sandbox["matches"]] == [alices, bobs, bobs, alices, alices]
 
 
 def test_rows_past_the_byte_cap_read_nothing(client, flow, script, monkeypatch):

@@ -209,6 +209,7 @@ def execute_isolated(
     model_weights=None,
     visitor=False,
     tiles=None,
+    output_session=None,
 ):
     """Run one node in an isolated child. Returns the standard response dict.
 
@@ -217,7 +218,8 @@ def execute_isolated(
 
     *imports_session* is the session the code's top-level imports are
     remembered under for the nodes after it (#158), *session_id* when not
-    given, as in process.
+    given, as in process, and *output_session* the one its output is stored
+    under, *session_id* when not given.
 
     *launch_dir* is the fallback working directory, matching the in-process
     path's ``cwd``. Positional and third-from-last so this signature lines up
@@ -427,7 +429,7 @@ def execute_isolated(
         )
         try:
             art_id = _persist_output(
-                descriptor, node_type=node_type, session_id=session_id,
+                descriptor, node_type=node_type, session_id=output_session or session_id,
                 exec_uid=run_uid, art_id=art_id,
             )
         except TableNotWritten as unwritten:

@@ -589,7 +589,7 @@ def test_a_report_card_reaches_the_grader_as_part_of_the_reply():
         "type": "report", "verdict": "Not right: 1 problem",
         "findings": [{"kind": "problem", "title": "Top zip codes keeps the zip codes with the least green roof.",
                       "evidence": "`top.sort_values(by='VEGETATED_SQFT', ascending=True)`"}],
-        "checks": [{"nodeId": "roofs-top-zips", "title": "Top zip codes", "source": "own", "rows": 10, "checks": [
+        "checks": [{"nodeId": "roofs-top-zips", "title": "Top zip codes", "source": "last", "rows": 10, "checks": [
             {"check": "VEGETATED_SQFT above 1,000", "passed": False, "failing": 2, "failingRows": {
                 "columns": ["VEGETATED_SQFT", "ZIP"], "rows": [{"VEGETATED_SQFT": 12, "ZIP": "60601"},
                                                                {"VEGETATED_SQFT": 40, "ZIP": "60602"}]}}]}],

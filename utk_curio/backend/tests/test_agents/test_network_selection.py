@@ -29,7 +29,6 @@ from utk_curio.backend.tests.test_agents.test_network_check import (  # noqa: F4
     WALKS,
     _answer,
     _attached,
-    _bobs,
     _join,
     _message,
     _played,
@@ -55,9 +54,9 @@ def _select(client, flow, script, attached, who="alice", **params) -> dict:  # n
     return _turn(client, flow, script, attached, ("view.select", params), "Done.", who=who)
 
 
-def _picked(source="own", name="Alice", field="segment_id", **said) -> str:
+def _picked(source="last", field="segment_id", **said) -> str:
     """The first line of a card: how many lines, of which problems."""
-    where = _message("view-select.source-own", name=name) if source == "own" else _message("view-select.source-saved")
+    where = _message("view-select.source-last") if source == "last" else _message("view-select.source-saved")
     return _message("view-select.picked-problems", source=where, field=field, **said)
 
 
@@ -76,11 +75,10 @@ def test_the_lines_in_problems_are_selected_with_no_id_in_the_call(app, client, 
 
     assert {key: card[key] for key in ("kind", "tool", "nodeId", "view", "field", "count", "source", "status", "summary")} == {
         "kind": "selection", "tool": "view.select", "nodeId": "map", "view": "*", "field": "segment_id", "count": 3,
-        "source": "own", "status": "applied", "summary": _message("view-select.summary", count="3", view="Walks map")}
+        "source": "last", "status": "applied", "summary": _message("view-select.summary", count="3", view="Walks map")}
     assert card["lines"] == [
         _picked(count="3", tolerance=3, values='"s1", "s2", "s4"',
                 counts="ends that stop short: 1, parts cut off from the rest: 1"),
-        _message("view-select.why-owner", name="Alice"),
         _message("view-select.shown-all", name="Alice", count="3"),
         _message("view-select.tags-stay", name="Alice"),
     ]
@@ -300,8 +298,7 @@ def test_a_map_that_selects_by_another_column_takes_the_values_its_lines_hold(cl
 
     flow.sandbox["frames"][mine] = _walks(block=["a", None, None, "c"])
     said = _refused(_select(client, flow, script, attached, **asked), script)
-    assert _message("view-select.none-match", source=_message("view-select.source-own", name="Alice"),
-                    view="Plain map") in said
+    assert _message("view-select.none-match", source=_message("view-select.source-last"), view="Plain map") in said
 
 
 # ── refusals ─────────────────────────────────────────────────────────────────
@@ -382,10 +379,27 @@ def test_lines_that_a_check_cannot_read_are_refused_in_its_words(client, flow, s
 
 # ── whose lines, and what is said of them ────────────────────────────────────
 
-def test_an_editors_selection_is_of_the_saved_lines_and_says_how_many_his_view_shows(client, db, flow, script):  # noqa: F811
-    """What bob's own run read is not known, so everyone's selection is of the
-    saved output's lines. His own three lines hold two of them."""
-    _bobs(client, db, flow)
+def test_the_last_lines_are_selected_for_the_owner_and_an_editor_whoever_ran_them(client, flow, script):  # noqa: F811
+    """bob ran the sidewalks, three of them, so his agent and alice's select in
+    those; once alice ran them after, both select in hers."""
+    attached = _attached(client, flow)
+    for runner, streets, lines in (("bob", STREETS[:3], ["s1", "s2"]), ("alice", TWO_KINDS, ["s1", "s2", "s4"])):
+        _played(client, flow, _walks(streets), who=runner)
+        for who, name in (("bob", "Bob"), ("alice", "Alice")):
+            card = _card(_select(client, flow, script, attached, who=who, nodeId="map", problems={}))
+            assert (card["source"], _held(flow, "map")["*"]["values"]) == ("last", lines)
+            assert card["lines"][1] == _message("view-select.shown-all", name=name, count=str(len(lines)))
+
+
+def test_lines_a_saved_key_of_an_editors_made_give_way_to_the_saved_ones_and_it_says_how_many_his_view_shows(
+    client, flow, script, monkeypatch,  # noqa: F811
+):
+    """A key bob saved made his lines, which he alone reads, so everyone's
+    selection is of the saved output's lines. His own three hold two of them."""
+    from utk_curio.backend.app.execution import node_exec
+
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"k": "v"})
+    _played(client, flow, _walks(STREETS[:3]), who="bob")
     _record_as_saved(flow.key, flow.pid, {"walks": "art-saved"})
     flow.sandbox["frames"]["art-saved"] = _walks(TWO_KINDS)
 
@@ -395,7 +409,7 @@ def test_an_editors_selection_is_of_the_saved_lines_and_says_how_many_his_view_s
     assert card["lines"][:3] == [
         _picked("saved", count="3", tolerance=3, values='"s1", "s2", "s4"',
                 counts="ends that stop short: 1, parts cut off from the rest: 1"),
-        _message("view-select.why-unknown", name="Bob"),
+        _message("view-select.why-private", name="Bob"),
         _message("view-select.shown-some", name="Bob", shown="2", count="3")]
 
 

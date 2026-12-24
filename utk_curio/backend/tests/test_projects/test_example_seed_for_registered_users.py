@@ -157,6 +157,23 @@ def test_guest_ids_are_unchanged(app, db, shared_guest):
         assert _example_id(stem, alice) != _example_id(stem, shared_guest)
 
 
+def test_an_accounts_example_ids_are_its_deployments_own(app, db, user_and_token, shared_guest, monkeypatch):
+    """An account's copy takes its id from this deployment's key too
+    (``signed_links.link_secret``); the shared guest's is every
+    deployment's."""
+    from utk_curio.backend.app.projects import seed
+
+    user, _ = user_and_token
+    key = _shipped_keys()[0]
+    accounts, guests = [], []
+    for secret in (b"one deployment", b"another deployment"):
+        monkeypatch.setattr(seed, "link_secret", lambda secret=secret: secret)
+        accounts.append(_example_id(key, user))
+        guests.append(_example_id(key, shared_guest))
+
+    assert (len(set(accounts)), len(set(guests))) == (2, 1)
+
+
 def test_seed_is_idempotent(app, db, user_and_token):
     user, _ = user_and_token
 

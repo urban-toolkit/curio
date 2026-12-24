@@ -158,10 +158,13 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
     The parent parses no table here: a frame's kind is the data type the
     manifest records, and its decode metadata the ``.decode.json`` beside it,
     which holds what a row's ``value_json`` holds but the name of a geo
-    table's coordinate system. Raises ``KeyError`` for a file that is not
-    there, or that this cannot stage, so the caller falls back as it does for
-    a missing artifact, and ``reads.ReadRefused`` for compressed JSON that
-    holds more than the limit or cannot be decompressed, in words.
+    table's coordinate system. What the manifest records as a list or dict is
+    what its file holds (``parsers.saved_output_kind``), as in the server's
+    process: the rows a JavaScript node returned are saved as their table.
+    Raises ``KeyError`` for a file that is not there, or that this cannot
+    stage, so the caller falls back as it does for a missing artifact, and
+    ``reads.ReadRefused`` for compressed JSON that holds more than the limit
+    or cannot be decompressed, in words.
     """
     scratch_dir = Path(scratch_dir)
     path = Path(saved["path"])
@@ -170,6 +173,8 @@ def stage_saved_output(saved, scratch_dir, *, name, slot="in", read_as=None, nam
     if path.name == "bundle.json":
         return _stage_saved_bundle(path, scratch_dir, name=name, slot=slot, names=names)
     kind = str(saved.get("dataType") or "").strip().lower()
+    if kind in _SAVED_JSON_KINDS:
+        kind = parsers.saved_output_kind(path)
     return _stage_saved_file(path, kind, scratch_dir, name=name, slot=slot, read_as=read_as, names=names)
 
 
@@ -306,8 +311,8 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
     not collide. Recurses for container kinds, extending the prefix as it goes.
     An artifact this session's store cannot serve that is a saved output of
     the run's dataflow (*saved_paths*) is staged from its own file
-    (:func:`stage_saved_output`); one the owner's runs kept is staged from the
-    store under the kept session that made it, its parts too.
+    (:func:`stage_saved_output`); one the dataflow's runs kept is staged from
+    the store under the kept session that made it, its parts too.
 
     *read_as* says how the child reads a stored list or dict, by the rule the
     in-process path follows (``stored_inputs.read_stored``): as a node's one

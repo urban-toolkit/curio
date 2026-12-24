@@ -185,6 +185,7 @@ class DiscoveryService:
         transport=None,
         budget=None,
         dataflow_id: str | None = None,
+        to_show: bool = False,
         store_reads=None,
     ) -> None:
         self.user_key = user_key or "-"
@@ -198,8 +199,11 @@ class DiscoveryService:
         #: store. Only that read: a portal's answer is waited for outside it.
         self._store_reads = store_reads
         #: The dataflow whose collections :meth:`collection` finds besides
-        #: the account's own: a run's, when it names one.
+        #: the account's own: a run's, when it names one. A service made
+        #: *to_show* their files finds them for whoever opens the dataflow,
+        #: any other for its owner and its editors alone.
         self.dataflow_id = dataflow_id
+        self._to_show = to_show
         self._dataset_catalog = None
         self._budget = budget
         # A caller may pass a transport (tests, and the agent runtime threading
@@ -921,6 +925,7 @@ class DiscoveryService:
             from utk_curio.backend.app.datasets.service import DatasetCatalogService
 
             self._dataset_catalog = DatasetCatalogService(self.user)
+            self._dataset_catalog.installed.for_anyone = self._to_show
         return self._dataset_catalog
 
     def collection(self, dataset_id: str) -> tuple[dict[str, Any], DiscoverySourceManifest]:
@@ -942,7 +947,9 @@ class DiscoveryService:
         Catalog's listing of that dataflow, as a run's datasets are
         (``DatasetCatalogService.get_dataset``), where its owner and an editor
         the owner invited find the collections it lists, read from the owner's
-        store (:meth:`collection_store`). Anyone else finds none of them.
+        store (:meth:`collection_store`). Anyone else finds them only with a
+        service made to show their files, as whoever opens the dataflow sees
+        the rows that name them.
 
         The lookups count no dataset's usage (``consumer_counts``): only the
         dataset's own fields are read, and a node's run asks for each
@@ -973,8 +980,8 @@ class DiscoveryService:
         lists it from its owner's store, before any copy of his own: a
         collection of his the owner added to her dataflow is her copy of it,
         under its own id (``editor_requests.apply``), which his runs read as
-        hers do. None for the owner, for anyone else, and when the listing
-        fails."""
+        hers do. So too for anyone else, with a service made to show its
+        files. None for the owner, and when the listing fails."""
         if not self.dataflow_id or self.user is None:
             return None
         try:
@@ -987,7 +994,7 @@ class DiscoveryService:
     def _listed_by_the_dataflow(self, dataset_id: str) -> dict[str, Any] | None:
         """*dataset_id* as the Data Catalog's listing of :attr:`dataflow_id`
         holds it, or None: with no dataflow or no account, for an account
-        that neither owns nor edits it (``InstalledDatasetRepository._dataflow_store``),
+        that may not read that listing (``InstalledDatasetRepository._dataflow_store``),
         and, logged, when that listing fails."""
         from utk_curio.backend.app.datasets.service import DatasetCatalogError
         from utk_curio.backend.app.projects.repositories import NotFoundError
@@ -1008,7 +1015,7 @@ class DiscoveryService:
     def collection_store(self, item: dict[str, Any]) -> str:
         """The key of the store that holds *item*, a collection :meth:`collection`
         found, which keeps its cached files: the dataflow owner's for one the
-        dataflow lists that an editor of it reads, else this account's."""
+        dataflow lists that anyone but her reads, else this account's."""
         index_path = str(item.get("path") or "")
         listed = self._datasets().installed.listed_store(index_path) if index_path else None
         return listed or self.user_key

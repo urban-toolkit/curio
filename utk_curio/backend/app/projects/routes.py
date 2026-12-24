@@ -258,10 +258,10 @@ def get_project(project_id: str):
 # ---------------------------------------------------------------------------
 @projects_bp.route("/<project_id>/shared", methods=["GET"])
 def get_shared_project(project_id: str):
-    """The dataflow for anyone who opens its link. With ``?results=last``, an
-    editor the owner invited, signed in, gets it as his canvas left it, each
-    node his runs ran showing his last kept result; anyone else gets its
-    saved outputs."""
+    """The dataflow for anyone who opens its link, with its saved outputs,
+    or, with ``?results=last``, each node's last result, whoever of its owner
+    and her editors ran it, as a canvas opens it
+    (``services.load_shared_project``)."""
     from utk_curio.backend.app.users.dependencies import get_current_user
 
     last_results = request.args.get("results") == "last"
@@ -333,7 +333,8 @@ def remove_editor(project_id: str, user_id: int):
 
 
 # ---------------------------------------------------------------------------
-# GET /api/projects/:id/outputs/{get,get-preview,raster} - a canvas's reads
+# GET /api/projects/:id/outputs/{get,get-preview,raster,output-file} - a
+# canvas's reads
 # ---------------------------------------------------------------------------
 def _output_read(project_id: str):
     """``(the read, None)`` of the output the request names on this
@@ -350,14 +351,14 @@ def _output_read(project_id: str):
         return None, _error("Project not found", 404)
 
 
-def _relayed(read) -> dict:
+def _relayed(project_id: str, read) -> dict:
     """What a relay of *read* names beside its file: its saved output's file
-    and whom it is made for, the caller's account, the hosted guests' own
-    for a hosted guest (``api/routes.signed_in_reader``), and for an editor
-    its owner invited, the owner's after it."""
-    from utk_curio.backend.app.api.routes import signed_in_reader
+    and whom it is made for, the account ``output_reads.reader_account``
+    names, with those whose files it reads for it."""
+    from utk_curio.backend.app.projects import output_reads
 
-    return {"saved_path": read.saved_path, "account": signed_in_reader(), "owners": read.owners}
+    return {"saved_path": read.saved_path, "account": output_reads.reader_account(g.user, project_id, read),
+            "owners": read.owners}
 
 
 @projects_bp.route("/<project_id>/outputs/get", methods=["GET"])
@@ -367,7 +368,7 @@ def get_output(project_id: str):
     from utk_curio.backend.app.api.routes import relay_artifact
 
     read, error = _output_read(project_id)
-    return error or relay_artifact(read.file_name, read.session, **_relayed(read))
+    return error or relay_artifact(read.file_name, read.session, **_relayed(project_id, read))
 
 
 @projects_bp.route("/<project_id>/outputs/get-preview", methods=["GET"])
@@ -377,7 +378,7 @@ def get_output_preview(project_id: str):
     from utk_curio.backend.app.api.routes import relay_preview
 
     read, error = _output_read(project_id)
-    return error or relay_preview(read.file_name, read.session, **_relayed(read))
+    return error or relay_preview(read.file_name, read.session, **_relayed(project_id, read))
 
 
 @projects_bp.route("/<project_id>/outputs/raster", methods=["GET"])
@@ -387,7 +388,23 @@ def get_output_raster(project_id: str):
     from utk_curio.backend.app.api.routes import relay_raster
 
     read, error = _output_read(project_id)
-    return error or relay_raster(read.file_name, read.session, **_relayed(read))
+    return error or relay_raster(read.file_name, read.session, **_relayed(project_id, read))
+
+
+@projects_bp.route("/<project_id>/outputs/output-file", methods=["GET"])
+@require_auth
+def get_output_file(project_id: str):
+    """``/output-file`` for the file an output on this dataflow's canvas
+    names, a Data Export's. One that is no result of this dataflow, as a copy
+    shows its original's, is read as ``/output-file`` reads it."""
+    from utk_curio.backend.app.api.routes import relay_output_file
+    from utk_curio.backend.app.runs import kept
+
+    read, error = _output_read(project_id)
+    if error:
+        return error
+    session = read.session if read.last else kept.read_session(g.user.id, read.file_name, get_current_token())
+    return relay_output_file(read.file_name, session)
 
 
 # ---------------------------------------------------------------------------

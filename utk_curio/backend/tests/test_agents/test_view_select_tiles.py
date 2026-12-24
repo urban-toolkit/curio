@@ -80,8 +80,8 @@ def _add(flow, document) -> None:
 
 def _a_photo_comes_in(flow, client=None, *, zoom=17, times=1) -> None:
     """The heights node gives the one row of a photo of tiles, read at *zoom*,
-    or that row *times* over: alice's own result with a *client* to play it
-    with, else the dataflow's saved output."""
+    or that row *times* over: alice's result with a *client* to play it with,
+    else the dataflow's saved output."""
     import pandas as pd
 
     name = _alices_result(client, flow) if client is not None else _saved(flow)
@@ -275,7 +275,7 @@ def test_a_node_of_several_views_takes_the_tiles_in_the_map_named_and_rows_in_it
 
     assert [of_tiles[key] for key in ("view", "field", "count", "source")] == ["aerial", "tile_id", 1, None]
     assert of_tiles["summary"] == _message("view-select.summary", count="1", view="Aerial photo (aerial)")
-    assert [of_rows[key] for key in ("view", "field", "count", "source")] == ["heights", "building_id", 1, "own"]
+    assert [of_rows[key] for key in ("view", "field", "count", "source")] == ["heights", "building_id", 1, "last"]
     assert {view: (entry["field"], entry["values"]) for view, entry in _held(flow, "photo").items()} == {
         "aerial": ("tile_id", [A_TILE]), "heights": ("building_id", [3])}
 
@@ -295,7 +295,7 @@ def test_the_rows_of_a_layer_over_the_photo_are_selected_when_the_call_names_the
     card = _card(_ask(client, flow, flow.token, script, {
         "nodeId": "photo", "layer": "Buildings", "where": {"column": "height_m", "op": ">", "value": 200}}))
     entry = _held(flow, "photo")["*"]
-    assert (card["field"], card["count"], card["source"]) == ("building_id", 21, "own")
+    assert (card["field"], card["count"], card["source"]) == ("building_id", 21, "last")
     assert (entry["field"], entry["layer"], entry["values"]) == ("building_id", "input_0", list(range(10, 31)))
 
 
@@ -305,11 +305,11 @@ def test_a_map_whose_layer_takes_its_picks_selects_that_layers_rows(client, flow
     _alices_result(client, flow)
 
     card = _card(_ask(client, flow, flow.token, script, {"nodeId": "photo", "values": [3, 4]}))
-    assert (card["field"], card["count"], card["source"]) == ("building_id", 2, "own")
+    assert (card["field"], card["count"], card["source"]) == ("building_id", 2, "last")
 
     said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "photo", "values": [A_TILE]}), script)
     assert _message("view-select.values-not-held", count="1", field="building_id", missing=_tiles(A_TILE),
-                    source=_message("view-select.source-own", name="Alice")) in said
+                    source=_message("view-select.source-last")) in said
     assert _held(flow, "photo")["*"]["values"] == [3, 4]
 
 
@@ -343,12 +343,17 @@ def test_a_read_of_what_is_selected_says_it_is_tiles_and_names_them(client, flow
 def test_tiles_land_on_a_map_nobody_has_written_that_draws_a_photo(client, flow, script):
     """The map is as Curio starts one on a photo: people select its tiles, and
     its document is not in the dataflow. The ids land and are counted at the
-    zoom the photo's row gives, for alice from her own result and for bob from
-    the saved one, and the map stays unwritten. A read of what is selected
-    there names the tiles."""
+    zoom the photo's row gives, in the saved output while nobody ran the node,
+    then in the last result, and the map stays unwritten. A read of what is
+    selected there names the tiles. The row of alice's saved output is read
+    for her account, though bob asks."""
     _add(flow, None)
-    _a_photo_comes_in(flow, client)
+    _a_photo_comes_in(flow)
+    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "photo", "values": [A_TILE]}))
+    assert (card["count"], _held(flow, "photo")["*"]["asker"]["name"]) == (1, "Bob")
+    assert [match["account"] for match in flow.sandbox["matches"]] == [str(flow.alice.id)]
 
+    _a_photo_comes_in(flow, client)
     card = _card(_ask(client, flow, flow.token, script, {"nodeId": "photo", "values": [COARSER, FINER]}))
 
     assert [card[key] for key in ("view", "field", "count", "source")] == ["*", "tile_id", 16, None]
@@ -360,10 +365,6 @@ def test_tiles_land_on_a_map_nobody_has_written_that_draws_a_photo(client, flow,
     assert _read(client, flow, flow.token, script, {"nodeId": "photo", "selected": True}) == (
         "error", _message("output-rows.tiles", view=repr("Aerial photo"), field="tile_id",
                           values=_tiles(COARSER, FINER)))
-
-    _a_photo_comes_in(flow)
-    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "photo", "values": [A_TILE]}))
-    assert (card["count"], _held(flow, "photo")["*"]["asker"]["name"]) == (1, "Bob")
 
 
 def test_the_tiles_of_a_photo_that_gives_no_zoom_are_not_counted_on_a_map_nobody_has_written(

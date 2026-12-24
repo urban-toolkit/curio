@@ -11,9 +11,9 @@ her tab draws the chart with the chart's own view and sends it, once, and
 Ben's tab sends nothing. The model's next request holds that picture, as
 large as the chart Ana's tab shows and with its bars, and it is the picture
 Ana's chat shows on its card, read for her alone. Ben's chat shows the card
-too, saying the picture showed Ana's view of her own results, without the
-picture, which the server refuses him. The chat as the server keeps it holds
-the picture's id, never its bytes.
+too, saying the picture showed Ana's view, without the picture, which the
+server refuses him. The chat as the server keeps it holds the picture's id,
+never its bytes.
 
 The model is Curio's scripted one, on Ana's settings, which calls tools
 natively and takes pictures.
@@ -412,8 +412,7 @@ def test_the_askers_tab_draws_the_chart_for_the_agent_and_only_she_sees_its_pict
     theirs = ben.locator(f'[data-curio-picture="{picture_id}"]')
     expect(theirs).to_be_visible(timeout=30000)
     expect(theirs).to_contain_text(f"Looked at {TITLE}")
-    expect(theirs).to_contain_text(
-        f"The picture showed {OWNER_NAME}'s view of their own results, so only {OWNER_NAME} sees it.")
+    expect(theirs).to_contain_text(f"The picture showed {OWNER_NAME}'s view, so only {OWNER_NAME} sees it.")
     expect(theirs.locator("img")).to_have_count(0)
     assert bens.seen == [], f"Ben's tab sent or read a picture: {bens.seen}"
 

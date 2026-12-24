@@ -326,9 +326,9 @@ export const ProjectLoader: React.FC<{
       // owner's copies (refreshPackageRegistry).
       let openedFromLink: string | undefined;
       try {
-        // A canvas opens with the results it was left with, each node its
-        // owner's runs ran showing its last kept result; a dashboard with
-        // what was saved, and its viewers' runs (useDashboardRun).
+        // A canvas opens with the results it was left with, each node showing
+        // its last kept result, whoever ran it; a dashboard with what was
+        // saved, and its viewers' runs (useDashboardRun).
         const result = await loadProject(id, { lastResults: !presentation, signal });
         if (signal.aborted) return;
         applyResult(result, { trusted: true });
@@ -352,9 +352,7 @@ export const ProjectLoader: React.FC<{
         // this is the same failure through the /dataflow/:id route.
         if (status === 404) {
           try {
-            // A canvas of an editor the owner invited opens with the results
-            // his own runs kept, as hers opens with hers; anyone else, and a
-            // dashboard, with the saved outputs.
+            // Whoever opens the link gets the results its owner does.
             const result = await loadSharedProject(id, { lastResults: !presentation, signal });
             if (signal.aborted) return;
             applyResult(result, { trusted: false });

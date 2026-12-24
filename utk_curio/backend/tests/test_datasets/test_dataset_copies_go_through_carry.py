@@ -9,7 +9,7 @@ those words. So the copies of a dataset's files are made by carry's functions
 (``datasets/install/carry.py``): its one copy of a folder (``copy_folder``),
 of a file (``copy_file``) and of an open file into a folder reached by
 descriptor (``copy_open_file``), and its copies of what a dataset's rows need
-(``into_account``, ``publish``, ``from_catalog``). Each raises
+(``into_account``, ``bring``, ``publish``, ``from_catalog``). Each raises
 ``carry.FilesNotCopied``, whose words say why.
 
 The scan reads every module of the backend (:data:`APP`). It finds each call
@@ -141,7 +141,7 @@ PACKAGE = "utk_curio.backend.app"
 CARRY_MODULE = "datasets/install/carry.py"
 
 #: Carry's copies of a dataset's files, which a function outside it calls.
-FAMILY = ("copy_folder", "copy_file", "copy_open_file", "into_account", "publish", "from_catalog")
+FAMILY = ("copy_folder", "copy_file", "copy_open_file", "into_account", "bring", "publish", "from_catalog")
 
 #: The functions outside carry that copy a dataset's files for the functions
 #: that call them, by their full names, with the names the scan counts them by.
@@ -200,7 +200,11 @@ FOLDER_CASES = ("add", "apply-folder", "save-a-copy-own-account", "save-a-copy-a
 #: The cases where a saved output's copy finds no room.
 SAVED_OUTPUT_CASES = ("save-a-copy-own-account", "save-a-copy-another-account", "duplicate", "scenario-drop")
 #: The cases where the runs' folders a dataset's rows name find no room.
-RUNS_FOLDERS_CASES = ("publish-runs-folders", "apply-folder-runs-folders", "save-a-copy-another-account-runs-folders")
+RUNS_FOLDERS_CASES = ("publish-runs-folders", "apply-folder-runs-folders", "save-a-copy-another-account-runs-folders",
+                      "save-an-editors-result-runs-folders")
+#: Those of them whose copy tries again where the collections it brings
+#: changed before their locks were taken (``carry.bring``).
+BROUGHT_CASES = ("save-a-copy-another-account-runs-folders", "save-an-editors-result-runs-folders")
 
 #: Carry's own copies.
 CARRY = {
@@ -240,6 +244,12 @@ CARRY = {
         {".link_in": 1}, "an account's name of a file publishing kept, pointed at its fixed copy at a start",
         AT_A_START,
     ),
+    (CARRY_MODULE, "bring"): Site(
+        {"carry.into_account": 1},
+        "what the rows of saved outputs need, from each account whose runs made it, under the install locks of the "
+        "outputs' folders and of the collections it brings",
+        BROUGHT_CASES,
+    ),
     (CARRY_MODULE, "from_catalog"): Site(
         {"carry.into_account": 1}, "what an add's rows need, from what publishing kept for the entry",
         "second names of what publishing kept, its fixed copies, which write none of their bytes; into_account's "
@@ -277,10 +287,14 @@ CALLERS = {
         ("add", "apply-shared", "add-layer-group", "add-to-all-projects", "open-a-dataflow", "create-with-defaults",
          "unpublish"),
     ),
+    ("datasets/install/bundle.py", "install_node_output"): Site(
+        {"carry.bring": 1},
+        "what the rows of a node's output need that another account's run made, into the account that installs it: a "
+        "save of an invited editor's result, and a Save a copy of a result that was not saved",
+        ("save-an-editors-result-runs-folders",),
+    ),
     ("projects/services.py", "_copy_saved_outputs"): Site(
-        {"carry.into_account": 1},
-        "what the rows of a copy's saved outputs need, into the copy's account, the collections among them under "
-        "their install locks there",
+        {"carry.bring": 1}, "what the rows of a copy's saved outputs need, into the copy's account",
         ("save-a-copy-another-account-runs-folders",),
     ),
 }
@@ -443,8 +457,7 @@ FETCH = ("a fetch on first use of a shipped file the pip package leaves out, whi
 
 #: The starts an add of a dataset meets: an entry of the shared catalog's
 #: copy, or a node's output's.
-ADDS = ("bundle.install_computed_bundle_for_node", "installer._install_from_catalog",
-        "installer.install_computed_file", "installer.install_computed_file_for_node")
+ADDS = ("bundle.install_node_output", "installer._install_from_catalog", "installer.install_computed_file")
 #: The starts an import meets.
 IMPORTS = ("installer._install_imported", "mutations.CatalogMutations._install_imported_path")
 #: The start a fetch on first use meets.
@@ -461,8 +474,7 @@ REACHED = {
         "test_a_download_that_landed_but_could_not_join_the_dataflow_says_so",
     ),
     ("datasets/application/auto_install.py", "auto_install_node_output"): Reached(
-        "catches", ("bundle.install_computed_bundle_for_node", "installer.install_computed_file_for_node"),
-        "a node's output kept as its play ends", NODE_OUTPUT,
+        "catches", ("bundle.install_node_output",), "a node's output kept as its play ends", NODE_OUTPUT,
     ),
     ("datasets/application/editor_requests.py", "_copy_cached_files"): Reached(
         "loops", ("editor_requests._copy_file",),
@@ -609,10 +621,10 @@ REACHED = {
         "catches, loops", FETCHES, "the models a node's code names", FETCH,
     ),
     ("projects/services.py", "_auto_install_computed_outputs"): Reached(
-        "catches, loops",
-        ("bundle.install_computed_bundle_for_node", "installer.install_computed_file_for_node",
-         "installer.keep_installed_output"),
-        "a save's outputs, each kept in its own account's store", NODE_OUTPUT,
+        "catches, loops", ("bundle.install_node_output", "installer.keep_installed_output"),
+        "a save's outputs, each kept in its own account's store, with the files another account's run made for it: "
+        "where those cannot be copied the output is kept without them, and the save's answer says why",
+        ("save-an-editors-result-runs-folders",),
     ),
     ("projects/services.py", "_copy_saved_outputs"): Reached(
         "catches, loops", ("copy.stage_computed_copy",),

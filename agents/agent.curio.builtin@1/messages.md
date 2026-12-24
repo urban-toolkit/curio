@@ -2193,13 +2193,9 @@ the spec of {node} does not read as JSON, so its views are not known and nothing
 
 {view} has no data on the server to select from, so nothing changed: once its node runs, select again
 
-## view-select.own-unknown-no-saved
+## view-select.private-no-saved
 
-The run that made {name}'s own results of {view} does not say which datasets it read, so they cannot be shown to everyone, and the dataflow has no saved output to select from instead, so nothing changed. Tell {name} that once {owner} runs and saves the dataflow, you can select in its saved output.
-
-## view-select.own-unreadable-no-saved
-
-{name}'s own results of {view} read {datasets}, which {owner}, who owns this dataflow, cannot read, and everyone in it sees a selection; the dataflow has no saved output to select from instead, so nothing changed. Tell {name} that once {owner} runs and saves the dataflow, you can select in its saved output.
+A key {name} saved made the results {name} sees in {view}, so only {name} reads them, and everyone in this dataflow sees a selection; it has no other output of {view} to select from instead, so nothing changed. Tell {name} that once {owner} runs and saves the dataflow, you can select in its saved output.
 
 ## view-select.browser-not-owner
 
@@ -2269,9 +2265,9 @@ the selection is more than one can hold, at most {most} values in {kb} kB, so no
 
 {values} and {more} more
 
-## view-select.source-own
+## view-select.source-last
 
-{name}'s own results
+the dataflow's last results
 
 ## view-select.source-saved
 
@@ -2341,25 +2337,9 @@ Values of {field} they hold: {count}. A line that holds none is not selected, an
 
 The tiles as given, by tile_id: {values}. The document of {view} gives no pickZoom to count them at, so how many tiles of its map they stand for is not known here.
 
-## view-select.why-owner
+## view-select.why-private
 
-Picked from {name}'s own results: {name} owns this dataflow.
-
-## view-select.why-readable
-
-Picked from {name}'s own results: {owner}, who owns this dataflow, can read every dataset they read.
-
-## view-select.why-no-own
-
-Picked from the dataflow's saved output: {name} has no results of their own for this view.
-
-## view-select.why-unreadable
-
-Not picked from {name}'s own results: they read {datasets}, which {owner} cannot read, and everyone in this dataflow sees a selection.
-
-## view-select.why-unknown
-
-Not picked from {name}'s own results: the run that made them does not say which datasets it read, and everyone in this dataflow sees a selection.
+Not picked from the results {name} sees: a key {name} saved made them, so only {name} reads them, and everyone in this dataflow sees a selection.
 
 ## view-select.shown-all
 
@@ -2512,7 +2492,7 @@ The picture the tool result above describes.
 
 ## view-picture.taken
 
-the asker's tab drew the view as it shows it now, {width} × {height} pixels, and the picture comes with this result. It shows the asker's own results
+the asker's tab drew the view as it shows it now, {width} × {height} pixels, and the picture comes with this result. It shows the results the asker's canvas holds
 
 ## view-picture.not-sent
 
@@ -2943,13 +2923,9 @@ the server holds no output of what feeds {node}, so there are no lines to check.
 
 only a browser holds what feeds {node}, so its lines cannot be checked here. Tell the user to give it the lines from a node that runs on the server, such as {{template.label:curio.builtin/data-loading}}.
 
-## network.own-unknown-no-saved
+## network.private-no-saved
 
-the run that made {name}'s own results does not say which datasets it read, and everyone in this dataflow reads a check, so those results are not checked. The dataflow has no saved output to check instead. Tell {name} that once {owner} runs and saves the dataflow, you can check its saved output.
-
-## network.own-unreadable-no-saved
-
-{name}'s own results read {datasets}, which {owner}, who owns this dataflow, cannot read, and everyone in it reads a check, so those results are not checked. The dataflow has no saved output to check instead. Tell {name} that once {owner} runs and saves the dataflow, you can check its saved output.
+a key {name} saved made the results {name} sees, so only {name} reads them, and everyone in this dataflow reads a check, so those results are not checked. The dataflow has no other output to check instead. Tell {name} that once {owner} runs and saves the dataflow, you can check its saved output.
 
 ## network.unreadable-editor
 
@@ -3175,13 +3151,9 @@ nothing changed: a key saved in Curio stands in an edit {editor} holds already, 
 
 what feeds {editor} changed while you worked, so nothing changed: check the network again
 
-## network-fix.own-unknown-no-saved
+## network-fix.private-no-saved
 
-the run that made {name}'s own results does not say which datasets it read, and everyone in this dataflow reads what a fix writes, so nothing changed. The dataflow has no saved output to mend instead. Tell {name} that once {owner} runs and saves the dataflow, you can mend its saved output.
-
-## network-fix.own-unreadable-no-saved
-
-{name}'s own results read {datasets}, which {owner}, who owns this dataflow, cannot read, and everyone in it reads what a fix writes, so nothing changed. The dataflow has no saved output to mend instead. Tell {name} that once {owner} runs and saves the dataflow, you can mend its saved output.
+a key {name} saved made the results {name} sees, so only {name} reads them, and everyone in this dataflow reads what a fix writes, so nothing changed. The dataflow has no other output to mend instead. Tell {name} that once {owner} runs and saves the dataflow, you can mend its saved output.
 
 ## network-fix.new-line
 
@@ -3488,9 +3460,9 @@ item {index} of row {row}'s {column}
 
 the raster node {node_id} returned
 
-## output-picture.own-results
+## output-picture.last-results
 
-the asker's own results
+the dataflow's last results
 
 ## output-picture.saved-output
 

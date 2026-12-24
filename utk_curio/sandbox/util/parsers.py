@@ -1739,8 +1739,8 @@ def shape_saved_paths(raw):
     """``{name: {"path" or "session", "dataType"}}`` from a request: the
     inputs of the run's dataflow that the backend resolved for it
     (``execution/node_exec``). A saved output names the file its owner's store
-    holds (``path``). An output the owner's runs kept, named as the input of a
-    run that is not kept, names the kept session that made it (``session``),
+    holds (``path``). An output the dataflow's runs kept, named as the input of
+    a run that is not kept, names the kept session that made it (``session``),
     which the run's own session cannot read (``common/kept_sessions.py``).
     Anything else is dropped, a session that is not a kept one among them."""
     if not isinstance(raw, dict):
@@ -1761,9 +1761,9 @@ def shape_saved_paths(raw):
 
 def load_artifact(art_id, session_id=None, saved_paths=None):
     """An artifact by id: the store first, then, for a saved output of the
-    run's dataflow, the file its owner's store holds, or, for an output the
-    owner's runs kept, the store under the kept session that made it
-    (*saved_paths*, see :func:`shape_saved_paths`).
+    run's dataflow, the file its owner's store holds, or, for an output its
+    runs kept, the store under the kept session that made it (*saved_paths*,
+    see :func:`shape_saved_paths`).
 
     The one rule every reader of a saved output follows, ``/get`` and node
     inputs alike (#407, #408). The store is session-tagged, so after a reopen
@@ -1808,7 +1808,7 @@ def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     a saved output's first bytes and a Parquet file's key alone, with no
     value read: a row of such a kind (:data:`_ROW_READS`), or one that a
     tuple, list or dict of outputs holds, at any depth
-    (:func:`load_from_duckdb`); else the rows of an output the owner's runs
+    (:func:`load_from_duckdb`); else the rows of an output the dataflow's runs
     kept, under the tag the kept run gave them, or a saved output whose file
     is a bundle's ``bundle.json`` or holds such a kind
     (:func:`saved_output_kind`). An output neither has holds none: reading
@@ -2050,8 +2050,8 @@ _LEFTOVER_BUNDLES = "bundles"
 #: How many rows one ``DELETE`` names.
 _DELETE_BATCH = 500
 #: How much longer than the rest a kept run's rows are left to their entries,
-#: which go when their days are up and take the rows with them; a row whose
-#: entry was never written, or whose forget failed, goes this much later.
+#: which take the rows with them as they go; a row whose entry was never
+#: written, or whose forget failed, goes this much later.
 _KEPT_MARGIN_MS = 24 * 3600 * 1000
 
 
@@ -2095,11 +2095,12 @@ def _older_than(path: Path, cutoff_ms) -> bool:
     return max(status.st_mtime, status.st_ctime) * 1000 < cutoff_ms
 
 
-def forget_made_before(cutoff_ms) -> int:
+def forget_made_before(cutoff_ms, keep=()) -> int:
     """Delete what the store holds that was made before *cutoff_ms*. A kept
     run's artifacts (``common/kept_sessions.py``) go with their entries, so
-    they are left a day longer (:data:`_KEPT_MARGIN_MS`), and then go too:
-    no entry outlives that. Returns how many rows went.
+    they are left a day longer (:data:`_KEPT_MARGIN_MS`), and then go too, but
+    those of the sessions *keep*, whose entries outlive that. Returns how many
+    rows went.
 
     - An artifact goes with its row: by the time in its id, and a part of a
       tuple, list or dict output by its whole output's, so a bundle goes whole.
@@ -2149,12 +2150,13 @@ def forget_made_before(cutoff_ms) -> int:
                 art_id = holder[art_id]
             return art_id
 
-        going = set()
+        going, staying = set(), set(keep)
         for art_id, *_rest in rows:
             art_id = str(art_id)
             top = whole(art_id)
-            kept = is_kept_session(sessions.get(top)) or is_kept_session(sessions.get(art_id))
-            if _made_before(top, cutoff_ms - _KEPT_MARGIN_MS if kept else cutoff_ms):
+            made_in = {sessions.get(top), sessions.get(art_id)}
+            kept = any(is_kept_session(session) for session in made_in)
+            if not made_in & staying and _made_before(top, cutoff_ms - _KEPT_MARGIN_MS if kept else cutoff_ms):
                 going.add(art_id)
         ordered = sorted(going)
         for start in range(0, len(ordered), _DELETE_BATCH):

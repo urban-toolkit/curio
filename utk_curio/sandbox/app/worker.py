@@ -551,7 +551,7 @@ def _put_back_the_environment(environment):
 def execute_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
                  dataset_paths=None, secrets=None, collections=None, media_dir=None, models=None,
                  dataset_formats=None, package_modules=None, input_slots=None, saved_paths=None,
-                 imports_session=None, model_weights=None, tiles=None):
+                 imports_session=None, model_weights=None, tiles=None, output_session=None):
     """
     Execute user code in-process using pre-loaded library globals.
 
@@ -568,6 +568,10 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 under for the nodes after it (#158); *session_id* when not
                 given. A kept run's artifacts carry a session of their own, its
                 imports the caller's.
+
+    output_session: the session the output is stored under, *session_id* when
+                not given: a kept run's own, when it reads its input in the
+                caller's.
 
     save_dataset: changes nothing for a Python node, whose saved output is its
                 artifact's own file, linked by the Data Catalog. Kept so this
@@ -770,7 +774,8 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # it. A saved output is this artifact's own file, which the
                 # Data Catalog links (``bundle.install_node_output``), so a
                 # run with Save on writes nothing else.
-                result_path = save_to_duckdb(output, node_id=node_type, session_id=session_id, art_id=art_id)
+                result_path = save_to_duckdb(output, node_id=node_type, session_id=output_session or session_id,
+                                             art_id=art_id)
 
                 result = {'path': result_path, 'dataType': out_kind}
                 t_save = time.perf_counter()
@@ -1949,7 +1954,7 @@ def _js_dataset(art_id, node_type, session_id, read_isolation):
 
 def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
                     input_slots=None, saved_paths=None, read_isolation=None, user_key=None, library_keys=None,
-                    visitor=False):
+                    visitor=False, output_session=None):
     """
     Execute user JavaScript code in an isolated Node.js subprocess.
 
@@ -1971,6 +1976,9 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
 
     saved_paths: the inputs that are saved outputs of the run's dataflow, read
     in place as :func:`execute_code` reads them.
+
+    output_session: the session what the run makes is stored under, as
+    :func:`execute_code` takes it.
 
     read_isolation: what gives the ``runner.IsolationConfig`` this sandbox
     reads rasters with in processes of their own, or None. When it gives one
@@ -2139,14 +2147,15 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
                 'output': {'path': '', 'dataType': 'str'},
             }
 
+        made_in = output_session or session_id
         try:
             if kept is not None:
                 # A list or dict: kept as the JSON Node wrote, none of it parsed.
                 out_kind, text = kept
-                result_artifact = _keep_js_value(out_kind, text, node_type, session_id)
+                result_artifact = _keep_js_value(out_kind, text, node_type, made_in)
             else:
                 raw_value = run_result.get('value')
-                result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=session_id)
+                result_artifact = save_to_duckdb(raw_value, node_id=node_type, session_id=made_in)
                 out_kind = detect_kind(raw_value)
         except TableNotWritten as unwritten:
             # The store could not keep the value now (parsers.ArtifactKeep,
@@ -2165,7 +2174,7 @@ def execute_js_code(code, file_path, node_type, data_type, launch_dir=None, sess
         # is on.
         if save_dataset and out_kind in ('list', 'dict') and (kept is None or _may_be_a_table(*kept)):
             try:
-                dataset = _js_dataset(result_artifact, node_type, session_id, read_isolation)
+                dataset = _js_dataset(result_artifact, node_type, made_in, read_isolation)
                 if dataset is not None:
                     output['dataset'] = dataset
             except Exception:  # noqa: BLE001 - dataset save is best-effort

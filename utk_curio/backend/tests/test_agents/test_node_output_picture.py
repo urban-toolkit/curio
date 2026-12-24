@@ -5,8 +5,8 @@ its Python node's results stand for photos here: each row names a photo by
 a collection's media link, beside its thumbnail's link to the same file, two
 more photos in a list, and when it was taken. A call names a row by its
 position, as node.output.read gives it, and a column, an item of a list or a
-video's time. The file is found for the person who asked, from the output
-their canvas shows: their own result, else the dataflow's saved output; it
+video's time. The file is found for the person who asked, in the dataflow's
+last result of the node, whoever ran it, else in its saved output; it
 is drawn at most 1,600 pixels on a side, and its picture comes with the
 call's result, kept for the asker alone as a JPEG and shown on their chat's
 card, which names the row and a video's time. A raster the node returned is
@@ -165,7 +165,7 @@ def _picture(client, flow, token, picture_id):
                       headers=_auth(token))
 
 
-def test_the_asker_sees_the_photo_a_row_of_her_own_result_names_with_the_calls_result(client, flow, script, seen):
+def test_the_asker_sees_the_photo_a_row_of_the_last_result_names_with_the_calls_result(client, flow, script, seen):
     from utk_curio.backend.app.agents.domain import pictures
     from utk_curio.backend.app.agents.infrastructure.providers import Picture
 
@@ -179,7 +179,7 @@ def test_the_asker_sees_the_photo_a_row_of_her_own_result_names_with_the_calls_r
     (result,) = _results(script)
     what = _message("output-picture.a-rows-file", row=1, column=repr("photo"))
     assert _said(result) == ("ok", _message("output-picture.taken", what=what, width=40, height=30,
-                                            whose=_message("output-picture.own-results")))
+                                            whose=_message("output-picture.last-results")))
     assert result["pictures"] == [Picture(seen["jpeg"], pictures.JPEG_TYPE)]
     (part,) = _parts(body)
     assert part == {"type": "picture", "pictureId": part["pictureId"], "nodeId": "heights", "tool": TOOL, "row": 1,
@@ -191,26 +191,29 @@ def test_the_asker_sees_the_photo_a_row_of_her_own_result_names_with_the_calls_r
     assert _picture(client, flow, BOB_TOKEN, part["pictureId"]).status_code == 403
 
 
-def test_each_asker_sees_the_file_their_own_result_names_else_the_saved_outputs(client, flow, script, seen):
-    """bob, an editor, sees the saved output's photo before he runs the node,
-    then his own; alice sees hers."""
+def test_each_asker_sees_the_file_the_last_result_names_else_the_saved_outputs(client, flow, script, seen):
+    """bob, an editor, sees the saved output's photo before anyone ran the
+    node; once he ran it he and alice see his, and hers once she ran it
+    after. Each is found and drawn for who asks."""
     _record_as_saved(flow.key, flow.pid, {"heights": "art-saved"})
     flow.sandbox["frames"]["art-saved"] = _photos("saved")
     first = (TOOL, {"nodeId": "heights", "row": 0})
 
     _turn(client, flow, BOB_TOKEN, script, first)
     (before,) = _results(script)
-    _photos_of(client, flow, "bob")
-    _turn(client, flow, BOB_TOKEN, script, first)
-    _photos_of(client, flow, "alice")
-    _turn(client, flow, flow.token, script, first)
+    for who in ("bob", "alice"):
+        _photos_of(client, flow, who)
+        for token in (BOB_TOKEN, flow.token):
+            _turn(client, flow, token, script, first)
 
     assert [(cell["asker"], cell["dataflow"], cell["cell"]) for cell in seen["cells"]] == [
         ("bob", flow.pid, _link(_file("saved", 0))),
         ("bob", flow.pid, _link(_file("bob", 0))),
+        ("alice", flow.pid, _link(_file("bob", 0))),
+        ("bob", flow.pid, _link(_file("alice", 0))),
         ("alice", flow.pid, _link(_file("alice", 0))),
     ]
-    assert [draw["for"] for draw in seen["draws"]] == ["bob", "bob", "alice"]
+    assert [draw["for"] for draw in seen["draws"]] == ["bob", "bob", "alice", "bob", "alice"]
     assert _message("output-picture.saved-output") in _said(before)[1]
 
 
@@ -235,7 +238,8 @@ def test_a_videos_frame_at_a_time_an_item_of_a_list_and_the_one_file_a_row_names
 
 def test_a_raster_the_node_returned_is_drawn_within_the_canvas_bounds(client, flow, script, seen, monkeypatch):
     """A raster output names no file: the call names no row, and the raster
-    is drawn as the canvas reads it, for the asker's account."""
+    is drawn as the canvas reads it, for the account whose run made it,
+    whoever asks."""
     from utk_curio.backend.app.agents.application import node_outputs
     from utk_curio.backend.app.agents.domain import pictures
     from utk_curio.backend.app.api import routes as api_routes
@@ -265,6 +269,9 @@ def test_a_raster_the_node_returned_is_drawn_within_the_canvas_bounds(client, fl
     assert _message("output-picture.the-raster", node_id=repr("heights")) in _said(result)[1]
     (part,) = _parts(body)
     assert part["tool"] == TOOL and "row" not in part
+
+    _turn(client, flow, BOB_TOKEN, script, (TOOL, {"nodeId": "heights"}))
+    assert asked[1:] == asked[:1]
 
 
 def test_a_row_past_the_end_a_row_of_minus_one_and_a_list_with_no_index_are_refused_and_nothing_is_drawn(
@@ -429,7 +436,7 @@ def test_a_chat_on_the_canvas_is_handed_a_views_skills_with_its_first_picture_of
     status, said = _said(first)
     what = _message("output-picture.a-rows-file", row=1, column=repr("photo"))
     taken = _message("output-picture.taken", what=what, width=40, height=30,
-                     whose=_message("output-picture.own-results"))
+                     whose=_message("output-picture.last-results"))
     assert status == "ok" and said.startswith(f"{taken}\n\n{handed}"), said[:400]
     assert [said.count(f'<skill_content name="{name}">') for name in on_the_chart] == [1] * len(on_the_chart)
     assert "<skill_content" not in second["content"] and handed not in second["content"]

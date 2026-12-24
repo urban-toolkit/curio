@@ -14,7 +14,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 
 from utk_curio.backend.app.common import sink_keys
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
-from utk_curio.backend.app.runs import viewer
+from utk_curio.backend.app.runs import kept, viewer
 from utk_curio.backend.app.runs.service import RunError
 from utk_curio.common.backend_processes import ROUTE_HEADER
 
@@ -134,12 +134,15 @@ def _kept(project_id: str):
         return None, _error(exc)
 
 
-def _reader_of(project_id: str, entry):
-    """Whom a read of *entry*, an output a viewer's run of this dashboard
-    kept, is made for: the account its step ran as, as
-    ``viewer.page_reader`` names it for what is kept on *entry*'s
+def _reader_of(project_id: str, entry) -> str:
+    """Who a read of *entry*, an output kept for this dashboard, is made for,
+    the account whose run made it: an editor's, or the one a viewer's step
+    runs as, as ``viewer.page_reader`` names it for what is kept on *entry*'s
     dataflow."""
-    return viewer.page_reader(project_id, entry.project_id)
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+
+    editor = kept.editors_key(entry.made_by, entry.private_to)
+    return viewer.page_reader(project_id, entry.project_id) if editor is None else read_account(editor)
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/get", methods=["GET"])
@@ -148,7 +151,10 @@ def get_output(project_id: str):
     from utk_curio.backend.app.api.routes import relay_artifact
 
     entry, error = _kept(project_id)
-    return error or relay_artifact(request.args["fileName"], entry.session_id, account=_reader_of(project_id, entry))
+    return error or relay_artifact(
+        request.args["fileName"], entry.session_id,
+        account=_reader_of(project_id, entry), owners=kept.read_owners(entry),
+    )
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/get-preview", methods=["GET"])
@@ -157,7 +163,10 @@ def get_output_preview(project_id: str):
     from utk_curio.backend.app.api.routes import relay_preview
 
     entry, error = _kept(project_id)
-    return error or relay_preview(request.args["fileName"], entry.session_id, account=_reader_of(project_id, entry))
+    return error or relay_preview(
+        request.args["fileName"], entry.session_id,
+        account=_reader_of(project_id, entry), owners=kept.read_owners(entry),
+    )
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/raster", methods=["GET"])
@@ -166,7 +175,10 @@ def get_output_raster(project_id: str):
     from utk_curio.backend.app.api.routes import relay_raster
 
     entry, error = _kept(project_id)
-    return error or relay_raster(request.args["fileName"], entry.session_id, account=_reader_of(project_id, entry))
+    return error or relay_raster(
+        request.args["fileName"], entry.session_id,
+        account=_reader_of(project_id, entry), owners=kept.read_owners(entry),
+    )
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/map-tiles", methods=["POST"])

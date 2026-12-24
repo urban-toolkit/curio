@@ -6,9 +6,9 @@ on the server as alice does: the run reads her dataflow from her store, and it
 is bob's. Its record is in his runs, and in alice's list of her dataflow's
 runs, which names who started each; it counts toward his cap; he follows it
 and stops it, and so may alice, but only his tab finishes it; and its steps
-run as his Play does, their outputs kept as his, with nothing kept or recorded
-as alice's and nothing written into his store. The datasets alice's dataflow
-lists load in his run. erin and carol run nothing, as before. Whatever stops
+run as his Play does, their outputs kept on her dataflow as any run of hers
+is, with nothing saved in it and nothing written into his store. The datasets
+alice's dataflow lists load in his run. erin and carol run nothing, as before. Whatever stops
 his run, the error alice reads of it keeps no part of his sign-in, a start that
 lost its race to another among them.
 
@@ -245,16 +245,16 @@ def test_an_editor_starts_follows_and_cancels_a_run_on_the_owners_dataflow(clien
     assert (record.project_id, record.user_id) == (project_id, people.bob.id)
 
 
-def test_an_editors_run_runs_as_the_editor_keeps_his_outputs_as_his_and_records_nothing_in_the_owners_dataflow(
+def test_an_editors_run_runs_as_the_editor_keeps_its_outputs_on_the_dataflow_and_saves_none_in_it(
     client, people, sandbox, monkeypatch,
 ):
-    """alice's run records the output her dataflow saves and keeps each output
-    as hers. bob's run of the same dataflow runs each step as his Play does:
-    his store's key, his imports, with no dataset installed in his store, in
-    a kept session of its own, so each output is kept 7 days as his, for his
-    account alone. It records nothing in her dataflow and keeps nothing as
-    hers, and each step says its node still holds the code it ran, read in
-    alice's store."""
+    """alice's run records the output her dataflow saves and keeps each
+    output. Once its code changed, bob's run of the same dataflow runs each
+    step as his Play does: his store's key, his imports, with no dataset
+    installed in his store, in a kept session of its own, so each output is
+    kept beside hers, made by his account and read by whoever opens the
+    dataflow. It records nothing in her dataflow, and each step says its node
+    still holds the code it ran, read in alice's store."""
     from utk_curio.backend.app.datasets.application import auto_install
     from utk_curio.backend.app.projects import services as project_services
     from utk_curio.backend.app.runs.models import KeptStepOutput
@@ -279,6 +279,12 @@ def test_an_editors_run_runs_as_the_editor_keeps_his_outputs_as_his_and_records_
     assert installs == [("kept", project_id, alice.id)]
     kept_by_alice = {(e.node_id, e.session_id) for e in KeptStepOutput.query.filter_by(project_id=project_id)}
     assert {node for node, _session in kept_by_alice} == {"kept", "plain"}
+    changed = [_node("kept", "return input_0 + 1", saveOutputDataset=True), _node("plain", "return input_0 + 1")]
+    saved = client.put(f"/api/projects/{project_id}", data=json.dumps({
+        "name": "Street trees",
+        "spec": {"dataflow": {"name": "Street trees", "nodes": changed, "edges": []}},
+    }), headers=auth_headers(people.tokens["alice"]))
+    assert saved.status_code == 200, saved.get_data(as_text=True)
 
     run_id = _started(client, people.tokens["bob"], project_id)
     _wait(run_id)
@@ -293,9 +299,10 @@ def test_an_editors_run_runs_as_the_editor_keeps_his_outputs_as_his_and_records_
     assert installs[1:] == [("kept", None, bob.id)], "bob's run installed a dataset in his store"
     entries = KeptStepOutput.query.filter_by(project_id=project_id).all()
     assert {(e.node_id, e.session_id) for e in entries if e.made_by == "owner"} == kept_by_alice
-    assert sorted((e.node_id, e.session_id, e.private_to) for e in entries if e.made_by == "editor") == sorted(
-        (node, sandbox.bodies[node]["session_id"], f"account:{bob.id}") for node in ("kept", "plain")
-    )
+    assert sorted((e.node_id, e.session_id, e.private_to) for e in entries if e.made_by == f"account:{bob.id}") == [
+        (node, sandbox.bodies[node]["session_id"], None) for node in ("kept", "plain")
+    ]
+    assert {e.made_by for e in entries} == {"owner", f"account:{bob.id}"}
     run = _get(client, people.tokens["bob"], run_id)
     assert run["status"] == "succeeded"
     assert {s["nodeId"]: s["codeCurrent"] for s in run["steps"]} == {"kept": True, "plain": True}

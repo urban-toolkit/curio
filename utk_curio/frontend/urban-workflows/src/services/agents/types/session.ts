@@ -214,7 +214,7 @@ export interface AgentReportCheck {
   passed: boolean;
   failing?: number;
   failingRows?: { columns: string[]; rows: Array<Record<string, unknown>> };
-  /** The rows it fails are of the asker's own results, which not everyone may see. */
+  /** The rows it fails are of a result the asker alone sees. */
   rowsLeftOut?: boolean;
   count?: number;
   holds?: string;

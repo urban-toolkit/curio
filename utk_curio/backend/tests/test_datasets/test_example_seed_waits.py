@@ -98,7 +98,8 @@ def _example_ids(user_id: int) -> list:
     """The ids of every example the account should have, sorted."""
     from utk_curio.backend.app.users.models import User
 
-    ids = sorted(seed.shipped_sources(db.session.get(User, user_id)))
+    user = db.session.get(User, user_id)
+    ids = sorted(seed._example_id(entry.key, user) for entry in seed.shipped_dataflows())
     assert ids, "no shipped dataflows to seed"
     return ids
 

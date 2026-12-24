@@ -3,14 +3,14 @@ runs and reads are made as a system account of its own: what each reader of a
 dataflow is drawn (``backend/app/projects/map_tiles.py``).
 
 - An owner and an editor they invited each play a node that writes a raster of
-  one color, whose credit names the system account it was written as. The owner
-  draws their own, the editor the owner's, once it is saved, and their own, and
-  a viewer of the dashboard, who has no account, the owner's saved one and one
-  that a run they started wrote, as the owner's system account.
-- A layer the owner saved reads a file that only the owner's system account may
-  open. The owner draws it, and the editor, who opens the layer itself, is
-  refused it, whichever of the two asks first. A viewer of the dashboard draws
-  it, as its card shows it to everyone.
+  one color, whose credit names the system account it was written as. Each of
+  them draws both, as do an account that opened the dataflow's link and a viewer
+  of the dashboard, who has no account, and the viewer one that a run they
+  started wrote, as the owner's system account.
+- A layer the owner made reads a file that only the owner's system account may
+  open. Whoever opens the dataflow or its dashboard draws it, whoever asks
+  first: a result is read as the account whose run made it. So a layer the
+  editor made over that file is drawn for nobody, the owner among them.
 
 Everything goes over HTTP to the stack's backend, as a page and its map ask it:
 nothing here imports from the project, and the job installs only pytest, so a
@@ -77,17 +77,24 @@ return rasterio.open(path)"""
 GRAY = (90, 90, 90)
 
 #: The code of a node that leaves a gray raster in its account's work folder,
-#: which no other account may pass through, and returns a layer over it.
-LEAVES_A_LAYER = """import os
+#: which no other account may pass through, and prints its path.
+LEAVES_A_RASTER = """import os
 
 import numpy as np
 import rasterio
 from rasterio.transform import from_origin
 
-cells, layer = os.path.abspath("NAME.tif"), curio_output_file("layer.vrt")
+cells = os.path.abspath("NAME.tif")
 with rasterio.open(cells, "w", driver="GTiff", width=256, height=256, count=1, dtype="uint8",
                    crs="EPSG:3857", transform=from_origin(-9754000, 5147000, 10, 10)) as raster:
     raster.write(np.full((1, 256, 256), 90, "uint8"))
+print("LEFT " + cells)
+"""
+
+#: The end of a node's code that returns a layer over the raster at ``cells``.
+RETURNS_A_LAYER = """import rasterio
+
+layer = curio_output_file("layer.vrt")
 with open(layer, "w") as handle:
     handle.write(
         '<VRTDataset rasterXSize="256" rasterYSize="256"><SRS>EPSG:3857</SRS>'
@@ -267,15 +274,21 @@ def _tile(link: dict) -> list:
     return [int(x % 1 * side), int(y % 1 * side), base64.b64encode(picture).decode("ascii")]
 
 
+def _printed(reply: dict, mark: str) -> str:
+    """What the node whose run answered *reply* printed after *mark*, at the
+    start of one line."""
+    printed = reply.get("stdout")
+    text = "\n".join(printed) if isinstance(printed, list) else str(printed or "")
+    lines = [line for line in text.splitlines() if line.startswith(mark)]
+    assert len(lines) == 1, f"the node printed no line of {mark!r}: {str(reply)[:1500]}"
+    return lines[0].removeprefix(mark)
+
+
 def _pixels(account: Account, dataflow: str, tiles: list) -> list:
     """The red, green, blue and alpha that each of *tiles* (:func:`_tile`)
     shows, read by a node that *account* plays."""
     reply = _reply(account, dataflow, "reader", READS_PIXELS.replace("PICTURES", json.dumps(tiles)))
-    printed = reply.get("stdout")
-    text = "\n".join(printed) if isinstance(printed, list) else str(printed or "")
-    lines = [line for line in text.splitlines() if line.startswith("SEEN ")]
-    assert len(lines) == 1, f"the node read no tile: {str(reply)[:1500]}"
-    seen = json.loads(lines[0].removeprefix("SEEN "))
+    seen = json.loads(_printed(reply, "SEEN "))
     assert [kind for kind, *_pixel in seen] == ["WEBP"] * len(tiles), seen
     return [pixel for _kind, *pixel in seen]
 
@@ -286,9 +299,10 @@ def _near(pixel: list, color: tuple) -> bool:
 
 
 def test_an_owner_an_editor_and_a_dashboards_viewer_each_draw_what_their_system_accounts_wrote():
-    """Two accounts are two system accounts, and a viewer's run is the
-    owner's: the credit of each link says which one wrote its raster."""
-    owner, editor = _sign_up("owner"), _sign_up("editor")
+    """And another account that opened the dataflow's link. Two accounts are
+    two system accounts, and a viewer's run is the owner's: the credit of each
+    link says which one wrote its raster."""
+    owner, editor, reader = _sign_up("owner"), _sign_up("editor"), _sign_up("reader")
     dataflow = _shared_dataflow(owner, editor)
     dashboard = f"{dataflow}/dashboard"
 
@@ -300,7 +314,11 @@ def test_an_owner_an_editor_and_a_dashboards_viewer_each_draw_what_their_system_
     asked |= {
         "the editor, the owner's": (_linked(dataflow, owners, editor.headers), "red", owner),
         "the editor, their own": (_linked(dataflow, editors, editor.headers), "blue", editor),
+        "the owner, the editor's": (_linked(dataflow, editors, owner.headers), "blue", editor),
+        "another account, the owner's": (_linked(dataflow, owners, reader.headers), "red", owner),
+        "another account, the editor's": (_linked(dataflow, editors, reader.headers), "blue", editor),
         "a viewer, the owner's": (_linked(dashboard, owners), "red", owner),
+        "a viewer, the editor's": (_linked(dashboard, editors), "blue", editor),
         "a viewer, their run's": (_linked(dashboard, viewers, follows), "green", owner),
     }
 
@@ -312,30 +330,33 @@ def test_an_owner_an_editor_and_a_dashboards_viewer_each_draw_what_their_system_
 
 
 @pytest.mark.parametrize("order", [("owner", "editor"), ("editor", "owner")], ids=["owner-first", "editor-first"])
-def test_a_layer_over_a_file_of_its_owners_alone_is_drawn_for_its_owner_and_refused_to_an_editor(order):
-    """Each asks twice, so each also asks after the other was answered, and the
-    owner's tile is drawn before the editor asks again. A viewer of the
-    dashboard, a card of which shows the layer, draws it last: what a card
-    shows is read as the dataflow's owner."""
-    accounts = {who: _sign_up(who) for who in order}
-    owner = accounts["owner"]
-    dataflow = _shared_dataflow(owner, accounts["editor"])
+def test_a_layer_over_a_file_of_the_owners_alone_is_drawn_for_everyone_but_one_an_editor_made_for_nobody(order):
+    """A result is read as the account whose run made it, whoever asks: the
+    two, each of them twice, an account that opened the dataflow's link and a
+    viewer of the dashboard, a card of which shows the layer. The owner's
+    layer opens the owner's file for them all. One the editor made over that
+    file opens it for none of them, after the owner's was drawn for each."""
+    accounts = {who: _sign_up(who) for who in (*order, "reader")}
+    owner, editor = accounts["owner"], accounts["editor"]
+    dataflow = _shared_dataflow(owner, editor)
     name = f"private-{uuid.uuid4().hex}"
-    layer = _play(owner, dataflow, LEAVES_A_LAYER.replace("NAME", name))
-    _save(owner, dataflow, layer)
+    made = _reply(owner, dataflow, "raster", LEAVES_A_RASTER.replace("NAME", name) + RETURNS_A_LAYER)
 
-    tiles = []
-    for who in (*order, *order, "viewer"):
-        if who == "viewer":
-            status, answer = _linked(f"{dataflow}/dashboard", layer)
-        else:
-            status, answer = _linked(dataflow, layer, accounts[who].headers)
-        if who == "editor":
-            assert (status, answer) == (422, {
-                "error": "unreadable", "message": f"it reads {name}.tif, which cannot be opened for this account",
-            })
-        else:
-            assert status == 200, (who, answer)
-            tiles.append(_tile(answer))
-    pixels = _pixels(owner, dataflow, tiles)
-    assert len(pixels) == 3 and all(_near(pixel, GRAY) for pixel in pixels), pixels
+    def answers(layer: str) -> list:
+        """What each of them is answered for a link to *layer*, in turn."""
+        return [
+            _linked(f"{dataflow}/dashboard", layer) if who == "viewer"
+            else _linked(dataflow, layer, accounts[who].headers)
+            for who in (*order, *order, "reader", "viewer")
+        ]
+
+    drawn = answers(made["output"]["path"])
+    assert [status for status, _link in drawn] == [200] * 6, drawn
+    pixels = _pixels(owner, dataflow, [_tile(link) for _status, link in drawn])
+    assert all(_near(pixel, GRAY) for pixel in pixels), pixels
+
+    cells = _printed(made, "LEFT ")
+    editors = _play(editor, dataflow, f"cells = {cells!r}\n" + RETURNS_A_LAYER)
+    assert answers(editors) == [(422, {
+        "error": "unreadable", "message": f"it reads {name}.tif, which cannot be opened for this account",
+    })] * 6

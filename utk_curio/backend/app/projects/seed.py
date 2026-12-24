@@ -11,6 +11,7 @@ from typing import Iterable, Optional
 from utk_curio.backend.extensions import db, retry_on_write_conflict
 from utk_curio.backend.app.collaboration import dataflow_docs, history
 from utk_curio.backend.app.common.file_locks import exclusive_lock
+from utk_curio.backend.app.common.signed_links import link_secret
 from utk_curio.backend.app.projects import repositories as repo
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.app.projects.models import Project
@@ -97,11 +98,12 @@ def _example_id(key: str, user=None) -> str:
 
     The shared guest keeps the bare-stem id so installs seeded before this
     change still upsert their existing rows rather than growing a duplicate set
-    beside them.
+    beside them. An account's id also holds this deployment's own key
+    (``signed_links.link_secret``).
     """
     if user is None or _is_shared_guest(user):
         return str(uuid.uuid5(_EXAMPLES_NAMESPACE, key))
-    return str(uuid.uuid5(_EXAMPLES_NAMESPACE, f"{user.id}:{key}"))
+    return str(uuid.uuid5(_EXAMPLES_NAMESPACE, f"{user.id}:{key}:{link_secret().hex()}"))
 
 
 def shipped_sources(user) -> dict[str, str]:

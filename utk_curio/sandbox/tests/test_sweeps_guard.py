@@ -102,12 +102,10 @@ REACH = {
     ),
     (MEDIA_DIRS, "forget_kept"): "the removal of the runs' folders no output names any more, and their thumbnails",
     (RECORDS, "account_folders"): "the read of an account's saved outputs' records, which the removals of runs' folders keep folders by",
-    (RECORDS, "dataflow_folders"): "the read of a dataflow's saved outputs' records, for an invited editor's read",
-    (RECORDS, "_store_folders"): "the records of the datasets of an account's store, or of those of one dataflow",
+    (RECORDS, "_store_folders"): "the records of the datasets of an account's store",
     (RECORDS, "recorded_folders"): "the records of one dataset's folder, read before a delete removes it",
     (RECORDS, "folders_of_data_file"): (
-        "the record of a saved output's data file, for the folders a kept output that read it keeps, and for an "
-        "invited editor's read"
+        "the record of a saved output's data file, for the folders a kept output that read it keeps"
     ),
     (RECORDS, "_records_under"): "the records in one dataset's folder, opened by its path",
     (RECORDS, "_records_in"): "the records in one dataset's folder, every level down",
@@ -239,6 +237,10 @@ OUTSIDE = {
         "which logs it and removes the folder at its next start"
     ),
     (MEDIA_DIRS, "handed_over"): "looks whether an account's folder is its own yet, for a request",
+    (MEDIA_DIRS, "holders"): (
+        "looks up runs' folders by their names in the media folders of a dataflow's members, for a save of a result "
+        "or a run that reads one: an account it cannot tell for counts as holding them"
+    ),
     (MEDIA_DIRS, "media_file_status"): "looks up one file by its names for a request",
     (MEDIA_DIRS, "media_folder"): "opens an account's media folder, or a folder in it, by its names: an opener",
     (MEDIA_DIRS, "open_media_file"): "opens one file by its names for a request",

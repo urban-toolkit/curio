@@ -4,7 +4,7 @@ raster the node returned, drawn on the server, kept for the asker and shown
 to the model.
 
 The output is the one ``node.output.read`` reads (``projects/output_reads.py``):
-the asker's own last result, else the dataflow's saved output, the asker an
+the node's last result, else the dataflow's saved output, the asker an
 argument (``run_text.reader_of``). A row is read by its position
 (``output_rows.row_at``), and the file one of its cells names is found as
 the asker's canvas finds the file its Simple View shows for that cell
@@ -225,8 +225,8 @@ def _look(user_key: str, project_id: str, loop_ctx: dict, plan: _Plan, minted: l
     name, ref = parts[part or 0]
     read = output_reads.output_read(reader, shown.dataflow, name, sign_in=None)
     source = output_rows.Source(read, reader, shown.dataflow, part)
-    whose = (agent_text.message("output-picture.own-results") if read.own
-             else agent_text.message("output-picture.saved-output"))
+    whose = agent_text.message("output-picture.last-results") if read.last else agent_text.message(
+        "output-picture.saved-output")
     if ref.get("dataType") == "raster":
         return _raster(user_key, project_id, loop_ctx, plan, source, whose, minted)
     return _row_file(user_key, project_id, loop_ctx, plan, source, whose, minted)

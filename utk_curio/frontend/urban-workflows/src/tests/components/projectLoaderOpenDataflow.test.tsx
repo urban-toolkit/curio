@@ -152,9 +152,8 @@ describe("the dataflow a canvas reads its outputs on", () => {
 });
 
 describe("what a shared dataflow opens with", () => {
-  // An editor the owner invited opens her dataflow's canvas with the results
-  // his own runs kept, as she opens hers; a dashboard opens with the saved
-  // outputs, for him as for anyone.
+  // Whoever opens the link opens the canvas with the results its owner does,
+  // whoever ran them; a dashboard opens with the saved outputs.
   it.each([
     ["a canvas", false, { lastResults: true }],
     ["a dashboard", true, { lastResults: false }],

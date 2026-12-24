@@ -5,8 +5,8 @@ A dashboard viewer's step builds its key (``kept.step_call``,
 ``kept.call_key``), looks for an output kept under it (``kept.kept_output``)
 and, when one is there, answers with it and runs nothing. The reused output
 keeps its names, so the steps below it key the same and are reused too. The
-owner's and an invited editor's runs on the server ask the same, of what the
-runs of their maker kept of the same node, unless the run was asked for that
+owner's and an invited editor's runs on the server ask the same, of what any
+of their runs kept of the same node, unless the run was asked for that
 node: a Play's node, the nodes of an automatic run. A request of the
 browser's Run All asks it too, saying ``reuseKept``.
 
@@ -15,10 +15,18 @@ browser's Run All asks it too, saying ``reuseKept``.
   hands on the first run's output, saying when that was made;
 - a Run All after one node's code changed runs that node and the nodes below
   it, and reuses the ones above;
+- 60 days on, a Run All of the owner's or an editor's reuses each node's last
+  result, and runs only a node that changed since;
 - a Play runs its node and reuses the nodes above it that it runs; so does an
   automatic run of named nodes;
-- an editor's first Run All reuses none of the owner's outputs, and his second
-  reuses his first one's;
+- a Run All of the owner's or of any editor's reuses what any of them ran, an
+  editor's first one all of it, whoever has the dataset a node reads, one
+  that comes with Curio among them, and the
+  dataflow keeps one last result of each node; a result an editor made with a
+  package of his own, which the owner lacks, is not what hers makes;
+- a page left open keeps the result it shows when someone else runs its node
+  again; once one is gone, a Play below it reads the node's last result, and
+  one only the page's tab has is reused as it is;
 - a Play on a copy, its owner's Duplicate or another account's Save a copy,
   runs its node alone, on the outputs the copy brought;
 - a reused output is saved as a run's is: a Save turned on since the first
@@ -32,9 +40,11 @@ browser's Run All asks it too, saying ``reuseKept``.
   dataset, a layer group or a collection, a JavaScript node and an Autark
   node that only loads data;
 - ``/processPythonCode`` with ``reuseKept`` runs a node once and answers the
-  second request from what it kept; without it, it runs twice; with it, a
-  replaced output and one past its 7 days are not reused, and a JavaScript
-  node that saves reuses no output its run did not save;
+  second request, the owner's or an editor's, from what it kept; without it,
+  it runs twice; with it, a
+  replaced output is not reused, nor one past its 7 days that is not its
+  node's last, and a JavaScript node that saves reuses no output its run did
+  not save;
 - an input that holds its value itself, as a Data Pool of several sources
   hands its layers on, keys none of it: a request with ``reuseKept`` runs
   its node again when the value changes, and a run on the server answers no
@@ -55,6 +65,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import re
 import threading
 from datetime import timedelta
@@ -71,7 +82,7 @@ AUTARK = "curio.builtin/autk-grammar"
 REPO = Path(__file__).resolve().parents[4]
 #: The committed street survey: a collection every account's Data Catalog holds.
 SURVEY = "data.curio.storage-survey"
-TOKENS = {"bob": "bob-token-for-run-all-reuse"}
+TOKENS = {name: f"{name}-token-for-run-all-reuse" for name in ("bob", "dave")}
 TREES = b"tree,species\n1,elm\n2,oak\n"
 #: An Autark document that only loads data: Back Bay's roads.
 ROADS = {"data": [{"type": "osm", "pbfFileUrl": "docs/examples/data/back_bay.osm.pbf",
@@ -243,7 +254,9 @@ def _account(db, username: str):
 @pytest.fixture()
 def people(db, user_and_token):
     alice, alice_token = user_and_token
-    return SimpleNamespace(alice=alice, bob=_account(db, "bob"), tokens={"alice": alice_token, **TOKENS})
+    return SimpleNamespace(
+        alice=alice, bob=_account(db, "bob"), dave=_account(db, "dave"), tokens={"alice": alice_token, **TOKENS},
+    )
 
 
 def _node(node_id, body="return input_0", **fields):
@@ -355,7 +368,9 @@ def _open(client, token, project_id, *, shared=False) -> dict:
     path = f"/api/projects/{project_id}/shared" if shared else f"/api/projects/{project_id}"
     resp = client.get(path, query_string={"results": "last"}, headers=auth_headers(token))
     assert resp.status_code == 200, resp.get_data(as_text=True)
-    return {output["node_id"]: output["filename"] for output in resp.get_json()["outputs"]}
+    outputs = resp.get_json()["outputs"]
+    assert not [output["node_id"] for output in outputs if output.get("stale")], "a node opens out of date"
+    return {output["node_id"]: output["filename"] for output in outputs}
 
 
 # ---------------------------------------------------------------------------
@@ -406,6 +421,35 @@ def test_a_run_all_after_one_nodes_code_changed_runs_it_and_the_nodes_below_and_
         assert _reused(second)[node] is None, node
 
 
+@pytest.mark.parametrize("who", ["alice", "bob"], ids=["owner", "editor"])
+def test_a_run_all_reuses_each_nodes_last_result_however_old_it_is(client, people, sandbox, monkeypatch, who):
+    """guard, the owner's rule: what did not change is reused, and a node's
+    last result is kept while the dataflow has the node. 60 days on, a Run All
+    runs nothing, and once the last node's code changed it runs that node
+    alone, on the result the node above it was left with."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    token = people.tokens[who]
+    nodes, edges = _chain()
+    project_id = _alices(client, people, nodes, edges)
+    first = _outputs(_run(client, token, project_id))
+    later = naive_utc_now() + timedelta(days=60)
+    monkeypatch.setattr(kept, "naive_utc_now", lambda: later)
+    assert kept.prune() == 0
+
+    assert _outputs(_run(client, token, project_id)) == first
+    assert sandbox.sent() == list(CHAIN), "a Run All ran a node again for its result's age alone"
+
+    _resave(client, people.tokens["alice"], project_id, [*nodes[:2], _node("read", "return input_0 * 2")], edges)
+    changed = _outputs(_run(client, token, project_id))
+
+    assert sandbox.sent() == [*CHAIN, "read"]
+    assert sandbox.bodies["read"]["file_path"] == first["draw"]
+    assert {node: changed[node] for node in ("load", "draw")} == {node: first[node] for node in ("load", "draw")}
+    assert changed["read"] != first["read"]
+
+
 @pytest.mark.parametrize("asked", [{"target": "read"}, {"targets": ["read"]}], ids=["play", "automatic-run"])
 def test_the_node_a_run_is_asked_for_runs_and_the_nodes_above_it_reuse(client, user_and_token, sandbox, asked):
     """A Play always runs its node, though its key holds an output: that is
@@ -428,21 +472,178 @@ def test_the_node_a_run_is_asked_for_runs_and_the_nodes_above_it_reuse(client, u
     assert all(_reused(asked_run)[node] for node in ("load", "draw"))
 
 
-def test_an_editors_first_run_all_reuses_none_of_the_owners_outputs_and_his_second_reuses_his_own(
-    client, people, sandbox,
-):
-    """The owner's kept results are hers alone (owner, 10-25): bob's runs
-    reuse only what his own runs kept."""
+def test_a_rerun_by_someone_else_leaves_the_result_a_page_is_open_on(client, people, sandbox):
+    """bob runs load again with nothing changed. The sweeps of the hours
+    after leave the result alice's run made, which the pages opened before
+    his run show. Her own rerun takes her own result's place."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    alice, bob = people.tokens["alice"], people.tokens["bob"]
     project_id = _alices(client, people, *_chain())
-    _run(client, people.tokens["alice"], project_id)
-    bobs_first = _run(client, people.tokens["bob"], project_id)
-    assert sandbox.sent() == [*CHAIN, *CHAIN], "bob's first Run All reused an output alice's run kept"
-    assert set(_reused(bobs_first).values()) == {None}
 
-    bobs_second = _run(client, people.tokens["bob"], project_id)
+    def left_hours_later() -> set:
+        kept.prune(naive_utc_now() + timedelta(hours=2))
+        return {entry.output_path for entry in _kept(project_id) if entry.node_id == "load"}
 
-    assert sandbox.sent() == [*CHAIN, *CHAIN], "bob's second Run All ran again what his first kept"
-    assert _outputs(bobs_second) == _outputs(bobs_first)
+    hers = _outputs(_run(client, alice, project_id))["load"]
+    his = _outputs(_run(client, bob, project_id, target="load"))["load"]
+    assert left_hours_later() == {hers, his}, "bob's rerun took alice's result from the pages open on it"
+
+    hers_again = _outputs(_run(client, alice, project_id, target="load"))["load"]
+    assert left_hours_later() == {his, hers_again}
+
+
+@pytest.mark.parametrize("who, pooled", [
+    ("alice", lambda shown: shown),
+    ("bob", lambda shown: shown),
+    ("alice", lambda shown: {"dataType": "outputs", "data": [
+        {"dataType": "raster", "data": "/srv/curio/dem.tif", "artifact": shown["path"]},
+    ]}),
+], ids=["owner", "editor", "a-raster-the-pool-holds"])
+def test_a_play_on_a_page_whose_result_is_gone_reads_the_nodes_last_one(
+    client, people, sandbox, monkeypatch, who, pooled,
+):
+    """The page opened on a result past its 7 days. dave ran its node again
+    since, so a sweep dropped it. A play of a node below, which reads it
+    through a pool, by its name or as a raster the pool holds, runs that
+    node alone, on the last result."""
+    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    opened = naive_utc_now()
+
+    def days_on(days, hours=0):
+        monkeypatch.setattr(kept, "naive_utc_now", lambda: opened + timedelta(days=days, hours=hours))
+
+    monkeypatch.setattr(sandbox_artifacts, "readable", lambda reads, sessions=(): set())
+    project_id = _alices(
+        client, people,
+        [_node("load", "return 1"), _node("pool", "", type="curio.builtin/data-pool"), _node("read")],
+        [_edge("load", "pool"), _edge("pool", "read")],
+    )
+    access.add_editor(people.alice, project_id, "dave")
+    shown = {"path": _outputs(_run(client, people.tokens[who], project_id))["load"], "dataType": "dataframe"}
+    days_on(8)
+    last = _outputs(_run(client, people.tokens["dave"], project_id, target="load"))["load"]
+    days_on(8, hours=2)
+    kept.prune()
+    assert shown["path"] not in {entry.output_path for entry in _kept(project_id)}
+    ran = len(sandbox.sent())
+
+    played = _run(client, people.tokens[who], project_id, target="read", reuse={"load": shown, "pool": pooled(shown)})
+
+    assert sandbox.bodies["read"]["file_path"] == last, "the play read a result that is gone"
+    assert sandbox.sent()[ran:] == ["read"], "the play ran a node whose last result the dataflow keeps"
+    assert _reused(played)["load"], played
+
+
+def test_a_play_reads_the_output_its_tab_alone_has_though_the_dataflow_keeps_another(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """guard: a run on an input that holds its value itself is not kept, so
+    the tab that ran it alone reads what it made. A play below reuses it."""
+    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+
+    _user, token = user_and_token
+    project_id = _create(client, token, *_chain())
+    _run(client, token, project_id)
+    monkeypatch.setattr(sandbox_artifacts, "readable", lambda reads, sessions=(): {
+        name for name, session in reads.items() if session == token
+    })
+
+    _run(client, token, project_id, target="draw", reuse={"load": {"path": "art-of-the-tab", "dataType": "dataframe"}})
+
+    assert sandbox.bodies["draw"]["file_path"] == "art-of-the-tab"
+    assert sandbox.sent() == [*CHAIN, "draw"]
+
+
+def test_a_run_all_reuses_what_any_member_of_the_dataflow_ran(client, people, sandbox, monkeypatch):
+    """guard, the owner's rule: a dataflow has one set of results. An editor's
+    first Run All runs nothing alice ran, what he ran serves hers and that of
+    an editor invited since, and past the days one result of each node is
+    left, the last, whoever ran it."""
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    alice, bob, dave = (people.tokens[who] for who in ("alice", "bob", "dave"))
+    project_id = _alices(client, people, *_chain())
+    hers = _run(client, alice, project_id)
+
+    bobs = _run(client, bob, project_id)
+
+    assert sandbox.sent() == list(CHAIN), "bob's first Run All ran again what alice's run kept"
+    assert _outputs(bobs) == _outputs(hers) and all(_reused(bobs).values()), bobs
+
+    _resave(client, alice, project_id, *_chain("# drawn in blue now\nreturn input_0"))
+    his = _outputs(_run(client, bob, project_id))
+    access.add_editor(people.alice, project_id, "dave")
+    assert [_outputs(_run(client, token, project_id)) for token in (alice, dave, bob)] == [his, his, his]
+    assert sandbox.sent() == [*CHAIN, "draw", "read"], "a Run All ran again what another member's run kept"
+    assert his["load"] == _outputs(hers)["load"]
+
+    later = naive_utc_now() + timedelta(days=60)
+    monkeypatch.setattr(kept, "naive_utc_now", lambda: later)
+    kept.prune()
+    assert sorted((entry.node_id, entry.output_path) for entry in _kept(project_id)) == sorted(his.items())
+    assert _outputs(_run(client, dave, project_id)) == his
+    assert sandbox.sent() == [*CHAIN, "draw", "read"]
+
+
+@pytest.mark.parametrize("runner, others", [("alice", ("bob", "dave")), ("bob", ("alice", "dave"))],
+                         ids=["the-owners", "an-editors"])
+def test_a_run_all_reuses_a_result_whoever_has_the_dataset_it_was_made_from(client, people, sandbox, runner, others):
+    """guard: the dataflow does not list the dataset, so only its runner finds
+    it. Everyone else's Run All still knows that nothing changed, and that
+    something did once the dataset holds other rows."""
+    from utk_curio.backend.app.projects import access
+
+    def imports(rows: bytes) -> str:
+        resp = client.post(
+            "/api/datasets/import", headers={"Authorization": f"Bearer {people.tokens[runner]}"},
+            data={"file": (io.BytesIO(rows), "trees.csv")}, content_type="multipart/form-data",
+        )
+        assert resp.status_code == 201, resp.get_data(as_text=True)
+        return resp.get_json()["id"]
+
+    trees = imports(TREES)
+    project_id = _alices(client, people, [_node("step", f'trees = curio_load_data("{trees}")\nreturn trees')])
+    access.add_editor(people.alice, project_id, "dave")
+    first = _run(client, people.tokens[runner], project_id)
+    assert set(sandbox.bodies["step"]["dataset_paths"]) == {trees}, "the first run did not read the dataset"
+
+    for who in others:
+        again = _run(client, people.tokens[who], project_id)
+        assert _outputs(again) == _outputs(first) and _reused(again)["step"], (who, again)
+    assert sandbox.sent() == ["step"], "a Run All ran a node again for a dataset only its runner has"
+
+    Path(sandbox.bodies["step"]["dataset_paths"][trees]).write_bytes(TREES + b"3,ash\n")
+    changed = _run(client, people.tokens[others[0]], project_id)
+    assert sandbox.sent() == ["step", "step"], "a Run All reused a result of rows the dataset no longer holds"
+    assert _reused(changed)["step"] is None
+
+
+@pytest.mark.parametrize("first, second", [("alice", "bob"), ("bob", "alice")], ids=["an-editors-second", "the-owners-second"])
+def test_a_run_all_reuses_a_result_made_from_a_dataset_that_comes_with_curio(client, people, sandbox, first, second):
+    """guard: alice added the dataset to her dataflow, so her account holds a
+    copy of it, older than the file that comes with Curio once Curio is
+    updated. Her runs and bob's read the one that comes with Curio."""
+    from utk_curio.backend.app.common.user_storage import users_base
+
+    areas = "data.cityofchicago.neighborhoods"
+    project_id = _alices(client, people, [_node("step", f'areas = curio_load_data("{areas}")\nreturn areas')])
+    _listed(client, people.tokens["alice"], project_id, areas)
+    [copy] = (users_base() / str(people.alice.id) / "datasets" / f"{areas}@1" / "data").glob("*.geojson")
+    os.utime(copy, (0, 0))
+
+    made = _run(client, people.tokens[first], project_id)
+    again = _run(client, people.tokens[second], project_id)
+
+    assert sandbox.sent() == ["step"], "a Run All ran a node again for a dataset that comes with Curio"
+    assert _outputs(again) == _outputs(made) and _reused(again)["step"], again
 
 
 @pytest.mark.parametrize("copied_by", ["alice", "bob"], ids=["duplicate", "another-accounts-copy"])
@@ -602,6 +803,29 @@ def test_an_editors_key_holds_the_owners_packages(client, people, sandbox):
     assert sandbox.sent() == [*CHAIN, *CHAIN], "bob's Run All after alice's install reused what her old packages made"
 
 
+def test_what_an_editor_made_with_a_package_the_owner_lacks_is_shown_to_her_and_not_reused(client, people, sandbox):
+    """guard: his run takes a package the dataflow does not use from his own
+    store, so its key holds that package. alice opens with what he made, and
+    her Run All, which has no such package, runs the node. Once she has the
+    same one, what either of them ran serves the other."""
+    alice, bob = people.tokens["alice"], people.tokens["bob"]
+    project_id = _alices(client, people, [_node("step", "# calls test.run-all-tools\nreturn 1")])
+    _install_a_package(people.bob)
+    his = _outputs(_run(client, bob, project_id))
+    assert _open(client, alice, project_id) == his
+
+    hers = _outputs(_run(client, alice, project_id))
+
+    assert sandbox.sent() == ["step", "step"], "alice's Run All reused what a package she lacks made"
+    assert (_outputs(_run(client, bob, project_id)), _outputs(_run(client, alice, project_id))) == (his, hers)
+    assert sandbox.sent() == ["step", "step"]
+
+    _install_a_package(people.alice)
+    now = _outputs(_run(client, bob, project_id))
+    assert _outputs(_run(client, alice, project_id)) == now
+    assert sandbox.sent() == ["step"] * 3, "with one package in both stores, each ran what the other's run kept"
+
+
 # ---------------------------------------------------------------------------
 # A reused step is no node run
 # ---------------------------------------------------------------------------
@@ -714,14 +938,15 @@ def _post(client, token, project_id, *, reuse, path="/processPythonCode", save=F
     return resp.get_json()
 
 
+@pytest.mark.parametrize("first_by, second_by", [("alice", "alice"), ("alice", "bob"), ("bob", "alice")],
+                         ids=["her-own", "an-editors-second", "the-owners-second"])
 def test_a_request_that_may_reuse_runs_its_node_once_and_answers_the_second_from_what_it_kept(
-    client, user_and_token, sandbox, counted,
+    client, people, sandbox, counted, first_by, second_by,
 ):
-    _user, token = user_and_token
-    project_id = _create(client, token, [_node("a", "return 1")])
-    first = _post(client, token, project_id, reuse=True)
+    project_id = _alices(client, people, [_node("a", "return 1")])
+    first = _post(client, people.tokens[first_by], project_id, reuse=True)
 
-    second = _post(client, token, project_id, reuse=True)
+    second = _post(client, people.tokens[second_by], project_id, reuse=True)
 
     assert sandbox.sent() == ["a"], "the request that may reuse ran its node again"
     assert second["output"]["path"] == first["output"]["path"]
@@ -741,9 +966,11 @@ def test_a_request_without_the_flag_runs_its_node_every_time(client, user_and_to
     assert "reused" not in second or not second["reused"]
 
 
-def test_a_replaced_output_and_one_past_its_days_are_not_reused(client, user_and_token, sandbox, monkeypatch):
-    """guard: the outputs a reuse may pick are the dashboard's, live and not
-    replaced."""
+def test_a_replaced_output_and_one_past_its_days_that_is_not_the_last_are_not_reused(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """guard: the outputs a reuse may pick are live and not replaced. Past
+    their days, only the node's last one is live."""
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
     from utk_curio.backend.extensions import db
@@ -756,10 +983,14 @@ def test_a_replaced_output_and_one_past_its_days_are_not_reused(client, user_and
     _post(client, token, project_id, reuse=True)
     assert sandbox.sent() == ["a", "a"], "a replaced output was reused"
 
+    last = "    # node a\n    return 2\n"
+    _post(client, token, project_id, reuse=False, code=last)
     later = naive_utc_now() + timedelta(days=kept.KEPT_DAYS + 1)
     monkeypatch.setattr(kept, "naive_utc_now", lambda: later)
     _post(client, token, project_id, reuse=True)
-    assert sandbox.sent() == ["a", "a", "a"], "an output past its days was reused"
+    assert sandbox.sent() == ["a", "a", "a", "a"], "an output past its days that is not the last was reused"
+    _post(client, token, project_id, reuse=True, code=last)
+    assert sandbox.sent() == ["a", "a", "a", "a"], "the node's last result was not reused"
 
 
 def test_a_javascript_node_that_saves_reuses_no_output_its_run_did_not_save(client, user_and_token, sandbox):

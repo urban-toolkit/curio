@@ -1,7 +1,8 @@
 """A dataflow reopens with the results it was left with (``runs/reopen.py``).
 
-The owner's plays and runs on the server keep each step's output 7 days, with
-what made it (``runs/kept.py``). A canvas opens the dataflow with
+The owner's plays and runs on the server keep each step's output 7 days, and
+each node's last one for as long as the dataflow has the node, with what made
+it (``runs/kept.py``). A canvas opens the dataflow with
 ``GET /api/projects/<id>?results=last``: each node a run executes shows the
 newest output kept of what makes it now, however often the nodes above it ran
 since, and whatever Curio's version and its other packages are; else its saved
@@ -80,7 +81,7 @@ def sandbox(monkeypatch):
             if path == "/execJs":
                 made.append(f"{made[0]}-table")
                 output = {"path": made[0], "dataType": "list", "dataset": made[1]}
-            state["made"][body["session_id"]] = made
+            state["made"][body.get("output_session") or body["session_id"]] = made
         return _Reply({"stdout": [], "stderr": "", "output": output})
 
     def sessions(method, path, **kwargs):
@@ -129,7 +130,9 @@ def _as_a_play_posts(code: str) -> str:
     return "".join("    " + line + "\n" for line in code.split("\n"))
 
 
-def _play(client, token, project_id, node, *, inputs=(), kind="dataframe", content=None, node_type=CODE) -> str:
+def _play(
+    client, token, project_id, node, *, inputs=(), kind="dataframe", content=None, node_type=CODE, **more,
+) -> str:
     """*kind* is the type the sandbox answered its input with."""
     if len(inputs) > 1:
         input_ref = {"dataType": "outputs", "data": [{"path": name, "dataType": kind} for name in inputs]}
@@ -139,7 +142,7 @@ def _play(client, token, project_id, node, *, inputs=(), kind="dataframe", conte
         input_ref = ""
     body = {
         "code": _as_a_play_posts(content or _content(node)), "nodeType": f"{node_type}@1",
-        "nodeId": node, "dataflowId": project_id, "input": input_ref, "saveOutputDataset": False,
+        "nodeId": node, "dataflowId": project_id, "input": input_ref, "saveOutputDataset": False, **more,
     }
     if inputs:
         body["inputSlots"] = list(range(len(inputs)))
@@ -228,13 +231,22 @@ def _given(user, project_id, nodes, edges) -> dict:
     return {node: ref["path"] for node, ref in read.items() if ref}
 
 
-def _past_its_days(project_id, node):
+def _gone(project_id, node):
+    """*node*'s results are gone, as after a sweep once an agent's run, which
+    keeps none, saved its output."""
     from utk_curio.backend.extensions import db
 
-    KeptStepOutput.query.filter_by(project_id=project_id, node_id=node).update(
-        {"created_at": naive_utc_now() - timedelta(days=kept.KEPT_DAYS + 1)},
-    )
+    went = KeptStepOutput.query.filter_by(project_id=project_id, node_id=node).delete()
+    assert went
     db.session.commit()
+
+
+def _swept_later(monkeypatch, **later) -> int:
+    """The sweep of a moment *later*, which it is from now on: how many
+    results went."""
+    now = naive_utc_now() + timedelta(**later)
+    monkeypatch.setattr(kept, "naive_utc_now", lambda: now)
+    return kept.prune()
 
 
 def _package(user, package_id, *, version="1.0.0", needs=(), says=""):
@@ -415,13 +427,13 @@ def test_a_dataset_changed_since_marks_the_result_that_read_it(client, user_and_
 
 def test_the_saved_output_of_a_node_whose_code_changed_since_is_out_of_date(client, user_and_token, sandbox):
     """Its saved output is one its runs kept, so what made it is known, and
-    the input's, past its days, is not."""
+    the input's, whose own is gone, is not."""
     user, token = user_and_token
     project_id, made = _chain(client, token, "a", "b")
     for node, name in made.items():
         _record_as_saved(user, project_id, node, name)
     assert _opens(client, token, project_id) == (made, [])
-    _past_its_days(project_id, "a")
+    _gone(project_id, "a")
 
     _resave(client, token, project_id, [_node("a"), _edited("b")], [_edge("a", "b")])
 
@@ -448,13 +460,13 @@ def test_the_saved_table_of_a_javascript_node_whose_code_changed_since_is_out_of
     assert _opens(client, token, project_id) == (made, ["a"])
 
 
-def test_a_saved_output_past_its_days_marks_nothing_made_from_it(client, user_and_token, sandbox):
+def test_a_saved_output_whose_own_result_is_gone_marks_nothing_made_from_it(client, user_and_token, sandbox):
     """What made it is no longer known, and nothing says it changed."""
     user, token = user_and_token
     project_id, made = _chain(client, token, "a", "b")
     for node, name in made.items():
         _record_as_saved(user, project_id, node, name)
-    _past_its_days(project_id, "a")
+    _gone(project_id, "a")
 
     _package(user, "test.other-tools")
 
@@ -469,14 +481,13 @@ def test_a_node_below_a_saved_step_only_a_browser_makes_shows_its_result(client,
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     user, token = user_and_token
-    shader = {"id": "gpu", "type": "curio.builtin/autk-grammar", "content": json.dumps({"compute": [{"shader": "x"}]})}
-    project_id = _create(client, token, [shader, _node("b")], [_edge("gpu", "b")])
+    project_id = _create(client, token, [_gpu(), _node("b")], [_edge("gpu", "b")])
     from_the_tab = save_to_duckdb(pd.DataFrame({"n": [1]}), node_id="gpu", session_id=token)
     _record_as_saved(user, project_id, "gpu", from_the_tab)
     made = {"gpu": from_the_tab, "b": _play(client, token, project_id, "b", inputs=[from_the_tab])}
 
     assert _opens(client, token, project_id) == (made, [])
-    assert _given(user, project_id, [shader, _node("b")], [_edge("gpu", "b")]) == {}
+    assert _given(user, project_id, [_gpu(), _node("b")], [_edge("gpu", "b")]) == {}
 
 
 def test_what_a_browser_made_of_a_step_shows_with_the_results_around_it(client, user_and_token, sandbox):
@@ -524,11 +535,13 @@ def test_the_rows_a_browser_makes_again_are_stored_once_and_up_to_date(client, u
     assert _opens(client, token, project_id) == (made, [])
 
 
-def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(client, user_and_token, sandbox):
+def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(
+    client, user_and_token, sandbox, monkeypatch,
+):
     """One that is gone, another node's, and one another dataflow of hers
     keeps, as the one this is a copy of does: nothing runs, and nothing is kept
     or told anew. Nor is a result past its days answered with, whose rows the
-    canvas sends then."""
+    canvas sends then, unless it is the step's last."""
     user, token = user_and_token
     others = _around_the_gpu(client, token)[1]
     project_id, made = _around_the_gpu(client, token)
@@ -544,8 +557,9 @@ def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(client,
     assert (sandbox["runs"], KeptStepOutput.query.count()) == before
     assert _opens(client, token, project_id) == (made, ["gpu"])
 
-    _past_its_days(project_id, "gpu")
-    assert named(made["gpu"]) == ""
+    last = _drew(client, token, project_id, made["a"], document=colored, rows="[3]")
+    _swept_later(monkeypatch, days=8)
+    assert [named(name) for name in (made["gpu"], last)] == ["", last]
 
 
 def test_rows_stored_by_a_run_that_is_not_kept_go_by_their_name_while_its_sign_in_reads_them(
@@ -620,7 +634,7 @@ def test_an_agent_is_given_no_result_out_of_date_nor_one_made_from_it(client, us
     assert given(_edited("a"), _node("b"), _node("c")) == {}
 
 
-def test_past_its_days_a_node_shows_its_saved_output_again(client, user_and_token, sandbox):
+def test_a_node_with_no_result_shows_its_saved_output(client, user_and_token, sandbox):
     user, token = user_and_token
     project_id = _create(client, token, [_node("a"), _node("b")])
     saved = "1700000000000_5a7ed000"
@@ -629,10 +643,130 @@ def test_past_its_days_a_node_shows_its_saved_output_again(client, user_and_toke
     made_b = _play(client, token, project_id, "b")
     assert _open(client, token, project_id) == {"a": (made, "dataframe"), "b": (made_b, "dataframe")}
 
-    _past_its_days(project_id, "a")
-    _past_its_days(project_id, "b")
+    _gone(project_id, "a")
+    _gone(project_id, "b")
 
     assert _open(client, token, project_id) == {"a": (saved, "dataframe")}
+
+
+def test_a_saved_output_older_than_the_last_result_gives_way_to_it(client, user_and_token, sandbox):
+    """What made the saved output is not known, but the node ran since: the
+    canvas was left with that run's result, now out of date. One saved after
+    the last result stays."""
+    from utk_curio.backend.app.projects.output_reads import node_output
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, token = user_and_token
+    project_id = _create(client, token, [_node("a")])
+    _record_as_saved(user, project_id, "a", "1700000000000_5a7ed000")
+    made = _play(client, token, project_id, "a")
+    _resave(client, token, project_id, [_edited("a")])
+
+    assert _opens(client, token, project_id) == ({"a": made}, ["a"])
+    spec = {"dataflow": {"name": "Reopen", "nodes": [_edited("a")], "edges": []}}
+    assert not node_output(user, _user_dir_key(user), project_id, spec, "a").ref, "an agent was given either"
+
+    _record_as_saved(user, project_id, "a", "9900000000000_5a7ed000")
+    assert _opens(client, token, project_id) == ({"a": "9900000000000_5a7ed000"}, [])
+
+
+def test_a_saved_output_older_than_what_a_browser_made_since_gives_way_to_it(client, user_and_token, sandbox):
+    user, token = user_and_token
+    project_id = _create(client, token, [_node("a"), _gpu()], AROUND[:1])
+    _record_as_saved(user, project_id, "gpu", "1700000000000_5a7ed000")
+    made = {"a": _play(client, token, project_id, "a")}
+    made["gpu"] = _drew(client, token, project_id, made["a"])
+    _resave(client, token, project_id, [_node("a"), _gpu({**PASSES, "map": {"zoom": 4}})], AROUND[:1])
+
+    assert _opens(client, token, project_id) == (made, ["gpu"])
+
+
+def test_each_nodes_last_result_shows_and_feeds_a_play_long_after_its_days(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """guard, the owner's word of 12-23: 7 days take a node's older results,
+    never its last."""
+    _user, token = user_and_token
+    project_id, made = _chain(client, token, "a", "b", "c")
+    _resave(client, token, project_id, [_edited("a"), _node("b"), _node("c")], [_edge("a", "b"), _edge("b", "c")])
+    again = _play(client, token, project_id, "a", content=_edited("a")["content"])
+
+    assert _swept_later(monkeypatch, days=60) == 1
+    assert kept.dataflow_entry(project_id, made["a"]) is None
+    assert _opens(client, token, project_id) == ({**made, "a": again}, ["b"])
+
+    below = _play(client, token, project_id, "b", inputs=[again])
+    assert _opens(client, token, project_id) == ({"a": again, "b": below, "c": made["c"]}, ["c"])
+
+
+def test_the_result_the_owner_reused_last_is_the_last_whatever_a_viewer_read(
+    client, user_and_token, sandbox, monkeypatch,
+):
+    """A widget moved to another value and back: Run All shows the first
+    value's result again, and it stays, not the one made last. A visitor's
+    dashboard that reads that one moves nothing."""
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("a")])
+    first = _play(client, token, project_id, "a")
+    second = _play(client, token, project_id, "a", content=_edited("a")["content"])
+    assert _play(client, token, project_id, "a", reuseKept=True) == first
+    [other] = KeptStepOutput.query.filter_by(output_path=second)
+    assert kept.kept_output(project_id, other.step_key)[0]["path"] == second
+
+    assert _swept_later(monkeypatch, days=8) == 1
+
+    assert _opens(client, token, project_id) == ({"a": first}, [])
+
+
+def test_a_result_reads_for_an_hour_once_a_later_one_takes_its_place(client, user_and_token, sandbox, monkeypatch):
+    """Another tab, or a run going on, may still read it."""
+    _user, token = user_and_token
+    project_id = _create(client, token, [_node("a")])
+    before = _play(client, token, project_id, "a")
+    _swept_later(monkeypatch, days=60)
+    after = _play(client, token, project_id, "a", content=_edited("a")["content"])
+
+    assert _swept_later(monkeypatch, days=60, minutes=30) == 0
+    assert kept.dataflow_entry(project_id, before) is not None
+    assert _swept_later(monkeypatch, days=60, minutes=90) == 1
+    assert [entry.output_path for entry in KeptStepOutput.query] == [after]
+
+
+def test_the_last_result_of_a_node_that_is_gone_goes_after_its_days(client, user_and_token, sandbox, monkeypatch):
+    """No canvas opens with it. A dataflow whose file does not read says
+    nothing of its nodes, and keeps every result."""
+    from utk_curio.backend.app.projects import storage
+    from utk_curio.backend.app.projects.services import _user_dir_key
+
+    user, token = user_and_token
+    project_id, made = _chain(client, token, "a", "b")
+    _resave(client, token, project_id, [_node("a")])
+    assert kept.forget_gone_nodes() == 0, "a result within its days went"
+
+    assert _swept_later(monkeypatch, days=60) == 0
+    spec = storage.project_dir(_user_dir_key(user), project_id) / storage.SPEC_FILE
+    held = spec.read_text(encoding="utf-8")
+    spec.write_text("{", encoding="utf-8")
+    assert kept.forget_gone_nodes() == 0
+    spec.write_text(held, encoding="utf-8")
+    assert kept.forget_gone_nodes() == 1
+
+    assert [entry.output_path for entry in KeptStepOutput.query] == [made["a"]]
+
+
+def test_a_hosted_guests_results_go_after_their_days_the_last_too(app, sandbox, monkeypatch):
+    """Their copy of a dataflow has no row, and goes as the server starts."""
+    from utk_curio.backend.extensions import db
+    from utk_curio.common.kept_sessions import new_session_id
+
+    db.session.add(KeptStepOutput(
+        project_id="a-guests-copy", node_id="a", step_key="key-a", session_id=new_session_id(),
+        output=json.dumps({"path": "art-a"}), output_path="art-a", made_by=kept.MADE_BY_OWNER,
+    ))
+    db.session.commit()
+
+    assert _swept_later(monkeypatch, days=6) == 0
+    assert _swept_later(monkeypatch, days=8) == 1
 
 
 def test_a_dataflow_opens_with_its_saved_outputs_when_the_lookup_fails(client, user_and_token, sandbox, monkeypatch):
@@ -670,22 +804,30 @@ def test_a_node_whose_code_does_not_compile_shows_its_last_result_out_of_date(
     assert _opens(client, token, project_id) == (made, ["b"])
 
 
-def test_another_account_opens_nothing_of_it(client, db, user_and_token, sandbox):
+def test_another_account_opens_it_through_its_link_alone_with_the_same_results(
+    client, db, user_and_token, sandbox,
+):
+    """guard, the owner's rule: whoever has the dataflow's link reads the
+    results it was left with."""
     from utk_curio.backend.app.users.models import User, UserSession
 
     user, token = user_and_token
     project_id = _create(client, token, [_node("a")])
-    _play(client, token, project_id, "a")
+    made = _play(client, token, project_id, "a")
     other = User(username="bob", name="Bob", email="bob@test.com")
     db.session.add(other)
     db.session.flush()
     db.session.add(UserSession(user_id=other.id, token="bob-token-789"))
     db.session.commit()
 
-    resp = client.get(f"/api/projects/{project_id}", query_string={"results": "last"},
-                      headers=auth_headers("bob-token-789"))
+    owners, link = (
+        client.get(f"/api/projects/{project_id}{route}", query_string={"results": "last"},
+                   headers=auth_headers("bob-token-789"))
+        for route in ("", "/shared")
+    )
 
-    assert resp.status_code == 404
+    assert owners.status_code == 404
+    assert [(o["node_id"], o["filename"]) for o in link.get_json()["outputs"]] == [("a", made)]
 
 
 def test_a_dataflow_reopens_with_what_its_run_on_the_server_left(client, user_and_token, sandbox):

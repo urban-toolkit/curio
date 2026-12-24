@@ -1007,6 +1007,32 @@ class TestKeptOutputsGo:
         assert left == ["art-grid-2"], f"what is kept now: {left!r}"
         assert sandbox.forgotten == [made_session]
 
+    def test_a_visit_shows_the_dataflows_last_result_however_old_it_is(
+        self, client, user_and_token, sandbox, saved, monkeypatch,
+    ):
+        """guard: a visit reuses a node's last result as the owner's own runs
+        do (``test_run_all_reuses_kept.py``), past the 7 days a visit's own
+        result is kept."""
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+        from utk_curio.backend.extensions import db
+
+        _, token = user_and_token
+        pid = _create(client, token)
+        _month(client, pid)
+        KeptStepOutput.query.filter_by(project_id=pid).update({"made_by": kept.MADE_BY_OWNER})
+        db.session.commit()
+        made_at = KeptStepOutput.query.filter_by(project_id=pid).one().created_at
+
+        def runs_after_a_visit(days: int) -> int:
+            monkeypatch.setattr(kept, "naive_utc_now", lambda: made_at + timedelta(days=days))
+            _month(client, pid)
+            return len(sandbox.runs)
+
+        assert [runs_after_a_visit(days) for days in (6, 8, 400)] == [1, 1, 1]
+        left = {row.output_path: row.made_by for row in KeptStepOutput.query.filter_by(project_id=pid)}
+        assert left == {"art-grid-1": kept.MADE_BY_OWNER}
+
     def test_a_tabs_own_output_serves_its_tab_for_an_hour_whether_or_not_a_sweep_ran(
         self, client, user_and_token, sandbox,
     ):

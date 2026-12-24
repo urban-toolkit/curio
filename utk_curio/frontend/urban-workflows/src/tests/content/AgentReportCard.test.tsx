@@ -70,7 +70,7 @@ const report = (overrides: Partial<AgentReportPart> = {}): AgentReportPart => ({
     {
       nodeId: "loop",
       title: "Loop buildings",
-      source: "own",
+      source: "last",
       rows: 38,
       checks: [
         { check: "building_id has no empty values", passed: true },
@@ -120,7 +120,7 @@ describe("the report's card", () => {
     expect(valueWords(1284)).toBe("1,284");
     expect(valueWords(["R1", "C1"])).toBe("R1, C1");
     expect(rowsLeftOutWords("Bob")).toBe(
-      "The rows are left out: they are Bob's own results, and everyone in this dataflow sees this chat.",
+      "The rows are left out: only Bob sees this result, and everyone in this dataflow sees this chat.",
     );
     expect(statusWords("browser-only")).toBe("It runs only in a browser, so nothing was checked.");
   });
@@ -244,9 +244,7 @@ describe("the report's card", () => {
     const readPicture = jest.fn(async () => PNG);
     render(<AgentReportCard part={report()} viewerAccount="7" readPicture={readPicture} />);
 
-    expect(
-      screen.getByText("The picture showed Ana's view of their own results, so only Ana sees it."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("The picture showed Ana's view, so only Ana sees it.")).toBeInTheDocument();
     expect(screen.queryByRole("img")).toBeNull();
     expect(readPicture).not.toHaveBeenCalled();
   });

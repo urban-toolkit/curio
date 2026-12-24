@@ -2,7 +2,7 @@
 opens it, with no sign-in.
 
 A page gets a link to an output of a node one of its cards reads, saved by the
-dataflow or kept by a run of the dashboard, and to no other. The files of a
+dataflow or kept by a run of it or of the dashboard, and to no other. The files of a
 raster collection draw there as the dataflow's owner reads them, but not from
 a table one page alone was made: it holds what that page sent. Taking the
 card off the dashboard ends its links within 30 seconds.
@@ -84,6 +84,24 @@ def test_a_page_with_no_sign_in_draws_what_its_cards_read(client, alice, flow, s
         assert sandbox.tiles[-1].visitor == "1"
 
 
+def test_a_page_with_no_sign_in_draws_an_editors_last_result(client, db, alice, flow, sandbox):
+    """However old it is: opened for the editor's account, whose run made it,
+    and with the owner's files, which that run read too. What a saved key of
+    his made draws on no page."""
+    user, token = alice
+    bob, _bobs_token = tiles.account(db, "bob")
+    tiles.invite(client, token, flow, "bob")
+    by_bob = kept.account_private(bob.id)
+    tiles.keep(sandbox, flow, tiles.Output("his"), made_by=by_bob, days=30)
+    tiles.keep(sandbox, flow, tiles.Output("his-key"), made_by=by_bob, private_to=by_bob)
+
+    template = tiles.link(client, _dashboard(flow), "his")["urlTemplate"]
+
+    assert sandbox.openings[-1].account == f"{tiles.store_key(bob)},{tiles.store_key(user)}"
+    assert client.get(tiles.tile_url(template)).data == tiles.picture("his")
+    assert _refusal(tiles.ask(client, _dashboard(flow), "his-key")) == NO_CARD
+
+
 def test_a_dashboards_read_opens_an_output_as_raster_does(client, alice, flow, sandbox):
     tiles.keep(sandbox, flow, tiles.Output("shared"))
 
@@ -138,18 +156,20 @@ def test_a_page_gets_no_link_to_an_output_no_card_reads(client, alice, flow, san
 
 def test_a_card_draws_from_the_saved_output_once_the_kept_one_is_gone(client, alice, flow, sandbox):
     """An output the owner's run kept for its 7 days, and saved: the saved
-    file is opened first, and draws after them."""
+    file is opened first, and draws after them, once a later run took its
+    place."""
     user, _token = alice
     saved = tiles.save(sandbox, user, flow, tiles.Output("flood"))
     (path,) = sandbox.saved
-    session = tiles.keep(sandbox, flow, tiles.Output(saved), made_by="owner", private_to=kept.OWNER_ONLY, days=8)
+    session = tiles.keep(sandbox, flow, tiles.Output(saved), made_by="owner", private_to=kept.OWNER_ONLY, days=9)
+    tiles.keep(sandbox, flow, tiles.Output("later"), made_by="owner", private_to=kept.OWNER_ONLY, days=8)
 
     before = tiles.link(client, _dashboard(flow), saved)
     kept.prune()
     del sandbox.made[(session, saved)]
     after = tiles.link(client, _dashboard(flow), saved)
 
-    assert KeptStepOutput.query.count() == 0
+    assert [entry.output_path for entry in KeptStepOutput.query] == ["later"]
     assert [(opening.savedPath, opening.session) for opening in sandbox.openings] == [(path, None)] * 2
     for link in (before, after):
         assert client.get(tiles.tile_url(link["urlTemplate"])).data == tiles.picture("flood")

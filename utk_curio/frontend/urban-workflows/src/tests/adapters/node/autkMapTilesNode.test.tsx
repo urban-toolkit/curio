@@ -84,7 +84,7 @@ const NOT_READABLE = {
     state: "refused", status: 403, code: "collection-not-readable", message: "you may not read the files of this collection",
 };
 const PRIVATE = "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
-    + "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.";
+    + "Once the owner adds that dataset to the dataflow, everyone who opens the dataflow or its dashboard sees it.";
 const HOURS_8 = 8 * 3_600_000;
 
 const handedOn = jest.fn();

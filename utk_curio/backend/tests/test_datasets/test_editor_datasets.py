@@ -13,10 +13,11 @@ not publish it, and an editor's run writes nothing into the editor's store.
 The collections the dataflow lists (``curio_load_collection``) load the same
 way: for bob, from alice's store, their files where her store keeps them,
 beside his own collections and the shared ones; for erin and carol, none of
-alice's. bob's canvas reads their files through her dataflow too, as Simple
-View and the details show them, and no other media of hers; his agent finds
-the file a cell of an output names as his canvas does, through the turn's
-dataflow, never through her store.
+alice's. The canvas of whoever opens her dataflow reads their files through
+it, as Simple View shows them, with the files the runs of its results derived,
+and no file of a collection of hers it does not list; bob's agent finds the
+file a cell of an output names as his canvas does, through the turn's
+dataflow.
 
 Names main lacks are imported inside the tests, so the module imports there and
 each test fails on its own.
@@ -494,7 +495,7 @@ def test_an_editors_solve_runs_the_collection_the_owners_dataflow_lists(
 
 
 # ---------------------------------------------------------------------------
-# Their files, as an editor's canvas shows them (Simple View, the details)
+# Their files, as a canvas shows them (Simple View, the details)
 # ---------------------------------------------------------------------------
 
 def _media(client, token, collection, file_id, *, variant="thumb", dataflow=None, kept=None):
@@ -516,33 +517,39 @@ def _first_recording():
     return row, REPO / "docs" / "examples" / "data" / "storage" / row.relpath
 
 
-def test_an_editors_canvas_shows_the_files_of_a_collection_the_owners_dataflow_lists(
-    client, flow, shipped_discovery, tmp_path,
+@pytest.mark.parametrize("who", ["bob", "carol"], ids=["editor", "link"])
+def test_the_canvas_of_whoever_opens_the_dataflow_shows_the_files_of_a_collection_it_lists(
+    client, flow, shipped_discovery, tmp_path, who,
 ):
-    """bob's canvas reads, through alice's dataflow, the files of a collection
-    it lists: a recording's thumbnail for its Simple View card, the recording
-    itself, the signed link its Play asks for, and the collection's status in
-    its details. Without the dataflow it reads none of them, as before."""
+    """guard, the owner's rule: bob's canvas, and that of carol, who has only
+    the link, read through alice's dataflow the files of a collection it
+    lists: a recording's thumbnail for its Simple View card, the recording
+    itself and the signed link its Play asks for. The collection's status, in
+    its details, is for bob alone, whose runs load it. Without the dataflow
+    neither reads any of them."""
     collection = _a_collection(flow.people.alice, tmp_path)
     _install(client, flow.tokens["alice"], flow.pid, collection)
     row, _recording = _first_recording()
-    bob = flow.tokens["bob"]
+    token = flow.tokens[who]
 
-    thumb = _media(client, bob, collection, row.file_id, dataflow=flow.pid)
+    thumb = _media(client, token, collection, row.file_id, dataflow=flow.pid)
     assert thumb.status_code == 200 and thumb.mimetype == "image/jpeg", thumb.get_data(as_text=True)[:300]
-    original = _media(client, bob, collection, row.file_id, variant="original", dataflow=flow.pid)
+    original = _media(client, token, collection, row.file_id, variant="original", dataflow=flow.pid)
     assert original.status_code == 200 and original.mimetype == "audio/wav", original.get_data(as_text=True)[:300]
     link = client.post(
-        f"/api/datasets/{collection}/media/{row.file_id}/link?dataflowId={flow.pid}", headers=auth_headers(bob),
+        f"/api/datasets/{collection}/media/{row.file_id}/link?dataflowId={flow.pid}", headers=auth_headers(token),
     )
     assert link.status_code == 200, link.get_data(as_text=True)
     played = client.get(link.get_json()["url"])
     assert played.status_code == 200 and played.mimetype == "audio/wav", played.get_data(as_text=True)[:300]
-    status = client.get(f"/api/discovery/collections/{collection}?dataflowId={flow.pid}", headers=auth_headers(bob))
-    assert status.status_code == 200, status.get_data(as_text=True)
-    assert status.get_json()["fileCount"] == 3 and len(status.get_json()["samples"]) == 3
+    status = client.get(f"/api/discovery/collections/{collection}?dataflowId={flow.pid}", headers=auth_headers(token))
+    if who == "bob":
+        assert status.status_code == 200, status.get_data(as_text=True)
+        assert status.get_json()["fileCount"] == 3 and len(status.get_json()["samples"]) == 3
+    else:
+        assert status.status_code == 404, status.get_data(as_text=True)
 
-    assert _media(client, bob, collection, row.file_id).status_code == 404
+    assert _media(client, token, collection, row.file_id).status_code == 404
 
 
 def test_an_editors_canvas_reads_a_rows_file_through_the_dataflow_the_canvas_names_after_the_rows_own(
@@ -569,14 +576,16 @@ def test_an_editors_canvas_reads_a_rows_file_through_the_dataflow_the_canvas_nam
     assert the_rows.status_code == 404, the_rows.get_data(as_text=True)[:300]
 
 
-def test_an_editors_canvas_reads_no_other_media_of_the_owners(client, flow, shipped_discovery, tmp_path):
+def test_the_dataflow_shows_no_media_of_the_owners_it_does_not_list_nor_an_outsiders(
+    client, flow, shipped_discovery, tmp_path,
+):
     """A service's collection keeps its files in the media folder of the store
-    that holds it. Through alice's dataflow, bob reads those of the collection
-    it lists, from her folder, and nothing else of her media: not a collection
-    of hers the dataflow does not list, not a clip her own run derived, which
-    his runs did not and none of her dataflow's saved outputs names. A clip
-    he derived from it, in his own run's folder, he reads. carol, never
-    invited, reads none of it."""
+    that holds it. Through alice's dataflow, bob, and carol, who has only the
+    link, read those of the collection it lists, from her folder, and none of
+    a collection of hers the dataflow does not list. A clip that alice's run
+    or bob's derived they read by its run's folder, which the rows of the
+    run's result name, and by no other. One a run of carol's own derived is
+    read by her alone."""
     import shutil
 
     from utk_curio.backend.app.discovery.application import cache_collection
@@ -584,7 +593,7 @@ def test_an_editors_canvas_reads_no_other_media_of_the_owners(client, flow, ship
     from utk_curio.common.kept_sessions import new_session_id
     from utk_curio.sandbox.util.collections import derived_relpath
 
-    alice_key, bob_key = str(flow.people.alice.id), str(flow.people.bob.id)
+    alice_key = str(flow.people.alice.id)
     listed = _a_collection(flow.people.alice, tmp_path, source_id=SERVICE)
     _install(client, flow.tokens["alice"], flow.pid, listed)
     unlisted = _a_collection(flow.people.alice, tmp_path, source_id=SERVICE)
@@ -593,27 +602,26 @@ def test_an_editors_canvas_reads_no_other_media_of_the_owners(client, flow, ship
     for collection in (listed, unlisted):
         shutil.copyfile(recording, cache_collection.objects_dir(alice_key, collection) / f"{row.file_id}.wav")
     clip = f"{row.file_id}@1000"
-    alices_run = media_dirs.kept_media_name(new_session_id())
-    alices_clip = media_dirs.derived_root(alice_key, kept=alices_run) / derived_relpath(
-        "clips", listed, row.file_id, 1000, "wav",
-    )
-    alices_clip.parent.mkdir(parents=True)
-    shutil.copyfile(recording, alices_clip)
-    bob = flow.tokens["bob"]
+    run_of = {who: media_dirs.kept_media_name(new_session_id()) for who in ("alice", "bob", "carol")}
+    for who, run in run_of.items():
+        derived = media_dirs.derived_root(str(getattr(flow.people, who).id), kept=run) / derived_relpath(
+            "clips", listed, row.file_id, 1000, "wav",
+        )
+        derived.parent.mkdir(parents=True)
+        shutil.copyfile(recording, derived)
+    no_run = media_dirs.kept_media_name(new_session_id())
 
-    served = _media(client, bob, listed, row.file_id, variant="original", dataflow=flow.pid)
-    assert served.status_code == 200 and served.mimetype == "audio/wav", served.get_data(as_text=True)[:300]
-    assert _media(client, bob, unlisted, row.file_id, variant="original", dataflow=flow.pid).status_code == 404
-    assert _media(client, bob, listed, clip, variant="original", dataflow=flow.pid, kept=alices_run).status_code == 404
-    bobs_run = media_dirs.kept_media_name(new_session_id())
-    bobs_clip = media_dirs.derived_root(bob_key, kept=bobs_run) / derived_relpath(
-        "clips", listed, row.file_id, 1000, "wav",
-    )
-    bobs_clip.parent.mkdir(parents=True)
-    shutil.copyfile(recording, bobs_clip)
-    assert _media(client, bob, listed, clip, variant="original", dataflow=flow.pid, kept=bobs_run).status_code == 200
-    carol = flow.tokens["carol"]
-    assert _media(client, carol, listed, row.file_id, variant="original", dataflow=flow.pid).status_code == 404
+    def answer(who, collection, file_id, kept=None):
+        return _media(client, flow.tokens[who], collection, file_id, variant="original", dataflow=flow.pid, kept=kept)
+
+    for who in ("bob", "carol"):
+        served = answer(who, listed, row.file_id)
+        assert served.status_code == 200 and served.mimetype == "audio/wav", (who, served.get_data(as_text=True)[:300])
+        assert answer(who, unlisted, row.file_id).status_code == 404, who
+        assert {ran: answer(who, listed, clip, run).status_code for ran, run in run_of.items()} == {
+            "alice": 200, "bob": 200, "carol": 200 if who == "carol" else 404,
+        }, who
+        assert answer(who, listed, clip).status_code == answer(who, listed, clip, no_run).status_code == 404, who
 
 
 # ---------------------------------------------------------------------------
@@ -629,53 +637,41 @@ def _a_picture(path: Path) -> None:
     Image.new("RGB", (32, 24), (30, 120, 200)).save(path, "PNG")
 
 
-def test_an_editors_agent_finds_no_picture_of_the_owners_unsaved_results_as_his_canvas_finds_none(
+def test_the_agents_of_the_owner_and_of_an_editor_find_the_picture_eithers_run_drew_as_their_canvases_do(
     client, flow, shipped_discovery, tmp_path,
 ):
-    """alice's own run drew a picture of a recording of the collection her
-    dataflow lists, in its run's folder, which none of her saved outputs
-    records. A cell of bob's naming that picture and that folder names no
-    file for bob's agent on her dataflow, as his canvas answers 404 for it,
-    though a reader built with her store, the store a read tool is handed in
-    his turn, finds it there. alice's agent finds it, and bob's agent finds
-    the picture his own run drew, as his canvas shows it."""
+    """A run of alice's, and one of bob's, each drew a picture of a recording
+    of the collection her dataflow lists, in its run's folder, which no saved
+    output records. A cell naming that picture and that folder names the file
+    for the agent of either on her dataflow, as each canvas shows it. A cell
+    naming a folder of carol's run names none for them."""
     from utk_curio.backend.app.agents.application import cell_files
-    from utk_curio.backend.app.discovery.application import media
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
-    from utk_curio.backend.app.discovery.service import DiscoveryService
     from utk_curio.common.kept_sessions import new_session_id
     from utk_curio.sandbox.util.collections import derived_id, derived_relpath, derived_type, media_url
 
-    alice_key, bob_key = str(flow.people.alice.id), str(flow.people.bob.id)
     listed = _a_collection(flow.people.alice, tmp_path)
     _install(client, flow.tokens["alice"], flow.pid, listed)
     row, _recording = _first_recording()
     folder, ext, kind, suffix = derived_type(row["kind"], "png")
     picture = derived_id(row.file_id, 1000, suffix=suffix)
-    where = derived_relpath(folder, listed, row.file_id, 1000, ext)
-    alices_run = media_dirs.kept_media_name(new_session_id())
-    _a_picture(media_dirs.derived_root(alice_key, kept=alices_run) / where)
-    cell = media_url(listed, picture, kept=alices_run)
-    bob = flow.tokens["bob"]
 
-    canvas = _media(client, bob, listed, picture, variant="original", dataflow=flow.pid, kept=alices_run)
-    bobs = cell_files.file_of_cell(flow.people.bob, flow.pid, cell)
-    assert canvas.status_code == 404, canvas.get_data(as_text=True)[:300]
-    assert isinstance(bobs, cell_files.CellRefused) and bobs.status == canvas.status_code, bobs
-    owners_store = DiscoveryService(alice_key, user=flow.people.bob, dataflow_id=flow.pid)
-    assert media.locate(owners_store, listed, picture, kept=alices_run, to_draw=True).held[0] == alice_key
-
-    alices = cell_files.file_of_cell(flow.people.alice, flow.pid, cell)
-    assert isinstance(alices, cell_files.CellFile), alices
-    assert (alices.kind, alices.found.held[0]) == (kind, alice_key)
-
-    bobs_run = media_dirs.kept_media_name(new_session_id())
-    _a_picture(media_dirs.derived_root(bob_key, kept=bobs_run) / where)
-    own = cell_files.file_of_cell(flow.people.bob, flow.pid, media_url(listed, picture, kept=bobs_run))
-    assert isinstance(own, cell_files.CellFile), own
-    assert (own.kind, own.found.held[0]) == (kind, bob_key)
-    shown = _media(client, bob, listed, picture, variant="original", dataflow=flow.pid, kept=bobs_run)
-    assert shown.status_code == 200, shown.get_data(as_text=True)[:300]
+    for ran in ("alice", "bob", "carol"):
+        store = str(getattr(flow.people, ran).id)
+        run = media_dirs.kept_media_name(new_session_id())
+        _a_picture(media_dirs.derived_root(store, kept=run) / derived_relpath(folder, listed, row.file_id, 1000, ext))
+        for who in ("alice", "bob"):
+            canvas = _media(client, flow.tokens[who], listed, picture, variant="original", dataflow=flow.pid, kept=run)
+            found = cell_files.file_of_cell(
+                getattr(flow.people, who), flow.pid, media_url(listed, picture, kept=run),
+            )
+            if ran == "carol":
+                assert canvas.status_code == 404, canvas.get_data(as_text=True)[:300]
+                assert isinstance(found, cell_files.CellRefused) and found.status == canvas.status_code, found
+                continue
+            assert canvas.status_code == 200, (ran, who, canvas.get_data(as_text=True)[:300])
+            assert isinstance(found, cell_files.CellFile), (ran, who, found)
+            assert (found.kind, found.found.held[0]) == (kind, store)
 
 
 def test_an_agents_cell_is_read_through_the_turns_dataflow_as_the_kind_its_collections_index_gives(

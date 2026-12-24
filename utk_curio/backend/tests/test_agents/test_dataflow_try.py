@@ -32,6 +32,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.tests._support import tile_runs
+from utk_curio.backend.tests.test_agents.test_node_output_read import _record_as_saved
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
     calls,
     service,
@@ -442,6 +443,7 @@ def test_a_try_runs_the_nodes_it_names_whether_or_not_its_values_reach_them(clie
         ("art-grid-1", sandbox.body("grid")["session_id"]),
     ]
 
+    _record_as_saved(people.alice_key, pid, {"grid": "saved-grid"})
     viewed = _answer(_try(people, pid, {"nodeIds": ["chart"], "checks": {"chart": [{"check": "rows", "min": 1}]}}))
 
     assert sandbox.ran() == ["grid"], "Chart is handed on, and nothing it is handed runs"
@@ -449,8 +451,11 @@ def test_a_try_runs_the_nodes_it_names_whether_or_not_its_values_reach_them(clie
     assert (chart["nodeId"], chart["status"]) == ("chart", "ran"), chart
     assert (chart.get("output") or {}).get("rowCount") == 2, chart
     assert [check.get("passed") for check in chart.get("checks") or []] == [True], chart
-    assert [params["fileName"] for params, _account in sandbox.reads[1:]] == ["saved-grid"]
-    assert [params["fileName"] for params, _body, _account in sandbox.checked] == ["saved-grid"]
+    # Both reads are made for alice's account, whose dataflow saved it.
+    assert [(params["fileName"], account) for params, account in sandbox.reads[1:]] == [
+        ("saved-grid", people.alice_key)]
+    assert [(params["fileName"], account) for params, _body, account in sandbox.checked] == [
+        ("saved-grid", people.alice_key)]
 
     beside = _answer(_try(people, pid, {"nodeIds": ["load", "after"], "values": {"grid": {"period": "Month"}}}))
 
@@ -1320,7 +1325,7 @@ def test_an_error_on_the_server_before_the_node_ran_is_told_as_one(client, peopl
     check is told so, in its own words, not as a busy place."""
     from utk_curio.backend.app.agents.application import dataflow_tries
 
-    def broken(_trial, _stopping):
+    def broken(_trial):
         raise RuntimeError("the engine broke")
 
     nodes, edges = _street_trees()

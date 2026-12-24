@@ -8,8 +8,8 @@ The tool round runs a call that names rows (:func:`asks_rows`,
 :func:`execute`); a call that names none reads the output's summary, as
 every read tool runs (``tools.execute_read_tool``, ``node_outputs.read``).
 
-Whose output is the one ``node.output.read`` reads (``node_outputs.py``):
-the asker's own last result, else the dataflow's saved output, through the
+The output is the one ``node.output.read`` reads (``node_outputs.py``): the
+node's last result, else the dataflow's saved output, through the
 canvas's own reader (``projects/output_reads.py``). The rows are read by the
 sandbox's read of a selection, ``output.match`` (``sandbox/reads/matches.py``),
 in its mode that answers the rows: ``where``, ``top`` and ``values`` as
@@ -74,11 +74,10 @@ class Source:
 
 def account_of(source: Source) -> Optional[str]:
     """The account each read of *source* is made for, by the rule for every
-    read of an output (``output_reads.reader_account``): a hosted guest's
-    read is the visitor's own, whose ask the turn serves (``askers.as_asked``)."""
+    read of an output (``output_reads.reader_account``)."""
     from utk_curio.backend.app.projects import output_reads
 
-    return output_reads.reader_account(source.reader, source.dataflow)
+    return output_reads.reader_account(source.reader, source.dataflow, source.read)
 
 
 # ── what the call asks ───────────────────────────────────────────────────────
@@ -289,7 +288,7 @@ def read(spec: dict, node: dict, params: dict, way: str, *, user_key: str, proje
         found = _rows(source, match, keys)
     except Refused as refused:
         return ("refused" if refused.params else "error"), str(refused)
-    record = {"nodeId": node_id, "source": "own" if source.read.own else "saved",
+    record = {"nodeId": node_id, "source": "last" if source.read.last else "saved",
               **({"part": source.part} if source.part is not None else {}),
               "asked": _asked(way, match), **found}
     return "ok", json.dumps(record, ensure_ascii=False)

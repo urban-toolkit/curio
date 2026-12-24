@@ -51,7 +51,7 @@ describe("the picture's card", () => {
     expect(askersCaption({ width: 760, height: 520 })).toBe(
       "As your tab showed it, 760 × 520. Only you see this picture.",
     );
-    expect(othersCaption("Ana")).toBe("The picture showed Ana's view of their own results, so only Ana sees it.");
+    expect(othersCaption("Ana")).toBe("The picture showed Ana's view, so only Ana sees it.");
     expect(PICTURE_GONE).toBe("Picture no longer kept");
     expect(PICTURES_GO).toBe(
       "Pictures go after 30 days, when this chat is cleared, or when this agent or the dataflow is removed.",
@@ -83,9 +83,7 @@ describe("the picture's card", () => {
     const readPicture = jest.fn(async () => PNG);
     render(<AgentPictureCard part={part()} viewerAccount="7" readPicture={readPicture} />);
     expect(screen.getByText("Looked at Building heights")).toBeInTheDocument();
-    expect(
-      screen.getByText("The picture showed Ana's view of their own results, so only Ana sees it."),
-    ).toBeInTheDocument();
+    expect(screen.getByText("The picture showed Ana's view, so only Ana sees it.")).toBeInTheDocument();
     expect(screen.queryByRole("img")).toBeNull();
     expect(readPicture).not.toHaveBeenCalled();
     expect(screen.queryByText(/Only you see this picture/)).toBeNull();
@@ -107,9 +105,7 @@ describe("the picture's card", () => {
   test("a picture the server says is someone else's reads as another member's card", async () => {
     const theirs = Object.assign(new Error("only whoever asked for a picture sees it"), { status: 403 });
     render(<AgentPictureCard part={part()} viewerAccount="9" readPicture={jest.fn(async () => Promise.reject(theirs))} />);
-    expect(
-      await screen.findByText("The picture showed Ana's view of their own results, so only Ana sees it."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("The picture showed Ana's view, so only Ana sees it.")).toBeInTheDocument();
   });
 
   test("while the picture is read its box waits empty; a read that fails otherwise keeps the caption alone", async () => {

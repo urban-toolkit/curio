@@ -2,13 +2,14 @@
 
 alice owns a dataflow, a Python node feeding a chart, beside an Autark map
 that loads its own data, and invited bob to edit it; carol was never invited.
-Each asker reads their own last result of a node, else the dataflow's saved
-output, and never a dashboard viewer's: alice hers, bob his, carol and a run
-for no one the saved output. A chart's output is what it is given. A node only
-a browser runs has none on the server, and a node of another dataflow is not
-this one's. What a read holds keeps none of the asker's saved keys, and a read
-past the byte cap reads nothing. A hosted guest with a copy of an example reads
-its own play's output, and one without reads the example's saved output.
+Each asker, alice, bob, carol and a run for no one, reads the dataflow's last
+result of a node, whoever ran it, else its saved output, and never a dashboard
+viewer's; one a saved key of bob's made he alone reads. A chart's output is
+what it is given. A node only a browser runs has none on the server, and a node
+of another dataflow is not this one's. What a read holds keeps none of the
+asker's saved keys, and a read past the byte cap reads nothing. A hosted guest
+with a copy of an example reads its own play's output, and one without reads
+the example's saved output.
 
 The sandbox is a fake, as in ``test_runs/test_editor_runs_kept.py``: a play
 answers an artifact of its own, and a read of an output's first rows answers a
@@ -233,40 +234,63 @@ def _made(read: dict):
     return read["source"], read["output"]["sampleRows"][0]["made"]
 
 
-def test_each_asker_reads_their_own_result_else_the_saved_output_and_never_a_viewers(
+def _reads_of_each(app, people, project_id, node_id="a") -> dict:
+    """What each asker's read of *node_id* answers, by who asks."""
+    owner_key = str(people.alice.id)
+    askers = {who: (getattr(people, who), people.tokens[who]) for who in ("alice", "bob", "carol")}
+    return {
+        **{who: _read(app, owner_key, project_id, node_id, *asker) for who, asker in askers.items()},
+        "no one": _read(app, owner_key, project_id, node_id),
+    }
+
+
+def test_each_asker_reads_the_dataflows_last_result_else_its_saved_output_and_never_a_viewers(
     app, client, db, people, sandbox,
 ):
-    owner_key = str(people.alice.id)
+    """guard, the owner's rule: a result is the dataflow's, whoever ran it.
+    Whoever asks, it is read for the account whose run made it, a saved
+    output for the owner's."""
     project_id = _alices(client, people)
-    _record_as_saved(owner_key, project_id, {"a": "saved-a"})
+    _record_as_saved(str(people.alice.id), project_id, {"a": "saved-a"})
+    everyone = ("alice", "bob", "carol", "no one")
+    before = _reads_of_each(app, people, project_id)
     hers = _play(client, people.tokens["alice"], project_id, "a")
+    after_hers = _reads_of_each(app, people, project_id)
     his = _play(client, people.tokens["bob"], project_id, "a")
     _a_viewers_result(db, project_id, "a", "art-a-viewer")
+    after_his = _reads_of_each(app, people, project_id)
 
-    reads = {
-        "alice": _read(app, owner_key, project_id, "a", people.alice, people.tokens["alice"]),
-        "bob": _read(app, owner_key, project_id, "a", people.bob, people.tokens["bob"]),
-        "carol": _read(app, owner_key, project_id, "a", people.carol, people.tokens["carol"]),
-        "no one": _read(app, owner_key, project_id, "a"),
-    }
-
-    assert {who: _made(read) for who, read in reads.items()} == {
-        "alice": ("own", hers),
-        "bob": ("own", his),
-        "carol": ("saved", "saved-a"),
-        "no one": ("saved", "saved-a"),
-    }
+    assert [{who: _made(read) for who, read in reads.items()} for reads in (before, after_hers, after_his)] == [
+        dict.fromkeys(everyone, made) for made in (("saved", "saved-a"), ("last", hers), ("last", his))
+    ]
+    alices, bobs = str(people.alice.id), str(people.bob.id)
+    assert [read["account"] for read in sandbox["reads"]] == [alices] * 8 + [bobs] * 4
     # The shape a Solve reads: its kind, columns, the table's rows and its first rows.
-    assert reads["alice"]["output"]["kind"] == "table"
-    assert reads["alice"]["output"]["rowCount"] == 40
-    assert [column["name"] for column in reads["alice"]["output"]["columns"]] == ["made", "note"]
-    assert "art-a-viewer" not in json.dumps([sandbox["reads"], reads])
+    assert after_hers["alice"]["output"]["kind"] == "table"
+    assert after_hers["alice"]["output"]["rowCount"] == 40
+    assert [column["name"] for column in after_hers["alice"]["output"]["columns"]] == ["made", "note"]
+    assert "art-a-viewer" not in json.dumps([sandbox["reads"], after_his])
+
+
+def test_a_result_a_saved_key_made_is_read_by_its_runner_alone(app, client, people, sandbox, monkeypatch):
+    """bob's play used a key he saved: his agent reads what it made, everyone
+    else's the result before it."""
+    from utk_curio.backend.app.execution import node_exec
+
+    project_id = _alices(client, people)
+    hers = _play(client, people.tokens["alice"], project_id, "a")
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"k": "v"})
+    his = _play(client, people.tokens["bob"], project_id, "a")
+
+    assert {who: _made(read) for who, read in _reads_of_each(app, people, project_id).items()} == {
+        "alice": ("last", hers), "bob": ("last", his), "carol": ("last", hers), "no one": ("last", hers),
+    }
 
 
 def test_every_read_names_a_session_and_one_of_a_saved_output_reads_its_file(app, client, db, people, sandbox):
-    """A read of the asker's own result goes under the kept session that made
-    it; one of a saved output under a session of its own, and reads the
-    saved output's file."""
+    """A read of the dataflow's last result goes under the kept session that
+    made it, whoever asks; one of a saved output under a session of its own,
+    and reads the saved output's file."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.runs.models import KeptStepOutput
     from utk_curio.common.kept_sessions import is_kept_session, new_session_id
@@ -275,15 +299,16 @@ def test_every_read_names_a_session_and_one_of_a_saved_output_reads_its_file(app
     owner_key = str(people.alice.id)
     project_id = _alices(client, people)
     _record_as_saved(owner_key, project_id, {"a": "saved-a"})
+    _read(app, owner_key, project_id, "a")
     hers = _play(client, people.tokens["alice"], project_id, "a")
     made_in = KeptStepOutput.query.filter_by(project_id=project_id, output_path=hers).one().session_id
 
     _read(app, owner_key, project_id, "a", people.alice, people.tokens["alice"])
     _read(app, owner_key, project_id, "a")
-    own, saved = sandbox["reads"]
+    saved, *last = sandbox["reads"]
     alone = output_reads.output_read(None, project_id, "saved-a", sign_in=None)
 
-    assert (own["fileName"], own["sessionId"], own.get("savedPath")) == (hers, made_in, None)
+    assert [(read["fileName"], read["sessionId"], read.get("savedPath")) for read in last] == [(hers, made_in, None)] * 2
     assert saved["fileName"] == "saved-a" and saved["savedPath"]
     for session in (saved["sessionId"], alone.session):
         assert session and not is_kept_session(session) and session not in people.tokens.values()
@@ -293,6 +318,7 @@ def test_every_read_names_a_session_and_one_of_a_saved_output_reads_its_file(app
         )
     # Read for the owner's account, as a dashboard's page reads a saved output.
     assert saved["account"] == owner_key == output_reads.reader_account(None, project_id)
+    assert output_reads.reader_account(people.bob, project_id, alone) == owner_key
     assert all(read["maxRows"] == 3 for read in sandbox["reads"])
 
 
@@ -303,7 +329,7 @@ def test_a_charts_output_is_the_data_it_is_given(app, client, people, sandbox):
 
     read = _read(app, owner_key, project_id, "chart", people.alice, people.tokens["alice"])
 
-    assert _made(read) == ("own", hers)
+    assert _made(read) == ("last", hers)
 
 
 def test_a_node_only_a_browser_runs_has_no_output_on_the_server(app, client, people, sandbox):
@@ -366,7 +392,7 @@ def test_a_read_past_the_byte_cap_reads_nothing(app, client, people, sandbox, mo
 
     read = _read(app, owner_key, project_id, "a", people.alice, people.tokens["alice"])
 
-    assert read == {"nodeId": "a", "source": "own", "output": {"status": "too-large"}}
+    assert read == {"nodeId": "a", "source": "last", "output": {"status": "too-large"}}
 
 
 @pytest.fixture()
@@ -412,6 +438,6 @@ def test_a_hosted_guest_reads_its_own_play_on_its_copy_and_one_without_the_examp
     }
 
     assert {who: _made(read) for who, read in reads.items()} == {
-        "A, on its copy": ("own", made),
+        "A, on its copy": ("last", made),
         "B, with no copy": ("saved", "saved-example-a"),
     }

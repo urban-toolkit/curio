@@ -143,8 +143,9 @@ class TheStoreSweepTestCase(unittest.TestCase):
         self.assertTrue(self.stored(kept).is_file())
 
     def test_a_kept_runs_output_goes_a_day_after_any_entry_would_have(self):
-        """No entry outlives the cutoff, so a kept row a day older still is
-        one whose entry was never written, or whose forget failed."""
+        """A kept row a day older still, whose session the sweep is not told
+        to keep, is one whose entry was never written, or whose forget
+        failed."""
         orphaned = self.store(self.frame, OLD - DAY_MS, session_id=new_session_id())
         kept = self.store(self.frame, OLD, session_id=new_session_id())
 
@@ -152,6 +153,24 @@ class TheStoreSweepTestCase(unittest.TestCase):
 
         self.assertEqual(self.ids(), {kept})
         self.assertFalse(self.stored(orphaned).exists())
+
+    def test_a_kept_runs_output_that_lasts_stays_whole_whatever_its_age(self):
+        """The route is told the sessions of each node's last result, which
+        outlive the cutoff; another kept run's tuple as old goes."""
+        week_ago, session = NOW_MS - 7 * DAY_MS, new_session_id()
+        pair = (self.frame, self.frame)
+        lasting = self.store(pair, week_ago - 30 * DAY_MS, session_id=session)
+        self.store(pair, week_ago - 30 * DAY_MS, session_id=new_session_id())
+        parts = self.parts(lasting)
+
+        for refused in ("all", ["a-sign-in"], [session, None]):
+            response = self.client.post("/artifacts/sweep", json={"madeBefore": week_ago, "keep": refused})
+            self.assertEqual(response.status_code, 400, refused)
+        response = self.client.post("/artifacts/sweep", json={"madeBefore": week_ago, "keep": [session]})
+
+        self.assertEqual(response.get_json(), {"forgotten": 3, "mapTiles": 0})
+        self.assertEqual(self.ids(), {lasting, *parts})
+        self.assertTrue(all(self.stored(part).is_file() for part in parts))
 
     def test_a_tuple_goes_whole_by_its_own_age(self):
         """Its id is minted before its parts'."""

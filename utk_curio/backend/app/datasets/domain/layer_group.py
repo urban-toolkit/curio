@@ -91,12 +91,12 @@ _GROUP_KINDS = {
 }
 
 
-def _shared_catalog_member(member: dict[str, Any]) -> bool:
-    """A layer of the catalog every account on this Curio shares, by its
-    origin: its hub row, or the copy of it a dataflow installed, whose origin
-    reads ``imported`` and whose store folder is none of the account's own
-    (``account_folder_origin``). Mirrors ``isSharedCatalogDataset`` in
-    ``datasetCatalogTypes.ts``."""
+def in_the_shared_catalog(member: dict[str, Any]) -> bool:
+    """Whether *member*, a dataset or a layer, is of the catalog every account
+    on this Curio shares, by its origin: its hub row, or the copy of it a
+    dataflow installed, whose origin reads ``imported`` and whose store folder
+    is none of the account's own (``account_folder_origin``). Mirrors
+    ``isSharedCatalogDataset`` in ``datasetCatalogTypes.ts``."""
     if member.get("origin") == "hub":
         return True
     folder = member.get("dirName")
@@ -226,7 +226,7 @@ def build_layer_group_item(group_id: str, members: list[dict[str, Any]]) -> dict
     # the canvas palette shows it (``layerGroupFormat``). An upload says what
     # its file was.
     downloaded = bool(members) and all(m.get("discoverySource") for m in members)
-    shipped = bool(members) and all(_shared_catalog_member(m) for m in members)
+    shipped = bool(members) and all(in_the_shared_catalog(m) for m in members)
     labels = (
         {
             "format": members[0].get("format"),

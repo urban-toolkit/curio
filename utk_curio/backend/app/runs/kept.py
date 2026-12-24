@@ -2,34 +2,35 @@
 
 A dashboard viewer's runs (``runs/viewer.py``) keep each step's output, so a
 visitor who opens the page or picks values someone ran before gets the outputs
-at once, and a request for a run already going joins it. So do the owner's own
-runs of a saved dataflow, a play or a run on the server
-(``execution/node_exec.py``), whose outputs the owner reads through the
-dataflow's routes, and the runs of an editor the owner invited, whose outputs
-are his: kept for his account alone (:func:`account_private`), read under any
-of his sign-ins and by no one else. Each output is kept for :data:`KEPT_DAYS`
-after it was made, under a key of what made it (:func:`step_key`); past that
-time it goes, and the next run that needs it makes it again. An output kept
-replaces what earlier runs kept of the same node under the same key, by the
-same maker for the same reader (:func:`keep`), which still serve every read
-they served for :data:`REPLACED_HOURS` and go at the first sweep after: a
-step run again with the same code on the same input artifacts keeps one copy
-of what it made, files and all.
+at once, and a request for a run already going joins it. So do the runs of a
+saved dataflow by its owner and by the editors the owner invited, a play or a
+run on the server (``execution/node_exec.py``). A dataflow has one set of
+results, whoever ran them: whoever opens the dataflow by its link reads them
+(:func:`dataflow_entry`), and the runs of the owner and of every editor reuse
+them. Each output is kept for :data:`KEPT_DAYS` after it was made, under a key
+of what made it (:func:`step_key`); past that time it goes, and the next run
+that needs it makes it again. The last result of each node, the owner's or an
+editor's, stays past it while the dataflow has the node (:func:`_lasting`). An
+output kept replaces what earlier runs of the same maker kept of the same node
+under the same key for the same readers (:func:`keep`), which still serve every
+read they served for :data:`REPLACED_HOURS` and go at the first sweep after: a
+step someone runs again with the same code on the same input artifacts keeps
+one copy of what their runs made, files and all.
 
 A step whose key holds an output it may read answers with it and runs
 nothing (:func:`kept_reply`): a dashboard viewer's step, whoever made the
 output, and a step of the owner's or an editor's runs that its run was not
-asked for (a Run All's, and the nodes above a Play's node), with what its
-maker's own runs kept of its node (:func:`kept_output`'s ``made_by`` and
-``node_id``, :func:`reader_of`). A reused output keeps its artifact names, so
+asked for (a Run All's, and the nodes above a Play's node), with what the
+owner's or any editor's runs kept of its node (:func:`kept_output`'s
+``node_id``). A reused output keeps its artifact names, so
 the step below it keys the same and is reused too: a Run All repeated with
 nothing changed runs nothing and keeps nothing new. A step whose inputs ran
 again reads new artifacts, so its key is new and its output kept beside the
 last one's. Each dataflow
 keeps at most :data:`MAX_KEPT_BYTES` of what its viewers made, the files
-their steps derived counted in; past it the least recently used go. What the
-owner's and the editors' runs made (``made_by``) is bounded by its days alone:
-their open canvases show it. An output goes with its artifacts: the sandbox
+their steps derived counted in; past it the least recently used go. No budget
+bounds what the owner's and the editors' runs made (``made_by``): the open
+canvases show it. An output goes with its artifacts: the sandbox
 forgets the session that made them (``common/kept_sessions.py``). The files a
 run derived, in its own folder (``media_dirs.derived_root``), go once no kept
 output names the folder (its run's, or a later step's that read it and so may
@@ -43,13 +44,15 @@ and the thumbnails of the folders that are gone.
 
 An output built on what one tab's browser sent is kept for that tab alone
 (``private_to``, the digest of its run's token), for :data:`TAB_OWN_HOURS`.
-One the owner's keys made, or one made from it, is the owner's alone
-(:data:`OWNER_ONLY`), for its full days.
+One a person's saved keys made, or one made from it, is that person's alone,
+the owner's (:data:`OWNER_ONLY`) or an editor's (:func:`account_private`), for
+its full days.
 
 The same sweep empties the sandbox's store of what it made more than
 :data:`KEPT_DAYS` ago that no kept output holds (:func:`sweep_store`), so the
-shared data directory holds at most that many days of results, and removes the
-map tiles the runs fetched that long ago (:func:`sweep_tiles_quietly`).
+shared data directory holds at most that many days of results, and each node's
+last, and removes the map tiles the runs fetched that long ago
+(:func:`sweep_tiles_quietly`).
 """
 from __future__ import annotations
 
@@ -64,7 +67,7 @@ from datetime import datetime, timedelta
 from typing import Optional
 
 from sqlalchemy import event
-from sqlalchemy.orm import object_session
+from sqlalchemy.orm import aliased, object_session
 
 from utk_curio.backend.app.execution.sandbox_client import sandbox_request
 from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
@@ -74,7 +77,8 @@ from utk_curio.backend.extensions import commit_with_retry, db
 log = logging.getLogger(__name__)
 
 #: How long a kept output serves the runs that need it, from when it was made;
-#: then it goes, and the next run that needs it makes it again.
+#: then it goes, unless it is its node's last result (:func:`_lasting`), and the
+#: next run that needs it makes it again.
 KEPT_DAYS = 7
 #: How often the kept outputs past their time are swept, with no run to sweep them.
 PRUNE_INTERVAL_HOURS = 6
@@ -84,16 +88,13 @@ TAB_OWN_HOURS = 1
 #: serves the pages and runs that read it, a canvas or a dashboard open on it
 #: or a run whose next step reads it; the first sweep after that drops it.
 REPLACED_HOURS = 1
-#: The most one dataflow keeps of what one maker made; past it the least
-#: recently used go.
+#: The most one dataflow keeps of what its dashboard's viewers made; past it
+#: the least recently used go.
 MAX_KEPT_BYTES = 2 * 1024 ** 3
-#: Who made a kept output: the dataflow's owner, an editor the owner invited,
-#: or a viewer of its dashboard.
+#: Who made a kept output: the dataflow's owner, or a viewer of its dashboard.
+#: One an editor the owner invited made names his account (:func:`account_private`).
 MADE_BY_OWNER = "owner"
-MADE_BY_EDITOR = "editor"
 MADE_BY_VIEWER = "viewer"
-#: The makers whose outputs are bounded by their days alone, private or not.
-_FOR_THEIR_DAYS = (MADE_BY_OWNER, MADE_BY_EDITOR)
 #: The ``private_to`` of an output the owner's keys made, or one made from
 #: such an output: never a digest, so no run token, and so no viewer, reads
 #: or reuses it.
@@ -115,10 +116,21 @@ def digest(token: str) -> str:
 
 
 def account_private(user_id) -> str:
-    """The ``private_to`` of an output the runs of an editor the owner
-    invited kept: his account's alone. Never a digest (64 hex digits) or
-    :data:`OWNER_ONLY`, so no run token and no owner reads it."""
+    """The account *user_id*, an editor the owner invited, as a kept output
+    names it: the ``made_by`` of what his runs kept, and the ``private_to`` of
+    what his saved keys made, which is his alone. Never a digest (64 hex
+    digits) or :data:`OWNER_ONLY`, so no run token and no owner reads that."""
     return f"account:{user_id}"
+
+
+def reader_of(user, project) -> Optional[str]:
+    """The ``private_to`` of the outputs of *project* that *user* alone reads,
+    beside those whoever opens the dataflow does: what their saved keys made,
+    the owner's (:data:`OWNER_ONLY`) or an editor's (:func:`account_private`).
+    None for no one signed in."""
+    if user is None:
+        return None
+    return OWNER_ONLY if project.user_id == user.id else account_private(user.id)
 
 
 def canonical(value) -> str:
@@ -188,16 +200,27 @@ def packages_named(text: str, *user_keys: Optional[str]) -> dict:
     return named
 
 
-def packages_key(owner_key: str, runner_key: Optional[str] = None) -> str:
-    """The packages a step's key holds: the dataflow owner's store
-    (:func:`packages_fingerprint`), as a dashboard viewer's step keys it,
-    and, for a run of an editor she invited (*runner_key* another store), his
-    store too: his run reads her packages for her dataflow's nodes and his
-    own for his own nodes, so a change to either makes what it kept stale."""
-    owners = packages_fingerprint(owner_key)
-    if not runner_key or runner_key == owner_key:
-        return owners
-    return hashlib.sha256(canonical([owners, packages_fingerprint(runner_key)]).encode("utf-8")).hexdigest()
+def own_packages(text: str, runner_key: str, owners) -> dict:
+    """``{folder: digest}`` of the packages that a step naming *text*, its type
+    and its code (:func:`packages_named`), takes from the store of the editor
+    whose run it is (*runner_key*): those the dataflow does not use (*owners*,
+    ``node_exec.owners_packages_for``, None for the owner's own run) and that
+    are no copy of what the owner has."""
+    if owners is None:
+        return {}
+    hers = packages_named(text, owners.store_key)
+    return {
+        name: made for name, made in packages_named(text, runner_key).items()
+        if not owners.uses(name) and hers.get(name) != made
+    }
+
+
+def packages_key(owners: str, own: Optional[dict] = None) -> str:
+    """The packages a step's key holds: the dataflow owner's store (*owners*,
+    its :func:`packages_fingerprint`), whoever's run it is, so what one of
+    them ran the others reuse; and those an editor's step takes from his own
+    (*own*, :func:`own_packages`), when there are any."""
+    return owners if not own else hashlib.sha256(canonical([owners, own]).encode("utf-8")).hexdigest()
 
 
 def _file_identity(path: str) -> list:
@@ -219,20 +242,23 @@ def _file_identity(path: str) -> list:
         return ["missing"]
 
 
-def datasets_read(code: str, project_id: str, owner, *, paths: Optional[dict] = None) -> dict:
+def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = None) -> dict:
     """``{dataset id: identity}`` of the datasets *code* reads: re-importing a
-    dataset under the same id changes its identity. *paths*, when the run
-    already resolved them (``node_exec.resolve_dataset_paths``), saves
-    resolving them again."""
+    dataset under the same id changes its identity. *paths* are those a run
+    resolved (``node_exec.resolve_dataset_paths``), which its output is kept
+    by. Without them, as a lookup asks, each is *user*'s, or that of the member
+    of the dataflow who has it (``node_exec.resolve_members_datasets``)."""
+    from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.execution import node_exec
 
     if paths is None:
+        ids = dataset_ids_in_code(code, limit=node_exec.MAX_EXEC_DATASET_IDS)
         # A file a pip install leaves out downloads as it resolves, before
         # the step's lookup knows whether it runs: the node that shows its
         # progress is told when that is over (``left_out_files.downloading``).
         with left_out_files.downloading():
-            paths = node_exec.resolve_dataset_paths(code, project_id, owner) or {}
+            paths = node_exec.resolve_members_datasets(ids, project_id, user, {})
     return {dataset_id: _file_identity(str(path)) for dataset_id, path in sorted(paths.items())}
 
 
@@ -428,32 +454,56 @@ def _alive(now):
     run since: a shared one, and every one the owner's or an editor's runs
     made, for :data:`KEPT_DAYS` after it was made; a tab's own for
     :data:`TAB_OWN_HOURS`."""
-    for_their_days = KeptStepOutput.made_by.in_(_FOR_THEIR_DAYS)
     return db.or_(
         db.and_(
-            db.or_(KeptStepOutput.private_to.is_(None), for_their_days),
+            db.or_(KeptStepOutput.private_to.is_(None), KeptStepOutput.made_by != MADE_BY_VIEWER),
             KeptStepOutput.created_at >= now - timedelta(days=KEPT_DAYS),
         ),
-        db.and_(
-            KeptStepOutput.private_to.isnot(None),
-            db.not_(for_their_days),
-            KeptStepOutput.created_at >= now - timedelta(hours=TAB_OWN_HOURS),
-        ),
+        KeptStepOutput.created_at >= now - timedelta(hours=TAB_OWN_HOURS),
     )
 
 
-def _newest_holding(query, name: str, made_by: Optional[str] = MADE_BY_OWNER) -> Optional[KeptStepOutput]:
-    """The newest live entry of *query* that *made_by* kept, anyone for None,
-    and that holds the artifact *name*, or None."""
+def _lasting(now):
+    """The kept outputs that are not to go yet: those within their time
+    (:func:`_alive`), and each node's last result, the one the runs of the
+    owner or of an editor made or reused last (``used_at``), while the
+    dataflow is there. One that is its reader's alone takes the place of his
+    own and of no shared one, which the others still read. One whose place a
+    later result took lasts :data:`REPLACED_HOURS` more, for the pages and
+    runs that read it."""
+    later = aliased(KeptStepOutput)
+    followed = db.exists().where(
+        later.project_id == KeptStepOutput.project_id, later.node_id == KeptStepOutput.node_id,
+        later.made_by != MADE_BY_VIEWER,
+        db.or_(later.private_to.is_(None), later.private_to == KeptStepOutput.private_to),
+        later.used_at > KeptStepOutput.used_at, later.used_at <= now - timedelta(hours=REPLACED_HOURS),
+    )
+    return db.or_(
+        _alive(now),
+        db.and_(KeptStepOutput.made_by != MADE_BY_VIEWER, KeptStepOutput.project.has(), db.not_(followed)),
+    )
+
+
+def _members(member: Optional[str] = None):
+    """The outputs the runs of the owner and of the editors kept that *member*
+    (:func:`reader_of`) reads: the shared ones, as whoever opens the dataflow,
+    and those that are the member's alone."""
+    readable = KeptStepOutput.private_to.is_(None)
+    if member is not None:
+        readable = db.or_(readable, KeptStepOutput.private_to == member)
+    return db.and_(KeptStepOutput.made_by != MADE_BY_VIEWER, readable)
+
+
+def _newest_holding(query, name: str) -> Optional[KeptStepOutput]:
+    """The newest live entry of *query* that holds the artifact *name*, or
+    None."""
     now = naive_utc_now()
-    if made_by is not None:
-        query = query.filter(KeptStepOutput.made_by == made_by)
     for entry in (
         query.filter(db.or_(
             KeptStepOutput.output_path == name,
             KeptStepOutput.artifact_ids.contains(json.dumps(name)),
         ))
-        .filter(_alive(now))
+        .filter(_lasting(now))
         .order_by(KeptStepOutput.created_at.desc())
         .all()
     ):
@@ -462,95 +512,65 @@ def _newest_holding(query, name: str, made_by: Optional[str] = MADE_BY_OWNER) ->
     return None
 
 
-def owner_entry(project_id: str, name: str) -> Optional[KeptStepOutput]:
-    """The live output the owner's runs of *project_id* kept that holds the
-    artifact *name*, the newest, or None. Only the owner reads it: through
-    the dataflow's routes, and as the input of their next run."""
+def dataflow_entry(project_id: str, name: str, member: Optional[str] = None) -> Optional[KeptStepOutput]:
+    """The live output that holds the artifact *name*, the newest, among
+    those the runs of the owner and of the editors kept on *project_id* and
+    *member* reads (:func:`_members`), or None: whoever opens the dataflow
+    reads one through its routes, and as the input of their next run."""
     if not name:
         return None
-    return _newest_holding(KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id), name)
+    return _newest_holding(KeptStepOutput.query.filter(KeptStepOutput.project_id == project_id, _members(member)), name)
 
 
 def project_entry(project_id: str, name: str) -> Optional[KeptStepOutput]:
-    """The live output a run of *project_id* kept, its owner's or a
-    viewer's, that holds the artifact *name*, the newest, or None: whether
-    *name* is one of that dataflow's kept outputs. An editor's are his own,
-    so none of them is one."""
+    """The live output a run of *project_id* kept, its owner's, an editor's
+    or a viewer's, that holds the artifact *name*, the newest, or None:
+    whether *name* is one of that dataflow's kept outputs. One that is an
+    editor's alone (:func:`account_private`) is none of them."""
     if not name:
         return None
+    editors_own = KeptStepOutput.private_to.startswith(account_private(""))
     return _newest_holding(
         KeptStepOutput.query.filter(
-            KeptStepOutput.project_id == project_id, KeptStepOutput.made_by != MADE_BY_EDITOR,
+            KeptStepOutput.project_id == project_id,
+            db.or_(KeptStepOutput.private_to.is_(None), db.not_(editors_own)),
         ),
-        name, made_by=None,
-    )
-
-
-def _editors(user_id):
-    """The entries the runs of the account *user_id* kept as an editor."""
-    return KeptStepOutput.query.filter(KeptStepOutput.private_to == account_private(user_id))
-
-
-def editor_entry(project_id: str, user_id, name: str) -> Optional[KeptStepOutput]:
-    """The live output the runs of the account *user_id* kept as an editor
-    of *project_id* that holds the artifact *name*, the newest, or None. Only
-    that account reads it, as only the owner reads hers (:func:`owner_entry`)."""
-    if not name or user_id is None:
-        return None
-    return _newest_holding(
-        _editors(user_id).filter(KeptStepOutput.project_id == project_id), name, made_by=MADE_BY_EDITOR,
-    )
-
-
-def _newest_first(query) -> list:
-    """The live outputs of *query* that no later run replaced, the newest
-    first. Read only: nothing is touched, since they are bounded by their
-    days alone."""
-    return (
-        query.filter(_alive(naive_utc_now()), _not_replaced()).order_by(KeptStepOutput.created_at.desc()).all()
-    )
-
-
-def editor_outputs(project_id: str, user_id) -> list:
-    """The outputs the runs of the account *user_id* kept as an editor of
-    *project_id* (:func:`_newest_first`)."""
-    if user_id is None:
-        return []
-    return _newest_first(_editors(user_id).filter(
-        KeptStepOutput.project_id == project_id, KeptStepOutput.made_by == MADE_BY_EDITOR,
-    ))
-
-
-def owner_outputs(project_id: str) -> list:
-    """The outputs the owner's runs of *project_id* kept
-    (:func:`_newest_first`)."""
-    return _newest_first(KeptStepOutput.query.filter_by(project_id=project_id, made_by=MADE_BY_OWNER))
-
-
-def owner_session(user_id, name: str) -> Optional[str]:
-    """The kept session that made the artifact *name*, when the runs of a
-    dataflow *user_id* owns kept it, else None: what the owner's sign-in
-    reads it under on the routes that name no dataflow (``/get``,
-    ``/get-preview``, ``/raster``), as a package's node reads its input."""
-    from utk_curio.backend.app.projects.models import Project
-
-    if not name or user_id is None:
-        return None
-    entry = _newest_holding(
-        KeptStepOutput.query.join(Project, Project.id == KeptStepOutput.project_id)
-        .filter(Project.user_id == user_id),
         name,
     )
-    return entry.session_id if entry is not None else None
 
 
-def editor_session(user_id, name: str) -> Optional[str]:
-    """The kept session that made the artifact *name*, when the runs of the
-    account *user_id* kept it as an editor of another account's dataflow,
-    else None."""
+def dataflow_outputs(project_id: str, member: Optional[str] = None) -> list:
+    """The outputs the runs of the owner and of the editors kept on
+    *project_id* that *member* reads (:func:`_members`) and no later run
+    replaced, the last made or reused first. Read only: nothing is touched."""
+    return (
+        KeptStepOutput.query
+        .filter(KeptStepOutput.project_id == project_id, _members(member))
+        .filter(_lasting(naive_utc_now()), _not_replaced())
+        .order_by(KeptStepOutput.used_at.desc()).all()
+    )
+
+
+def account_session(user_id, name: str) -> Optional[str]:
+    """The kept session that made the artifact *name*, when a run of a
+    dataflow that the account *user_id* owns or edits kept it for them to
+    read, or their own saved key made it, else None: what a sign-in of the
+    account reads it under on the routes that name no dataflow (``/get``,
+    ``/get-preview``, ``/raster``), as a package's node reads its input."""
+    from utk_curio.backend.app.projects.models import ProjectEditor
+
     if not name or user_id is None:
         return None
-    entry = _newest_holding(_editors(user_id), name, made_by=MADE_BY_EDITOR)
+    mine = account_private(user_id)
+    edited = db.exists().where(ProjectEditor.project_id == KeptStepOutput.project_id, ProjectEditor.user_id == user_id)
+    entry = _newest_holding(
+        KeptStepOutput.query.filter(db.or_(
+            db.and_(KeptStepOutput.project.has(user_id=user_id), _members(OWNER_ONLY)),
+            db.and_(edited, _members()),
+            KeptStepOutput.private_to == mine,
+        )),
+        name,
+    )
     return entry.session_id if entry is not None else None
 
 
@@ -568,7 +588,7 @@ def visitor_session(user_id, name: str, sign_in: Optional[str]) -> Optional[str]
         return None
     entry = _newest_holding(
         KeptStepOutput.query.outerjoin(Project, Project.id == KeptStepOutput.project_id)
-        .filter(Project.id.is_(None)),
+        .filter(Project.id.is_(None), _members(OWNER_ONLY)),
         name,
     )
     if entry is None or not visitor_copies.is_own_copy(sign_in, entry.project_id):
@@ -579,15 +599,11 @@ def visitor_session(user_id, name: str, sign_in: Optional[str]) -> Optional[str]
 def read_session(user_id, name: str, sign_in: Optional[str]) -> Optional[str]:
     """The session the account *user_id*, signed in as *sign_in*, reads the
     artifact *name* under where no dataflow is named: the kept session that
-    made it, when the runs of a dataflow the account owns kept it
-    (:func:`owner_session`), the account's own runs as an editor did
-    (:func:`editor_session`) or the sign-in's plays as a hosted guest did
+    made it, when a run of a dataflow the account owns or edits kept it
+    (:func:`account_session`) or the sign-in's plays as a hosted guest did
     (:func:`visitor_session`), else the sign-in, as when that lookup fails."""
     try:
-        session = (
-            owner_session(user_id, name) or editor_session(user_id, name)
-            or visitor_session(user_id, name, sign_in)
-        )
+        session = account_session(user_id, name) or visitor_session(user_id, name, sign_in)
     except Exception:  # noqa: BLE001 - a read never fails on this lookup
         log.warning("could not look up the kept output %s", name)
         try:
@@ -603,8 +619,8 @@ def readable_by(user_id, sign_in: Optional[str], names) -> set:
     *user_id* signed in as *sign_in* may read: each under its
     :func:`read_session`, as the sandbox's rule has it
     (``datasets/infrastructure/sandbox_artifacts.readable``). One another
-    account's run made is not among them, nor one no session of the account
-    can read."""
+    account's run made, on a dataflow this one neither owns nor edits, is not
+    among them, nor one no session of the account can read."""
     from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
 
     return sandbox_artifacts.readable({
@@ -647,11 +663,11 @@ def readable_by_account(user_id, names) -> set:
     carries, as node code, the agents, the Scenario Catalog and discovery read
     it. Each is read under every sign-in of the account
     (:func:`account_sign_ins`) and, when the runs of a dataflow the account
-    owns kept it, under the kept session that made it, for that artifact
-    alone (:func:`read_session`), since a kept run's session reads what every
-    kept run made. A row that carries no session is read, as every session
-    reads one. One another account made is not among them, nor one nothing
-    vouches for."""
+    owns or edits kept it, under the kept session that made it, for that
+    artifact alone (:func:`read_session`), since a kept run's session reads
+    what every kept run made. A row that carries no session is read, as every
+    session reads one. One another account made elsewhere is not among them,
+    nor one nothing vouches for."""
     from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
 
     names = list(dict.fromkeys(str(name) for name in names if name))
@@ -674,30 +690,29 @@ def readable_by_account(user_id, names) -> set:
 
 
 def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
-                made_by: Optional[str] = None, node_id: Optional[str] = None,
-                made_from: Optional[str] = None) -> Optional[KeptStepOutput]:
+                node_id: Optional[str] = None, made_from: Optional[str] = None) -> Optional[KeptStepOutput]:
     """The newest output kept under *key* that this run may read, a shared one
-    or one private to *private_to*, live and not replaced, or None; with
-    *made_by*, only one that maker's runs kept, and with *node_id* only one of
-    that node. Touches it, so it is the last to go, and with *made_from* it is
-    what that made from then on."""
+    or one private to *private_to*, not replaced and not to go yet
+    (:func:`_lasting`), or None. A step of the owner's or an editor's runs
+    names its node (*node_id*) and reads only what such runs kept of it; a
+    dashboard viewer's step names none and reads whoever's. Touches it, so it
+    is the last to go, and with *made_from* it is what that made from then on;
+    a viewer's read makes none of the owner's or an editor's its node's last
+    result."""
     now = naive_utc_now()
     readable = KeptStepOutput.private_to.is_(None)
     if private_to is not None:
         readable = db.or_(readable, KeptStepOutput.private_to == private_to)
     query = KeptStepOutput.query.filter_by(project_id=project_id, step_key=key)
-    if made_by is not None:
-        query = query.filter(KeptStepOutput.made_by == made_by)
     if node_id is not None:
-        query = query.filter(KeptStepOutput.node_id == node_id)
+        query = query.filter(KeptStepOutput.node_id == node_id, KeptStepOutput.made_by != MADE_BY_VIEWER)
     entry = (
-        query.filter(readable, _not_replaced())
-        .filter(_alive(now))
+        query.filter(readable, _not_replaced(), _lasting(now))
         .order_by(KeptStepOutput.created_at.desc())
         .first()
     )
-    if entry is None:
-        return None
+    if entry is None or (node_id is None and entry.made_by != MADE_BY_VIEWER):
+        return entry
     entry_id = entry.id
     touched = {"used_at": now, **({"made_from": made_from} if made_from else {})}
 
@@ -709,21 +724,19 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
 
 
 def kept_output(project_id: str, key: str, private_to: Optional[str] = None, *,
-                made_by: Optional[str] = None, node_id: Optional[str] = None) -> Optional[tuple[dict, list]]:
+                node_id: Optional[str] = None) -> Optional[tuple[dict, list]]:
     """The output kept under *key* that this run may read, a shared one or
-    one private to *private_to*, with its artifact ids (:func:`_kept_entry`).
-    A dashboard viewer's step names neither *made_by* nor *node_id*, so it
-    reads whoever made the output; a step of the owner's or an editor's runs
-    names its maker and its node (:func:`reader_of`)."""
-    entry = _kept_entry(project_id, key, private_to, made_by=made_by, node_id=node_id)
+    one private to *private_to*, with its artifact ids. A step of the owner's
+    or an editor's runs names its node, a dashboard viewer's does not
+    (:func:`_kept_entry`)."""
+    entry = _kept_entry(project_id, key, private_to, node_id=node_id)
     if entry is None:
         return None
     return json.loads(entry.output), json.loads(entry.artifact_ids or "[]")
 
 
 def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
-               made_by: Optional[str] = None, node_id: Optional[str] = None,
-               made_from: Optional[str] = None) -> Optional[dict]:
+               node_id: Optional[str] = None, made_from: Optional[str] = None) -> Optional[dict]:
     """The reply of a step whose key holds an output it may read
     (:func:`kept_output`), which runs nothing: no logs, the kept output, its
     artifact ids, and when it was made (``reused``). A dashboard viewer's
@@ -733,7 +746,7 @@ def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
     when no such output is kept."""
     from utk_curio.backend.app.runs.service import _iso
 
-    entry = _kept_entry(project_id, key, private_to, made_by=made_by, node_id=node_id, made_from=made_from)
+    entry = _kept_entry(project_id, key, private_to, node_id=node_id, made_from=made_from)
     if entry is None:
         return None
     return {
@@ -750,15 +763,6 @@ def kept_session(project_id: str, key: str) -> Optional[str]:
     (``runs/viewer.py``, ``Try``). None when no such output is kept."""
     entry = _kept_entry(project_id, key)
     return entry.session_id if entry is not None else None
-
-
-def reader_of(made_by: str, user_id) -> Optional[str]:
-    """The ``private_to`` a run of *made_by* reads its own kept outputs
-    with: the owner's, shared or hers alone (:data:`OWNER_ONLY`); an invited
-    editor's, his account's (:func:`account_private`)."""
-    if made_by == MADE_BY_EDITOR:
-        return account_private(user_id)
-    return OWNER_ONLY
 
 
 def serves_its_save(output: dict, *, engine: str, saves: bool) -> bool:
@@ -783,14 +787,13 @@ def keep(
     session's; None, a folder whose size was not read whole
     (``media_dirs.kept_bytes``), counts as more than :data:`MAX_KEPT_BYTES`.
 
-    An output of a maker whose outputs that budget bounds (a viewer's; the
-    owner's and an editor's are bounded by their days, :data:`_FOR_THEIR_DAYS`)
-    whose size alone is more is not kept, so no other output goes for it
-    (:func:`prune`): None, and its caller forgets its session and its run's
-    folder once nothing reads them (:func:`forget_unkept`).
+    A viewer's output whose size alone is more is not kept, so no other
+    output goes for it (:func:`prune`): None, and its caller forgets its
+    session and its run's folder once nothing reads them
+    (:func:`forget_unkept`).
 
     It replaces what earlier runs kept of *node_id* on *project_id* under
-    *key*, by *made_by* for the same reader (:func:`_replaced`): it marks
+    *key*, by *made_by* for the same readers (:func:`_replaced`): it marks
     them replaced (:func:`_mark_replaced`), and they serve every read they
     served, so a page, a canvas or a run still on one finds it, until the
     first sweep :data:`REPLACED_HOURS` on drops them (:func:`prune`).
@@ -807,7 +810,7 @@ def keep(
     folders = json.dumps(sorted(set(media_folders))) if media_folders else None
     media = MAX_KEPT_BYTES + 1 if media_bytes is None else int(media_bytes or 0)
     size = int(described.get("bytes") or 0) + media
-    if made_by not in _FOR_THEIR_DAYS and size > MAX_KEPT_BYTES:
+    if made_by == MADE_BY_VIEWER and size > MAX_KEPT_BYTES:
         return None
     # Dated by the clock its lookup and its sweep read.
     now = naive_utc_now()
@@ -846,8 +849,9 @@ def _replaced(kept_id: str, project_id: str, node_id: str, key: str, made_by: st
               private_to: Optional[str]) -> list:
     """The outputs the one kept as *kept_id* replaces: those kept before it
     of *node_id* on *project_id* under *key*, by *made_by* for the same
-    reader (*private_to*), whose runs made what its run made again, and that
-    no run replaced yet."""
+    readers (*private_to*), whose runs made what its run made again, and that
+    no run replaced yet. One another member's run made stays its days: that
+    member's page may be open on it."""
     reader = (
         KeptStepOutput.private_to.is_(None) if private_to is None
         else KeptStepOutput.private_to == private_to
@@ -982,26 +986,37 @@ def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
     )
 
 
-def _account_of(private_to: Optional[str]) -> Optional[str]:
-    """The storage key of the account an output is private to
-    (:func:`account_private`), or None for any other ``private_to``."""
+def editors_key(made_by: Optional[str], private_to: Optional[str]) -> Optional[str]:
+    """The storage key of the editor whose run made an output: the account its
+    ``made_by`` names, or its ``private_to`` (:func:`account_private`); None
+    for one another run of the dataflow made."""
     prefix = account_private("")
-    if isinstance(private_to, str) and private_to.startswith(prefix) and private_to[len(prefix):].isdigit():
-        return private_to[len(prefix):]
+    for mark in (made_by, private_to):
+        if mark and mark.startswith(prefix):
+            return mark[len(prefix):]
     return None
+
+
+def read_owners(entry) -> list:
+    """The accounts whose files a read of the kept output *entry* opens beside
+    those of the account whose run made it, which each read of it is made for
+    (``output_reads.reader_account``, ``viewer_routes._reader_of``): the
+    dataflow owner's, for one an editor's run made (:func:`editors_key`), as
+    that run read hers."""
+    return [] if editors_key(entry.made_by, entry.private_to) is None else [_media_owner(entry.project_id)]
 
 
 def _entries_media(entries) -> list:
     """``(project_id, media key, folders)`` of *entries*, read before they
     go: the folders their rows may name (:func:`_media_of`), each in the
     media folder its run derived in. An invited editor's run derives in his
-    own (his ``private_to``, :func:`account_private`), any other run of the
-    dataflow in its owner's (:func:`_media_owner`), whose row a delete may
-    take before the folders go."""
+    own (:func:`editors_key`), any other run of the dataflow in its owner's
+    (:func:`_media_owner`), whose row a delete may take before the folders
+    go."""
     owners: dict = {}
     found = []
     for entry in entries:
-        key = _account_of(entry.private_to) if entry.made_by == MADE_BY_EDITOR else None
+        key = editors_key(entry.made_by, entry.private_to)
         if key is None:
             if entry.project_id not in owners:
                 owners[entry.project_id] = _media_owner(entry.project_id)
@@ -1230,6 +1245,22 @@ def _media_owner(project_id: str) -> str:
     return _owner_user_dir_key(project) if project is not None else GUEST_KEY
 
 
+def members_keys(project_id: str) -> list:
+    """The storage keys of the accounts whose runs make *project_id*'s
+    results, or made one that is still there: its owner's
+    (:func:`_media_owner`), its editors', and those of the editors the owner
+    removed since. The files a result's rows name are in their media folders,
+    and its step may have named packages of their stores."""
+    from utk_curio.backend.app.projects import repositories as projects
+
+    made = KeptStepOutput.query.with_entities(KeptStepOutput.made_by, KeptStepOutput.private_to)
+    return list(dict.fromkeys([
+        _media_owner(project_id),
+        *(str(editor.user_id) for editor in projects.editors_of(project_id)),
+        *filter(None, (editors_key(*row) for row in made.filter_by(project_id=project_id).distinct())),
+    ]))
+
+
 def dataflow_media(project_id: str) -> list:
     """``(project_id, media key, folders)`` of the outputs kept on
     *project_id*, whoever made them, whose folders a delete of the dataflow
@@ -1294,7 +1325,7 @@ def readable_output(project_id: str, file_name: str, token: Optional[str]) -> Ke
             KeptStepOutput.output_path == file_name,
             KeptStepOutput.artifact_ids.contains(json.dumps(file_name)),
         ))
-        .filter(_alive(now))
+        .filter(_lasting(now))
         .order_by(KeptStepOutput.created_at.desc())
         .all()
     )
@@ -1315,36 +1346,33 @@ def readable_output(project_id: str, file_name: str, token: Optional[str]) -> Ke
 
 def prune(now=None) -> int:
     """Drop the kept outputs past their time (:data:`KEPT_DAYS`, or
-    :data:`TAB_OWN_HOURS` for a tab's own), those a later run of their step
-    replaced :data:`REPLACED_HOURS` or more ago (:func:`keep`), and, on a
-    dataflow whose outputs from one maker pass :data:`MAX_KEPT_BYTES`, that
-    maker's least recently used until they are under. Their artifacts go with
+    :data:`TAB_OWN_HOURS` for a tab's own) but each node's last result
+    (:func:`_lasting`), those a later run of their step replaced
+    :data:`REPLACED_HOURS` or more ago (:func:`keep`), and, on a
+    dataflow whose viewers' outputs pass :data:`MAX_KEPT_BYTES`, the least
+    recently used of these until they are under. Their artifacts go with
     them, and so do the files their runs derived (:func:`forget_kept_media`).
     Returns how many went."""
     now = now or naive_utc_now()
     expired = KeptStepOutput.query.filter(db.or_(
-        db.not_(_alive(now)),
+        db.not_(_lasting(now)),
         KeptStepOutput.replaced_at <= now - timedelta(hours=REPLACED_HOURS),
     )).all()
     going = {entry.id: entry for entry in expired}
+    # No budget bounds what the owner's and the editors' runs made: the open
+    # canvases show it.
     totals = (
-        db.session.query(
-            KeptStepOutput.project_id, KeptStepOutput.made_by, db.func.sum(KeptStepOutput.size_bytes),
-        )
-        .group_by(KeptStepOutput.project_id, KeptStepOutput.made_by).all()
+        db.session.query(KeptStepOutput.project_id, db.func.sum(KeptStepOutput.size_bytes))
+        .filter(KeptStepOutput.made_by == MADE_BY_VIEWER).group_by(KeptStepOutput.project_id).all()
     )
-    for project_id, made_by, total in totals:
-        if made_by in _FOR_THEIR_DAYS:
-            # Bounded by its days alone: the owner's or the editor's open
-            # canvas shows it.
-            continue
+    for project_id, total in totals:
         total = int(total or 0) - sum(
-            e.size_bytes for e in going.values() if e.project_id == project_id and e.made_by == made_by
+            e.size_bytes for e in going.values() if e.project_id == project_id and e.made_by == MADE_BY_VIEWER
         )
         if total <= MAX_KEPT_BYTES:
             continue
         for entry in (
-            KeptStepOutput.query.filter_by(project_id=project_id, made_by=made_by)
+            KeptStepOutput.query.filter_by(project_id=project_id, made_by=MADE_BY_VIEWER)
             .order_by(KeptStepOutput.used_at.asc(), KeptStepOutput.created_at.asc()).all()
         ):
             if total <= MAX_KEPT_BYTES:
@@ -1363,16 +1391,50 @@ def prune_quietly() -> None:
         log.exception("could not prune the kept outputs")
 
 
+def _past_their_days(now):
+    """The kept outputs made more than :data:`KEPT_DAYS` ago: after a
+    :func:`prune`, each its node's last result (:func:`_lasting`)."""
+    return KeptStepOutput.query.filter(KeptStepOutput.created_at < now - timedelta(days=KEPT_DAYS))
+
+
+def forget_gone_nodes(now=None) -> int:
+    """Drop the last results past their days of nodes their dataflow no
+    longer has. A dataflow whose file cannot be read keeps them all. Returns
+    how many went."""
+    from utk_curio.backend.app.projects import storage
+
+    past = _past_their_days(now or naive_utc_now()).all()
+    nodes: dict = {}
+    for project_id in {entry.project_id for entry in past}:
+        try:
+            spec = storage.read_spec_file(_media_owner(project_id), project_id).spec
+            nodes[project_id] = {node["id"] for node in spec["dataflow"]["nodes"]}
+        except (OSError, ValueError, LookupError, TypeError):
+            log.warning("could not read the nodes of dataflow %s: its kept outputs stay", project_id)
+    return _drop(e for e in past if e.project_id in nodes and e.node_id not in nodes[e.project_id])
+
+
+def forget_gone_nodes_quietly() -> None:
+    """:func:`forget_gone_nodes`, logging a failure rather than raising it."""
+    try:
+        forget_gone_nodes()
+    except Exception:  # noqa: BLE001 - the next sweep tries again
+        log.exception("could not drop the kept outputs of nodes that are gone")
+
+
 def sweep_store(now=None) -> int:
     """Have the sandbox delete what its store made more than :data:`KEPT_DAYS`
     ago that no kept output holds (``/artifacts/sweep``), and return how many
-    artifacts went. Every run's output is kept that long, saved or not; a saved
-    output is the Data Catalog's file, which keeps it after the store's goes."""
+    artifacts went. Every run's output is kept that long, saved or not, and
+    each node's last result longer: the sandbox is told the sessions of those
+    (``keep``). A saved output is the Data Catalog's file, which keeps it
+    after the store's goes."""
     now = now or naive_utc_now()
     made_before = int((now - timedelta(days=KEPT_DAYS) - datetime(1970, 1, 1)).total_seconds() * 1000)
+    keep_sessions = [entry.session_id for entry in _past_their_days(now)]
     response = sandbox_request(
         "post", "/artifacts/sweep", label="/artifacts/sweep", timeout=STORE_SWEEP_TIMEOUT,
-        data=json.dumps({"madeBefore": made_before}),
+        data=json.dumps({"madeBefore": made_before, "keep": keep_sessions}),
         headers={"Content-Type": "application/json"},
     )
     try:
@@ -1422,6 +1484,7 @@ def start_prune_scheduler(app) -> None:
         try:
             with app.app_context():
                 prune_quietly()
+                forget_gone_nodes_quietly()
                 sweep_store_quietly()
                 sweep_kept_media_quietly()
                 sweep_tiles_quietly()

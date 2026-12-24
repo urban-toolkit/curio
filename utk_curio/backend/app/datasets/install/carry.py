@@ -7,8 +7,9 @@ has in the account that added it (``installer._install_imported``): another
 account holds neither. Every copy of a dataset into another account brings
 them (:func:`into_account`): an add of a published dataset
 (:func:`from_catalog`), Save a copy into another account
-(``projects/services._copy_saved_outputs``) and an owner's Apply of an invited
-editor's dataset (``datasets/application/editor_requests``). It puts the
+(``projects/services._copy_saved_outputs``), an owner's Apply of an invited
+editor's dataset (``datasets/application/editor_requests``) and the install of
+a result another account's run made (``bundle.install_node_output``). It puts the
 runs' folders the rows name into the target's media folder under the same
 names, their regular files only, by descriptor (``exec_folders``), a link in
 a run's folder left out (:func:`_bring_folder`): an add gives a second name
@@ -578,6 +579,8 @@ def _bring_folder(source, name: str, into, *, mode=None) -> bool:
     as nothing to bring."""
     from utk_curio.sandbox.isolation import exec_folders
 
+    if into.stat_entry(name) is not None:
+        return False
     try:
         folder = source.open_run_folder(name)
     except exec_folders.NotHandedOver:
@@ -890,6 +893,31 @@ def into_account(
             logger.warning("What the rows of %s name could not be brought with them", _name_of(folders),
                            exc_info=True)
         raise FilesNotCopied(name or _name_of(folders), error) from error
+
+
+def bring(source_keys: Iterable[str], target_key: str, folders: Iterable[Path], *, name: str) -> None:
+    """:func:`into_account` from each of the accounts *source_keys* but the
+    target, one after the other, holding the install lock of each of
+    *folders* and of each collection it brings (:func:`to_hold`). Where those
+    collections changed before the locks were taken (:class:`NotHeld`), they
+    are read again and it tries again, ``installer.TRIES`` times in all, then
+    refuses in words that say to try again (:class:`TryAgain`)."""
+    from utk_curio.backend.app.datasets.install.installer import TRIES, install_locks
+
+    folders = list(folders)
+    for source in [Account(key) for key in source_keys if key != target_key]:
+        for _attempt in range(TRIES):
+            named = dict.fromkeys([*folders, *to_hold(source, target_key, folders)], name)
+            try:
+                with install_locks(named) as held:
+                    into_account(source, target_key, folders, name=name, held=held)
+                break
+            except NotHeld:
+                # Its collections changed before the locks were taken: they
+                # are read again, and it tries again.
+                continue
+        else:
+            raise TryAgain(name)
 
 
 def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str | None) -> None:

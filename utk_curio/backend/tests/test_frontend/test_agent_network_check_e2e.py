@@ -177,10 +177,10 @@ def test_the_network_fixer_checks_a_network_and_every_tabs_map_lights_its_lines(
     change = panel.get_by_role("group", name=re.compile(r"^Change: ")).first
     expect(change.get_by_text(re.compile(rf"^Selected {len(WRONG)} segments in "))).to_be_visible(timeout=60000)
 
-    # The model read Ana's own results with her edit, and exactly the lines it then selected.
+    # The model read the last results with Ana's edit, and exactly the lines it then selected.
     answer = _answer_read(dataflow)
     assert {key: answer[key] for key in ("nodeId", "source", "layer", "key", "selects", "edits", "lines")} == {
-        "nodeId": MAP, "source": "own", "layer": LAYER, "key": KEY, "selects": KEY, "edits": 1, "lines": len(LINES) + 1}
+        "nodeId": MAP, "source": "last", "layer": LAYER, "key": KEY, "selects": KEY, "edits": 1, "lines": len(LINES) + 1}
     assert _lines_to_select(answer["problems"]) == WRONG, answer["problems"]
 
     # Both tabs' maps light those lines and no other. Bob's badge also says how

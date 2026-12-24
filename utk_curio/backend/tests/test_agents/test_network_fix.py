@@ -1264,20 +1264,15 @@ def test_a_save_after_the_fixes_is_a_change_of_its_own_in_the_chat(client, flow,
 
 # ── whose lines, and what is said of them ────────────────────────────────────
 
-@pytest.mark.parametrize("reads, message_id, named", [
-    (None, "network-fix.own-unknown-no-saved", {}),
-    (["survey_walks"], "network-fix.own-unreadable-no-saved", {"datasets": "survey_walks"}),
-], ids=["what-they-read-is-not-known", "the-owner-does-not-read-it"])
-def test_an_editors_own_lines_that_the_owner_may_not_see_are_not_written_for_everyone(
-    app, client, db, flow, reads, message_id, named,
-):
-    """bob's own result reads a dataset of his. The fixes would write its
-    lines, and what its columns hold, into a node everyone reads: they are
-    worked out on the saved output, or not at all."""
-    from utk_curio.backend.tests.test_agents.test_network_check import _bobs
+def test_lines_a_saved_key_of_an_editors_made_are_not_written_for_everyone(app, client, flow, monkeypatch):
+    """The lines a key bob saved made are his alone to read. The fixes would
+    write them, and what their columns hold, into a node everyone reads: they
+    are worked out on the saved output, or not at all."""
+    from utk_curio.backend.app.execution import node_exec
 
-    _bobs(client, db, flow, reads)
-    _refused(app, flow, CALL, _message(message_id, name="Bob", owner="Alice", **named), who="bob")
+    monkeypatch.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"k": "v"})
+    _played(client, flow, _network(), who="bob")
+    _refused(app, flow, CALL, _message("network-fix.private-no-saved", name="Bob", owner="Alice"), who="bob")
     assert flow.sandbox["asked"] == []
 
     _saved_for_everyone(flow)

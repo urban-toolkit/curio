@@ -47,7 +47,7 @@ export function othersCaption(name: string, part: Pick<AgentPicturePart, "tool">
   if (drawnOnTheServer(part)) {
     return `The picture showed the node's output as ${name}'s canvas shows it, so only ${name} sees it.`;
   }
-  return `The picture showed ${name}'s view of their own results, so only ${name} sees it.`;
+  return `The picture showed ${name}'s view, so only ${name} sees it.`;
 }
 
 /** How a picture shows the viewer: being read, read, no longer kept, the
