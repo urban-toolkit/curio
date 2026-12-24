@@ -46,9 +46,10 @@ class OutputRead:
 
 
 def read_alone() -> str:
-    """The session a read with no sign-in is made under, and a dashboard's
-    step on a copy (``node_exec._input_access``): one of its own, which no run
-    made, so a saved output is read from its file."""
+    """The session a read with no sign-in is made under, a dashboard's read of
+    a saved output, and a dashboard's step on a copy
+    (``node_exec._input_access``): one of its own, which no run made, so a
+    saved output is read from its file."""
     return f"read-{uuid.uuid4().hex}"
 
 

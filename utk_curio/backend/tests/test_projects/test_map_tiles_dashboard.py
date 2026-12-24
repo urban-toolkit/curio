@@ -14,6 +14,7 @@ import pytest
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.app.runs.models import KeptStepOutput
 from utk_curio.backend.tests._support import map_tiles as tiles
+from utk_curio.common.kept_sessions import is_kept_session
 
 RUN_TOKEN = "X-Curio-Run-Token"
 
@@ -59,13 +60,20 @@ def _refused_link(answer) -> bool:
     return _refusal(answer)[:2] == (403, "link-refused")
 
 
+def _reads_alone(opening, sign_in: str) -> bool:
+    """Whether *opening* names a session, one of its own: not *sign_in*, and
+    no kept run's."""
+    return bool(opening.session) and opening.session != sign_in and not is_kept_session(opening.session)
+
+
 # ── what a page draws ───────────────────────────────────────────────────────
 
 def test_a_page_with_no_sign_in_draws_what_its_cards_read(client, alice, flow, sandbox):
     """Saved by the dataflow, or kept by a run for every page, or for this
     page alone: each opened as the dashboard's own reads open it, for whom
-    its steps run as, and counted as a visitor's."""
-    user, _token = alice
+    its steps run as, and counted as a visitor's. A saved one is opened from
+    its file, under a session of its own."""
+    user, token = alice
     saved = tiles.save(sandbox, user, flow, tiles.Output("saved"))
     shared = tiles.keep(sandbox, flow, tiles.Output("shared"))
     private = tiles.keep(sandbox, flow, tiles.Output("private"), private_to=kept.digest("this-page"))
@@ -74,7 +82,8 @@ def test_a_page_with_no_sign_in_draws_what_its_cards_read(client, alice, flow, s
     for name, session, headers in ((saved, None, {}), ("shared", shared, {}), ("private", private, follows)):
         template = tiles.link(client, _dashboard(flow), name, headers=headers)["urlTemplate"]
         opening = sandbox.openings[-1]
-        assert (opening.session, opening.account) == (session, tiles.store_key(user)), name
+        assert opening.account == tiles.store_key(user), name
+        assert opening.session == session if session else _reads_alone(opening, token), (name, opening.session)
         assert (opening.savedPath in sandbox.saved) == (name == saved), name
         assert opening.visitor is True
 
@@ -158,7 +167,7 @@ def test_a_card_draws_from_the_saved_output_once_the_kept_one_is_gone(client, al
     """An output the owner's run kept for its 7 days, and saved: the saved
     file is opened first, and draws after them, once a later run took its
     place."""
-    user, _token = alice
+    user, token = alice
     saved = tiles.save(sandbox, user, flow, tiles.Output("flood"))
     (path,) = sandbox.saved
     session = tiles.keep(sandbox, flow, tiles.Output(saved), made_by="owner", private_to=kept.OWNER_ONLY, days=9)
@@ -170,7 +179,9 @@ def test_a_card_draws_from_the_saved_output_once_the_kept_one_is_gone(client, al
     after = tiles.link(client, _dashboard(flow), saved)
 
     assert [entry.output_path for entry in KeptStepOutput.query] == ["later"]
-    assert [(opening.savedPath, opening.session) for opening in sandbox.openings] == [(path, None)] * 2
+    assert [opening.savedPath for opening in sandbox.openings] == [path] * 2
+    assert all(_reads_alone(opening, token) for opening in sandbox.openings)
+    assert len({opening.session for opening in sandbox.openings}) == 2, "two links share a session"
     for link in (before, after):
         assert client.get(tiles.tile_url(link["urlTemplate"])).data == tiles.picture("flood")
 

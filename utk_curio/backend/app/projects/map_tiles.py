@@ -148,11 +148,11 @@ class Asked:
 
 @dataclass(frozen=True)
 class Opening:
-    """How the sandbox opens what a page asked for: in the session *session*,
-    or from the saved output's file *saved_path*, with the accounts whose
-    files it reads for the reader's, *owners*. *visitor* says it is for a
-    dashboard's page or a hosted guest, whose reads have places of their
-    own."""
+    """How the sandbox opens what a page asked for: from the saved output's
+    file *saved_path*, when there is one, or in the session *session*, with
+    the accounts whose files it reads for the reader's, *owners*. *visitor*
+    says it is for a dashboard's page or a hosted guest, whose reads have
+    places of their own."""
 
     asked: Asked
     session: Optional[str]
@@ -415,12 +415,14 @@ def _an_accounts(
 
 def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor: bool) -> Optional[dict]:
     """The link to *asked*, the output *output* a card reads, on *page*: read
-    as the dashboard reads it, for the account whose run made it, and the files
-    of a raster collection, or a photo that comes as map tiles, as the
-    dataflow's owner reads them, since the card shows them to everyone: an
-    editor's table that names one she does not read is refused
-    (:class:`NotTheirs`). A table made for one page alone holds what that page
-    sent, and may name any collection of the owner's, so it opens none."""
+    as the dashboard reads it, a kept one in the session that made it, for the
+    account whose run made it, and a saved one from its file, under a session
+    of its own (``output_reads.read_alone``). The files of a raster
+    collection, or a photo that comes as map tiles, are read as the dataflow's
+    owner reads them, since the card shows them to everyone: an editor's table
+    that names one she does not read is refused (:class:`NotTheirs`). A table
+    made for one page alone holds what that page sent, and may name any
+    collection of the owner's, so it opens none."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.viewer_routes import _reader_of
@@ -433,7 +435,7 @@ def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor
     )
     saved = services.saved_output_of(project_id, asked.file_name) if entry is None else None
     opening = Opening(
-        asked, entry.session_id if entry is not None else None,
+        asked, entry.session_id if entry is not None else output_reads.read_alone(),
         str(saved.path) if saved is not None else None,
         tuple(kept.read_owners(entry)) if entry is not None else (), visitor=visitor,
     )

@@ -2043,10 +2043,13 @@ def saved_output_of(project_id: str, name: str) -> Optional[storage.SavedOutputF
 # ---------------------------------------------------------------------------
 
 def _saved_output_params(filename: str, saved_path_of) -> dict:
-    """What a dashboard's reader asks the sandbox by: *filename*, and the file
-    the dataflow's owner's store holds for it, when *saved_path_of* names one.
-    No session id: see :func:`_dashboard_envelope_reader`."""
-    params = {"fileName": filename}
+    """What a dashboard's reader asks the sandbox by: *filename*, the file the
+    dataflow's owner's store holds for it, when *saved_path_of* names one, and
+    a session of its own, so the saved output's file is read
+    (``output_reads.read_alone``)."""
+    from utk_curio.backend.app.projects.output_reads import read_alone
+
+    params = {"fileName": filename, "sessionId": read_alone()}
     saved = saved_path_of(filename)
     if saved is not None:
         params["savedPath"] = str(saved)
@@ -2065,10 +2068,9 @@ def _dashboard_envelope_reader(saved_path_of=_no_saved_path, *, account):
     the parsing would be a second implementation of the wire format, and the
     two would drift the first time either changed.
 
-    No session id is sent, deliberately. The artifact store is keyed to the
-    session that produced a row, which the owner's browser had and this call
-    never will. *saved_path_of* names the file the dataflow's owner's store
-    holds for a saved output (:func:`saved_output_of`), and the sandbox reads
+    *saved_path_of* names the file the dataflow's owner's store holds for a
+    saved output (:func:`saved_output_of`), and each read is made under a
+    session of its own (:func:`_saved_output_params`), so the sandbox reads
     that file in place, with nothing copied. That is what lets a dashboard be
     assembled for anyone other than the person who ran the dataflow.
 
@@ -2097,7 +2099,7 @@ def _dashboard_raster_reader(saved_path_of=_no_saved_path, *, account):
     than a map loads (``RASTER_MAX_CELLS``, ``RASTER_MAX_SIDE``), so a larger
     raster is the 413 with its size the editor gets and is never written out.
 
-    No session id, and the saved output's own file, as in
+    Read from the saved output's own file, as in
     :func:`_dashboard_envelope_reader`. Returns what the
     sandbox answered: ``{"status": 200, "meta", "geotiff"}`` with the
     ``X-Curio-Raster`` description, or ``{"status", "meta", "message"}`` for a
