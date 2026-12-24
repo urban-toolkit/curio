@@ -131,14 +131,16 @@ def _with_ids(geometry):
 
 
 def _drawable(areas):
-    """*areas* with their corners on Autark's default workspace grid, a
-    centimetre of EPSG:3395, and brought back: one pinched thinner than that
-    comes in the parts on either side. A sliver Tile2Net's cuts leave,
-    nowhere 6 cm wide there, goes: a map rounds the corners again, and draws
-    no layer that holds an area with nothing left."""
-    plane = areas.geometry.to_crs("EPSG:3395")
-    wide = ~plane.buffer(-0.03).is_empty
-    return areas.set_geometry(plane.set_precision(0.01).to_crs(areas.crs))[wide].reset_index(drop=True)
+    """*areas* with their corners on the grid a page keeps, 1e-7 of a degree
+    or about a centimetre: one pinched thinner than that can come in the parts
+    on either side. An area that touches itself in metres can cross itself in
+    degrees, and GEOS rounds none that does: it is put right first. A sliver
+    Tile2Net's cuts leave, nowhere 6 cm wide in EPSG:3395, goes: a map rounds
+    the corners again, to a centimetre there, and draws no layer that holds an
+    area with nothing left."""
+    shapes = areas.geometry.make_valid(method="structure", keep_collapsed=False)
+    wide = ~shapes.to_crs("EPSG:3395").buffer(-0.03).is_empty
+    return areas.set_geometry(shapes.set_precision(1e-7))[wide].reset_index(drop=True)
 
 
 def _assemble(result):

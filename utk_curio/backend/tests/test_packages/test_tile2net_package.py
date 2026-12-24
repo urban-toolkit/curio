@@ -555,6 +555,28 @@ def test_a_map_draws_every_area_a_run_hands_on(t2n, seg, tmp_path, monkeypatch):
     assert layers["crossing_polygons"].geom_type.tolist() == ["MultiPolygon", "Polygon"]
 
 
+def test_an_area_that_crosses_itself_in_degrees_fails_no_run(t2n):
+    """Tile2Net's steps can draw an area that touches itself at a point. It is
+    valid in metres and can cross itself in degrees, by a billionth of a square
+    metre, and GEOS rounds no such area: this one, which those steps drew from
+    noise, failed a run as it ended. It comes whole, and a map draws it."""
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+
+    areas = gpd.GeoDataFrame({"crossing_id": ["cw-1"]}, geometry=[Polygon([
+        (-87.644791222, 41.879444105), (-87.644770965, 41.879433332), (-87.644756693, 41.879436874),
+        (-87.644776913, 41.879443695), (-87.644724486, 41.879449272), (-87.644755500, 41.879445973),
+        (-87.644756973, 41.879426562), (-87.644776172, 41.879428604), (-87.644784322, 41.879418492),
+        (-87.644796135, 41.879425088), (-87.644779748, 41.879429155),
+    ])], crs=4326)
+    assert not areas.is_valid.any()
+    drawn = t2n._drawable(areas)
+    assert drawn["crossing_id"].tolist() == ["cw-1"]
+    plane = drawn.geometry.to_crs(3395)
+    assert plane.area.tolist() == pytest.approx(areas.to_crs(3395).area.tolist(), rel=0.01)
+    assert drawn.is_valid.all() and plane.set_precision(0.01).is_valid.all()
+
+
 def test_tiles_are_polygonized_per_context_before_regional_merge(topology):
     build_geometry, transform = topology
     classes = np.full((1024, 2048), 3, dtype=np.uint8)

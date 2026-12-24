@@ -94,7 +94,7 @@ It returns a dict, each part read by its key with a chip such as
 |---|---|
 | `pedestrian_network` | The network's lines in longitude and latitude, each with `segment_id`, `f_type` (`sidewalk`, `crosswalk` or `sidewalk_connection`) and `length_m`, its length on the ground |
 | `pedestrian_network_map` | The same lines in Autark's map coordinates (EPSG:3395), with `segment_id` and `f_type`: the ones a map draws and a Map Editor edits |
-| `sidewalk_polygons`, `crossing_polygons` | The areas the network found, in longitude and latitude, each with `sidewalk_id` or `crossing_id` and `f_type`. Their corners are on the centimeter grid of Autark's map coordinates, so a map draws them as they are: an area pinched thinner than that is in several parts, and a sliver nowhere 6 cm wide there is left out |
+| `sidewalk_polygons`, `crossing_polygons` | The areas the network found, in longitude and latitude, each with `sidewalk_id` or `crossing_id` and `f_type`. Their corners are on the grid a page keeps, 1e-7 of a degree or about a centimeter, so a map draws them as they are: an area pinched thinner than that can be in several parts, and a sliver nowhere 6 cm wide in Autark's map coordinates is left out |
 | `coverage` | One row per map tile: `tile_id` (`19/x/y`), `tile_x`, `tile_y`, `zoom`, `coverage_fraction`, `sidewalk_pixels`, `vectorized_context` and its square |
 | `classes` | A GeoTIFF of each pixel's class: 0 sidewalk, 1 road, 2 crosswalk, 3 background, 255 where the photo has none |
 | `confidence` | A GeoTIFF of 255 times the probability of that class, 0 where the photo has none |
@@ -103,8 +103,8 @@ It returns a dict, each part read by its key with a chip such as
 In both networks, a line that ends on another shares a corner with it there, so
 a route can go from one to the other. `run_city_tile2net` hands a city's
 baseline back as it was prepared: in one prepared before the package gave lines
-these corners, or put the areas on the map's grid, they stay as they were until
-it is prepared again.
+these corners, or rounded the areas for a map, they stay as they were until it
+is prepared again.
 
 Each id comes from its feature's shape, so a rerun gives each feature the id it
 had on the same photo with the same torch build and device, and a Map Editor's
