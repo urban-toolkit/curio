@@ -4,11 +4,13 @@
  * does not have yet, read as the tab closes; on a canvas bound to no doc,
  * changes no one keeps. A bound dataflow the server has every change of
  * closes without a question, though nothing saved it, and so does one whose
- * change the server refused for good: the tab has said what is lost.
+ * change the server refused for good: the tab has said what is lost. A page
+ * that closes for a move inside Curio asks nothing either (`letPageClose`):
+ * the move has asked in the page's own dialog.
  */
 import { renderHook } from "@testing-library/react";
 
-import { useLeavePageGuard } from "../../providers/flow/useSaveState";
+import { letPageClose, useLeavePageGuard } from "../../providers/flow/useSaveState";
 
 /** A doc provider, as the guard reads it: whether the server has every change. */
 function provider(kept: { now: boolean }): any {
@@ -73,5 +75,20 @@ describe("closing the tab of a canvas bound to no doc", () => {
     renderHook(() => useLeavePageGuard(null, false));
 
     expect(closingAsks()).toBe(false);
+  });
+});
+
+describe("a page that closes for a move, which has asked already", () => {
+  test.each([
+    ["changes no one keeps", null, true],
+    ["a change on its way to the server", provider({ now: false }), false],
+  ])("goes without a question with %s, and asks at the close after that", (_what, bound, dirty) => {
+    renderHook(() => useLeavePageGuard(bound, dirty));
+
+    letPageClose();
+    expect(closingAsks()).toBe(false);
+
+    // The load was stopped, so the page stayed.
+    expect(closingAsks()).toBe(true);
   });
 });

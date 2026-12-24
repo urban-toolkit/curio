@@ -14,6 +14,7 @@ import React from "react";
 import { BrowserRouter, Router, createPath } from "react-router-dom";
 import type { To } from "react-router-dom";
 
+import { letPageClose } from "../providers/flow/useSaveState";
 import { basePath } from "../utils/basePath";
 import { loadPage } from "../utils/pageLoad";
 import { isStandaloneDashboard } from "./dashboardPayload";
@@ -21,13 +22,10 @@ import { isStandaloneDashboard } from "./dashboardPayload";
 /** *to* as the browser reads it: the router has put the base path on it. */
 const createHref = (to: To): string => (typeof to === "string" ? to : createPath(to));
 
-const askNothing = (event: Event): void => event.stopImmediatePropagation();
-
 function leaveFor(to: To, replace: boolean): void {
-  // What a move asks about an unsaved layout, the page asks before it, in its
-  // own dialog (`useLeaveGuard`). The browser asks nothing more as this load
-  // closes the page (`useLeavePageGuard`), as it does of a move in place.
-  window.addEventListener("beforeunload", askNothing, { capture: true, once: true });
+  // As a move in place, this one asks about an unsaved layout in the page's
+  // own dialog alone, before it comes here.
+  letPageClose();
   loadPage(createHref(to), replace);
 }
 
