@@ -272,8 +272,18 @@ function rasterFrameOf(
 }
 
 /** The artifact a Data Pool says its hand-on was read from (`filename`; hook/useTableData). */
-function pooledFrom(value: any): string | undefined {
+export function pooledFrom(value: any): string | undefined {
   return isObject(value) && typeof value.filename === "string" && value.filename ? value.filename : undefined;
+}
+
+/**
+ * Which stored output named *artifact*, where the raster *item* is read, when
+ * that is another one (`RasterPayload`'s `namedBy`): *heldBy*, the one the
+ * value it came in was read from, else the one a Data Pool says of the raster.
+ */
+export function namedByAnother(artifact: string, item: any, heldBy: string | undefined): { namedBy?: string } {
+  const namedBy = heldBy ?? pooledFrom(item);
+  return namedBy && namedBy !== artifact ? { namedBy } : {};
 }
 
 /**
@@ -283,8 +293,8 @@ function pooledFrom(value: any): string | undefined {
  * sandbox read of it. A raster a Data Pool took out of an artifact, or one an
  * Autark node handed on, names that artifact and its part there itself
  * (`artifact`, `part`; hook/useTableData), and its payload keeps the output
- * that named it: `heldBy`, the one the value was read from, else the one a
- * Data Pool says of the raster.
+ * that named it, given the one its value was read from, `heldBy`
+ * (`namedByAnother`).
  * Null when rasters are not read or there is nothing to say where it is.
  */
 function rasterFrame(
@@ -303,8 +313,7 @@ function rasterFrame(
   if (typeof item.data === "string" && artifact) {
     const part = named ? (isCount(item.part) ? item.part : undefined) : place.part;
     const at = part == null ? { artifact } : { artifact, part };
-    const namedBy = heldBy ?? pooledFrom(item);
-    const payload: RasterPayload = namedBy && namedBy !== artifact ? { ...at, namedBy } : at;
+    const payload: RasterPayload = { ...at, ...namedByAnother(artifact, item, heldBy) };
     rasterElements.set(payload, { ...item, ...at });
     return rasterFrameOf(payload, name, place, item.meta);
   }
@@ -350,10 +359,11 @@ function readFrom(source: string | undefined, frames: GrammarFrame[]): GrammarFr
 
 /**
  * Where what *frame* holds is stored: its artifact, and its place there when
- * the artifact is a tuple, a list or a dict of several. Null for a table or a
- * raster the browser holds alone, as one an Autark node made.
+ * the artifact is a tuple, a list or a dict of several; for a raster an Autark
+ * node handed on, also the output that named it (`RasterPayload`). Null for a
+ * table or a raster the browser holds alone, as one an Autark node made.
  */
-export function storedPlaceOf(frame: GrammarFrame): { artifact: string; part?: number } | null {
+export function storedPlaceOf(frame: GrammarFrame): { artifact: string; part?: number; namedBy?: string } | null {
   if (frame.dataType !== "raster") return storedPlaces.get(frame.payload) ?? null;
   return "artifact" in frame.payload ? frame.payload : null;
 }

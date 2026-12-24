@@ -202,11 +202,13 @@ def get_output_raster(project_id: str):
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/map-tiles", methods=["POST"])
 def link_map_tiles(project_id: str):
-    """``{fileName, part}``: a link to the map tiles of a raster, or of a
-    table of a raster collection's files, that a card of this dashboard reads,
-    one of the dataflow's saved outputs or what a viewer's run made
-    (``projects/map_tiles.linked`` says what it answers). Its tiles are read
-    at ``/api/projects/<id>/map-tiles/<z>/<x>/<y>``, as a canvas's are."""
+    """``{fileName, part, namedBy}``: a link to the map tiles of a raster, or
+    of a table of a raster collection's files, that a card of this dashboard
+    reads, one of the dataflow's saved outputs or what a viewer's run made; or
+    of a raster that the output ``namedBy``, which a card reads, names, as
+    ``/dashboard/outputs/raster`` gives it (``projects/map_tiles.linked`` says
+    what it answers). Its tiles are read at
+    ``/api/projects/<id>/map-tiles/<z>/<x>/<y>``, as a canvas's are."""
     from utk_curio.backend.app.projects import map_tiles
 
     return map_tiles.linked(lambda asked: map_tiles.on_a_dashboard(project_id, asked, token=_token()))

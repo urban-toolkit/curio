@@ -219,7 +219,8 @@ def test_a_tile_the_sandbox_refuses_is_refused_in_its_words(client, alice, flow,
 @pytest.mark.parametrize("body", [
     b"", b"not json", b"[]", b"{}", b'{"fileName": ""}', b'{"fileName": 7}', b'{"fileName": ["flood"]}',
     b'{"fileName": "flood", "part": "2"}', b'{"fileName": "flood", "part": -1}', b'{"fileName": "flood", "part": 1.5}',
-    b'{"fileName": "flood", "part": true}',
+    b'{"fileName": "flood", "part": true}', b'{"fileName": "flood", "namedBy": 7}',
+    b'{"fileName": "flood", "namedBy": ""}',
 ])
 def test_a_page_that_names_no_output_is_refused(client, alice, flow, sandbox, body):
     _user, token = alice

@@ -37,6 +37,8 @@ const held = () => ({
   },
 });
 const photo = { dataType: "raster", data: "/store/photo.tif", meta: { width: 9000, height: 9000, count: 3 } };
+/** A raster of a Python tuple as an Autark node hands it on: by the tuple's artifact and its place there. */
+const handedOn = (part: number) => ({ ...photo, artifact: "tuple", part, layerName: `input_${part}` });
 /** A raster as an Autark node hands one on: its cells, held by the browser. */
 const heatmap = { dataType: "raster", data: { type: "FeatureCollection", features: [], grid: {} }, layerName: "heat" };
 
@@ -129,6 +131,38 @@ describe("the stored output an input names", () => {
       .toEqual({ input_0: { fileName: "pair", part: 1 } });
     expect(await outputsOf({ dataType: "outputs", data: [geo("a"), tab], filename: "pair" }, { map: map("input_1", "input_0") }))
       .toEqual({ input_1: { fileName: "pair", part: 1 } });
+  });
+
+  it("is the Python node's own for a raster an Autark node hands on, with the output that named it", async () => {
+    // Two rasters of one tuple after a layer: neither is where it is in the tuple.
+    stored.handedOn = {
+      dataType: "dict",
+      data: { dataType: "outputs", data: [{ ...geo("a"), layerName: "doubled" }, handedOn(2), handedOn(0)] },
+    };
+    expect(await outputsOf({ path: "handedOn", dataType: "dict" }, { map: [map("input_2", "doubled"), map("input_0")] })).toEqual({
+      input_2: { fileName: "tuple", part: 2, namedBy: "handedOn" },
+      input_0: { fileName: "tuple", part: 0, namedBy: "handedOn" },
+    });
+    // One alone, on one of several inputs.
+    stored.alone = { dataType: "dict", data: handedOn(2) };
+    stored.walks = geo("walk");
+    expect(await outputsOf(
+      { dataType: "outputs", data: [{ path: "walks", dataType: "geodataframe" }, { path: "alone", dataType: "dict" }] },
+      { map: map("input_1", "input_0") },
+    )).toEqual({ input_1: { fileName: "tuple", part: 2, namedBy: "alone" } });
+  });
+
+  it.each<[string, unknown, string]>([
+    ["of one tab", { ...handedOn(2), filename: "handedOn" }, "input_0"],
+    ["of several tabs", { dataType: "outputs", data: [geo("a"), handedOn(2)], filename: "handedOn" }, "input_1"],
+    [
+      "of one tab, on one of several inputs",
+      { dataType: "outputs", data: [{ path: "walks", dataType: "geodataframe" }, { ...handedOn(2), filename: "handedOn" }] },
+      "input_1",
+    ],
+  ])("is named, through a Data Pool %s, by the output the pool says it read", async (_how, input, name) => {
+    expect(await outputsOf(input, { map: map(name) })).toEqual({ [name]: { fileName: "tuple", part: 2, namedBy: "handedOn" } });
+    expect(mockFetchData).not.toHaveBeenCalled();
   });
 
   it("is that of the one row of an image a tile service holds, as it is of a raster collection's rows", async () => {

@@ -11,7 +11,9 @@ No card reads ``scenes``, whose output the dataflow saved and no run kept.
 
 The outputs are in the store and in the dataflow's saved datasets, and the
 sandbox's own routes answer the backend here
-(``sandbox_reads.every_call_answered_here``).
+(``sandbox_reads.every_call_answered_here``). The tests of the same raster as
+map tiles (``projects/map_tiles.py``) have the stand-in of
+``_support/map_tiles.py`` for the sandbox instead, and nothing in the store.
 """
 from __future__ import annotations
 
@@ -66,6 +68,8 @@ UNPLUGGED = (404, "closed", "the node that made it no longer feeds this map")
 NEEDS_A_KEY = (404, "closed", "the node that makes it needs a key")
 GONE = (404, "gone", "this dataflow no longer has it; the node that makes it has to run again")
 UNANSWERED = (503, "unavailable", "it cannot be read now; try again in a moment")
+#: The sandbox's words for what map tiles cannot draw (``sandbox/reads/map_tiles.py``).
+NOT_A_RASTER = (422, "not-a-raster", "it is neither a raster nor the rows of a raster collection")
 
 
 @pytest.fixture(autouse=True)
@@ -148,6 +152,18 @@ def _edges(*pairs) -> list:
     return [{"id": f"{source}-{target}", "source": source, "target": target} for source, target in pairs]
 
 
+def _created(client, token: str, name: str, outputs=()) -> str:
+    """The id of a new dataflow of the account *token* signs in to, with the
+    nodes above, which saved *outputs*."""
+    created = client.post("/api/projects", headers=tiles.auth(token), data=json.dumps({
+        "name": name, "outputs": list(outputs),
+        "spec": {"dataflow": {"name": name, "nodes": NODES, "edges": _edges(("scenes", "blend"), ("blend", "map"))}},
+    }))
+    assert created.status_code == 201, created.get_data(as_text=True)
+    assert created.get_json()["dataset_install_warnings"] == []
+    return created.get_json()["id"]
+
+
 def _flow(client, token: str, scenes: str, *rasters: dict, blend=None, aside=None, name="Layers"):
     """A dataflow of the account *token* signs in to: its id, and the names of
     the outputs it saved. ``scenes`` saved *scenes*, and ``blend`` its layer
@@ -156,16 +172,10 @@ def _flow(client, token: str, scenes: str, *rasters: dict, blend=None, aside=Non
     saved = {"scenes": (scenes, "outputs"), "blend": (_handed_on(blend or _layers(*rasters), "blend", token), "dict")}
     if aside:
         saved["aside"] = aside
-    created = client.post("/api/projects", headers=tiles.auth(token), data=json.dumps({
-        "name": name,
-        "outputs": [
-            {"node_id": node_id, "filename": output, "data_type": kind} for node_id, (output, kind) in saved.items()
-        ],
-        "spec": {"dataflow": {"name": name, "nodes": NODES, "edges": _edges(("scenes", "blend"), ("blend", "map"))}},
-    }))
-    assert created.status_code == 201, created.get_data(as_text=True)
-    assert created.get_json()["dataset_install_warnings"] == []
-    return SimpleNamespace(id=created.get_json()["id"], **{node_id: output for node_id, (output, _) in saved.items()})
+    project_id = _created(client, token, name, [
+        {"node_id": node_id, "filename": output, "data_type": kind} for node_id, (output, kind) in saved.items()
+    ])
+    return SimpleNamespace(id=project_id, **{node_id: output for node_id, (output, _) in saved.items()})
 
 
 def _rewire(client, token: str, flow, *pairs, add=()) -> None:
@@ -332,8 +342,7 @@ def test_a_name_opens_a_raster_and_never_a_table(client, alice, tmp_path, monkey
 
 
 def test_the_dashboards_other_reads_do_not_know_the_output_that_names_it(client, alice, tmp_path, monkeypatch):
-    """Each of them answers ``scenes``' output, sent with ``namedBy``, as it
-    answers any output no card reads."""
+    """None of them finds ``scenes``' output by the output that names it."""
     token = alice[1]
     scenes = _returned(tmp_path, "scenes", token)
     flow = _flow(client, token, scenes, _by_name(scenes, 1))
@@ -526,3 +535,207 @@ def test_a_sandbox_that_did_not_say_what_an_output_names_is_asked_again(client, 
     [told] = [read for read in asked if read.path == "/artifacts/wraps"]
     assert told.params["fileName"] == flow.blend
     assert told.session not in (None, token) and not is_kept_session(told.session), told.session
+
+
+# ---------------------------------------------------------------------------
+# The same raster as map tiles
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def sandbox(app, monkeypatch):  # noqa: F811 - app is a fixture
+    """The stand-in for the sandbox, which tells what an output names too."""
+    sandbox = tiles.stand_in(monkeypatch)
+    tiles.tells_what_outputs_name(monkeypatch, sandbox)
+    return sandbox
+
+
+def _tiled(client, sandbox, owner: tuple, name="Layers") -> SimpleNamespace:
+    """A dataflow of *owner*, ``(user, token)``: its id, and the name of the
+    output ``scenes`` saved, whose rasters *sandbox* opens."""
+    user, token = owner
+    project_id = _created(client, token, name)
+    return SimpleNamespace(id=project_id, scenes=tiles.save(sandbox, user, project_id, tiles.Output("scenes")))
+
+
+def _naming(sandbox, user, flow, *rasters: tuple, node_id="blend") -> str:
+    """The name of what *node_id* saved in *flow*, which names *rasters*, each
+    ``(output, part)``."""
+    return tiles.save(sandbox, user, flow.id, tiles.Output(node_id, rasters=rasters), node_id=node_id)
+
+
+def _map_tiles(flow) -> str:
+    return f"/api/projects/{flow.id}/dashboard/map-tiles"
+
+
+def _refused_link(answer) -> bool:
+    return _refusal(answer)[:2] == (403, "link-refused")
+
+
+@pytest.mark.parametrize("parts", [(2, 1), (None,)], ids=["two-of-a-tuple", "an-output-that-is-one-raster"])
+def test_a_visitors_map_tiles_are_of_the_raster_the_cards_output_names(client, alice, sandbox, parts):
+    """Each is opened from its output's saved file, by its part there and not
+    by its place among the layers, for the owner's account and under a session
+    of its own. Its link says the node that hands it on and the node that made
+    it, which its tiles are checked by, and no output's name."""
+    user, token = alice
+    flow = _tiled(client, sandbox, alice)
+    blend = _naming(sandbox, user, flow, *((flow.scenes, part) for part in parts))
+
+    for part in reversed(parts):
+        template = tiles.link(client, _map_tiles(flow), flow.scenes, part=part, named_by=blend)["urlTemplate"]
+        opening = sandbox.openings[-1]
+        assert (opening.fileName, opening.part, opening.account) == (flow.scenes, part, tiles.store_key(user))
+        assert sandbox.saved[opening.savedPath].name == "scenes"
+        said = tiles.said_by(template)
+        assert set(said) == {"k", "b", "z", "v", "d", "n", "m"}, said
+        assert (said["d"], said["n"], said["m"]) == (flow.id, "blend", "scenes")
+        assert flow.scenes not in json.dumps(said) and blend not in json.dumps(said)
+        drawn = client.get(tiles.tile_url(template))
+        assert (drawn.status_code, drawn.data) == (200, tiles.picture("scenes"))
+
+    sessions = {opening.session for opening in sandbox.openings}
+    assert len(sessions) == len(parts) and not sessions & {None, token}, sessions
+    assert not any(is_kept_session(session) for session in sessions), sessions
+
+
+def test_a_link_is_to_a_raster_an_output_a_card_reads_names_and_to_no_other(client, alice, sandbox):
+    """An output no card reads finds none, though it names the raster, nor
+    does the raster's own, one that is not there, or none at all. A card's
+    output finds no part it does not name, and what one page handed on finds
+    one for that page alone. Nothing is opened for a link that is not given."""
+    user, token = alice
+    flow = _tiled(client, sandbox, alice)
+    blend = _naming(sandbox, user, flow, (flow.scenes, 1))
+    aside = _naming(sandbox, user, flow, (flow.scenes, 1), node_id="aside")
+    tiles.keep(sandbox, flow.id, tiles.Output("this-pages", rasters=((flow.scenes, 2),)), node_id="blend",
+               private_to=kept.digest("this-page"))
+    route = _map_tiles(flow)
+
+    tiles.link(client, route, flow.scenes, part=1, named_by=blend)
+    tiles.link(client, route, flow.scenes, part=2, named_by="this-pages", headers={RUN_TOKEN: "this-page"})
+    for asked in (
+        {"part": 1, "named_by": aside},
+        {"part": 1, "named_by": flow.scenes},
+        {"part": 1, "named_by": "no-such-output"},
+        {"part": 1},
+        {"part": 2, "named_by": blend},
+        {"named_by": blend},
+        {"part": 2, "named_by": "this-pages"},
+        {"part": 2, "named_by": "this-pages", "headers": {RUN_TOKEN: "another-page"}},
+        {"part": 2, "named_by": "this-pages", "token": token},
+    ):
+        assert _refusal(tiles.ask(client, route, flow.scenes, **asked)) == NO_CARD, asked
+    assert len(sandbox.openings) == 2
+
+
+def test_a_table_named_as_a_raster_draws_no_file(client, alice, sandbox, tmp_path, monkeypatch):
+    """Neither the files of a raster collection, which the owner reads and the
+    dataflow lists, nor any other table, which the sandbox refuses in its
+    words."""
+    user, token = alice
+    flow = _tiled(client, sandbox, alice)
+    imagery = tiles.raster_collection(user, tmp_path, monkeypatch)["id"]
+    tiles.add_to_dataflow(client, token, flow.id, {"id": imagery})
+    tiles.keep(sandbox, flow.id, tiles.Output("files", collections=(imagery,)))
+    tiles.keep(sandbox, flow.id, tiles.Output("rows", refusal=NOT_A_RASTER))
+    blend = _naming(sandbox, user, flow, (flow.scenes, 1), ("files", 0), ("rows", 0))
+
+    tiles.link(client, _map_tiles(flow), flow.scenes, part=1, named_by=blend)
+    for table, refusal in (("files", NO_CARD), ("rows", NOT_A_RASTER)):
+        assert _refusal(tiles.ask(client, _map_tiles(flow), table, part=0, named_by=blend)) == refusal, table
+    assert [(opening.fileName, opening.collections) for opening in sandbox.openings] == [
+        (flow.scenes, None), ("files", None), ("rows", None)]
+
+
+def test_a_link_that_is_not_given_says_why(client, alice, sandbox):
+    """In the words the raster's own route has, with nothing opened."""
+    user, _token = alice
+    flow = _tiled(client, sandbox, alice)
+    aside = tiles.save(sandbox, user, flow.id, tiles.Output("aside"), node_id="aside")
+    tiles.keep(sandbox, flow.id, tiles.Output("with-a-key"), made_by="owner", private_to=kept.OWNER_ONLY)
+    whys = {aside: UNPLUGGED, "with-a-key": NEEDS_A_KEY, "nowhere": GONE}
+    blend = _naming(sandbox, user, flow, (flow.scenes, 1), *((name, 1) for name in whys))
+
+    tiles.link(client, _map_tiles(flow), flow.scenes, part=1, named_by=blend)
+    for name, why in whys.items():
+        assert _refusal(tiles.ask(client, _map_tiles(flow), name, part=1, named_by=blend)) == why, name
+    assert len(sandbox.openings) == 1
+
+
+def test_an_editors_raster_is_opened_for_the_account_whose_run_made_it(client, db, alice, sandbox):
+    """In the session that made it, with the owner's files, which that run
+    read too, whether or not the dataflow saved it as well."""
+    user, token = alice
+    flow = _tiled(client, sandbox, alice)
+    bob, _bobs_token = tiles.account(db, "bob")
+    tiles.invite(client, token, flow.id, "bob")
+    sessions = {
+        name: tiles.keep(sandbox, flow.id, tiles.Output(name), made_by=kept.account_private(bob.id))
+        for name in (flow.scenes, "not-saved")
+    }
+    blend = _naming(sandbox, user, flow, *((name, 1) for name in sessions))
+
+    for name, session in sessions.items():
+        template = tiles.link(client, _map_tiles(flow), name, part=1, named_by=blend)["urlTemplate"]
+        opening = sandbox.openings[-1]
+        assert (opening.session, opening.savedPath) == (session, None), name
+        assert opening.account == f"{tiles.store_key(bob)},{tiles.store_key(user)}", name
+        assert client.get(tiles.tile_url(template)).data == tiles.picture(name)
+
+
+@pytest.mark.parametrize("change", ["its-card-taken-off", "its-node-unplugged"])
+def test_a_link_stops_drawing_within_30_seconds_of(client, alice, sandbox, monkeypatch, change):
+    """The link to ``aside``'s raster. The one to ``scenes``', which the same
+    node hands on, has a check of its own: it goes on while a card reads that
+    node."""
+    user, token = alice
+    clock = tiles.Clock(monkeypatch)
+    flow = _tiled(client, sandbox, alice)
+    aside = tiles.save(sandbox, user, flow.id, tiles.Output("aside"), node_id="aside")
+    blend = _naming(sandbox, user, flow, (flow.scenes, 1), (aside, 1))
+    _rewire(client, token, flow, ("scenes", "blend"), ("aside", "blend"), ("blend", "map"))
+    beside, stops = (
+        tiles.tile_url(tiles.link(client, _map_tiles(flow), name, part=1, named_by=blend)["urlTemplate"])
+        for name in (flow.scenes, aside)
+    )
+    assert [client.get(url).status_code for url in (beside, stops)] == [200, 200]
+
+    if change == "its-card-taken-off":
+        tiles.pin(client, token, flow.id, False)
+    else:
+        _rewire(client, token, flow, ("scenes", "blend"), ("blend", "map"))
+    clock.now += 29.9
+    assert client.get(stops).status_code == 200, "a check that is remembered was made again"
+    clock.now += 0.1
+
+    assert client.get(beside).status_code == (403 if change == "its-card-taken-off" else 200)
+    assert _refused_link(client.get(stops))
+
+
+def test_a_guests_map_tiles_are_of_the_examples_raster_until_their_copy_makes_it_another_way(
+    client, guest, sandbox, monkeypatch,
+):
+    """``visit`` is what an earlier visit's run kept of ``blend`` on the
+    example, for every page of it. A's copy changes its card, then its
+    ``scenes``; B and a page with no sign-in see the example."""
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    example = _tiled(client, sandbox, (guest, VISITOR_A), name="Example")
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    blend = _naming(sandbox, guest, example, (example.scenes, 1))
+    tiles.keep(sandbox, example.id, tiles.Output("visit", rasters=((example.scenes, 1),)), node_id="blend")
+    route = _map_tiles(example)
+
+    _change_copy(guest, VISITOR_A, example.id, "map", json.dumps({"map": {"layerRefs": [{"dataRef": "input_1"}]}}))
+    for who in (VISITOR_A, VISITOR_B, None):
+        for named_by in (blend, "visit"):
+            link = tiles.link(client, route, example.scenes, part=1, named_by=named_by, token=who)
+            assert client.get(tiles.tile_url(link["urlTemplate"])).data == tiles.picture("scenes"), (who, named_by)
+
+    _change_copy(guest, VISITOR_A, example.id, "scenes", "return input_0 + 1")
+    opened = len(sandbox.openings)
+    for named_by, refusal in ((blend, NO_CARD), ("visit", UNPLUGGED)):
+        refused = tiles.ask(client, route, example.scenes, part=1, named_by=named_by, token=VISITOR_A)
+        assert _refusal(refused) == refusal, named_by
+    assert len(sandbox.openings) == opened
+    for who in (VISITOR_B, None):
+        tiles.link(client, route, example.scenes, part=1, named_by=blend, token=who)

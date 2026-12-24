@@ -1,8 +1,9 @@
 /**
  * `mintMapTiles` asks the server for a link to an output's map tiles, on the
  * route of the page it is on: a dashboard's page the dashboard's, with the
- * token of the viewer's run that made the output; a canvas its dataflow's,
- * and one with no dataflow yet a route of its own. The link opens the image to
+ * token of the viewer's run that made the output, and, for a raster an Autark
+ * node handed on, the output that named it; a canvas its dataflow's, and one
+ * with no dataflow yet a route of its own. The link opens the image to
  * whoever holds it, so the console never has it. An image that a tile service
  * holds is answered with that service's address, which the page takes as it is.
  */
@@ -101,6 +102,24 @@ describe("the page picks the route", () => {
         ]);
         expect(asked[0].headers["X-Curio-Run-Token"]).toBe("run-token");
         expect(asked[1].headers).not.toHaveProperty("X-Curio-Run-Token");
+    });
+
+    it("says which output named a raster an Autark node handed on, with the token of the run that made either", async () => {
+        onPage(`/dashboard/${DASH}`);
+        rememberDashboardRunFiles(DASH, "run-token", ["handed-on", "made"]);
+        await mintMapTiles("pair", { part: 1, namedBy: "handed-on" });
+        await mintMapTiles("pair", { part: 1, namedBy: "saved" });
+        await mintMapTiles("made", { part: null, namedBy: "saved" });
+        await mintMapTiles("pair", { part: 1 });
+        expect(asked.map(({ url }) => url)).toEqual(Array(4).fill(`/api/projects/${DASH}/dashboard/map-tiles`));
+        expect(asked.map(({ body }) => body)).toStrictEqual([
+            { fileName: "pair", part: 1, namedBy: "handed-on" },
+            { fileName: "pair", part: 1, namedBy: "saved" },
+            { fileName: "made", part: null, namedBy: "saved" },
+            { fileName: "pair", part: 1 },
+        ]);
+        expect(asked.map(({ headers }) => headers["X-Curio-Run-Token"]))
+            .toEqual(["run-token", undefined, "run-token", undefined]);
     });
 
     it("asks the canvas's dataflow once the dashboard's page opened it, but for what a viewer's run made", () => {

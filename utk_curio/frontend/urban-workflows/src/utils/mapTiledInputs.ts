@@ -18,10 +18,14 @@ import {
   autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, namesOf, ownTableNames, readAutkInput, sectionInputRefs,
 } from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
-import { storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
+import { namedByAnother, pooledFrom, storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
 
-/** A stored output, for a page to name to the server: its artifact, and its place there when that holds several. */
-export type StoredOutput = { fileName: string; part: number | null };
+/**
+ * A stored output, for a page to name to the server: its artifact, its place
+ * there when that holds several, and, for a raster an Autark node handed on,
+ * the output that named it (utils/grammarInput `RasterPayload`).
+ */
+export type StoredOutput = { fileName: string; part: number | null; namedBy?: string };
 
 /** The outputs that are one table or one raster, which their references say. */
 const ONE_OUTPUT = new Set(["dataframe", "geodataframe", "raster"]);
@@ -35,15 +39,17 @@ function circlesOf(input: any): any[] {
 
 /**
  * The stored output *item* names by itself, when it is a table or a raster.
- * Null for one that must be read first, such as a tuple, and for one the
- * browser holds alone: a raster an Autark node made, or a table with no
- * artifact.
+ * *heldBy* is the output a Data Pool of several layers, *item* among them,
+ * says it read. Null for one that must be read first, such as a tuple, and for
+ * one the browser holds alone: a raster an Autark node made, or a table with
+ * no artifact.
  */
-function outputNamedBy(item: any): StoredOutput | null {
+function outputNamedBy(item: any, heldBy: string | undefined): StoredOutput | null {
   if (!isOneOutput(item)) return null;
   // A Python node's raster a Data Pool hands on names its artifact and its place there.
   if (typeof item.artifact === "string" && item.artifact) {
-    return { fileName: item.artifact, part: Number.isInteger(item.part) ? item.part : null };
+    const part = Number.isInteger(item.part) ? item.part : null;
+    return { fileName: item.artifact, part, ...namedByAnother(item.artifact, item, heldBy) };
   }
   if (item.dataType === "raster" && item.data !== null && typeof item.data === "object") return null;
   const fileName = sandboxArtifactId(item);
@@ -110,7 +116,7 @@ export async function mapTiledOutputs(
     if (!holdsThem) {
       const inputs = circles.map((_, circle) => inputTableName(circle));
       if (!inputs.includes(name)) return { outputs, problem: autkMapTilesProblem(spec, inputs) };
-      const named = outputNamedBy(circles[inputs.indexOf(name)]);
+      const named = outputNamedBy(circles[inputs.indexOf(name)], pooledFrom(input));
       if (named) {
         outputs.set(name, named);
         continue;
@@ -121,7 +127,8 @@ export async function mapTiledOutputs(
     if (frame) {
       const stored = storedPlaceOf(frame);
       if (!stored) return { outputs, problem: onlyInTheBrowser(name, frame.dataType === "raster") };
-      outputs.set(name, { fileName: stored.artifact, part: stored.part ?? null });
+      const { artifact: fileName, part = null, namedBy } = stored;
+      outputs.set(name, { fileName, part, ...(namedBy ? { namedBy } : {}) });
       continue;
     }
     const layers = frames.filter(({ circle }) => inputTableName(circle) === name).map(autkTableName);

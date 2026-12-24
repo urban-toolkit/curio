@@ -14,7 +14,8 @@
  * address (`fromService`), which the map asks for its tiles. It is public and
  * never lapses, so nothing renews it.
  *
- * One link is held for each output and part, by the route it was asked on
+ * One link is held for each output and part, and on a dashboard for the output
+ * that named it when an Autark node handed it on, by the route it was asked on
  * (`mapTilesRoute`), in memory and for one sign-in. A run always asks, since
  * the server may have let an image's tiles go and makes them again when asked,
  * and a service's address may be another by then, but goes on with the address
@@ -26,6 +27,7 @@ import { mapTilesRoute, mintMapTiles, type MapTilesAnswer } from '../../services
 import { getToken } from '../../utils/authApi';
 import type { GrammarInput } from '../../utils/grammarInput';
 import { mapTiledOutputs, type StoredOutput } from '../../utils/mapTiledInputs';
+import { pageDashboard } from '../../utils/requestHeaders';
 import { describeError } from './autkRunSettlement';
 
 /** A link to an output's map tiles: where a tile is, and what a map needs to place, limit and credit them. */
@@ -56,7 +58,7 @@ const RENEW_BEFORE_MS = 5 * 60_000;
 /** The refusal of an image whose files its reader may not see. */
 const NOT_READABLE = 'collection-not-readable';
 
-/** The links held, by route, output and part, and the sign-in they were asked with. */
+/** The links held, by route, output, part and the output that named it, and the sign-in they were asked with. */
 const links = new Map<string, TilesLink>();
 let askedAs: string | null = null;
 
@@ -106,16 +108,18 @@ function opens({ urlTemplate, fromService }: TilesLink): string {
  * fails in a way that may pass, until it lapses.
  */
 export async function tilesLink(
-    { fileName, part }: StoredOutput,
+    { fileName, part, namedBy: namer }: StoredOutput,
     { held = false, signal, onWait }: TilesAsk = {},
 ): Promise<TilesLink | TilesRefused | null> {
-    const key = JSON.stringify([mapTilesRoute(fileName), fileName, part]);
+    // Only a dashboard asks which output named it: on a canvas one link serves the output, whatever named it.
+    const namedBy = pageDashboard() ? namer : undefined;
+    const key = JSON.stringify([mapTilesRoute(fileName), fileName, part, namedBy]);
     const holding = heldLinks().get(key);
     if (held && holding && Date.now() < holding.renewAt) return holding;
     onWait?.();
     for (let asked = 0; !signal?.aborted; asked += 1) {
         const askedAt = Date.now();
-        const answer = await mintMapTiles(fileName, { part, signal });
+        const answer = await mintMapTiles(fileName, { part, namedBy, signal });
         if (signal?.aborted) break;
         if (answer.state === 'preparing') {
             await pause(ASK_AGAIN_MS[Math.min(asked, ASK_AGAIN_MS.length - 1)], signal);

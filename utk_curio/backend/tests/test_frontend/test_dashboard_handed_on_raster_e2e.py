@@ -14,12 +14,15 @@ streets, which lie on the borders between the image's areas. The image comes:
 - through a Data Pool, behind a node that computes on its other input, as a
   layer;
 - behind two nodes in a row that compute, as a layer, once a visitor picked
-  another value of the control that changes it.
+  another value of the control that changes it;
+- behind the same two nodes, as map tiles, before such a pick and after it;
+- out of a tuple, behind a node that computes, as map tiles, where a hosted
+  guest changed the Python node in their own copy of an example.
 
-The owner's canvas draws the map first. Then a browser with no sign-in opens
-the dashboard as the hosted stacks serve it. Its map must show the same image
-under the same streets, and its card no error; a failure says what that card
-held.
+The owner's canvas, or the guest's, draws the map first. Then a browser with no
+sign-in, or the guest's, opens the dashboard as the hosted stacks serve it. Its
+map must show the same image under the same streets, and its card no error; a
+failure says what that card held.
 
 The maps need WebGPU, so these run on a GPU runner (``runner_split.py``).
 """
@@ -37,6 +40,7 @@ from utk_curio.backend.app.common.signed_links import without_tokens
 from .test_agent_view_pictures_e2e import _node
 from .test_autark_map_keys_e2e import _drawing, _feature, _layer, _source, _square
 from .test_dashboard_page_e2e import _enter, _pick, _serve_hosted, _Visitor, _with_choice
+from .test_guests_and_an_editor_on_one_example_e2e import _example
 from .test_map_tiles_e2e import (
     AUTARK,
     CREDIT,
@@ -50,16 +54,23 @@ from .test_map_tiles_e2e import (
     TITLE,
     TileRequests,
     _canvas_shows,
+    _open,
     _play_the_map,
     _shows_the_areas,
     _shows_the_image,
 )
 from .utils import (
+    allow_guest_login_env,
     assert_autark_map_drawn,
     assert_map_scale,
+    named_dataflow,
     require_webgpu,
     save_dataflow,
+    set_node_code,
+    wait_for_changes_kept,
+    wait_for_node_run_to_end,
     wait_for_node_settled,
+    watch_node_run,
 )
 
 if TYPE_CHECKING:
@@ -79,7 +90,9 @@ STREETS = "Streets"
 IMAGE_MADE = IMAGE_CODE.replace("return ", "image = ")
 #: A tuple of the streets and the image.
 BOTH_CODE = STREETS_CODE.replace("return ", "streets = ") + f"\n{IMAGE_MADE}\nreturn streets, image\n"
-#: The same tuple, its image mirrored from west to east when the node's choice says so.
+#: The same tuple, its image mirrored from west to east.
+MIRRORED_CODE = BOTH_CODE.replace("cells = ", "areas = areas[:, ::-1]\ncells = ")
+#: The same tuple, its image mirrored so when the node's choice says so.
 EITHER_WAY_CODE = BOTH_CODE.replace(
     "cells = ", 'areas = areas[:, ::-1] if [!! shown !!] == "mirrored" else areas\ncells = ')
 
@@ -88,11 +101,6 @@ EITHER_WAY_CODE = BOTH_CODE.replace(
 OWN_BLOCK = {
     "data": [_source("block", [_feature(_square(-9754010, 5146510, 660), name="Block")], coordinateFormat="EPSG:3857")],
     "map": {"layerRefs": [{"dataRef": "block"}, {"dataRef": "input_0"}]},
-}
-#: A map that draws the image on input_1 as map tiles, under the streets on input_0.
-ON_MAP_TILES = {
-    "basemap": {"source": {"urlTemplate": "input_1", "attribution": CREDIT}, "title": TITLE},
-    "layerRefs": [{"dataRef": "input_0", "title": STREETS, "getFnv": "width"}],
 }
 
 
@@ -103,6 +111,15 @@ def _on_the_layer(column: str) -> dict:
         {"dataRef": "input_1", "title": TITLE, "rgbBands": ["band_1", "band_2", "band_3"]},
         {"dataRef": "input_0", "title": STREETS, "getFnv": column},
     ]}
+
+
+def _on_map_tiles(column: str) -> dict:
+    """A map that draws the image on input_1 as map tiles, under the streets on
+    input_0, colored by *column*."""
+    return {
+        "basemap": {"source": {"urlTemplate": "input_1", "attribution": CREDIT}, "title": TITLE},
+        "layerRefs": [{"dataRef": "input_0", "title": STREETS, "getFnv": column}],
+    }
 
 
 def _doubles(column: str, into: str) -> dict:
@@ -126,6 +143,13 @@ def _wire(source: str, target: str, circle: str = "in") -> dict:
     """The connection from *source* to an input *circle* of *target*."""
     return {"id": f"reactflow__edge-{source}out-{target}{circle}", "source": source, "target": target,
             "sourceHandle": "out", "targetHandle": circle}
+
+
+def _dataflow(name: str, nodes: list, wires: list) -> dict:
+    """The dataflow *name* of *nodes*, joined by *wires*."""
+    return {"name": name, "dataflow": {
+        "name": name, "task": "", "description": "", "packages": [], "datasets": [], "nodes": nodes, "edges": wires,
+    }}
 
 
 # ---------------------------------------------------------------------------
@@ -154,9 +178,7 @@ _CARD_JS = """(id) => {
 def _plays(page, app_frontend: "FrontendPage", current_server: str, name: str, nodes: list, wires: list) -> str:
     """Play the map of a new dataflow *name* on its owner's canvas, and the nodes
     before it, and return the dataflow's id."""
-    session = _enter(page, app_frontend, current_server, prefix="handed_on", spec={"dataflow": {
-        "name": name, "task": "", "description": "", "packages": [], "datasets": [], "nodes": nodes, "edges": wires,
-    }})
+    session = _enter(page, app_frontend, current_server, prefix="handed_on", spec=_dataflow(name, nodes, wires))
     require_webgpu(page)
     _play_the_map(page)
     return session["project"]["id"]
@@ -170,13 +192,19 @@ def _told(page) -> str:
         return f"\nThe map's card could not be read: {exc}"
 
 
-def _owner_sees(page, shows, feeds: str) -> dict:
-    """The owner's map passes *shows*, and the save keeps the output of *feeds*,
-    the node before it. Leaves the canvas, and returns what the map's card held."""
+def _canvas_draws(page, shows, whose: str) -> None:
+    """The map on the canvas of *whose* passes *shows*. A failure says what its
+    card held."""
     try:
         shows()
     except AssertionError as exc:
-        raise AssertionError(without_tokens(f"the owner's map: {exc}{_told(page)}")) from None
+        raise AssertionError(without_tokens(f"{whose} map: {exc}{_told(page)}")) from None
+
+
+def _owner_sees(page, shows, feeds: str) -> dict:
+    """The owner's map passes *shows*, and the save keeps the output of *feeds*,
+    the node before it. Leaves the canvas, and returns what the map's card held."""
+    _canvas_draws(page, shows, "the owner's")
     kept = {output["node_id"] for output in save_dataflow(page)["outputs"]}
     assert feeds in kept, f"the save kept the outputs of {sorted(kept)}, not that of {feeds}, which the map draws"
     card = page.evaluate(_CARD_JS, MAP)
@@ -194,12 +222,36 @@ def _shows_the_layers(page, ends: tuple[int, int], what: str, *, mirrored: bool 
     assert_map_scale(page, MAP, STREETS, ends)
 
 
+def _shows_the_tiles(page, asked: TileRequests, backend: str, dataflow: str, ends: tuple[int, int], what: str,
+                     *, mirrored: bool = False) -> None:
+    """The map shows the image, *mirrored* or not, as map tiles that *backend*
+    served on the path of *dataflow*, under the streets, colored from the first
+    of *ends* to the second."""
+    _shows_the_image(page, lambda pixels: _shows_the_areas(pixels[:, ::-1] if mirrored else pixels, streets=True),
+                     asked, backend, dataflow, what=what)
+    assert_map_scale(page, MAP, STREETS, ends)
+
+
 class _MapVisitor(_Visitor):
     """A visitor of a dashboard with the map. A failure says first what the
     map's card held, and prints no token of a map tile's address."""
 
     def story(self) -> str:
         return without_tokens(_told(self.page) + super().story())
+
+    def picks(self, choice: str) -> None:
+        """Pick *choice* of the image's control, and wait until the server kept
+        what the page made of the second node, or refused what it made of
+        either."""
+        def ends_the_pages_steps(answer) -> bool:
+            return answer.request.method == "POST" and "/steps/" in answer.url and (
+                answer.status != 200 or answer.url.endswith(f"/steps/{SECOND}"))
+
+        def check() -> None:
+            with self.page.expect_response(ends_the_pages_steps, timeout=120000):
+                _pick(self.page, IMAGE, choice).check()
+
+        self.waits_for("the run of the value picked", check)
 
     def sees(self, shows, owners: dict) -> None:
         """The map ends its drawing and passes *shows*, and its card holds no
@@ -247,20 +299,16 @@ def test_a_visitor_sees_a_raster_as_map_tiles_behind_a_node_that_loads(
     dataflow = _plays(page, app_frontend, current_server, "Map tiles behind a loader", [
         _node(IMAGE, PYTHON, 0, BOTH_CODE),
         _autark(FIRST, 700, OWN_BLOCK),
-        _map(1400, ON_MAP_TILES),
+        _map(1400, _on_map_tiles("width")),
     ], [_wire(IMAGE, FIRST), _wire(FIRST, MAP)])
-
-    def shows(on, tiles: TileRequests, what: str) -> None:
-        _shows_the_image(on, lambda pixels: _shows_the_areas(pixels, streets=True), tiles, current_server, dataflow,
-                         what=what)
-        assert_map_scale(on, MAP, STREETS, (20, 30))
-
-    owners = _owner_sees(page, lambda: shows(page, asked, "the owner's map tiles"), FIRST)
+    owners = _owner_sees(page, lambda: _shows_the_tiles(
+        page, asked, current_server, dataflow, (20, 30), "the owner's map tiles"), FIRST)
 
     with closing(_MapVisitor(browser, current_server)) as visitor:
         visitors = TileRequests(visitor.page)
         visitor.opens(_serve_hosted(app_frontend, current_server, monkeypatch), dataflow)
-        visitor.sees(lambda: shows(visitor.page, visitors, "the visitor's map tiles"), owners)
+        visitor.sees(lambda: _shows_the_tiles(
+            visitor.page, visitors, current_server, dataflow, (20, 30), "the visitor's map tiles"), owners)
 
 
 def test_a_visitor_sees_a_raster_a_data_pool_hands_a_node_that_computes(
@@ -300,18 +348,81 @@ def test_a_visitor_sees_the_raster_of_the_value_they_pick_behind_two_nodes_that_
     owners = _owner_sees(page, lambda: _shows_the_layers(page, (80, 120), "the owner's map"), SECOND)
 
     with closing(_MapVisitor(browser, current_server)) as visitor:
-        def ends_the_pages_steps(answer) -> bool:
-            """The server kept what the page made of the second node, or refused what it made of either."""
-            return answer.request.method == "POST" and "/steps/" in answer.url and (
-                answer.status != 200 or answer.url.endswith(f"/steps/{SECOND}"))
-
-        def picks() -> None:
-            with visitor.page.expect_response(ends_the_pages_steps, timeout=120000):
-                _pick(visitor.page, IMAGE, "mirrored").check()
-
         visitor.opens(_serve_hosted(app_frontend, current_server, monkeypatch), dataflow)
         visitor.waits_for("the map the page opened with", lambda: _drawing(
             visitor.page, MAP, lambda drawn: _layer(drawn, STREETS), "the saved streets"))
-        visitor.waits_for("the run of the value picked", picks)
+        visitor.picks("mirrored")
         visitor.sees(lambda: _shows_the_layers(
             visitor.page, (80, 120), "the visitor's map of the value picked", mirrored=True), owners)
+
+
+def test_a_visitor_sees_map_tiles_of_the_value_they_pick_behind_two_nodes_that_compute(
+    app_frontend: "FrontendPage", current_server: str, page, browser, monkeypatch,
+):
+    """The same choice and the same two Autark nodes, and the image as map
+    tiles. The visitor's page opens with the image the owner saved. Once they
+    pick the other value and their page has run both nodes, the map draws the
+    tiles of the mirrored image."""
+    asked = TileRequests(page)
+    either = _with_choice(_node(IMAGE, PYTHON, 0, EITHER_WAY_CODE), "shown", "Shown", ["plain", "mirrored"])
+    dataflow = _plays(page, app_frontend, current_server, "Map tiles of a value picked", [
+        either,
+        _autark(FIRST, 700, _doubles("width", "doubled")),
+        _autark(SECOND, 1400, _doubles("doubled", "fourfold")),
+        _map(2100, _on_map_tiles("fourfold")),
+    ], [_wire(IMAGE, FIRST), _wire(FIRST, SECOND), _wire(SECOND, MAP)])
+    owners = _owner_sees(page, lambda: _shows_the_tiles(
+        page, asked, current_server, dataflow, (80, 120), "the owner's map tiles"), SECOND)
+
+    with closing(_MapVisitor(browser, current_server)) as visitor:
+        visitors = TileRequests(visitor.page)
+        visitor.opens(_serve_hosted(app_frontend, current_server, monkeypatch), dataflow)
+        visitor.sees(lambda: _shows_the_tiles(
+            visitor.page, visitors, current_server, dataflow, (80, 120), "the map tiles the page opened with"), owners)
+        # The map has no canvas while it asks for its new tiles, so it is looked
+        # at again once the drawing that follows the pick has ended.
+        watch_node_run(visitor.page, MAP)
+        visitor.picks("mirrored")
+        visitor.waits_for("the map's drawing of the value picked", lambda: wait_for_node_run_to_end(
+            visitor.page, MAP, timeout_ms=120000))
+        visitor.sees(lambda: _shows_the_tiles(
+            visitor.page, visitors, current_server, dataflow, (80, 120), "the map tiles of the value picked",
+            mirrored=True), owners)
+
+
+def test_a_hosted_guest_sees_map_tiles_of_the_raster_their_own_copy_makes_behind_a_node_that_computes(
+    app_frontend: "FrontendPage", current_server: str, browser, monkeypatch,
+):
+    """An example's Python node returns the streets and the image, and an Autark
+    node doubles the streets' width. On their canvas a hosted guest changes the
+    Python node, which mirrors the image now, in their own copy alone. The
+    example's dashboard in their browser runs that copy: its map draws the tiles
+    of the mirrored image, on the path of the copy."""
+    assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
+    example = _example(current_server, True, _dataflow("Map tiles of a guest's copy", [
+        _node(IMAGE, PYTHON, 0, BOTH_CODE),
+        _autark(FIRST, 700, _doubles("width", "doubled")),
+        _map(1400, _on_map_tiles("doubled")),
+    ], [_wire(IMAGE, FIRST), _wire(FIRST, MAP)]))
+
+    with closing(_MapVisitor(browser, current_server)) as guest:
+        canvas = guest.ctx.new_page()
+        asked = TileRequests(canvas)
+        _open(canvas, app_frontend.base_url, example, "owner")
+        set_node_code(canvas, IMAGE, MIRRORED_CODE)
+        wait_for_changes_kept(canvas)
+        _play_the_map(canvas)
+        token = next(cookie["value"] for cookie in guest.ctx.cookies() if cookie["name"] == "session_token")
+        copy = named_dataflow(current_server, token, example)
+        assert copy != example, "the guest's canvas works on the example itself"
+        _canvas_draws(canvas, lambda: _shows_the_tiles(
+            canvas, asked, current_server, copy, (40, 60), "the map tiles on the guest's canvas", mirrored=True),
+            "the guest's")
+        card = canvas.evaluate(_CARD_JS, MAP)
+        canvas.close()
+
+        guests = TileRequests(guest.page)
+        guest.opens(_serve_hosted(app_frontend, current_server, monkeypatch), example)
+        guest.sees(lambda: _shows_the_tiles(
+            guest.page, guests, current_server, copy, (40, 60), "the map tiles on the guest's dashboard",
+            mirrored=True), card)

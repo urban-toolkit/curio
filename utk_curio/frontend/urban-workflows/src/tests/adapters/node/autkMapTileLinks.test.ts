@@ -2,9 +2,10 @@
  * The links a page holds to the map tiles of the outputs its Autark maps draw
  * as images (adapters/node/autkMapTileLinks): asked for again while the server
  * prepares an image, which can take minutes, held for the sign-in, the route,
- * the output and the part each was asked for, the address of a tile service
- * that holds an image, which never lapses, and what a run of a document has of
- * the inputs its maps draw so, or why it has none.
+ * the output and the part each was asked for, and on a dashboard the output
+ * that named it, the address of a tile service that holds an image, which never
+ * lapses, and what a run of a document has of the inputs its maps draw so, or
+ * why it has none.
  */
 const mockMint = jest.fn();
 let mockRoute = "";
@@ -57,6 +58,7 @@ beforeEach(() => {
 
 afterEach(() => {
     jest.useRealTimers();
+    window.history.pushState({}, "", "/");
 });
 
 describe("while the server prepares the image", () => {
@@ -170,6 +172,25 @@ describe("a link held", () => {
         expect(await asks(pair)).toBe(1);
         mockSignIn = ana;
         expect(await asks(pair)).toBe(1);
+    });
+
+    test("serves on a dashboard's page the output that named its raster, and on a canvas any that does", async () => {
+        const namersAsked = async (namedBy?: string) => {
+            mockMint.mockClear();
+            await tilesLink({ fileName: "pair", part: 0, ...(namedBy ? { namedBy } : {}) }, { held: true });
+            return mockMint.mock.calls.map(([, opts]) => opts.namedBy);
+        };
+        window.history.pushState({}, "", "/dashboard/0f8c2a4e-2222-4222-8222-222222222222");
+        mockRoute = "/api/projects/flow/dashboard/map-tiles";
+        expect(await namersAsked("handed-on")).toEqual(["handed-on"]);
+        expect(await namersAsked("handed-on")).toEqual([]);
+        expect(await namersAsked("another")).toEqual(["another"]);
+        expect(await namersAsked()).toEqual([undefined]);
+        window.history.pushState({}, "", "/dataflow/0f8c2a4e-2222-4222-8222-222222222222");
+        mockRoute = "/api/projects/flow/map-tiles";
+        expect(await namersAsked("handed-on")).toEqual([undefined]);
+        expect(await namersAsked("another")).toEqual([]);
+        expect(await namersAsked()).toEqual([]);
     });
 
     test("goes on while the server fails in a way that may pass, until it lapses", async () => {

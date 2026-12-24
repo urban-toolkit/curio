@@ -401,16 +401,18 @@ export function mapTilesRoute(fileName: string): string {
 /**
  * Ask for a link to the map tiles of the output *fileName*, a raster or a
  * table of a raster collection's files, for an Autark map to draw; `part`
- * picks one out of a tuple, a list or a dict, as `fetchRaster`'s does. A table
- * that names an image a tile service holds is answered with that service's
- * address, given as it came. It never rejects: a request that got no answer is
- * a refusal of status 0. The link opens the image to whoever holds it, so
- * nothing here writes it to the console.
+ * picks one out of a tuple, a list or a dict, and `namedBy` tells a dashboard
+ * which output named a raster an Autark node handed on, as `fetchRaster`'s do.
+ * A table that names an image a tile service holds is answered with that
+ * service's address, given as it came. It never rejects: a request that got no
+ * answer is a refusal of status 0. The link opens the image to whoever holds
+ * it, so nothing here writes it to the console.
  */
 export async function mintMapTiles(
     fileName: string,
-    opts: { part: number | null; signal?: AbortSignal },
+    opts: { part: number | null; namedBy?: string; signal?: AbortSignal },
 ): Promise<MapTilesAnswer> {
+    const { part, namedBy } = opts;
     let status = 0;
     let body: any = null;
     try {
@@ -418,9 +420,10 @@ export async function mintMapTiles(
             method: "POST",
             headers: requestHeaders(getToken(), {
                 ...dashboardRunHeaders(fileName),
+                ...(namedBy ? dashboardRunHeaders(namedBy) : {}),
                 "Content-Type": "application/json",
             }),
-            body: JSON.stringify({ fileName, part: opts.part }),
+            body: JSON.stringify({ fileName, part, namedBy }),
             signal: opts.signal,
         });
         status = response.status;
