@@ -69,6 +69,8 @@ Each kind has its fix, with line and to as the check gives them:
 
 Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other. A call makes at most 50: with more, ask for the first 50 in that order, check again, since the lines and their ids have changed, and go on. After three such calls for one message, stop: select the lines of the places that are left with problems, say how many there are, and ask the user whether to go on.
 
+In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of the call: say in your answer how many places it has.
+
 When one does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is. A line of several pieces cannot be cut: leave its crossing, and say so.
 
 Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length. Name the others that should go, and say how the user removes them by hand.

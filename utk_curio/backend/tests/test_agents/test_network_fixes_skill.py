@@ -168,6 +168,26 @@ def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_ag
     assert "After three such calls for one message, stop" in said
 
 
+def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the_answer_alone():
+    """A cut-off part may hold hundreds of lines. A model's server says nothing
+    while the model writes a call, and a minute of silence ends the chat, so no
+    text asks for the ids of them all."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.evaluation import grader_truth
+
+    briefly = "one or two ids, however many lines a cut-off part has"
+    said = _section("Mending with network.fix")
+    assert f"In left, name each single place you leave and why, by {briefly}." in said
+    assert "A whole kind that the user asks you to leave stays out of the call: say in your answer" in said
+    for text in (tools.REGISTRY["network.fix"].description, json.dumps(tools.native_tools(["network.fix"], []))):
+        assert briefly in text
+
+    evals, case = _case(4)
+    [left] = [call["arguments"]["left"] for call in grader_truth.read(evals).golden(case.id).calls
+              if call["tool"] == "network.fix"]
+    assert left and all(len(place["lines"]) <= 2 for place in left)
+
+
 # ── its evaluations ──────────────────────────────────────────────────────────
 
 def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left(tmp_path):
