@@ -699,6 +699,31 @@ def drag_builtin_to_canvas(page, tile, *, at: tuple[float, float] | None = None,
     return node_id
 
 
+def drag_onto_node(page, source, node_id: str, *, timeout: float = 15000) -> None:
+    """Drag *source*, a dataset's or a model's row in an open palette, onto a node.
+
+    ``drag_to_canvas``'s drag, dropped on the middle of the node's
+    ``<id>resizable`` box, where its drop listeners sit: an event aimed at an
+    ancestor, such as React Flow's node wrapper, never reaches them. What the
+    node makes of the drop is the caller's to wait for.
+    """
+    source.wait_for(state="visible", timeout=timeout)
+    source.scroll_into_view_if_needed()
+    selector = f'[id="{node_id}resizable"]'
+    box = page.locator(selector).bounding_box(timeout=timeout)
+    assert box, f"node {node_id} has no layout box"
+    result = page.evaluate(
+        _DRAG_TO_CANVAS_JS,
+        {
+            "source": source.element_handle(),
+            "targetSelector": selector,
+            "clientX": box["x"] + box["width"] / 2,
+            "clientY": box["y"] + box["height"] / 2,
+        },
+    )
+    assert result == "ok", f"drag onto node {node_id} failed: {result}"
+
+
 # An element, named for a failure message: its tag, then its aria-label or its
 # first class.
 _NAME_ELEMENT_JS = r"""(el) => {

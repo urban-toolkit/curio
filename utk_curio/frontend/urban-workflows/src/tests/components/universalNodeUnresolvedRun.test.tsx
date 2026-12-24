@@ -9,11 +9,11 @@
  *
  * It reports at once that its run failed, naming its type as its card's title
  * does, so the run moves on and skips what it feeds. Its card stays: for a type
- * its installed package does not have, the card that offers no install (#1048);
- * for a package that is not installed, the one that does. A trigger that comes
- * while the registry may still deliver the type is answered once the registry
- * has settled without it, and a trigger from before the node opened is not
- * answered, as a node with a body does not run one.
+ * its installed package does not have, the card of a type Curio does not know
+ * (#1048); for a package that is not installed, the one that says so. A trigger
+ * that comes while the registry may still deliver the type is answered once the
+ * registry has settled without it, and a trigger from before the node opened is
+ * not answered, as a node with a body does not run one.
  */
 import React from "react";
 import { act, render } from "@testing-library/react";
@@ -138,7 +138,7 @@ describe("a node whose type no installed package provides, when a run triggers i
     expect(card).toHaveTextContent("Unrecognized node type");
   });
 
-  test("a type of a package that is not installed reports the same way, and keeps the card that offers the install", async () => {
+  test("a type of a package that is not installed reports the same way, and keeps the card that says so", async () => {
     const utils = await mount(data({ nodeType: NOWHERE }));
 
     await trigger(utils, data({ nodeType: NOWHERE, triggerExec: 1 }));

@@ -180,9 +180,9 @@ A pip install keeps the datasets, Discovery sources, models and node packages th
 
 Autark data nodes and OpenStreetMap downloads need Node.js 26 and npm (`conda install -c conda-forge nodejs=26`). On every start, `curio start` installs their Node.js packages with `npm install` into `.curio/nodejs/` in the folder you start Curio from.
 
-The pip package leaves out fourteen files that Curio downloads on first use: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters), the Model Catalog's Deep Umbra model, and the two files of its DDRNet23-Slim model. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. Downloaded files go to `.curio/fetched/` in the folder you start Curio from.
+The pip package leaves out fifteen files that Curio downloads on first use: the data of eleven Data Catalog datasets (Milan Mean Radiant Temperature, Project Sidewalk Chicago Labels, Chicago Red-Light Violations, Chicago Speed Camera Violations and SCOUT's seven flood rasters), the Model Catalog's Deep Umbra model, the two files of its DDRNet23-Slim model, and the map tiles of the Discovery Catalog's Cook County Aerial Imagery 2025 that come with Curio. Curio downloads each one from GitHub the first time something reads it: a preview in the Data Catalog, adding the dataset to a dataflow, or a node that loads it. Downloaded files go to `.curio/fetched/` in the folder you start Curio from. When the map tiles cannot be downloaded from GitHub, a node gets the ones it reads from the photo's own service.
 
-Offline, reading one of those files fails with a message that gives its address on GitHub and the path to save it to. Download the file from that address on a machine that is online and copy it to that path, or install Curio from git, which holds every file.
+Offline, reading one of the other files fails with a message that gives its address on GitHub and the path to save it to. Download the file from that address on a machine that is online and copy it to that path, or install Curio from git, which holds every file.
 
 ## Installation from git
 
@@ -1285,8 +1285,7 @@ The Network Fixer agent finds the places to fix in such a layer, and fixes them 
 edits in this list when you ask ([Fixing a network of lines](#fixing-a-network-of-lines)).
 
 The heading of the node's list counts what its edits removed, changed,
-restored, redrew and added in the first layer you edited, the one its code
-names. Edits of other layers are in the list but not in its count.
+restored, redrew and added, in all its layers together.
 
 A rule or an expression reads a feature's columns by name (`height`, or
 `` `Mean Acc shadow` `` in backticks). It takes numbers, quoted texts, `true`,

@@ -197,6 +197,15 @@ EXAMPLE_INVARIANTS = [
      {"curio.builtin/data-loading": 1, "curio.builtin/autk-grammar": 5,
       "model.curio.tile2net/extract-sidewalks": 1, "curio.builtin/python-computation": 4,
       "curio.builtin/vis-vega": 1, "curio.builtin/data-export": 1}, False),
+    # A review of the West Loop's sidewalks: Tile2Net's network and the screen
+    # of its tiles go through three Python steps to a Map Editor, a map over
+    # the photo and a plot of the tiles; the Map Editor and the plot are each
+    # linked to the map, and the mended network goes to a Data Export.
+    ("42-west-loop-sidewalk-review.json", 11, 16,
+     {"curio.builtin/data-loading": 1, "model.curio.tile2net/extract-sidewalks": 1,
+      "model.curio.tile2net/screen-tiles": 1, "curio.builtin/python-computation": 4,
+      "curio.builtin/edit-features": 1, "curio.builtin/autk-grammar": 2,
+      "curio.builtin/data-export": 1}, True),
 ]
 
 
@@ -234,6 +243,9 @@ FAN_IN_NODES = {
     # What the model sees over the photo, the comparison with OpenStreetMap's
     # lines and its map, and the network with its walk and its labels.
     "41-tile2net-south-loop-sidewalks.json": 4,
+    # The screen of the photo and its sidewalks, the Map Editor of the network
+    # and the tiles, and the map of what it holds, the photo and the areas.
+    "42-west-loop-sidewalk-review.json": 3,
 }
 
 

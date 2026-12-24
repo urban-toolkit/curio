@@ -29,7 +29,8 @@ project id, must not send the backend off to read every artifact behind a tile.
 A page is asked for with the sign-in of the visitor who opens it, which the
 page keeps in its cookie: a hosted guest's dashboard of an example is their
 own copy of it (``projects/visitor_copies.py``), which the backend builds for
-that sign-in alone, so that page is theirs alone too.
+that sign-in alone, so that page is theirs alone too. The browser keeps no page
+with data, so Back asks for it again.
 """
 from __future__ import annotations
 
@@ -411,3 +412,31 @@ def test_a_visitor_with_no_sign_in_gets_the_page_asked_for_with_none(tmp_path):
         assert _embedded(html) == PAYLOAD
         assert backend.signed == [None, None]
         assert "private" not in headers["Cache-Control"]
+
+
+@pytest.mark.parametrize("cookie", ["", "session_token=visitor-a"], ids=["no-sign-in", "signed-in"])
+@pytest.mark.parametrize("status", [200, 413], ids=["with-its-data", "refused"])
+def test_the_browser_keeps_no_page_that_holds_a_dashboards_data(tmp_path, status, cookie):
+    # Back shows a page the browser kept without asking for it, whatever
+    # changed since: the dataflow, and who is signed in, since Open dataflow
+    # signs a visitor in as a guest.
+    with _StubBackend(PAYLOAD if status == 200 else _too_large("Trips")[1], status=status) as backend:
+        spa = _start_spa(tmp_path, backend.url)
+
+        html, headers = _served(spa, f"/dashboard/{DASHBOARD_ID}", cookie=cookie)
+
+        assert _embedded(html) is not None
+        assert "no-store" in headers["Cache-Control"], headers["Cache-Control"]
+
+
+@pytest.mark.parametrize("path", [f"/dataflow/{DASHBOARD_ID}", f"/dashboard/{DASHBOARD_ID}"])
+def test_the_browser_keeps_a_page_that_holds_no_data(tmp_path, path):
+    # A dataflow's page, and a dashboard's when the backend fails, ask the
+    # backend for what they show once they are open.
+    with _StubBackend({"error": "Internal Server Error"}, status=500) as backend:
+        spa = _start_spa(tmp_path, backend.url)
+
+        html, headers = _served(spa, path)
+
+        assert _embedded(html) is None
+        assert headers["Cache-Control"] == "no-cache"

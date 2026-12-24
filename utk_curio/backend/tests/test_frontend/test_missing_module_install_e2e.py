@@ -110,24 +110,6 @@ def _project_spec(module: str) -> dict:
     }
 
 
-def _testing_post(current_server: str, path: str, payload: dict) -> dict:
-    """The testing blueprint takes no auth; api_json always sends a token."""
-    return api_json(
-        f"{current_server}/api/testing/{path}", "unused",
-        method="POST", payload=payload, timeout=120.0,
-    )
-
-
-@pytest.fixture()
-def pip_behaviour(current_server: str):
-    """Make this backend's pip fail on purpose, and put it back afterwards."""
-    def _set(mode: str) -> None:
-        _testing_post(current_server, "pip-behaviour", {"mode": mode})
-
-    yield _set
-    _set("normal")
-
-
 @pytest.fixture()
 def wheelhouse(current_server: str):
     """The real-install test's library only in a local wheelhouse, which the

@@ -32,6 +32,13 @@ describe("the route", () => {
   it("and the canvas without it", () => {
     expect(index).toMatch(/<DataflowProviders>\s*<MainCanvas \/>\s*<\/DataflowProviders>/);
   });
+
+  it("is in the one router that knows a page served with a dashboard's data", () => {
+    // Under a plain BrowserRouter, Open dataflow on such a page opens the
+    // canvas on the dashboard's data (standalone/PageRouter.tsx).
+    expect(index).toMatch(/<PageRouter>\s*<BackendHealthBanner>[\s\S]*<\/BackendHealthBanner>\s*<\/PageRouter>/);
+    expect(index).not.toContain("BrowserRouter");
+  });
 });
 
 describe("the provider stack", () => {

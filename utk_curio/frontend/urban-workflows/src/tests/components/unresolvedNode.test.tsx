@@ -15,6 +15,11 @@
  * (#1048): it gets the card of a type Curio does not know, with no button,
  * unless the shared catalog has a newer version of the package that holds the
  * type. Then the card says to update it.
+ *
+ * A type whose package the account lacks offers Install only where the click
+ * helps: the shared catalog lists the package with that type, and whoever has
+ * the canvas open can bring it to the dataflow. While Curio installs the
+ * package by itself, as it does when the dataflow opens, the card says so.
  */
 import React from "react";
 import { act, render, screen, waitFor } from "@testing-library/react";
@@ -48,6 +53,15 @@ jest.mock("../../standalone/dashboardPayload", () => ({
   ...jest.requireActual("../../standalone/dashboardPayload"),
   isStandaloneDashboard: () => mockServedAlone,
 }));
+
+// Whose dataflow the canvas shows, with the packages it lists; the role its
+// room gives an editor its owner invited; and a guest on a Curio of accounts.
+let mockFlow: { viewerMode: "owner" | "shared"; packages: string[] };
+jest.mock("../../providers/FlowProvider", () => ({ useFlowContext: () => mockFlow }));
+let mockRole: string | null;
+jest.mock("../../providers/CollaborationProvider", () => ({ useCollab: () => ({ role: mockRole }) }));
+let mockHostedGuest: boolean;
+jest.mock("../../components/apiSettings/useHostedGuest", () => ({ useHostedGuest: () => mockHostedGuest }));
 
 let mockEdges: any[] = [];
 let mockNodes: any[] = [];
@@ -117,19 +131,25 @@ function packageNode(
   };
 }
 
-/** The shared catalog lists these packages: each its id, its version, the types
- *  of its nodes, and what else its row says. */
-function catalogLists(...rows: [string, string, string[], Record<string, unknown>?][]): void {
-  mockCatalog.mockResolvedValue({
-    packages: rows.map(([packageId, version, types, says]) => ({
-      packageId,
-      version,
-      major: Number(version.split(".")[0]),
-      name: packageDisplayName(packageId),
-      templates: types.map((id) => ({ id })),
-      ...says,
-    })),
-  });
+/** A package the shared catalog lists: its id, its version, the types of its
+ *  nodes, and what else its row says. */
+type Listed = [string, string, string[], Record<string, unknown>?];
+
+/** What the shared catalog answers when it lists these packages. */
+const listingOf = (...rows: Listed[]) => ({
+  packages: rows.map(([packageId, version, types, says]) => ({
+    packageId,
+    version,
+    major: Number(version.split(".")[0]),
+    name: packageDisplayName(packageId),
+    templates: types.map((id) => ({ id })),
+    ...says,
+  })),
+});
+
+/** The shared catalog lists these packages. */
+function catalogLists(...rows: Listed[]): void {
+  mockCatalog.mockResolvedValue(listingOf(...rows));
 }
 
 /** What a catalog's row says of a node package, and of a model's. */
@@ -151,6 +171,9 @@ beforeEach(() => {
   mockEdges = [];
   mockNodes = [];
   mockServedAlone = false;
+  mockFlow = { viewerMode: "owner", packages: [] };
+  mockRole = null;
+  mockHostedGuest = false;
   mockOpenDrawer.mockClear();
   mockOpenModels.mockClear();
   mockCatalog.mockReset();
@@ -277,35 +300,47 @@ describe("UnresolvedNode", () => {
     // lists no model packages, so a model's card that opened it led nowhere.
     catalogLists([search, "1.0.0", [`${nodeType}@1`], says]);
     render(<UnresolvedNode nodeId="n1" nodeType={nodeType} registryReady />);
-    await userEvent.click(screen.getByRole("button"));
+    await userEvent.click(await screen.findByRole("button"));
     await waitFor(() => expect(opens).toHaveBeenCalledWith({ search }));
     expect(opens).toHaveBeenCalledTimes(1);
     expect(other).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["no catalog lists its package", () => catalogLists()],
-    ["the listing cannot be read", () => mockCatalog.mockRejectedValue(new Error("HTTP 502"))],
-  ])("opens the Node Catalog on it when %s", async (_label, listing) => {
-    listing();
+  it("opens the Node Catalog on the package when the listing cannot be read", async () => {
+    // The drawer asks for the listing again, and says why when that fails too.
+    mockCatalog.mockRejectedValue(new Error("HTTP 502"));
     render(<UnresolvedNode nodeId="n1" nodeType="curio.nowhere/thing" registryReady />);
-    await userEvent.click(screen.getByRole("button"));
+    await userEvent.click(await screen.findByRole("button", { name: "Install Nowhere…" }));
     await waitFor(() => expect(mockOpenDrawer).toHaveBeenCalledWith({ search: "curio.nowhere" }));
     expect(mockOpenModels).not.toHaveBeenCalled();
   });
 
-  it("says it opens the catalog until the listing is read, and takes no second click", async () => {
+  it("reads the listing again on the click when it could not be read, and opens the Model Catalog on a model's", async () => {
+    // The Node Catalog lists no model packages, so opening it on one shows no match.
+    const modelPackage = "model.curio.ddrnet23-slim";
+    catalogLists([modelPackage, "1.0.0", [`${SEGMENTATION}@1`], MODEL]);
+    mockCatalog.mockRejectedValueOnce(new Error("HTTP 502"));
+    render(<UnresolvedNode nodeId="n1" nodeType={SEGMENTATION} registryReady />);
+    const install = await screen.findByRole("button");
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(install);
+    await waitFor(() => expect(mockOpenModels).toHaveBeenCalledWith({ search: modelPackage }));
+    expect(mockCatalog).toHaveBeenCalledTimes(2);
+    expect(mockOpenDrawer).not.toHaveBeenCalled();
+  });
+
+  it("offers no install until the listing is read", async () => {
     let answer!: (listing: unknown) => void;
     mockCatalog.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
     render(<UnresolvedNode nodeId="n1" nodeType="curio.nowhere/thing" registryReady />);
-    await userEvent.click(screen.getByRole("button", { name: "Install Nowhere…" }));
-    const button = screen.getByRole("button", { name: "Opening the catalog…" });
-    expect(button).toBeDisabled();
-    await userEvent.click(button);
-    expect(mockOpenDrawer).not.toHaveBeenCalled();
+    await catalogAnswered();
+    expect(screen.getByTestId("unresolved-node")).toHaveTextContent(
+      "This node needs Nowhere, which is not available in this dataflow.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
 
-    await act(async () => answer({ packages: [] }));
-    expect(mockOpenDrawer).toHaveBeenCalledTimes(1);
+    await act(async () => answer(listingOf(["curio.nowhere", "1.0.0", ["curio.nowhere/thing@1"]])));
     expect(screen.getByRole("button", { name: "Install Nowhere…" })).toBeEnabled();
   });
 
@@ -363,7 +398,10 @@ describe("UnresolvedNode", () => {
     );
     expect(container.querySelector('[data-handleid="in"]')).toHaveAttribute("data-position", "left");
     expect(container.querySelector('[data-handleid="out"]')).toHaveAttribute("data-position", "right");
-    expect((container.firstElementChild as HTMLElement).style.width).toBe("");
+    const card = container.firstElementChild as HTMLElement;
+    expect(card.style.width).toBe("");
+    // As wide as its text, which wraps before it runs over the next node.
+    expect(card.style.maxWidth).toBe("440px");
   });
 });
 
@@ -401,20 +439,22 @@ describe("UnresolvedNode for a type its installed package does not have (#1048)"
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("keeps the install for a major the account does not have", () => {
+  it("keeps the install for a major the account does not have", async () => {
     // An exact versioned type gets no fallback to another major, so with only
     // @1 installed the @2 package really is missing.
     registerNode(packageNode("zz.test.dropped/kept@1", "zz.test.dropped", 1));
+    catalogLists(["zz.test.dropped", "2.0.0", ["zz.test.dropped/kept@2"]]);
     render(<UnresolvedNode nodeId="n1" nodeType="zz.test.dropped/kept@2" registryReady />);
+    expect(await screen.findByRole("button")).toHaveTextContent("Install Dropped…");
     expect(screen.getByTestId("unresolved-node")).toHaveTextContent("Missing node package");
-    expect(screen.getByRole("button")).toHaveTextContent("Install Dropped…");
     expect(screen.queryByTestId("unrecognized-node")).toBeNull();
   });
 
-  it("keeps the install for a package the account does not have", () => {
+  it("keeps the install for a package the account does not have", async () => {
+    catalogLists(["curio.nowhere", "1.0.0", ["curio.nowhere/thing@1"]]);
     render(<UnresolvedNode nodeId="n1" nodeType="curio.nowhere/thing" registryReady />);
+    expect(await screen.findByRole("button")).toHaveTextContent("Install Nowhere…");
     expect(screen.getByTestId("unresolved-node")).toHaveTextContent("Missing node package");
-    expect(screen.getByRole("button")).toHaveTextContent("Install Nowhere…");
     expect(screen.queryByTestId("unrecognized-node")).toBeNull();
   });
 
@@ -444,6 +484,151 @@ describe("UnresolvedNode for a type its installed package does not have (#1048)"
     );
     expect(handleIds(container, "target")).toEqual(["in"]);
     expect(handleIds(container, "source").sort()).toEqual(["out", "out_points"]);
+  });
+});
+
+describe("UnresolvedNode for a package the account does not have", () => {
+  const THING = "curio.nowhere/thing@1";
+  const INSTALL = "Install Nowhere…";
+  const LACKS_IT = "This node needs Nowhere, which is not available in this dataflow.";
+  const GUEST = " Adding Nowhere is not available for guest users, because every guest shares one account. " +
+    "Sign in with an account to add it.";
+  const NONE_ANYWHERE = "This node needs a version of Nowhere that neither your account nor the catalog has.";
+  const IMPORT = " If you have its package file, import it in the Node Catalog.";
+
+  // What the shared catalog answers.
+  const has = () => catalogLists(["curio.nowhere", "1.2.0", ["curio.nowhere/other@1", THING]]);
+  const hasNone = () => catalogLists(["curio.weather", "1.0.0", ["curio.weather/download@1"]]);
+  const hasAnotherMajor = () => catalogLists(["curio.nowhere", "2.0.0", ["curio.nowhere/thing@2"]]);
+  const hasNoSuchNode = () => catalogLists(["curio.nowhere", "1.2.0", ["curio.nowhere/other@1"]]);
+  const cannotBeRead = () => mockCatalog.mockRejectedValue(new Error("HTTP 502"));
+
+  // Who has the canvas open.
+  const owner = () => undefined;
+  const editor = (...packages: string[]) => () => {
+    mockFlow = { viewerMode: "shared", packages };
+    mockRole = "editor";
+  };
+  const watcher = () => { mockFlow = { viewerMode: "shared", packages: [] }; };
+  const hostedGuest = () => { mockHostedGuest = true; };
+  const watchingGuest = () => { watcher(); hostedGuest(); };
+  const servedAlone = () => { mockServedAlone = true; };
+
+  it.each<[string, string, () => void, () => void, string, boolean, number]>([
+    ["the dataflow's owner", "has the node", owner, has, LACKS_IT, true, 1],
+    ["the dataflow's owner", "cannot be read", owner, cannotBeRead, LACKS_IT, true, 1],
+    ["the dataflow's owner", "has no such package", owner, hasNone, NONE_ANYWHERE + IMPORT, false, 1],
+    ["the dataflow's owner", "has it at another major only", owner, hasAnotherMajor, NONE_ANYWHERE + IMPORT, false, 1],
+    ["the dataflow's owner", "has it without the node", owner, hasNoSuchNode, NONE_ANYWHERE + IMPORT, false, 1],
+    // The Add of an editor the owner invited asks the owner for the package,
+    // which leads nowhere once the dataflow lists it.
+    ["an editor", "has the node", editor("curio.weather@1", "curio.nowhere@2"), has, LACKS_IT, true, 1],
+    ["an editor", "has no such package", editor(), hasNone, NONE_ANYWHERE + IMPORT, false, 1],
+    ["an editor of a dataflow that lists it", "has the node", editor("curio.nowhere@1"), has, LACKS_IT, false, 0],
+    // Neither watching nor a dashboard's own file brings a package.
+    ["someone who only watches", "has the node", watcher, has, LACKS_IT, false, 0],
+    ["a dashboard served alone", "has the node", servedAlone, has, LACKS_IT, false, 0],
+    // A hosted guest's canvas is its own copy, and its account takes no package.
+    ["a hosted guest", "has the node", hostedGuest, has, LACKS_IT + GUEST, false, 1],
+    ["a hosted guest", "has no such package", hostedGuest, hasNone, NONE_ANYWHERE, false, 1],
+    ["a hosted guest who only watches", "has the node", watchingGuest, has, LACKS_IT, false, 0],
+  ])("%s, when the catalog %s: offers what helps", async (_who, _what, whoOpens, catalog, says, installs, asked) => {
+    whoOpens();
+    catalog();
+    render(<UnresolvedNode nodeId="n1" nodeType={THING} registryReady />);
+    await catalogAnswered();
+    expect(screen.getByTestId("unresolved-node").textContent).toBe(
+      `Missing node package${says}${installs ? INSTALL : ""}`,
+    );
+    expect(screen.queryAllByRole("button", { name: INSTALL })).toHaveLength(installs ? 1 : 0);
+    expect(mockCatalog).toHaveBeenCalledTimes(asked);
+  });
+
+  it("keeps its button through a registry refresh, and follows what the catalog answers after it", async () => {
+    // Every add, removal and install refreshes the registry: a button that went
+    // and came back each time would move under the pointer.
+    has();
+    const card = (registryReady: boolean) => <UnresolvedNode nodeId="n1" nodeType={THING} registryReady={registryReady} />;
+    const { rerender } = render(card(true));
+    await screen.findByRole("button", { name: INSTALL });
+
+    hasNone();
+    rerender(card(false));
+    expect(screen.getByText("Loading node…")).toBeInTheDocument();
+    rerender(card(true));
+    expect(screen.getByRole("button", { name: INSTALL })).toBeEnabled();
+
+    await catalogAnswered();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("unresolved-node")).toHaveTextContent(NONE_ANYWHERE);
+  });
+
+  /** The end of each install a test started, in case the test stops before it. */
+  const ends: Array<() => void> = [];
+  afterEach(() => ends.splice(0).forEach((end) => end()));
+
+  /** Curio starts installing *dirName* by itself, as it does for the packages
+   *  an opened dataflow lists; what it answers ends that. Required here, not
+   *  imported, so the module's absence fails its tests alone. */
+  function startInstalling(dirName: string): () => void {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { startInstalling: start } = require("../../registry/installingPackages");
+    const done = start([dirName]);
+    const ended = () => { act(() => { done(dirName); }); };
+    ends.push(ended);
+    return ended;
+  }
+
+  it.each([
+    ["with its major", THING],
+    ["without its major", "curio.nowhere/thing"],
+  ])("says Curio is installing it, for a type written %s, and offers Install at once if that fails", async (_label, nodeType) => {
+    // The card of a package on its way in read as missing, and the catalog its
+    // Install opened had nothing to install: the account had the copy already.
+    has();
+    mockEdges = [{ id: "e1", source: "up", target: "n1", targetHandle: "in" }];
+    const ended = startInstalling("curio.nowhere@1");
+    const { container } = render(<UnresolvedNode nodeId="n1" nodeType={nodeType} registryReady />);
+    await catalogAnswered();
+    expect(screen.getByText("Installing Nowhere…")).toBeInTheDocument();
+    expect(screen.queryByTestId("unresolved-node")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(handleIds(container, "target")).toEqual(["in"]);
+
+    ended();
+    expect(screen.queryByText("Installing Nowhere…")).toBeNull();
+    expect(screen.getByTestId("unresolved-node")).toHaveTextContent("Missing node package");
+    expect(screen.getByRole("button", { name: INSTALL })).toBeEnabled();
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so as the install starts, on a card already there", async () => {
+    has();
+    render(<UnresolvedNode nodeId="n1" nodeType={THING} registryReady />);
+    await screen.findByRole("button", { name: INSTALL });
+    act(() => { startInstalling("curio.nowhere@1"); });
+    expect(screen.getByText("Installing Nowhere…")).toBeInTheDocument();
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("does not say so of another major of the package", async () => {
+    has();
+    startInstalling("curio.nowhere@2");
+    render(<UnresolvedNode nodeId="n1" nodeType={THING} registryReady />);
+    await catalogAnswered();
+    expect(screen.queryByText("Installing Nowhere…")).toBeNull();
+    expect(screen.getByRole("button", { name: INSTALL })).toBeEnabled();
+  });
+
+  it("does not say so of a package the account has, which lacks the node", async () => {
+    // The packages an opened dataflow lists are all looked at first.
+    hasNoSuchNode();
+    registerNode(packageNode("curio.nowhere/other@1", "curio.nowhere", 1, { version: "1.2.0" }));
+    startInstalling("curio.nowhere@1");
+    render(<UnresolvedNode nodeId="n1" nodeType={THING} registryReady />);
+    await catalogAnswered();
+    expect(screen.queryByText("Installing Nowhere…")).toBeNull();
+    expect(screen.getByTestId("unrecognized-node")).toBeInTheDocument();
   });
 });
 
@@ -533,7 +718,6 @@ describe("UnresolvedNode for a type a newer version of its package has", () => {
       accountHas("1.0.0");
       mockServedAlone = true;
     }],
-    ["for a package the account does not have", () => undefined],
   ])("does not ask the catalog %s", async (_label, given) => {
     catalogLists([TILES, "1.1.0", [KEPT, MAP]]);
     given();
@@ -628,6 +812,7 @@ describe("UnresolvedNode in the notebook view", () => {
     }
     const card = container.firstElementChild as HTMLElement;
     expect(card.style.width).toBe(`${CELL_WIDTH}px`);
+    expect(card.style.maxWidth).toBe("none");
     expect(card.style.minHeight).toBe(`${notebookCellMinHeight(handles)}px`);
   });
 

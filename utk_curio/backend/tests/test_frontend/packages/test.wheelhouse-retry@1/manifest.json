@@ -1,0 +1,49 @@
+{
+  "$schema": "https://raw.githubusercontent.com/urban-toolkit/curio/main/docs/schemas/node-package.v4.json",
+  "compatibility": {
+    "curioRuntime": ">=0.5.0",
+    "major": 1
+  },
+  "createdAt": "2026-12-23T12:00:00Z",
+  "dependencies": {
+    "js": {},
+    "packages": {},
+    "python": {
+      "curio-wheelhouse-retry": "1.0.0"
+    }
+  },
+  "description": "Test package: one node that imports curio-wheelhouse-retry, a library that exists only as a wheel in the e2e suite's wheelhouse. Its install fails as a dataflow that lists it opens, and is made again from the Node Catalog.",
+  "id": "test.wheelhouse-retry",
+  "license": "MIT",
+  "name": "Wheelhouse Retry Probe",
+  "permissions": [],
+  "publisher": "Curio tests",
+  "templates": [
+    {
+      "category": "computation",
+      "description": "Import curio-wheelhouse-retry and print the message it holds.",
+      "editor": "code",
+      "engine": "python",
+      "hasCode": true,
+      "hasGrammar": false,
+      "hasWidgets": false,
+      "icon": null,
+      "id": "probe",
+      "inputPorts": [],
+      "label": "Wheelhouse Retry Probe",
+      "behavior": "code",
+      "outputPorts": [
+        {
+          "cardinality": "[1,n]",
+          "types": [
+            "VALUE",
+            "LIST",
+            "JSON"
+          ]
+        }
+      ],
+      "source": "sources/probe.py"
+    }
+  ],
+  "version": "1.0.0"
+}

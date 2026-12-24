@@ -22,6 +22,7 @@
  * log, through *onEdit*.
  */
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import type { IInteraction } from "../../providers/flow/flowTypes";
 import type { SelectionId } from "../../utils/references/selectionTags";
 import {
   NEW_LAYER_KEY,
@@ -165,8 +166,8 @@ export default function LayerWorkbench({
   /** The node's input as read, which the maps name its layers from. */
   frames?: readonly GrammarFrame[];
   /** The selections the interaction edges bring the node (its `data.interactions`): a pick on a map is one. */
-  incoming?: unknown;
-  /** Sends what the node selects, which the maps light up; null when it selects nothing. */
+  incoming?: readonly IInteraction[];
+  /** Sends what the node selects, which the maps light up; null when it selects nothing, a selection of nothing for a click on nothing. */
   onSelection?: (details: Record<string, any> | null) => void;
   nodeId?: string;
 }) {
@@ -427,8 +428,8 @@ export default function LayerWorkbench({
   // here, replaces the pick, read on the layer worked on by its id column; a
   // selection of another layer picks nothing here. A pick of nothing, a click
   // on no feature or the map drawn again by a run, also stops lighting up
-  // what was just edited. Not while a shape waits to be added, nor while a
-  // rule picks.
+  // what was just edited; the click goes back to the maps as the person's it
+  // is. Not while a shape waits to be added, nor while a rule picks.
   useEffect(() => {
     if (!active || !layerKey || !mode || drawn || byRule) return;
     const ids = selectedIdsIn(
@@ -438,7 +439,9 @@ export default function LayerWorkbench({
     );
     if (ids === null) return;
     if (!sameIds(ids, picked)) setPicked(ids);
-    if (ids.length === 0) setRecent([]);
+    if (ids.length > 0) return;
+    setRecent([]);
+    if (incoming?.some(({ byItself }) => !byItself)) onSelection?.(editSelection([], layerKey, tables[0], NodeType.EDIT_FEATURES));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [incoming]);
 
@@ -448,7 +451,7 @@ export default function LayerWorkbench({
   const outgoingKey = JSON.stringify(outgoing);
   useEffect(() => {
     if (!onSelection) return;
-    if (!active || !layerKey || surfaces.length === 0) onSelection(null);
+    if (!active || !layerKey || surfaces.length === 0 || outgoing.length === 0) onSelection(null);
     else onSelection(editSelection(outgoing, layerKey, tables[0], NodeType.EDIT_FEATURES));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [outgoingKey, active?.name, layerKey, JSON.stringify(surfaces), tablesKey]);

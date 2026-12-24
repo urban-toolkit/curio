@@ -36,6 +36,7 @@ import {
     sectionChangedTables,
     sectionInputTables,
     sectionTableProblem,
+    withDistinctIds,
     withInputTables,
     withOsmIds,
     withOsmNumbers,
@@ -331,14 +332,14 @@ export async function loadSpecLayers(
         if (!found) throw new Error(table.missing);
         return {
             before: table.before,
-            source: {
+            source: withDistinctIds({
                 type: 'geojson',
                 outputTableName: table.name,
                 geojsonObject: found.geojsonObject,
                 coordinateFormat: coordinateFormatOf(found.geojsonObject, table.name),
                 ...(found.layerType ? { layerType: found.layerType } : {}),
                 ...(table.workspace ? { workspace: table.workspace } : {}),
-            },
+            }),
         };
     });
     const sources: any[] = withInputTables(authored, carried);

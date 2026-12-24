@@ -130,6 +130,19 @@ def _with_ids(geometry):
     return {"sidewalk_polygons": sidewalks, "crossing_polygons": crossings, "pedestrian_network": network}
 
 
+def _drawable(areas):
+    """*areas* with their corners on the grid a page keeps, 1e-7 of a degree
+    or about a centimetre: one pinched thinner than that can come in the parts
+    on either side. An area that touches itself in metres can cross itself in
+    degrees, and GEOS rounds none that does: it is put right first. A sliver
+    Tile2Net's cuts leave, nowhere 6 cm wide in EPSG:3395, goes: a map rounds
+    the corners again, to a centimetre there, and draws no layer that holds an
+    area with nothing left."""
+    shapes = areas.geometry.make_valid(method="structure", keep_collapsed=False)
+    wide = ~shapes.to_crs("EPSG:3395").buffer(-0.03).is_empty
+    return areas.set_geometry(shapes.set_precision(1e-7))[wide].reset_index(drop=True)
+
+
 def _assemble(result):
     import pandas as pd
     import rasterio
@@ -146,6 +159,8 @@ def _assemble(result):
     display_network = display_network.set_geometry(display_network.geometry.set_precision(0.01))
     display_network = display_network.explode(index_parts=False, ignore_index=True)
     drawable = display_network.geometry.is_valid & (display_network.geometry.length >= 0.01)
+    for name in ("sidewalk_polygons", "crossing_polygons"):
+        geometry[name] = _drawable(geometry[name])
 
     recipe = dict(result.provenance)
     recipe["segmentation_id"] = recipe.pop("run_id")

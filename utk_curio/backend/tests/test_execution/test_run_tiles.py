@@ -3,8 +3,9 @@
 
 alice has a photo of map tiles in her Data Catalog, and a node's code asks
 ``curio_load_tiles`` for a few of its tiles. A stand-in answers for the service
-that gives them, asked through the queue every run asks through. Each rule is
-looked at on two photos: one with the numbers of a photo Curio ships, and an
+that gives them, asked through the queue every run asks through, and another for
+the GitHub a pip install downloads the tiles that come with Curio from. Each rule
+is looked at on two photos: one with the numbers of a photo Curio ships, and an
 invented one that shares none of them. What a run of each kind sends the
 sandbox is ``test_runs/test_runs_bring_tiles.py``'s.
 """
@@ -24,17 +25,18 @@ from utk_curio.backend.app.datasets.service import DatasetCatalogService
 from utk_curio.backend.app.discovery.application import cache_collection, source_tiles
 from utk_curio.backend.app.discovery.application.tile_answers import Came
 from utk_curio.backend.app.discovery.application.tile_rules import ASKED, NONE, REFUSED, Answer, Why
-from utk_curio.backend.app.discovery.infrastructure import tile_store
+from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
 from utk_curio.backend.app.execution import run_starter, run_tiles, tile_words
 from utk_curio.backend.app.execution.run_tiles import Brought, InCatalog, Looked, Photos
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.app.projects import output_reads
 from utk_curio.backend.tests._support import tile_runs
+from utk_curio.backend.tests._support.left_out_files import FakeGitHub
 from utk_curio.backend.tests._support.tile_runs import (
     PHOTOS, asked_for, code_of, held_by, names_of, photo_of, stored,
 )
-from utk_curio.backend.tests._support.tile_service import KEPT_S, fetched_ago
+from utk_curio.backend.tests._support.tile_service import KEPT_S, fetched_ago, ship
 from utk_curio.common.tile_grid import tiles_of_box
 from utk_curio.sandbox.util import input_names, staging
 
@@ -230,6 +232,105 @@ def test_the_photo_that_comes_in_on_a_circle_is_found_by_its_one_row(alice, sour
         brought.tiles[dataset["id"]]["calls"].items()
     )
     assert read == [1] and stored(digest) == names_of(tiles)
+
+
+# ── the tiles that come with Curio ─────────────────────────────────────────
+
+
+@pytest.fixture()
+def github(source, tiles, monkeypatch) -> FakeGitHub:
+    """The GitHub of a pip install of a Curio that comes with the photo's *tiles*."""
+    return tile_runs.a_pip_install(monkeypatch, source, tiles)
+
+
+def told_in_the_log(caplog) -> list[str]:
+    """What the log says of the zips a run did without."""
+    return [record.getMessage() for record in caplog.records if record.name == source_tiles.__name__]
+
+
+def test_a_pip_install_downloads_a_photos_zip_once_and_asks_its_service_for_none_of_its_tiles(
+    alice, photo, tiles, digest, service, github,
+):
+    """A run after the tiles' days are over has them from the same zip."""
+    code = code_of(photo, tiles)
+
+    for _again in range(2):
+        assert bring(alice, code) == Brought(asked_for(code, photo, digest, tiles, ext="png"))
+        fetched_ago(digest, tiles, KEPT_S + 60)
+
+    assert len(github.urls) == 1 and service.asked == []
+
+
+def test_a_run_whose_tiles_are_all_here_downloads_no_zip(alice, source, photo, tiles, service, monkeypatch):
+    first = bring(alice, code_of(photo, tiles))
+    github = tile_runs.a_pip_install(monkeypatch, source, tiles)
+
+    assert bring(alice, code_of(photo, tiles)) == first
+    assert github.urls == [] and len(service.asked) == len(tiles)
+
+
+def test_while_the_zip_comes_the_node_says_so_by_the_photos_name(alice, source, photo, tiles, github):
+    told = []
+
+    with left_out_files.reporting(told.append), left_out_files.downloading():
+        assert bring(alice, code_of(photo, tiles)).tiles
+
+    *messages, over = told
+    name, [size] = photo_of(source).name, map(len, github.contents.values())
+    assert [each.message for each in messages] == [
+        f"Downloading {name}: {done} of {size} B ({done * 100 // size}%)" for done in (0, size // 2, size)
+    ]
+    assert over is None, "nothing said that the downloads are over"
+
+
+def test_without_its_zip_a_run_has_the_tiles_from_the_photos_service_and_does_not_fail(
+    alice, source, photo, tiles, digest, service, github, caplog,
+):
+    """The log says why. The next run that needs the zip downloads it."""
+    github.fail = OSError("Network is unreachable")
+    code = code_of(photo, tiles)
+
+    with left_out_files.failures() as failed:
+        assert bring(alice, code) == Brought(asked_for(code, photo, digest, tiles))
+
+    assert failed == {} and set(service.asked) == set(tiles)
+    [why] = told_in_the_log(caplog)
+    assert why.startswith(f"Asking the service of {photo_of(source).name} for the map tiles that come with Curio: ")
+    assert "Network is unreachable" in why
+
+    github.fail = None
+    fetched_ago(digest, tiles, KEPT_S + 60)
+    assert bring(alice, code) == Brought(asked_for(code, photo, digest, tiles, ext="png"))
+    assert len(service.asked) == len(tiles)
+
+
+def test_a_zip_that_takes_too_long_is_not_waited_for(alice, photo, tiles, service, github, monkeypatch):
+    monkeypatch.setattr(source_tiles, "ZIP_WITHIN_S", 0)
+
+    assert bring(alice, code_of(photo, tiles)).tiles
+    assert set(service.asked) == set(tiles)
+
+
+def test_a_photo_with_no_tiles_in_curio_has_nothing_asked_of_github(alice, sources, service, monkeypatch, caplog):
+    """On a pip install that downloads another photo's."""
+    county, harbor = sources["county"], sources["harbor"]
+    github = tile_runs.a_pip_install(monkeypatch, county, tile_runs.tiles_of(county))
+    tiles = tile_runs.tiles_of(harbor)
+
+    assert bring(alice, code_of(tile_runs.add_photo(alice, harbor)["id"], tiles)).tiles
+    assert set(service.asked) == set(tiles)
+    assert github.urls == [] and told_in_the_log(caplog) == []
+
+
+def test_a_checkout_holds_the_zip_and_downloads_nothing(
+    alice, source, photo, tiles, digest, service, monkeypatch, caplog,
+):
+    ship(storage.source_dir(source), digest, tiles)
+    github = FakeGitHub().serve(monkeypatch)
+    code = code_of(photo, tiles)
+
+    assert bring(alice, code) == Brought(asked_for(code, photo, digest, tiles, ext="png"))
+    assert github.urls == [] == service.asked and told_in_the_log(caplog) == []
 
 
 # ── whom a run is for ──────────────────────────────────────────────────────

@@ -386,6 +386,22 @@ describe('deleting an edge closes the gap', () => {
     expect(dataOf('t').code).toBe('x = [!! input_? !!]\ny = [!! input_?.area !!]\nz = [!! input_0 !!]');
   });
 
+  test("the same rewrite made again, once the code it replaced is back, is a new write for the node's editor", async () => {
+    await fanIn('curio.builtin/python-computation@1', CODE);
+    await connect('a', 't');
+    await connect('b', 't');
+    await connect('c', 't');
+    await deleteEdges([api.edges.find((e: any) => e.source === 'b')!.id]);
+    const { defaultCode, codeWrite } = dataOf('t');
+    // Ctrl+Z, or typing, brings the code back in the editor, whose text the
+    // node keeps as its `code` alone.
+    dataOf('t').code = CODE;
+    await connect('b', 't');
+    await deleteEdges([api.edges.find((e: any) => e.source === 'c')!.id]);
+    expect(dataOf('t').defaultCode).toBe(defaultCode);
+    expect(dataOf('t').codeWrite).toBeGreaterThan(codeWrite);
+  });
+
   test('the last edge goes without rewriting code that names no later input', async () => {
     bindToDoc();
     await fanIn('curio.builtin/python-computation@1', 'x = [!! input_0 !!]');

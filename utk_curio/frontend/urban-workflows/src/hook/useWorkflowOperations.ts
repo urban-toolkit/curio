@@ -26,6 +26,7 @@ import { useUserContext } from "../providers/UserProvider";
 import { isHostedGuest } from "../components/apiSettings/useHostedGuest";
 import { DEFAULT_WORKFLOW_NAME } from "../constants";
 import { updateNodeData, updateNodesByMap, updateEdgesByMap, extractNodeFieldMap, extractKeywordMaps } from "../utils/flowNodeUtils";
+import { writtenCode } from "../utils/nodeCodeWriters";
 import { fitViewWithMenuOffset } from "../utils/fitViewWithMenuOffset";
 import { TrillGenerator } from "../TrillGenerator";
 import { projectsApi, OutputRef, DatasetInstallWarning, type LoadOptions, type ProjectDetail, type TileLayout } from "../api/projectsApi";
@@ -788,7 +789,8 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
 
     const updateDefaultCode = useCallback((nodeId: string, content: string) => {
         console.log("updateDefaultCode");
-        setNodes((prevNodes: Node[]) => updateNodeData(prevNodes, nodeId, (data: any) => ({ ...data, defaultCode: content })));
+        const written = writtenCode(content);
+        setNodes((prevNodes: Node[]) => updateNodeData(prevNodes, nodeId, (data: any) => ({ ...data, ...written })));
     }, [setNodes]);
 
     // Given a trill specification update the keywords property of the associated nodes

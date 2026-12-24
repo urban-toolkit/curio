@@ -30,7 +30,7 @@ import { autoRunTargets } from "../../providers/flow/useAutoRun";
 import { EditFeaturesBody, type CodeWrite } from "../../components/editFeatures/EditFeaturesBody";
 import { editFeaturesCode, readEditFeaturesCode } from "../../utils/editFeatures/editFeatures";
 import { circlesInto, nodeCode } from "../../utils/editFeatures/mapLayerEdits";
-import { registerNodeCodeWriter } from "../../utils/nodeCodeWriters";
+import { registerNodeCodeWriter, writtenCode } from "../../utils/nodeCodeWriters";
 import { failureLine } from "../../utils/runFailure";
 
 export const useEditFeaturesBehavior: NodeBehaviorHook = (data, nodeState) => {
@@ -54,7 +54,7 @@ export const useEditFeaturesBehavior: NodeBehaviorHook = (data, nodeState) => {
     if (code === before) return;
     // The play reads the node's code from here, before its editor floats it.
     nodeState.setCode(code);
-    flow.updateDataNode?.(data.nodeId, { ...live, defaultCode: code, code });
+    flow.updateDataNode?.(data.nodeId, { ...live, ...writtenCode(code), code });
     if (change.quiet) return;
     flow.markDirty?.();
     if (nodeState.output?.code === "success") flow.markNodeStale?.(data.nodeId);

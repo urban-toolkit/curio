@@ -69,6 +69,7 @@ There are two places you manage node packages:
 | Action | Where | What it changes | What you see |
 |---|---|---|---|
 | **Add to project** | Drawer | This project's lockfile, plus your package store if the package is not there yet | The package's nodes appear in this project's palette only. |
+| **Install** | Drawer, on a package this project lists and your account does not have, such as one that could not be installed when the project opened | Your package store | The same review as **Add to project**, then the package's nodes draw. |
 | **Drag a card onto the canvas** | Drawer | What **Add to project** changes, when the project does not have the package yet | The package's node appears where you drop it. For a package with several nodes, a menu of them opens there first, and the node you pick appears. |
 | **Add to all projects** | `/catalog/nodes` | Your defaults and every project's lockfile, plus your package store | The package appears in every project's palette, and new projects start with it. |
 | **Update** (drawer), **Update all projects** (`/catalog/nodes`) | Shown when the shared catalog has a higher version than your copy | Your store copy, replaced by the catalog's version; Python libraries Curio installed for the old version alone may be uninstalled from your environment | Every project that uses the package gets the new version. A package with its own interface runs the new one after you reload the page. |
@@ -97,9 +98,11 @@ Once a package is in the open project, its nodes are in the palette: the built-i
 
 A package can also be dragged onto the canvas by its card in the drawer. For a package with one node, its node appears where you drop it. For a package with several nodes, a menu of its nodes opens where you drop it: pick one and it appears there, or press Escape or click outside the menu to make none. If the project does not have the package yet, picking a node, or dropping a package with one node, first opens the same review as **Add to project**, and the node appears once the package and its Python libraries are installed. On a hosted deployment, a guest's drop of a package neither the project nor the guest account has is refused.
 
+Opening one of your projects, or a dataflow file, installs the packages it lists that your account does not have, one at a time. Until a package is in, its nodes read **Installing**, with its name.
+
 A node your account cannot draw shows a card that says why:
 
-- **Missing node package**: your account does not have the node's package. **Install**, with the package's name, opens its catalog on it.
+- **Missing node package**: your account does not have the node's package. When the shared catalog has it, **Install**, with the package's name, opens its catalog on it. When it does not, the card says so: [import](#importing) the package's file, if you have it. The card has no button on a dataflow you only watch, and a guest's on a hosted deployment says that adding a package takes an account.
 - **Outdated node package**: your copy of the package is too old to have the node, and the shared catalog has a version that does. **Update**, with the package's name, opens its catalog on it, and the node draws once you update the package there.
 - **Unrecognized node type**: there is nothing to install or to update. The card names the type the dataflow asks for, and your version of its package when you have one.
 

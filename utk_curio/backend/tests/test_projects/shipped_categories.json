@@ -464,6 +464,21 @@
       "Rasters"
     ]
   },
+  "42-west-loop-sidewalk-review": {
+    "tags": [
+      "Autark",
+      "Pandas",
+      "PyTorch",
+      "Computer vision",
+      "Sidewalks"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "Imagery",
+      "Rasters"
+    ]
+  },
   "dataflows/autk-map": {
     "tags": [
       "Autark",

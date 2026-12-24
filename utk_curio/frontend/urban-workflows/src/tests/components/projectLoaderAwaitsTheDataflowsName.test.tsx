@@ -13,10 +13,8 @@
  * A dashboard served with its data loads nothing: the page server built it
  * for the visitor's sign-in (`cli/static_server.py`), and a hosted guest's
  * names the guest's own copy (`copy_id`), which the page names from then on,
- * before it is loaded and starts a viewer's run, as a canvas names the copy
- * its load answers with. So does the canvas its Open dataflow goes on to, in
- * the same page, before it pins the dataflow, which the room's socket
- * follows: that socket names the copy, whose process keeps its room.
+ * before it pins the dataflow, is loaded and starts a viewer's run, as a
+ * canvas names the copy its load answers with.
  *
  * The helper is loaded in each test, so a checkout without it fails each test
  * on its own.
@@ -230,13 +228,11 @@ describe("a dashboard served with its data", () => {
     expect(mockLoadSharedProject).not.toHaveBeenCalled();
   });
 
-  test("the canvas its Open dataflow goes on to names the copy before it pins the dataflow", async () => {
-    // Open dataflow, on the dashboard: the canvas, in the same page, which
-    // holds the data the page was served with. The room's socket follows the
-    // pinned dataflow, by the id the page names it by: the copy's, whose
-    // process keeps its room.
+  test("names that copy from before it pins the dataflow, with nothing to wait for", async () => {
+    // What follows the pinned dataflow names it by the id the page does: the
+    // copy's, whose process keeps the page's runs.
     mockHostedGuest = false;
-    window.history.replaceState(null, "", `/dataflow/${ROUTE_ID}`);
+    window.history.replaceState(null, "", `/dashboard/${ROUTE_ID}`);
     servedWith({
       meta: { projectId: ROUTE_ID, name: "Example" },
       spec: SPEC,
@@ -245,7 +241,7 @@ describe("a dashboard served with its data", () => {
       copy_id: COPY,
     });
 
-    renderLoader();
+    renderLoader(true);
 
     expect(mockNamedWhenPinned).toEqual([COPY]);
     expect(mockKnownWhenPinned).toEqual([true]);

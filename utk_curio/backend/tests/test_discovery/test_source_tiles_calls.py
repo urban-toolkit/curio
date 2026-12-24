@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import threading
 import time
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -19,6 +20,7 @@ from flask import Flask
 
 from utk_curio.backend.app.collaboration.owner_calls import TOKEN_HEADER, OwnerCallFailed
 from utk_curio.backend.app.common.asker import Asker
+from utk_curio.backend.app.datasets.infrastructure import left_out_files
 from utk_curio.backend.app.discovery.application import source_tiles, tile_home, tile_rules
 from utk_curio.backend.app.discovery.application.source_tiles import PhotoId
 from utk_curio.backend.app.discovery.application.tile_answers import Begun, Came
@@ -26,9 +28,12 @@ from utk_curio.backend.app.discovery.application.tile_rules import (
     ASKED, DAY, ENDED, LEFT, NONE, REFUSED, Answer, Service, Why,
 )
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
-from utk_curio.backend.app.discovery.infrastructure import tile_store
+from utk_curio.backend.app.discovery.infrastructure import storage, tile_store
 from utk_curio.backend.app.discovery.infrastructure.transport import FixtureDiscoveryTransport
 from utk_curio.backend.tests._support import tile_sources
+from utk_curio.backend.tests._support.left_out_files import (
+    REPO, FakeGitHub, catalog_copy, listed, url_of, write_record,
+)
 from utk_curio.backend.tests._support.tile_service import HELD, PICTURE, StandIn, fetched_ago, load, picture_of
 from utk_curio.backend.tests.test_collaboration._processes import as_process, as_the_one_process
 from utk_curio.backend.tests.test_discovery.conftest import write_source
@@ -362,3 +367,26 @@ class TestARecordedPhoto:
         )
         assert begun == Begun(begun.digest, here={tile: tile_store.Held("jpg", len(sent))})
         assert picture_of(begun.digest, tile) == (bytes(sent), "jpg")
+
+    def test_on_a_pip_install_its_zip_comes_from_github_once_and_never_at_home(self, anywhere, tmp_path, monkeypatch):
+        """The process a run is in downloads it, and home finds it there. Until
+        then the tile is one to ask the service for."""
+        folder = f"discovery/{COOK_COUNTY.source}"
+        [zipped] = [path for path in listed() if path.startswith(f"{folder}/")]
+        catalog_copy(folder, tmp_path)
+        monkeypatch.setenv(storage.ENV_ROOT, str(tmp_path / "discovery"))
+        monkeypatch.setattr(left_out_files, "SHIPPED_ROOT", tmp_path)
+        monkeypatch.setattr(left_out_files, "RECORD_PATH", write_record(tmp_path / "record.json", [zipped]))
+        github, tile = FakeGitHub().serve(monkeypatch), tile_of_id("19/134528/194864")
+        begun = source_tiles.begin(COOK_COUNTY, ONE, [tile])
+        assert begun.new == (tile,) and github.urls == []
+
+        for _again in range(2):
+            source_tiles.fetch_shipped(COOK_COUNTY.source, begun.digest, [tile], name="Cook County")
+
+        assert github.urls == [url_of(zipped)]
+        with zipfile.ZipFile(REPO / zipped) as in_the_repository:
+            picture = in_the_repository.read(tile_store.file_name(tile, "jpg"))
+        here = {tile: tile_store.Held("jpg", len(picture))}
+        assert source_tiles.begin(COOK_COUNTY, ONE, [tile]) == Begun(begun.digest, here=here)
+        assert picture_of(begun.digest, tile) == (picture, "jpg")

@@ -71,6 +71,10 @@ class mockTablesDb {
   // autk-grammar 5.7.0's data adapter hands a source's coordinateFormat to autk-db 5 as `sourceCrs`.
   async loadGeojson({ outputTableName, geojsonObject, sourceCrs, layerType }: any) {
     mockCalls.push(["loadGeojson", outputTableName, this.workspace, sourceCrs, layerType]);
+    // As autk-db 5 refuses two features of one id.
+    const ids: string[] = geojsonObject.features.filter((f: any) => f.id != null).map((f: any) => JSON.stringify(f.id));
+    const twice = ids.find((id, at) => ids.indexOf(id) < at);
+    if (twice) throw new Error(`Duplicate GeoJSON feature ID: ${twice}`);
     this.current().set(outputTableName, JSON.parse(JSON.stringify(geojsonObject)));
   }
   getLayersMetadata() {
@@ -246,6 +250,18 @@ describe("a heatmap of an input table", () => {
     ]);
     const fromBrowser = await loadSpecLayers({ data: section }, [inputTable("labels", points("labels"), "east")]);
     expect(fromBrowser.map((table) => [table.name, table.workspace])).toEqual([["roads", "east"], ["density", "east"]]);
+  });
+
+  test("both loaders bin every row of an input table whose row labels repeat, as a pd.concat's do", async () => {
+    const labelled = () => {
+      const held = points("labels", 4);
+      return { ...held, features: held.features.map((feature, i) => ({ ...feature, id: String(i % 2) })) };
+    };
+    const [fromSandbox] = await sandboxLoad(SECTION, { input_0: labelled() });
+    const fromBrowser = await loadSpecLayers({ data: SECTION }, [inputTable("input_0", labelled())]);
+    expect(fromSandbox).toEqual(await toPoolOutput(fromBrowser, undefined, "heat-node"));
+    // The stand-in's cells each count the rows of the table binned.
+    expect(Array.from((fromBrowser[0].geojson.features[0].properties as any).band_1)).toEqual([4, 4]);
   });
 
   test("both loaders hand the heatmap on in the same envelope", async () => {
