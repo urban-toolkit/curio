@@ -32,6 +32,12 @@ reads that and no index (``PIP_NO_INDEX`` with ``PIP_FIND_LINKS``, as
   names in ``dependencies.packages`` adds both, with both libraries, and Run
   All runs its node, which imports the other package's module
   (``test.wheelhouse-dependent@1``, which needs ``test.wheelhouse-dependency@1``).
+* Loading a dataflow whose lockfile names two packages, while pip fails, adds
+  the one with no library, whose node draws at once. The other's node says that
+  it is being installed, then that it is missing, with an Install button.
+* That button opens the Node Catalog drawer on the package, whose card has
+  Install beside Remove from project. Once pip works, Install adds it and its
+  library, and the node runs (``test.wheelhouse-retry@1``, for both).
 * Add on the Node Catalog page installs the library, and the node dropped from
   the palette runs (``test.wheelhouse-catalog@1``).
 * A model card dragged from the Model Catalog drawer onto the canvas opens the
@@ -53,6 +59,13 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import expect
 
+from utk_curio.backend.tests._support.ui_test_package import (
+    UI_TEST_NODE_TYPE,
+    UI_TEST_NODE_WAITING,
+    UI_TEST_PACKAGE,
+)
+
+from .test_package_export_import import uninstall_packages  # noqa: F401 - a fixture of these tests
 from .utils import (
     CANVAS_DROP_TARGET,
     OfflinePackage,
@@ -61,6 +74,7 @@ from .utils import (
     canvas_node_type,
     canvas_nodes,
     close_tools_palette,
+    dismiss_toasts,
     drag_to_canvas,
     drag_with_the_mouse_onto_canvas,
     library_installed,
@@ -102,6 +116,11 @@ LOCKFILE = offline_package("test.wheelhouse-lockfile@1")
 DEPENDENT = offline_package("test.wheelhouse-dependent@1")
 DEPENDENCY = offline_package("test.wheelhouse-dependency@1")
 DEPENDENCY_MODULE = "wheelhouse_dependency_module"
+#: Its install fails as the dataflow that names it opens.
+RETRY = offline_package("test.wheelhouse-retry@1")
+RETRY_NODE = "offline-retry-node"
+#: What its node's card calls it while the page knows only the node's type.
+RETRY_ON_ITS_CARD = "Wheelhouse Retry"
 CATALOG = offline_package("test.wheelhouse-catalog@1")
 #: A model package, a copy of Local Relief: its card's drop makes its one node.
 MODEL = offline_package("test.wheelhouse-model@1")
@@ -121,6 +140,9 @@ DROP_STEM = "package-card-drop"
 MENU_STEM = "package-card-menu"
 #: The frames of a model card's drop: the Add review, and the node after the install.
 MODEL_DROP_STEM = "model-card-drop"
+#: The frames of an install that failed: the node while Curio installs its
+#: package and once that failed, and the package's card in the drawer.
+RETRY_STEM = "package-install-failed"
 
 
 def _offline(server: str, package: OfflinePackage):
@@ -161,6 +183,12 @@ def dependent_packages(current_server: str):
             yield
         finally:
             remove_catalog_package(current_server, DEPENDENCY.dir_name)
+
+
+@pytest.fixture()
+def retry_package(current_server: str):
+    with _offline(current_server, RETRY):
+        yield
 
 
 @pytest.fixture()
@@ -319,6 +347,49 @@ def _load_dataflow(page, path: str) -> None:
     with page.expect_file_chooser() as chooser:
         page.get_by_text("Load dataflow").click()
     chooser.value.set_files(path)
+
+
+def _load_dataflow_naming(page, tmp_path, packages: list[str], nodes: list[tuple[str, str, str]]) -> None:
+    """Load a dataflow whose lockfile names *packages*, with *nodes* side by
+    side, each its id, its type and its code."""
+    spec = {
+        "dataflow": {
+            "name": "Names a package that fails to install",
+            "task": "",
+            "nodes": [
+                {
+                    "id": node_id,
+                    "type": node_type,
+                    "x": 400 + 600 * at,
+                    "y": 300,
+                    "content": code,
+                    "in": "DEFAULT",
+                    "out": "DEFAULT",
+                    "goal": "",
+                    "metadata": {"keywords": []},
+                }
+                for at, (node_id, node_type, code) in enumerate(nodes)
+            ],
+            "edges": [],
+            "packages": packages,
+        }
+    }
+    spec_file = tmp_path / "names-a-package-that-fails-to-install.json"
+    spec_file.write_text(json.dumps(spec), encoding="utf-8")
+    _load_dataflow(page, str(spec_file))
+
+
+#: The page's own install of the packages an opened dataflow's lockfile names.
+LOCKFILE_INSTALL = "**/api/packages/workflow-deps/install"
+
+
+def _expect_failed_lockfile_install(page):
+    """The page's install of a package the lockfile names, which pip refuses."""
+    return page.expect_response(
+        lambda r: "/api/packages/workflow-deps/install" in r.url and r.request.method == "POST"
+        and r.status == 502,
+        timeout=60000,
+    )
 
 
 def _expand_palette_package(anchor) -> None:
@@ -605,6 +676,110 @@ def test_loading_a_dataflow_whose_package_needs_another_adds_both_and_its_node_i
     assert f"{DEPENDENCY.library.message}, through {DEPENDENCY_MODULE}" in output, (
         f"the node's output does not show {DEPENDENCY_MODULE} imported from {DEPENDENCY.dir_name}: {output!r}"
     )
+
+
+def test_a_package_that_fails_to_install_as_a_dataflow_opens_keeps_no_other_out_and_its_node_offers_its_install(
+    app_frontend: "FrontendPage", current_server: str, page, tmp_path, ui_node_in_catalog, retry_package,
+    pip_behaviour, uninstall_packages,  # noqa: F811
+):
+    session = _enter_canvas(page, app_frontend, current_server, kind="partial")
+    _assert_not_added_yet(current_server, session["token"], RETRY)
+    uninstall_packages(session["token"], UI_TEST_PACKAGE, session["project"]["id"])
+    [probe] = RETRY.nodes
+    pip_behaviour("install-error")
+
+    # The install that fails is held, to see the page while it is under way.
+    held: list = []
+
+    def hold(route):
+        if RETRY.dir_name in (route.request.post_data or ""):
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route(LOCKFILE_INSTALL, hold)
+    _load_dataflow_naming(page, tmp_path, [UI_TEST_PACKAGE, RETRY.dir_name], [
+        ("ui-node", UI_TEST_NODE_TYPE, ""), (RETRY_NODE, probe.type, probe.code),
+    ])
+
+    # The package that needs no pip is in, and its node draws its own interface.
+    expect(node_locator(page, "ui-node").get_by_text(UI_TEST_NODE_WAITING)).to_be_visible(timeout=60000)
+    node = node_locator(page, RETRY_NODE)
+    expect(node).to_contain_text(f"Installing {RETRY_ON_ITS_CARD}…", timeout=15000)
+    expect(node.get_by_role("button")).to_have_count(0)
+    save_node_closeup(page, RETRY_STEM, RETRY_NODE, test_name="installing", sweep_toasts=True)
+
+    assert len(held) == 1, f"the page asked for {RETRY.dir_name} {len(held)} times, not once"
+    with _expect_failed_lockfile_install(page):
+        held[0].continue_()
+
+    notifications = page.locator(NOTIFICATIONS)
+    expect(notifications).to_contain_text(f"Installed {UI_TEST_PACKAGE}.", timeout=30000)
+    expect(notifications).to_contain_text(
+        f"Could not install {RETRY.dir_name}. Nodes may fail until these are installed manually."
+    )
+    card = node.get_by_test_id("unresolved-node")
+    expect(card).to_contain_text("Missing node package")
+    expect(card).to_contain_text(f"This node needs {RETRY_ON_ITS_CARD}, which is not available in this dataflow.")
+    expect(card.get_by_role("button", name=f"Install {RETRY_ON_ITS_CARD}…", exact=True)).to_be_visible(timeout=15000)
+    save_node_closeup(page, RETRY_STEM, RETRY_NODE, test_name="missing", sweep_toasts=True)
+
+
+def test_a_package_whose_install_failed_is_installed_from_its_nodes_card_and_the_node_runs_with_the_library(
+    app_frontend: "FrontendPage", current_server: str, page, tmp_path, retry_package, pip_behaviour,
+    uninstall_packages,  # noqa: F811
+):
+    session = _enter_canvas(page, app_frontend, current_server, kind="retry")
+    token = session["token"]
+    _assert_not_added_yet(current_server, token, RETRY)
+    uninstall_packages(token, RETRY.dir_name, session["project"]["id"])
+    [probe] = RETRY.nodes
+
+    pip_behaviour("install-error")
+    with _expect_failed_lockfile_install(page):
+        _load_dataflow_naming(page, tmp_path, [RETRY.dir_name], [(RETRY_NODE, probe.type, probe.code)])
+    expect(page.locator(NOTIFICATIONS)).to_contain_text(f"Could not install {RETRY.dir_name}.", timeout=30000)
+    # Nothing of it stays in the account, though the dataflow names it.
+    _assert_not_added_yet(current_server, token, RETRY)
+
+    # pip works again. The node's card opens the drawer on the package.
+    pip_behaviour("normal")
+    dismiss_toasts(page)
+    node = node_locator(page, RETRY_NODE)
+    node.get_by_role("button", name=f"Install {RETRY_ON_ITS_CARD}…", exact=True).click()
+    drawer = page.locator(NODE_DRAWER)
+    expect(drawer).to_have_attribute("aria-hidden", "false", timeout=15000)
+    card = drawer.locator(_card(RETRY))
+    install = card.get_by_role("button", name="Install", exact=True)
+    remove = card.get_by_role("button", name="Remove from project", exact=True)
+    expect(install).to_be_enabled(timeout=30000)
+    expect(remove).to_be_enabled()
+    save_workflow_test_screenshot(
+        page, RETRY_STEM, test_name="catalog-card", fit_reactflow=False,
+        clip_selector=f"{NODE_DRAWER} {_card(RETRY)}", sweep_toasts=True,
+    )
+
+    install.click()
+    review = _add_review(page, RETRY)
+    expect(review).to_be_visible(timeout=30000)
+    _assert_lists_the_library(review, RETRY)
+    with _expect_project_install(page) as added:
+        review.get_by_role("button", name="Install", exact=True).click()
+    response = added.value
+    assert response.status == 201, f"{response.status}: {response.text()[:600]}"
+    assert not response.json().get("importErrors"), response.json()
+    assert library_installed(current_server, RETRY.library), (
+        f"{RETRY.dir_name} was installed and pip never installed {RETRY.library.dist}"
+    )
+    expect(review).to_have_count(0)
+    expect(install).to_have_count(0, timeout=30000)
+    expect(remove).to_be_enabled()
+
+    page.keyboard.press("Escape")
+    wait_for_drawer_closed(page, NODE_DRAWER)
+    node.locator(".monaco-editor").first.wait_for(state="attached", timeout=60000)
+    run_all_and_wait(page)
+    _assert_the_node_ran_the_library(page, RETRY_NODE, RETRY)
 
 
 def test_adding_the_package_on_the_catalog_page_installs_its_library_and_its_node_runs_from_the_palette(

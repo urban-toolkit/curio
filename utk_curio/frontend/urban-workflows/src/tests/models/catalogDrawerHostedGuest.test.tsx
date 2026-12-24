@@ -277,6 +277,20 @@ describe("a hosted guest, on a dataflow it never saved", () => {
     expect(mockEnsureProjectId).not.toHaveBeenCalled();
     expect(mockApi.uploadArchive).not.toHaveBeenCalled();
   });
+
+  test("is offered no Install of a model the dataflow lists and its account lacks, as an account of its own is", async () => {
+    // The account every guest shares takes no package from one.
+    mockApi.listInstalled.mockResolvedValue({ packages: [builtinPackage(), rasterizationPackage()] });
+    const offered = async (value: UserContextValue) => {
+      const drawer = renderModelDrawerAs(value);
+      const ddrnet = await modelCard("model.curio.ddrnet23-slim@1");
+      const names = within(ddrnet).getAllByRole("button").map((button) => button.textContent);
+      drawer.unmount();
+      return names.filter((name) => name === "Install" || name === "Remove from project");
+    };
+    expect(await offered(HOSTED_GUEST)).toEqual(["Remove from project"]);
+    expect(await offered(SIGNED_IN_USER)).toEqual(["Install", "Remove from project"]);
+  });
 });
 
 describe.each([

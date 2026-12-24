@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Position, useEdges, useNodes, type Edge } from "reactflow";
 
+import { useCollab } from "../providers/CollaborationProvider";
+import { useFlowContext } from "../providers/FlowProvider";
+import { canvasRole } from "../providers/collab/participants";
 import { useNotebookViewContext } from "../providers/flow/notebookViewContext";
 import { useModelCatalogDrawer } from "../providers/modelCatalog";
 import { useNodeCatalogDrawer } from "../providers/packages/NodeCatalogDrawerProvider";
+import { isBeingInstalled, subscribeToInstalling } from "../registry/installingPackages";
 import { registeredPackage, subscribeToRegistry } from "../registry/nodeRegistry";
-import { BUILTIN_PACKAGE_ID, splitCanonicalNodeType } from "../registry/packageKeys";
-import type { HandleDef, NodePackageMeta } from "../registry/types";
+import { BUILTIN_PACKAGE_ID, isPackageDir, splitCanonicalNodeType } from "../registry/packageKeys";
+import type { HandleDef } from "../registry/types";
 import {
   isPackageRequest,
   openRequestsReview,
@@ -15,10 +19,11 @@ import {
   useHeldEditorRequests,
   type EditorRequest,
 } from "../services/editorRequests";
-import { isModelPackage, isNewerPackageVersion, packagesApi } from "../services/packages";
+import { guestAddRefusal, isModelPackage, isNewerPackageVersion, packagesApi } from "../services/packages";
 import type { PackagePayload } from "../services/packages";
 import { isStandaloneDashboard } from "../standalone/dashboardPayload";
 import { notebookCellBox } from "../utils/notebookLayout";
+import { useHostedGuest } from "./apiSettings/useHostedGuest";
 import { NodeHandles } from "./nodes/NodeHandles";
 
 /**
@@ -32,18 +37,25 @@ import { NodeHandles } from "./nodes/NodeHandles";
  * stuck on a spinner-less placeholder, indefinitely, for a package that was
  * never going to arrive (#233).
  *
- * The second case now says so and offers the install, or the update when the
- * account's copy of the package is too old for the type and the shared catalog
- * has a version that holds it. Unless there is nothing to install, since the
- * type names no package (#349) or the account has its package, which has no
- * such type (#1048): then the card says so, and offers nothing.
+ * The second case says what is missing, with a button only where it helps:
+ *
+ * - The account has no copy of the package. While Curio installs it by itself,
+ *   as it does when its dataflow opens (`registry/installingPackages`), the
+ *   card says that. Install opens the catalog on the package when the shared
+ *   catalog has the type, for whoever can bring the package here: the
+ *   dataflow's owner, or an invited editor, whose Add asks the owner. When the
+ *   catalog lacks it too, the card says that neither has it.
+ * - The account's copy is too old for the type, and the shared catalog has a
+ *   version that holds it: Update opens the catalog on it.
+ * - The type names no package (#349), or its package is there and has no such
+ *   type (#1048): there is nothing to install or to update.
  *
  * A node of a package an invited editor of the dataflow asked its owner to add
  * (`editorRequests.ts`) waits for her review instead: on her canvas, where her
  * account does not hold the package yet, the card says who asks and opens her
  * review; on another editor's, it waits for her.
  *
- * Both cases render HANDLES, which is the other half of that report. React
+ * Every card renders HANDLES, which is the other half of that report. React
  * Flow reads a node's ports out of the DOM; a placeholder with no
  * `.react-flow__handle` children has no port bounds, so `EdgeRenderer` logs
  * `error008` and returns `null` for every edge touching it. The edges existed
@@ -88,6 +100,8 @@ export function packageDisplayName(packageId: string): string {
 const SHELL: React.CSSProperties = {
   padding: "10px 12px",
   minWidth: 190,
+  // On one line, a card's longer sentences would run over the nodes beside it.
+  maxWidth: 440,
   minHeight: 50,
   borderRadius: 6,
   fontSize: 11,
@@ -106,48 +120,37 @@ function waitedOn(
   return requests.find((request) => {
     if (!isPackageRequest(request)) return false;
     if (request.nodeIds.includes(nodeId)) return true;
-    if (!packageId) return false;
-    return major != null
-      ? request.dirName === `${packageId}@${major}`
-      : request.dirName.split("@")[0] === packageId;
+    return packageId !== null && isPackageDir(request.dirName, packageId, major);
   });
 }
 
-/** The shared catalog's packages, read once for the cards that ask together. A
- *  read that fails lists none, and a card then offers no update. */
-let catalogRead: Promise<PackagePayload[]> | null = null;
-function sharedCatalog(): Promise<PackagePayload[]> {
+/** The shared catalog's packages, read once for the cards that ask together;
+ *  null when they cannot be read. */
+let catalogRead: Promise<PackagePayload[] | null> | null = null;
+function sharedCatalog(): Promise<PackagePayload[] | null> {
   catalogRead ??= packagesApi.catalog()
-    .then(({ packages }) => packages ?? [], () => [])
+    .then(({ packages }) => packages ?? [], () => null)
     .finally(() => { catalogRead = null; });
   return catalogRead;
 }
 
 /**
- * *held*, the account's own copy of a package that lacks *nodeType*, as the
- * shared catalog lists it at a higher version that has the type: its catalog
- * offers that update. Null when there is none, and until the listing answers. A
- * dashboard served alone asks no server.
+ * The shared catalog's packages, asked for *question* and again each time it
+ * changes; a null one asks nothing. Undefined until they are read, null when
+ * they cannot be. A registry refresh takes a card's question away and gives it
+ * back: the last answer to it stands meanwhile, so no button blinks.
  */
-function useUpdateWithType(nodeType: string, held: NodePackageMeta | undefined): PackagePayload | null {
-  const [update, setUpdate] = useState<PackagePayload | null>(null);
-  // What the answer rests on: a registry refresh that leaves the copy's version
-  // as it was asks nothing.
-  const version = held?.ownersCopy ? undefined : held?.version;
+function useSharedCatalog(question: string | null): PackagePayload[] | null | undefined {
+  const [answer, setAnswer] = useState<{ to: string; packages: PackagePayload[] | null }>();
   useEffect(() => {
-    setUpdate(null);
-    if (version === undefined || isStandaloneDashboard()) return undefined;
+    if (question === null) return undefined;
     let left = false;
     void sharedCatalog().then((packages) => {
-      if (left) return;
-      setUpdate(packages.find((pkg) =>
-        isNewerPackageVersion(pkg.version, version)
-        && pkg.templates.some(({ id }) =>
-          id === nodeType || splitCanonicalNodeType(id)?.unversioned === nodeType)) ?? null);
+      if (!left) setAnswer({ to: question, packages });
     });
     return () => { left = true; };
-  }, [nodeType, version]);
-  return update;
+  }, [question]);
+  return answer !== undefined && answer.to === question ? answer.packages : undefined;
 }
 
 /** Each id as a handle on one side of the card, spread evenly down it. */
@@ -203,12 +206,35 @@ export function UnresolvedNode({
     () => (packageId === null ? undefined : registeredPackage(packageId, major)),
     () => undefined,
   );
-  const update = useUpdateWithType(nodeType, registryReady ? held : undefined);
-  // From the click on Install until the shared catalog says which drawer lists
-  // the package.
-  const [opening, setOpening] = useState(false);
+  const installing = useSyncExternalStore(
+    subscribeToInstalling,
+    () => packageId !== null && isBeingInstalled(packageId, major),
+    () => false,
+  ) && !held;
   const { requests, viewer } = useHeldEditorRequests();
   const waiting = waitedOn(requests, nodeId, packageId, major);
+  const { viewerMode, packages } = useFlowContext();
+  const role = canvasRole(viewerMode, useCollab());
+  const hostedGuest = useHostedGuest();
+  // A dashboard served alone has no server to ask, and nobody adds to it.
+  const servedAlone = isStandaloneDashboard();
+  // Who brings a package to this dataflow: its owner, and an invited editor,
+  // whose Add asks the owner, which it has no use for once the dataflow lists
+  // the package. A hosted guest owns the dataflow it works on and adds nothing
+  // to it, so its card says that in place of the button.
+  const bringsIt = packageId !== null && !servedAlone && (role === "owner"
+    || (role === "editor" && !packages.some((dirName) => isPackageDir(dirName, packageId, major))));
+  // The shared catalog is asked only when its answer changes what the card
+  // offers: an update of the account's own copy, or a package to bring.
+  const asks = registryReady && !servedAlone && (held ? !held.ownersCopy : bringsIt && !waiting);
+  const catalog = useSharedCatalog(asks ? `${nodeType} ${held?.version ?? ""}` : null);
+  // The package as the shared catalog lists it with this type: one the account
+  // lacks, or a newer version than its copy.
+  const offered = catalog?.find((pkg) =>
+    (!held || isNewerPackageVersion(pkg.version, held.version))
+    && pkg.templates.some(({ id }) =>
+      id === nodeType || splitCanonicalNodeType(id)?.unversioned === nodeType));
+  const name = packageDisplayName(packageId ?? "");
 
   const handles = (
     <NodeHandles
@@ -223,10 +249,11 @@ export function UnresolvedNode({
   );
   // In the notebook view the card is a cell's box, its padding inside that width.
   const shell: React.CSSProperties = notebook.on
-    ? { ...SHELL, ...notebookCellBox(derived, notebook.cellWidth), boxSizing: "border-box" }
+    ? { ...SHELL, maxWidth: "none", ...notebookCellBox(derived, notebook.cellWidth), boxSizing: "border-box" }
     : SHELL;
 
-  /** A card one click helps, amber: what it says, and that click. */
+  /** The card of a node that waits on a package, amber: what it says, and the
+   *  click that brings the package, when one does. */
   const amberCard = (
     title: string,
     text: React.ReactNode,
@@ -252,7 +279,6 @@ export function UnresolvedNode({
         <button
           type="button"
           className="nodrag"
-          disabled={opening}
           onClick={(event) => {
             event.stopPropagation();
             help.onClick();
@@ -267,7 +293,7 @@ export function UnresolvedNode({
             fontSize: 11,
             fontWeight: 700,
             padding: "4px 10px",
-            cursor: opening ? "default" : "pointer",
+            cursor: "pointer",
           }}
         >
           {help.label}
@@ -276,14 +302,15 @@ export function UnresolvedNode({
     </div>
   );
   // Land on the package rather than the whole catalog: the Model Catalog, for a
-  // model's. The install or the update is deliberately the user's click there:
-  // a package whose model runs on Transformers pulls ~3 GB of torch, which is
-  // not something opening a dataflow should start on its own.
+  // model's. The install or the update is deliberately the user's click there,
+  // after a review of what the package brings: one whose model runs on
+  // Transformers pulls ~3 GB of torch.
   const openCatalogOn = (search: string, listed: PackagePayload | undefined) =>
     (listed && isModelPackage(listed) ? openModelCatalogDrawer : openNodeCatalogDrawer)({ search });
 
-  if (!registryReady) {
-    // Still genuinely loading: the registry may yet name a package to blame.
+  if (!registryReady || installing) {
+    // Still on its way: the registry may yet name a package to blame, or Curio
+    // is installing the one that has the type.
     return (
       <div
         style={{
@@ -295,18 +322,20 @@ export function UnresolvedNode({
         data-tooltip={`Waiting on descriptor for ${nodeType}`}
       >
         {handles}
-        <strong style={{ color: "#334155", fontSize: 12 }}>Loading node…</strong>
+        <strong style={{ color: "#334155", fontSize: 12 }}>
+          {installing ? `Installing ${name}…` : "Loading node…"}
+        </strong>
         <div style={{ marginTop: 4, opacity: 0.7 }}>{nodeType}</div>
       </div>
     );
   }
 
-  if (update) {
+  if (held && offered) {
     return amberCard(
       "Outdated node package",
-      <>This node needs a newer version of <strong>{update.name}</strong> than
+      <>This node needs a newer version of <strong>{offered.name}</strong> than
         the one in your account.</>,
-      { label: `Update ${update.name}…`, onClick: () => openCatalogOn(update.packageId, update) },
+      { label: `Update ${offered.name}…`, onClick: () => openCatalogOn(offered.packageId, offered) },
       { "data-testid": "unresolved-node" },
     );
   }
@@ -327,9 +356,9 @@ export function UnresolvedNode({
     // type validation so older files still load, and `useCode.ts`'s loadTrill
     // pushes `node.type` straight onto the canvas unvalidated.
     //
-    // Slate rather than the amber, and no Install button: amber means "one
-    // click fixes this", and here there is nothing to install - the type itself
-    // is the problem.
+    // Slate rather than the amber, and no button: amber is a node whose package
+    // the account is without, or too old for it, and here no package helps -
+    // the type itself is the problem.
     const lacking = held && held.packageId !== BUILTIN_PACKAGE_ID
       ? `${held.name || packageDisplayName(held.packageId)} ${held.version}`
       : null;
@@ -375,18 +404,21 @@ export function UnresolvedNode({
     );
   }
 
-  const name = packageDisplayName(packageId);
-  const openItsCatalog = async () => {
-    setOpening(true);
-    const packages = await sharedCatalog();
-    setOpening(false);
-    openCatalogOn(packageId, packages.find((pkg) => pkg.packageId === packageId));
-  };
   return amberCard(
     "Missing node package",
-    <>This node needs <strong>{name}</strong>, which is not available in this
-      dataflow.</>,
-    { label: opening ? "Opening the catalog…" : `Install ${name}…`, onClick: () => void openItsCatalog() },
+    catalog && !offered ? (
+      <>This node needs a version of <strong>{name}</strong> that neither your account nor the
+        catalog has.{hostedGuest ? null : " If you have its package file, import it in the Node Catalog."}</>
+    ) : (
+      <>This node needs <strong>{name}</strong>, which is not available in this
+        dataflow.{bringsIt && hostedGuest ? ` ${guestAddRefusal(name)}` : null}</>
+    ),
+    // No button until the shared catalog is read, since it may not list the
+    // package. When it cannot be read, the button opens the Node Catalog,
+    // which says so.
+    bringsIt && !hostedGuest && (offered || catalog === null)
+      ? { label: `Install ${name}…`, onClick: () => openCatalogOn(packageId, offered) }
+      : null,
     { "data-testid": "unresolved-node" },
   );
 }

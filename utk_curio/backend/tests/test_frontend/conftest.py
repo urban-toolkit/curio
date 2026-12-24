@@ -8,7 +8,7 @@ from utk_curio.backend.tests import parts
 from utk_curio.backend.tests._support.ui_test_package import UI_TEST_PACKAGE
 
 from . import comparisons, diagnostics, runner_split, stacks
-from .utils import REPO_ROOT, catalog_test_package, start_catalog_calendar, stop_catalog_calendar
+from .utils import REPO_ROOT, api_json, catalog_test_package, start_catalog_calendar, stop_catalog_calendar
 from .utils import screenshots
 from .fixtures import _clean_db
 
@@ -279,6 +279,21 @@ def ui_node_in_catalog(current_server):
     declares no Python libraries (``tests/_support/ui_test_package.py``)."""
     with catalog_test_package(current_server, UI_TEST_PACKAGE):
         yield UI_TEST_PACKAGE
+
+
+@pytest.fixture()
+def pip_behaviour(current_server: str):
+    """Make this backend's pip fail on purpose, in one of the ways
+    ``/api/testing/pip-behaviour`` names, and put it back afterwards."""
+    def _set(mode: str) -> None:
+        # The testing blueprint takes no auth; api_json always sends a token.
+        api_json(
+            f"{current_server}/api/testing/pip-behaviour", "unused",
+            method="POST", payload={"mode": mode}, timeout=120.0,
+        )
+
+    yield _set
+    _set("normal")
 
 
 def pytest_generate_tests(metafunc):

@@ -94,6 +94,23 @@ describe("PackageCard - primary action", () => {
     renderCard({ busy: true });
     expect(button("Add to project")!.hasAttribute("disabled")).toBe(true);
   });
+
+  it("offers Install beside Remove when the dataflow lists it and the account has no copy", () => {
+    // It read as any package of the dataflow, with nothing but Remove, while
+    // its nodes could not draw.
+    const onInstall = jest.fn();
+    renderCard({ isInstalled: true, needsInstall: true, onInstall, onUninstall: jest.fn() });
+    expect(button("Remove from project")).toBeTruthy();
+    expect(button("Add to project")).toBeNull();
+    expect(button("Install")).toHaveAttribute("data-tooltip", "Install Demo in your account");
+    fireEvent.click(button("Install")!);
+    expect(onInstall).toHaveBeenCalledWith(pkg());
+  });
+
+  it("disables Install while its own card is at work", () => {
+    renderCard({ isInstalled: true, needsInstall: true, cardActionDir: "me.demo@1" });
+    expect(button("Install")).toBeDisabled();
+  });
 });
 
 describe("PackageCard - the square", () => {

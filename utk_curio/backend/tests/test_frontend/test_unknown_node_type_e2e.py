@@ -5,9 +5,9 @@ provides, as one written by hand with a type misspelled.
   was saved. A type its installed package does not have, with or without
   ``@1``, gets the "Unrecognized node type" card, which names the type and has
   no button, tab or editor (#1048). A type of a package that is not installed
-  gets the "Missing node package" card, with its Install button (#233). Their
-  connections are drawn, since a card has a handle for each port its edges
-  name.
+  gets the "Missing node package" card (#233): the catalog has no such package
+  either, which the card says, with no button. Their connections are drawn,
+  since a card has a handle for each port its edges name.
 * A node whose code names ``[!! @season !!]`` draws that reference as a
   problem: ``@season`` names no widget, though another node has one named
   ``season``.
@@ -37,6 +37,7 @@ from .utils import (
     read_node_error_text,
     require_owner_view,
     run_all_and_wait,
+    save_node_closeup,
     stub_login_and_enter_workflow,
     wait_for_node_settled,
 )
@@ -47,6 +48,8 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.accounts
 
 PROJECT = "Unknown node types e2e"
+#: The stem of its frame's name.
+FRAMES = "unknown-node-types"
 
 LOADING_TYPE = "curio.builtin/data-loading"
 PYTHON_TYPE = "curio.builtin/python-computation"
@@ -205,11 +208,18 @@ def test_a_node_whose_type_nothing_provides_opens_as_a_card_and_the_others_as_th
         # Neither its code nor its widget is drawn.
         expect(node.locator(".nav-link, .monaco-editor")).to_have_count(0)
 
-    # A type of a package nothing provides gets the card that offers the install.
+    # A type of a package nothing provides gets the card of a missing package,
+    # which has nothing to install once it has read the catalog.
     missing = node_locator(page, NOWHERE).get_by_test_id("unresolved-node")
     expect(missing).to_have_attribute("data-tooltip", f"No installed package provides {NOWHERE_TYPE}")
-    expect(missing).to_contain_text("Missing node package")
-    expect(missing.get_by_role("button", name="Install Nowhere…")).to_have_count(1)
+    expect(missing).to_have_text(
+        "Missing node package"
+        "This node needs a version of Nowhere that neither your account nor the catalog has. "
+        "If you have its package file, import it in the Node Catalog.",
+        timeout=15000,
+    )
+    expect(missing.get_by_role("button")).to_have_count(0)
+    save_node_closeup(page, FRAMES, NOWHERE, test_name="missing-package", sweep_toasts=True)
 
     # The card's connections are drawn, from the loader and to the chart.
     for edge_id in CARD_EDGES:

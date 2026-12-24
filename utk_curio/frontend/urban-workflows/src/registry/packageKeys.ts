@@ -29,6 +29,11 @@ export function packageKeyFromCanonicalNodeType(nodeType: string | undefined | n
   return `${m[1]}@${m[3]}`;
 }
 
+/** Whether *dirName* (`it.vendor.package@3`) is the package *packageId*, at *major* when one is given. */
+export function isPackageDir(dirName: string, packageId: string, major?: number): boolean {
+  return major === undefined ? dirName.split('@')[0] === packageId : dirName === `${packageId}@${major}`;
+}
+
 /** `it.vendor.package/foo-kind@3` → `{ unversioned: 'it.vendor.package/foo-kind', major: 3 }`. */
 export function splitCanonicalNodeType(nodeType: string): { unversioned: string; major: number } | null {
   if (typeof nodeType !== 'string') return null;
