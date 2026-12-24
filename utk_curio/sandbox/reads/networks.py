@@ -142,6 +142,10 @@ class _Shown(NamedTuple):
     layer: _Drawn
     names: frozenset
 
+    @property
+    def workspace(self) -> Optional[str]:
+        return self.layer.workspace
+
 
 def _brought(value, one_table) -> list:
     """The layers the input *value* brings a map, as a tab reads them
@@ -383,18 +387,19 @@ def layers_meant(layers, wanted, table) -> tuple:
     """``(meant, names)``: those of *layers* a call may mean by the name
     *wanted*, the ones whose very *table* it is, else all that have it among
     their ``names``; and what a refusal calls them, or all of *layers* when it
-    is none's, each once: by its title when that means it alone, else by its
-    table."""
+    is none's, each table of a workspace once: by its title when that means it
+    alone, else by its table."""
     def fit(name):
         return [one for one in layers if table(one) == name] or [
             one for one in layers if name is not None and name in one.names]
 
     meant, names = fit(wanted), {}
     for one in meant or layers:
+        its = one.workspace, table(one)
         if {table(other) for other in fit(one.title)} == {table(one)}:
-            names[table(one)] = one.title
-        names.setdefault(table(one), table(one))
-    return meant, list(names.values())
+            names[its] = one.title
+        names.setdefault(its, table(one))
+    return meant, list(dict.fromkeys(names.values()))
 
 
 def _asked_layer(shown, wanted):
@@ -527,6 +532,12 @@ class _Lines(NamedTuple):
     ids: list
     tolerance: float
 
+    def named(self) -> dict:
+        """What an answer names the layer by: its *name*, and its ``workspace``
+        when it is of one, since a map may draw a layer of that name of each of
+        several."""
+        return {"layer": self.name, **({"workspace": self.layer.workspace} if self.layer.workspace else {})}
+
     def found(self, network) -> dict:
         """What a check finds in *network*, these lines or what fixes leave of
         them (``network_check.problems``), with the group each line is in,
@@ -596,7 +607,8 @@ def check(layers: MapLayers, ask) -> dict:
     ``kind`` and ``from`` ask. ``card`` holds what the chat's card says beside
     them: how near two lines run that are one drawn twice (``beside``, in
     metres) and how many lines each of the first :data:`PARTS_TOLD` parts cut
-    off from the rest has (``parts``)."""
+    off from the rest has (``parts``); ``workspace``, the layer's when it is of
+    one, finds it in the map's document."""
     from utk_curio.sandbox.util import network_check
 
     kind, first = ask.get("kind"), ask.get("from", 1)
@@ -609,7 +621,7 @@ def check(layers: MapLayers, ask) -> dict:
     problems = found["problems"]
     listed, further = _page(problems, lines.ids, kind, first)
     return {
-        "layer": lines.name, "key": lines.key, "selects": lines.selects,
+        **lines.named(), "key": lines.key, "selects": lines.selects,
         "edits": layers.edits, "editsUnmatched": layers.unmatched, "tolerance": lines.tolerance,
         **lines.counted(found, len(lines.ids)), "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
         "card": {
@@ -656,7 +668,7 @@ def in_problems(layers: MapLayers, ask) -> dict:
     picked = sorted(network_check.lines_in(one for one in found["problems"] if one["kind"] in kinds))
     values = None if lines.selects is None else matches.values_at(
         lines.table, lines.selects, np.flatnonzero(lines.kept)[picked])
-    return {"layer": lines.name, "tolerance": lines.tolerance, **lines.counted(found, len(lines.ids)),
+    return {**lines.named(), "tolerance": lines.tolerance, **lines.counted(found, len(lines.ids)),
             "picked": len(picked), "values": values}
 
 

@@ -44,7 +44,7 @@
   "agent.curio.generated-content-evaluator@1 content.quality.evaluate, curio.builtin/autk-grammar": 65300,
   "agent.curio.view-analyst@1 chat": 47700,
   "agent.curio.view-analyst@1 chat, native tools": 38600,
-  "agent.curio.view-analyst@1 chat, native tool definitions": 15300,
+  "agent.curio.view-analyst@1 chat, native tool definitions": 16200,
   "agent.curio.view-analyst@1 view.analyze": 83800,
   "agent.curio.network-fixer@1 chat": 55400,
   "agent.curio.network-fixer@1 chat, native tools": 46200,

@@ -338,10 +338,9 @@ class Mending:
         when none has that very id: the places of the parts it is in now, one
         while no fix cut it."""
         wanted = asked[name]
-        places = self._places.get(_id_key(wanted)) or self._places.get(("text", js_values.string(wanted)))
+        places, count = self._named(wanted)
         if not places:
             raise Misfit("no-line", id=wanted)
-        count = max(len(places), self._held[_id_key(self._ids[places[0]])])
         if count > 1:
             raise Misfit("shared-id", id=wanted, count=count)
         now = [at for at, line in enumerate(self.lines) if line.of == places[0]]
@@ -350,6 +349,13 @@ class Mending:
         if not now:
             raise Misfit("gone", id=wanted, by=self._gone_by[places[0]])
         return now
+
+    def _named(self, wanted) -> tuple:
+        """``(places, count)``: the lines the id *wanted* names, by that very id
+        or by its text when none has it, as their places in the layer, and how
+        many of its rows hold the id."""
+        places = self._places.get(_id_key(wanted)) or self._places.get(("text", js_values.string(wanted))) or []
+        return places, max(len(places), self._held[_id_key(self._ids[places[0]])]) if places else 0
 
     def _draft(self, at) -> _Draft:
         if at not in self._drafts:
@@ -426,11 +432,14 @@ class Mending:
         """Why a fix that has nothing to do was asked the wrong way round: the
         line *ending* has an end on another, one of *ons* or any with None,
         which holds no corner there. A snap that names that other line alone
-        gives it one. None when there is no such end."""
+        gives it one. None when there is no such end, or when the id of the
+        line it is on names another too, so that no fix takes it."""
         for at in ending:
             for on in _touching(self.network, [at]) if ons is None else ons:
-                if any(end.line == at for end in _bare_ends_on(self.network, on, self.tolerance)):
-                    return Misfit("ends-on", ends=self._ids[self.lines[at].of], id=self._ids[self.lines[on].of])
+                of = self.lines[on].of
+                if self._named(js_values.string(self._ids[of])) == ([of], 1) and any(
+                        end.line == at for end in _bare_ends_on(self.network, on, self.tolerance)):
+                    return Misfit("ends-on", ends=self._ids[self.lines[at].of], id=self._ids[of])
         return None
 
     def _corner_at(self, end, on) -> None:

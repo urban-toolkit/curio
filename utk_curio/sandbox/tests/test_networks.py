@@ -822,6 +822,21 @@ def test_the_lines_in_problems_are_more_than_an_answer_of_a_check_lists(tmp_path
     assert _in_problems(tmp_path, table, "part")["picked"] == 60
 
 
+def test_an_answer_says_whose_workspace_the_layer_it_read_is_of(tmp_path):
+    """Two of one name, which the map's document tells apart by it alone."""
+    lines = {"boston": _streets(), "chicago": _streets()[:3]}
+    value = [{"name": "roads", "type": "polylines", "workspace": city, "geojson": _features(_table(its))}
+             for city, its in lines.items()]
+    layers = [{"table": "roads", "workspace": city, "title": f"Streets of {city}", "selects": "segment_id"} for city in lines]
+
+    for city, its in lines.items():
+        how = {"ask": {"layer": f"Streets of {city}"}, "one_table": (False,), "layers": layers}
+        for answer in (_checked(tmp_path, value, **how), _in_problems(tmp_path, value, **how)):
+            assert (answer["layer"], answer["workspace"], answer["lines"]) == ("roads", city, len(its))
+    assert _refused(tmp_path, value, {"check": {}}, one_table=(False,), layers=layers) == (
+        400, "which-layer", {"layers": ["Streets of boston", "Streets of chicago"]})
+
+
 def test_the_lines_in_problems_are_found_at_the_tolerance_and_with_the_edits_a_check_reads(tmp_path):
     added = {"op": "add", "id": "new-1", "geometry": _shape(_line((150, 0), (150, 98))), "values": {}, "crs": "EPSG:4326"}
     gone = {"op": "remove", "ids": ["s1"]}
@@ -1276,6 +1291,16 @@ def test_an_end_on_a_line_mended_the_wrong_way_round_says_which_line_takes_the_c
     answer, _settings, _out = _mended(tmp_path, table, {"fix": "snap", "to": "s0"})
     assert (answer["before"]["counts"]["touch"], answer["after"]["counts"]["touch"]) == (1, 0)
     assert answer["fixes"][0]["lines"] == [ends]
+
+
+def test_an_end_on_a_line_that_shares_its_id_names_no_fix_that_would_be_refused(tmp_path):
+    """An edit of ``twice`` would redraw both its lines, so a corner on one is
+    none an agent can ask for."""
+    chain = [[(k * 10, 0), ((k + 1) * 10, 0)] for k in range(40)]
+    table = _lines(*chain, [(5, 0), (5, 40)], ids=["twice", "twice", *(f"a{k}" for k in range(39))])
+    asked = {"fix": "snap", "to": "a38"}
+
+    assert _unfit(tmp_path, table, asked) == [{"n": 1, **asked, "why": "no-end-on-it"}]
 
 
 def test_one_fix_that_does_not_fit_refuses_the_call_with_every_reason(tmp_path):

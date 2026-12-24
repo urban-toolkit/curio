@@ -165,6 +165,7 @@ def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_ag
     assert "may take 3 lines, or more while they stay within a tenth of its length." in said
     assert (networks.MOST_LINES_REMOVED, networks.MOST_REMOVED) == (3, 0.1)
     assert f"A call makes at most {networks.MOST_FIXES}: with more, ask for the first {networks.MOST_FIXES} in that order" in said
+    assert "After three such calls for one message, stop" in said
 
 
 # ── its evaluations ──────────────────────────────────────────────────────────

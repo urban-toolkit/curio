@@ -70,6 +70,8 @@ PARAMS = ("nodeId", "view", "layer", "values", "where", "top", "problems", "clea
 OPS = ("=", "!=", "<", "<=", ">", ">=", "in")
 #: The orders ``top`` takes, the first its default.
 ORDERS = ("largest", "smallest")
+#: What ``problems`` takes, each optional.
+_OF_PROBLEMS = {"kinds", "tolerance", "key"}
 #: The most values a selection holds, and the most ``values``, an ``in``
 #: list and ``top`` take.
 MOST = shared_selections.MAX_VALUES
@@ -173,6 +175,8 @@ def _once(values: list) -> list:
 def _way(params: dict) -> _Way:
     """What the call asks, its parameters checked."""
     unknown = sorted(str(key) for key in set(params) - set(PARAMS))
+    if unknown and "problems" in params and set(unknown) <= _OF_PROBLEMS:
+        raise _not_problems()
     if unknown:
         raise _Refused(agent_text.message("view-select.unknown-params", unknown=", ".join(unknown),
                                           keys=", ".join(PARAMS)), params=True)
@@ -231,17 +235,23 @@ def _top(raw) -> _Way:
 
 def _problems(raw) -> _Way:
     kinds = raw.get("kinds") if isinstance(raw, dict) else None
-    ok = isinstance(raw, dict) and set(raw) <= {"kinds", "tolerance", "key"} and (kinds is None or (
+    ok = isinstance(raw, dict) and set(raw) <= _OF_PROBLEMS and (kinds is None or (
         isinstance(kinds, list) and kinds != [] and all(kind in domain_networks.KINDS for kind in kinds)))
     try:
         asked = networks.lines_asked(raw) if ok else None
     except networks.Refused:
         asked = None
     if asked is None:
-        raise _Refused(agent_text.message(
-            "view-select.problems-invalid", kinds=", ".join(domain_networks.KINDS), least=networks.LEAST_TOLERANCE,
-            most=networks.MOST_TOLERANCE), params=True)
+        raise _not_problems()
     return _Way("problems", {**asked, **({} if kinds is None else {"kinds": kinds})})
+
+
+def _not_problems() -> _Refused:
+    """The refusal of ``problems`` that are not as the check takes them, or of
+    what goes inside them given beside them."""
+    return _Refused(agent_text.message(
+        "view-select.problems-invalid", kinds=", ".join(domain_networks.KINDS), least=networks.LEAST_TOLERANCE,
+        most=networks.MOST_TOLERANCE), params=True)
 
 
 # ── the view ─────────────────────────────────────────────────────────────────
@@ -743,10 +753,12 @@ def _mint_problems(user_key: str, project_id: str, loop_ctx: dict, spec: dict, p
     asked = way.given if params.get("layer") is None else {**way.given, "layer": params["layer"]}
     found = networks.find(user_key, project_id, loop_ctx, spec, named, {"problems": asked}, of_the_field)
     answer = redaction.redact_tree(found.answer, found.keys)
-    table = named.drawn.table_of(answer["layer"])
+    table = named.drawn.table_of(answer["layer"], answer.get("workspace"))
     if table is None or not table.fields:
         raise _Refused(agent_text.message("view-select.no-select-fields", view=name))
     views = networks.document_views(workflow, next(one for one in workflow.nodes if one.id == node_id))
+    if len(views) > 1 and not table.view:
+        raise _Refused(agent_text.message("view-select.map-has-no-id", node=name))
     key, view_name = _one_view(views, table.view, name)[:2]
     view = _View(key, view_name, table.fields[0], networks.part_of(table.name), answer["layer"], table=table)
     kinds = [kind for kind in domain_networks.KINDS if kind in way.given.get("kinds", domain_networks.KINDS)]

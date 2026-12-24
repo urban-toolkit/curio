@@ -9,6 +9,8 @@ A fix is as the sandbox's read answers it (``fix`` in
 
 from __future__ import annotations
 
+import json
+
 from utk_curio.backend.app.agents.domain import agent_text
 
 #: The tool that mends a network.
@@ -127,7 +129,8 @@ def misfit(fix: dict) -> str:
     if why == "no-end-on-it":
         return agent_text.message("network-fix.no-end-on-it", to=to)
     if why == "ends-on":
-        return agent_text.message("network-fix.ends-on", line=named(fix["ends"]), id=line_id)
+        return agent_text.message("network-fix.ends-on", line=named(fix["ends"]), id=line_id,
+                                  to=json.dumps(line_id, ensure_ascii=False))
     if why == "do-not-cross":
         return agent_text.message("network-fix.do-not-cross", line=line, to=to)
     if why == "several-pieces":

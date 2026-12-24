@@ -218,11 +218,13 @@ class DrawnMap:
         own = [feed for feed in self.feeds if feed.reading is None] if places - {feed.place for feed in editors} else []
         return editors + own or list(self.feeds)
 
-    def table_of(self, layer: str) -> Optional[Table]:
-        """The table a tab reads the layer *layer* by, as the sandbox names it,
-        in the first view that selects in it, else in the first that draws it;
-        None for a map nobody has written."""
-        shown = [table for table in self.tables or () if layer in (table.name, table.one)]
+    def table_of(self, layer: str, workspace: Optional[str] = None) -> Optional[Table]:
+        """The table a tab reads the layer *layer* of *workspace* by, as the
+        sandbox names the two, in the first view that selects in it, else in
+        the first that draws it; None for a map nobody has written. The
+        sandbox reads the field a selection goes by off the same one
+        (``MapLayers.shown``)."""
+        shown = [table for table in self.tables or () if table.workspace == workspace and layer in (table.name, table.one)]
         return min(shown, key=lambda table: not table.fields, default=None)
 
 
@@ -642,7 +644,7 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
         if part not in minted:
             minted.append(part)
     del answer["card"]
-    shown = drawn.table_of(answer["layer"])
+    shown = drawn.table_of(answer["layer"], answer.pop("workspace", None))
     record = {
         "nodeId": drawn.node_id, **({"view": shown.view} if shown and shown.view else {}),
         "editor": {"nodeId": found.feed.node_id, "name": found.editor} if found.editor else None,

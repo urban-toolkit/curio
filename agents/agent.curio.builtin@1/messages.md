@@ -2127,7 +2127,7 @@ top is {"column": a column of the view's data, "n": a whole number from 1 to {mo
 
 ## view-select.problems-invalid
 
-problems is {"kinds": a list of some of {kinds}, every kind when left out, "tolerance": the check's, a number of metres from {least} to {most}, "key": the check's, the column of the lines' ids}, each optional, such as {"kinds": ["end", "crossing"], "tolerance": 3}
+problems is {"kinds": a list of some of {kinds}, every kind when left out, "tolerance": the check's, a number of metres from {least} to {most}, "key": the check's, the column of the lines' ids}, each optional and each inside problems, such as {"problems": {"tolerance": 3}}
 
 ## view-select.not-a-view
 
@@ -2164,6 +2164,10 @@ the spec of {node} does not read as JSON, so its views are not known and nothing
 ## view-select.views-have-no-ids
 
 {node} has several views and none has an id, so no view can be named and nothing changed. Tell the user to give each view an id.
+
+## view-select.map-has-no-id
+
+{node} has several views and its map of these lines has no id, so no selection in it can be kept and nothing changed. Tell the user to give that map an id.
 
 ## view-select.no-select-fields
 
@@ -2251,7 +2255,7 @@ problems are what network.check finds, and you do not hold it, so nothing change
 
 ## view-select.no-problems
 
-a check of {view} at {tolerance} metres finds none of these, so nothing changed: {kinds}
+a check of {view} at {tolerance} metres finds none of these, so nothing changed: {kinds}. A selection you made there before stays until clear takes it off.
 
 ## view-select.nothing-to-clear
 
@@ -3105,7 +3109,7 @@ no end lies on {to} without a corner there
 
 ## network-fix.ends-on
 
-{line} ends on {id}, which has no corner there: {"fix": "snap", "to": "{id}"} gives it one
+{line} ends on {id}, which has no corner there: {"fix": "snap", "to": {to}} gives it one
 
 ## network-fix.do-not-cross
 
