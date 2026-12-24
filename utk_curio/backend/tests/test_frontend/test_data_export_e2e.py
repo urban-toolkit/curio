@@ -11,7 +11,8 @@ extension, and the button names that file. Download saves it; with no result
 of the node's code and widgets as they are, it first runs the node and the
 nodes before it. An empty File name downloads under the name of what feeds the
 node. Run All writes the file and never downloads it, and a Download after it
-saves the file that run wrote, with no run of its own.
+saves the file that run wrote, with no run of its own, for someone who has
+only the dataflow's link too.
 
 A bundle on its input, the Chicago Loop Layers a Data Loading node loads,
 downloads as one zip, the zip the Data Catalog's Export of that bundle gives,
@@ -38,6 +39,7 @@ from playwright.sync_api import expect
 import pytest
 
 from .utils import (
+    SandboxRuns,
     api_json,
     assert_shows_only_controls,
     connect_nodes,
@@ -48,7 +50,9 @@ from .utils import (
     run_all_and_wait,
     save_node_closeup,
     set_node_code,
+    stub_db_login,
     stub_login_and_enter_workflow,
+    wait_for_changes_kept,
     wait_for_node_code,
     wait_for_node_done,
     watch_node_run,
@@ -241,9 +245,9 @@ def test_a_raster_downloads_as_a_geotiff_named_after_the_node_feeding_it(
 
 
 def test_run_all_writes_the_file_and_downloads_nothing_and_download_then_saves_it_without_a_run(
-    app_frontend: "FrontendPage", current_server: str, page, tmp_path,
+    app_frontend: "FrontendPage", current_server: str, page, tmp_path, browser,
 ):
-    _enter(page, app_frontend.base_url, current_server, "Data Export run all")
+    entered = _enter(page, app_frontend.base_url, current_server, "Data Export run all")
     _source, export = _chain(page, TREES_CODE)
     _name_the_file(page, export, "trees")
     downloads = []
@@ -265,6 +269,25 @@ def test_run_all_writes_the_file_and_downloads_nothing_and_download_then_saves_i
     assert downloads == ["trees.csv"]
     ran = page.evaluate("(id) => !!((window.__curioNodeRunWatch || {})[id] || {}).started", export)
     assert not ran, "Download ran the node again, though Run All had just written its file"
+
+    # So does the Download of someone who has only the dataflow's link.
+    wait_for_changes_kept(page)
+    context = browser.new_context(reduced_motion="reduce")
+    try:
+        theirs = context.new_page()
+        stub_db_login(
+            theirs, frontend_url=app_frontend.base_url, backend_url=current_server,
+            username=f"dx_link_{uuid.uuid4().hex[:8]}", name="Has the link",
+        )
+        theirs.goto(f"{app_frontend.base_url}/projects")
+        theirs.wait_for_load_state("domcontentloaded")
+        runs = SandboxRuns(theirs)
+        theirs.goto(f"{app_frontend.base_url}/dataflow/{entered['project']['id']}")
+        expect(_download_button(theirs, export)).to_have_text("Download trees.csv", timeout=60000)
+        assert _download(theirs, export, tmp_path, timeout=60000) == ("trees.csv", TREES_CSV.encode("utf-8"))
+        assert runs.stop() == [], "the link's Download ran a node, though the dataflow holds its file"
+    finally:
+        context.close()
 
 
 def _zip_contents(body: bytes) -> tuple[list[str], dict, dict[str, int]]:

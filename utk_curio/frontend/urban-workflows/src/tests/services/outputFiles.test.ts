@@ -1,10 +1,12 @@
 /**
  * A Data Export's file is read by its output's artifact id at `/output-file`
- * (backend `api/routes.py`), with the signed-in user's token. One a dashboard
+ * (backend `api/routes.py`), or on the open dataflow's route
+ * (`dataflowReads.ts`), with the signed-in user's token. One a dashboard
  * viewer's run wrote is read on its dashboard's route, with the run's token
  * (`runs/dashboardRunFiles.ts`). A refusal hands back its reason, which the
  * node shows under its Download button.
  */
+import { setOpenDataflow } from "../../services/dataflowReads";
 import { fetchOutputFile } from "../../services/outputFiles";
 import { forgetDashboardRunFiles, rememberDashboardRunFiles } from "../../services/runs/dashboardRunFiles";
 import { backendUrl } from "../../utils/backendUrl";
@@ -42,6 +44,7 @@ beforeEach(() => {
 afterEach(() => {
   global.fetch = originalFetch;
   forgetDashboardRunFiles();
+  setOpenDataflow(null);
 });
 
 test("a file is asked for by its output's id, with the signed-in user's token", async () => {
@@ -54,8 +57,21 @@ test("a file is asked for by its output's id, with the signed-in user's token", 
   }]);
 });
 
+test("with a dataflow open, it is asked for on that dataflow's route, whoever's run wrote it", async () => {
+  setOpenDataflow("df-1");
+
+  const fetched = await fetchOutputFile("1792169042468_bd44c99d");
+
+  expect(fetched).toEqual({ ok: true, blob: FILE });
+  expect(asked).toEqual([{
+    url: `${backendUrl()}/api/projects/df-1/outputs/output-file?fileName=1792169042468_bd44c99d`,
+    headers: { Authorization: "Bearer alice-token" },
+  }]);
+});
+
 test("one a dashboard viewer's run wrote is read on its dashboard's route, with the run's token", async () => {
   mockToken = null;
+  setOpenDataflow("dash-1");
   rememberDashboardRunFiles("dash-1", "t1", ["1792169042468_bd44c99d"]);
 
   const fetched = await fetchOutputFile("1792169042468_bd44c99d");

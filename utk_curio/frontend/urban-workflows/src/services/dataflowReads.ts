@@ -12,7 +12,8 @@
  * A canvas with none reads `/get` and `/raster` as before. A dashboard page
  * reads what it carries, and its viewers' kept files
  * (`runs/dashboardRunFiles.ts`), first: `fetchData`, `fetchPreviewData` and
- * `fetchRaster` (`services/api.ts`) ask about those before this.
+ * `fetchRaster` (`services/api.ts`), and `fetchOutputFile`
+ * (`outputFiles.ts`), ask about those before this.
  */
 import { backendUrl } from "../utils/backendUrl";
 import type { DashboardRead } from "./runs/dashboardRunFiles";

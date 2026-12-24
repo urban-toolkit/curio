@@ -8,8 +8,8 @@ of its editors kept, whoever ran it, or one it saved. What he ran is then the
 dataflow's, as what alice ran is:
 
 - whoever opens the dataflow opens with each node's last result, and reads it
-  on the dataflow's routes; alice and her editors read it on the routes that
-  name no dataflow too;
+  on the dataflow's routes, the file a Data Export's names too; alice and her
+  editors read it on the routes that name no dataflow too;
 - it lives 7 days, and each node's last one for as long as the dataflow has the
   node, whoever ran it and whether or not they still edit it, bounded by no
   budget;
@@ -160,10 +160,10 @@ def _sign_in(db, user, token):
     return token
 
 
-def _read(client, sandbox, token, name, project_id=None) -> str:
-    """The session a read of *name* under the sign-in *token* goes to, on the
-    route of *project_id*, or on the one that names no dataflow."""
-    route = f"/api/projects/{project_id}/outputs/get" if project_id else "/get"
+def _read(client, sandbox, token, name, project_id=None, read="get") -> str:
+    """The session a *read* of *name* under the sign-in *token* goes to, on
+    the route of *project_id*, or on the one that names no dataflow."""
+    route = f"/api/projects/{project_id}/outputs/{read}" if project_id else f"/{read}"
     response = client.get(route, query_string={"fileName": name}, headers=auth_headers(token))
     assert response.status_code == 200, response.get_data(as_text=True)
     return sandbox["reads"][-1]["sessionId"]
@@ -203,6 +203,23 @@ def test_what_an_editor_plays_is_kept_and_read_by_whoever_opens_the_dataflow(cli
         "read on the dataflow's route": dict.fromkeys(tokens, session),
         "read on /get": {**dict.fromkeys(tokens, session), "carol": people.tokens["carol"]},
     }
+
+
+def test_whoever_opens_the_dataflow_downloads_the_file_a_result_names(client, people, sandbox):
+    """A Data Export's Download, of a file bob's run wrote. On her duplicate,
+    which shows that result while no run of its own made one, alice still
+    downloads it."""
+    project_id = _alices(client, people)
+    _play(client, people.tokens["bob"], project_id, "a")
+    session = sandbox["runs"]["a"]["session_id"]
+
+    assert {
+        who: _read(client, sandbox, token, "art-a", project_id, "output-file") for who, token in people.tokens.items()
+    } == dict.fromkeys(people.tokens, session)
+
+    copy = client.post(f"/api/projects/{project_id}/duplicate", headers=auth_headers(people.tokens["alice"]))
+    assert copy.status_code == 201, copy.get_data(as_text=True)
+    assert _read(client, sandbox, people.tokens["alice"], "art-a", copy.get_json()["id"], "output-file") == session
 
 
 def test_a_members_run_reads_what_any_of_the_dataflows_runs_kept(client, people, sandbox):
