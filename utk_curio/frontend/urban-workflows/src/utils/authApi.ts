@@ -1,4 +1,5 @@
 import Cookies from "js-cookie";
+import { getEmbeddedDashboard } from "../standalone/dashboardPayload";
 import { backendUrl } from "./backendUrl";
 import { basePath } from "./basePath";
 import { requestHeaders } from "./requestHeaders";
@@ -13,18 +14,32 @@ function tokenCookie(): { name: string; path: string } {
   return { name: `session_token${base.replace(/\//g, "_")}`, path: base || "/" };
 }
 
+/** Whether this page's sign-in is over, until the page makes another. */
+let over = false;
+
+/**
+ * The sign-in this page's requests carry, if any: the browser's, which its tabs
+ * share. A dashboard served with its data sends none for as long as it is open
+ * when it was asked for with none, or once its own is over. Another tab can
+ * sign the visitor in as a hosted guest meanwhile, and that guest's runs belong
+ * to a copy this page does not name.
+ */
 export function getToken(): string | undefined {
+  const served = getEmbeddedDashboard();
+  if (served && (served.signed_out || over)) return undefined;
   return Cookies.get(tokenCookie().name);
 }
 
 export function setToken(token: string): void {
   const { name, path } = tokenCookie();
   Cookies.set(name, token, { path, expires: 30 });
+  over = false;
 }
 
 export function clearToken(): void {
   const { name, path } = tokenCookie();
   Cookies.remove(name, { path });
+  over = true;
 }
 
 /**

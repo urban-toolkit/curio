@@ -90,6 +90,13 @@ SHIPPED_ROWS = (
     "import pandas as pd\n\n"
     "return pd.DataFrame({'block': ['a', 'b', 'c'], 'trees': [3, 7, 5]})\n"
 )
+#: The same three rows, or five, as its own Rows choice says.
+PICKED_ROWS = (
+    "import pandas as pd\n\n"
+    "rows = [!! rows !!]\n"
+    "trees = {'three': [3, 7, 5], 'five': [3, 7, 5, 9, 4]}[rows]\n"
+    "return pd.DataFrame({'block': list('abcde')[:len(trees)], 'trees': trees})\n"
+)
 #: What it makes in the first visitor's copy: five rows.
 FIRST_GUESTS_ROWS = (
     "import pandas as pd\n\n"
@@ -429,6 +436,19 @@ def _dashboard_spec() -> dict:
     }
 
 
+def _picked_rows_spec() -> dict:
+    """The dashboards' example with NODE pinned too: its Rows choice, three or
+    five, is its tile's control."""
+    spec = _dashboard_spec()
+    node = spec["dataflow"]["nodes"][0]
+    node.update(content=PICKED_ROWS, dashboardPinned=True)
+    node["metadata"]["widgets"] = [{
+        "name": "rows", "type": "choice", "label": "Rows", "default": "three",
+        "options": {"choices": ["three", "five"], "display": "radio"},
+    }]
+    return spec
+
+
 def _processes() -> int:
     """How many backend processes the stack runs behind its router: the
     job's ``CURIO_E2E_BACKEND_PROCESSES``, which ``docker-compose.ci.yml``
@@ -582,6 +602,11 @@ class _Dashboard:
         ]
         assert not others, f"{self.who}, on dataflow {dataflow}, sent requests naming another or none: {others[:10]}"
         self._runs()
+
+
+def _starts_a_viewers_run(answer) -> bool:
+    """Whether *answer* is the server's to a dashboard's start of a run."""
+    return answer.request.method == "POST" and urlsplit(answer.url).path.endswith("/dashboard/runs")
 
 
 def _refused_on_the_examples_process(backend: str, token: str, example: str, copy: str, processes: int) -> None:
@@ -986,18 +1011,25 @@ def test_the_logo_of_someone_elses_served_dashboard_leads_to_ones_own_dataflows(
 
 
 @pytest.mark.accounts
+@pytest.mark.parametrize("cookie", [None, "a-sign-in-that-is-over"], ids=["no-cookie", "a-sign-in-that-is-over"])
 def test_a_visitor_with_no_sign_in_gets_a_copy_of_their_own_from_an_examples_served_dashboard(
-    current_server, people, hosted_pages,
+    app_frontend, current_server, people, hosted_pages, cookie,
 ):
     """A visitor with no sign-in opens an example's dashboard and follows its
     Open dataflow, which signs them in as a hosted guest, as the dataflow's
     own link does. The canvas is the guest's own copy, to change and to play
     in the browser. Back shows the dashboard as it is served to that guest:
     the run it starts for its rows names the copy, whose process alone runs
-    it."""
+    it.
+
+    A visitor who comes back can hold the cookie of a sign-in that is over,
+    one the server knows no more. The dashboard forgets it, so the canvas
+    signs them in as anyone else."""
     assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
     example = _example(current_server, True, _dashboard_spec())
     visitor = people("the visitor")
+    if cookie:
+        install_session_cookie(visitor.page, app_frontend.base_url, cookie)
 
     _opens_the_dataflow_from_its_served_dashboard(visitor, hosted_pages, example, "owner")
     run_node_and_wait(visitor.page, NODE)
@@ -1014,3 +1046,35 @@ def test_a_visitor_with_no_sign_in_gets_a_copy_of_their_own_from_an_examples_ser
     _shows_the_served_dashboard(visitor)
     assert visitor.sent_to("/dashboard/runs"), "the dashboard, back, started no run for its rows as the guest"
     visitor.names_its_copy(example, copy)
+
+
+@pytest.mark.accounts
+def test_a_pick_on_an_examples_served_dashboard_runs_after_another_tab_signs_its_visitor_in(
+    app_frontend, current_server, people, hosted_pages,
+):
+    """A visitor with no sign-in has an example's dashboard open and opens the
+    example's canvas in another tab, which signs the browser in as a hosted
+    guest. The dashboard stays the one it was served as, no one's: it sends no
+    sign-in, and a pick on it runs, though that guest's copy belongs to
+    another process."""
+    assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
+    base, backend = app_frontend.base_url, current_server
+    example = _example(backend, True, _picked_rows_spec())
+    visitor = people("the visitor")
+    dashboard = _Dashboard(visitor, f"{hosted_pages}/dashboard/{example}")
+    assert dashboard.served_with_its_data(), (
+        "the page server, started as the hosted stacks start it, served the dashboard without its data"
+    )
+    dashboard.shows_rows(3)
+
+    # The canvas would sign its visitor in by itself, as a guest whose copy can
+    # belong to any process. This guest's is not on the example's.
+    install_session_cookie(visitor.page, base, _guests_off_the_examples_process(backend, example, _processes(), 1)[0])
+    visitor.open(base, example, "owner")
+    with dashboard.page.expect_response(_starts_a_viewers_run, timeout=60000) as start:
+        node_locator(dashboard.page, NODE).get_by_role("radio", name="five").check()
+
+    answer = start.value
+    assert answer.ok, f"the server refused the pick's run: {answer.status} {answer.text()}"
+    dashboard.shows_rows(5)
+    assert dashboard.signed == [], f"the dashboard, served to no one, sent a sign-in: {dashboard.signed[:10]}"
