@@ -10,9 +10,9 @@ name with SAM 3, places the frames on the walk on a map, and cuts the walk into
 blocks at the street corners it passes, each block with its share of frames
 showing each label.
 
-Segment Images runs SAM 3, whose 3.4 GB of weights download the first time a
-node needs them. It is practical on a GPU: on one, the walk's 433 frames take
-about 3 minutes.
+Segment Images runs SAM 3, whose 3.4 GB of weights download when Curio starts
+with `--with-examples`, or the first time a node needs them. It is practical on
+a GPU: on one, the walk's 433 frames take about 3 minutes.
 
 ## Pipeline overview
 

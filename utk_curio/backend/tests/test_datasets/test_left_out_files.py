@@ -21,7 +21,8 @@ policy, into Curio's state directory.
   connection keeps what came, which the next read goes on from, checking
   the whole file; a download says how far it has come, in bytes, and a
   run's map tiles in tiles; a file the package holds is never fetched; two
-  readers fetch a file once; the fetched folder is its owner's alone; a
+  readers fetch a file once, the one that waits saying how far it has come,
+  and no longer than it may; the fetched folder is its owner's alone; a
   download removes other releases' files.
 - The readers: the Data Catalog's details, preview, download and install, and
   a node's ``curio_load_data``, on a catalog laid out as a pip install has it.
@@ -32,6 +33,7 @@ resolver. The module under test is imported inside each test.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -858,6 +860,80 @@ def test_two_readers_fetch_a_file_once(pip_tree, monkeypatch):
     target = m.fetched_root(COMMIT) / SIDEWALK
     assert results == [target, target]
     assert target.read_bytes() == PAYLOAD
+
+
+#: More than an open file's buffer holds, so half of it shows in the file's size.
+LONG = PAYLOAD * 256
+
+
+@contextlib.contextmanager
+def _another_download_halfway(m, shipped, monkeypatch):
+    """While the block runs, another reader's download of SIDEWALK, here
+    LONG, stands still with half of it here. It ends with the block, or as
+    the block sets the event it is given. The GitHub it asks, and that event."""
+    write_record(m.RECORD_PATH, [SIDEWALK], contents={SIDEWALK: LONG})
+    github = FakeGitHub(contents={SIDEWALK: LONG}).serve(monkeypatch)
+    halfway, go_on = threading.Event(), threading.Event()
+
+    def request(method, url, **kwargs):
+        status, headers, location, chunks = github.request(method, url, **kwargs)
+
+        def held():
+            yield next(chunks)
+            halfway.set()
+            assert go_on.wait(30)
+            yield from chunks
+
+        return status, headers, location, held()
+
+    monkeypatch.setattr(m, "request_fn", request)
+    monkeypatch.setattr(m, "LOOK_S", 0.01)
+    other = threading.Thread(target=m.fetch, args=(SIDEWALK, shipped))
+    other.start()
+    try:
+        assert halfway.wait(30)
+        yield github, go_on
+    finally:
+        go_on.set()
+        other.join(30)
+
+
+def test_a_reader_that_waits_for_anothers_download_says_how_far_it_has_come(pip_tree, monkeypatch):
+    """Such as a node run while a start downloads what the examples need: it
+    says of that download what it would say of its own, and asks for nothing."""
+    m = pip_tree.module
+    seen = []
+
+    with _another_download_halfway(m, pip_tree.shipped, monkeypatch) as (github, go_on):
+
+        def report(progress):
+            seen.append(progress)
+            go_on.set()
+
+        with m.reporting(report):
+            placed = m.fetch(SIDEWALK, pip_tree.shipped)
+
+    assert placed.read_bytes() == LONG and github.urls == [url_of(SIDEWALK)]
+    assert seen, "the reader waited and said nothing"
+    assert (seen[0].what, seen[0].done, seen[0].total) == (SIDEWALK, len(LONG) // 2, len(LONG))
+    assert [progress.done for progress in seen] == sorted(progress.done for progress in seen), seen
+
+
+def test_a_reader_waits_for_anothers_download_no_longer_than_it_may(pip_tree, monkeypatch):
+    """A run that can have a photo's tiles elsewhere bounds the download of
+    those that come with Curio, and so its wait for a start's."""
+    from utk_curio.backend.app.agents.infrastructure import egress
+
+    m = pip_tree.module
+    target = m.fetched_root(COMMIT) / SIDEWALK
+
+    with _another_download_halfway(m, pip_tree.shipped, monkeypatch):
+        with egress.deadline_of(0.05), pytest.raises(m.LeftOutFileUnavailable) as raised:
+            m.fetch(SIDEWALK, pip_tree.shipped)
+        assert "another download of it was still running" in str(raised.value) and SIDEWALK in str(raised.value)
+        assert not target.exists()
+
+    assert target.read_bytes() == LONG, "the other's download did not go on"
 
 
 def test_the_fetched_folder_is_its_owners_alone(pip_tree, monkeypatch):

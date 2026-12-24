@@ -236,5 +236,6 @@ the street canyons between the towers the height mosaic shows.
 - **Deep Umbra is an estimate.** It is a generative model trained on simulated
   shadows, so read the map as where shadow gathers, not as a survey.
 - **Downloaded on a pip install.** A pip install downloads Deep Umbra from
-  GitHub the first time Accumulated Shadow runs
+  GitHub when Curio starts with `--with-examples`, or the first time
+  Accumulated Shadow runs
   ([Installation from pip](../USAGE.md#installation-from-pip)).

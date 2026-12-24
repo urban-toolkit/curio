@@ -1,4 +1,6 @@
-"""The weights a shipped model package's ``fetch`` names, downloaded the first time a node needs them.
+"""The weights a shipped model package's ``fetch`` names, downloaded the first time a node needs them,
+or, those of the models the examples run, by a start with ``--with-examples``
+(``application/example_downloads.py``).
 
 A model package whose weights stay out of git and the pip package names them in
 its model block's ``fetch`` (``domain/model_fetch.py``): files of a Hugging Face
@@ -35,8 +37,8 @@ out, through the same code (``datasets/infrastructure/left_out_files.py``:
   names is removed before it downloads again, so no node reads it, even
   when that download fails;
 - one download per model at a time, across processes and the stacks that share
-  a ``--model-weights-dir``: a second first use waits, then finds what the
-  first placed;
+  a ``--model-weights-dir``: a second first use waits, saying how much of the
+  weights is here (:func:`received`), then finds what the first placed;
 - into the folder reads already use (``model_packages.fetched_weights_folder``),
   its folders :data:`model_fetch.FOLDER_MODE`, which an isolated node enters to
   read them in place, and in the catalog's own copy its ``models/`` closed to
@@ -114,6 +116,26 @@ def to_download(manifest: PackageManifest, root: Path) -> list[FetchedFile]:
     return [item for item in missing if placed_elsewhere(root, block.entry, item, check_unstamped=False) is None]
 
 
+def _partial_name(item: FetchedFile) -> str:
+    """The name of the partial file *item* downloads into, in its entry folder."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+
+    return f".{Path(item.path).name}{left_out_files.RESUMABLE_SUFFIX}"
+
+
+def received(manifest: PackageManifest, root: Path) -> int:
+    """How many bytes of the weights *manifest*'s ``fetch`` lists are under
+    *root*: each file in place there, and of any other what a download of it
+    has written so far. Reads sizes, never a file."""
+    from utk_curio.backend.app.datasets.infrastructure.left_out_files import size_of
+
+    entry = Path(root) / manifest.model.entry
+    # In this order: a partial file that is gone was moved into place.
+    return sum(
+        size_of(entry / _partial_name(item)) or size_of(entry / item.path) for item in manifest.model.fetch.files
+    )
+
+
 def download(manifest: PackageManifest, root: Path) -> Path:
     """*root*, whose entry holds every file *manifest*'s ``fetch`` lists,
     those missing downloaded now. *manifest* is the catalog's copy of the
@@ -144,7 +166,10 @@ def download(manifest: PackageManifest, root: Path) -> Path:
         raise left_out_files.unavailable(
             package, _cannot_write(manifest, entry, exc), here=_here(manifest, entry),
         ) from exc
-    with left_out_files.one_download_at_a_time(lock, key=str(entry)):
+    with left_out_files.one_download_at_a_time(
+        lock, key=str(entry), what=f"the weights of {manifest.package_id}", size=block.size_bytes or 0,
+        came=lambda: received(manifest, folder),
+    ):
         # Another first use may have placed them while this one waited.
         left_out_files.remove_stale_partials(entry)
         for item in block.fetch.files:
@@ -281,7 +306,7 @@ def _download(left_out_files, manifest: PackageManifest, item: FetchedFile, entr
         ),
         # The model's lock makes this download the one writer of its partial
         # file, so the next goes on from what one a restart killed left.
-        partial_name=f".{target.name}{left_out_files.RESUMABLE_SUFFIX}",
+        partial_name=_partial_name(item),
         what=f"{item.path}, a file of the weights of {manifest.package_id}",
     )
     try:

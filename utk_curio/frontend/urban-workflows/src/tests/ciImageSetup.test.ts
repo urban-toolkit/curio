@@ -10,7 +10,8 @@
  * that runs `scripts/test.sh --skip-setup` on the runner, not in the
  * container, first copies the image's packages there. The backend suite runs
  * in the image, which ships no compose file or workflow, so this check lives
- * here.
+ * here. Nor does any start with the examples that CI makes download what they
+ * need, their models' weights among it.
  *
  * build-image's image has torch's CPU build (the Dockerfile's CURIO_TORCH):
  * every job that pulls it runs on a CPU, and the CUDA build's layer was 7.5 GB
@@ -86,6 +87,30 @@ describe("CI's image and the deploy's", () => {
         const text = read(file);
         expect(text).not.toContain("CURIO_CI_SETUP");
         expect(text).not.toContain("CURIO_SKIP_DEP_INSTALL");
+    });
+
+    test("no start with the examples that CI makes downloads what they need", () => {
+        // Such a start brings their models' weights too, several GB, unless it runs
+        // with --testing or installs nothing (utk_curio/cli/example_downloads.py).
+        const files = (folder: string, ending: string) =>
+            fs
+                .readdirSync(path.join(REPO_ROOT, folder))
+                .filter((name) => name.endsWith(ending))
+                .map((name) => `${folder}/${name}`);
+        const uncommented = (file: string) => read(file).replace(/^\s*#.*$/gm, "");
+        // A compose file holds one start, a script or a workflow one on each line.
+        const composed = files("docker", ".yml")
+            .filter((file) => file !== "docker/docker-compose.deploy.yml")
+            .map(uncommented);
+        const scripted = [...files("scripts", ".sh"), ...files(".github/workflows", ".yml")].flatMap((file) =>
+            uncommented(file)
+                .replace(/\\\n/g, " ")
+                .split("\n")
+                .filter((line) => /curio\.py"? start\b/.test(line)),
+        );
+        const withExamples = [...composed, ...scripted].filter((start) => start.includes("--with-examples"));
+        expect(withExamples.length).toBeGreaterThanOrEqual(7);
+        expect(withExamples.filter((start) => !/--testing\b|CURIO_SKIP_DEP_INSTALL=1/.test(start))).toEqual([]);
     });
 
     test("the Dockerfile builds the deploy's image unless asked", () => {

@@ -155,7 +155,8 @@ def set_environment_variables(backend_host, backend_port, sandbox_host, sandbox_
     # (packages/repositories/catalog_dir.py), resolved like the roots above.
     if model_weights_dir:
         weights_dir = Path(model_weights_dir).expanduser().resolve()
-        if not weights_dir.is_dir():
+        # A start with the examples says itself where it downloads their models.
+        if not weights_dir.is_dir() and not with_examples:
             log_warning(
                 f"--model-weights-dir {weights_dir} is not a directory yet: the first node that runs "
                 "a model whose weights download on first use makes it."

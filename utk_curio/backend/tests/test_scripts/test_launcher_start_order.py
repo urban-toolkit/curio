@@ -47,12 +47,13 @@ def _interrupted(seconds):
 
 
 def _start(monkeypatch, *, must_build, deploy=True, failing_check=None, server="all", seed=None,
-           backend_starts=None):
+           backend_starts=None, waits_for=None):
     """Run ``curio.py start <server>`` with every step recorded instead of done.
 
     *seed*, when given, is what the DuckDB extension step also does, so a test
     can see where the extensions land. *backend_starts*, when given, runs where
     the backend would start, so a test can see what it would inherit.
+    *waits_for*, a list, gets the servers the examples' downloads wait for.
 
     Returns the order of the steps, the servers, and how main() exited.
     """
@@ -69,6 +70,11 @@ def _start(monkeypatch, *, must_build, deploy=True, failing_check=None, server="
                 then()
             return result
         return run
+
+    def examples_downloads(answering):
+        steps.append(LAST)
+        if waits_for is not None:
+            waits_for.extend(answering)
 
     # What main() changes outside itself, each put back after the test.
     monkeypatch.setattr("sys.argv", ["curio.py", "start", server, *(["--deploy"] if deploy else [])])
@@ -95,6 +101,7 @@ def _start(monkeypatch, *, must_build, deploy=True, failing_check=None, server="
     monkeypatch.setattr(launcher, "start_backend", step("backend", servers["backend"], then=backend_starts))
     monkeypatch.setattr(launcher, "start_sandbox", step("sandbox", servers["sandbox"]))
     monkeypatch.setattr(launcher, "start_frontend", step("frontend", servers["frontend"]))
+    monkeypatch.setattr(launcher, "start_example_downloads", examples_downloads)
     monkeypatch.setattr(launcher, "threading", SimpleNamespace(
         Thread=lambda **kwargs: SimpleNamespace(start=lambda: None),
     ))
@@ -107,12 +114,14 @@ def _start(monkeypatch, *, must_build, deploy=True, failing_check=None, server="
 
 
 CHECKS = ["framework requirements", "manifest dependencies", "duckdb extensions"]
+#: Asked for once every server started, none of which waits for them.
+LAST = "the examples' downloads"
 
 
 def test_a_deployment_starts_its_built_frontend_before_the_checks_and_the_backend(monkeypatch):
     steps, servers, code = _start(monkeypatch, must_build=False)
 
-    assert steps == ["frontend", *CHECKS, "backend", "sandbox"]
+    assert steps == ["frontend", *CHECKS, "backend", "sandbox", LAST]
     assert code == 0
     for name, server in servers.items():
         assert server.calls[:1] == ["terminate"], (name, server.calls)
@@ -121,7 +130,7 @@ def test_a_deployment_starts_its_built_frontend_before_the_checks_and_the_backen
 def test_a_local_start_keeps_its_built_frontend_last(monkeypatch):
     steps, servers, code = _start(monkeypatch, must_build=False, deploy=False)
 
-    assert steps == [*CHECKS, "backend", "sandbox", "frontend"]
+    assert steps == [*CHECKS, "backend", "sandbox", "frontend", LAST]
     assert code == 0
     for name, server in servers.items():
         assert server.calls[:1] == ["terminate"], (name, server.calls)
@@ -130,10 +139,28 @@ def test_a_local_start_keeps_its_built_frontend_last(monkeypatch):
 def test_a_frontend_that_must_build_starts_last(monkeypatch):
     steps, servers, code = _start(monkeypatch, must_build=True)
 
-    assert steps == [*CHECKS, "backend", "sandbox", "frontend"]
+    assert steps == [*CHECKS, "backend", "sandbox", "frontend", LAST]
     assert code == 0
     for name, server in servers.items():
         assert server.calls[:1] == ["terminate"], (name, server.calls)
+
+
+@pytest.mark.parametrize("server, expected", [
+    ("all", [("127.0.0.1", "5002"), ("127.0.0.1", "2000")]),
+    ("backend", [("127.0.0.1", "5002")]),
+    ("sandbox", None),
+    ("frontend", None),
+])
+def test_the_start_that_runs_the_backend_asks_for_what_the_examples_need(monkeypatch, server, expected):
+    """Once the backend answers, which puts the examples in place, and the
+    sandbox when this start runs it too, which looks through the weights'
+    folder as it starts."""
+    waits_for = []
+    steps, _servers, code = _start(monkeypatch, must_build=False, server=server, waits_for=waits_for)
+
+    assert code == 0
+    assert steps.count(LAST) == (0 if expected is None else 1), steps
+    assert waits_for == (expected or [])
 
 
 def test_the_servers_start_with_the_open_files_limit_raised(monkeypatch):

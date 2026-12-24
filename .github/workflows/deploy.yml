@@ -242,8 +242,9 @@ jobs:
             download_args=', "--discovery-max-download-mb", "2048"'
           fi
           # The weights model packages fetch, when this release reads them:
-          # one host folder both stacks mount, where the server downloads a
-          # model's weights the first time a node runs it (DEPLOYMENT.md).
+          # one host folder both stacks mount, where the server downloads the
+          # weights of the examples' models once it is up, and any other
+          # model's the first time a node runs it (DEPLOYMENT.md).
           # The server runs as root in the container, so the folder is
           # root's: every account reads it, and no other writes it, since
           # isolated node code reads the weights there in place. It is given
@@ -388,10 +389,10 @@ jobs:
           SITE
           printf '    command: ["--backend-url", "/api", "--exec-memory-mb", "24576"%s%s%s%s%s%s%s%s%s]\n' "$llm_args" "$search_args" "$weights_args" "$cache_args" "$download_args" "$guest_args" "$monitor_args" "$mounts_args" "$processes_args" >> "$site"
           # Curio's binds: the weights folder both stacks share, which the
-          # server writes as it downloads a model's weights on first use, this
-          # stack's monitor folder, and this stack's bucket mounts, read-only
-          # and rslave. Each replaces an overlay's bind of the same target
-          # whole, so each is written in full.
+          # server writes as it downloads a model's weights, this stack's
+          # monitor folder, and this stack's bucket mounts, read-only and
+          # rslave. Each replaces an overlay's bind of the same target whole,
+          # so each is written in full.
           curio_volumes=""
           if [ -n "$weights_args" ]; then
             curio_volumes='"/srv/curio-model-weights:/model-weights"'

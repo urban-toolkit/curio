@@ -2081,6 +2081,18 @@ def test_the_model_weights_dir_flag_is_resolved_and_read_by_the_backend(tmp_path
     assert _model_weights_dir() == (tmp_path / "weights").resolve()
 
 
+def test_a_weights_folder_that_is_not_there_is_warned_of_but_on_a_start_that_fills_it(tmp_path, caplog):
+    """So a mistyped ``--model-weights-dir`` shows. A start with the examples
+    downloads their models into it, and says into which folder."""
+    folder = tmp_path / "weights"
+
+    set_environment_variables(**BASE, model_weights_dir=str(folder), with_examples=True)
+    assert "--model-weights-dir" not in caplog.text
+
+    set_environment_variables(**BASE, model_weights_dir=str(folder))
+    assert f"--model-weights-dir {folder.resolve()} is not a directory yet" in caplog.text
+
+
 def _monitor_folder():
     from utk_curio.backend.app.monitor import history
 

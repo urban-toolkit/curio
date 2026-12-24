@@ -108,6 +108,9 @@ What a deployment should know:
   URLs a dataset, a job or the audit log records never hold it.
 - **Hugging Face models** download up to 2 GB each, from the Hub's file
   storage after a redirect, through the same policy.
+- **A start downloads the weights of the examples' models** this server does
+  not have, about 4 GB from Hugging Face and figshare, through the same policy
+  ([Model weights a package fetches](#model-weights-a-package-fetches)).
 - **A download, or a table added from a bucket,** takes one file of up to
   `--discovery-max-download-mb` (1024 by default). **Cache files** copies a
   bucket collection's files one at a time, each of up to
@@ -323,33 +326,42 @@ repository in the Discovery Catalog. The manifest format is in
 
 A model package whose manifest has a `model.fetch` block ships without its
 weights ([MODEL-CATALOG.md § The manifest](MODEL-CATALOG.md#6-the-manifest)).
-The first time a node runs the model, the server downloads them with no
-token, from the repository and commit the block names, or from the URL it
-names for each file, each request and each redirect through the address
-policy of [Outbound requests](#outbound-requests). It checks each file against
-the digest the manifest names, a file a URL names by the size the manifest
-names first, before it places the file where a node reads it; a file that does
-not match is never placed. A file a URL names downloads up to that size, and
-the files a block names by URL add up to 2 GiB at most. The node runs once
-they are in place, and later runs read them there.
+The server downloads them the first time a node runs the model. Those of the
+models the examples run, SAM 3 and Tile2Net, it downloads as it starts, since
+`docker-compose.deploy.yml` passes `--with-examples`: Curio serves while they
+come, and its log marks each line about them `[Examples]`. A model that would
+leave less than 2 GB of the disk free, or whose download fails, is left for
+the first run that needs it.
+
+They download with no token, from the repository and commit the block names,
+or from the URL it names for each file, each request and each redirect
+through the address policy of [Outbound requests](#outbound-requests). The
+server checks each file against the digest the manifest names, a file a URL
+names by the size the manifest names first, before it places the file where a
+node reads it; a file that does not match is never placed. A file a URL names
+downloads up to that size, and the files a block names by URL add up to 2 GiB
+at most. The node runs once they are in place, and later runs read them there.
 Until then the model's details in the Model Catalog say *Downloads on first
 use*. SAM 3's 3.4 GB come from an identical copy of Meta's files, and
 Tile2Net's 578 MB from its authors' figshare, `ndownloader.figshare.com`,
 which today redirects to figshare's storage on
 `44c1cec316ec56bca76dfd65d2882b20.r2.cloudflarestorage.com`, a host that may
-change. While they download, the node says which file comes and how far it has come. A download
-a restart cut, such as a deploy's, goes on from where it stopped the next time
-a node needs the model, and the whole file is checked.
+change. A node that needs them while they download waits, and says how far they
+have come. A download a restart cut, such as a deploy's, goes on from where it
+stopped, at the next start or the next time a node needs the model, and the
+whole file is checked.
 
 Each placed file is stamped with its digest, in `.<file>.digest` beside it,
 and is in place only while its stamp names the digest the manifest names. So
-a later Curio whose manifest names other files downloads them the first time
-a node runs the model on it, and a file placed with no stamp, by hand or by
-an older Curio, is checked once: stamped when it matches, downloaded again
-when it does not.
+a later Curio whose manifest names other files downloads them in turn, and a
+file placed with no stamp, by hand or by an older Curio, is checked once:
+stamped when it matches, downloaded again when it does not.
 
-Under `--model-weights-dir`, each set of a package's weights has a folder of
-its own, `<dir>/<package id>@<major>/<key>/models/<name>/`, its key the
+`docker-compose.deploy.yml` mounts the checkout's `model-weights/` at
+`/model-weights` and passes `--model-weights-dir /model-weights`, so the
+weights go to a folder a recreated container finds again, which isolated node
+code reads in place. Each set of a package's weights has a folder of its own
+in it, `<dir>/<package id>@<major>/<key>/models/<name>/`, its key the
 revision the block names or, for files the block names by URL, 40 hexadecimal
 digits of a digest of their names, sizes and digests. Stacks that share the
 folder and run different versions of a package keep their own files, and
@@ -357,16 +369,7 @@ stacks on the same version share one download. A file that two keys' blocks
 name with one digest is linked into the second one's folder, not downloaded
 again. A key's folder that no stack reads any more can be removed by hand.
 
-1. Pass `--model-weights-dir` to `curio.py start`, so the weights go to a
-   folder of their own, which isolated node code reads in place.
-   `docker-compose.deploy.yml` mounts the checkout's `model-weights/` at
-   `/model-weights`, so add to the `command` in `docker-compose.site.yml`:
-
-   ```yaml
-       command: ["--backend-url", "https://lab-name.your-uni.edu/curio/api", "--base-path", "/curio", "--exec-memory-mb", "24576", "--model-weights-dir", "/model-weights"]
-   ```
-
-   To keep the weights in another host folder, such as one that two stacks
+1. To keep the weights in another host folder, such as one that two stacks
    share, mount it there in `docker-compose.site.yml`:
 
    ```yaml
@@ -429,7 +432,7 @@ commas between them. To give every guest SAM 3, add to the `command` in
 `docker-compose.site.yml`:
 
 ```yaml
-    command: ["--backend-url", "https://lab-name.your-uni.edu/curio/api", "--base-path", "/curio", "--exec-memory-mb", "24576", "--model-weights-dir", "/model-weights", "--guest-packages", "model.curio.sam3@1"]
+    command: ["--backend-url", "https://lab-name.your-uni.edu/curio/api", "--base-path", "/curio", "--exec-memory-mb", "24576", "--guest-packages", "model.curio.sam3@1"]
 ```
 
 - Each start adds the packages, with the packages they need, to the shared
@@ -791,7 +794,7 @@ To give both stacks an LLM endpoint of their own (the **Curio** rows and Curio's
 
 Without both secrets, the deploy removes `.secrets/llm-endpoint` and the stack has no endpoint of its own.
 
-Both stacks mount `/srv/curio-model-weights` at `/model-weights` and start with `--model-weights-dir /model-weights`, so a model's weights download there once for each set of files its `model.fetch` names, on the first node that runs it on either stack, into a folder of that set's key: a stack on another version of the package never downloads over the other's ([Model weights a package fetches](#model-weights-a-package-fetches)). Each deploy gives the folder to root, the account both containers' servers run as, readable by every account and writable by no other.
+Both stacks mount `/srv/curio-model-weights` at `/model-weights` and start with `--model-weights-dir /model-weights`, so a model's weights download there once for each set of files its `model.fetch` names, at a start of either stack for a model the examples run and on the first node that runs any other, into a folder of that set's key: a stack on another version of the package never downloads over the other's ([Model weights a package fetches](#model-weights-a-package-fetches)). Each deploy gives the folder to root, the account both containers' servers run as, readable by every account and writable by no other.
 
 Each stack keeps the [monitor page](#the-monitor-page)'s histories across deploys, in a folder of its own outside its checkout, `/srv/curio-monitor/dev` or `/srv/curio-monitor/stable`, which Docker makes, mounted at `/monitor` and named with `--monitor-dir /monitor`.
 
@@ -1048,7 +1051,7 @@ flooding it cannot push real errors out of the log.
 | The stack does not start, and Docker's error names `writable-cgroups` | Docker Engine is older than 28. Upgrade it. |
 | A node that imports torch fails with `failed to map segment from shared object` | Its nodes run under the address-space cap (**Node memory** on `/monitor`), and its memory budget is too small for PyTorch's CUDA libraries. Give the container writable cgroups, or pass `--exec-memory-mb 24576` in `docker-compose.site.yml`. |
 | `docker events` shows an `oom` event for the container, or a stopped container's `docker inspect` says `"OOMKilled": true` | A node used more than its memory budget and was stopped, with every process it started; the node's error says so. The container and its servers kept running. |
-| A node says *Curio could not download ..., a file of the weights of ...* | Its model's first run could not download the weights, for the reason the message gives. When the server cannot reach huggingface.co or the hosts its manifest's URLs name, or the repository asks for a token, fetch them ahead with the script the message names ([Model weights a package fetches](#model-weights-a-package-fetches)). |
+| A node, or a line of the log marked `[Examples]`, says *Curio could not download ..., a file of the weights of ...* | The model's weights could not be downloaded, for the reason the message gives. When the server cannot reach huggingface.co or the hosts its manifest's URLs name, or the repository asks for a token, fetch them ahead with the script the message names ([Model weights a package fetches](#model-weights-a-package-fetches)). |
 | A node says *Curio could not write the weights of ...* | The server cannot write the folder the weights download into: give the folder `--model-weights-dir` names to the container's root ([Model weights a package fetches](#model-weights-a-package-fetches)). |
 | `docker compose up` cannot start `bucket-mounts` | The host lacks one of the three things [Bucket mounts](#bucket-mounts) checks: `/dev/fuse`, a shared mount where the mounts live, or the loaded AppArmor profile. |
 | `/monitor` shows **Bucket mounts** *unavailable* | Curio's test of the mount service failed, for the reason the line gives. Recent errors holds the details, and `docker compose logs bucket-mounts` the service's side. |

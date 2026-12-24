@@ -242,4 +242,6 @@ HEALTHCHECK --start-period=180s --interval=30s --timeout=60s --retries=20 CMD \
 # The frontend listens on --frontend-host (localhost by default), and the port
 # Docker publishes reaches only the container's own address, so it asks for
 # 0.0.0.0, as the backend does.
-CMD ["python", "curio.py", "start", "all", "--backend-host", "0.0.0.0", "--backend-port", "5002", "--frontend-host", "0.0.0.0", "--sandbox-port", "2000", "--with-examples"]
+# The weights of the examples' models download into .curio, which
+# docker-compose.yml mounts from the host, so the next container finds them.
+CMD ["python", "curio.py", "start", "all", "--backend-host", "0.0.0.0", "--backend-port", "5002", "--frontend-host", "0.0.0.0", "--sandbox-port", "2000", "--with-examples", "--model-weights-dir", "/app/.curio/model-weights"]

@@ -18,14 +18,14 @@ package's entry folder, or under the folder ``curio.py start
   model's and reads in place.
 - The first use: one download, each file checked against its digest, with no
   token and an idle timeout, before the sandbox is asked to run the node; a
-  second use reads them in place; two first uses download once; a file that
-  does not match, a cut download, a gated or gone source, an address the
-  egress policy refuses and a folder Curio cannot write each place nothing
-  and fail the node's run, saying what failed and naming the script; an
-  agent's run of the node fails alike. A cut download keeps what came, and
-  the next use goes on from it, checking the whole file, or downloads the
-  file again whole when that does not match; each download says how far it
-  has come.
+  second use reads them in place; two first uses download once, the one that
+  waits saying how much is here; a file that does not match, a cut download,
+  a gated or gone source, an address the egress policy refuses and a folder
+  Curio cannot write each place nothing and fail the node's run, saying what
+  failed and naming the script; an agent's run of the node fails alike. A
+  cut download keeps what came, and the next use goes on from it, checking
+  the whole file, or downloads the file again whole when that does not
+  match; each download says how far it has come.
 - Stamps: each placed file's digest beside it, the same from the first use
   and from the script; a later version that names other digests downloads
   those files again, in a folder of its revision, so two stacks that share
@@ -677,6 +677,45 @@ def test_two_first_uses_download_once(catalog, monkeypatch):
     assert hugging_face.urls == _urls()
     assert results == [{PACKAGE_ID: str((catalog / DIR).resolve())}] * 2
     assert {name: (catalog / DIR / ENTRY / name).read_bytes() for name in FILES} == FILES
+
+
+def test_a_first_use_that_waits_for_anothers_says_how_much_of_the_weights_is_here(catalog, monkeypatch):
+    """Such as a node run while a start downloads the weights of the examples'
+    models: of all their files together, from the first word to the last."""
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
+    from utk_curio.backend.app.packages.service import resolve_model_dirs
+
+    config_is_here, go_on = threading.Event(), threading.Event()
+
+    def hold(url):
+        if url.endswith("model.safetensors"):
+            config_is_here.set()
+            assert go_on.wait(30)
+
+    hugging_face = _hugging_face(monkeypatch, before=hold)
+    monkeypatch.setattr(left_out_files, "LOOK_S", 0.01)
+    _add("guest", catalog)
+    seen = []
+
+    def report(progress):
+        seen.append(progress)
+        go_on.set()
+
+    first = threading.Thread(target=resolve_model_dirs, args=("guest", [PACKAGE_ID]))
+    first.start()
+    try:
+        assert config_is_here.wait(30)
+        with left_out_files.reporting(report):
+            resolve_model_dirs("guest", [PACKAGE_ID])
+    finally:
+        go_on.set()
+        first.join(30)
+
+    assert hugging_face.urls == _urls()
+    assert seen, "the first use waited and said nothing"
+    assert (seen[0].done, seen[0].total) == (len(CONFIG), len(CONFIG) + len(WEIGHTS))
+    assert seen[0].message.startswith(f"Downloading the weights of {PACKAGE_ID}: "), seen[0].message
+    assert [progress.done for progress in seen] == sorted(progress.done for progress in seen), seen
 
 
 def _failed_first_use(catalog) -> str:

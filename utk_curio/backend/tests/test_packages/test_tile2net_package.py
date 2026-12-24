@@ -558,8 +558,8 @@ def test_a_map_draws_every_area_a_run_hands_on(t2n, seg, tmp_path, monkeypatch):
 def test_an_area_that_crosses_itself_in_degrees_fails_no_run(t2n):
     """Tile2Net's steps can draw an area that touches itself at a point. It is
     valid in metres and can cross itself in degrees, by a billionth of a square
-    metre, and GEOS rounds no such area: this one, which those steps drew from
-    noise, failed a run as it ended. It comes whole, and a map draws it."""
+    metre, and GEOS refuses to round some of those: this one, which those steps
+    drew from noise, failed a run as it ended. It comes whole, and a map draws it."""
     import geopandas as gpd
     from shapely.geometry import Polygon
 
