@@ -9,7 +9,6 @@ import { ThemeProvider } from "@mui/material/styles";
 import { curioMuiTheme } from "./styles/muiTheme";
 import { remeasureWhenTheCodeFontLoads } from "./styles/fontTokens";
 import {
-  BrowserRouter,
   Routes,
   Route,
   Navigate,
@@ -96,8 +95,8 @@ import ModelCatalogBrowse from "./pages/models/ModelCatalogBrowse";
 import ScenarioCatalogBrowse from "./pages/scenarios/ScenarioCatalogBrowse";
 import { DataflowProviders } from "./components/DataflowProviders";
 import DashboardPage from "./pages/dashboard/DashboardPage";
+import { PageRouter } from "./standalone/PageRouter";
 import { SHARE_UUID_RE } from "./utils/shareLinks";
-import { basePath } from "./utils/basePath";
 import { backendUrl } from "./utils/backendUrl";
 import MonitorPage from "./pages/monitor/MonitorPage";
 import SettingsPage from "./pages/settings/SettingsPage";
@@ -150,7 +149,7 @@ const ProjectsRoute: React.FC = () => {
 
 const App: React.FC = () => {
   return (
-    <BrowserRouter basename={basePath() || undefined}>
+    <PageRouter>
       <BackendHealthBanner>
         <ToastProvider>
             <ReactFlowProvider>
@@ -259,7 +258,7 @@ const App: React.FC = () => {
             </ReactFlowProvider>
         </ToastProvider>
       </BackendHealthBanner>
-    </BrowserRouter>
+    </PageRouter>
   );
 };
 

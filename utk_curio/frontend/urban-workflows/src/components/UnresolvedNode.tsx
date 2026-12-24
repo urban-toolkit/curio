@@ -216,9 +216,9 @@ export function UnresolvedNode({
   const { viewerMode, packages } = useFlowContext();
   const role = canvasRole(viewerMode, useCollab());
   const hostedGuest = useHostedGuest();
-  // A page served with its data, a dashboard's or the canvas it goes on to,
-  // draws the packages it was served with until it is loaded again: one brought
-  // to the account would not reach its nodes.
+  // A dashboard's page served with its data draws the packages it was served
+  // with until it is loaded again: one brought to the account would not reach
+  // its nodes.
   const servedAlone = isStandaloneDashboard();
   // Who brings a package to this dataflow: its owner, and an invited editor,
   // whose Add asks the owner, which it has no use for once the dataflow lists

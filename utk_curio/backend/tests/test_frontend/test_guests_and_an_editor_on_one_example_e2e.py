@@ -47,22 +47,27 @@ import time
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlparse, urlsplit
 
+import pytest
 from playwright.sync_api import expect
 
 from .utils import (
+    accept_confirm_dialog,
     allow_guest_login_env,
     api_json,
     auth_enabled_env,
     install_session_cookie,
     named_dataflow,
     node_locator,
+    project_card,
     read_node_code,
     run_node_and_wait,
     serve_built_frontend,
     set_node_code,
     stub_db_login,
+    stub_db_user,
     wait_for_changes_kept,
     wait_for_node_code,
+    wait_for_projects_page,
 )
 
 NODE = "one-example-trees"
@@ -73,6 +78,10 @@ OWNERS = "return 20  # the owner's count\n"
 EDITORS = "return 21  # the editor's count\n"
 OWNER, EDITOR = "one_example_owner_e2e", "one_example_editor_e2e"
 NAME = "One example"
+
+#: Someone with only the owner's link, and the dataflow they have themselves.
+PASSER_BY = "one_example_passer_by_e2e"
+OWN_NAME, OWN_NODE = "A dataflow of my own", "my-own-trees"
 
 #: The pinned Data Pool of the dashboards' example, which shows what NODE makes.
 POOL = "one-example-pool"
@@ -103,13 +112,13 @@ def _home_only(path: str) -> bool:
     return path == "/api/monitor" or path.startswith("/api/monitor/")
 
 
-def _spec() -> dict:
+def _spec(name: str = NAME, node: str = NODE) -> dict:
     return {
-        "name": NAME,
+        "name": name,
         "dataflow": {
-            "name": NAME,
+            "name": name,
             "nodes": [{
-                "id": NODE, "type": "curio.builtin/python-computation", "x": 0, "y": 0,
+                "id": node, "type": "curio.builtin/python-computation", "x": 0, "y": 0,
                 "content": ORIGINAL, "title": "Street trees",
             }],
             "edges": [],
@@ -144,11 +153,11 @@ class _Tab:
         self.page.goto(f"{base}/dataflow/{dataflow}", timeout=120000)
         self.joined(role)
 
-    def joined(self, role: str) -> None:
-        """Wait until the canvas on this tab shows the example's node and its
-        room names this tab *role*, with the canvas bound to the doc it
-        joined."""
-        node_locator(self.page, NODE).wait_for(timeout=30000)
+    def joined(self, role: str, node: str = NODE) -> None:
+        """Wait until the canvas on this tab shows *node*, by default the
+        example's, and its room names this tab *role*, with the canvas bound
+        to the doc it joined."""
+        node_locator(self.page, node).wait_for(timeout=30000)
         try:
             self.page.locator(f'[data-curio-room-role="{role}"]').wait_for(state="attached", timeout=30000)
             self.page.wait_for_function("() => !!window.__curio_awareness", timeout=30000)
@@ -687,20 +696,38 @@ def test_each_hosted_guests_dashboard_of_one_example_names_its_copy_and_runs_on_
 # The canvas a served dashboard's Open dataflow goes on to
 # ---------------------------------------------------------------------------
 
-def _opens_the_dataflow_from_its_served_dashboard(tab: _Tab, hosted_pages: str, example: str, role: str) -> None:
+def _opens_its_served_dashboard(tab: _Tab, hosted_pages: str, example: str) -> None:
     """*tab* opens *example*'s dashboard as the hosted stacks serve it, with
-    its data, which the page server builds for the tab's sign-in, waits for
-    the pool its run on open fills, then follows the dashboard's Open
-    dataflow to the canvas, in the same page, and waits until the canvas's
-    room names the tab *role*, with the canvas bound to the doc it joined."""
+    its data, which the page server builds for the tab's sign-in, and waits
+    for the pool its run on open fills."""
     tab.page.goto(f"{hosted_pages}/dashboard/{example}", timeout=120000)
+    _shows_the_served_dashboard(tab)
+
+
+def _shows_the_served_dashboard(tab: _Tab) -> None:
+    """The page on *tab* is a dashboard served with its data, and its pool
+    shows the rows."""
     assert _served_with_its_data(tab.page), (
         "the page server, started as the hosted stacks start it, served the dashboard without its data"
     )
-    opens = tab.page.get_by_test_id("open-dataflow-link")
-    opens.wait_for(state="visible", timeout=45000)
+    tab.page.get_by_test_id("open-dataflow-link").wait_for(state="visible", timeout=45000)
     _shows_rows(tab.page, 3)
-    opens.click()
+
+
+def _opens_the_dataflow_from_its_served_dashboard(
+    tab: _Tab, hosted_pages: str, example: str, role: str, *, unsaved_layout: bool = False,
+) -> None:
+    """*tab* opens *example*'s served dashboard, then follows its Open
+    dataflow to the canvas, a page of its own, and waits until the canvas's
+    room names the tab *role*, with the canvas bound to the doc it joined.
+    With *unsaved_layout* it first moves the pool's tile, and discards that
+    layout when the dashboard asks."""
+    _opens_its_served_dashboard(tab, hosted_pages, example)
+    if unsaved_layout:
+        _moves_the_pools_tile(tab.page)
+    tab.page.get_by_test_id("open-dataflow-link").click()
+    if unsaved_layout:
+        accept_confirm_dialog(tab.page, title="Discard unsaved layout?", button="Discard and continue")
     tab.page.wait_for_url(f"**/dataflow/{example}", timeout=30000)
     try:
         tab.joined(role)
@@ -708,6 +735,66 @@ def _opens_the_dataflow_from_its_served_dashboard(tab: _Tab, hosted_pages: str, 
         query = _route()[1]
         asked = [parse_qs(urlparse(url).query).get(query) for url in tab.sockets if "/socket.io/" in url]
         raise AssertionError(f"{exc}; the tab's sockets named {asked}") from exc
+
+
+def _moves_the_pools_tile(page) -> None:
+    """Unlock the layout of the dashboard on *page* and drag the pool's tile
+    away by its title band, which leaves the layout unsaved."""
+    page.get_by_test_id("edit-layout-btn").click()
+    page.get_by_test_id("save-layout-btn").wait_for(state="visible", timeout=15000)
+    band = node_locator(page, POOL).locator(".curio-dashboard-tile-handle").first.bounding_box()
+    assert band, "the pool's tile has no title band to grab"
+    x, y = band["x"] + band["width"] / 2, band["y"] + band["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 140, y + 70, steps=10)
+    page.mouse.up()
+
+
+#: What the top bar offers someone signed in, but on a dashboard served with
+#: its data.
+IN_THE_BAR = ["Monitor", "API Settings", "Sign out"]
+
+
+def _bar(page) -> dict:
+    """Who the top bar of *page* names, and what of IN_THE_BAR it has."""
+    bar = page.locator('header[data-curio-menu-bar="true"]')
+    names = bar.get_by_test_id("user-menu").locator("span").all_inner_texts()
+    return {
+        "named": names[0] if names else None,
+        "in its bar": [text for text in IN_THE_BAR if bar.get_by_text(text, exact=True).count()],
+    }
+
+
+def _canvas(tab: _Tab) -> dict:
+    """What the canvas on *tab* is to the person: who it names, what its bar
+    offers, whether it is read-only, where its plays ran, and whether the
+    page holds the data of the dashboard it was opened from."""
+    page = tab.page
+    played = "in the browser" if tab.sent_to("/processPythonCode") else None
+    return {
+        **_bar(page),
+        "read-only": page.get_by_test_id("shared-view-banner").count() == 1,
+        "its plays ran": "on the server" if tab.followed_a_run() else played,
+        "holds the dashboard's data": _served_with_its_data(page),
+    }
+
+
+def _comes_to(page, read, expected, what: str) -> None:
+    """*read* answers *expected*, asked again for 20 seconds at most."""
+    deadline = time.time() + 20
+    while (seen := read()) != expected and time.time() < deadline:
+        page.wait_for_timeout(250)
+    assert seen == expected, f"{what}: {seen}, not {expected}"
+
+
+def _the_owners_dataflow(backend: str) -> tuple[str, str]:
+    """The owner's own dataflow of the dashboards' example, and the owner's
+    sign-in."""
+    owners = stub_db_user(
+        backend, username=OWNER, name="Owner", project_name=NAME, project_spec=_dashboard_spec(),
+    )
+    return owners["project"]["id"], owners["token"]
 
 
 def _the_local_guests_canvas_from_its_served_dashboard(
@@ -729,10 +816,10 @@ def test_a_hosted_guests_canvas_opened_from_its_served_dashboard_names_its_copy_
 ):
     """A hosted guest, signed in, opens its dashboard of an example as the
     hosted stacks serve it, with its data, which the page server built for
-    the guest's sign-in, then the dashboard's Open dataflow, which opens the
-    canvas in the same page, from the data the page holds and with no load
-    of its own. That canvas names the guest's own copy, as the data names it:
-    on every write, and in its room socket's query, and its socket joins the
+    the guest's sign-in, then the dashboard's Open dataflow, which loads the
+    canvas as a page of its own. That canvas names the guest's own copy, as
+    its load of the example answers and as the dashboard's data does: on
+    every write, and in its room socket's query, and its socket joins the
     copy's room as the guest's, on the process the copy's own id names, here
     not the example's. The guest has only looked, so the copy is not made.
 
@@ -761,3 +848,160 @@ def test_a_hosted_guests_canvas_opened_from_its_served_dashboard_names_its_copy_
     finally:
         for context in contexts:
             context.close()
+
+
+@pytest.fixture
+def people(browser):
+    """``people(who)`` is *who*'s own browser, a :class:`_Tab`. It stays open
+    until the test has ended, for the screenshot of a failure."""
+    contexts: list = []
+    yield lambda who: _Tab(browser, contexts, who)
+    for context in contexts:
+        context.close()
+
+
+@pytest.fixture
+def hosted_pages(app_frontend, current_server, monkeypatch) -> str:
+    """Where a dashboard's page is served as the hosted stacks serve it."""
+    return _served_as_the_hosted_stacks_serve_it(app_frontend.base_url, current_server, monkeypatch)
+
+
+@pytest.mark.accounts
+def test_the_owners_canvas_opened_from_the_served_dashboard_is_whole_and_only_the_dashboard_asks_first(
+    app_frontend, current_server, people, hosted_pages,
+):
+    """The owner moves a tile of the dashboard, follows its Open dataflow and
+    discards the layout in the dashboard's own dialog; the browser asks
+    nothing more as the page closes. The canvas is the one the dataflow's
+    own address opens: it names the owner, its bar has Monitor, API Settings
+    and Sign out, and its play is a run on the server."""
+    owner = people("the owner")
+    dataflow = stub_db_login(
+        owner.page, frontend_url=app_frontend.base_url, backend_url=current_server,
+        username=OWNER, name="Owner", project_name=NAME, project_spec=_dashboard_spec(),
+    )["project"]["id"]
+    asked: list[str] = []
+
+    def answer(dialog) -> None:
+        asked.append(dialog.type)
+        dialog.accept()
+
+    owner.page.on("dialog", answer)
+    _opens_the_dataflow_from_its_served_dashboard(owner, hosted_pages, dataflow, "owner", unsaved_layout=True)
+    run_node_and_wait(owner.page, NODE)
+
+    _comes_to(owner.page, lambda: _canvas(owner), {
+        "named": "Owner", "in its bar": IN_THE_BAR, "read-only": False,
+        "its plays ran": "on the server", "holds the dashboard's data": False,
+    }, "the owner's canvas")
+    assert asked == [], f"the browser asked too, as the dashboard closed: {asked}"
+
+
+@pytest.mark.accounts
+def test_an_editors_canvas_opened_from_the_served_dashboard_is_the_owners_dataflow_under_the_editors_name(
+    app_frontend, current_server, people, hosted_pages,
+):
+    """An editor the owner invited follows the dashboard's Open dataflow. The
+    canvas names the editor, who may change the dataflow, and a play there is
+    a run on the server. It makes no dataflow of the editor's own."""
+    base, backend = app_frontend.base_url, current_server
+    dataflow, owners = _the_owners_dataflow(backend)
+    editor = people("the editor")
+    token = stub_db_login(
+        editor.page, frontend_url=base, backend_url=backend, username=EDITOR, name="Editor",
+    )["token"]
+    api_json(f"{backend}/api/projects/{dataflow}/editors", owners, method="POST", payload={"username": EDITOR})
+
+    _opens_the_dataflow_from_its_served_dashboard(editor, hosted_pages, dataflow, "editor")
+    run_node_and_wait(editor.page, NODE)
+
+    _comes_to(editor.page, lambda: _canvas(editor), {
+        "named": "Editor", "in its bar": IN_THE_BAR, "read-only": False,
+        "its plays ran": "on the server", "holds the dashboard's data": False,
+    }, "the editor's canvas")
+    made = [project["id"] for project in api_json(f"{backend}/api/projects", token) if project["name"] == NAME]
+    assert made == [], f"the editor's play made dataflows of the editor's own: {made}"
+
+
+@pytest.mark.accounts
+def test_a_canvas_opened_from_someone_elses_served_dashboard_is_read_only_and_back_shows_the_dashboard(
+    app_frontend, current_server, people, hosted_pages,
+):
+    """Someone signed in who has only the link follows the dashboard's Open
+    dataflow. The canvas names them and is read-only. Back shows the
+    dashboard again, with its data and its rows."""
+    dataflow, _owners = _the_owners_dataflow(current_server)
+    passer_by = people("the passer-by")
+    stub_db_login(
+        passer_by.page, frontend_url=app_frontend.base_url, backend_url=current_server,
+        username=PASSER_BY, name="Passer-by",
+    )
+
+    _opens_the_dataflow_from_its_served_dashboard(passer_by, hosted_pages, dataflow, "watcher")
+
+    _comes_to(passer_by.page, lambda: _canvas(passer_by), {
+        "named": "Passer-by", "in its bar": IN_THE_BAR, "read-only": True,
+        "its plays ran": None, "holds the dashboard's data": False,
+    }, "the passer-by's canvas")
+    passer_by.page.go_back()
+    passer_by.page.wait_for_url(f"**/dashboard/{dataflow}", timeout=30000)
+    _shows_the_served_dashboard(passer_by)
+
+
+@pytest.mark.accounts
+def test_the_logo_of_someone_elses_served_dashboard_leads_to_ones_own_dataflows(
+    app_frontend, current_server, people, hosted_pages,
+):
+    """The logo of a served dashboard leads to Projects with its whole bar.
+    A dataflow opened there is that dataflow, with its own nodes, for its
+    owner to change, and its play is a run on the server."""
+    dataflow, _owners = _the_owners_dataflow(current_server)
+    passer_by = people("the passer-by")
+    page = passer_by.page
+    own = stub_db_login(
+        page, frontend_url=app_frontend.base_url, backend_url=current_server,
+        username=PASSER_BY, name="Passer-by", project_name=OWN_NAME, project_spec=_spec(OWN_NAME, OWN_NODE),
+    )["project"]["id"]
+
+    _opens_its_served_dashboard(passer_by, hosted_pages, dataflow)
+    page.locator('header[data-curio-menu-bar="true"] a[href="/projects"]').click()
+    page.wait_for_url("**/projects", timeout=30000)
+    wait_for_projects_page(page, timeout=30000)
+    _comes_to(page, lambda: _bar(page), {"named": "Passer-by", "in its bar": IN_THE_BAR}, "the bar of Projects")
+
+    card = project_card(page, OWN_NAME).first
+    card.wait_for(state="visible", timeout=30000)
+    card.click()
+    expect(page.locator("h2", has_text=OWN_NAME).first).to_be_visible(timeout=15000)
+    page.get_by_role("button", name="Open dataflow", exact=True).click()
+    page.wait_for_url(f"**/dataflow/{own}", timeout=30000)
+    passer_by.joined("owner", OWN_NODE)
+    expect(page.locator(".react-flow__node")).to_have_count(1)
+    run_node_and_wait(page, OWN_NODE)
+
+    _comes_to(page, lambda: _canvas(passer_by), {
+        "named": "Passer-by", "in its bar": IN_THE_BAR, "read-only": False,
+        "its plays ran": "on the server", "holds the dashboard's data": False,
+    }, "the canvas of the passer-by's own dataflow")
+
+
+@pytest.mark.accounts
+def test_a_visitor_with_no_sign_in_gets_a_copy_of_their_own_from_an_examples_served_dashboard(
+    current_server, people, hosted_pages,
+):
+    """A visitor with no sign-in opens an example's dashboard and follows its
+    Open dataflow, which signs them in as a hosted guest, as the dataflow's
+    own link does. The canvas is the guest's own copy, to change and to play
+    in the browser."""
+    assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
+    example = _example(current_server, True, _dashboard_spec())
+    visitor = people("the visitor")
+
+    _opens_the_dataflow_from_its_served_dashboard(visitor, hosted_pages, example, "owner")
+    run_node_and_wait(visitor.page, NODE)
+
+    _comes_to(visitor.page, lambda: _canvas(visitor), {
+        "named": "Shared Guest", "in its bar": IN_THE_BAR, "read-only": False,
+        "its plays ran": "in the browser", "holds the dashboard's data": False,
+    }, "the visitor's canvas")
+    visitor.names_its_copy(example, _own_copy(visitor, example))
