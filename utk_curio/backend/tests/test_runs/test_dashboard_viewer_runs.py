@@ -506,6 +506,64 @@ class TestRefusedValues:
         assert finished[0]["stderrTail"] == viewer.NO_KEYS_MESSAGE
 
 
+class TestAPageOpenedUnderAnotherSignIn:
+    """A dashboard's page names the dataflow it was opened on in every request,
+    a hosted guest's its own copy (``projects/visitor_copies.py``). Another tab
+    of the browser can sign in to an account, or sign out, while the page is
+    open."""
+
+    @pytest.mark.parametrize("signed_in", [True, False], ids=["an-account", "no-sign-in"])
+    def test_a_start_that_names_a_copy_its_sign_in_does_not_have_is_refused(
+        self, client, user_and_token, sandbox, saved, signed_in,
+    ):
+        """The copy is another sign-in's, so the start is not run as this
+        one's: nothing runs, and the answer says to load the page again."""
+        from utk_curio.backend.app.projects.visitor_copies import copy_id
+        from utk_curio.common.backend_processes import ROUTE_HEADER
+
+        _, token = user_and_token
+        pid = _create(client, token)
+
+        resp = client.post(
+            f"/api/projects/{pid}/dashboard/runs", data=json.dumps({"values": {"grid": {"period": "Month"}}}),
+            headers={
+                "Content-Type": "application/json", ROUTE_HEADER: copy_id("a-hosted-guests-sign-in", pid),
+                **(_auth(token) if signed_in else {}),
+            },
+        )
+
+        body = resp.get_json()
+        assert (resp.status_code, body.get("code")) == (409, "opened-as-another"), body.get("error")
+        assert "another sign-in" in body["error"] and "Load it again" in body["error"]
+        assert sandbox.runs == []
+
+    @pytest.mark.parametrize("signed_in, named", [(True, True), (False, True), (False, False)],
+                             ids=["its-owner", "its-owner-signed-out-elsewhere", "naming-none"])
+    def test_a_start_that_names_the_dashboards_own_dataflow_or_none_runs(
+        self, client, user_and_token, sandbox, saved, signed_in, named,
+    ):
+        """The page of the dataflow's owner names the dataflow itself, as it
+        does for anyone who opens its link: once another tab signs out, its
+        start is a visitor's who sends no sign-in. A program that asks for the
+        run names no dataflow."""
+        from utk_curio.common.backend_processes import ROUTE_HEADER
+
+        _, token = user_and_token
+        pid = _create(client, token)
+
+        resp = client.post(
+            f"/api/projects/{pid}/dashboard/runs", data=json.dumps({"values": {"grid": {"period": "Month"}}}),
+            headers={
+                "Content-Type": "application/json", **({ROUTE_HEADER: pid} if named else {}),
+                **(_auth(token) if signed_in else {}),
+            },
+        )
+
+        assert resp.status_code == 202, resp.get_data(as_text=True)
+        _wait(resp.get_json()["runId"])
+        assert [node for node, _ in sandbox.runs] == ["grid"]
+
+
 class TestNothingIsSaved:
     def test_the_spec_manifest_catalog_runs_and_journal_are_untouched(self, client, db, user_and_token, sandbox, saved, monkeypatch):
         from utk_curio.backend.app.projects import storage

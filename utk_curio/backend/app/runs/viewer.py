@@ -150,6 +150,9 @@ _CONTRACT = shared_constants.read("dashboardRuns")
 READ_ONLY_WIDGET_KINDS = frozenset(_CONTRACT["readOnlyWidgetKinds"])
 #: The header a tab sends its run's token in.
 RUN_TOKEN_HEADER = _CONTRACT["runTokenHeader"]
+#: The code of a start's refusal when its page was opened under another
+#: sign-in, by which the page loads itself again.
+OPENED_AS_ANOTHER = _CONTRACT["openedAsAnother"]
 
 REGISTRY = JobRegistry(
     name="dashboard-run",

@@ -95,6 +95,11 @@ export interface EmbeddedDashboard {
   copy_id?: string | null;
   /** Whether the page was asked for with no sign-in (`utils/authApi.ts`, `getToken`). */
   signed_out?: boolean;
+  /**
+   * Whether the page is a hosted guest's own: of their copy of an example, or
+   * of a new dataflow of theirs (`utils/authApi.ts`, `getToken`).
+   */
+  hosted_guest?: boolean;
 }
 
 const PAYLOAD_ELEMENT_ID = "curio-dashboard-payload";

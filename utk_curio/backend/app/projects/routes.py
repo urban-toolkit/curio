@@ -447,6 +447,12 @@ def get_dashboard_payload(project_id: str):
     page sends none for as long as it is open (``src/utils/authApi.ts``,
     ``getToken``): another tab can sign its visitor in as a hosted guest
     meanwhile, whose copy the page does not name.
+
+    ``hosted_guest`` is whether the page is a hosted guest's own: of their
+    copy of an example, made or not yet, or of a new dataflow of theirs. Such
+    a page goes on sending that guest's sign-in, which alone opens what it
+    shows, until it is over: another tab can sign its visitor in to an account
+    meanwhile. A guest's page of an account's dataflow is as anyone's.
     """
     from utk_curio.backend.app.projects.dashboard_payload import (
         DashboardCannotBeStandaloneError,
@@ -483,6 +489,7 @@ def get_dashboard_payload(project_id: str):
     except ProjectError as exc:
         return _error(str(exc), exc.status)
     payload["signed_out"] = get_current_token() is None
+    payload["hosted_guest"] = bool(payload["copy_id"]) or visitor_copies.dashboard_new(project_id) is not None
 
     # Not jsonify, which sorts every key: the payload puts each embedded
     # frame's columns back in the frame's own order (#1166), and sorting them

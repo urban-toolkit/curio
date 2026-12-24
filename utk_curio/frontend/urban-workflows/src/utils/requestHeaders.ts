@@ -6,7 +6,9 @@
  * owns that dataflow (`cli/backend_group.py`), where its room, its doc, its
  * runs and its agents are kept, a request whose path names no dataflow too:
  * a run's `/api/runs/<run>`, `/processPythonCode`, `/storeOutput`,
- * `/nodeRuntime`. With one process the header changes nothing.
+ * `/nodeRuntime`. With one process the header routes nothing. A dashboard's
+ * start is refused when it names another dataflow than its sign-in's page
+ * would (`runs/viewer_routes.py`).
  *
  * The page's dataflow is the one its route names, the canvas's
  * (`/dataflow/<id>`) or the dashboard's (`/dashboard/<id>`), even while the

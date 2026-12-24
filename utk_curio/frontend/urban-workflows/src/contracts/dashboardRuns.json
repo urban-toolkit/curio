@@ -1,4 +1,5 @@
 {
   "readOnlyWidgetKinds": ["text", "text-list", "file", "dataset"],
-  "runTokenHeader": "X-Curio-Run-Token"
+  "runTokenHeader": "X-Curio-Run-Token",
+  "openedAsAnother": "opened-as-another"
 }

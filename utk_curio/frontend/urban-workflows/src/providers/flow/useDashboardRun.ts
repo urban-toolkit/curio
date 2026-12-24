@@ -19,6 +19,10 @@
 // token, which runs the steps below on that. A node that cannot run here, as
 // without WebGPU, shows why, and the nodes and tiles below say which step
 // could not run (`stopped`).
+//
+// A start the server refuses because another tab of the browser signed in or
+// out since the page opened loads the page again, its tiles computing until it
+// does (standalone/signInElsewhere.ts).
 import React, { useEffect, useRef, useState } from "react";
 import type { ReactFlowInstance } from "reactflow";
 import type { useToastContext } from "../ToastProvider";
@@ -28,6 +32,7 @@ import { forgetDashboardMedia } from "../../services/runs/dashboardMedia";
 import {
     askPage, forgetPageSteps, keepPageResult, pageResultNotKept, whyNotKept,
 } from "../../services/runs/dashboardRunSteps";
+import { loadsAgainFor, startTaken } from "../../standalone/signInElsewhere";
 import { dashboardSourceNodeIds } from "../../utils/dashboardLayout";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
 import { dashboardValues, type DashboardValues } from "../../utils/widgets/dashboardControls";
@@ -265,6 +270,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             run.controller.abort();
             follow(projectId, next.runId, next.token, run.values, pageOutputs);
         } catch (err: any) {
+            if (loadsAgainFor(err, projectId)) return;
             const unfinished = err?.message || "This dashboard could not finish its run.";
             showToast(unfinished, "error");
             setStopped(unfinished);
@@ -355,6 +361,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         try {
             started = await dashboardRunsApi.start(projectId, values);
         } catch (err: any) {
+            if (loadsAgainFor(err, projectId)) return;
             const refused = err?.message || "This dashboard could not run.";
             setActive(false);
             setStopped(refused);
@@ -363,6 +370,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         } finally {
             startingRef.current = false;
         }
+        startTaken(projectId);
         // A node this change does not reach shows its saved output again.
         const planned = new Set(started.nodeIds ?? []);
         restoreSaved([...changedRef.current].filter((nodeId) => !planned.has(nodeId)));
