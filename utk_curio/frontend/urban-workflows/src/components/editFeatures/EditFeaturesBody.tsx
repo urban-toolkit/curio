@@ -46,7 +46,7 @@ import { readAutkInput, autkSourcesFrom } from "../../utils/autkInput";
 import { readableBuildingFeatures } from "../../utils/buildingHeight";
 import type { GrammarFrame } from "../../utils/grammarInput";
 import { codeEditRevision, subscribeToCodeEdits } from "../../utils/references/codeEdits";
-import type { SelectionId } from "../../utils/references/selectionTags";
+import { holdsSelection, type SelectionId } from "../../utils/references/selectionTags";
 import { applyEdits, type EditCounts } from "../../utils/editFeatures/applyEdits";
 import {
   defaultKey,
@@ -279,14 +279,17 @@ export function EditFeaturesBody({
   const removePickedRef = useRef<(() => boolean) | null>(null);
 
   // What the node selects, sent once for each change: the interaction edges
-  // carry it to the maps, which light it up.
+  // carry it to the maps, which light it up. That it selects nothing goes out
+  // only after it selected something, and with no *details*, no click on
+  // nothing, at priority 0, as a selection nobody made: it clears what the
+  // node lit, and what another view lit since stays (`staysNewest`,
+  // providers/flow/interactionRoutes).
   const sentRef = useRef<string | null>(null);
   const lastSentRef = useRef<Record<string, any> | null>(null);
   const sendSelection = (details: Record<string, any> | null) => {
-    // Nothing selected: what the maps lit up last is cleared, once.
-    const last = lastSentRef.current?.[EDIT_SELECTION];
-    const next = details ?? (last && (last.data?.length ?? 0) > 0 ? { [EDIT_SELECTION]: { ...last, type: VisInteractionType.UNDETERMINED, data: [] } } : null);
-    if (!next) return;
+    const last = lastSentRef.current;
+    if (!holdsSelection(details) && !holdsSelection(last)) return;
+    const next = details ?? { [EDIT_SELECTION]: { ...last![EDIT_SELECTION], type: VisInteractionType.UNDETERMINED, data: [], priority: 0 } };
     const text = JSON.stringify(next);
     if (text === sentRef.current) return;
     sentRef.current = text;

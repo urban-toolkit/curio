@@ -758,11 +758,14 @@ export const useAutkGrammarBehavior = (
     /** The index of the map the Map Editor node edits among *panes*: the map its edge names, else the first. */
     const editIndexOf = (panes: ViewPanes | null): number => Math.max(mapIndexOf(panes, editViewRef.current), 0);
     // A pick a Map Editor node's tools make on the map the node edits, whose
-    // select it is.
+    // select it is. autk-map hears none of it: a click on nothing that clears
+    // a pick lights the views again, by what they receive.
     const sendEditSelection = useCallback((selection: SentSelection) => {
         const view = { kind: 'map' as const, index: editIndexOf(panesRef.current) };
+        const before = heldSelectsRef.current.get(selectionKeyOf(panesRef.current, view));
         personPicked(view);
         sendOwnSelection(selection, view);
+        if (holdsSelection(before) && !holdsSelection(selection[EDIT_SELECTION])) syncHighlightsNow();
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [sendOwnSelection]);
 

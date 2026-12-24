@@ -5,10 +5,11 @@
 
 The release workflow (``publish-pip-to-pypi.yml``) runs this before
 ``python -m build``, with the commit it builds from. The files are those the
-manifests in ``datasets/`` and ``packages/`` name in ``downloadOnFirstUse``,
-each file named and each file in a folder named (``utk_curio/shipped.py``),
-which ``setup.py`` leaves out of the package. It writes each file's size and
-sha256, with the commit, to ``left_out_files.record.json`` in
+manifests in ``datasets/``, ``discovery/`` and ``packages/`` name in
+``downloadOnFirstUse``, each file named and each file in a folder named
+(``utk_curio/shipped.py``), which ``setup.py`` leaves out of the package. It
+writes each file's size and sha256, with the commit, to
+``left_out_files.record.json`` in
 ``utk_curio/backend/app/datasets/infrastructure/``, which the package ships.
 A pip install downloads each file from GitHub, at that commit, the first time
 Curio needs it, and checks it against this record
