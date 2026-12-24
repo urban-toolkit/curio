@@ -74,11 +74,10 @@ class Source:
 
 def account_of(source: Source) -> Optional[str]:
     """The account each read of *source* is made for, by the rule for every
-    read of an output (``output_reads.reader_account``): a hosted guest's
-    read is the visitor's own, whose ask the turn serves (``askers.as_asked``)."""
+    read of an output (``output_reads.reader_account``)."""
     from utk_curio.backend.app.projects import output_reads
 
-    return output_reads.reader_account(source.reader, source.dataflow)
+    return output_reads.reader_account(source.reader, source.dataflow, source.read)
 
 
 # ── what the call asks ───────────────────────────────────────────────────────

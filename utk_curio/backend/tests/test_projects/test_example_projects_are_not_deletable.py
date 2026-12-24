@@ -25,6 +25,7 @@ from utk_curio.backend.app.projects.repositories import list_for_user
 from utk_curio.backend.app.projects.schemas import ProjectCreate
 from utk_curio.backend.app.projects.seed import (
     _example_id,
+    _example_ids,
     example_project_ids,
     is_example_project,
     seed_example_projects,
@@ -102,7 +103,9 @@ def test_the_example_set_is_derived_per_account(app, db, user_and_token):
     keys = _shipped_keys()
 
     ids = example_project_ids(user)
-    assert ids == {_example_id(key, user) for key in keys}
+    # The id each copy is given now, and the one an earlier version gave it.
+    assert ids == {copy_id for key in keys for copy_id in _example_ids(key, user)}
+    assert {_example_id(key, user) for key in keys} < ids
     assert all(is_example_project(user, pid) for pid in ids)
 
     # A project id that is not in the set is not protected.
@@ -116,4 +119,5 @@ def test_the_guard_does_not_need_the_examples_to_be_seeded_yet(
     user, _ = user_and_token
     # Nothing seeded in this test at all.
     assert list_for_user(user.id) == []
-    assert len(example_project_ids(user)) == len(_shipped_keys())
+    given = {_example_id(key, user) for key in _shipped_keys()}
+    assert (len(given), given - example_project_ids(user)) == (len(_shipped_keys()), set())

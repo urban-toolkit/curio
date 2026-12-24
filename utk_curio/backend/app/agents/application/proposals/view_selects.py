@@ -422,7 +422,8 @@ def _stored(user_key: str, project_id: str, spec: dict, workflow, node_id: str, 
         return [] if name is None else [name]
 
     def match(held, ask):
-        return output_reads.output_match(held.reads[0], ask, account=output_reads.reader_account(asker, held.dataflow))
+        [read] = held.reads
+        return output_reads.output_match(read, ask, account=output_reads.reader_account(asker, held.dataflow, read))
 
     found = node_outputs.for_everyone(who, output_for, names_of)
     return view, _Source(found.kind, found, match)
@@ -453,7 +454,9 @@ def _named(values: list, total: Optional[int] = None) -> str:
 
 
 def _source_words(source: _Source) -> str:
-    return agent_text.message("view-select.source-last" if source.kind == LAST else "view-select.source-saved")
+    if source.kind == LAST:
+        return agent_text.message("view-select.source-last")
+    return agent_text.message("view-select.source-saved")
 
 
 def _picked(way: _Way, view: _View, values: list, source: _Source) -> str:
@@ -703,10 +706,9 @@ def _tiles_of_its_photo(user_key: str, project_id: str, loop_ctx: dict, spec: di
         raise _Refused(agent_text.message("mint.no-saved-spec")) from None
     if not reads:
         raise _Refused(agent_text.message("view-select.no-data", view=view.name))
-    account = output_reads.reader_account(asker, given.dataflow)
     for read in reads:
-        row = read_first_row(read.file_name, session_id=read.session, saved_path=read.saved_path,
-                             account=account, owners=read.owners, alone=True)
+        row = read_first_row(read.file_name, session_id=read.session, saved_path=read.saved_path, alone=True,
+                             account=output_reads.reader_account(asker, given.dataflow, read), owners=read.owners)
         if row and row.get("ext") == TILES_EXT:
             return view_tiles.at_zoom(row.get("zoom"))
     raise _Refused(agent_text.message("view-select.no-select-fields", view=view.name))

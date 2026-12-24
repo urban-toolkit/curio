@@ -44,7 +44,8 @@ the colour its code names and returns the row it derived, as
   no room at its lowest write, answers with its status, in words that end
   with the reason and name no path, and keeps nothing of itself, and so do a
   publish, an Apply of a folder and Save a copy into another account whose
-  runs' folders alone find no room;
+  runs' folders alone find no room; the owner's save of an invited editor's
+  result keeps its table then, and says the same;
 - an add of all the layers of a group whose second layer finds no room
   leaves the first layer's folder the store held, its manifest cut short, as
   it was; and an add of the first layer alone that starts while the group's
@@ -1234,6 +1235,32 @@ def _save_a_copy_into_another_account(client, people, draw, full):
                            left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
 
 
+def _a_save_of_an_editors_result(client, people, draw, full):
+    """bob, who may edit alice's dataflow, ran Draw red there, and she saves
+    it with his result: her store holds its table, which the save records,
+    and her media folder no run's folder of it."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.projects import access
+
+    hers = create_project(client, people.tokens["alice"], name="Street overlays")
+    access.add_editor(people.alice, hers, "bob")
+    _draw(client, draw, people.tokens["bob"], hers, "red")
+    alices, his = _key(people.alice), list(draw.made.values())[-1]
+    full.fill(media_dirs.media_work_root(alices))
+
+    resp = client.put(f"/api/projects/{hers}", data=json.dumps({
+        "outputs": [{"node_id": "draw", "filename": his, "data_type": "dataframe"}],
+    }), headers=auth_headers(people.tokens["alice"]))
+
+    saved = resp.get_json(silent=True) or {}
+    assert [output["node_id"] for output in saved.get("outputs") or []] == ["draw"], saved
+    said = " ".join(warning["reason"] for warning in saved["dataset_install_warnings"])
+    left = [] if _no_run_folder(people.alice) else ["a run's folder"]
+    return SimpleNamespace(status=resp.status_code, said=said,
+                           left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
+
+
 def _a_duplicate(client, people, draw, full):
     """bob duplicates his dataflow: his store receives the copy of its
     output, and holds none of it after, nor does the copy record it."""
@@ -1494,6 +1521,7 @@ ACTIONS = {
     "save-a-copy-own-account": (_save_a_copy_into_its_own_account, 201),
     "save-a-copy-another-account": (_save_a_copy_into_another_account, 201),
     "save-a-copy-another-account-runs-folders": (_with_room_in_the_store(_save_a_copy_into_another_account), 201),
+    "save-an-editors-result-runs-folders": (_a_save_of_an_editors_result, 200),
     "duplicate": (_a_duplicate, 201),
     "unpublish": (_an_unpublish, 503),
     "open-a-dataflow": (_an_open, 200),
@@ -1512,9 +1540,9 @@ def test_each_action_that_copies_a_datasets_files_says_why_where_the_disk_is_ful
     receives them has no room left at its lowest write, answers with its
     status, in words that end with the reason and name no path, and keeps
     nothing of itself: an unpublish keeps the entry and what was kept for
-    it, and an open or a create of a dataflow answers with the dataflow,
-    the words beside it. So does each whose runs' folders alone find no
-    room. The fault was
+    it, a save of an editor's result keeps its table, and an open or a
+    create of a dataflow answers with the dataflow, the words beside it. So
+    does each whose runs' folders alone find no room. The fault was
     met: an action that wrote nothing where the disk is full proves
     nothing."""
     from utk_curio.backend.tests._support.full_disk import NoRoom

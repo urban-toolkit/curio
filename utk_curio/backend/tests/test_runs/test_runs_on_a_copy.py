@@ -249,4 +249,4 @@ def test_an_invited_editors_play_on_a_copy_reads_its_file_and_is_kept_as_his(cli
 
     assert _rows({"draw": drawn}) == {"draw": COPYS}
     [entry] = KeptStepOutput.query.filter_by(project_id=copied.id)
-    assert (entry.output_path, entry.made_by, entry.private_to) == (drawn, "editor", kept.account_private(bob.id))
+    assert (entry.output_path, entry.made_by, entry.private_to) == (drawn, kept.account_private(bob.id), None)

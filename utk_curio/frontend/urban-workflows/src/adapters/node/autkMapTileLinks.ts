@@ -149,7 +149,7 @@ export async function tilesLink(
 export function tilesRefusal(name: string, { status, code, message }: TilesRefused): string {
     if (code === NOT_READABLE) {
         return `The imagery of ${name} comes from a dataset you cannot read in this dataflow. `
-            + 'Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.';
+            + 'Once the owner adds that dataset to the dataflow, everyone who opens the dataflow or its dashboard sees it.';
     }
     const unsaid = status === 401
         ? 'you are signed out; sign in, then run this node again'

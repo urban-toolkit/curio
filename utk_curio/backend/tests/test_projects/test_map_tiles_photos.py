@@ -3,10 +3,11 @@
 A node's table names the photo by its dataset's id, and the page gets the
 address of the photo's own service, from the source's manifest as it is when
 the page asks. Its browser asks the service, so Curio opens no file and signs
-no link for the photo, asks the service for nothing and keeps no tile. Whoever
-reads the table gets the address, someone who only opens another's dataflow
-among them, for a photo that dataflow lists. Nobody gets a file of another
-collection by it.
+no link for the photo, asks the service for nothing and keeps no tile. Who
+gets the address is who would get a raster collection's files
+(``test_map_tiles_collections.py``): whoever holds the photo, and whoever
+opens the dataflow, for one its owner put on it, or one that a table she ran
+or saved names.
 
 Each photo is added as the Discovery Catalog adds one, while every service is
 down.
@@ -26,7 +27,7 @@ from utk_curio.backend.app.discovery.domain.request_form import map_address
 from utk_curio.backend.app.discovery.infrastructure import storage as discovery_storage
 from utk_curio.backend.app.discovery.infrastructure import transport
 from utk_curio.backend.app.discovery.service import DiscoveryService
-from utk_curio.backend.app.projects import photo_tiles, visitor_copies
+from utk_curio.backend.app.projects import map_tiles, visitor_copies
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.tests._support import map_tiles as tiles
 from utk_curio.backend.tests._support import tile_sources as S
@@ -429,28 +430,13 @@ def test_nobody_gets_the_photo_from_a_table_they_do_not_read(client, alice, caro
         assert _got(client, sandbox, _canvas(flow), name, token=token) == DRAWN, name
 
 
-@pytest.mark.parametrize("beside_the_photo", [False, True], ids=["alone", "beside the photo"])
-def test_a_viewer_gets_no_file_of_a_raster_collection(
-    client, alice, carol, flow, photo, sandbox, tmp_path, monkeypatch, beside_the_photo,
-):
-    """Though the dataflow lists it as it lists the photo, whose address they
-    get."""
-    user, token = alice
-    imagery = tiles.raster_collection(user, tmp_path, monkeypatch)
-    tiles.add_to_dataflow(client, token, flow, imagery)
-    named = (photo["id"], imagery["id"]) if beside_the_photo else (imagery["id"],)
-    saved = tiles.save(sandbox, user, flow, tiles.Output("scenes", collections=named))
-
-    assert _refused(client, sandbox, _canvas(flow), saved, token=carol[1]) == NOT_READABLE
-
-
 @pytest.mark.parametrize("beside", ["nothing", "a photo the dataflow lists", "a photo of their own"])
 def test_a_table_of_ones_own_gets_no_photo_the_dataflow_does_not_list(
     client, alice, bob, carol, flow, photo, sandbox, beside,
 ):
     """The owner reads every photo of their account. A viewer, or an editor,
     may write any id in a table of theirs, and gets none the owner did not put
-    on the dataflow."""
+    on the dataflow. Nor does anyone else from what an editor's run kept."""
     owner, token = alice
     tiles.invite(client, token, flow, "bob")
     not_listed = _added(owner, _source(S.photo_source(id="source.example.another")))
@@ -465,39 +451,48 @@ def test_a_table_of_ones_own_gets_no_photo_the_dataflow_does_not_list(
             named.insert(0, _added(reader, _source(S.photo_source(id="source.example.own")))["id"])
         sandbox.made[(signed_in, "guess")] = tiles.Output("guess", collections=tuple(named))
         assert _refused(client, sandbox, _canvas(flow), "guess", token=signed_in) == NOT_READABLE, signed_in
+        if reader is bob[0]:
+            tiles.keep(sandbox, flow, tiles.Output("by-bob", collections=tuple(named)),
+                       made_by=kept.account_private(reader.id))
+        assert _refused(client, sandbox, _canvas(flow), "by-bob", token=signed_in) == NOT_READABLE, signed_in
 
 
-def test_a_card_shows_everyone_a_photo_the_dataflow_does_not_list(client, alice, carol, flow, sandbox):
-    """As it shows them any collection its table names; without the card, they
-    are refused."""
+def test_a_table_the_owner_saved_shows_everyone_a_photo_the_dataflow_does_not_list(
+    client, alice, carol, flow, sandbox,
+):
+    """On the canvas, and on the dashboard once a card reads it."""
     owner, token = alice
     _viewer, carols = carol
     not_listed = _added(owner, _source(S.photo_source()))
     saved = tiles.save(sandbox, owner, flow, tiles.Output("photo", collections=(not_listed["id"],)))
 
-    assert _refused(client, sandbox, _canvas(flow), saved, token=carols) == NOT_READABLE
-    tiles.pin(client, token, flow, True)
     assert _got(client, sandbox, _canvas(flow), saved, token=carols) == DRAWN
+    tiles.pin(client, token, flow, True)
+    assert _got(client, sandbox, _dashboard(flow), saved) == DRAWN
 
 
 def test_a_photo_taken_off_the_dataflow_is_its_viewers_no_more(client, alice, carol, flow, photo, table, sandbox):
-    """The dataflow's list is read as it is when the page asks."""
+    """From a table of theirs: the dataflow's list is read as it is when the
+    page asks. What the owner saved goes on showing it."""
     _owner, token = alice
     _viewer, carols = carol
+    sandbox.made[(carols, "theirs")] = tiles.Output("theirs", collections=(photo["id"],))
     # Another dataflow lists it too: the last one to let it go deletes it.
     tiles.add_to_dataflow(client, token, tiles.dataflow(client, token), photo)
-    assert _got(client, sandbox, _canvas(flow), table, token=carols) == DRAWN
+    assert _got(client, sandbox, _canvas(flow), "theirs", token=carols) == DRAWN
 
     taken = client.delete(f"/api/dataflows/{flow}/datasets/{photo['id']}", headers=tiles.auth(token))
     assert taken.status_code == 200, taken.get_data(as_text=True)
 
-    assert _refused(client, sandbox, _canvas(flow), table, token=carols) == NOT_READABLE
-    assert _got(client, sandbox, _canvas(flow), table, token=token) == DRAWN
+    assert _refused(client, sandbox, _canvas(flow), "theirs", token=carols) == NOT_READABLE
+    for signed_in in (token, carols):
+        assert _got(client, sandbox, _canvas(flow), table, token=signed_in) == DRAWN, signed_in
 
 
 def test_a_photo_only_an_editor_listed_draws_for_its_owner_alone(client, alice, bob, carol, flow, sandbox):
     """An editor's tab writes the dataflow's list too. The owner's photo it
-    names there, which they never put on this dataflow, is nobody else's."""
+    names there, which they never put on this dataflow, is nobody else's:
+    neither from a table of their own nor from what the editor's run kept."""
     owner, token = alice
     editor, editors = bob
     _viewer, carols = carol
@@ -511,11 +506,15 @@ def test_a_photo_only_an_editor_listed_draws_for_its_owner_alone(client, alice, 
         spec["dataflow"]["datasets"] = refs
     listed = dataflow_docs.read(key, flow)["dataflow"]["datasets"]
     assert [ref["datasetId"] for ref in listed] == [photo["id"]]
-    saved = tiles.save(sandbox, owner, flow, tiles.Output("photo", collections=(photo["id"],)))
+    for signed_in in (token, editors, carols):
+        sandbox.made[(signed_in, "live")] = tiles.Output("live", collections=(photo["id"],))
+    tiles.keep(sandbox, flow, tiles.Output("by-bob", collections=(photo["id"],)),
+               made_by=kept.account_private(editor.id))
 
-    for signed_in in (editors, carols):
-        assert _refused(client, sandbox, _canvas(flow), saved, token=signed_in) == NOT_READABLE, signed_in
-    assert _got(client, sandbox, _canvas(flow), saved, token=token) == DRAWN
+    for name in ("live", "by-bob"):
+        for signed_in in (editors, carols):
+            assert _refused(client, sandbox, _canvas(flow), name, token=signed_in) == NOT_READABLE, (name, signed_in)
+        assert _got(client, sandbox, _canvas(flow), name, token=token) == DRAWN, name
 
 
 def test_a_photo_its_reader_holds_is_not_looked_up_as_the_owners(client, carol, flow, sandbox, monkeypatch):
@@ -523,7 +522,7 @@ def test_a_photo_its_reader_holds_is_not_looked_up_as_the_owners(client, carol, 
     viewer, carols = carol
     own = _added(viewer, _source(S.photo_source()))
     sandbox.made[(carols, "mine")] = tiles.Output("mine", collections=(own["id"],))
-    monkeypatch.setattr(photo_tiles, "listed_photos", lambda *_args: pytest.fail("it was looked up as the owner's"))
+    monkeypatch.setattr(map_tiles.Reader, "owner_of", lambda *_args: pytest.fail("it was looked up as the owner's"))
 
     assert _got(client, sandbox, _canvas(flow), "mine", token=carols) == DRAWN
 
@@ -532,8 +531,8 @@ def test_a_photo_its_reader_holds_is_not_looked_up_as_the_owners(client, carol, 
 
 @pytest.mark.parametrize("gone", ["its source", "its photo"])
 def test_a_photo_that_left_the_catalog_is_not_available(client, alice, carol, flow, photo, table, sandbox, gone):
-    """In the sandbox's words, on the owner's canvas and on a card. A viewer
-    hears no more than before, unless a card shows the table."""
+    """In the sandbox's words, for whoever opens the dataflow or its
+    dashboard."""
     _owner, token = alice
     _viewer, carols = carol
     if gone == "its source":
@@ -542,7 +541,6 @@ def test_a_photo_that_left_the_catalog_is_not_available(client, alice, carol, fl
         _source(S.photo_source(resource={"id": "another"}))
         assert _on_its_page(client, token, photo) is None
 
-    assert _refused(client, sandbox, _canvas(flow), table, token=carols) == NOT_READABLE
     tiles.pin(client, token, flow, True)
     for route, signed_in in ((_canvas(flow), token), (_dashboard(flow), None), (_canvas(flow), carols)):
         assert _refusal(tiles.ask(client, route, table, token=signed_in)) == _not_available(photo), (route, signed_in)
@@ -552,10 +550,11 @@ def test_a_photo_that_left_the_catalog_is_not_available(client, alice, carol, fl
 @pytest.mark.parametrize("others", ["a collection of the owner's", "one that is there no more"])
 @pytest.mark.parametrize("first", ["the photo", "the other images"])
 def test_a_photo_beside_other_images_is_refused(
-    client, alice, flow, photo, sandbox, tmp_path, monkeypatch, first, others,
+    client, alice, carol, flow, photo, sandbox, tmp_path, monkeypatch, first, others,
 ):
     """Even of a collection nobody has: the photo is never drawn as if the
-    table's other rows were not there."""
+    table's other rows were not there. To the owner, to a viewer and on the
+    dashboard alike."""
     user, token = alice
     owners = others == "a collection of the owner's"
     other = tiles.raster_collection(user, tmp_path, monkeypatch)["id"] if owners else "imported.survey"
@@ -563,12 +562,12 @@ def test_a_photo_beside_other_images_is_refused(
     saved = tiles.save(sandbox, user, flow, tiles.Output("both", collections=named))
     tiles.pin(client, token, flow, True)
 
-    for route, signed_in in ((_canvas(flow), token), (_dashboard(flow), None)):
+    for route, signed_in in ((_canvas(flow), token), (_canvas(flow), carol[1]), (_dashboard(flow), None)):
         assert _refused(client, sandbox, route, saved, token=signed_in) == (
             422, "one-at-a-time",
             "its rows are of a photo that comes as map tiles and of other images, and a map draws one of them at a "
             "time; keep the rows of one in a node before the map",
-        ), route
+        ), (route, signed_in)
 
 
 @pytest.mark.parametrize("number", [2, 3])

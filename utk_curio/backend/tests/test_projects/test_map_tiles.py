@@ -244,8 +244,9 @@ def test_a_canvas_gives_no_link_without_a_sign_in(client, alice, flow, sandbox):
 
 def test_a_canvas_opens_an_output_as_its_other_reads_do(client, db, alice, flow, sandbox):
     """The owner, an invited editor and someone else who opens the dataflow:
-    each output, live, kept by one of their runs, or saved, is opened in the
-    session, from the file and for the account ``/raster`` reads it for."""
+    each output, live, kept by a run of the owner's or the editor's, made with
+    a saved key of theirs, or saved, is opened in the session, from the file
+    and for the account ``/raster`` reads it for."""
     user, token = alice
     bob, bobs = tiles.account(db, "bob")
     _carol, carols = tiles.account(db, "carol")
@@ -253,11 +254,15 @@ def test_a_canvas_opens_an_output_as_its_other_reads_do(client, db, alice, flow,
     saved = tiles.save(sandbox, user, flow, tiles.Output("saved"))
     for live in (token, bobs, carols):
         sandbox.made[(live, "live")] = tiles.Output("live")
-    tiles.keep(sandbox, flow, tiles.Output("by-alice"), made_by="owner", private_to=kept.OWNER_ONLY)
-    tiles.keep(sandbox, flow, tiles.Output("by-bob"), made_by="editor", private_to=kept.account_private(bob.id))
+    by_bob = kept.account_private(bob.id)
+    tiles.keep(sandbox, flow, tiles.Output("by-alice"), made_by=kept.MADE_BY_OWNER)
+    tiles.keep(sandbox, flow, tiles.Output("by-bob"), made_by=by_bob)
+    tiles.keep(sandbox, flow, tiles.Output("alices-key"), made_by=kept.MADE_BY_OWNER, private_to=kept.OWNER_ONLY)
+    tiles.keep(sandbox, flow, tiles.Output("bobs-key"), made_by=by_bob, private_to=by_bob)
 
+    everyones = ("live", "by-alice", "by-bob", saved)
     for who, names in (
-        (token, ("live", "by-alice", saved)), (bobs, ("live", "by-bob", saved)), (carols, ("live", saved)),
+        (token, (*everyones, "alices-key")), (bobs, (*everyones, "bobs-key")), (carols, everyones),
     ):
         for name in names:
             assert tiles.ask(client, _canvas(flow), name, token=who).status_code == 200, (who, name)
@@ -269,19 +274,22 @@ def test_a_canvas_opens_an_output_as_its_other_reads_do(client, db, alice, flow,
             assert (opening.savedPath is not None) == (name == saved)
 
 
-def test_nobody_gets_a_link_to_an_output_another_persons_run_left_unsaved(client, db, alice, flow, sandbox):
+def test_nobody_gets_a_link_to_an_output_that_is_another_persons_alone(client, db, alice, flow, sandbox):
+    """One a run left on that person's canvas, and a result a saved key of
+    theirs made."""
     _user, token = alice
     bob, bobs = tiles.account(db, "bob")
     _carol, carols = tiles.account(db, "carol")
     tiles.invite(client, token, flow, "bob")
     sandbox.made[(token, "live")] = tiles.Output("live")
-    by_alice = tiles.keep(sandbox, flow, tiles.Output("by-alice"), made_by="owner", private_to=kept.OWNER_ONLY)
-    by_bob = tiles.keep(
-        sandbox, flow, tiles.Output("by-bob"), made_by="editor", private_to=kept.account_private(bob.id))
+    by_bob = kept.account_private(bob.id)
+    alices_key = tiles.keep(
+        sandbox, flow, tiles.Output("alices-key"), made_by=kept.MADE_BY_OWNER, private_to=kept.OWNER_ONLY)
+    bobs_key = tiles.keep(sandbox, flow, tiles.Output("bobs-key"), made_by=by_bob, private_to=by_bob)
 
     for name, session, whose, others in (
-        ("live", token, token, (bobs, carols)), ("by-alice", by_alice, token, (bobs, carols)),
-        ("by-bob", by_bob, bobs, (token, carols)),
+        ("live", token, token, (bobs, carols)), ("alices-key", alices_key, token, (bobs, carols)),
+        ("bobs-key", bobs_key, bobs, (token, carols)),
     ):
         assert tiles.ask(client, _canvas(flow), name, token=whose).status_code == 200, name
         assert sandbox.openings[-1].session == session
@@ -447,11 +455,12 @@ def test_a_deleted_dataflows_tiles_are_refused_within_30_seconds(client, alice, 
 def test_a_removed_editors_link_to_a_raster_of_the_owners_files_is_refused_within_30_seconds(
     client, db, alice, flow, sandbox, monkeypatch, gone,
 ):
-    """A raster that reads other files than its own may read the owner's, which
-    an editor reads only as an editor: their link to it names their account.
-    The owner's link goes on, though its check is remembered as the editor's is
-    made, and so does the editor's to a GeoTIFF, which is drawn from its own
-    file alone. Neither names anyone."""
+    """A raster that an editor's run left on their canvas alone, and that reads
+    other files than its own, may read the owner's, as that run did: its link
+    names their account. A link to a result of the dataflow, which is drawn
+    for whoever opens it, names no one and goes on, the editor's as the
+    owner's, though its check is remembered as the other's is made; so does
+    the editor's to a GeoTIFF of theirs, drawn from its own file alone."""
     from utk_curio.backend.app.users.models import UserSession
 
     user, token = alice
@@ -459,12 +468,14 @@ def test_a_removed_editors_link_to_a_raster_of_the_owners_files_is_refused_withi
     clock, bobs_id = tiles.Clock(monkeypatch), bob.id
     tiles.invite(client, token, flow, "bob")
     layer = tiles.save(sandbox, user, flow, tiles.Output("layer", one_file=False))
-    photo = tiles.save(sandbox, user, flow, tiles.Output("photo"), node_id="aside")
-    of_the_owner, of_the_editor, of_a_geotiff = (
-        tiles.link(client, _canvas(flow), name, token=signed_in)["urlTemplate"]
-        for name, signed_in in ((layer, token), (layer, bobs), (photo, bobs)))
-    for template, name in ((of_the_owner, "layer"), (of_the_editor, "layer"), (of_a_geotiff, "photo")):
-        assert client.get(tiles.tile_url(template)).data == tiles.picture(name)
+    for live in (tiles.Output("live", one_file=False), tiles.Output("photo")):
+        sandbox.made[(bobs, live.name)] = live
+    named = (("live", bobs), (layer, token), (layer, bobs), ("photo", bobs))
+    templates = [tiles.link(client, _canvas(flow), name, token=who)["urlTemplate"] for name, who in named]
+    pictures = [tiles.picture(name) for name in ("live", "layer", "layer", "photo")]
+    assert [client.get(tiles.tile_url(template)).data for template in templates] == pictures
+    # The owner's files are open to the read of what the editor's run left.
+    assert sandbox.openings[0].account == f"{bobs_id},{tiles.store_key(user)}"
 
     if gone == "their-invitation":
         removed = client.delete(f"/api/projects/{flow}/editors/{bobs_id}", headers=tiles.auth(token))
@@ -475,13 +486,15 @@ def test_a_removed_editors_link_to_a_raster_of_the_owners_files_is_refused_withi
         db.session.commit()
     clock.now += 30
 
-    assert client.get(tiles.tile_url(of_the_owner)).data == tiles.picture("layer")
-    assert _refused_link(client.get(tiles.tile_url(of_the_editor)))
-    assert client.get(tiles.tile_url(of_a_geotiff)).data == tiles.picture("photo")
-    said = tiles.said_by(of_the_editor)
+    assert _refused_link(client.get(tiles.tile_url(templates[0])))
+    assert [client.get(tiles.tile_url(template)).data for template in templates[1:]] == pictures[1:]
+    said = tiles.said_by(templates[0])
     assert set(said) == {"k", "b", "z", "d", "u"} and said["u"] == bobs_id, said
-    for template in (of_the_owner, of_a_geotiff):
+    for template in templates[1:]:
         assert set(tiles.said_by(template)) == {"k", "b", "z", "d"}
+    if gone == "their-invitation":
+        tiles.ask(client, _canvas(flow), "live", token=bobs)
+        assert sandbox.openings[-1].account == str(bobs_id), "the owner's files are open to a removed editor's read"
 
 
 def test_a_lookup_that_fails_refuses_no_editor(client, db, alice, flow, sandbox, monkeypatch):
@@ -494,11 +507,11 @@ def test_a_lookup_that_fails_refuses_no_editor(client, db, alice, flow, sandbox,
     def busy(*_args):
         raise OperationalError("SELECT 1", {}, Exception("database is locked"))
 
-    user, token = alice
+    _user, token = alice
     _bob, bobs = tiles.account(db, "bob")
     tiles.invite(client, token, flow, "bob")
-    layer = tiles.save(sandbox, user, flow, tiles.Output("layer", one_file=False))
-    url = tiles.tile_url(tiles.link(client, _canvas(flow), layer, token=bobs)["urlTemplate"])
+    sandbox.made[(bobs, "layer")] = tiles.Output("layer", one_file=False)
+    url = tiles.tile_url(tiles.link(client, _canvas(flow), "layer", token=bobs)["urlTemplate"])
 
     with monkeypatch.context() as while_busy:
         while_busy.setattr(repositories, "editor_row", busy)

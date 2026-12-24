@@ -10,7 +10,7 @@ photo.
 
 The model's next request holds the picture, a JPEG within the bounds of a
 picture, on the call's result, which says the server drew row 0's file from
-her own results. Her chat shows the same picture on its card, which names
+the last results. Her chat shows the same picture on its card, which names
 the Simple View and the row and says the server drew it; the server keeps it
 for her, and the chat it keeps holds the picture's id, never its bytes.
 (``test_agent_view_pictures_e2e.py`` has the chart's case, drawn by the
@@ -138,7 +138,7 @@ def _the_picture_sent(room: Room) -> dict:
     assert picture["mediaType"] == "image/jpeg", picture
     assert 0 < picture["width"] <= MAX_SIDE and 0 < picture["height"] <= MAX_SIDE, picture
     assert 0 < picture["bytes"] <= MAX_BYTES, picture
-    said = (f"the server drew row 0's file in 'image_url' from the asker's own results, "
+    said = (f"the server drew row 0's file in 'image_url' from the dataflow's last results, "
             f"{picture['width']} {TIMES} {picture['height']} pixels")
     assert said in str(message.get("content")), f"the call's result said {str(message.get('content'))[:300]!r}"
     return picture
@@ -194,7 +194,7 @@ def test_the_view_analyst_sees_a_photo_a_simple_view_shows_and_the_askers_chat_s
     expect(panel.get_by_text(REPLY)).to_be_visible(timeout=90000)
 
     # The model's request after its call held the photo the server drew from
-    # Ana's own results; her chat shows that picture on its card, which the
+    # the last results; her chat shows that picture on its card, which the
     # server serves her.
     picture = _the_picture_sent(room)
     picture_id = _askers_card(panel, picture)

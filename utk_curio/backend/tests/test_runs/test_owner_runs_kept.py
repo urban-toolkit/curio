@@ -3,8 +3,9 @@
 A play or a run on the server by the dataflow's owner runs in a kept session
 (``execution/node_exec._kept_run``) and keeps its output under the key a
 viewer's run of the same step computes (``runs/kept.py``). The owner reads it
-through the dataflow's routes from any sign-in; no one else reads it there. A
-run whose input is not the dataflow's own runs in the caller's session, as
+through the dataflow's routes from any sign-in, and so does whoever opens the
+dataflow. A run whose input is not the dataflow's own, and the run of someone
+the owner did not invite, runs in the caller's session, as
 before, since a kept session reads any kept output; the dataflow's kept
 outputs among its inputs are read under the sessions that made them. What a
 wrapper among its inputs names counts as one of its inputs, and so does the
@@ -134,15 +135,19 @@ def test_a_play_is_read_after_a_new_sign_in(client, db, user_and_token, sandbox)
     assert (entry.made_by, entry.private_to, entry.output_path) == ("owner", None, "art-a")
 
 
-def test_another_account_reads_no_kept_output(client, db, user_and_token, sandbox):
+def test_another_account_reads_a_kept_output_through_the_dataflow_alone(client, db, user_and_token, sandbox):
+    """guard, the owner's rule: whoever has the dataflow's link reads its
+    results, through that dataflow and no other."""
     user, token = user_and_token
     project_id = create_project(client, token, name="Kept plays")
     _play(client, token, project_id, "a")
     _other, other_token = _other_account(db)
+    another = create_project(client, other_token, name="Another dataflow")
 
     _read(client, other_token, project_id, "art-a")
+    _read(client, other_token, another, "art-a")
 
-    assert sandbox["reads"][-1]["sessionId"] == other_token
+    assert [read["sessionId"] for read in sandbox["reads"]] == [sandbox["runs"]["a"]["session_id"], other_token]
 
 
 def test_a_play_reads_the_dataflows_kept_output_in_a_kept_session(client, user_and_token, sandbox):
@@ -273,16 +278,30 @@ def test_no_run_is_granted_what_another_dataflow_kept(client, user_and_token, sa
     assert "saved_paths" not in sandbox["runs"]["c"]
 
 
-def test_a_collaborators_run_is_granted_none_of_the_owners_kept_outputs(client, db, user_and_token, sandbox):
+def test_a_run_of_someone_not_invited_reads_the_dataflows_kept_input_and_stays_in_their_own_session(
+    client, db, user_and_token, sandbox, monkeypatch,
+):
+    """Whoever opens the dataflow by its link runs a node on the results it
+    opened with: the run is told the session that made its input, and is not
+    kept. What the owner's saved key made is no input of theirs."""
+    from utk_curio.backend.app.execution import node_exec
+
     user, token = user_and_token
     project_id = create_project(client, token, name="Shared")
+    monkeypatch.setattr(node_exec, "resolve_secrets",
+                        lambda code, user, **_: {"k": "v"} if "# node keyed" in code else {})
     _play(client, token, project_id, "a")
+    _play(client, token, project_id, "keyed")
     _other, other_token = _other_account(db)
 
     _play(client, other_token, project_id, "b", input_path="art-a")
+    _play(client, other_token, project_id, "c", input_path="art-keyed")
 
-    assert sandbox["runs"]["b"]["session_id"] == other_token
-    assert "saved_paths" not in sandbox["runs"]["b"]
+    ran = sandbox["runs"]
+    assert {node: (ran[node]["session_id"], ran[node].get("saved_paths")) for node in ("b", "c")} == {
+        "b": (other_token, {"art-a": {"session": ran["a"]["session_id"]}}), "c": (other_token, None),
+    }
+    assert {entry.node_id for entry in KeptStepOutput.query.filter_by(project_id=project_id)} == {"a", "keyed"}
 
 
 def _wrapper(session, *names):
@@ -508,7 +527,7 @@ def test_a_read_whose_kept_lookup_fails_reads_under_the_sign_in(client, user_and
     def broken(_user_id, _name):
         raise RuntimeError("the kept outputs cannot be read")
 
-    monkeypatch.setattr(kept, "owner_session", broken)
+    monkeypatch.setattr(kept, "account_session", broken)
 
     response = client.get(route, query_string={"fileName": "art-a"}, headers=auth_headers(token))
 
@@ -549,7 +568,8 @@ def test_what_the_owners_keys_made_and_what_was_made_from_it_are_the_owners_alon
         assert kept.kept_output(project_id, entry.step_key, private_to=kept.digest("a-viewers-token")) is None
         with pytest.raises(RunError):
             kept.readable_output(project_id, entry.output_path, "a-viewers-token")
-        assert kept.owner_entry(project_id, entry.output_path) == entry
+        assert kept.dataflow_entry(project_id, entry.output_path) is None
+        assert kept.dataflow_entry(project_id, entry.output_path, kept.OWNER_ONLY) == entry
 
 
 def test_the_owners_own_output_lives_its_days_and_a_tabs_its_hour(app, user_and_token, client):
@@ -568,7 +588,7 @@ def test_the_owners_own_output_lives_its_days_and_a_tabs_its_hour(app, user_and_
         ))
         db.session.commit()
 
-    assert kept.owner_entry(project_id, "art-owners") is not None
+    assert kept.dataflow_entry(project_id, "art-owners", kept.OWNER_ONLY) is not None
     assert kept.kept_output(project_id, "key-tabs", private_to=kept.digest("tab-token")) is None
 
 

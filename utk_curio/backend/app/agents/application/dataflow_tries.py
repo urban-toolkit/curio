@@ -604,12 +604,11 @@ def _as_shown(trial: _Trial, node_id: str, checks: list, *, user_key: str, spec:
         found = None
     if found is None or found.status or not found.reads:
         return {"unread": unread}, ({"checksNotRun": unread} if checks else None)
-    account = output_reads.reader_account(found.reader, found.dataflow)
-    output = node_outputs.output_of([node_outputs.described(node_outputs.first_rows(one, account=account),
-                                                            found.keys) for one in found.reads])
+    output, first = node_outputs.output_to_read(found), found.reads[0]
+    account = output_reads.reader_account(found.reader, found.dataflow, first)
     if empties and len(found.reads) == 1:
-        _empties(found.reads[0], output, account=account)
-    checked = _checks_on(found.reads[0], len(found.reads), node_id, checks, account=account,
+        _empties(first, output, account=account)
+    checked = _checks_on(first, len(found.reads), node_id, checks, account=account,
                          keys=found.keys) if checks else None
     return output, checked
 
@@ -924,7 +923,6 @@ def _handed_to(asker, user_key: str, project_id: str, spec: dict, node_id: str, 
     status when it shows none."""
     from utk_curio.backend.app.execution.run_engine import node_label
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
-    from utk_curio.backend.app.projects import output_reads
 
     nodes = {one.get("id"): one for one in (spec.get("dataflow") or {}).get("nodes") or [] if isinstance(one, dict)}
     handed = []
@@ -935,10 +933,7 @@ def _handed_to(asker, user_key: str, project_id: str, spec: dict, node_id: str, 
             if found.status:
                 entry["status"] = found.status
             else:
-                account = output_reads.reader_account(found.reader, found.dataflow)
-                entry["output"] = node_outputs.output_of([
-                    node_outputs.described(node_outputs.first_rows(one, account=account), found.keys)
-                    for one in found.reads])
+                entry["output"] = node_outputs.output_to_read(found)
                 _without_rows(entry["output"])
         except Exception:  # noqa: BLE001 - an input not read is said so
             log.warning("The builders' check could not read input %s of node %s", upstream, node_id, exc_info=True)

@@ -403,6 +403,25 @@ def test_save_a_copy_from_an_account_not_handed_over_yet_says_so_and_puts_nothin
     assert (rows / "data" / "rows.json").read_bytes() == written, "a refused copy pointed its rows at copies"
 
 
+def test_a_runs_folder_the_account_holds_is_asked_of_no_other_account(confined, tmp_path):
+    """The owner's save of a result looks for the files its rows name among
+    her editors' too (``bundle.install_node_output``). What her account holds
+    already stays as it is, with nothing asked of an editor whose folder the
+    server's start has not handed to his system account yet."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    _run(ALSO, confined)
+    rows = _rows(tmp_path / "datasets" / "copy")
+    carry.bring([ALSO], TO, [rows], name="Rows")
+    hers = _inode(_frame(TO))
+    _run(FROM, confined)
+    _not_handed_over_yet(FROM, confined)
+
+    refused = _refusal(lambda: carry.bring([FROM], TO, [rows], name="Rows"))
+
+    assert (refused, hers is not None, _inode(_frame(TO)) == hers) == (None, True, True), refused
+
+
 def test_an_owners_apply_from_an_editor_not_handed_over_yet_says_so_and_keeps_nothing(confined, tmp_path):
     """An owner's Apply of a dataset of an invited editor whose folder the
     server's start has not handed to his system account yet refuses with

@@ -11,10 +11,8 @@ kept or counted.
 
 All a map gets is read from the source's manifest as it is when the page asks
 (:func:`answer`): the dataset says only which photo of which source it is, and
-neither its table nor a node's code says anything of its tiles. Whoever reads
-a table that names a photo gets its address, someone who opens another's
-shared dataflow among them (:func:`listed_photos`). ``map_tiles.py`` asks here
-once it knows who reads what.
+neither its table nor a node's code says anything of its tiles.
+``map_tiles.py`` asks here once it knows who reads what.
 
 ``tests/test_projects/test_map_tiles_photos.py`` holds who gets an address and
 what it says.
@@ -54,29 +52,6 @@ def is_gone(collection) -> bool:
     """Whether *collection* is a photo of map tiles that its source has no
     more."""
     return is_photo_of_tiles(collection.item.get("collection")) and photo_of(collection) is None
-
-
-def listed_photos(owner, ids: list) -> Optional[dict]:
-    """The datasets *ids* as the owner of a dataflow reads them, by id, when
-    each is a photo of map tiles the dataflow lists; None when one is anything
-    else. *owner* is the ``map_tiles.Reader`` of the account the dataflow it
-    reads through belongs to.
-
-    Such a photo has no file to open and its service's address is public, so
-    whoever reads a table that names it may have it. But the owner reads every
-    dataset of their account, and a table someone else made may name any of
-    them. So each must be among the datasets the dataflow lists as it is now,
-    put there by its owner (``installed.listed_by_the_owner``): one that only
-    an editor's tab wrote there is not."""
-    from utk_curio.backend.app.collaboration import dataflow_docs
-    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
-
-    owner_key = owner.key
-    spec = dataflow_docs.read(owner_key, owner.through)
-    if not set(ids) <= listed_by_the_owner(owner_key, owner.through, spec=spec):
-        return None
-    photos = {dataset_id: each for dataset_id, each in owner.found(ids).items() if photo_of(each) is not None}
-    return photos if set(photos) == set(ids) else None
 
 
 def answer(ids: list, found: dict, *, credit: Optional[str]) -> Optional[dict]:

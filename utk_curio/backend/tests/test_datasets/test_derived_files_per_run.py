@@ -27,12 +27,15 @@ session, so a play or a save installs it as a run's output is installed.
   cannot be read, a play that hands its rows on keeps no output, and its
   delete keeps their files for the sweep of runs' folders;
 - two folders' files of one id keep a thumbnail each;
-- an invited editor reads the files the owner's saved output names through
-  her dataflow, by the media route and by the player's signed link, and an
-  account she never invited reads none of them; while the saved output's
-  record cannot be read, his read answers 503, and while a link is where
-  it belongs, 422 in words that say so;
-- Save a copy into another account brings the files its saved outputs name.
+- whoever opens the dataflow reads the files its results name through it,
+  the owner's and an invited editor's, by the media route and by the
+  player's signed link, also while a saved output's record cannot be read,
+  and its dashboard's page, with no sign-in, by the links it is given;
+  through no dataflow, each account reads its own alone;
+- Save a copy into another account brings the files its outputs name, those
+  it saved and those its runs kept, an editor's copy and a copy by someone
+  who has only the link alike; and the owner's save of an editor's result
+  keeps its files in her account.
 
 Names main lacks are imported inside the tests, so the module imports there
 and each test fails on its own.
@@ -416,7 +419,7 @@ def test_an_editors_files_go_from_his_media_folder_with_his_kept_output(client, 
     project_id = _alices(client, people)
     row = _play(client, sandbox, people.tokens["bob"], project_id, "red").row
     entry = KeptStepOutput.query.filter_by(project_id=project_id).one()
-    assert entry.made_by == kept.MADE_BY_EDITOR, entry.made_by
+    assert entry.made_by == kept.account_private(people.bob.id), entry.made_by
     drawn = Path(row["path"])
     assert drawn.is_relative_to(media_dirs.media_work_root(str(people.bob.id))), drawn
     made_at = entry.created_at
@@ -591,10 +594,10 @@ def test_a_replaced_output_reads_until_the_sweep_an_hour_on_takes_it(client, use
 
     assert sandbox.forgotten == [], f"the second play's request had the sandbox forget {sandbox.forgotten}"
     assert Path(first["path"]).is_file(), "the second play's request removed the first play's overlay"
-    assert kept.owner_session(user.id, first_name) == first_session, "the replaced output no longer reads"
+    assert kept.account_session(user.id, first_name) == first_session, "the replaced output no longer reads"
     assert _reads(client, token, first["image_url"], "red"), _read(client, token, first["image_url"]).status_code
     assert kept.kept_output(project_id, key)[1] == json.loads(later.artifact_ids), "a reuse picked the replaced output"
-    assert [(entry.step_key, entry.session_id) for entry in kept.owner_outputs(project_id)] == [
+    assert [(entry.step_key, entry.session_id) for entry in kept.dataflow_outputs(project_id)] == [
         (key, later.session_id),
     ], "a reopen picked the replaced output"
     assert kept.prune(now=naive_utc_now() + timedelta(minutes=59)) == 0, "a sweep within the hour took it"
@@ -700,95 +703,156 @@ def test_two_folders_files_of_one_id_keep_a_thumbnail_each(client, user_and_toke
     assert len(drawn) == 2, f"each folder's thumbnail was drawn again once the other's was: {drawn}"
 
 
-def test_an_invited_editor_reads_the_files_the_owners_saved_output_names_through_her_dataflow(
-    client, people, sandbox,
-):
-    """alice's play saves Draw's red overlay on her dataflow. bob, whom she
-    invited, reads it through her dataflow, as his canvas asks for it: by the
-    media route, and by the signed link the player asks for. carol, never
-    invited, reads neither."""
+@pytest.mark.parametrize("ran", ["alice", "bob"], ids=["the-owners-run", "an-editors-run"])
+def test_whoever_opens_the_dataflow_reads_the_files_its_results_name_through_it(client, people, sandbox, ran):
+    """guard, the owner's rule: a play of alice's, or of bob's, whom she
+    invited, draws the red overlay on her dataflow. alice, bob and carol, who
+    has only the link, read it through the dataflow, as their canvases ask
+    for it: by the media route, and by the signed link the player asks for.
+    Through no dataflow it is its runner's alone, and through another
+    dataflow too."""
     project_id = _alices(client, people)
-    row = _play(client, sandbox, people.tokens["alice"], project_id, "red", save=True).row
+    another = create_project(client, people.tokens["carol"], name="Another dataflow")
+    row = _play(client, sandbox, people.tokens[ran], project_id, "red", save=ran == "alice").row
     through = f"{row['image_url']}&dataflowId={project_id}"
 
-    assert _reads(client, people.tokens["bob"], through, "red"), (
-        "bob's canvas read no file of alice's saved output through her dataflow: "
-        f"{_read(client, people.tokens['bob'], through).status_code}"
-    )
-    kept_folder = _kept_of(row["image_url"])
-    query = {"dataflowId": project_id, **({"kept": kept_folder} if kept_folder else {})}
-    link = client.post(f"/api/datasets/{SURVEY}/media/{row['file_id']}/link", query_string=query,
-                       headers=auth_headers(people.tokens["bob"]))
-    assert link.status_code == 200, link.get_data(as_text=True)
-    played = client.get(f"{link.get_json()['url']}?variant=original")
-    assert (played.status_code, played.data == _png(COLOURS["red"])) == (200, True), played.status_code
+    for who in ("alice", "bob", "carol"):
+        token = people.tokens[who]
+        assert _reads(client, token, through, "red"), (who, _read(client, token, through).status_code)
+        link = client.post(
+            f"/api/datasets/{SURVEY}/media/{row['file_id']}/link", headers=auth_headers(token),
+            query_string={"dataflowId": project_id, "kept": _kept_of(row["image_url"])},
+        )
+        assert link.status_code == 200, (who, link.get_data(as_text=True))
+        played = client.get(f"{link.get_json()['url']}?variant=original")
+        assert (played.status_code, played.data == _png(COLOURS["red"])) == (200, True), (who, played.status_code)
+        alone = _read(client, token, row["image_url"]).status_code
+        assert alone == (200 if who == ran else 404), (who, alone)
+    assert _read(client, people.tokens["carol"], f"{row['image_url']}&dataflowId={another}").status_code == 404
 
-    assert _read(client, people.tokens["carol"], through).status_code == 404
+
+def test_a_dashboards_card_shows_the_files_of_an_editors_result(client, people, sandbox, monkeypatch):
+    """bob, whom alice invited, draws the red overlay on her dataflow, whose
+    dashboard has a Simple View fed by Draw: a page with no sign-in shows
+    the overlay by the link the dashboard gives it."""
+    from utk_curio.backend.app.api import routes as api_routes
+    from utk_curio.backend.app.projects import access
+
+    made = client.post("/api/projects", data=json.dumps({
+        "name": "Overlays", "outputs": [], "spec": {"dataflow": {
+            "name": "Overlays",
+            "nodes": [
+                {"id": "draw", "type": CODE, "x": 0, "y": 0},
+                {"id": "card", "type": "curio.builtin/vis-simple", "x": 300, "y": 0, "dashboardPinned": True},
+            ],
+            "edges": [{"id": "draw-card", "source": "draw", "target": "card"}],
+        }},
+    }), headers=auth_headers(people.tokens["alice"]))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    project_id = made.get_json()["id"]
+    access.add_editor(people.alice, project_id, "bob")
+    his = _play(client, sandbox, people.tokens["bob"], project_id, "red")
+    # His result as the sandbox's /get sends it: the row his run derived.
+    table = {"dataType": "dataframe", "data": {column: [his.row[column]] for column in ("file_id", "image_url")}}
+    monkeypatch.setattr(api_routes, "_sandbox_call", lambda method, path, **kwargs: _Reply(table))
+
+    asked = client.post(f"/api/projects/{project_id}/dashboard/media", data=json.dumps({
+        "fileName": his.artifact,
+        "files": [{"datasetId": SURVEY, "fileId": his.row["file_id"], "kept": _kept_of(his.row["image_url"])}],
+    }), headers={"Content-Type": "application/json"})
+
+    assert asked.status_code == 200, asked.get_data(as_text=True)
+    [link] = asked.get_json()["links"]
+    shown = client.get(f"{link['url']}?variant=original")
+    assert (shown.status_code, shown.data == _png(COLOURS["red"])) == (200, True), shown.status_code
 
 
-def test_an_invited_editors_read_through_her_dataflow_answers_503_while_her_record_cannot_be_read(
-    client, people, sandbox, monkeypatch,
+@pytest.mark.parametrize("record_is", ["refused", "a-link"])
+def test_a_record_no_read_opens_is_not_in_the_way_of_a_read_through_the_dataflow(
+    client, people, sandbox, monkeypatch, record_is,
 ):
     """alice's play saves Draw's red overlay on her dataflow. While the
-    record of that saved output cannot be read, bob's reads of the overlay
-    and of its thumbnail through her dataflow answer 503, in words that say
-    the file cannot be opened or drawn now, not 404 as a file never made;
-    once the record reads again, his read is the overlay."""
-    from utk_curio.backend.app.discovery.application import media
+    record of that saved output cannot be read, or a link stands where it
+    belongs, bob still reads the overlay and its thumbnail through her
+    dataflow."""
     from utk_curio.backend.tests._support import folder_links
 
     project_id = _alices(client, people)
     row = _play(client, sandbox, people.tokens["alice"], project_id, "red", save=True).row
-    through = f"{row['image_url']}&dataflowId={project_id}"
+    through, thumbnail = (f"{row[field]}&dataflowId={project_id}" for field in ("image_url", "thumbnail"))
     record = _the_record()
 
     with monkeypatch.context() as refusing:
-        met = folder_links.refused_at(refusing, record)
-        opened = _read(client, people.tokens["bob"], through)
-        drawn = _read(client, people.tokens["bob"], f"{row['thumbnail']}&dataflowId={project_id}")
+        if record_is == "refused":
+            folder_links.refused_at(refusing, record)
+        else:
+            moved = record.with_name(f"{record.name}.moved")
+            record.rename(moved)
+            record.symlink_to(moved)
+        read = _reads(client, people.tokens["bob"], through, "red")
+        drawn = _read(client, people.tokens["bob"], thumbnail)
 
-    assert met, "bob's read never read alice's record"
-    assert (opened.status_code, drawn.status_code) == (503, 503), (
-        opened.status_code, opened.get_data()[:300], drawn.status_code, drawn.get_data()[:300],
-    )
-    assert opened.get_json() == {"error": f"This file cannot be opened now: {media.RECORDS_NOT_READ}"}
-    assert drawn.get_json() == {"error": f"This file cannot be drawn now: {media.RECORDS_NOT_READ}"}
-    assert _reads(client, people.tokens["bob"], through, "red"), (
-        _read(client, people.tokens["bob"], through).status_code
-    )
+    assert read, _read(client, people.tokens["bob"], through).status_code
+    assert drawn.status_code == 200, drawn.get_data(as_text=True)[:300]
+    assert _tone(drawn.data) == "red"
 
 
-def test_an_invited_editors_read_through_her_dataflow_answers_422_while_a_link_is_where_her_record_belongs(
-    client, people, sandbox,
-):
-    """alice's play saves Draw's red overlay on her dataflow. While a link
-    stands where the record of that saved output belongs, bob's reads of
-    the overlay and of its thumbnail through her dataflow answer 422, in
-    words that say the record was not read as no read follows it, not 503
-    as a file that cannot be opened now, which asking again would not
-    change; once the record is back, his read is the overlay."""
-    from utk_curio.backend.app.discovery.application import media
+def _saves_a_copy(client, token, project_id, outputs):
+    """Save a copy of *project_id*, whose tab shows *outputs*, as the account
+    *token* signs in to: Draw's output comes with it."""
+    name = "Overlays (copy)"
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": name, "copy_of": project_id, "outputs": outputs,
+        "spec": {"dataflow": {"name": name, "nodes": [{"id": "draw", "type": CODE}], "edges": []}},
+    }), headers=auth_headers(token))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    assert [output["node_id"] for output in resp.get_json()["outputs"]] == ["draw"], resp.get_json()
+
+
+@pytest.mark.parametrize("who", ["bob", "carol"], ids=["an-editors-copy", "a-copy-by-its-link"])
+def test_save_a_copy_brings_the_files_of_a_result_the_dataflow_did_not_save(client, people, sandbox, who):
+    """alice's play draws the red overlay on her dataflow, which saves
+    nothing. bob, whom she invited, and carol, who has only the link, each
+    save a copy with that result: its row reads the overlay in their own
+    account, and goes on reading it once alice's result is gone."""
+    from utk_curio.backend.app.runs import kept
 
     project_id = _alices(client, people)
-    row = _play(client, sandbox, people.tokens["alice"], project_id, "red", save=True).row
-    through = f"{row['image_url']}&dataflowId={project_id}"
-    record = _the_record()
-    moved = record.with_name(f"{record.name}.moved")
-    record.rename(moved)
-    record.symlink_to(moved)
+    hers = _play(client, sandbox, people.tokens["alice"], project_id, "red")
 
-    opened = _read(client, people.tokens["bob"], through)
-    drawn = _read(client, people.tokens["bob"], f"{row['thumbnail']}&dataflowId={project_id}")
+    _saves_a_copy(client, people.tokens[who], project_id,
+                  [{"node_id": "draw", "filename": hers.artifact, "data_type": "dataframe"}])
+    assert kept.forget_node(project_id, "draw") == 1
 
-    assert (opened.status_code, drawn.status_code) == (422, 422), (
-        opened.status_code, opened.get_data()[:300], drawn.status_code, drawn.get_data()[:300],
+    assert not Path(hers.row["path"]).exists()
+    assert _reads(client, people.tokens[who], hers.row["image_url"], "red"), (
+        _read(client, people.tokens[who], hers.row["image_url"]).status_code
     )
-    assert opened.get_json() == {"error": f"This file cannot be opened: {media.RECORDS_NOT_FOLLOWED}"}
-    assert drawn.get_json() == {"error": f"This file cannot be drawn: {media.RECORDS_NOT_FOLLOWED}"}
-    record.unlink()
-    moved.rename(record)
-    assert _reads(client, people.tokens["bob"], through, "red"), (
-        _read(client, people.tokens["bob"], through).status_code
+
+
+def test_the_owners_save_of_an_editors_result_keeps_its_files_in_her_account(client, people, sandbox):
+    """bob, whom alice invited, draws the red overlay on her dataflow, and
+    she saves it with his result. Her saved output reads the overlay in her
+    account, and goes on reading it once she removes him and his result is
+    gone."""
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.app.runs import kept
+
+    project_id = _alices(client, people)
+    his = _play(client, sandbox, people.tokens["bob"], project_id, "red")
+
+    resp = client.put(f"/api/projects/{project_id}", data=json.dumps({
+        "outputs": [{"node_id": "draw", "filename": his.artifact, "data_type": "dataframe"}],
+    }), headers=auth_headers(people.tokens["alice"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    saved = resp.get_json()
+    assert ([output["node_id"] for output in saved["outputs"]], saved["dataset_install_warnings"]) == (["draw"], []), saved
+    access.remove_editor(people.alice, project_id, people.bob.id)
+    assert kept.forget_node(project_id, "draw") == 1
+
+    assert not Path(his.row["path"]).exists()
+    assert _reads(client, people.tokens["alice"], his.row["image_url"], "red"), (
+        _read(client, people.tokens["alice"], his.row["image_url"]).status_code
     )
 
 
@@ -800,13 +864,7 @@ def test_save_a_copy_into_another_account_brings_the_files_its_outputs_name(clie
     row = first.row
     shared = client.get(f"/api/projects/{project_id}/shared")
     assert shared.status_code == 200, shared.get_data(as_text=True)
-    name = "Bob's overlays (copy)"
-    resp = client.post("/api/projects", data=json.dumps({
-        "name": name, "copy_of": project_id, "outputs": shared.get_json()["outputs"],
-        "spec": {"dataflow": {"name": name, "nodes": [{"id": "draw", "type": CODE}], "edges": []}},
-    }), headers=auth_headers(people.tokens["alice"]))
-    assert resp.status_code == 201, resp.get_data(as_text=True)
-    assert [output["node_id"] for output in resp.get_json()["outputs"]] == ["draw"], resp.get_json()
+    _saves_a_copy(client, people.tokens["alice"], project_id, shared.get_json()["outputs"])
 
     assert _reads(client, people.tokens["alice"], row["image_url"], "red"), (
         f"alice's copy reads no file of its saved output: {_read(client, people.tokens['alice'], row['image_url']).status_code}"

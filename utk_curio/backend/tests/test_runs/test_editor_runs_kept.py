@@ -1,17 +1,25 @@
-"""An invited editor's results are kept 7 days, and each node's last one longer, as his.
+"""A dataflow keeps one set of results, whoever ran them, and whoever opens it reads them.
 
-alice owns a dataflow and invited bob to edit it; carol was never invited. A
-play of bob's on her dataflow, as each step of his run on the server, runs in
-a kept session of its own when every input is his: an output his own runs
-kept, or one the dataflow saved. Its output is then kept 7 days as his
-(``made_by`` editor, private to his account), and read under any of his
-sign-ins, on the dataflow's routes and on those that name none, by no one
-else: alice and carol read under their own sign-ins. None of alice's kept
-outputs reaches his kept session. His kept outputs live their days, and each
-node's last one for as long as he edits the dataflow, bounded by no budget, as
-alice's are, and a dashboard viewer's run is handed none of them through a
-wrapper. He reopens her dataflow with the results his runs kept, one something
-changed since marked out of date.
+alice owns a dataflow and invited bob and dave to edit it. carol was never
+invited: she opens it by its link, as a caller with no sign-in does. A play of
+bob's on it, as each step of his run on the server, runs in a kept session of
+its own when every input is the dataflow's: an output the runs of its owner or
+of its editors kept, whoever ran it, or one it saved. What he ran is then the
+dataflow's, as what alice ran is:
+
+- whoever opens the dataflow opens with each node's last result, and reads it
+  on the dataflow's routes; alice and her editors read it on the routes that
+  name no dataflow too;
+- it lives 7 days, and each node's last one for as long as the dataflow has the
+  node, whoever ran it and whether or not they still edit it, bounded by no
+  budget;
+- it is out of date, or not, for whoever opens the dataflow alike, whoever has
+  the datasets its run read;
+- what a person's saved key made, and what was made from it, is theirs alone.
+  Everyone else reads the result before it.
+
+What carol runs on those results stays in her tab
+(``test_owner_runs_kept.py``).
 
 The sandbox is a fake, as in ``test_owner_runs_kept.py``. The tests name only
 what main has, so each fails there at its own assertion.
@@ -31,7 +39,10 @@ from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_hea
 from utk_curio.common.kept_sessions import is_kept_session, new_session_id
 
 CODE = "curio.builtin/python-computation"
-TOKENS = {"bob": "bob-token-for-kept-runs", "carol": "carol-token-for-kept-runs"}
+TOKENS = {name: f"{name}-token-for-kept-runs" for name in ("bob", "dave", "carol")}
+#: Whoever opens the dataflow: its owner, its editors, someone with its link,
+#: and a caller with no sign-in.
+EVERYONE = ("alice", "bob", "dave", "carol", None)
 
 
 class _Reply:
@@ -55,21 +66,24 @@ class _Reply:
 
 @pytest.fixture()
 def sandbox(monkeypatch):
-    """A run answers an artifact named after its node, which is all its
-    session made; a read is noted with the session it names."""
+    """A run answers an artifact named after its node, and its turn from the
+    second on, which is all its session made; a read is noted with the session
+    it names."""
     from utk_curio.backend import config
     from utk_curio.backend.app.api import routes as api_routes
     from utk_curio.backend.app.execution import node_exec
 
     monkeypatch.setattr(config, "CURIO_DEFAULT_SAVE_NODE_OUTPUT", False)
-    state = {"runs": {}, "made": {}, "reads": []}
+    state = {"runs": {}, "made": {}, "reads": [], "turns": {}}
 
     def run(method, path, **kwargs):
         body = json.loads(kwargs["data"])
         node = body["code"].split("# node ", 1)[1].split("\n", 1)[0]
+        turn = state["turns"][node] = state["turns"].get(node, 0) + 1
+        name = f"art-{node}" if turn == 1 else f"art-{node}-{turn}"
         state["runs"][node] = body
-        state["made"][body.get("output_session") or body["session_id"]] = f"art-{node}"
-        return _Reply({"stdout": [], "stderr": "", "output": {"path": f"art-{node}", "dataType": "dataframe"}})
+        state["made"][body.get("output_session") or body["session_id"]] = name
+        return _Reply({"stdout": [], "stderr": "", "output": {"path": name, "dataType": "dataframe"}})
 
     def sessions(method, path, **kwargs):
         named = json.loads(kwargs["data"])["sessionIds"]
@@ -102,7 +116,7 @@ def _account(db, username: str):
 def people(db, user_and_token):
     alice, alice_token = user_and_token
     return SimpleNamespace(
-        alice=alice, bob=_account(db, "bob"), carol=_account(db, "carol"),
+        alice=alice, bob=_account(db, "bob"), dave=_account(db, "dave"), carol=_account(db, "carol"),
         tokens={"alice": alice_token, **TOKENS},
     )
 
@@ -112,7 +126,7 @@ def _content(node: str) -> str:
 
 
 def _alices(client, people, nodes=(), edges=()) -> str:
-    """alice's dataflow of *nodes*, with bob invited to edit it."""
+    """alice's dataflow of *nodes*, with bob and dave invited to edit it."""
     from utk_curio.backend.app.projects import access
 
     resp = client.post("/api/projects", data=json.dumps({
@@ -122,7 +136,8 @@ def _alices(client, people, nodes=(), edges=()) -> str:
     }), headers=auth_headers(people.tokens["alice"]))
     assert resp.status_code == 201, resp.get_data(as_text=True)
     project_id = resp.get_json()["id"]
-    access.add_editor(people.alice, project_id, "bob")
+    for editor in ("bob", "dave"):
+        access.add_editor(people.alice, project_id, editor)
     return project_id
 
 
@@ -145,14 +160,13 @@ def _sign_in(db, user, token):
     return token
 
 
-def _read_on_the_dataflow(client, token, project_id, name) -> str:
-    """The session a read of *name* on the dataflow's route goes to."""
-    response = client.get(
-        f"/api/projects/{project_id}/outputs/get", query_string={"fileName": name},
-        headers=auth_headers(token),
-    )
+def _read(client, sandbox, token, name, project_id=None) -> str:
+    """The session a read of *name* under the sign-in *token* goes to, on the
+    route of *project_id*, or on the one that names no dataflow."""
+    route = f"/api/projects/{project_id}/outputs/get" if project_id else "/get"
+    response = client.get(route, query_string={"fileName": name}, headers=auth_headers(token))
     assert response.status_code == 200, response.get_data(as_text=True)
-    return response
+    return sandbox["reads"][-1]["sessionId"]
 
 
 def _entry(project_id, node, *, made, private_to, made_by, size=10, path=None):
@@ -165,72 +179,42 @@ def _entry(project_id, node, *, made, private_to, made_by, size=10, path=None):
     )
 
 
-def test_an_editors_play_is_kept_as_his_and_read_under_any_of_his_sign_ins(client, db, people, sandbox):
+def test_what_an_editor_plays_is_kept_and_read_by_whoever_opens_the_dataflow(client, db, people, sandbox):
+    """carol reads it on the dataflow's route, which names what she opened,
+    and under her own sign-in on the one that names nothing."""
     project_id = _alices(client, people)
 
     _play(client, people.tokens["bob"], project_id, "a")
     session = sandbox["runs"]["a"]["session_id"]
-    later = _sign_in(db, people.bob, "bob-token-later")
-    _read_on_the_dataflow(client, later, project_id, "art-a")
-    on_the_dataflow = sandbox["reads"][-1]["sessionId"]
-    plain = client.get("/get", query_string={"fileName": "art-a"}, headers=auth_headers(later))
-    assert plain.status_code == 200, plain.get_data(as_text=True)
-    on_no_dataflow = sandbox["reads"][-1]["sessionId"]
     entry = KeptStepOutput.query.filter_by(project_id=project_id, node_id="a").one_or_none()
+    tokens = {**people.tokens, "bob, signed in again": _sign_in(db, people.bob, "bob-token-later")}
 
     assert {
         "ran in a kept session": is_kept_session(session),
         "imports stay his": sandbox["runs"]["a"]["imports_session"],
         "kept as": entry and (entry.made_by, entry.private_to),
-        "his later sign-in reads it on the dataflow's route": on_the_dataflow == session,
-        "and on /get": on_no_dataflow == session,
+        "read on the dataflow's route": {who: _read(client, sandbox, token, "art-a", project_id)
+                                         for who, token in tokens.items()},
+        "read on /get": {who: _read(client, sandbox, token, "art-a") for who, token in tokens.items()},
     } == {
         "ran in a kept session": True,
         "imports stay his": people.tokens["bob"],
-        "kept as": ("editor", f"account:{people.bob.id}"),
-        "his later sign-in reads it on the dataflow's route": True,
-        "and on /get": True,
+        "kept as": (f"account:{people.bob.id}", None),
+        "read on the dataflow's route": dict.fromkeys(tokens, session),
+        "read on /get": {**dict.fromkeys(tokens, session), "carol": people.tokens["carol"]},
     }
 
 
-def test_no_one_but_the_editor_reads_his_kept_output(client, people, sandbox):
+def test_a_members_run_reads_what_any_of_the_dataflows_runs_kept(client, people, sandbox):
+    """bob's on alice's, hers on his and dave's on his, each kept in its turn."""
     project_id = _alices(client, people)
-    _play(client, people.tokens["bob"], project_id, "a")
-    bobs = sandbox["runs"]["a"]["session_id"]
+    for who, node, read in (("alice", "a", ""), ("bob", "b", "art-a"), ("alice", "c", "art-b"), ("dave", "d", "art-b")):
+        _play(client, people.tokens[who], project_id, node, input_path=read)
 
-    reads = {}
-    for who in ("alice", "carol"):
-        token = people.tokens[who]
-        _read_on_the_dataflow(client, token, project_id, "art-a")
-        reads[f"{who} on the dataflow's route"] = sandbox["reads"][-1]["sessionId"]
-        plain = client.get("/get", query_string={"fileName": "art-a"}, headers=auth_headers(token))
-        assert plain.status_code == 200, plain.get_data(as_text=True)
-        reads[f"{who} on /get"] = sandbox["reads"][-1]["sessionId"]
-
-    assert is_kept_session(bobs), f"bob's play ran in {bobs!r}, not a kept session"
-    assert reads == {
-        "alice on the dataflow's route": people.tokens["alice"],
-        "alice on /get": people.tokens["alice"],
-        "carol on the dataflow's route": people.tokens["carol"],
-        "carol on /get": people.tokens["carol"],
-    }
-
-
-def test_an_editors_kept_run_reads_his_own_kept_outputs_and_none_of_the_owners(client, people, sandbox):
-    project_id = _alices(client, people)
-    _play(client, people.tokens["alice"], project_id, "a")
-    _play(client, people.tokens["bob"], project_id, "x")
-
-    _play(client, people.tokens["bob"], project_id, "b", input_path="art-a")
-    _play(client, people.tokens["bob"], project_id, "c", input_path="art-x")
-
-    hers, his = sandbox["runs"]["b"], sandbox["runs"]["c"]
-    assert {
-        "reading alice's kept output": (hers["session_id"], hers.get("saved_paths")),
-        "reading his own, in a kept session": is_kept_session(his["session_id"]),
-    } == {
-        "reading alice's kept output": (people.tokens["bob"], None),
-        "reading his own, in a kept session": True,
+    assert {node: is_kept_session(run["session_id"]) for node, run in sandbox["runs"].items()} == dict.fromkeys("abcd", True)
+    assert {e.node_id: (e.made_by, e.private_to) for e in KeptStepOutput.query.filter_by(project_id=project_id)} == {
+        "a": ("owner", None), "b": (f"account:{people.bob.id}", None),
+        "c": ("owner", None), "d": (f"account:{people.dave.id}", None),
     }
 
 
@@ -248,10 +232,10 @@ def _record_as_saved(user, project_id, names: dict):
     storage.record_outputs(user_key, project_id, [{"node_id": node, "filename": name} for node, name in names.items()])
 
 
-def test_an_editors_play_on_a_saved_output_her_run_made_is_kept_as_his(client, db, people, sandbox):
+def test_an_editors_play_on_a_saved_output_her_run_made_is_kept(client, db, people, sandbox):
     """bob's node below a node whose output alice's run made, kept and saved,
-    reads that saved output, the dataflow's own: his run is kept as his. A
-    saved output another kept run made, one alice's runs did not keep, keeps
+    reads that saved output, the dataflow's own: his run is kept. A saved
+    output another kept run made, one the dataflow's runs did not keep, keeps
     his run in his own session, since his kept session would read that run's
     artifact, whoever's it is."""
     import pandas as pd
@@ -286,11 +270,12 @@ def test_an_editors_play_on_a_saved_output_her_run_made_is_kept_as_his(client, d
     }
 
 
-def test_an_editors_kept_outputs_live_their_days_and_the_last_while_he_edits(app, client, db, people, monkeypatch):
-    """A tab's own output lives an hour and the viewers' share a budget; his,
-    as alice's, live their 7 days, whatever their size, and each node's last
-    one stays past them, hers and his apart, until he no longer edits her
-    dataflow."""
+def test_each_nodes_last_result_outlives_its_days_whoever_ran_it(app, client, db, people, monkeypatch):
+    """A tab's own output lives an hour and the viewers' share a budget; an
+    editor's, as alice's, live their 7 days, whatever their size. Past them
+    each node keeps one result, the last, whoever ran it, also once he no
+    longer edits her dataflow. One his key made takes no shared one's place:
+    everyone else still reads that."""
     from utk_curio.backend.app.projects import access
 
     project_id = _alices(client, people)
@@ -298,45 +283,49 @@ def test_an_editors_kept_outputs_live_their_days_and_the_last_while_he_edits(app
     monkeypatch.setattr(kept, "forget_sessions", lambda sessions: None)
     now = naive_utc_now()
     his = f"account:{people.bob.id}"
-    for path, node, made in (
-        ("two-hours-old", "lately", now - timedelta(hours=2)),
-        ("nine-days-old", "a", now - timedelta(days=9)),
-        ("eight-days-old", "a", now - timedelta(days=8)),
-        ("big", "b", now - timedelta(minutes=10)),
-        ("bigger", "b", now - timedelta(minutes=9)),
+    for path, node, age, made_by, private_to in (
+        ("lately", "l", timedelta(hours=2), his, None),
+        ("big", "b", timedelta(minutes=10), his, None),
+        ("bigger", "b", timedelta(minutes=9), his, None),
+        ("hers", "a", timedelta(days=20), "owner", None),
+        ("his", "a", timedelta(days=9), his, None),
+        ("last", "a", timedelta(days=8), his, None),
+        ("hers, on his", "h", timedelta(days=9), "owner", None),
+        ("his, before", "h", timedelta(days=10), his, None),
+        ("shared", "k", timedelta(days=20), "owner", None),
+        ("keyed", "k", timedelta(days=10), his, his),
+        ("keyed, last", "k", timedelta(days=9), his, his),
     ):
-        db.session.add(_entry(project_id, node, made=made, private_to=his, made_by="editor", size=60, path=path))
-    hers = _entry(project_id, "a", made=now - timedelta(days=20), private_to=None, made_by="owner", path="hers")
-    db.session.add(hers)
+        db.session.add(_entry(
+            project_id, node, made=now - age, private_to=private_to, made_by=made_by, size=60, path=path,
+        ))
     db.session.commit()
 
     def left_by_a_sweep() -> set:
         kept.prune(now)
         return {e.output_path for e in KeptStepOutput.query.filter_by(project_id=project_id)}
 
-    assert left_by_a_sweep() == {"two-hours-old", "eight-days-old", "big", "bigger", "hers"}
+    left = {"lately", "big", "bigger", "last", "hers, on his", "shared", "keyed, last"}
+    assert left_by_a_sweep() == left
     access.remove_editor(people.alice, project_id, people.bob.id)
-    assert left_by_a_sweep() == {"two-hours-old", "big", "bigger", "hers"}
+    assert left_by_a_sweep() == left
 
 
-def test_a_viewers_run_is_handed_no_editors_kept_output_through_a_wrapper(client, db, people):
+def test_a_viewers_run_is_handed_no_result_that_is_an_editors_alone_through_a_wrapper(client, db, people):
     """A dashboard viewer's step runs in a kept session, which reads any kept
-    output: one a wrapper among its inputs names must be the dataflow's own,
-    and bob's are his, not the dataflow's."""
+    output: one a wrapper among its inputs names must be the dataflow's own.
+    What bob ran is, but for what his key made."""
     from utk_curio.backend.app.execution.node_exec import _foreign_wrapped
 
     project_id = _alices(client, people)
-    now = naive_utc_now()
-    db.session.add(_entry(project_id, "hers", made=now, private_to=None, made_by="owner"))
-    db.session.add(_entry(
-        project_id, "his", made=now, private_to=f"account:{people.bob.id}", made_by="editor",
-    ))
+    now, his = naive_utc_now(), f"account:{people.bob.id}"
+    for node, made_by, private_to in (("hers", "owner", None), ("his", his, None), ("keyed", his, his)):
+        db.session.add(_entry(project_id, node, made=now, private_to=private_to, made_by=made_by))
     db.session.commit()
 
-    assert {
-        "alice's kept output": _foreign_wrapped(project_id, ["art-hers"], {}),
-        "bob's kept output": _foreign_wrapped(project_id, ["art-his"], {}),
-    } == {"alice's kept output": False, "bob's kept output": True}
+    assert {node: _foreign_wrapped(project_id, [f"art-{node}"], {}) for node in ("hers", "his", "keyed")} == {
+        "hers": False, "his": False, "keyed": True,
+    }
 
 
 def _as_a_play_posts(code: str) -> str:
@@ -356,31 +345,58 @@ def _play_as_the_canvas(client, token, project_id, node, *, content=None, reads=
     return resp.get_json()["output"]["path"]
 
 
-def _open_shared(client, token, project_id) -> dict:
-    resp = client.get(
-        f"/api/projects/{project_id}/shared", query_string={"results": "last"}, headers=auth_headers(token),
-    )
+def _opens(client, people, project_id, who) -> dict:
+    """``{node: (the output *who* opens it with, whether it is out of date)}``:
+    alice by its own route, everyone else by its link, one of them with no
+    sign-in."""
+    link = "" if who == "alice" else "/shared"
+    resp = client.get(f"/api/projects/{project_id}{link}", query_string={"results": "last"},
+                      headers=auth_headers(people.tokens[who]) if who else {})
     assert resp.status_code == 200, resp.get_data(as_text=True)
-    return {o["node_id"]: o["filename"] for o in resp.get_json()["outputs"]}
+    return {o["node_id"]: (o["filename"], bool(o.get("stale"))) for o in resp.get_json()["outputs"]}
 
 
-def test_an_editor_reopens_her_dataflow_with_the_results_his_runs_kept(client, people, sandbox):
-    """His canvas opens her dataflow from its link: each node his runs ran
-    shows his newest kept result, as hers opens with hers. carol, who only
-    watches, gets the saved outputs, and none is saved."""
-    project_id = _alices(client, people, [{"id": "a", "type": CODE, "content": _content("a")}])
-    made = _play_as_the_canvas(client, people.tokens["bob"], project_id, "a")
-
-    assert {
-        "bob": _open_shared(client, people.tokens["bob"], project_id),
-        "carol": _open_shared(client, people.tokens["carol"], project_id),
-    } == {"bob": {"a": made}, "carol": {}}
+def _what_everyone_opens(client, people, project_id) -> dict:
+    return {who: _opens(client, people, project_id, who) for who in EVERYONE}
 
 
-def test_what_an_editors_browser_made_of_a_step_is_his_alone(client, people, sandbox):
+def _node(node, last_line=""):
+    return {"id": node, "type": CODE, "content": _content(node) + last_line}
+
+
+def _changes(client, people, project_id, nodes, edges=()):
+    """alice saves her dataflow with *nodes* as they are now."""
+    resp = client.put(f"/api/projects/{project_id}", data=json.dumps({
+        "name": "Street trees",
+        "spec": {"dataflow": {"name": "Street trees", "nodes": list(nodes), "edges": list(edges)}},
+    }), headers=auth_headers(people.tokens["alice"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+
+
+def test_whoever_opens_the_dataflow_opens_with_each_nodes_last_result(client, people, sandbox):
+    """guard, the owner's rule: results are the dataflow's, whoever ran them,
+    and its link is what lets a person read them."""
+    project_id = _alices(client, people, [_node("a"), _node("b")])
+    hers = _play_as_the_canvas(client, people.tokens["alice"], project_id, "a")
+    his = _play_as_the_canvas(client, people.tokens["bob"], project_id, "b")
+
+    assert _what_everyone_opens(client, people, project_id) == dict.fromkeys(
+        EVERYONE, {"a": (hers, False), "b": (his, False)},
+    )
+
+    newer = _play_as_the_canvas(client, people.tokens["dave"], project_id, "a")
+
+    assert newer != hers
+    assert _what_everyone_opens(client, people, project_id) == dict.fromkeys(
+        EVERYONE, {"a": (newer, False), "b": (his, False)},
+    )
+
+
+def test_what_an_editors_browser_made_of_a_step_is_the_dataflows(client, people, sandbox):
     """An Autark step only a browser runs, on its GPU: his canvas stores what
-    it made and opens with it. Hers does not, nor is it told by its name to
-    a request of hers (``resultOf.storedAs``)."""
+    it made. Whoever opens the dataflow opens with it, and a canvas of hers
+    that draws it is told so by its name and stores nothing
+    (``resultOf.storedAs``)."""
     grammar, document = "curio.builtin/autk-grammar", json.dumps({"compute": [{"type": "gpgpu", "shader": "x"}]})
     project_id = _alices(client, people, [{"id": "gpu", "type": grammar, "content": document}])
 
@@ -395,67 +411,89 @@ def test_what_an_editors_browser_made_of_a_step_is_his_alone(client, people, san
 
     his = stores("bob")
     hers = stores("alice", storedAs=his)
-    opened = client.get(f"/api/projects/{project_id}", query_string={"results": "last"},
-                        headers=auth_headers(people.tokens["alice"]))
-    assert opened.status_code == 200, opened.get_data(as_text=True)
 
-    assert {
-        "bob opens with": _open_shared(client, people.tokens["bob"], project_id),
-        "alice is answered": hers,
-        "alice opens with": opened.get_json()["outputs"],
-    } == {"bob opens with": {"gpu": his}, "alice is answered": "", "alice opens with": []}
+    assert (hers, KeptStepOutput.query.filter_by(project_id=project_id).count()) == (his, 1)
+    assert _what_everyone_opens(client, people, project_id) == dict.fromkeys(EVERYONE, {"gpu": (his, False)})
 
 
-def _opens_for_bob(client, people, project_id) -> list:
-    """``[(node, the output it opens with, whether it is out of date)]``."""
-    resp = client.get(f"/api/projects/{project_id}/shared", query_string={"results": "last"},
-                      headers=auth_headers(people.tokens["bob"]))
-    assert resp.status_code == 200, resp.get_data(as_text=True)
-    return sorted((o["node_id"], o["filename"], o.get("stale", False)) for o in resp.get_json()["outputs"])
+@pytest.mark.parametrize("runner", ["alice", "bob"], ids=["owner", "editor"])
+def test_a_result_of_a_dataset_only_its_runner_has_is_out_of_date_for_no_one(client, people, sandbox, runner):
+    """The dataflow does not list the dataset, so no one else's run would find
+    it. Nothing changed, so nothing is out of date, whoever opens the dataflow,
+    whether what a saved output was made from is saved too or not, and also
+    once the kept ones are gone."""
+    from utk_curio.backend.extensions import db
 
-
-def test_an_editor_reopens_with_her_saved_outputs_told_by_what_her_runs_read(client, people, sandbox):
-    """Here a dataset only alice's runs read: bob's would find none under its
-    id. Nothing changed, so nothing is out of date, whether what the saved
-    output was made from is saved too or not."""
-    alice = people.tokens["alice"]
+    token = people.tokens[runner]
     imported = client.post(
-        "/api/datasets/import", headers={"Authorization": f"Bearer {alice}"},
+        "/api/datasets/import", headers={"Authorization": f"Bearer {token}"},
         data={"file": (io.BytesIO(b"tree,species\n1,elm\n"), "trees.csv")}, content_type="multipart/form-data",
     )
     assert imported.status_code == 201, imported.get_data(as_text=True)
     reads_it = f'# node a\nreturn curio_load_data("{imported.get_json()["id"]}")'
     project_id = _alices(
-        client, people,
-        [{"id": "a", "type": CODE, "content": reads_it}, {"id": "b", "type": CODE, "content": _content("b")}],
+        client, people, [{"id": "a", "type": CODE, "content": reads_it}, _node("b")],
         [{"id": "a-b", "source": "a", "target": "b", "targetHandle": "in"}],
     )
-    made_a = _play_as_the_canvas(client, alice, project_id, "a", content=reads_it)
-    made_b = _play_as_the_canvas(client, alice, project_id, "b", reads=made_a)
+    made_a = _play_as_the_canvas(client, token, project_id, "a", content=reads_it)
+    made_b = _play_as_the_canvas(client, token, project_id, "b", reads=made_a)
+    current = dict.fromkeys(EVERYONE, {"a": (made_a, False), "b": (made_b, False)})
+    assert _what_everyone_opens(client, people, project_id) == current
 
-    _record_as_saved(people.alice, project_id, {"b": made_b})
-    assert _opens_for_bob(client, people, project_id) == [("b", made_b, False)]
+    for saved in ({"b": made_b}, {"a": made_a, "b": made_b}):
+        _record_as_saved(people.alice, project_id, saved)
+        assert _what_everyone_opens(client, people, project_id) == current
+    KeptStepOutput.query.filter_by(project_id=project_id).delete()
+    db.session.commit()
+    assert _what_everyone_opens(client, people, project_id) == current
 
-    _record_as_saved(people.alice, project_id, {"a": made_a, "b": made_b})
-    assert _opens_for_bob(client, people, project_id) == [("a", made_a, False), ("b", made_b, False)]
 
-
-def test_an_editor_reopens_with_what_changed_since_marked_out_of_date(client, people, sandbox):
-    """His own last result, and alice's saved output of a node his runs never
-    ran."""
-    def nodes(last_line=""):
-        return [{"id": node, "type": CODE, "content": _content(node) + last_line} for node in ("a", "b")]
-
-    project_id = _alices(client, people, nodes())
+def test_what_changed_since_is_out_of_date_for_whoever_opens_the_dataflow(client, people, sandbox):
+    """The last result of a node bob ran, and alice's saved output of another."""
+    project_id = _alices(client, people, [_node("a"), _node("b"), _node("c")])
     his = _play_as_the_canvas(client, people.tokens["bob"], project_id, "a")
     hers = _play_as_the_canvas(client, people.tokens["alice"], project_id, "b")
+    same = _play_as_the_canvas(client, people.tokens["bob"], project_id, "c")
     _record_as_saved(people.alice, project_id, {"b": hers})
-    assert _opens_for_bob(client, people, project_id) == [("a", his, False), ("b", hers, False)]
+    assert _what_everyone_opens(client, people, project_id) == dict.fromkeys(
+        EVERYONE, {"a": (his, False), "b": (hers, False), "c": (same, False)},
+    )
 
-    resp = client.put(f"/api/projects/{project_id}", data=json.dumps({
-        "name": "Street trees",
-        "spec": {"dataflow": {"name": "Street trees", "nodes": nodes("  # edited"), "edges": []}},
-    }), headers=auth_headers(people.tokens["alice"]))
-    assert resp.status_code == 200, resp.get_data(as_text=True)
+    _changes(client, people, project_id, [_node("a", "  # edited"), _node("b", "  # edited"), _node("c")])
 
-    assert _opens_for_bob(client, people, project_id) == [("a", his, True), ("b", hers, True)]
+    assert _what_everyone_opens(client, people, project_id) == dict.fromkeys(
+        EVERYONE, {"a": (his, True), "b": (hers, True), "c": (same, False)},
+    )
+
+
+@pytest.mark.parametrize("runner", ["alice", "bob"], ids=["owner", "editor"])
+def test_what_a_saved_key_made_and_what_was_made_from_it_is_its_runners_alone(
+    client, people, sandbox, monkeypatch, runner,
+):
+    """A node's code can return the key itself. Its runner opens with what
+    their key made and reads it; everyone else opens with the result before
+    it, which its runner's run takes nowhere, and reads the other under their
+    own sign-in."""
+    from utk_curio.backend.app.execution import node_exec
+
+    whose = getattr(people, runner).id
+    monkeypatch.setattr(
+        node_exec, "resolve_secrets",
+        lambda code, user, **_: {"pin": "4711"} if "# node k" in code and user.id == whose else {},
+    )
+    project_id = _alices(client, people, [_node("k"), _node("below")],
+                         [{"id": "k-below", "source": "k", "target": "below", "targetHandle": "in"}])
+
+    def runs(who) -> dict:
+        above = _play_as_the_canvas(client, people.tokens[who], project_id, "k")
+        return {"k": above, "below": _play_as_the_canvas(client, people.tokens[who], project_id, "below", reads=above)}
+
+    before, theirs = runs("dave"), runs(runner)
+
+    assert _what_everyone_opens(client, people, project_id) == {
+        who: {node: (name, False) for node, name in (theirs if who == runner else before).items()} for who in EVERYONE
+    }
+    for name in theirs.values():
+        reads = {who: _read(client, sandbox, token, name, project_id) for who, token in people.tokens.items()}
+        assert is_kept_session(reads.pop(runner)), f"{runner} does not read {name}"
+        assert reads == {who: token for who, token in people.tokens.items() if who != runner}

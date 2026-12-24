@@ -251,7 +251,7 @@ describe("why an image is not drawn", () => {
     test("says that a reader may not have it here, and what shows it to them", () => {
         expect(why(403, "collection-not-readable", "its files are private")).toBe(
             "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
-            + "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.",
+            + "Once the owner adds that dataset to the dataflow, everyone who opens the dataflow or its dashboard sees it.",
         );
     });
 });

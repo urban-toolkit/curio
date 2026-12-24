@@ -2,7 +2,7 @@
 opens it, with no sign-in.
 
 A page gets a link to an output of a node one of its cards reads, saved by the
-dataflow or kept by a run of the dashboard, and to no other. The files of a
+dataflow or kept by a run of it or of the dashboard, and to no other. The files of a
 raster collection draw there as the dataflow's owner reads them, but not from
 a table one page alone was made: it holds what that page sent. Taking the
 card off the dashboard ends its links within 30 seconds.
@@ -82,6 +82,24 @@ def test_a_page_with_no_sign_in_draws_what_its_cards_read(client, alice, flow, s
         drawn = client.get(tiles.tile_url(template))
         assert (drawn.status_code, drawn.data) == (200, tiles.picture(name.split("_")[-1].removesuffix(".parquet")))
         assert sandbox.tiles[-1].visitor == "1"
+
+
+def test_a_page_with_no_sign_in_draws_an_editors_last_result(client, db, alice, flow, sandbox):
+    """However old it is: opened for the editor's account, whose run made it,
+    and with the owner's files, which that run read too. What a saved key of
+    his made draws on no page."""
+    user, token = alice
+    bob, _bobs_token = tiles.account(db, "bob")
+    tiles.invite(client, token, flow, "bob")
+    by_bob = kept.account_private(bob.id)
+    tiles.keep(sandbox, flow, tiles.Output("his"), made_by=by_bob, days=30)
+    tiles.keep(sandbox, flow, tiles.Output("his-key"), made_by=by_bob, private_to=by_bob)
+
+    template = tiles.link(client, _dashboard(flow), "his")["urlTemplate"]
+
+    assert sandbox.openings[-1].account == f"{tiles.store_key(bob)},{tiles.store_key(user)}"
+    assert client.get(tiles.tile_url(template)).data == tiles.picture("his")
+    assert _refusal(tiles.ask(client, _dashboard(flow), "his-key")) == NO_CARD
 
 
 def test_a_dashboards_read_opens_an_output_as_raster_does(client, alice, flow, sandbox):

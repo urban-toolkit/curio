@@ -12,10 +12,12 @@ rasters as map tiles"). Here the image is each kind an input can bring:
 - a GeoTIFF of 15,000 by 4,100 cells, more than an Autark map loads at its own
   size, which a Data Loading node takes too.
 
-The same map is drawn for a dashboard's visitor who is not signed in, whose
-page holds no raster, and for a hosted guest on their own copy of an example,
-and an agent's picture of it holds the image. A reader who may not have a
-collection's files sees its footprints and is told why the photos are left out.
+The same map is drawn for another account that opens the dataflow by its link,
+for a dashboard's visitor who is not signed in, whose page holds no raster, and
+for a hosted guest on their own copy of an example, and an agent's picture of it
+holds the image. A reader who may not have a collection's files, an editor's
+that the owner has not added to the dataflow, sees its footprints and is told
+why the photos are left out.
 
 Each scene reads the map as it is drawn. Once its tiles have settled, none is
 missing; the image's colors stand where they should, on as much of the canvas
@@ -61,8 +63,9 @@ from .test_agent_view_pictures_e2e import (
 from .test_autark_map_keys_e2e import _CREDITS_JS, _drawing, _layer
 from .test_dashboard_raster_e2e import _pin, _serve_dashboards
 from .test_guests_and_an_editor_on_one_example_e2e import _example
-from .test_map_tile_links_e2e import _account, _ask, _own_collection, _play
+from .test_map_tile_links_e2e import _account, _ask, _invite, _own_collection, _play
 from .test_package_roundtrip_e2e import _expand_package
+from .test_server_run_e2e import _wait_for_run_to_end
 from .utils import (
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
@@ -266,7 +269,7 @@ MOSAIC_DOCUMENT = Path(REPO_ROOT, "packages", MEDIA, "sources", "mosaic-map.json
 #: Why the map of someone who may not have a collection's files leaves them out.
 LEFT_OUT = (
     "The imagery of input_0 comes from a dataset you cannot read in this dataflow. "
-    "Once the owner pins this map to the dashboard, everyone who opens the dataflow or the dashboard sees it.")
+    "Once the owner adds that dataset to the dataflow, everyone who opens the dataflow or its dashboard sees it.")
 
 
 def _shows_the_photos(pixels: np.ndarray, *, photos: bool = True, footprints: bool = True) -> None:
@@ -363,7 +366,7 @@ def _new_dataflow(backend: str, token: str, spec: dict, collection: str | None =
 
 def _play_and_save(backend: str, token: str, dataflow: str, spec: dict) -> None:
     """Play the nodes that feed the map of *dataflow*, as its owner's canvas
-    does, and save what they made, which whoever opens the dataflow then reads."""
+    does, and save what they made."""
     outputs = []
     for node in spec["dataflow"]["nodes"]:
         if node["id"] != MAP:
@@ -584,13 +587,14 @@ def test_a_geotiff_a_data_loading_node_takes_draws_alone_under_its_own_credit(
     save_node_closeup(page, STEM, MAP, test_name="geotiff", still=True, sweep_toasts=True)
 
 
-def test_a_collections_photos_draw_side_by_side_for_their_owner_and_on_the_dashboard_for_anyone(
+def test_a_collections_photos_draw_side_by_side_for_whoever_opens_the_dataflow_or_its_dashboard(
     app_frontend: "FrontendPage", current_server: str, page, browser,
 ):
-    """The two photos of a collection that only its owner has draw as one image
-    under their footprints and the trees, credited to the source they came from.
-    The map is on the dashboard, so a visitor who is not signed in sees the
-    photos there too."""
+    """The two photos of a collection of the owner's, which the dataflow lists,
+    draw as one image under their footprints and the trees, credited to the
+    source they came from. Another account that opens the dataflow by its link
+    sees them as its canvas opens, before anything is saved. The map is on the
+    dashboard, so a visitor who is not signed in sees the photos there too."""
     backend = current_server
     page.emulate_media(reduced_motion="reduce")
     username, token = _account(backend, "photos_owner")
@@ -605,6 +609,17 @@ def test_a_collections_photos_draw_side_by_side_for_their_owner_and_on_the_dashb
     _shows_the_image(page, _shows_the_photos, asked, backend, dataflow, title=PHOTOS_TITLE, credit=PHOTOS_CREDIT,
                      what="a collection's photos as map tiles")
     save_node_closeup(page, STEM, MAP, test_name="collection", still=True, sweep_toasts=True)
+
+    with closing(browser.new_context(**WINDOW)) as reader:
+        seen = reader.new_page()
+        readers_name, _token = _account(backend, "photos_reader")
+        stub_db_login(seen, app_frontend.base_url, backend, username=readers_name, name="Photos Reader")
+        asked = TileRequests(seen)
+        _open(seen, app_frontend.base_url, dataflow, "watcher")
+        frame_nodes(seen, [MAP])
+        _shows_the_image(seen, _shows_the_photos, asked, backend, dataflow, title=PHOTOS_TITLE, credit=PHOTOS_CREDIT,
+                         what="a collection's photos for another account that opens the dataflow")
+
     kept = {output["node_id"] for output in save_dataflow(page).get("outputs") or []}
     assert {IMAGE, LAYER} <= kept, f"the save kept the outputs of {sorted(kept)}, which the dashboard's map reads"
 
@@ -692,17 +707,21 @@ _OUTPUT_JS = "(id) => window.__curio_reactFlow.getNodes().find((node) => node.id
 def test_a_reader_who_may_not_have_a_collections_files_sees_its_footprints_and_why_the_photos_are_left_out(
     app_frontend: "FrontendPage", current_server: str, browser,
 ):
-    """Another account opens the dataflow of the collection by its link. No card
-    of the dashboard draws the photos, so its files are the owner's and the
-    invited editors' alone. The reader's map draws the footprints and the trees
-    over a bare background, asks for no tile, and ends well: a notice and the
-    node's note say why the photos are left out, and nothing lies over the map."""
+    """An editor runs the dataflow, which loads a collection of the editor's own
+    that the owner has not added to it. Another account opens the dataflow by
+    its link. The reader's map draws the footprints and the trees over a bare
+    background, asks for no tile, and ends well: a notice and the node's note
+    say why the photos are left out, and nothing lies over the map."""
     backend = current_server
-    _name, token = _account(backend, "photos_owner")
-    collection = _own_collection(backend, token)
-    spec = _of_the_photos("Map tiles for a reader", collection)
-    dataflow = _new_dataflow(backend, token, spec, collection)
-    _play_and_save(backend, token, dataflow, spec)
+    _name, owner = _account(backend, "photos_owner")
+    editors_name, editor = _account(backend, "photos_editor")
+    collection = _own_collection(backend, editor)
+    dataflow = _new_dataflow(backend, owner, _of_the_photos("Map tiles for a reader", collection))
+    _invite(backend, owner, dataflow, editors_name)
+    api_json(f"{backend}/api/projects/{dataflow}/runs", editor, method="POST", payload={})
+    run = _wait_for_run_to_end(backend, editor, dataflow)
+    ran = {step["nodeId"]: step["status"] for step in run["steps"]}
+    assert ran[IMAGE] == ran[LAYER] == "ok", run
 
     with closing(browser.new_context(**WINDOW)) as readers:
         readers.add_init_script(_KEEP_TOASTS_JS)
@@ -716,8 +735,8 @@ def test_a_reader_who_may_not_have_a_collections_files_sees_its_footprints_and_w
         def both(drawn: dict) -> bool:
             return {FOOTPRINTS, TREES} <= {layer["id"] for layer in drawn["layers"]}
 
-        # The map draws what is saved as the page opens. Then the reader runs it.
-        _drawing(page, MAP, both, "the saved footprints and trees", timeout=120000)
+        # The map draws the editor's results as the page opens. Then the reader runs it.
+        _drawing(page, MAP, both, "the footprints and the trees as the page opens", timeout=120000)
         ended = play_node_and_wait_for_its_run(page, MAP, node_type="autk-grammar", timeout_ms=120000)
         assert ended == "done", f"the reader's run of the map ended in {ended}"
         what = "a collection's footprints without its photos"

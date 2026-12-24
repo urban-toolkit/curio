@@ -2456,11 +2456,13 @@ def _card_output_rows(output: CardOutput) -> dict:
     the dashboard, read as its output routes read it
     (``runs/viewer_routes._reader_of``)."""
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.viewer_routes import _reader_of
 
     if output.entry is not None:
         return _kept_output_envelope(
-            output.file_name, output.entry.session_id, **_reader_of(output.project_id, output.entry),
+            output.file_name, output.entry.session_id,
+            account=_reader_of(output.project_id, output.entry), owners=kept.read_owners(output.entry),
         )
 
     def saved_path_of(filename: str):

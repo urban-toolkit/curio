@@ -325,11 +325,15 @@ def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_out
                 "selects": table.fields[0] if table.fields else None, "names": sorted(table.names)}
         return {key: value for key, value in told.items() if value is not None}
 
+    reads = _reads_of(who, held)
+    # One read of them all: an editor's account, when a run of one made any
+    # of them, never the owner's.
+    whose = next((read for read in reads if read.owners), reads[0])
     return output_reads.map_network(
-        held.ref, workflow.input_slots(feed.node_id), _reads_of(who, held),
+        held.ref, workflow.input_slots(feed.node_id), reads,
         {"oneTable": ones, "editor": editor, "place": feed.place or 0, "several": drawn.inputs > 1,
          "layers": None if tables is None else [layer(table) for table in tables], **asked},
-        account=output_reads.reader_account(who["asker"], held.dataflow),
+        account=output_reads.reader_account(who["asker"], held.dataflow, whose),
     )
 
 

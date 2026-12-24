@@ -691,7 +691,7 @@ def test_each_nodes_last_result_shows_and_feeds_a_play_long_after_its_days(
     again = _play(client, token, project_id, "a", content=_edited("a")["content"])
 
     assert _swept_later(monkeypatch, days=60) == 1
-    assert kept.owner_entry(project_id, made["a"]) is None
+    assert kept.dataflow_entry(project_id, made["a"]) is None
     assert _opens(client, token, project_id) == ({**made, "a": again}, ["b"])
 
     below = _play(client, token, project_id, "b", inputs=[again])
@@ -726,7 +726,7 @@ def test_a_result_reads_for_an_hour_once_a_later_one_takes_its_place(client, use
     after = _play(client, token, project_id, "a", content=_edited("a")["content"])
 
     assert _swept_later(monkeypatch, days=60, minutes=30) == 0
-    assert kept.owner_entry(project_id, before) is not None
+    assert kept.dataflow_entry(project_id, before) is not None
     assert _swept_later(monkeypatch, days=60, minutes=90) == 1
     assert [entry.output_path for entry in KeptStepOutput.query] == [after]
 
@@ -803,22 +803,30 @@ def test_a_node_whose_code_does_not_compile_shows_its_last_result_out_of_date(
     assert _opens(client, token, project_id) == (made, ["b"])
 
 
-def test_another_account_opens_nothing_of_it(client, db, user_and_token, sandbox):
+def test_another_account_opens_it_through_its_link_alone_with_the_same_results(
+    client, db, user_and_token, sandbox,
+):
+    """guard, the owner's rule: whoever has the dataflow's link reads the
+    results it was left with."""
     from utk_curio.backend.app.users.models import User, UserSession
 
     user, token = user_and_token
     project_id = _create(client, token, [_node("a")])
-    _play(client, token, project_id, "a")
+    made = _play(client, token, project_id, "a")
     other = User(username="bob", name="Bob", email="bob@test.com")
     db.session.add(other)
     db.session.flush()
     db.session.add(UserSession(user_id=other.id, token="bob-token-789"))
     db.session.commit()
 
-    resp = client.get(f"/api/projects/{project_id}", query_string={"results": "last"},
-                      headers=auth_headers("bob-token-789"))
+    owners, link = (
+        client.get(f"/api/projects/{project_id}{route}", query_string={"results": "last"},
+                   headers=auth_headers("bob-token-789"))
+        for route in ("", "/shared")
+    )
 
-    assert resp.status_code == 404
+    assert owners.status_code == 404
+    assert [(o["node_id"], o["filename"]) for o in link.get_json()["outputs"]] == [("a", made)]
 
 
 def test_a_dataflow_reopens_with_what_its_run_on_the_server_left(client, user_and_token, sandbox):

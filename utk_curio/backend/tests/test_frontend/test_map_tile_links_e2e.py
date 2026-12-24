@@ -5,10 +5,11 @@ A page asks for a link to a raster a node made. Its map then asks for each
 tile by the link's address alone, with no sign-in and no header. Those who may
 draw a dataflow's raster each get a link and a tile here, and each tile is a
 WebP in the color its raster was written in: the owner, an editor they
-invited, a visitor of the dashboard who is not signed in, and a hosted guest
-on their own copy of an example. Those who may not are refused: a stranger who
-names an output nobody saved, someone who opens a dataflow and names files
-only its owner and editors read, a guest who names another guest's output, and
+invited, another account that opens the dataflow by its link, a visitor of the
+dashboard who is not signed in, and a hosted guest on their own copy of an
+example. Those who may not are refused: whoever names what another account's
+play left on its own canvas alone, or files of an editor's that the owner has
+not added to the dataflow, a guest who names another guest's output, and
 whoever uses a link on the path of another dataflow. Every answer, a refusal
 too, comes with one ``Access-Control-Allow-Origin`` (:func:`_ask`).
 
@@ -321,25 +322,28 @@ def _answered_by(backend: str, dataflow: str, *, names: str | None = None) -> in
 # ---------------------------------------------------------------------------
 
 def test_an_owner_an_editor_and_a_dashboards_visitor_each_draw_a_dataflows_raster(current_server):
-    """The owner draws what their play made, before anything is saved. Once it
-    is saved, an editor they invited draws it on their canvas, and a visitor
-    who is not signed in on the dashboard. The editor draws what a play of
-    their own made too. So it is for a dataflow of each backend process."""
+    """What a play of the owner made draws before anything is saved: for the
+    owner and an editor they invited, each on their canvas, and for a visitor
+    who is not signed in, on the dashboard. It draws for them once it is saved
+    too, and so does what a play of the editor made. So it is for a dataflow
+    of each backend process."""
     backend = current_server
     _name, owner = _account(backend, "owner")
     editors_name, editor = _account(backend, "editor")
 
     for dataflow, color in zip(_two_dataflows(backend, owner), (BRICK, LEAF)):
-        made = _play(backend, owner, dataflow, _writes(color))
-        _draws(backend, _link(backend, _canvas(dataflow), made, token=owner), color)
-
-        _save(backend, owner, dataflow, made)
+        everyone = ((_canvas(dataflow), owner), (_canvas(dataflow), editor), (_dashboard(dataflow), None))
         _invite(backend, owner, dataflow, editors_name)
-        _draws(backend, _link(backend, _canvas(dataflow), made, token=editor), color)
-        _draws(backend, _link(backend, _dashboard(dataflow), made), color)
+        made = _play(backend, owner, dataflow, _writes(color))
+        for route, token in everyone:
+            _draws(backend, _link(backend, route, made, token=token), color)
+        _save(backend, owner, dataflow, made)
+        for route, token in everyone:
+            _draws(backend, _link(backend, route, made, token=token), color)
 
-        editors_own = _play(backend, editor, dataflow, _writes(WATER))
-        _draws(backend, _link(backend, _canvas(dataflow), editors_own, token=editor), WATER)
+        editors = _play(backend, editor, dataflow, _writes(WATER))
+        for route, token in everyone:
+            _draws(backend, _link(backend, route, editors, token=token), WATER)
 
 
 def test_a_hosted_guest_draws_their_own_copys_raster_and_no_other_guest_gets_a_link_to_it(current_server):
@@ -380,25 +384,32 @@ def test_a_hosted_guest_draws_their_own_copys_raster_and_no_other_guest_gets_a_l
 # Who does not
 # ---------------------------------------------------------------------------
 
-def test_a_stranger_gets_no_link_to_an_output_nobody_saved(current_server):
-    """An account the owner did not invite names, on the dataflow's canvas,
-    what the owner's play made and nobody saved. It is not there for them,
-    while the owner draws it, and they draw it once it is saved. The
-    dashboard, no card of which reads the node, gives nobody a link to it,
-    saved or not."""
+def test_a_stranger_draws_what_the_owners_play_made_and_nobody_else_what_theirs_did(current_server):
+    """An account the owner did not invite opens the dataflow by its link. It
+    draws what the owner's play made, before that is saved and after. What a
+    play of its own made is on its canvas alone: it is not there for the
+    owner, nor for another account. The dashboard, no card of which reads the
+    node, gives nobody a link to either, saved or not."""
     backend = current_server
     _name, owner = _account(backend, "owner")
     _name, stranger = _account(backend, "stranger")
+    _name, another = _account(backend, "another")
     dataflow = _dataflow(backend, owner, pinned=False)
     made = _play(backend, owner, dataflow, _writes(BRICK))
+    strangers = _play(backend, stranger, dataflow, _writes(LEAF))
 
-    _draws(backend, _link(backend, _canvas(dataflow), made, token=owner), BRICK)
-    _refused(_asked_for(backend, _canvas(dataflow), made, token=stranger), 404, "not-found")
-    _refused(_asked_for(backend, _dashboard(dataflow), made), 404, "not-found")
+    def as_it_should_be() -> None:
+        for token in (owner, stranger, another):
+            _draws(backend, _link(backend, _canvas(dataflow), made, token=token), BRICK)
+        _draws(backend, _link(backend, _canvas(dataflow), strangers, token=stranger), LEAF)
+        for token in (owner, another):
+            _refused(_asked_for(backend, _canvas(dataflow), strangers, token=token), 404, "not-found")
+        for output in (made, strangers):
+            _refused(_asked_for(backend, _dashboard(dataflow), output), 404, "not-found")
 
+    as_it_should_be()
     _save(backend, owner, dataflow, made)
-    _draws(backend, _link(backend, _canvas(dataflow), made, token=stranger), BRICK)
-    _refused(_asked_for(backend, _dashboard(dataflow), made), 404, "not-found")
+    as_it_should_be()
 
 
 def test_a_link_opens_on_the_path_of_its_own_dataflow_alone_whichever_process_answers(current_server):
@@ -443,13 +454,26 @@ def _own_collection(backend: str, token: str) -> str:
         time.sleep(0.2)
 
 
-def test_someone_who_only_opens_a_dataflow_gets_no_link_to_files_its_owner_and_editors_read(current_server):
+def _reads_the_rows(backend: str, dataflow: str, table: dict, token: str) -> None:
+    """The canvas of *dataflow* gives the one signed in as *token* the first
+    rows of *table*."""
+    rows = _ask(f"{backend}/api/projects/{dataflow}/outputs/get-preview?{urlencode({'fileName': table['path']})}",
+                token=token)
+    assert rows.status == 200, f"the table's rows answered {rows.status}: {rows.text()[:500]}"
+
+
+def _draws_the_first(backend: str, route: str, table: dict, token: str | None) -> None:
+    """*route* gives the one signed in as *token*, or nobody signed in, a link
+    to the files of the collection *table* names, and its tile draws the first."""
+    _draws(backend, _link(backend, route, table, token=token), ITS_COLOR, at=MIDDLE_OF_THE_FIRST, near=A_FEW_CELLS)
+
+
+def test_whoever_opens_a_dataflow_draws_the_files_of_a_collection_its_owner_added(current_server):
     """A node returns the table of a raster collection of the owner's own,
-    whose output is saved and which no card of the dashboard reads. The owner
-    and an editor they invited draw its files. Another account that opens the
-    dataflow reads the table, and is refused its files; a visitor of the
-    dashboard is told no card reads it. Once the owner pins the view that
-    reads it, the dashboard shows its files to everyone, and both draw them."""
+    which the dataflow lists. The owner, an editor they invited and another
+    account that opens the dataflow each draw its files, before the table is
+    saved and after. A visitor of the dashboard is told no card reads it, and
+    draws its files once the owner pins the view that does."""
     backend = current_server
     _name, owner = _account(backend, "owner")
     editors_name, editor = _account(backend, "editor")
@@ -460,22 +484,47 @@ def test_someone_who_only_opens_a_dataflow_gets_no_link_to_files_its_owner_and_e
              payload={"datasetId": collection})
     _invite(backend, owner, dataflow, editors_name)
     table = _play(backend, owner, dataflow, f'return curio_load_collection("{collection}")')
+
+    for token in (owner, editor, reader):
+        _draws_the_first(backend, _canvas(dataflow), table, token)
     _save(backend, owner, dataflow, table)
+    for token in (owner, editor, reader):
+        _draws_the_first(backend, _canvas(dataflow), table, token)
 
-    for token in (owner, editor):
-        link = _link(backend, _canvas(dataflow), table, token=token)
-        _draws(backend, link, ITS_COLOR, at=MIDDLE_OF_THE_FIRST, near=A_FEW_CELLS)
-
-    rows = _ask(f"{backend}/api/projects/{dataflow}/outputs/get-preview?{urlencode({'fileName': table['path']})}",
-                token=reader)
-    assert rows.status == 200, f"the table's rows answered {rows.status}: {rows.text()[:500]}"
-    _refused(_asked_for(backend, _canvas(dataflow), table, token=reader), 403, "collection-not-readable")
+    _reads_the_rows(backend, dataflow, table, reader)
     _refused(_asked_for(backend, _dashboard(dataflow), table), 404, "not-found")
-
     _pin(backend, owner, dataflow)
-    for route, token in ((_canvas(dataflow), reader), (_dashboard(dataflow), None)):
-        link = _link(backend, route, table, token=token)
-        _draws(backend, link, ITS_COLOR, at=MIDDLE_OF_THE_FIRST, near=A_FEW_CELLS)
+    _draws_the_first(backend, _dashboard(dataflow), table, None)
+
+
+def test_nobody_but_an_editor_draws_the_files_of_their_collection_until_the_owner_adds_it(current_server):
+    """An editor's play returns the table of a raster collection of the
+    editor's own, which the dataflow does not list. The owner and another
+    account that opens the dataflow read the table, and are refused its files,
+    as a visitor of the dashboard is, one of whose cards reads it. Once the
+    owner adds the collection the editor asks for, all of them draw its
+    files."""
+    backend = current_server
+    _name, owner = _account(backend, "owner")
+    editors_name, editor = _account(backend, "editor")
+    _name, reader = _account(backend, "reader")
+    dataflow = _dataflow(backend, owner)
+    collection = _own_collection(backend, editor)
+    _invite(backend, owner, dataflow, editors_name)
+    table = _play(backend, editor, dataflow, f'return curio_load_collection("{collection}")')
+
+    _draws_the_first(backend, _canvas(dataflow), table, editor)
+    everyone_else = ((_canvas(dataflow), owner), (_canvas(dataflow), reader), (_dashboard(dataflow), None))
+    for token in (owner, reader):
+        _reads_the_rows(backend, dataflow, table, token)
+    for route, token in everyone_else:
+        _refused(_asked_for(backend, route, table, token=token), 403, "collection-not-readable")
+
+    requests = f"{backend}/api/dataflows/{dataflow}/datasets/requests"
+    asked = api_json(requests, editor, method="POST", payload={"datasetId": collection, "add": True})["request"]["id"]
+    api_json(f"{requests}/{asked}/apply", owner, method="POST", payload={}, timeout=PATIENCE_S)
+    for route, token in everyone_else:
+        _draws_the_first(backend, route, table, token)
 
 
 # ---------------------------------------------------------------------------

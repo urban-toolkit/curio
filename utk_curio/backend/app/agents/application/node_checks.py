@@ -291,11 +291,11 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     if (part is None and len(found.reads) > 1) or (part is not None and part >= len(found.reads)):
         return _refused(agent_text.message("node-check.which-part", node_id=node_id, count=len(found.reads),
                                            last=len(found.reads) - 1))
-    account = output_reads.reader_account(found.reader, found.dataflow)
     checks = params["checks"]
     read = found.reads[part or 0]
     try:
-        answer = output_reads.output_check(read, checks, account=account)
+        answer = output_reads.output_check(
+            read, checks, account=output_reads.reader_account(found.reader, found.dataflow, read))
     except output_reads.MatchRefused as refused:
         return _refusal(refused, node_id)
     answers = answer.get("checks") if isinstance(answer.get("checks"), list) else []

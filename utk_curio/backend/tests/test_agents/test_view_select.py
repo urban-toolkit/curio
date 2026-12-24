@@ -8,9 +8,11 @@ asker, in the node's ``metadata.sharedSelections``, and its Undo puts back
 what the view held before. While it lands, the agent's state in the room
 names the view's node, writing a selection, and it takes no lock.
 
-``where`` and ``top`` pick from the asker's own results only when alice can
-read every dataset they read, else from the saved output, and say which and
-why; with neither, nothing changes. ``values`` are checked against the same
+``where`` and ``top`` pick from the dataflow's last results, whoever ran
+them, else from the saved output, and say which. A result a saved key of
+bob's made, which he alone reads, gives way to what everyone reads, and the
+change says why; with nothing else to read, nothing changes. ``values`` are
+checked against the same
 data, at most 10,000 in all. A column's name and a value are never SQL. A
 view whose data only the browser holds takes alice's values, not counted,
 and refuses bob's agent, saying why. node.read and dataflow.read tell a
@@ -84,7 +86,7 @@ def _buildings(ids, tall) -> "object":
 
 #: The saved output: 30 buildings, the 21 from 10 on over 200 m.
 SAVED = range(1, 31), range(10, 31)
-#: bob's own result: 26 buildings, 17 of the saved output's 21 tall ones
+#: What bob's run makes: 26 buildings, 17 of the saved output's 21 tall ones
 #: among them, of which only 7 are tall in his.
 BOBS = range(1, 27), range(20, 27)
 
@@ -244,26 +246,22 @@ def _message(message_id, **named) -> str:
 
 
 def _alices_result(client, flow) -> str:
-    """alice's play of the heights node, her own result, as the saved output's table."""
+    """alice's play of the heights node, which made the saved output's table."""
     name = _play(client, flow.token, flow.pid, "heights")
     flow.sandbox["frames"][name] = _buildings(*SAVED)
     return name
 
 
-def _bobs_result(client, db, flow, reads=None) -> str:
-    """bob's play of the heights node, his own result; with *reads*, his run
-    on the server that made it, which records what it read."""
-    from utk_curio.backend.app.runs.models import DataflowRun, DataflowRunStep
+def _bobs_result(client, flow, *, keyed=False) -> str:
+    """bob's play of the heights node; *keyed*, one that used a key he saved,
+    so he alone reads what it made."""
+    from utk_curio.backend.app.execution import node_exec
 
-    name = _play(client, BOB_TOKEN, flow.pid, "heights")
+    with pytest.MonkeyPatch.context() as patched:
+        if keyed:
+            patched.setattr(node_exec, "resolve_secrets", lambda code, user, **_: {"k": "v"})
+        name = _play(client, BOB_TOKEN, flow.pid, "heights")
     flow.sandbox["frames"][name] = _buildings(*BOBS)
-    if reads is not None:
-        run = DataflowRun(project_id=flow.pid, user_id=flow.bob.id, trigger="manual", status="succeeded")
-        db.session.add(run)
-        db.session.flush()
-        db.session.add(DataflowRunStep(run_id=run.id, node_id="heights", output_path=name, status="succeeded",
-                                       reads=json.dumps({"datasets": reads, "collections": []})))
-        db.session.commit()
     return name
 
 
@@ -274,7 +272,7 @@ def _saved(flow, name="art-saved") -> str:
     return name
 
 
-def test_the_owners_where_top_and_values_select_key_values_of_her_own_results(client, flow, script):
+def test_where_top_and_values_select_key_values_of_the_last_results(client, flow, script):
     from utk_curio.backend.app.projects import output_reads
 
     mine = _alices_result(client, flow)
@@ -286,13 +284,11 @@ def test_the_owners_where_top_and_values_select_key_values_of_her_own_results(cl
     assert {key: card[key] for key in ("type", "kind", "tool", "nodeId", "view", "field", "count", "source",
                                        "status", "summary")} == {
         "type": "change", "kind": "selection", "tool": "view.select", "nodeId": "chart", "view": "*",
-        "field": "building_id", "count": 21, "source": "own", "status": "applied",
+        "field": "building_id", "count": 21, "source": "last", "status": "applied",
         "summary": _message("view-select.summary", count="21", view="Building heights")}
-    own = _message("view-select.source-own", name="Alice")
     assert card["lines"] == [
-        _message("view-select.picked-where", condition="height_m > 200", source=own, field="building_id",
-                 values=_message("view-select.and-more", values="10, 11, 12", more="18")),
-        _message("view-select.why-owner", name="Alice"),
+        _message("view-select.picked-where", condition="height_m > 200", source=_message("view-select.source-last"),
+                 field="building_id", values=_message("view-select.and-more", values="10, 11, 12", more="18")),
         _message("view-select.shown-all", name="Alice", count="21"),
         _message("view-select.tags-stay", name="Alice"),
     ]
@@ -335,7 +331,7 @@ def test_a_top_whose_cut_falls_in_a_tie_says_so_and_names_the_values_left_out(cl
     tied = f"{tied} {_message('view-select.tied-where', column='height_m', op='>=', at='250.0')}"
     assert card["lines"][:2] == [
         _message("view-select.picked-top", n="3", order="largest", column="height_m",
-                 source=_message("view-select.source-own", name="Alice"), field="building_id", values="10, 11, 12"),
+                 source=_message("view-select.source-last"), field="building_id", values="10, 11, 12"),
         tied]
     assert tied in _said(script)
 
@@ -348,7 +344,7 @@ def test_a_top_whose_cut_falls_in_a_tie_says_so_and_names_the_values_left_out(cl
     assert card["lines"][1] == f"{tied} {_message('view-select.tied-where', column='height_m', op='<=', at='150.0')}"
 
     card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 21}}))
-    assert card["lines"][1] == _message("view-select.why-owner", name="Alice")
+    assert card["lines"][1] == _message("view-select.shown-all", name="Alice", count="21")
 
 
 def test_a_tie_offers_its_where_only_when_that_takes_exactly_the_tie_and_a_selection_holds_it(client, flow, script):
@@ -410,8 +406,7 @@ def test_an_editors_selection_lands_as_the_agents_change_named_after_him_and_his
                                                                                     "op": ">=", "value": 250}}))
 
     assert (card["source"], card["count"]) == ("saved", 21)
-    assert card["lines"][1:3] == [_message("view-select.why-no-own", name="Bob"),
-                                  _message("view-select.shown-all", name="Bob", count="21")]
+    assert card["lines"][1] == _message("view-select.shown-all", name="Bob", count="21")
     assert _held(flow)["*"]["asker"] == {"account": str(flow.bob.id), "name": "Bob"}
     newest = history.points(flow.key, flow.pid)[-1]
     assert (newest["kind"], newest["by"]) == ("agent", {"kind": "agent", "account": str(flow.bob.id), "agent": VA})
@@ -460,56 +455,51 @@ def test_an_undo_is_refused_once_someone_changed_the_selection(client, flow, scr
     assert _held(flow) == {}
 
 
-def test_an_editors_results_the_owner_cannot_read_give_way_to_the_saved_output_saying_why(client, db, flow, script):
-    bobs = _bobs_result(client, db, flow, reads=["survey_heights"])
-    saved = _saved(flow)
+@pytest.mark.parametrize("everyones", ["last", "saved"])
+def test_a_result_an_editors_saved_key_made_gives_way_to_what_everyone_reads_saying_why(
+    client, flow, script, everyones,
+):
+    """bob alone reads what his keyed run made: in its place his agent picks
+    from the result before it, or, with none, from the saved output."""
+    read = _alices_result(client, flow) if everyones == "last" else _saved(flow)
+    bobs = _bobs_result(client, flow, keyed=True)
 
     card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "where": {"column": "height_m", "op": ">",
                                                                                     "value": 200}}))
 
-    assert (card["source"], card["count"]) == ("saved", 21)
-    assert card["lines"][1:3] == [
-        _message("view-select.why-unreadable", name="Bob", owner="Alice", datasets='"survey_heights"'),
-        _message("view-select.shown-some", name="Bob", shown="17", count="21"),
-    ]
+    assert (card["source"], card["count"]) == (everyones, 21)
+    assert card["lines"][1:3] == [_message("view-select.why-private", name="Bob"),
+                                  _message("view-select.shown-some", name="Bob", shown="17", count="21")]
     assert _held(flow)["*"]["values"] == list(range(10, 31))
-    # Picked from the saved output, then counted in his own result.
-    assert [(m["name"], sorted(m["match"])) for m in flow.sandbox["matches"]] == [
-        (saved, ["field", "where"]), (bobs, ["field", "values"])]
+    # Picked from what everyone reads, then counted in what he sees, each read
+    # for the account whose run made it, or whose dataflow saved it.
+    assert [(m["name"], m["account"], sorted(m["match"])) for m in flow.sandbox["matches"]] == [
+        (read, str(flow.alice.id), ["field", "where"]), (bobs, str(flow.bob.id), ["field", "values"])]
 
 
-def test_with_no_saved_output_to_give_way_to_nothing_changes_and_it_says_why(client, db, flow, script):
-    _bobs_result(client, db, flow, reads=["survey_heights"])
+def test_with_nothing_everyone_reads_to_give_way_to_nothing_changes_and_it_says_why(client, flow, script):
+    _bobs_result(client, flow, keyed=True)
 
     said = _refused(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "top": {"column": "height_m", "n": 3}}),
                     script)
 
-    assert _message("view-select.own-unreadable-no-saved", name="Bob", view="Building heights",
-                    datasets='"survey_heights"', owner="Alice") in said
+    assert _message("view-select.private-no-saved", name="Bob", view="Building heights", owner="Alice") in said
     assert _held(flow) == {} and flow.sandbox["matches"] == []
 
 
-def test_an_editors_results_the_owner_can_read_are_what_he_selects_from(client, db, flow, script):
-    _bobs_result(client, db, flow, reads=[])
+def test_the_last_results_are_what_each_ones_agent_selects_from_whoever_ran_them(client, flow, script):
+    """bob ran the node once the dataflow had a saved output: his agent and
+    alice's both pick from what his run made, read for his account."""
     _saved(flow)
+    his = _bobs_result(client, flow)
 
-    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "where": {"column": "height_m", "op": ">",
+    for token, name in ((BOB_TOKEN, "Bob"), (flow.token, "Alice")):
+        card = _card(_ask(client, flow, token, script, {"nodeId": "chart", "where": {"column": "height_m", "op": ">",
                                                                                     "value": 200}}))
-
-    assert (card["source"], card["count"]) == ("own", 7)
-    assert card["lines"][1] == _message("view-select.why-readable", name="Bob", owner="Alice")
-    assert _held(flow)["*"]["values"] == list(range(20, 27))
-
-
-def test_an_editors_play_that_records_nothing_it_read_gives_way_to_the_saved_output(client, db, flow, script):
-    _bobs_result(client, db, flow)
-    _saved(flow)
-
-    card = _card(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "chart", "values": [10, 30]}))
-
-    assert (card["source"], card["count"]) == ("saved", 2)
-    assert card["lines"][1:3] == [_message("view-select.why-unknown", name="Bob"),
-                                  _message("view-select.shown-some", name="Bob", shown="1", count="2")]
+        assert (card["source"], card["count"]) == ("last", 7)
+        assert card["lines"][1] == _message("view-select.shown-all", name=name, count="7")
+        assert _held(flow)["*"]["values"] == list(range(20, 27))
+    assert [(match["name"], match["account"]) for match in flow.sandbox["matches"]] == [(his, str(flow.bob.id))] * 2
 
 
 def test_values_the_data_does_not_hold_are_refused(client, flow, script):
@@ -518,7 +508,7 @@ def test_values_the_data_does_not_hold_are_refused(client, flow, script):
     said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "values": [1, 999, 998]}), script)
 
     assert _message("view-select.values-not-held", count="2", field="building_id",
-                    source=_message("view-select.source-own", name="Alice"), missing="999, 998") in said
+                    source=_message("view-select.source-last"), missing="999, 998") in said
     assert _held(flow) == {}
 
 
@@ -574,8 +564,7 @@ def test_a_columns_name_and_a_value_are_never_read_as_sql(client, flow, script):
     said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "chart", "where": {"column": column,
                                                                                         "op": ">", "value": 3}}),
                     script)
-    assert _message("view-select.no-column", column=column,
-                    source=_message("view-select.source-own", name="Alice")) in said
+    assert _message("view-select.no-column", column=column, source=_message("view-select.source-last")) in said
 
     card = _card(_ask(client, flow, flow.token, script, {"nodeId": "chart", "where": {"column": "name", "op": "=",
                                                                                      "value": "1 OR 1=1"}}))
@@ -877,7 +866,7 @@ def _landed(body, script) -> dict:
 def test_a_view_of_a_chip_is_selected_in_by_the_table_a_tab_reads_it_by(client, flow, script, document, layer):
     """A tab replaces a chip before it draws, by its input's name while that
     input is one table, whatever layer the chip names. The selection is
-    checked against alice's own result, takes a condition, and in a map is
+    checked against alice's result, takes a condition, and in a map is
     kept under that table: under any other name no tab would light it."""
     mine = _alices_result(client, flow)
     flow.sandbox["frames"][mine] = _on_the_map(*SAVED)
@@ -885,7 +874,7 @@ def test_a_view_of_a_chip_is_selected_in_by_the_table_a_tab_reads_it_by(client, 
 
     card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [3, "4"]}), script)
 
-    assert (card["source"], card["count"], card["field"]) == ("own", 2, "building_id")
+    assert (card["source"], card["count"], card["field"]) == ("last", 2, "building_id")
     entry = _held(flow, "map")["*"]
     assert (entry.get("layer"), entry["values"]) == (layer, [3, 4])
 
@@ -978,9 +967,8 @@ def test_a_map_below_a_map_editor_is_selected_in_as_it_draws_before_any_run(clie
 
     card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [31, 3]}), script)
 
-    assert (card["source"], card["count"]) == ("own", 2)
-    assert card["lines"][1:3] == [_message("view-select.why-owner", name="Alice"),
-                                  _message("view-select.shown-all", name="Alice", count="2")]
+    assert (card["source"], card["count"]) == ("last", 2)
+    assert card["lines"][1] == _message("view-select.shown-all", name="Alice", count="2")
     entry = _held(flow, "map")["*"]
     assert (entry["layer"], entry["values"]) == ("input_0", [31, 3])
 
@@ -990,12 +978,12 @@ def test_a_map_below_a_map_editor_is_selected_in_as_it_draws_before_any_run(clie
     _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "where": tall}), script)
     assert _held(flow, "map")["*"]["values"] == list(range(10, 32))
 
-    own = _message("view-select.source-own", name="Alice")
+    last = _message("view-select.source-last")
     said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "map", "values": [31, 99]}), script)
-    assert _message("view-select.values-not-held", count="1", field="building_id", source=own, missing="99") in said
+    assert _message("view-select.values-not-held", count="1", field="building_id", source=last, missing="99") in said
     floors = {"column": "floors", "op": ">", "value": 2}
     said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "map", "where": floors}), script)
-    assert _message("view-select.no-column", column="floors", source=own) in said
+    assert _message("view-select.no-column", column="floors", source=last) in said
 
     assert flow.sandbox["matches"] == [], "the map's stored rows were read"
     assert flow.sandbox["networks"][0] == {"name": mine, "match": {"field": "building_id", "values": [31, 3]},
@@ -1037,31 +1025,33 @@ def test_a_layer_past_what_a_check_of_a_network_takes_is_still_selected_in(clien
     tall = {"column": "height_m", "op": ">", "value": 200}
     card = _landed(_ask(client, flow, flow.token, script, {"nodeId": "map", "where": tall}), script)
 
-    assert (card["source"], card["count"]) == ("own", 10)
+    assert (card["source"], card["count"]) == ("last", 10)
     assert _held(flow, "map")["*"]["values"] == [n for n in range(11_990, 12_001) if n != 11_995]
     assert flow.sandbox["matches"] == [] and [asked["name"] for asked in flow.sandbox["networks"]] == [mine]
 
 
-def test_an_editor_of_an_edited_map_selects_from_the_saved_rows_with_the_same_edits(client, db, flow, script):
-    """bob's play recorded nothing it read, so everyone may see no value of
-    it. With no saved output his agent selects nothing in the map and says
+def test_an_editor_whose_key_made_an_edited_maps_rows_selects_from_the_saved_ones_with_the_same_edits(
+    client, flow, script,
+):
+    """A key bob saved made what his map draws, so nobody else reads a value
+    of it. With no saved output his agent selects nothing in the map and says
     why; with one, it picks from that output with the edits, and says how
-    much of it bob's own map holds: his buildings end at 26, but for the one
+    much of it bob's map holds: his buildings end at 26, but for the one
     alice drew."""
     from utk_curio.backend.tests.test_agents._map_networks import editor_code
 
     _an_edited_map(flow, editor_code(DRAWN, key="building_id"))
-    his = _bobs_result(client, db, flow)
+    his = _bobs_result(client, flow, keyed=True)
     flow.sandbox["frames"][his] = _on_the_map(*BOBS)
 
     said = _refused(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "map", "values": [30, 31]}), script)
-    assert _message("view-select.own-unknown-no-saved", name="Bob", view="Buildings map", owner="Alice") in said
+    assert _message("view-select.private-no-saved", name="Bob", view="Buildings map", owner="Alice") in said
     assert flow.sandbox["networks"] == [] and _held(flow, "map") == {}
 
     saved = _saved_on_the_map(flow, "heights", "art-saved", _on_the_map(*SAVED))
     card = _landed(_ask(client, flow, BOB_TOKEN, script, {"nodeId": "map", "values": [30, 31]}), script)
     assert (card["source"], card["count"]) == ("saved", 2)
-    assert card["lines"][1:3] == [_message("view-select.why-unknown", name="Bob"),
+    assert card["lines"][1:3] == [_message("view-select.why-private", name="Bob"),
                                   _message("view-select.shown-some", name="Bob", shown="1", count="2")]
     assert _held(flow, "map")["*"]["values"] == [30, 31]
     assert [asked["name"] for asked in flow.sandbox["networks"]] == [saved, his]
@@ -1103,7 +1093,7 @@ def _ring_chart(flow, view, document) -> None:
 def test_a_view_of_another_grammar_selects_by_the_key_field_its_template_declares(client, flow, script):
     """The ring chart's document names ``building_id`` where its template's
     ``keyFields`` points. Only a browser draws the chart, and its rows are
-    what reaches its input, alice's own result of the heights node: where
+    what reaches its input, the last result of the heights node: where
     and values land on ``building_id``, read and checked on those rows. A
     key field those rows lack is refused as any column's name is."""
     from utk_curio.backend.app.collaboration import dataflow_docs
@@ -1115,7 +1105,7 @@ def test_a_view_of_another_grammar_selects_by_the_key_field_its_template_declare
                                                                                       "value": 200}}))
 
     assert {key: card[key] for key in ("nodeId", "view", "field", "count", "source", "summary")} == {
-        "nodeId": "rings", "view": "*", "field": "building_id", "count": 21, "source": "own",
+        "nodeId": "rings", "view": "*", "field": "building_id", "count": 21, "source": "last",
         "summary": _message("view-select.summary", count="21", view="Rings")}
     entry = _held(flow, "rings")["*"]
     assert entry["field"] == "building_id" and entry["values"] == list(range(10, 31)) and "layer" not in entry
@@ -1124,9 +1114,9 @@ def test_a_view_of_another_grammar_selects_by_the_key_field_its_template_declare
 
     _ask(client, flow, flow.token, script, {"nodeId": "rings", "values": [3, "4"]})
     assert _held(flow, "rings")["*"]["values"] == [3, 4]
-    own = _message("view-select.source-own", name="Alice")
+    last = _message("view-select.source-last")
     said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "rings", "values": [3, 999]}), script)
-    assert _message("view-select.values-not-held", count="1", field="building_id", source=own,
+    assert _message("view-select.values-not-held", count="1", field="building_id", source=last,
                     missing="999") in said
     assert _held(flow, "rings")["*"]["values"] == [3, 4]
 
@@ -1137,7 +1127,7 @@ def test_a_view_of_another_grammar_selects_by_the_key_field_its_template_declare
     said = _refused(_ask(client, flow, flow.token, script, {"nodeId": "rings", "where": {"column": "height_m",
                                                                                         "op": ">", "value": 200}}),
                     script)
-    assert _message("view-select.no-key-column", view="Rings", field="ring_id", source=own) in said
+    assert _message("view-select.no-key-column", view="Rings", field="ring_id", source=last) in said
     assert _held(flow, "rings")["*"]["values"] == [3, 4]
 
 

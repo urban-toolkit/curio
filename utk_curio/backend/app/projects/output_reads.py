@@ -8,9 +8,9 @@ Which output a node shows a person is the one their canvas opens with
 the dataflow's runs kept, whoever ran them, else its saved output, and for a
 view, such as a chart, what it is given.
 A read of it goes under the kept session that made it, else under the
-person's sign-in, with the saved output's file beside it, for the person's
-account and, for a result of the dataflow, those of its owner and of whoever
-ran it after it."""
+person's sign-in, with the saved output's file beside it. A result of the
+dataflow is read for the account whose run made it, whoever reads it, and
+anything else for the person's own."""
 
 from __future__ import annotations
 
@@ -27,19 +27,22 @@ from utk_curio.backend.app.projects.repositories import NotFoundError
 @dataclass(frozen=True)
 class OutputRead:
     """How the stored output *file_name* is read for one person: under
-    *session*, then from the saved output's file *saved_path*, with the
-    accounts whose files it reads for them, *owners*
-    (``sandbox_client.sandbox_request``), for the account
-    :func:`reader_account` names. *last* is whether it is a result the
-    dataflow's runs kept, and *private* whether nobody else reads that one:
-    a saved key of the person's made it."""
+    *session*, then from the saved output's file *saved_path*, for the
+    account :func:`reader_account` names, with the files of the accounts
+    *owners* too (``sandbox_client.sandbox_request``). *made_by* is the
+    account whose run made it, for a result of the dataflow, else None;
+    *last* is whether it is one the dataflow's runs kept, *private* whether
+    nobody else reads that one: a saved key of the person's made it, and
+    *owners_own* whether the dataflow's owner ran it or saved it."""
 
     file_name: str
     session: str
     saved_path: Optional[str]
     owners: list = field(default_factory=list)
+    made_by: Optional[str] = None
     last: bool = False
     private: bool = False
+    owners_own: bool = False
 
 
 def read_alone() -> str:
@@ -55,13 +58,14 @@ def output_read(user, project_id: str, file_name: str, *, sign_in: Optional[str]
     under the kept session that made it when a run of the dataflow kept it,
     whoever ran it (``kept.dataflow_entry``; a hosted guest's plays keep on
     their own copy of it, ``visitor_copies.py``), else under *sign_in*, with
-    the file of the saved output it names. A result of the dataflow may rest
-    on files of its owner's or of whoever ran it, as a VRT does, so its read
-    opens theirs. What else the person's own runs made opens none of the
-    owner's, but an editor's. A hosted guest's own new dataflow has no saved
-    output, and its plays keep theirs on it. With no *user*, it is read for
-    its owner's account, as a dashboard's page reads it. Raises
-    ``NotFoundError`` for a dataflow that is not there."""
+    the file of the saved output it names. A result of the dataflow, one of
+    these two, is read as the run that made it read: for its account, the
+    dataflow's owner's for a saved one, so whoever opens the dataflow sees
+    what it rests on, as a VRT rests on other files, and no more than that
+    account opens. What else the person's own runs made opens none of the
+    owner's files, but an editor's. A hosted guest's own new dataflow has no
+    saved output, and its plays keep theirs on it. Raises ``NotFoundError``
+    for a dataflow that is not there."""
     from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
@@ -78,41 +82,39 @@ def output_read(user, project_id: str, file_name: str, *, sign_in: Optional[str]
     entry = kept.dataflow_entry(
         visitor_copies.for_request(user, project_id, make=False), file_name, kept.reader_of(user, project),
     )
-    owner_key = services._owner_user_dir_key(project)
-    owners = library_keys_of(owners_packages_for(user, project_id)).get("library_keys", [])
-    if saved is not None or entry is not None:
-        owners = [*owners, owner_key]
+    made_by, owners = services._owner_user_dir_key(project), []
     if entry is not None:
-        owners.append(kept.editors_key(entry.made_by, entry.private_to))
-    mine = owner_key if user is None else services._user_dir_key(user)
+        made_by = kept.editors_key(entry.made_by, entry.private_to) or made_by
+        owners = kept.read_owners(entry)
+    elif saved is None:
+        made_by, owners = None, library_keys_of(owners_packages_for(user, project_id)).get("library_keys", [])
     return OutputRead(
         file_name=file_name,
         session=entry.session_id if entry is not None else (sign_in or read_alone()),
         saved_path=str(saved.path) if saved is not None else None,
-        owners=[key for key in dict.fromkeys(owners) if key not in (None, mine)],
+        owners=owners,
+        made_by=made_by,
         last=entry is not None,
         private=entry is not None and entry.private_to is not None,
+        owners_own=saved is not None or (entry is not None and entry.made_by == kept.MADE_BY_OWNER),
     )
 
 
 def reader_account(user, project_id: str, read: Optional[OutputRead] = None) -> Optional[str]:
     """The account a read for *user* on the dataflow *project_id* is made
-    for: *user*'s, the hosted guests' own for a hosted guest
-    (``exec_collections.read_account_for``); with no *user*, the dataflow's
-    owner's, as a dashboard's page reads its saved outputs. So is a hosted
-    guest's *read* of a result that may rest on accounts' files
-    (:attr:`OutputRead.owners`), none of which the hosted guests' account
-    opens."""
+    for: for *read*, a result of the dataflow, the one whose run made it
+    (:attr:`OutputRead.made_by`), whoever *user* is; else *user*'s, the hosted
+    guests' own for a hosted guest (``exec_collections.read_account_for``),
+    and with no *user* the dataflow's owner's, as a dashboard's page reads its
+    saved outputs."""
     from utk_curio.backend.app.discovery.application.exec_collections import read_account, read_account_for
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.extensions import db
-    from utk_curio.sandbox.isolation.accounts import VISITORS_KEY
 
+    if read is not None and read.made_by is not None:
+        return read_account(read.made_by)
     project = db.session.get(Project, project_id) if user is None else None
-    if project is not None:
-        return read_account(services._owner_user_dir_key(project))
-    account = read_account_for(user)
-    return read.owners[0] if account == VISITORS_KEY and read is not None and read.owners else account
+    return read_account_for(user) if project is None else read_account(services._owner_user_dir_key(project))
 
 
 @dataclass(frozen=True)
@@ -305,8 +307,9 @@ def map_network(given: dict, slots: list, reads, network: dict, *, account: Opti
     are the reads of the stored outputs *given* names (:func:`output_read`),
     and the sandbox reads no other: each from its saved file, else under the
     kept session of the dataflow's run that made it. Read for *account*
-    (:func:`reader_account`). Raises :class:`MatchRefused` with the sandbox's
-    code when it refuses."""
+    (:func:`reader_account`), with the files of the accounts whose runs made
+    them. Raises :class:`MatchRefused` with the sandbox's code when it
+    refuses."""
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT
     from utk_curio.backend.app.execution.node_exec import parse_input_ref
 
@@ -318,9 +321,10 @@ def map_network(given: dict, slots: list, reads, network: dict, *, account: Opti
             for read in reads if read.saved_path or read.last
         },
     }
+    owners = dict.fromkeys(key for read in reads for key in (read.made_by, *read.owners) if key)
     return _answered(sandbox_request(
         "post", "/network", label="/network", timeout=SANDBOX_GET_TIMEOUT, params={"sessionId": read_alone()},
-        json=body, account=account, owners=list(dict.fromkeys(key for read in reads for key in read.owners)),
+        json=body, account=account, owners=list(owners),
     ))
 
 

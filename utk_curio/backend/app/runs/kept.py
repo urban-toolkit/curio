@@ -999,6 +999,15 @@ def editors_key(made_by: Optional[str], private_to: Optional[str]) -> Optional[s
     return None
 
 
+def read_owners(entry) -> list:
+    """The accounts whose files a read of the kept output *entry* opens beside
+    those of the account whose run made it, which each read of it is made for
+    (``output_reads.reader_account``, ``viewer_routes._reader_of``): the
+    dataflow owner's, for one an editor's run made (:func:`editors_key`), as
+    that run read hers."""
+    return [] if editors_key(entry.made_by, entry.private_to) is None else [_media_owner(entry.project_id)]
+
+
 def _entries_media(entries) -> list:
     """``(project_id, media key, folders)`` of *entries*, read before they
     go: the folders their rows may name (:func:`_media_of`), each in the

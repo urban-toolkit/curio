@@ -151,10 +151,11 @@ def test_a_hosted_guests_play_is_started_by_the_address_it_comes_from(client, gu
 def test_every_step_of_a_run_on_the_server_is_started_by_who_started_the_run(
     client, user_and_token, bob, sandbox, made,
 ):
-    """alice's dataflow, run by her and by bob, whom she invited: each step,
-    Python and JavaScript, on a thread that holds no request."""
+    """alice's dataflow, run by her and by bob, whom she invited, with no
+    result of hers left for his run to reuse: each step, Python and
+    JavaScript, on a thread that holds no request."""
     from utk_curio.backend.app.projects import access
-    from utk_curio.backend.app.runs import jobs
+    from utk_curio.backend.app.runs import jobs, kept
 
     alice, token = user_and_token
     project_id = _create(client, token, [
@@ -168,6 +169,7 @@ def test_every_step_of_a_run_on_the_server_is_started_by_who_started_the_run(
         started = client.post(f"/api/projects/{project_id}/runs", data=json.dumps({}), headers=_auth(signed_in))
         assert started.status_code == 202, started.get_data(as_text=True)
         jobs.REGISTRY.get_job(started.get_json()["id"]).thread.join(timeout=30)
+        assert [kept.forget_node(project_id, node_id) for node_id in ("one", "two")] == [1, 1]
 
     assert [run.started_by for run in made] == [alices, alices, bobs, bobs]
 

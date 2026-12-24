@@ -78,7 +78,7 @@ class ToRead:
     the reads of the stored outputs it names (``output_reads.OutputRead``),
     on the dataflow *dataflow*, for *reader*, and that person's saved key
     values, *keys*, which nothing read may hold. A read's account is
-    ``output_reads.reader_account`` of *reader* and *dataflow*."""
+    ``output_reads.reader_account`` of *reader*, *dataflow* and the read."""
 
     status: Optional[str]
     reader: object = None
@@ -117,18 +117,25 @@ def to_read(spec: dict, node_id: str, *, user_key: str, project_id: str, reader)
     return ToRead(None, reader, shown.dataflow, reads, keys)
 
 
+def output_to_read(found: ToRead) -> dict:
+    """The output *found* holds the reads of (:func:`output_of`), each read's
+    first rows described."""
+    from utk_curio.backend.app.projects import output_reads
+
+    return output_of([
+        described(first_rows(one, account=output_reads.reader_account(found.reader, found.dataflow, one)), found.keys)
+        for one in found.reads
+    ])
+
+
 def read(spec: dict, node_id: str, *, user_key: str, project_id: str, reader) -> tuple[str, str]:
     """``node.output.read`` of *node_id*, a node of *spec*, the dataflow
     *project_id* as it is now, for the person the run asks for
     (:func:`to_read`). ``("ok", its JSON)``."""
-    from utk_curio.backend.app.projects import output_reads
-
     found = to_read(spec, node_id, user_key=user_key, project_id=project_id, reader=reader)
     if found.status:
         return "ok", json.dumps({"nodeId": node_id, "status": found.status})
-    account = output_reads.reader_account(found.reader, found.dataflow)
-    parts = [described(first_rows(one, account=account), found.keys) for one in found.reads]
-    record = {"nodeId": node_id, "source": found.source, "output": output_of(parts)}
+    record = {"nodeId": node_id, "source": found.source, "output": output_to_read(found)}
     return "ok", json.dumps(record, ensure_ascii=False)
 
 
