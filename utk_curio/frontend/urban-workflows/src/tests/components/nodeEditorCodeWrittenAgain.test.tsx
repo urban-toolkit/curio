@@ -51,7 +51,8 @@ const editorOf = (data: Record<string, unknown>) => (
 );
 
 test("a text written again goes into the editor again, and nothing else in the node's data does", () => {
-  const view = render(editorOf(writtenCode(EDITED)));
+  const first = writtenCode(EDITED);
+  const view = render(editorOf(first));
   const editor = screen.getByTestId("code-editor");
   expect(editor).toHaveAttribute("data-default", EDITED);
   expect(editor).not.toHaveAttribute("data-again");
@@ -62,8 +63,9 @@ test("a text written again goes into the editor again, and nothing else in the n
   expect(editor).toHaveAttribute("data-again", EDITED);
   expect(editor).toHaveAttribute("data-times", "1");
 
-  // A new title is no write.
+  // A new title is no write, nor is the node's data of before.
   view.rerender(editorOf({ ...again, title: "Downtown" }));
+  view.rerender(editorOf(first));
   expect(editor).toHaveAttribute("data-times", "1");
 
   // Another text is the editor's new default, and needs no second way in.

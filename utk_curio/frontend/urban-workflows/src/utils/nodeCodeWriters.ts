@@ -31,7 +31,7 @@ let codeWrites = 0;
 
 /**
  * *code* as a node's data holds it for the node's editor, when something
- * other than the editor writes it: `defaultCode`, and a mark, another number
+ * other than the editor writes it: `defaultCode`, and a mark, a higher number
  * at each write. The editor takes a `defaultCode` that changes. Code written
  * again just as it was, an edit made again after its Undo or a dataset
  * dropped again after Ctrl+Z, changes the mark alone (`NodeEditor`).

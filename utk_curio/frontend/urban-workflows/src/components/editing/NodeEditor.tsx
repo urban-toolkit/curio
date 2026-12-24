@@ -593,9 +593,9 @@ function NodeEditor({
     // Code written from outside the editor just as the editor was last
     // handed it (`writtenCode`) goes in the same way. Meanwhile an Undo on
     // the server, Ctrl+Z or typing can have changed what the editor holds.
-    const takenWriteRef = useRef(data.codeWrite);
+    const takenWriteRef = useRef(data.codeWrite ?? 0);
     useEffect(() => {
-        if (data.codeWrite === takenWriteRef.current) return;
+        if (!(data.codeWrite > takenWriteRef.current)) return;
         takenWriteRef.current = data.codeWrite;
         if (data.defaultCode === defaultCode) writeAgain(data.defaultCode);
     }, [data.codeWrite]);
