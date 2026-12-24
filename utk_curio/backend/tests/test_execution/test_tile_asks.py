@@ -304,7 +304,7 @@ def test_all_the_calls_about_a_sources_photos_keep_to_its_limit_together(photos,
 def test_the_calls_of_a_run_keep_to_its_limit_over_all_sources(photos):
     """Two sources, each within its own limit."""
     of_a_source = [
-        asked(Photo(source, "photo", photos[county].name, photos[county].tile, 2_000),
+        asked(Photo(source, "photo", photos[county].name, photos[county].tile, 2_000, photos[county].digest),
               "curio_load_tiles(input_0, tiles=['14/4204/6089'])", f"dataset.{source}")
         for source in ("one", "two")
     ]
@@ -496,7 +496,7 @@ def test_a_run_nobody_is_known_to_start_says_what_to_do():
 def test_where_a_photo_lies_is_told_by_its_sides_of_the_equator_and_of_zero(bounds, covers):
     tile = TileSpec(size=256, zoom=12, min_zoom=0, max_zoom=19, bounds=tuple(bounds))
 
-    said = tile_words.none_on_the_photo(Photo("a", "photo", "A photo", tile, 9), 3)
+    said = tile_words.none_on_the_photo(Photo("a", "photo", "A photo", tile, 9, "a" * 64), 3)
 
     assert said == f"None of the 3 selected tiles is on the photo, which covers {covers}. Select tiles on it."
 
@@ -504,7 +504,7 @@ def test_where_a_photo_lies_is_told_by_its_sides_of_the_equator_and_of_zero(boun
 def test_a_photo_of_one_zoom_names_it_alone():
     tile = TileSpec(size=256, zoom=17, min_zoom=17, max_zoom=17, bounds=(0, 0, 1, 1))
 
-    said = tile_words.no_such_zoom(Photo("a", "photo", "A photo", tile, 9), 19)
+    said = tile_words.no_such_zoom(Photo("a", "photo", "A photo", tile, 9, "a" * 64), 19)
 
     assert said.startswith("A photo has tiles of zoom 17, and this node's code asks for zoom 19. ")
 

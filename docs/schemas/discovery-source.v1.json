@@ -73,6 +73,18 @@
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\.png$",
       "description": "A single .png filename inside the source folder. PNG only: an SVG served from the app's own origin can carry script, and this is the one file here whose bytes are rendered rather than parsed. Omitted or unreadable means the shared source glyph is shown instead."
     },
+    "downloadOnFirstUse": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^tiles(/[^/\\\\]+)*$",
+        "not": {
+          "pattern": "(^|/)\\.{1,2}(/|$)"
+        }
+      },
+      "description": "For a source that ships with Curio: the map tiles of its photos that the pip package leaves out, as [\"tiles\"], the folder beside the manifest that holds a zip per photo, or by the zips' paths in it. A pip install downloads a photo's zip from GitHub the first time a node's run needs it."
+    },
     "provider": {
       "type": "object",
       "required": [

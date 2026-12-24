@@ -3,10 +3,11 @@
 The pip package leaves a few big catalog files out, and a pip install
 downloads each from raw.githubusercontent.com the first time Curio needs it
 (``datasets/infrastructure/left_out_files.py``). The manifest of each one's
-dataset or model package names it in ``downloadOnFirstUse``. No test may open
-a socket (``tests/netguard.py``), so ``FakeGitHub`` stands in for both seams
-``egress.download`` takes: the transport and the DNS resolver. It answers with
-the repository's own bytes, which are the bytes a release would serve.
+dataset, Discovery source or model package names it, or its folder, in
+``downloadOnFirstUse``. No test may open a socket (``tests/netguard.py``), so
+``FakeGitHub`` stands in for both seams ``egress.download`` takes: the
+transport and the DNS resolver. It answers with the repository's own bytes,
+which are the bytes a release would serve.
 
 The module under test is imported inside the functions that need it, so a
 test module importing this one still loads on a tree without it.
@@ -23,8 +24,9 @@ from types import SimpleNamespace
 
 REPO = Path(__file__).resolve().parents[4]
 #: The files the pip package leaves out, the one place a test writes them:
-#: the data files of eleven datasets, Deep Umbra's weights, and DDRNet23-Slim's
-#: graph with the external data beside it.
+#: the data files of eleven datasets, the zip of Cook County's map tiles that
+#: come with Curio, Deep Umbra's weights, and DDRNet23-Slim's graph with the
+#: external data beside it.
 #: ``test_left_out_files.py`` checks that the manifests name exactly these.
 EXPECTED = (
     "datasets/data.cityofchicago.red-light-violations@1/data/red-light-violations.parquet",
@@ -38,6 +40,8 @@ EXPECTED = (
     "datasets/data.scout.flood-depth-2080-2100-no-nbs@1/data/flood-depth-2080-2100-no-nbs.tif",
     "datasets/data.scout.flood-nbs-classes@1/data/flood-nbs-classes.tif",
     "datasets/data.utk.milan-mrt@1/data/milan-mrt.tif",
+    "discovery/source.cookcounty.aerial-imagery-2025@1/tiles/"
+    "c5b8e418a3e7db917ad624cb11cffa519df743fab7f8b7d50044ddd6149af772.zip",
     "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.data",
     "packages/model.curio.ddrnet23-slim@1/models/ddrnet23_slim.onnx",
     "packages/model.scout.deep-umbra@1/models/deep_umbra.onnx",
@@ -88,9 +92,10 @@ def shipped_catalog_bytes(repo: Path) -> int:
 
 
 def catalog_copy(folder: str, root: Path) -> Path:
-    """The repository's catalog folder *folder* (``datasets/<dir>`` or
-    ``packages/<dir>``) copied under *root* without the files the pip package
-    leaves out, as a pip install has it. Returns the copy."""
+    """The repository's catalog folder *folder* (``datasets/<dir>``,
+    ``discovery/<dir>`` or ``packages/<dir>``) copied under *root* without the
+    files the pip package leaves out, as a pip install has it. Returns the
+    copy."""
     left_out = set(listed())
     for path in sorted((REPO / folder).rglob("*")):
         rel = path.relative_to(REPO).as_posix()

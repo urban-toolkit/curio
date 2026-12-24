@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from utk_curio.backend.app.discovery.application import tile_rules
 from utk_curio.backend.app.discovery.application.tile_rules import Why
 from utk_curio.backend.app.discovery.domain.manifest import DiscoverySourceManifest
-from utk_curio.backend.app.discovery.domain.request_form import TileSpec
+from utk_curio.backend.app.discovery.domain.request_form import TileSpec, request_digest
 from utk_curio.common.tile_grid import Tile, TileError, tile_at
 
 
@@ -26,14 +26,15 @@ class Photo:
     """A photo that comes as map tiles, as its source's manifest has it now:
     the *source*'s folder name in the Discovery Catalog and the id of its
     *resource*; the source's *name*, which is what people know the photo by; its
-    *tile*, with its zooms and where it lies; and *per_run*, how many tiles a
-    run may take of the source."""
+    *tile*, with its zooms and where it lies; *per_run*, how many tiles a run may
+    take of the source; and the *digest* its tiles are kept under."""
 
     source: str
     resource: str
     name: str
     tile: TileSpec
     per_run: int
+    digest: str
 
     @classmethod
     def of(cls, manifest: DiscoverySourceManifest, resource: str) -> Photo | None:
@@ -41,7 +42,10 @@ class Photo:
         spec = manifest.resource(resource)
         if spec is None or spec.request is None or manifest.tile_limits is None:
             return None
-        return cls(manifest.dir_name, spec.id, manifest.name, spec.request.tile, manifest.tile_limits.per_run)
+        return cls(
+            manifest.dir_name, spec.id, manifest.name, spec.request.tile, manifest.tile_limits.per_run,
+            request_digest(manifest.provider.base_url, spec.request),
+        )
 
     @property
     def middle(self) -> Tile:

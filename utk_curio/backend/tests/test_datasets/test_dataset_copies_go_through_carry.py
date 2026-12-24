@@ -573,6 +573,12 @@ REACHED = {
     ("discovery/application/service_acquire.py", "ServiceAcquire.acquire"): Reached(
         "loops", IMPORTS, "a service's download, a dataset per answer", DOWNLOAD,
     ),
+    ("discovery/application/source_tiles.py", "fetch_shipped"): Reached(
+        "catches", FETCHES,
+        "the map tiles of a photo that come with Curio, before a run that reads the photo: a zip that cannot be had is "
+        "logged, and the photo's service is asked for its tiles",
+        FETCH,
+    ),
     ("discovery/service.py", "DiscoveryService.start_acquire._run"): Reached(
         "catches", (*IMPORTS, "text_encoding.transcode_file_to_utf8"),
         "a download's job, which ends failed in its error's words", DOWNLOAD,

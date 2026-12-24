@@ -13,8 +13,8 @@ MANIFEST.in says which files ship.
 - The repository's package.json and package-lock.json, at
   ``utk_curio/sandbox/nodejs/``, where a pip install's launcher reads them
   (SHIPPED_PACKAGE_FILES in utk_curio/sandbox/util/node_runtime.py).
-- Not the files a dataset's or model package's manifest names in
-  ``downloadOnFirstUse`` (``downloaded_on_first_use`` in utk_curio/shipped.py),
+- Not the files a manifest in ``datasets/``, ``discovery/`` or ``packages/`` names
+  in ``downloadOnFirstUse`` (``downloaded_on_first_use`` in utk_curio/shipped.py),
   which a pip install downloads from GitHub the first time Curio needs them:
   ``egg_info`` leaves them out of SOURCES.txt, the list of the files the sdist
   ships and the wheel takes its package data from.
