@@ -19,7 +19,13 @@ import {
   useHeldEditorRequests,
   type EditorRequest,
 } from "../services/editorRequests";
-import { guestAddRefusal, isModelPackage, isNewerPackageVersion, packagesApi } from "../services/packages";
+import {
+  guestAddRefusal,
+  isModelPackage,
+  isNewerPackageVersion,
+  packageNameFromId,
+  packagesApi,
+} from "../services/packages";
 import type { PackagePayload } from "../services/packages";
 import { isStandaloneDashboard } from "../standalone/dashboardPayload";
 import { notebookCellBox } from "../utils/notebookLayout";
@@ -85,16 +91,6 @@ export function unresolvedNodeMessage(nodeType: string): string {
   return packageIdFromNodeType(nodeType)
     ? `No installed package provides ${nodeType}`
     : `Unrecognized node type: ${nodeType || "(empty)"}`;
-}
-
-/** A readable name for a package id: `curio.weather` -> `Weather`. */
-export function packageDisplayName(packageId: string): string {
-  const tail = packageId.split(".").pop() || packageId;
-  return tail
-    .split("-")
-    .filter(Boolean)
-    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-    .join(" ");
 }
 
 const SHELL: React.CSSProperties = {
@@ -236,7 +232,7 @@ export function UnresolvedNode({
     (!held || isNewerPackageVersion(pkg.version, held.version))
     && pkg.templates.some(({ id }) =>
       id === nodeType || splitCanonicalNodeType(id)?.unversioned === nodeType));
-  const name = packageDisplayName(packageId ?? "");
+  const name = packageNameFromId(packageId ?? "");
 
   const handles = (
     <NodeHandles
@@ -365,7 +361,7 @@ export function UnresolvedNode({
     // the account is without, or too old for it, and here no package helps -
     // the type itself is the problem.
     const lacking = held && held.packageId !== BUILTIN_PACKAGE_ID
-      ? `${held.name || packageDisplayName(held.packageId)} ${held.version}`
+      ? `${held.name || packageNameFromId(held.packageId)} ${held.version}`
       : null;
     return (
       <div

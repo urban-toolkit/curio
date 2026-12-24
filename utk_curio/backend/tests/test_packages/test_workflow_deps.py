@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from utk_curio.backend.tests._support import folder_links
 from utk_curio.backend.tests._support.ui_test_package import (
     UI_TEST_PACKAGE,
     UI_TEST_PACKAGE_ID,
@@ -84,11 +85,56 @@ def test_ddrnets_model_package_installs_with_the_dataflow_that_declares_it(clien
 
 
 def test_check_holds_no_declared_package_back(client, user_and_token, tmp_curio):
-    """Every package a dataflow declares and lacks is reported as needed, and
-    the answer has no other list: opening the dataflow installs them all."""
+    """Every package a dataflow declares, the store lacks and the catalog has is
+    reported as needed, and the answer has no other list: opening the dataflow
+    installs them all."""
     _, token = user_and_token
     body = _check(client, token, ["model.curio.ddrnet23-slim@1", "curio.weather@1"]).get_json()
     assert body == {"packages": ["curio.weather@1", "model.curio.ddrnet23-slim@1"], "broken": []}
+
+
+def test_check_leaves_out_a_package_nobody_has(client, user_and_token, tmp_curio):
+    """A declared package that neither the store nor the catalog has cannot be
+    installed, so the answer leaves it out; the one beside it, which the
+    catalog has, stays."""
+    _, token = user_and_token
+    body = _check(client, token, ["curio.nowhere@1", "curio.weather@1"]).get_json()
+    assert body == {"packages": ["curio.weather@1"], "broken": []}
+
+
+@pytest.mark.parametrize("manifest", ["reads", "does-not-read"])
+def test_check_flags_a_package_the_catalog_has_whether_or_not_its_manifest_reads(
+    client, user_and_token, tmp_curio, ui_package_in_the_catalog, manifest,
+):
+    """A guard, which passes on main: a declared package that the catalog has
+    and the store lacks is in the answer, one whose manifest cannot be read
+    there too, so opening the dataflow tries to install it."""
+    if manifest == "does-not-read":
+        from utk_curio.backend.app.packages.repositories.catalog_dir import catalog_root
+
+        (catalog_root() / ui_package_in_the_catalog / "manifest.json").write_text("{", encoding="utf-8")
+    _, token = user_and_token
+    body = _check(client, token, [ui_package_in_the_catalog]).get_json()
+    assert body == {"packages": [ui_package_in_the_catalog], "broken": []}
+
+
+@pytest.mark.parametrize("catalog", ["missing", "unreadable"])
+def test_check_flags_an_unknown_package_while_the_catalog_cannot_be_read(
+    client, user_and_token, tmp_curio, monkeypatch, catalog,
+):
+    """A guard, which passes on main: with the catalog's folder missing or
+    unreadable, Curio cannot tell whether the catalog has the package, so the
+    answer keeps it and opening the dataflow tries to install it."""
+    root = tmp_curio / "catalog"
+    monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(root))
+    if catalog == "unreadable":
+        root.mkdir()
+        folder_links.refused_at(monkeypatch, root)
+        with pytest.raises(PermissionError):
+            list(root.iterdir())
+    _, token = user_and_token
+    body = _check(client, token, ["curio.nowhere@1"]).get_json()
+    assert body == {"packages": ["curio.nowhere@1"], "broken": []}
 
 
 def test_check_skips_invalid_dirnames(client, user_and_token, tmp_curio):
@@ -363,7 +409,7 @@ def test_install_abandons_the_partial_set_on_a_mid_loop_failure(
 # ---------------------------------------------------------------------------
 
 def test_check_is_a_pure_probe_and_installs_nothing(
-    client, user_and_token, tmp_curio, monkeypatch
+    client, user_and_token, tmp_curio, monkeypatch, ui_package_in_the_catalog
 ):
     """/check must not have side effects.
 

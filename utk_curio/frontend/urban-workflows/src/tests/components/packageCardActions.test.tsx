@@ -111,6 +111,13 @@ describe("PackageCard - primary action", () => {
     renderCard({ isInstalled: true, needsInstall: true, cardActionDir: "me.demo@1" });
     expect(button("Install")).toBeDisabled();
   });
+
+  it("says Installing… where Install stands while Curio installs it by itself, beside Remove", () => {
+    renderCard({ isInstalled: true, installing: true, onUninstall: jest.fn() });
+    expect(button("Installing…")).toBeDisabled();
+    expect(button("Install")).toBeNull();
+    expect(button("Remove from project")).toBeEnabled();
+  });
 });
 
 describe("PackageCard - the square", () => {
@@ -118,6 +125,14 @@ describe("PackageCard - the square", () => {
     renderCard({ onOpenDetails: jest.fn() });
     const square = button("View Demo details")!;
     expect(square).toHaveAttribute("data-tooltip", "View details");
+  });
+
+  it("says nothing when there are no details to open", () => {
+    renderCard();
+    const square = button("View Demo details")!;
+    expect(square).toBeDisabled();
+    expect(square).not.toHaveAttribute("data-tooltip");
+    expect(button("View details")).toBeNull();
   });
 });
 

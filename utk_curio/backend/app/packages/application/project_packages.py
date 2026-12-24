@@ -304,12 +304,11 @@ def detach_from_all_projects(user_key: str, dir_name: str) -> list[str]:
     """Drop *dir_name* from every one of this user's project lockfiles.
 
     A lockfile entry is a reference Curio manages, not something the user
-    typed, so removing the package it names is Curio's job too. Leaving them
-    behind gave every dataflow that had ever installed the package a
-    permanent dangling entry: ``useEnsureWorkflowDeps`` tries to reinstall
-    anything in the lockfile that is not in the store, so each open of that
-    dataflow retried an install that cannot succeed and ended in "Could not
-    install <coordinate>".
+    typed, so removing the package it names is Curio's job too. Left behind,
+    every dataflow that had ever installed the package would go on listing it:
+    opening one would install again a package the shared catalog has
+    (``workflow_deps.check_workflow_deps``), and one the catalog lacks too
+    would stay on its list with nothing to install it from.
 
     Best-effort per project: a spec that cannot be read or written is skipped
     rather than failing the uninstall, since the package is already gone from
@@ -382,14 +381,17 @@ def uninstall_from_project(
     # that reported success — the drawer showed the package installed again
     # on every reload with no explanation. Name the count instead.
     spec = projects_storage.read_spec(user_key, project_id)
-    users = referencing_nodes(
-        spec, dir_name, packages_store_reads._installed_majors_by_pkg(user_key), model_ids_in_code,
-    )
+    # A node type or a model ref that names no major means the account's copy
+    # of the package. With none there, it means the one being removed.
+    majors = packages_store_reads._installed_majors_by_pkg(user_key)
+    package_id, _, major = dir_name.partition("@")
+    majors.setdefault(package_id, [int(major)])
+    users = referencing_nodes(spec, dir_name, majors, model_ids_in_code)
     if users:
+        one = len(users) == 1
         raise PackageServiceError(
-            f"{len(users)} node{'s' if len(users) != 1 else ''} on this canvas "
-            f"use{'s' if len(users) == 1 else ''} {dir_name} — delete "
-            f"{'them' if len(users) != 1 else 'it'} first",
+            f"{len(users)} node{'' if one else 's'} on this canvas use{'s' if one else ''} {dir_name}. "
+            f"Delete {'it' if one else 'them'} first.",
             409,
         )
 

@@ -39,9 +39,10 @@ def resolve_deps():
 # ``dataflow.packages`` lockfile. When the canvas loads one, the frontend
 # posts that lockfile to /check to learn which declared packages aren't ready
 # (not installed, or installed-but-with-a-missing-dep), warns the user, and
-# auto-installs them via /install. Installing the package provisions both its
-# nodes and its declared python libraries - a dataflow depends on packages,
-# and the libraries follow.
+# auto-installs them via /install. One that is not installed and that the
+# catalog lacks too is not named: nothing can install it. Installing the
+# package provisions both its nodes and its declared python libraries - a
+# dataflow depends on packages, and the libraries follow.
 
 
 @packages_bp.route("/workflow-deps/check", methods=["POST"])

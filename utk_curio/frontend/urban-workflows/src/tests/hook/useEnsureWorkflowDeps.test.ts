@@ -332,6 +332,20 @@ describe("useEnsureWorkflowDeps - the packages on their way in", () => {
     expect(beingInstalled()).toEqual([]);
   });
 
+  it("are those the check names alone, from its answer on", async () => {
+    // The account has the other, or nobody does: a card that said it is on its
+    // way in would say so for as long as the first takes.
+    const install = held<unknown>();
+    mockCheck.mockResolvedValue({ packages: ["a.b.c@1"] });
+    mockInstall.mockReturnValue(install.promise);
+    await ensure({ dataflow: { packages: ["a.b.c@1", "d.e.f@2"] } });
+    expect(mockInstall.mock.calls).toEqual([[["a.b.c@1"]]]);
+    expect(beingInstalled()).toEqual(["a.b.c"]);
+
+    await act(async () => install.answer({ installedPackages: ["a.b.c@1"] }));
+    expect(beingInstalled()).toEqual([]);
+  });
+
   it("of two dataflows opened one after the other end each with its own", async () => {
     const first = held<{ packages: string[] }>();
     mockCheck.mockReturnValue(first.promise);

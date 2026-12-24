@@ -112,8 +112,8 @@ def remove_package(dir_name: str):
         return "", 204
     packages_store_install.remove_package(key, dir_name)
     # ...and so do the lockfile entries that named it. Without this every
-    # dataflow that had the package kept a reference to something no longer
-    # installed, and reopening it retried an install that cannot succeed.
+    # dataflow that had the package would go on listing it, and opening one
+    # would install it again when the catalog has it.
     # Composed here rather than inside ``remove_package``: the lockfile use
     # cases already import the store ones, and the layers do not import upward.
     packages_project_packages.detach_from_all_projects(key, dir_name)

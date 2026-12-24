@@ -1040,6 +1040,8 @@ describe("the In-project cards share one body shape", () => {
   const CARDS: [string, string][] = [
     ["dataset", "components/datasets/catalog/DatasetCard.tsx"],
     ["package", "components/packages/publishing/PackageCard.tsx"],
+    // The row of a package nobody has.
+    ["missing package", "components/packages/publishing/MissingPackageCard.tsx"],
     ["agent", "components/agents/catalog/AgentCatalogDrawer.tsx"],
   ];
 
@@ -1121,6 +1123,7 @@ describe("Remove from project is in all three drawers", () => {
   const CARDS: [string, string][] = [
     ["dataset", "components/datasets/catalog/DatasetCard.tsx"],
     ["package", "components/packages/publishing/PackageCard.tsx"],
+    ["missing package", "components/packages/publishing/MissingPackageCard.tsx"],
     ["agent", "components/agents/catalog/AgentCatalogDrawer.tsx"],
   ];
 
@@ -1157,7 +1160,7 @@ describe("Remove from project is in all three drawers", () => {
     expect(src).not.toContain("Save this dataflow first");
   });
 
-  test("the drawers pass the handler unconditionally", () => {
+  test("the drawers pass the handler with or without a project", () => {
     for (const rel of [
       "components/datasets/catalog/DatasetCatalogDrawer.tsx",
       "components/packages/publishing/NodeCatalogDrawer.tsx",
@@ -1219,8 +1222,13 @@ describe("the drawer cards' Add and Remove both carry tooltips", () => {
     ["package", "components/packages/publishing/PackageCard.tsx"],
     ["agent", "components/agents/catalog/AgentCatalogDrawer.tsx"],
   ];
+  // The row of a package nobody has offers Remove alone.
+  const REMOVES: [string, string][] = [
+    ...CARDS,
+    ["missing package", "components/packages/publishing/MissingPackageCard.tsx"],
+  ];
 
-  test.each(CARDS)("the %s card's Remove explains both of its states", (_k, rel) => {
+  test.each(REMOVES)("the %s card's Remove explains both of its states", (_k, rel) => {
     // The Agent one had no `title` at all, in either state - so the disabled
     // case in an unsaved dataflow said nothing about why it was disabled.
     //
@@ -1235,7 +1243,7 @@ describe("the drawer cards' Add and Remove both carry tooltips", () => {
     expect(src).not.toContain("There is no project to remove it from yet.");
   });
 
-  test.each(CARDS)("the %s card's Remove is never gated on a saved dataflow", (_k, rel) => {
+  test.each(REMOVES)("the %s card's Remove is never gated on a saved dataflow", (_k, rel) => {
     // The gate that produced the dead control. An item already in the account
     // renders Remove before the first save - `inThisDataflow` for agents,
     // `isInThisDataflow` for datasets, the accountDefaults fallback in
@@ -1285,6 +1293,7 @@ describe("user-facing catalog copy uses sentences, not dashes", () => {
     "components/models/catalog/ModelCatalogDrawer.tsx",
     "components/models/catalog/modelFacts.tsx",
     "components/packages/publishing/NodeCatalogDrawer.tsx",
+    "components/packages/publishing/MissingPackageCard.tsx",
     "components/packages/publishing/PackageDetailModal.tsx",
     "components/menus/nodes/modelsPalette/ModelsPaletteDropdown.tsx",
     "components/menus/nodes/modelsPalette/ModelPaletteRow.tsx",

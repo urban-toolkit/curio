@@ -1390,7 +1390,7 @@ One Autark-specific note: an Autark node's document references incoming data by 
 To open the drawer: in the **Tools panel** on the left edge of the canvas, find the **Node Catalog** dropdown (cube icon) and open it; the **Browse Node Catalog +** button sits in the dropdown's footer. From there you can:
 
 - Browse the catalog and install new packages.
-- See the packages added to this dataflow in the **In project** tab.
+- See the packages added to this dataflow in the **In project** tab, and remove them there. One that neither your account nor the catalog has says so.
 - Import a `.curio.zip` archive from the footer.
 - Author your own package directly from the canvas: build the node, click the cog on its header, then **Save as package node…**. Edit per-package metadata later via the pencil button next to the export icon in the **Node Catalog** dropdown.
 

@@ -118,6 +118,17 @@ describe("usePackageCatalog — listing", () => {
     act(() => result.current.dismissActionError());
     expect(result.current.actionError).toBeNull();
   });
+
+  it("a listing that failed is in the past once a removal has read it again", async () => {
+    const h = projectHook();
+    await waitFor(() => expect(h.result.current.loaded).toBe(true));
+    api.catalog.mockRejectedValueOnce(new Error("boom"));
+    act(() => h.result.current.retryLoad());
+    await waitFor(() => expect(h.result.current.loadFailed).toBe(true));
+
+    await act(() => h.result.current.uninstallFromProject(CATALOG[1]));
+    expect(h.result.current.loadFailed).toBe(false);
+  });
 });
 
 describe("usePackageCatalog — the install review", () => {

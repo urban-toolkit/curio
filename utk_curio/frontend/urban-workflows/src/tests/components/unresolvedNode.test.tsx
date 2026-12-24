@@ -88,14 +88,11 @@ jest.mock("reactflow", () => ({
   ),
 }));
 
-import {
-  UnresolvedNode,
-  packageDisplayName,
-  packageIdFromNodeType,
-} from "../../components/UnresolvedNode";
+import { UnresolvedNode, packageIdFromNodeType } from "../../components/UnresolvedNode";
 import { NotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { clearPackageNodes, registerNode, withSuspendedRegistryNotifications } from "../../registry/nodeRegistry";
 import type { NodeDescriptor, NodePackageMeta } from "../../registry/types";
+import { packageNameFromId } from "../../services/packages";
 import { notebookCellMinHeight, notebookHandlePlaces } from "../../utils/notebookLayout";
 
 // Example 10's Image Segmentation: DDRNet23-Slim's model package's node.
@@ -141,7 +138,7 @@ const listingOf = (...rows: Listed[]) => ({
     packageId,
     version,
     major: Number(version.split(".")[0]),
-    name: packageDisplayName(packageId),
+    name: packageNameFromId(packageId),
     templates: types.map((id) => ({ id })),
     ...says,
   })),
@@ -205,11 +202,11 @@ describe("packageIdFromNodeType", () => {
   });
 });
 
-describe("packageDisplayName", () => {
+describe("packageNameFromId", () => {
   it("turns a package id into something readable", () => {
-    expect(packageDisplayName("model.curio.ddrnet23-slim")).toBe("Ddrnet23 Slim");
-    expect(packageDisplayName("ai.utk.uhvi")).toBe("Uhvi");
-    expect(packageDisplayName("test.ui-node")).toBe("Ui Node");
+    expect(packageNameFromId("model.curio.ddrnet23-slim")).toBe("Ddrnet23 Slim");
+    expect(packageNameFromId("ai.utk.uhvi")).toBe("Uhvi");
+    expect(packageNameFromId("test.ui-node")).toBe("Ui Node");
   });
 });
 

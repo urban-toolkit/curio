@@ -219,7 +219,8 @@ export const packagesApi = {
   /**
    * Load-time dependency probe: given the dataflow's declared package
    * lockfile (`dataflow.packages`), report which packages aren't ready
-   * (not installed, or installed but missing a declared python dep).
+   * (not installed, or installed but missing a declared python dep). One that
+   * the shared catalog lacks too is left out.
    */
   checkWorkflowDeps(packages: string[]): Promise<WorkflowDepsCheckResponse> {
     return apiFetch("/api/packages/workflow-deps/check", {
