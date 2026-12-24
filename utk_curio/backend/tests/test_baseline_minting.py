@@ -663,15 +663,17 @@ class TestWhatACaptureWaitsFor:
             f"the capture did not wait for a map's tiles: it waited for {waited_before[0]!r}"
         )
 
-    @pytest.mark.parametrize("looks, came", [(("refused", "drawn"), True), (("refused", "refused"), False)])
-    def test_a_map_tile_that_came_after_the_last_frame(self, looks, came):
+    @pytest.mark.parametrize("comes", [True, False])
+    def test_a_map_tile_that_came_after_the_last_frame(self, comes):
         # A map counts its tiles at each frame, so until the next one a tile
         # that has just come looks as one its service refused.
-        seen = iter(looks)
+        waits = []
 
-        def look(*_a, **_k):
-            answer = next(seen)
-            return SimpleNamespace(json_value=lambda: answer)
+        def wait_for_function(script, **_k):
+            waits.append(script)
+            if len(waits) > 1 and not comes:
+                raise capture_waits.PlaywrightTimeoutError("no frame drew it")
+            return SimpleNamespace(json_value=lambda: "refused")
 
-        page = SimpleNamespace(wait_for_function=look, wait_for_timeout=lambda _ms: None)
-        assert capture_waits._wait_for_map_tiles(page) is came
+        page = SimpleNamespace(wait_for_function=wait_for_function)
+        assert capture_waits._wait_for_map_tiles(page) is comes

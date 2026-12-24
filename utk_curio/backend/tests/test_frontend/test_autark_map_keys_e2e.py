@@ -229,7 +229,7 @@ def _drawing(page, node_id: str, holds, what: str, *, timeout: float = 120000) -
         page.wait_for_timeout(500)
 
 
-def _every_tile_drawn(drawn: dict) -> bool:
+def _at_rest(drawn: dict) -> bool:
     """Whether the map *drawn* waits for no map tile and draws each one its view
     needs. The map counts what it draws at each frame, so a tile that has just
     come counts from the next frame on."""
