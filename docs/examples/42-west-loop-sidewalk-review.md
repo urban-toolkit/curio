@@ -303,6 +303,16 @@ The Map Editor mends the network too. Take the sign bridge out of it:
 **Provenance** drawer lists every edit and every run as well: open an earlier one, and **Put this code back
 in the node**.
 
+Other faults are too small to see from here: a line that stops a little short of the next one, or two lines
+that cross and share no corner, so that no route turns from one into the other. Ask the **Network Fixer**,
+one of Curio's agents, to "Check the sidewalk network". It finds 156 parts cut off from the rest, 31 ends on
+a line with no corner there, 14 lines drawn twice, 9 crossings with no shared corner and 4 ends that stop
+short, and selects such lines on the map. "Fix them, but leave the parts that are cut off" then mends them,
+as edits in the list of **Sidewalk network, fixed**. The agent's card has a row for each fix, with its own
+**Undo**, and **Commit edits** hands them on. The guide says what the agent
+[finds](../USAGE.md#checking-a-network-of-lines) and how it
+[mends](../USAGE.md#fixing-a-network-of-lines).
+
 The example ships with no such fix. An edit finds its line by its `segment_id`, which on another GPU or
 another build of PyTorch can be another.
 
