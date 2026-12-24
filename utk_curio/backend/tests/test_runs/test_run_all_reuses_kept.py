@@ -494,11 +494,20 @@ def test_a_rerun_by_someone_else_leaves_the_result_a_page_is_open_on(client, peo
     assert left_hours_later() == {his, hers_again}
 
 
-@pytest.mark.parametrize("who", ["alice", "bob"], ids=["owner", "editor"])
-def test_a_play_on_a_page_whose_result_is_gone_reads_the_nodes_last_one(client, people, sandbox, monkeypatch, who):
+@pytest.mark.parametrize("who, pooled", [
+    ("alice", lambda shown: shown),
+    ("bob", lambda shown: shown),
+    ("alice", lambda shown: {"dataType": "outputs", "data": [
+        {"dataType": "raster", "data": "/srv/curio/dem.tif", "artifact": shown["path"]},
+    ]}),
+], ids=["owner", "editor", "a-raster-the-pool-holds"])
+def test_a_play_on_a_page_whose_result_is_gone_reads_the_nodes_last_one(
+    client, people, sandbox, monkeypatch, who, pooled,
+):
     """The page opened on a result past its 7 days. dave ran its node again
     since, so a sweep dropped it. A play of a node below, which reads it
-    through a pool, runs that node alone, on the last result."""
+    through a pool, by its name or as a raster the pool holds, runs that
+    node alone, on the last result."""
     from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.runs import kept
@@ -524,7 +533,7 @@ def test_a_play_on_a_page_whose_result_is_gone_reads_the_nodes_last_one(client, 
     assert shown["path"] not in {entry.output_path for entry in _kept(project_id)}
     ran = len(sandbox.sent())
 
-    played = _run(client, people.tokens[who], project_id, target="read", reuse={"load": shown, "pool": shown})
+    played = _run(client, people.tokens[who], project_id, target="read", reuse={"load": shown, "pool": pooled(shown)})
 
     assert sandbox.bodies["read"]["file_path"] == last, "the play read a result that is gone"
     assert sandbox.sent()[ran:] == ["read"], "the play ran a node whose last result the dataflow keeps"

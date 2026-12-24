@@ -400,14 +400,16 @@ def _still_there(reuse: Optional[dict], user, token: Optional[str], project) -> 
     held it with the node's last result, or runs it, as one with no output.
     The sandbox is asked only of an output the dataflow neither keeps nor
     saved, on a node it keeps another result of."""
-    from utk_curio.backend.app.execution.node_exec import input_names, parse_input_ref
+    from utk_curio.backend.app.execution.node_exec import inline_raster_names, input_names, parse_input_ref
     from utk_curio.backend.app.projects.services import saved_output_of
     from utk_curio.backend.app.runs import kept
 
-    names = {
-        node_id: input_names(parse_input_ref(ref))
-        for node_id, ref in (reuse or {}).items() if isinstance(ref, dict)
-    }
+    def read_with(ref: dict) -> list:
+        # As ``node_exec._input_access``: a raster a pool holds is read from its output.
+        held = parse_input_ref(ref)
+        return [*input_names(held), *inline_raster_names(held)]
+
+    names = {node_id: read_with(ref) for node_id, ref in (reuse or {}).items() if isinstance(ref, dict)}
     reader = kept.reader_of(user, project)
     kept_nodes = {entry.node_id for entry in kept.dataflow_outputs(project.id, reader)}
     unknown = {
@@ -822,7 +824,7 @@ def _record_step(run_id, step, payload, runtime_journal) -> None:
 def cancel_run(user, run_id: str) -> DataflowRun:
     """Stop *run_id* before its next node starts: a run *user* started, or
     any run of a dataflow *user* owns. The node already running finishes, and
-    its output is dropped."""
+    its output is kept for the next run (``runs/kept.py``)."""
     run = get_run(user, run_id)
     flag = jobs.existing_cancel_flag(run_id)
     if run.status not in ACTIVE_RUN_STATUSES or flag is None:
