@@ -112,7 +112,7 @@ def test_no_recorded_window_looks_like_another():
 
 
 @pytest.mark.parametrize(("window", "picture", "nearest"), [
-    ("17/33632/48715", lambda photo, tile: photo.picture(tile)[0], r"17/33633/48718, is 0\.18\d"),
+    ("17/33632/48715", lambda photo, tile: photo.picture(tile)[0], r"17/33624/48712, is 0\.15\d"),
     ("17/33632/48716", lambda photo, tile: photo.enlarged(tile), r"17/33632/48716, is 0\.05\d"),
 ], ids=["another-window", "another-picture-of-one"])
 def test_a_window_that_was_not_recorded_is_refused_by_name(window, picture, nearest, seg, model, tmp_path):

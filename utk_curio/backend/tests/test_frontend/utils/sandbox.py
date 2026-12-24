@@ -643,11 +643,14 @@ def _picked_values(spec, node, outputs: dict) -> dict:
     )
 
 
+MAP_EDITOR = "curio.builtin/edit-features"
+
+
 def execute_workflow_programmatically(
     spec, seed: int = 42, username: str | None = None
 ) -> dict[str, dict]:
-    """Execute every code node via the sandbox HTTP API and return
-    {node_id: ``snapshot_artifact`` of its output}.
+    """Execute every code node and Map Editor via the sandbox HTTP API and
+    return {node_id: ``snapshot_artifact`` of its output}.
 
     *username* is the account the browser run signs in as, so datasets and the
     files nodes derive from them resolve the same way in both runs.
@@ -676,8 +679,9 @@ def execute_workflow_programmatically(
     for node in spec.topo_sorted_nodes():
         # Non-code nodes — and code nodes whose content is JavaScript
         # (JS_COMPUTATION) — propagate upstream output without execution: the
-        # Python-exec path below would parse-error on JS source.
-        if node.category != "code" or node.type not in PY_CODE_TYPES:
+        # Python-exec path below would parse-error on JS source. A Map Editor
+        # has no code editor, and runs the Python its edits are written in.
+        if node.type != MAP_EDITOR and (node.category != "code" or node.type not in PY_CODE_TYPES):
             propagated = propagate_node_input(spec, node.id, outputs)
             if propagated is not None:
                 outputs[node.id] = propagated
@@ -772,9 +776,8 @@ def execute_workflow_programmatically(
         # browser run uses a different session_id, or may have been
         # overwritten/evicted from DuckDB by then. A snapshot holds a table as
         # Arrow and a list or dict by its digest, never the JSON envelope. Every
-        # node that reaches here is a PY_CODE_TYPES node (the only ones
-        # Python-exec'd), and those are exactly the ones that get inline
-        # data-content comparison.
+        # node that reaches here but a Map Editor is a PY_CODE_TYPES node, and
+        # those are exactly the ones that get inline data-content comparison.
         expected[node.id] = snapshot_artifact(out['path'])
 
     return expected

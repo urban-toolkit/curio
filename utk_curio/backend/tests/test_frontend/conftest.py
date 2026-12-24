@@ -198,6 +198,10 @@ WORKFLOW_FILES = [
     # model's recorded answers and the tiles of the photo that come with Curio
     # (utils/stand_ins.py).
     "docs/examples/41-tile2net-south-loop-sidewalks.json",
+    # The West Loop's sidewalk map, reviewed by a person: the tiles where
+    # Tile2Net's mask and its lines disagree in a plot linked to a map, and a
+    # Map Editor that holds what the person found. test-gpu runs it as 41.
+    "docs/examples/42-west-loop-sidewalk-review.json",
 ]
 
 
