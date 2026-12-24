@@ -606,12 +606,13 @@ def check(layers: MapLayers, ask) -> dict:
     results it names: *ask*'s ``layer``, ``key``, ``tolerance``, ``kind`` and
     ``from``, each optional. Every number counts the whole network, whatever
     ``kind`` and ``from`` ask; ``endsOnLines`` is how many ends lie on the lines
-    ``counts`` has under ``touch``, where several may end on one. ``card``
-    holds what the chat's card says beside them: how near two lines run that
-    are one drawn twice (``beside``, in metres) and how many lines each of the
-    first :data:`PARTS_TOLD` parts cut off from the rest has (``parts``);
-    ``workspace``, the layer's when it is of one, finds it in the map's
-    document."""
+    ``counts`` has under ``touch``, where several may end on one, and
+    ``partsAtEdge`` how many of those it has under ``part`` reach the edge of
+    the data. ``card`` holds what the chat's card says beside them: how near
+    two lines run that are one drawn twice (``beside``, in metres) and how many
+    lines each of the first :data:`PARTS_TOLD` parts cut off from the rest has
+    (``parts``); ``workspace``, the layer's when it is of one, finds it in the
+    map's document."""
     from utk_curio.sandbox.util import network_check
 
     kind, first = ask.get("kind"), ask.get("from", 1)
@@ -627,6 +628,7 @@ def check(layers: MapLayers, ask) -> dict:
         **lines.named(), "key": lines.key, "selects": lines.selects,
         "edits": layers.edits, "editsUnmatched": layers.unmatched, "tolerance": lines.tolerance,
         **lines.counted(found, len(lines.ids)), "endsOnLines": len({end for one in problems for end in one.get("ends", ())}),
+        "partsAtEdge": sum(problem["kind"] == "part" and problem["atEdge"] for problem in problems),
         "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
         "card": {
             "beside": network_check.beside_within(lines.tolerance),
@@ -694,7 +696,7 @@ def _told(number, problem, ids) -> dict:
             named.append(ids[line])
         told.update(lines=named, count=len(problem["lines"]))
     if kind == "part":
-        told.update(length=round(problem["length"]), to=ids[problem["to"]], gap=_metres(problem["gap"]),
+        told.update(length=round(problem["length"]), to=ids[problem["to"]], metres=_metres(problem["gap"]),
                     atEdge=problem["atEdge"])
     elif "to" in problem:
         told["to"] = ids[problem["to"]]

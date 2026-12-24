@@ -392,7 +392,8 @@ def test_from_goes_on_from_an_earlier_answer_and_adds_no_card(app, client, flow)
     assert [(problem["n"], problem["kind"]) for problem in json.loads(text)["problems"]] == [(2, "part")]
     assert json.loads(text)["summary"] == first["summary"] == (
         "At a tolerance of 3 m, the check found 2 problems in 3 of the 5 lines (ends that stop short: 1, parts cut off "
-        "from the rest: 1). Ends near no other line, not at the network's edge: 1. Checked on the dataflow's last results.")
+        "from the rest: 1). Parts cut off from the rest that reach the edge of the data, where the network may go on outside "
+        "it: 1 of 1. Ends near no other line, not at the network's edge: 1. Checked on the dataflow's last results.")
 
 
 @pytest.mark.parametrize("numbers, results, said", [
@@ -400,10 +401,11 @@ def test_from_goes_on_from_an_earlier_answer_and_adds_no_card(app, client, flow)
      "At a tolerance of 3 m, the check found no problem in the whole network (lines: 4,522). Checked on the dataflow's "
      "last results."),
     ({"counts": {"end": 4, "crossing": 9, "touch": 31, "duplicate": 14, "part": 156}, "linesInProblems": 1896,
-      "endsOnLines": 33, "openEnds": 877, "edits": 4}, "last",
+      "endsOnLines": 33, "partsAtEdge": 24, "openEnds": 877, "edits": 4}, "last",
      "At a tolerance of 3 m, the check found 214 problems in 1,896 of the 4,522 lines (ends that stop short: 4, crossings "
      "with no shared corner: 9, ends on a line with no corner there: 31, lines drawn twice: 14, parts cut off from the "
-     "rest: 156). A line that others end on counts once, however many ends lie on it: 33 ends in all. Ends near no other "
+     "rest: 156). A line that others end on counts once, however many ends lie on it: 33 ends in all. Parts cut off from "
+     "the rest that reach the edge of the data, where the network may go on outside it: 24 of 156. Ends near no other "
      "line, not at the network's edge: 877. Checked on the dataflow's last results, with the edits switched on in Walks, "
      "mended (4)."),
     ({"counts": {"touch": 2}, "linesInProblems": 3, "endsOnLines": 1, "tolerance": 0.5, "sharedIds": 12}, "saved",
@@ -411,19 +413,21 @@ def test_from_goes_on_from_an_earlier_answer_and_adds_no_card(app, client, flow)
      "2). Checked on the dataflow's saved output. Lines whose id another line has: 12. A selection or an edit by such an id "
      "reaches every line that has it."),
     ({"counts": {"part": 1}, "linesInProblems": 2, "edits": 1200, "editsUnmatched": 1100}, "saved",
-     "At a tolerance of 3 m, the check found 1 problem in 2 of the 4,522 lines (parts cut off from the rest: 1). Checked on "
-     "the dataflow's saved output, with the edits switched on in Walks, mended (1,200). A run skips 1,100 of those edits, "
-     "whole or in part."),
+     "At a tolerance of 3 m, the check found 1 problem in 2 of the 4,522 lines (parts cut off from the rest: 1). Parts cut "
+     "off from the rest that reach the edge of the data, where the network may go on outside it: 0 of 1. Checked on the "
+     "dataflow's saved output, with the edits switched on in Walks, mended (1,200). A run skips 1,100 of those edits, whole "
+     "or in part."),
 ], ids=["a-sound-network", "every-kind", "shared-ids-on-the-saved-output", "edits-a-run-skips"])
 def test_the_summary_says_in_words_what_there_is_to_tell(numbers, results, said):
     """The second is what example 42's network held when an agent, which read
     the five counts and the first of the problems, told its user of 172
-    problems and of 46 ends on lines with no corner there."""
+    problems and of 46 ends on lines with no corner there, and that its parts
+    cut off reach the edge of the photo."""
     from utk_curio.backend.app.agents.domain import networks
 
     counts = {**dict.fromkeys(networks.KINDS, 0), **numbers.get("counts", {})}
-    answer = {"tolerance": 3, "lines": 4522, "linesInProblems": 0, "openEnds": 0, "endsOnLines": 0, "edits": 0,
-              "editsUnmatched": 0, "sharedIds": 0, **numbers, "counts": counts}
+    answer = {"tolerance": 3, "lines": 4522, "linesInProblems": 0, "openEnds": 0, "endsOnLines": 0, "partsAtEdge": 0,
+              "edits": 0, "editsUnmatched": 0, "sharedIds": 0, **numbers, "counts": counts}
 
     assert networks.summary(answer, results, "Walks, mended") == said
 
@@ -431,7 +435,7 @@ def test_the_summary_says_in_words_what_there_is_to_tell(numbers, results, said)
 def test_the_longest_answer_is_not_cut_and_says_which_parts_reach_the_edge_of_the_data(app, client, flow):
     """Parts cut off all round the network, more than fit one answer, each of
     which takes more words than the sandbox counts. The longest, inside it,
-    comes first and says nothing of the edge."""
+    comes first and says nothing of the edge, and the summary counts them all."""
     import geopandas as gpd
     from shapely.geometry import LineString
 
@@ -441,7 +445,7 @@ def test_the_longest_answer_is_not_cut_and_says_which_parts_reach_the_edge_of_th
     lines = [[(200, 300), (440, 300)], [(320, 200), (360, 200)], *around]
     shapes = [LineString([(-87.64 + x / 83_000, 41.87 + y / 111_000) for x, y in line]) for line in lines]
     _played(client, flow, gpd.GeoDataFrame(
-        {"segment_id": [f"{at:0>44}" for at in range(len(lines))]}, geometry=shapes, crs="EPSG:4326"))
+        {"segment_id": [f"{at:0>43}" for at in range(len(lines))]}, geometry=shapes, crs="EPSG:4326"))
 
     status, text, _cards = _check(app, flow, {"nodeId": "map"})
 
@@ -449,7 +453,8 @@ def test_the_longest_answer_is_not_cut_and_says_which_parts_reach_the_edge_of_th
     told = json.loads(text)
     assert (told["next"], len(told["problems"])) == (101, 100)
     assert [problem.get("reaches") for problem in told["problems"]] == [None, *["the edge of the data"] * 99]
-    assert "atEdge" not in text
+    assert " that reach the edge of the data, where the network may go on outside it: 126 of 127. " in told["summary"]
+    assert "atEdge" not in text and "partsAtEdge" not in text
 
 
 def test_the_bounds_and_the_kinds_the_tool_names_are_the_sandboxs():

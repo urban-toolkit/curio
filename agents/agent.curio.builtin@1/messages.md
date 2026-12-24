@@ -3007,6 +3007,10 @@ At a tolerance of {tolerance} m, the check found {found}.
 
 A line that others end on counts once, however many ends lie on it: {ends} ends in all.
 
+## network.summary-parts-at-the-edge
+
+Parts cut off from the rest that reach the edge of the data, where the network may go on outside it: {count} of {parts}.
+
 ## network.summary-open-ends
 
 Ends near no other line, not at the network's edge: {count}.
@@ -3213,11 +3217,27 @@ The new lines have no value in {columns}, which an edit cannot carry.
 
 ## network-fix.left-out
 
-Left out, since a fix before it had done it already: {fixes}.
+Places that needed no fix of their own, since another one mended them too: {places}.
 
-## network-fix.left-out-one
+## network-fix.place-end
 
-fix {number} ({fix} {lines})
+the end of {line} at {to}
+
+## network-fix.place-ends
+
+the ends on {to}
+
+## network-fix.place-crossing
+
+the crossing of {line} and {to}
+
+## network-fix.place-join
+
+the piece missing between {line} and {to}
+
+## network-fix.place-duplicate
+
+{line}, drawn twice with {to}
 
 ## network-fix.summary
 
@@ -3229,7 +3249,7 @@ fix {number} ({fix} {lines})
 
 ## network-fix.so-far
 
-Fixes made for this message so far in {editor}: {count} ({kinds}); their edits in its list: {edits}.
+Fixes made for this message so far in {editor}: {count} ({kinds}); their edits in its list: {edits}. Lines they added to the network, each a part of a line they cut: {added}; lines they removed from it: {removed}.
 
 ## network-fix.did-snap-end
 

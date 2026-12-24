@@ -190,9 +190,8 @@ def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the
     assert left and all(len(place["lines"]) <= 2 for place in left)
 
 
-def test_no_text_names_a_number_of_the_checks_answer_by_a_key():
-    """An agent repeats to its user the keys that its texts name. The words of
-    the check's summary say each of these."""
+def _texts() -> dict[str, str]:
+    """What the Network Fixer reads of its work, by what it reads it in."""
     from utk_curio.backend.app.agents.application import tools
     from utk_curio.backend.app.agents.domain import agent_text
 
@@ -200,9 +199,28 @@ def test_no_text_names_a_number_of_the_checks_answer_by_a_key():
     texts = {"the skill": agent_text.skill_text(SKILL), "the instruction": instruction.read_text(encoding="utf-8")}
     for tool in ("network.check", "network.fix"):
         texts |= {tool: tools.REGISTRY[tool].description, f"{tool}, native": json.dumps(tools.native_tools([tool], []))}
+    return texts
 
+
+def test_no_text_names_a_number_of_the_checks_answer_by_a_key():
+    """An agent repeats to its user the keys that its texts name. The words of
+    the check's summary say each of these."""
     keys = ("linesInProblems", "openEnds", "endsOnLines", "editsUnmatched", "sharedIds", "atEdge")
-    assert [(where, key) for where, text in texts.items() for key in keys if key in text] == []
+    assert [(where, key) for where, text in _texts().items() for key in keys if key in text] == []
+
+
+def test_no_text_speaks_of_a_gap_or_a_touch_and_the_prompts_it_suggests_keep_the_kinds_names():
+    """An agent told its user of "the check's gap", how far a part lies from
+    the rest, and offered to mend the network's "touches"."""
+    texts = _texts()
+    assert [where for where, text in texts.items() if re.search(r"\bgaps?\b|\ba touch\b|\btouches\b", text)] == []
+    for tool in ("network.check", "network.check, native"):
+        assert "part, lines cut off, metres from to" in texts[tool]
+    for tool in ("network.fix", "network.fix, native"):
+        assert "to, the check's line that others end on, gets a corner at each end that lies on it" in texts[tool]
+    [answering] = [part for part in texts["the instruction"].split("\n## ") if part.startswith("Answering\n")]
+    assert "the kinds of problem by the names the skill gives them" in answering
+    assert "nodeId or touch. Word the prompts you suggest the same way." in answering
 
 
 # ── its evaluations ──────────────────────────────────────────────────────────
@@ -229,7 +247,10 @@ TOOLS_WORDS = (
 #: The same told in the words of the screen, and words that only look alike.
 SCREENS_WORDS = (
     "At a tolerance of 3 m, the check found 214 problems in 1,896 of the 4,522 lines (ends that stop short: 4, "
-    "parts cut off from the rest: 156). Checked on the dataflow's last results.",
+    "parts cut off from the rest: 156). Parts cut off from the rest that reach the edge of the data, where the network "
+    "may go on outside it: 24 of 156. Checked on the dataflow's last results.",
+    "The crossing of w01 and w10 needed no fix of its own, since another one mended it too.",
+    "Lines they added to the network, each a part of a line they cut: 16; lines they removed from it: 29.",
     "Pick `Split` in the Map Editor, or click Run this node on `Walks, mended`.",
     "I made 70 fixes in Walks, mended, 14 of them lines removed that were drawn twice, at a tolerance of 3 metres.",
     "A part 20 metres from the rest stays: tell me from which end to join it, and you can undo each fix.",

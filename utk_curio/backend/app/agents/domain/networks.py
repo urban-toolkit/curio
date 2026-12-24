@@ -72,6 +72,10 @@ def summary(answer: dict, results: str, editor: str | None) -> str:
     told = [agent_text.message("network.summary", tolerance=answer["tolerance"], found=found(answer))]
     if answer["endsOnLines"] > answer["counts"]["touch"]:
         told.append(agent_text.message("network.summary-ends-on-lines", ends=f"{answer['endsOnLines']:,}"))
+    if answer["counts"]["part"]:
+        # Said when none does too, so that no one guesses it from the parts an answer lists.
+        told.append(agent_text.message("network.summary-parts-at-the-edge", count=f"{answer['partsAtEdge']:,}",
+                                       parts=f"{answer['counts']['part']:,}"))
     if answer["openEnds"]:
         told.append(agent_text.message("network.summary-open-ends", count=f"{answer['openEnds']:,}"))
     read = (agent_text.message("view-select.source-last") if results == "last"

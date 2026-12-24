@@ -125,12 +125,31 @@ def _did(kind: str, count: str) -> str:
 
 def so_far(made: list, editor: str) -> str:
     """The fixes one message made in the Map Editor *editor*, over all its
-    calls: *made* holds each as ``(kind, edits)``, how many edits it came out
-    as."""
-    counts = Counter(kind for kind, _edits in made)
+    calls: *made* holds each as ``(kind, edits, added, removed)``, how many
+    edits it came out as, and how many lines it added to the network and
+    removed from it."""
+    counts = Counter(kind for kind, *_numbers in made)
+    edits, added, removed = (f"{sum(fix[at] for fix in made):,}" for at in (1, 2, 3))
     return agent_text.message(
-        "network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=f"{sum(edits for _kind, edits in made):,}",
+        "network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=edits, added=added, removed=removed,
         kinds=", ".join(_did(kind, f"{counts[kind]:,}") for kind in KINDS if counts[kind]))
+
+
+def place(fix: dict) -> str:
+    """The place *fix*, as a call asks one, is for: one that another fix
+    mended too, so that this one was not made."""
+    line, to = (named(fix[name]) if name in fix else "" for name in ("line", "to"))
+    if fix["fix"] == "snap" and "line" in fix:
+        return agent_text.message("network-fix.place-end", line=line, to=to)
+    if fix["fix"] == "snap":
+        return agent_text.message("network-fix.place-ends", to=to)
+    if fix["fix"] == "split":
+        return agent_text.message("network-fix.place-crossing", line=line, to=to)
+    if fix["fix"] == "join":
+        return agent_text.message("network-fix.place-join", line=line, to=to)
+    if "to" in fix:
+        return agent_text.message("network-fix.place-duplicate", line=line, to=to)
+    return line
 
 
 def misfit(fix: dict) -> str:

@@ -271,10 +271,36 @@ def test_the_tool_offers_the_fixes_the_sandbox_makes():
     assert set(network_fixes.FIXES) == set(networks.FIXES)
 
 
+@pytest.mark.parametrize("fix, said", [
+    ({"fix": "snap", "line": "b1", "to": "a1"}, "the end of b1 at a1"),
+    ({"fix": "snap", "to": "a1"}, "the ends on a1"),
+    ({"fix": "split", "line": "a1", "to": "c1"}, "the crossing of a1 and c1"),
+    ({"fix": "join", "line": "f1", "to": "a1"}, "the piece missing between f1 and a1"),
+    ({"fix": "remove", "line": "e1", "to": "a1"}, "e1, drawn twice with a1"),
+    ({"fix": "remove", "line": 7, "shorterThan": 41}, "7"),
+], ids=["end", "corner", "crossing", "join", "drawn-twice", "cut-off-part"])
+def test_a_place_that_needed_no_fix_of_its_own_is_named_as_the_user_sees_it(fix, said):
+    """Neither by the fix's number in a call nor by the tool's word for it,
+    which a model repeats."""
+    from utk_curio.backend.app.agents.domain import network_fixes
+
+    assert network_fixes.place({"n": 3, **fix}) == said
+
+
+def test_a_place_asked_three_times_is_mended_once_and_named_once(app, client, flow):
+    _played(client, flow, _network())
+
+    status, text, [card] = _fix(app, flow, {"nodeId": "map", "fixes": [FIXES[1]] * 3})
+
+    assert (status, len(card["network"]["fixes"])) == ("applied", 1), text
+    assert (" Places that needed no fix of their own, since another one mended them too: the crossing of c1 and a1. "
+            in text), text
+
+
 def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, flow):
     """Eight fixes, of which the third was done by the second: seven land,
     their numbers their places in the call. The model reads what was done and
-    the number that was, the lines that are new, the column they lack, the
+    the place of the third, the lines that are new, the column they lack, the
     problems before and after, and the fixes of its message so far."""
     _played(client, flow, _network())
 
@@ -290,17 +316,17 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
     assert len(edits) == card["network"]["edits"]
     assert list(dict.fromkeys(edit["label"] for edit in edits)) == [case["label"] for case in CASES["titles"][:7]]
     new = ", ".join(_message("network-fix.new-line", id=line, of=of) for line, of in (("new-11", "c1"), ("new-12", "a1")))
-    split = _message("network-fix.left-out-one", number=3, fix="split", lines="a1, c1")
+    spared = "Places that needed no fix of their own, since another one mended them too: the crossing of a1 and c1."
     assert (status, text) == ("applied", _message(
         "change.network-fixed", summary=card["summary"], by="Network Fixer", titles="; ".join(titles), editor=NAME,
         before="6 problems in 7 of the 8 lines (ends that stop short: 1, crossings with no shared corner: 1, ends on a "
                "line with no corner there: 1, lines drawn twice: 1, parts cut off from the rest: 2)",
         after="no problem in the whole network (lines: 7)", more=" ".join([
-            _message("network-fix.left-out", fixes=split), _message("network-fix.new-lines", ids=new),
-            _message("network-fix.columns-left", columns="tags"), ""])) + (
+            spared, _message("network-fix.new-lines", ids=new), _message("network-fix.columns-left", columns="tags"), ""])) + (
         " Fixes made for this message so far in Sidewalk network, fixed: 7 (1 moved a line's end onto another line, 1 gave "
         "a line a corner where others end, 1 cut two lines where they cross, 1 joined two lines across a gap, 1 removed a "
-        "line drawn twice, 1 removed a part cut off from the rest, 1 removed a dead end); their edits in its list: 11."))
+        "line drawn twice, 1 removed a part cut off from the rest, 1 removed a dead end); their edits in its list: 11. "
+        "Lines they added to the network, each a part of a line they cut: 2; lines they removed from it: 3."))
     # A model tells its user this in these words, and "call" is none of the user's.
     assert not re.search(r"\bcalls?\b", text, re.IGNORECASE), text
     assert f"The maps {NAME} feeds draw the fixes already. The other nodes below it take them at its next run" in text
@@ -308,17 +334,24 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
 
 def test_each_answer_counts_the_fixes_its_message_made_so_far(app, client, flow):
     """Many fixes take several calls, and a model that adds them up can get it
-    wrong. A refused call counts for nothing, nor does a fix that the one
-    before it had done, and the next message starts from zero."""
+    wrong, or give a wrong reason for the number of lines there are then. A
+    refused call counts for nothing, nor does a fix that the one before it had
+    done, and the next message starts from zero."""
     _played(client, flow, _network())
     message = _asking(flow)
 
+    def lines(added: int, removed: int) -> str:
+        return (f" Lines they added to the network, each a part of a line they cut: {added}; lines they removed from "
+                f"it: {removed}.")
+
     for turn, fixes, status, so_far in (
-        (message, [SNAP], "applied", "1 (1 moved a line's end onto another line); their edits in its list: 2."),
+        (message, [SNAP], "applied",
+         "1 (1 moved a line's end onto another line); their edits in its list: 2." + lines(0, 0)),
         (message, [SNAP], "refused", ""),
         (message, FIXES[1:3], "applied",
-         "2 (1 moved a line's end onto another line, 1 cut two lines where they cross); their edits in its list: 6."),
-        (_asking(flow), [FIXES[7]], "applied", "1 (1 removed a dead end); their edits in its list: 1."),
+         "2 (1 moved a line's end onto another line, 1 cut two lines where they cross); their edits in its list: 6."
+         + lines(2, 0)),
+        (_asking(flow), [FIXES[7]], "applied", "1 (1 removed a dead end); their edits in its list: 1." + lines(0, 1)),
     ):
         said, text, _cards = _fix(app, flow, {"nodeId": "map", "fixes": fixes}, turn=turn)
         assert said == status, text

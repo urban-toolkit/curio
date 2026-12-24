@@ -256,13 +256,10 @@ def _composed(named: networks.Named, found: networks.Found, fixes: list, edits: 
 
 def _answer(summary: str, editor: str, by: str, titles: list, answer: dict) -> str:
     """What the model reads once the fixes of *answer* landed, labelled *by*."""
-    left_out, more = answer["leftOut"], []
-    if left_out:
+    more = []
+    if answer["leftOut"]:
         more.append(agent_text.message(
-            "network-fix.left-out", fixes="; ".join(agent_text.message(
-                "network-fix.left-out-one", number=one["n"], fix=one["fix"],
-                lines=", ".join(network_fixes.named(one[name]) for name in ("line", "to") if name in one),
-            ) for one in left_out)))
+            "network-fix.left-out", places="; ".join(dict.fromkeys(map(network_fixes.place, answer["leftOut"])))))
     new = [agent_text.message("network-fix.new-line", id=network_fixes.named(one["id"]), of=network_fixes.named(one["of"]))
            for fix in answer["fixes"] for one in fix["added"]]
     if new:
@@ -456,7 +453,7 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
         "kind": "node-content-applied", "nodeId": node_id, "content": code, "agent": proposal["by"],
     })
     made = loop_ctx.setdefault(_MADE, {}).setdefault(node_id, [])
-    made += [(fix["kind"], edits) for fix, _title, edits in proposal["fixes"]]
+    made += [(fix["kind"], edits, len(fix["added"]), len(fix["removed"])) for fix, _title, edits in proposal["fixes"]]
     shown = {**part, "network": network_fixes.block(change, sum(len(fix["edits"]) for fix in change["fixes"]))}
     return (agents_changes.LANDED, f"{proposal['answer']} {network_fixes.so_far(made, editor)}",
             agents_changes.card(shown, change, network_fixes.lines(change)))
