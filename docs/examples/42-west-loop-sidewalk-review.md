@@ -16,10 +16,11 @@ worth.
 > with a working GPU stack.
 
 Tile2Net itself runs on the server, and this example needs a GPU there. On dev.urbantk.org's, the whole
-dataflow takes a little over a minute. On a CPU the model alone would take about ten minutes, the longest
-that Curio lets a node run. The first run on a Curio downloads the model's weights, 578 MB. The 960 tiles of
-the photo that the example reads come with Curio. The tiles of another box are downloaded from the county's
-service, which sent 960 in a minute and a half, and can take many minutes on a slow day.
+dataflow takes a little over a minute. Without one the 60 windows take the model about 10 minutes, and Curio
+stops a node after 10, or after 5 when it was started with `--deploy`, whose `--exec-timeout` sets that limit.
+The first run on a Curio downloads the model's weights, 578 MB. The 960 tiles of the photo that the example
+reads come with Curio. The tiles of another box are downloaded from the county's service, which sent 960 in a
+minute and a half, and can take many minutes on a slow day.
 
 The numbers below are of a run on dev.urbantk.org. On another GPU, or with another build of PyTorch, the
 model can answer a little differently. Most numbers then hardly change, but the flags can, since they follow
