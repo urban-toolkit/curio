@@ -284,8 +284,8 @@ sidewalk stops though the sidewalk goes on:
 5. **Commit edits** runs the nodes below with it, in about five seconds.
 
 To read a tile's id, choose the **Tiles** layer, then **Edit areas**, and click the tile on the map: the id
-heads the form. Choosing a layer in the Map Editor clears the brushed tiles, and while a tool is open a brush
-lights none. Go back with the arrow at the top of the node, and brush again.
+heads the form. While a tool is open a brush lights no tile, and the click takes the brush's place. To see the
+brushed tiles again, go back with the arrow at the top of the node, and brush again.
 
 ## Step 6: Put the map right
 
