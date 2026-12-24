@@ -4,11 +4,11 @@ import {
   dependencyFailureNotice,
   notifyPackageCatalogRefresh,
   packagesApi,
+  signedInSession,
   type WorkflowDepImportFailure,
 } from "../../services/packages";
 import { startInstalling } from "../../registry/installingPackages";
 import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap";
-import { getToken } from "../../utils/authApi";
 
 interface DataflowSpec {
   // Index signature avoids TS "weak type" assignability errors when callers
@@ -51,7 +51,7 @@ export function useEnsureWorkflowDeps() {
       // Before the check answers, so a node of a package on its way never says
       // first that it is missing.
       const doneInstalling = startInstalling(packages);
-      const session = getToken();
+      const sameSession = signedInSession();
       void (async () => {
         // The check is best-effort: a failure here (older backend without the
         // route, a transient dev-reloader restart) stays silent and never
@@ -94,9 +94,8 @@ export function useEnsureWorkflowDeps() {
         let takeDownFailure: (() => void) | undefined;
         const importErrors: Record<string, string> = {};
         for (const dirName of needed) {
-          // Each request goes out as whoever is signed in by then, so the rest
-          // are not asked for once that is no longer who opened the dataflow.
-          if (getToken() !== session) return;
+          // The rest would go to the next account signed in.
+          if (!sameSession()) return;
           try {
             const result = await packagesApi.installWorkflowDeps([dirName]);
             installed.push(dirName);
