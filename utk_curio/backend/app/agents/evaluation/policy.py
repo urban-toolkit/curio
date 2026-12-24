@@ -16,7 +16,9 @@ The policy, written once:
 6. Read the persisted spec, canonicalize, compare, score.
 
 This module owns rules 2 and 3 — the per-proposal decision. The rest is the
-caller's sequence, and every caller runs the same one.
+caller's sequence, and every caller runs the same one, but for the selection
+tags the reconstruction tests add before Solve, as only a user can: a live run
+adds none.
 
 Pure: values in, values out. Before this existed the rule lived in two places
 (``evaluation/live.py`` and the deterministic test driver), which is one rule

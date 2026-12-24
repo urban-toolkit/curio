@@ -6,12 +6,16 @@ import contextlib
 import json
 import math
 import time
+from collections.abc import Sequence
 from io import BytesIO
 
 import allure
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
+from utk_curio.common.tile_grid import Tile
+
 from .canvas_authoring import node_locator
+from .photos import MapView
 
 
 # Shared by the wait_for_function poll and the final evaluate in
@@ -382,10 +386,15 @@ TURNED_SAME_ANGLE = 0.01
 _AUTK_MAP_VIEWS_JS = """(id) => typeof window.__curio_mapViews === 'function' ? window.__curio_mapViews(id) : null"""
 _AUTK_SHOW_FRAMED_JS = """([id, framed]) => typeof window.__curio_showMapsFramed === 'function'
     && window.__curio_showMapsFramed(id, framed)"""
+# The width and the height the page lays a map's canvas out at.
+_AUTK_MAP_SIZE_JS = """(id) => {
+    const canvas = document.getElementById('autk-grammar-map-' + id);
+    return canvas && [canvas.clientWidth, canvas.clientHeight];
+}"""
 
 
 def autark_map_framing(page, node_id: str, *, view: int = 0, min_span: float = AUTK_MAP_MIN_FRAMED_SPAN,
-                       timeout: float = 5000) -> str | None:
+                       timeout: float = 5000, photo_tiles: Sequence[Tile] = ()) -> str | None:
     """Why an Autark map is not framed on what it draws, or None when it is (#773).
 
     The drawing is the box of the canvas pixels that differ from its top-left
@@ -396,6 +405,10 @@ def autark_map_framing(page, node_id: str, *, view: int = 0, min_span: float = A
     the frame that renders the map, as the captures read it: the framing is the
     camera the map has now.
 
+    An aerial photo under a map's layers fills the canvas at any view. Of a map
+    over one, the box of *photo_tiles*, the tiles of the photo that the dataflow
+    reads, is held to the same rule in the drawing's place.
+
     A map whose document writes a ``camera`` opens framed, then turned by it,
     which can tilt its drawing past the canvas's edges. Its drawing is read at
     the view the node framed it at, before the turn (``__curio_showMapsFramed``),
@@ -404,24 +417,39 @@ def autark_map_framing(page, node_id: str, *, view: int = 0, min_span: float = A
     is high, or as the camera's ``zoom`` says, ``pitch`` degrees from straight
     down, facing ``bearing`` degrees clockwise from north, its up direction
     across its line of sight toward the far side of the view (``true_up``).
-    *view* is the map's place among the node's maps.
+
+    A camera that writes a ``center`` opens its map there, wherever its layers
+    are: such a map is read as it opens, and so is one over a photo, and then its
+    view must look at that center. *view* is the map's place among the node's
+    maps.
     """
     element = autark_view_element(node_id, view)
     who = _view_label(node_id, "map", view)
-    views = (page.evaluate(_AUTK_MAP_VIEWS_JS, node_id) or [])[view:view + 1]
-    if not any(seen and seen.get("camera") for seen in views):
+
+    def seen() -> list:
+        return (page.evaluate(_AUTK_MAP_VIEWS_JS, node_id) or [])[view:view + 1]
+
+    def unframed() -> str | None:
+        if photo_tiles:
+            return _tiles_framing(who, seen(), page.evaluate(_AUTK_MAP_SIZE_JS, element), photo_tiles, min_span=min_span)
         return _drawing_framing(page, element, who, min_span=min_span, timeout=timeout)
+
+    [opened] = seen() or [None]
+    if not (opened and opened.get("camera")):
+        return unframed()
+    as_it_opens = bool(photo_tiles or opened.get("center"))
+    if as_it_opens and (problem := unframed()):
+        return problem
     if not page.evaluate(_AUTK_SHOW_FRAMED_JS, [node_id, True]):
         return f"Autark node {node_id}: its maps cannot be shown at the view they were framed at"
     try:
-        framed = (page.evaluate(_AUTK_MAP_VIEWS_JS, node_id) or [])[view:view + 1]
-        problem = _drawing_framing(page, element, who, min_span=min_span, timeout=timeout)
+        framed = seen()
+        problem = None if as_it_opens else unframed()
     finally:
         page.evaluate(_AUTK_SHOW_FRAMED_JS, [node_id, False])
     if problem:
         return f"{problem}, at the view it was framed at before its camera turned it"
-    return _turn_problem(node_id, framed, (page.evaluate(_AUTK_MAP_VIEWS_JS, node_id) or [])[view:view + 1],
-                         first=view, canvas_height=autark_canvas_height(page, node_id, view))
+    return _turn_problem(node_id, framed, seen(), first=view, canvas_height=autark_canvas_height(page, node_id, view))
 
 
 def autark_canvas_height(page, node_id: str, view: int = 0) -> int | None:
@@ -475,6 +503,17 @@ def zoom_distance(zoom: float, scale: dict) -> float | None:
     return world / (256 * 2 ** zoom) * scale["height"] / (2 * math.tan(scale["fovy"] / 2))
 
 
+def _at_center(seen: dict, height: float) -> list[float]:
+    """Where the ``center`` a map's camera writes lies, a longitude and a
+    latitude, at *height*, in the places the map's view *seen* tells: in the
+    workspace's CRS, from the map's origin."""
+    from pyproj import Transformer
+
+    crs = (seen.get("zoomScale") or {}).get("crs", "EPSG:3395")
+    place = Transformer.from_crs("EPSG:4326", crs, always_xy=True).transform(*json.loads(seen["center"]))
+    return [at - start for at, start in zip(place, seen["origin"])] + [height]
+
+
 def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0,
                   canvas_height: int | None = None) -> str | None:
     """Why a map its camera turns does not stand where the camera puts its
@@ -483,7 +522,8 @@ def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0,
     the node's maps. A zoom puts the eye as far as ``zoom_distance`` says at
     the scale it was turned at, which the view hands on (``zoomScale``), and
     whose height is the one the page lays the map's canvas out at
-    (*canvas_height*, ``autark_canvas_height``)."""
+    (*canvas_height*, ``autark_canvas_height``). A ``center`` is what the view
+    looks at, whatever the framed one does."""
     problems = []
     for index, (before, after) in enumerate(zip(framed, turned), start=first):
         if not before or not after or not after.get("camera"):
@@ -506,8 +546,11 @@ def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0,
             continue
         distance, at_pitch, at_bearing = _view_angles(after)
         apart = lambda a, b: max(abs(x - y) for x, y in zip(a, b))  # noqa: E731
-        if apart(after["lookAt"], before["lookAt"]) > TURNED_SAME_VIEW * far:
-            problems.append(f"map {index} looks at {after['lookAt']}, framed at {before['lookAt']}")
+        center = after.get("center")
+        looks_at = _at_center(after, before["lookAt"][2]) if center else before["lookAt"]
+        if apart(after["lookAt"], looks_at) > TURNED_SAME_VIEW * far:
+            problems.append(f"map {index} looks at {after['lookAt']}, "
+                            + (f"not at its center {center}, {looks_at}" if center else f"framed at {looks_at}"))
         if abs(distance - far) > TURNED_SAME_VIEW * far:
             problems.append(f"map {index}'s eye is {distance} from where it looks, not {far}")
         bearing_off = abs((at_bearing - bearing + 180) % 360 - 180)
@@ -520,6 +563,42 @@ def _turn_problem(node_id: str, framed: list, turned: list, *, first: int = 0,
     if not problems:
         return None
     return f"Autark node {node_id}: its camera did not turn the view it was framed at: " + "; ".join(problems)
+
+
+def _unframed(who: str, what: str, box: tuple, width: int, height: int, *, min_span: float) -> str | None:
+    """Why *box*, that of *what* on a map's canvas of *width* by *height*
+    pixels, is not framed there, or None when it is (``autark_map_framing``)."""
+    left, top, right, bottom = box
+    axes = {
+        "across": ((right - left) / width, left > 0 and right < width),
+        "down": ((bottom - top) / height, top > 0 and bottom < height),
+    }
+    if any(span >= min_span and clear for span, clear in axes.values()):
+        return None
+    spans = max(span for span, _ in axes.values())
+    why = (f"a speck under {min_span:.0%} of it" if spans < min_span
+           else "cut by the canvas's edges on every side it fills")
+    return (
+        f"{who}: {what} spans "
+        f"{axes['across'][0]:.0%} of the canvas across and {axes['down'][0]:.0%} down "
+        f"(box {box} in {width}x{height}), {why}, so the map did not open "
+        f"framed on its layers"
+    )
+
+
+def _tiles_framing(who: str, seen: list, size: list[int] | None, tiles: Sequence[Tile], *, min_span: float) -> str | None:
+    """Why the box of *tiles*, of the photo a map is drawn over, is not framed
+    on the map's canvas of *size*, a width and a height, at the view it has now
+    (*seen*, a list of that view alone), or None when it is."""
+    if not (seen and seen[0] and size):
+        return f"{who}: the page tells no view of its map"
+    width, height = size
+    shown, edges = MapView.standing(seen[0], width, height), [tile.metres for tile in tiles]
+    left, top = shown.pixel(min(edge[0] for edge in edges), max(edge[3] for edge in edges))
+    right, bottom = shown.pixel(max(edge[2] for edge in edges), min(edge[1] for edge in edges))
+    box = tuple(round(min(max(place, 0), most)) for place, most in
+                ((left, width), (top, height), (right, width), (bottom, height)))
+    return _unframed(who, "the box of its photo's tiles that the dataflow reads", box, width, height, min_span=min_span)
 
 
 def _drawing_framing(page, element: str, who: str | None = None, *, min_span: float, timeout: float) -> str | None:
@@ -549,21 +628,7 @@ def _drawing_framing(page, element: str, who: str | None = None, *, min_span: fl
                 problem = (f"{who}: its {width}x{height} map canvas is one colour, "
                            f"so it drew nothing to frame")
             else:
-                left, top, right, bottom = box
-                axes = {
-                    "across": ((right - left) / width, left > 0 and right < width),
-                    "down": ((bottom - top) / height, top > 0 and bottom < height),
-                }
-                if not any(span >= min_span and clear for span, clear in axes.values()):
-                    spans = max(span for span, _ in axes.values())
-                    why = (f"a speck under {min_span:.0%} of it" if spans < min_span
-                           else "cut by the canvas's edges on every side it fills")
-                    problem = (
-                        f"{who}: its map's drawing spans "
-                        f"{axes['across'][0]:.0%} of the canvas across and {axes['down'][0]:.0%} down "
-                        f"(box {box} in {width}x{height}), {why}, so the map did not open "
-                        f"framed on its layers"
-                    )
+                problem = _unframed(who, "its map's drawing", box, width, height, min_span=min_span)
         if problem is None or time.monotonic() >= deadline:
             return problem
         page.wait_for_timeout(500)

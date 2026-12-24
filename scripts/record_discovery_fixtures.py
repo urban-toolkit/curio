@@ -32,7 +32,8 @@ USAGE
 MEMORY
     Idempotent. Re-running overwrites the corpus in place, so a re-record is a
     git diff rather than an append. A photo's map tiles are the exception: one
-    the corpus holds is kept, and its service is not asked for it again.
+    the corpus holds is kept, and its service is not asked for it again. Those
+    that come with Curio, which ``discovery/`` holds, are recorded the same way.
 """
 
 from __future__ import annotations
@@ -55,6 +56,9 @@ from utk_curio.backend.app.discovery.providers import build_provider, build_stor
 from utk_curio.backend.app.discovery.service import DEFAULT_SEARCH_LIMIT  # noqa: E402
 
 FIXTURES = REPO / "utk_curio" / "backend" / "tests" / "test_discovery" / "fixtures"
+
+#: Where the map tiles that come with Curio are kept, in their source's folder.
+SHIPPED_TILES = REPO / "discovery"
 
 #: One representative query per source, chosen to return rows that are stable
 #: and recognisable rather than whatever is trending.
@@ -761,6 +765,14 @@ def record_places(slug_filter: str | None, index: dict) -> None:
 #: nothing was photographed, which its service answers with a JPEG of one color.
 #: The USGS answers 404 there, so its photo has none.
 #: Whose each photo is and what its license asks stand in its source's manifest.
+#: More of a photo's tiles, such as those an example's maps draw and its nodes
+#: read, are a set of their own: a list of their ids, zoom, column and row, in
+#: ``fixtures/<slug>/<set>.json``, and beside it the zip they are kept in. A
+#: tile is in one set alone. ``not-shipped`` is 16 tiles of Cook County's that
+#: do not come with Curio, for the tests of what a run downloads.
+#: A photo's ``ships`` names the shipped dataflows whose nodes' tiles come with
+#: Curio (:func:`shipped_tiles`), in a zip of their own in the source's folder
+#: (``tile_store.shipped_zip``).
 TILE_PLAN = {
     "source.cookcounty.aerial-imagery-2025@1": {
         "slug": "cookcounty",
@@ -778,6 +790,7 @@ TILE_PLAN = {
             *(f"9/{column}/{row}" for row in range(189, 192) for column in range(129, 133)),
             *(f"8/{column}/{row}" for row in (94, 95) for column in (64, 65, 66)),
         ],
+        "ships": ["41-tile2net-south-loop-sidewalks.json"],
     },
     "source.riodejaneiro.aerial-imagery-2024@1": {
         "slug": "riodejaneiro",
@@ -843,73 +856,119 @@ TILE_PLAN = {
 TILE_WAIT_S = 1
 
 
-def tile_urls(dir_name: str) -> dict:
-    """Each planned tile of the photo of the source *dir_name*, by its URL,
-    built as the app builds it."""
-    from utk_curio.backend.app.discovery.providers import build_service
+def tile_sets(dir_name: str) -> dict[str, list[str]]:
+    """The planned tiles of the photo of the source *dir_name*, by the set they
+    are in: ``tiles``, which ``TILE_PLAN`` lists, then each that a file lists."""
+    plan = TILE_PLAN[dir_name]
+    listed = sorted((FIXTURES / plan["slug"]).glob("*.json"))
+    return {"tiles": plan["tiles"], **{path.stem: json.loads(path.read_text(encoding="utf-8")) for path in listed}}
+
+
+def tile_urls(dir_name: str, name: str | None = None) -> dict:
+    """Each planned tile of the photo of the source *dir_name*, or of its set
+    *name* alone, by its URL."""
     from utk_curio.common.tile_grid import tile_of_id
 
-    plan = TILE_PLAN[dir_name]
+    sets = tile_sets(dir_name)
+    return by_url(dir_name, [tile_of_id(tile) for each in ([name] if name else sets) for tile in sets[each]])
+
+
+def shipped_tiles(dir_name: str) -> list:
+    """The tiles of the photo of the source *dir_name* that come with Curio:
+    those the nodes of the dataflows its plan ``ships`` read."""
+    from utk_curio.backend.tests.test_frontend.utils import tiles_read
+
+    dataflows = [REPO / "docs" / "examples" / name for name in TILE_PLAN[dir_name].get("ships", ())]
+    read = [tiles_read(json.loads(path.read_text(encoding="utf-8"))) for path in dataflows]
+    return list(dict.fromkeys(tile for tiles in read for tile in tiles))
+
+
+def by_url(dir_name: str, tiles: list) -> dict:
+    """*tiles* of the photo of the source *dir_name*, each by its URL, built as
+    the app builds it."""
+    from utk_curio.backend.app.discovery.providers import build_service
+
     manifest = load_source_manifest(REPO / "discovery" / dir_name)
-    photo = manifest.resource(plan["resource"])
+    photo = manifest.resource(TILE_PLAN[dir_name]["resource"])
     service = build_service(manifest, HttpDiscoveryTransport())
-    return {service.tile_address(photo, tile): tile for tile in map(tile_of_id, plan["tiles"])}
+    return {service.tile_address(photo, tile): tile for tile in tiles}
 
 
 def record_tiles(slug_filter: str | None, index: dict) -> None:
-    """Keep the planned tiles of each photo, a source's in one zip, by the ids
-    their files have.
+    """Keep the planned tiles of each photo, a set in one zip, by the ids their
+    files have, and then those that come with Curio, which are no answers of the
+    corpus and so not in its index.
 
-    A tile the zip holds is never asked for again, by a run that records every
-    source either: take it out of the zip to record it anew. The others are
-    asked for one at a time, with a wait between, and the first request that
-    fails, or whose answer is no tile, is the last its service gets.
+    A tile that a zip of the photo holds is never asked for again, by a run that
+    records every source either: another zip gets it from there. Take it out of
+    each to record it anew. The others are asked for one at a time, with a wait
+    between, and the first request that fails, or whose answer is no tile, is
+    the last its service gets.
     """
     import zipfile
 
     from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
+    from utk_curio.backend.app.discovery.domain.request_form import request_digest
+    from utk_curio.backend.app.discovery.infrastructure.tile_store import shipped_zip
     from utk_curio.backend.app.discovery.providers.request import MAX_BYTES_A_PIXEL, check_tile
 
     for dir_name, plan in TILE_PLAN.items():
         if slug_filter and plan["slug"] != slug_filter:
             continue
         manifest = load_source_manifest(REPO / "discovery" / dir_name)
-        size = manifest.resource(plan["resource"]).request.tile.size
+        request = manifest.resource(plan["resource"]).request
+        size = request.tile.size
         print(f"\n==  {manifest.name}  ({plan['slug']})")
+        zips = {FIXTURES / plan["slug"] / f"{each}.zip": tile_urls(dir_name, each) for each in tile_sets(dir_name)}
+        corpus = set(zips)
+        if tiles := shipped_tiles(dir_name):
+            digest = request_digest(manifest.provider.base_url, request)
+            zips[shipped_zip(SHIPPED_TILES / dir_name, digest)] = by_url(dir_name, tiles)
+        # Each tile a zip of the photo holds, by the id its file has: the file's name and what it holds.
+        have: dict[str, tuple[str, bytes]] = {}
+        for path in filter(Path.is_file, zips):
+            with zipfile.ZipFile(path) as kept:
+                have.update({member.partition(".")[0]: (member, kept.read(member)) for member in kept.namelist()})
         transport = HttpDiscoveryTransport()
-        name = f"{plan['slug']}/tiles.zip"
-        (FIXTURES / name).parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(FIXTURES / name, "a") as kept:
-            held = {member.partition(".")[0]: member for member in kept.namelist()}
-            asked = 0
-            for url, tile in tile_urls(dir_name).items():
-                if tile.file_id not in held:
-                    if asked:
-                        time.sleep(TILE_WAIT_S)
-                    asked += 1
-                    chunks: list[bytes] = []
-                    try:
-                        transport.download(url, chunks.append, max_bytes=MAX_BYTES_A_PIXEL * size * size)
-                        answer = b"".join(chunks)
-                        extension = check_tile(answer, size=size, source=manifest.name)
-                    except DiscoveryError as exc:
-                        print(f"!!  {tile.tile_id} not recorded, and no tile asked for after it: {exc}")
-                        break
-                    held[tile.file_id] = f"{tile.file_id}.{extension}"
-                    # Dated 1980 and not compressed: the zip holds the answers and nothing of the run.
-                    kept.writestr(zipfile.ZipInfo(held[tile.file_id]), answer)
-                    print(f"    {len(answer):>8}B  {held[tile.file_id]}  <- {tile.tile_id}")
-                member = held[tile.file_id]
-                index[url] = {
-                    "file": name,
-                    "member": member,
-                    "status": 200,
-                    "headers": {
-                        "Content-Type": "image/jpeg" if member.endswith(".jpg") else "image/png",
-                        "Content-Length": str(kept.getinfo(member).file_size),
-                    },
-                }
-        print(f"    {asked} asked for, {len(held)} held, {(FIXTURES / name).stat().st_size:,}B  {name}")
+        asked, over = 0, False
+        for path, urls in zips.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with zipfile.ZipFile(path, "a") as kept:
+                held = set(kept.namelist())
+                for url, tile in urls.items():
+                    if tile.file_id not in have:
+                        if asked:
+                            time.sleep(TILE_WAIT_S)
+                        asked += 1
+                        chunks: list[bytes] = []
+                        try:
+                            transport.download(url, chunks.append, max_bytes=MAX_BYTES_A_PIXEL * size * size)
+                            answer = b"".join(chunks)
+                            extension = check_tile(answer, size=size, source=manifest.name)
+                        except DiscoveryError as exc:
+                            print(f"!!  {tile.tile_id} not recorded, and no tile asked for after it: {exc}")
+                            over = True
+                            break
+                        have[tile.file_id] = f"{tile.file_id}.{extension}", answer
+                        print(f"    {len(answer):>8}B  {tile.file_id}.{extension}  <- {tile.tile_id}")
+                    member, answer = have[tile.file_id]
+                    if member not in held:
+                        # Dated 1980 and not compressed: the zip holds the answers and nothing of the run.
+                        kept.writestr(zipfile.ZipInfo(member), answer)
+                        held.add(member)
+                    if path in corpus:
+                        index[url] = {
+                            "file": path.relative_to(FIXTURES).as_posix(),
+                            "member": member,
+                            "status": 200,
+                            "headers": {
+                                "Content-Type": "image/jpeg" if member.endswith(".jpg") else "image/png",
+                                "Content-Length": str(kept.getinfo(member).file_size),
+                            },
+                        }
+            print(f"    {asked} asked for, {len(held)} held, {path.stat().st_size:,}B  {path.parent.name}/{path.name}")
+            if over:
+                break
 
 
 #: The answers ``test_provider_contracts.py`` reads, with an index of their
