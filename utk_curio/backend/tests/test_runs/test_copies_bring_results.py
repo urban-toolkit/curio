@@ -7,6 +7,10 @@ looks up. So it opens with every output, whether or not its node saves it to
 the Data Catalog, and its runs compute what changed and nothing else, as the
 original's do. What is out of date in the original is out of date in the copy.
 
+What a changed node reads comes with another account's copy: each dataset the
+original's owner put in it, with a collection's downloaded photos, and the
+packages it uses that the shared catalog holds.
+
 From then on each has its own results. The two name the same stored files,
 which the sandbox is told to forget once neither names them.
 
@@ -19,6 +23,7 @@ from __future__ import annotations
 import io
 import json
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 
@@ -34,6 +39,7 @@ from utk_curio.backend.tests.test_runs.test_reopen_shows_last_results import (
 )
 from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa: F401 - people, sandbox and stored are fixtures
     CHAIN,
+    REPO,
     TREES,
     _chain,
     _install_a_package,
@@ -55,11 +61,12 @@ COPIES = pytest.mark.parametrize("by", ["alice", "bob"], ids=["duplicate", "anot
 IN_BLUE = "# drawn in blue now\nreturn input_0"
 
 
-def _copy(client, people, project_id, by, *, shown=None, outputs=()) -> str:
+def _copy(client, people, project_id, by, *, shown=None, outputs=(), naming=()) -> str:
     """The copy *by* makes of *project_id*: alice's Duplicate, or the Save a
     copy of a tab open on its link, which sends the dataflow as the tab holds
-    it, *shown* its nodes and edges when *by* changed them there, and the
-    outputs of the nodes that save theirs."""
+    it, *shown* its nodes and edges when *by* changed them there, *naming*
+    the datasets the tab adds to those it lists, and the outputs of the nodes
+    that save theirs."""
     token = people.tokens[by]
     if by == "alice":
         made = client.post(f"/api/projects/{project_id}/duplicate", headers=auth_headers(token))
@@ -67,6 +74,7 @@ def _copy(client, people, project_id, by, *, shown=None, outputs=()) -> str:
         spec = client.get(f"/api/projects/{project_id}/shared", headers=auth_headers(token)).get_json()["spec"]
         if shown is not None:
             spec["dataflow"]["nodes"], spec["dataflow"]["edges"] = shown
+        spec["dataflow"].setdefault("datasets", []).extend(naming)
         made = client.post("/api/projects", data=json.dumps({
             "name": "Reopen (copy)", "spec": spec, "outputs": list(outputs), "copy_of": project_id,
         }), headers=auth_headers(token))
@@ -88,6 +96,39 @@ def _ran(client, people, nodes=None, edges=(), **dataflow) -> tuple[str, dict]:
 def _delete(client, token, project_id):
     gone = client.delete(f"/api/projects/{project_id}", headers=auth_headers(token))
     assert gone.status_code in (200, 204), gone.get_data(as_text=True)
+
+
+def _import(client, token, name: str) -> str:
+    """A file of trees, *name*, dropped into the Data Catalog: its id."""
+    made = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {token}"},
+        data={"file": (io.BytesIO(TREES), name)}, content_type="multipart/form-data",
+    )
+    assert made.status_code == 201, made.get_data(as_text=True)
+    return made.get_json()["id"]
+
+
+def _loading(dataset_id: str) -> str:
+    return f'# node load\nreturn curio_load_data("{dataset_id}")'
+
+
+def _list(client, token, project_id, dataset_id):
+    """Add to project."""
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install",
+                        data=json.dumps({"datasetId": dataset_id}), headers=auth_headers(token))
+    assert added.status_code == 200, added.get_data(as_text=True)
+
+
+def _ref(dataset_id: str) -> dict:
+    """What a dataflow's list says of a dataset."""
+    return {"datasetId": dataset_id, "dirName": f"{dataset_id}@1", "origin": "imported"}
+
+
+def _folder(person, dataset_id: str) -> Path:
+    """Where *person*'s account holds a dataset."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    return dataset_dir(str(person.id), f"{dataset_id}@1")
 
 
 # ---------------------------------------------------------------------------
@@ -176,12 +217,7 @@ def _naming_a_package(client, people) -> dict:
 
 
 def _reading_a_dataset(client, people) -> dict:
-    trees = client.post(
-        "/api/datasets/import", headers={"Authorization": f"Bearer {people.tokens['alice']}"},
-        data={"file": (io.BytesIO(TREES), "trees.csv")}, content_type="multipart/form-data",
-    )
-    assert trees.status_code == 201, trees.get_data(as_text=True)
-    return {"content": f'# node load\nreturn curio_load_data("{trees.get_json()["id"]}")'}
+    return {"content": _loading(_import(client, people.tokens["alice"], "trees.csv"))}
 
 
 @pytest.mark.parametrize("load", [_of_a_package, _naming_a_package, _reading_a_dataset],
@@ -203,6 +239,107 @@ def test_a_result_is_used_though_what_made_it_stayed_with_its_owner(client, peop
         assert run["status"] == "succeeded", run
         assert _outputs(run).items() <= made.items() and all(_reused(run).values()), run
     assert sandbox.sent() == ran
+
+
+# ---------------------------------------------------------------------------
+# The datasets it lists and the packages it uses come too
+# ---------------------------------------------------------------------------
+
+def test_a_copy_brings_each_dataset_its_original_lists(client, people, sandbox):
+    """bob's next run computes nothing, and once he changes the node that
+    loads the dataset, his run reads his own copy of it."""
+    alice, bob = people.tokens["alice"], people.tokens["bob"]
+    trees = _import(client, alice, "trees.csv")
+    project_id = _create(client, alice, [_node("load", content=_loading(trees))])
+    _list(client, alice, project_id, trees)
+    made = _outputs(_run(client, alice, project_id))
+
+    copy_id = _copy(client, people, project_id, "bob")
+
+    his = _folder(people.bob, trees)
+    assert (his / "manifest.json").is_file(), "the dataset did not come with the copy"
+    assert _opens(client, bob, copy_id) == (made, [])
+    assert _outputs(_run(client, bob, copy_id)) == made and sandbox.sent() == ["load"]
+    _play(client, bob, copy_id, "load", content=_loading(trees) + ".head()", reuseKept=True)
+    assert sandbox.sent() == ["load", "load"]
+    read = Path(sandbox.bodies["load"]["dataset_paths"][trees])
+    assert read.is_relative_to(his) and read.read_bytes() == TREES
+
+
+def test_a_dataset_its_original_does_not_list_does_not_come(client, people, sandbox):
+    """Three datasets of alice's, each named in the copy bob saves: one an
+    editor's tab wrote into her dataflow, one that tab took out, which she
+    had added, and one bob's own tab names."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.projects import access
+
+    alice = people.tokens["alice"]
+    written, taken_out, named = (_import(client, alice, name) for name in ("a.csv", "b.csv", "c.csv"))
+    project_id = _create(client, alice, [_node("load")])
+    _list(client, alice, project_id, taken_out)
+    access.add_editor(people.alice, project_id, "dave")
+    with dataflow_docs.writing(
+        str(people.alice.id), project_id, dataflow_docs.person(str(people.dave.id), "edit"),
+    ) as spec:
+        spec["dataflow"]["datasets"] = [_ref(written)]
+
+    copy_id = _copy(client, people, project_id, "bob", naming=[_ref(taken_out), _ref(named)])
+
+    listed = client.get(f"/api/projects/{copy_id}", headers=auth_headers(people.tokens["bob"])).get_json()["spec"]
+    assert [ref["datasetId"] for ref in listed["dataflow"]["datasets"]] == [written, taken_out, named]
+    assert [d for d in (written, taken_out, named) if _folder(people.bob, d).exists()] == []
+
+
+def test_a_copy_brings_a_collection_whole_with_its_downloaded_photos(client, people, monkeypatch):
+    """bob held the rows of one of its photos already."""
+    import pandas as pd
+
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs, storage
+    from utk_curio.backend.tests.test_discovery.test_storage_media import EXAMPLE, collection
+
+    monkeypatch.setenv(storage.ENV_ROOT, str(REPO / "discovery"))
+    alice = people.tokens["alice"]
+    dataset, index = collection(client, auth_headers(alice), "survey", source=EXAMPLE)
+    photos = index[index["kind"] == "image"]["file_id"].tolist()
+    hers, his = (_folder(person, dataset["id"]) for person in (people.alice, people.bob))
+    carry._carry_collection(hers, his, {photos[0]})
+    cached = {
+        person: media_dirs.media_work_root(str(person.id)) / "objects" / dataset["id"] / f"{photos[0]}.jpg"
+        for person in (people.alice, people.bob)
+    }
+    cached[people.alice].parent.mkdir(parents=True)
+    cached[people.alice].write_bytes(b"a photo alice's Curio had downloaded")
+    project_id = _create(client, alice, [_node("load")])
+    _list(client, alice, project_id, dataset["id"])
+
+    _copy(client, people, project_id, "bob")
+
+    held = pd.read_parquet(his / load_dataset_manifest(his).data_file)
+    assert sorted(held["file_id"]) == sorted(index["file_id"]), "a part of the collection came"
+    assert cached[people.bob].read_bytes() == cached[people.alice].read_bytes()
+
+
+def test_a_copy_brings_the_packages_it_uses_that_the_shared_catalog_holds(client, people, sandbox):
+    """They come before its results are recorded, whose keys hold the
+    packages of bob's account: opening the copy adds none, and his run
+    computes nothing."""
+    from utk_curio.backend.app.packages.application.store_install import _ensure_user_store_install
+    from utk_curio.backend.app.packages.repositories.store import package_dir
+
+    bob = people.tokens["bob"]
+    _ensure_user_store_install(str(people.alice.id), "curio.media@1", libraries=False)
+    nodes, edges = _chain()
+    nodes[0]["type"] = "curio.media/video-frames"
+    project_id, made = _ran(client, people, nodes, edges, packages=["curio.media@1"])
+
+    copy_id = _copy(client, people, project_id, "bob")
+
+    for package in ("curio.media@1", "curio.rasterization@1"):
+        assert (package_dir(str(people.bob.id), package) / "manifest.json").is_file(), package
+    assert _opens(client, bob, copy_id) == (made, [])
+    assert _outputs(_run(client, bob, copy_id)) == made and sandbox.sent() == list(CHAIN)
 
 
 # ---------------------------------------------------------------------------

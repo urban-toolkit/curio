@@ -1,4 +1,4 @@
-"""A dataflow's declared package dependencies on load: which are not ready (missing from the store, a declared library gone, or installed-but-unimportable), and installing them into the store — libraries follow the package.
+"""A dataflow's declared package dependencies on load: which are not ready (missing from the store, a declared library gone, or installed-but-unimportable), and installing them into the store — libraries follow the package. And the packages a copy of another account's dataflow brings.
 
 Application layer of the packages package (memo dev/143, B2-b): lifted out of ``routes.py`` so handlers
 parse, call and serialize and carry no rules; every function keeps its body.
@@ -6,8 +6,11 @@ parse, call and serialize and carry no rules; every function keeps its body.
 
 from __future__ import annotations
 
+import logging
+
 from utk_curio.backend.app.packages.application import (
     package_dependencies as packages_dependencies,
+    project_packages as packages_project_packages,
     provisioning as packages_provisioning,
     prune as packages_prune,
     store_install as packages_store_install,
@@ -21,6 +24,8 @@ from utk_curio.backend.app.packages.infrastructure import (
 )
 from utk_curio.backend.app.packages.infrastructure.locks import package_seed_lock
 from utk_curio.backend.app.packages.repositories.store import list_user_packages, user_packages_dir
+
+log = logging.getLogger(__name__)
 
 
 def check_workflow_deps(user_key: str, packages: list) -> dict:
@@ -102,6 +107,22 @@ def _destination(user_key: str, dir_name: str) -> str:
     imports from, when its manifest does not read."""
     manifest = packages_store_reads._read_manifest(user_key, dir_name)
     return "host" if manifest is None else packages_backend_runtime.dep_destinations(manifest)[0]
+
+
+def add_shared_packages(user_key: str, project_id: str) -> None:
+    """Put in the store of the account *user_key* each package its dataflow
+    *project_id*, a copy it just made of another account's, uses, and the
+    store lacks, that the shared catalog holds: its files alone, with those of
+    the packages it needs. The page then installs their libraries
+    (:func:`check_workflow_deps`). A package the account may not install, or
+    the catalog lacks, is left out, as it is when the copy is opened."""
+    for dir_name in sorted(packages_project_packages.get_project_lockfile(user_key, project_id)):
+        if not PACKAGE_DIR_RE.match(dir_name) or packages_store_reads._is_installed_in_user_store(user_key, dir_name):
+            continue
+        try:
+            packages_store_install._ensure_user_store_install(user_key, dir_name, libraries=False)
+        except PackageServiceError as refused:
+            log.info("The package %s of the copy %s was not added: %s", dir_name, project_id, refused)
 
 
 def install_workflow_deps(user_key: str, pkg_dirs: list[str]) -> dict:

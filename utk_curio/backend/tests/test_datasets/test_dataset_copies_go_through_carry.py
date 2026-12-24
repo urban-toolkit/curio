@@ -195,16 +195,18 @@ NOT_A_DATASET = "not a dataset's files"
 
 #: The cases where an action's copy of a dataset's folder, or of its files
 #: by a copy of each, finds no room.
-FOLDER_CASES = ("add", "apply-folder", "save-a-copy-own-account", "save-a-copy-another-account", "duplicate",
-                "unpublish", "scenario-drop")
+FOLDER_CASES = ("add", "apply-folder", "save-a-copy-own-account", "save-a-copy-another-account",
+                "save-a-copy-listed-dataset", "duplicate", "unpublish", "scenario-drop")
 #: The cases where a saved output's copy finds no room.
 SAVED_OUTPUT_CASES = ("save-a-copy-own-account", "save-a-copy-another-account", "duplicate", "scenario-drop")
 #: The cases where the runs' folders a dataset's rows name find no room.
 RUNS_FOLDERS_CASES = ("publish-runs-folders", "apply-folder-runs-folders", "save-a-copy-another-account-runs-folders",
+                      "save-a-copy-listed-dataset-runs-folders", "save-a-copy-result-runs-folders",
                       "save-an-editors-result-runs-folders")
 #: Those of them whose copy tries again where the collections it brings
 #: changed before their locks were taken (``carry.bring``).
-BROUGHT_CASES = ("save-a-copy-another-account-runs-folders", "save-an-editors-result-runs-folders")
+BROUGHT_CASES = ("save-a-copy-another-account-runs-folders", "save-a-copy-result-runs-folders",
+                 "save-an-editors-result-runs-folders")
 
 #: Carry's own copies.
 CARRY = {
@@ -221,7 +223,7 @@ CARRY = {
     (CARRY_MODULE, "copy_open_file"): Site(
         {"shutil.copyfileobj": 1},
         "the one copy of an open file into a new file of a folder reached by descriptor, whole or not at all",
-        ("apply-collection",),
+        ("apply-collection", "save-a-copy-listed-collection"),
     ),
     (CARRY_MODULE, "_bring_folder"): Site(
         {".copy_tree_in": 1, ".link_tree_in": 1}, "a run's folder the rows of a copy name, into its account",
@@ -246,8 +248,8 @@ CARRY = {
     ),
     (CARRY_MODULE, "bring"): Site(
         {"carry.into_account": 1},
-        "what the rows of saved outputs need, from each account whose runs made it, under the install locks of the "
-        "outputs' folders and of the collections it brings",
+        "what the rows of saved outputs, or of a copy's results, need, from each account whose runs made it, under the "
+        "install locks of the outputs' folders and of the collections it brings",
         BROUGHT_CASES,
     ),
     (CARRY_MODULE, "from_catalog"): Site(
@@ -262,13 +264,22 @@ CARRY = {
 CALLERS = {
     ("datasets/application/editor_requests.py", "_copy"): Site(
         {"carry.copy_folder": 1, "carry.into_account": 1},
-        "an owner's Apply of a folder: the asker's dataset, and what its rows need, into her account, the "
-        "collections among them under the install locks the Apply holds",
-        ("apply-folder", "apply-folder-runs-folders"),
+        "an owner's Apply of a folder, or a copy of a dataflow that lists it: the dataset, and what its rows need, "
+        "into the other account, the collections among them under the install locks _copy_dataset holds",
+        ("apply-folder", "apply-folder-runs-folders", "save-a-copy-listed-dataset",
+         "save-a-copy-listed-dataset-runs-folders"),
+    ),
+    ("datasets/application/editor_requests.py", "_copy_dataset"): Site(
+        {"carry.into_account": 1},
+        "the rows that a part of a collection the other account holds already lacks of the whole one",
+        "the collection's index written whole beside it and renamed over it: into_account puts it back and says why, as "
+        "for the runs' folders the cases fill the disk under",
     ),
     ("datasets/application/editor_requests.py", "_copy_file"): Site(
-        {"carry.copy_open_file": 1}, "an owner's Apply of a collection: a file of the asker's media cache",
-        ("apply-collection",),
+        {"carry.copy_open_file": 1},
+        "an owner's Apply of a collection, or a copy of a dataflow that lists it: a file of the media cache of the "
+        "account it comes from",
+        ("apply-collection", "save-a-copy-listed-collection"),
     ),
     ("datasets/application/mutations.py", "CatalogMutations._install_imported_path"): Site(
         {"text_encoding.transcode_file_to_utf8": 1}, "an uploaded text file, as UTF-8, for its import", IMPORT,
@@ -296,6 +307,10 @@ CALLERS = {
     ("projects/services.py", "_copy_saved_outputs"): Site(
         {"carry.bring": 1}, "what the rows of a copy's saved outputs need, into the copy's account",
         ("save-a-copy-another-account-runs-folders",),
+    ),
+    ("projects/services.py", "_bring_results.bring"): Site(
+        {"carry.bring": 1}, "the runs' folders the rows of a copy's results name, into the copy's account",
+        ("save-a-copy-result-runs-folders",),
     ),
 }
 
@@ -478,17 +493,19 @@ REACHED = {
     ),
     ("datasets/application/editor_requests.py", "_copy_cached_files"): Reached(
         "loops", ("editor_requests._copy_file",),
-        "an owner's Apply of a collection: each file of the asker's media cache, all taken back when one fails",
-        ("apply-collection",),
+        "an owner's Apply of a collection, or a copy of a dataflow that lists it: each file of the media cache of the "
+        "account it comes from, all taken back when one fails",
+        ("apply-collection", "save-a-copy-listed-collection"),
     ),
-    ("datasets/application/editor_requests.py", "apply"): Reached(
+    ("datasets/application/editor_requests.py", "_copy_dataset"): Reached(
         "loops", ("editor_requests._copy", "editor_requests._copy_file"),
-        "an owner's Apply: each folder of the asker's dataset, then a collection's cached files, under the install "
-        "locks of its folders in her store and of the collections their rows name, all taken back when one fails "
-        "before they are let go; tried again, installer.TRIES times in all, where those collections changed before "
-        "the locks were taken (carry.NotHeld), then refused (carry.TryAgain); once all are whole, kept unlisted "
-        "where only the add to her dataflow fails",
-        ("apply-folder", "apply-folder-runs-folders", "apply-collection"),
+        "an owner's Apply, or a copy of a dataflow that lists the dataset: each folder of it, then a collection's "
+        "cached files, under the install locks of its folders in the store it goes into and of the collections their "
+        "rows name, all taken back when one fails before they are let go; tried again, installer.TRIES times in all, "
+        "where those collections changed before the locks were taken (carry.NotHeld), then refused (carry.TryAgain); "
+        "once all are whole, an Apply keeps them unlisted where only the add to her dataflow fails",
+        ("apply-folder", "apply-folder-runs-folders", "apply-collection", "save-a-copy-listed-dataset",
+         "save-a-copy-listed-dataset-runs-folders", "save-a-copy-listed-collection"),
     ),
     ("datasets/application/listing.py", "CatalogListing._preview_layer_group"): Reached(
         "loops", FETCHES, "a layer group's preview, a member at a time", FETCH,
@@ -625,6 +642,18 @@ REACHED = {
         "a save's outputs, each kept in its own account's store, with the files another account's run made for it: "
         "where those cannot be copied the output is kept without them, and the save's answer says why",
         ("save-an-editors-result-runs-folders",),
+    ),
+    ("projects/services.py", "_bring_results"): Reached(
+        "catches", ("services._bring_results.bring",),
+        "a copy's results, each recorded once the files its rows name came: one whose files cannot be copied is left "
+        "out, and its words kept for the copy's answer; whatever else stops them is logged, and the copy computes them",
+        ("save-a-copy-result-runs-folders",),
+    ),
+    ("projects/services.py", "_bring_what_it_lists"): Reached(
+        "catches, loops", ("editor_requests._copy_dataset",),
+        "the datasets a copy of another account's dataflow lists, each copied on its own: one not copied is left out, "
+        "and its words kept for the copy's answer",
+        ("save-a-copy-listed-dataset", "save-a-copy-listed-dataset-runs-folders", "save-a-copy-listed-collection"),
     ),
     ("projects/services.py", "_copy_saved_outputs"): Reached(
         "catches, loops", ("copy.stage_computed_copy",),

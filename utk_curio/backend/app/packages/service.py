@@ -59,6 +59,7 @@ from utk_curio.backend.app.packages.application.seeding import (
 )
 from utk_curio.backend.app.packages.application.store_install import install_to_store
 from utk_curio.backend.app.packages.application.template_packages import template_slug
+from utk_curio.backend.app.packages.application.workflow_deps import add_shared_packages
 from utk_curio.backend.app.packages.application.templates import (
     available_templates,
     available_templates_report,
@@ -211,6 +212,7 @@ __all__ = [
     "install_to_defaults",
     "uninstall_from_defaults",
     "add_guest_packages",
+    "add_shared_packages",
     "PackageServiceError",
     "InstallerError",
     "get_project_lockfile",

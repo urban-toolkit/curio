@@ -1197,8 +1197,10 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     saved output, copied from its owner's Data Catalog
     (:func:`_saved_outputs_to_copy`, :func:`_copy_saved_outputs`); any other
     output, a result the copied dataflow shows among them, whoever ran it, is
-    installed as a save installs one. Then the new dataflow gets a record of
-    each result the copied one shows *user* (:func:`_bring_results`).
+    installed as a save installs one. Before the saved outputs come the
+    packages and the datasets the copied one lists
+    (:func:`_bring_what_it_lists`), and after them a record of each result it
+    shows *user* (:func:`_bring_results`).
 
     The new dataflow keeps the history it carries, imported when its doc
     first opens, or, copying a dataflow whose history *user* may read
@@ -1302,6 +1304,8 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     # dataflow's spec lock, and none is waited for holding a write (#909).
     copied: List[OutputRef] = []
     not_copied: list = [*defaults_not_copied]
+    if data.copy_of:
+        not_copied += _bring_what_it_lists(ukey, data.copy_of, project_id)
     if copied_from is not None:
         from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
 
@@ -2852,6 +2856,48 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
         not_copied.append(str(refused))
     not_copied += _bring_results(user, project_id, created.id, copied)
     return dataclasses.replace(created, outputs=copied, files_not_copied=_said_together(not_copied))
+
+
+def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
+    """Bring into the account *ukey* what *copy_id*, the copy it just made of
+    the dataflow *source_id* of another account, lists: the packages the
+    shared catalog holds (``packages.service.add_shared_packages``), then each
+    dataset *source_id*'s owner put in it (``installed.listed_by_the_owner``)
+    that the copy names, with the files Curio had downloaded of a collection
+    (``editor_requests.copy_for_a_copy``), and the shared catalog's. Before
+    the copy gets its results, whose keys hold the packages of the account and
+    the file of each dataset. Best effort, as the copy is made by then: the
+    words of each dataset whose files could not be copied. A copy the owner
+    made lists what the account has already."""
+    from utk_curio.backend.app.datasets.application.editor_requests import copy_for_a_copy
+    from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+    from utk_curio.backend.app.datasets.seed import ensure_dataflow_datasets_installed
+    from utk_curio.backend.app.packages.service import add_shared_packages
+    from utk_curio.backend.app.projects.models import Project
+
+    source = db.session.get(Project, source_id)
+    owner_key = _owner_user_dir_key(source) if source is not None else ukey
+    if owner_key == ukey:
+        return []
+    refused: List[str] = []
+    try:
+        add_shared_packages(ukey, copy_id)
+    except Exception:  # noqa: BLE001 - the copy then says which package it misses
+        logger.exception("The packages of %s could not be brought into its copy %s", source_id, copy_id)
+    try:
+        spec = storage.read_spec(ukey, copy_id)
+        listed = listed_by_the_owner(owner_key, source_id) & listed_by_the_owner(owner_key, source_id, spec=spec)
+        for dataset_id in sorted(listed):
+            try:
+                copy_for_a_copy(owner_key, ukey, dataset_id)
+            except FilesNotCopied as error:
+                logger.warning("The dataset %s of %s could not be copied", dataset_id, source_id, exc_info=True)
+                refused.append(str(error))
+        refused += ensure_dataflow_datasets_installed(ukey, spec)
+    except Exception:  # noqa: BLE001 - the copy then says which dataset it misses
+        logger.exception("The datasets of %s could not be brought into its copy %s", source_id, copy_id)
+    return refused
 
 
 def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *, sent=frozenset()) -> List[str]:

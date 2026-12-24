@@ -4,8 +4,9 @@
  * dataflow it copies, so it gets that dataflow's saved outputs. A shared view
  * holds no project id (`loadSharedProject`), so the id is the one in the
  * route. The toast says the copy is saved, and, when the copy's answer says
- * the files of its outputs could not be copied, says why, as a warning. A
- * copy the server refuses says why in an error toast.
+ * the files of its outputs could not be copied, says why, as a warning. The
+ * page does not load the copy, so it does for the packages that came with it
+ * what a load does. A copy the server refuses says why in an error toast.
  *
  * The bar's children that need providers of their own are stubbed; what is
  * left is UpMenu's own code and its menus.
@@ -61,10 +62,20 @@ jest.mock("../../TrillGenerator", () => ({ TrillGenerator: { generateTrill: jest
 jest.mock("../../NotebookConvertor", () => ({ trillToNotebook: jest.fn(), serializeNotebook: jest.fn() }));
 jest.mock("../../api/projectsApi", () => ({ projectsApi: { list: jest.fn().mockResolvedValue([]) } }));
 jest.mock("../../registry/projectPackagesStore", () => ({ getCurrentProjectPackagesList: () => [] }));
+const mockEnsureWorkflowDeps = jest.fn();
+jest.mock("../../providers/packages/useEnsureWorkflowDeps", () => ({
+  useEnsureWorkflowDeps: () => mockEnsureWorkflowDeps,
+}));
+const mockRefreshPackageRegistry = jest.fn();
+jest.mock("../../registry/packageRegistryBootstrap", () => ({
+  refreshPackageRegistry: () => mockRefreshPackageRegistry(),
+}));
 
 import UpMenu from "../../components/menus/top/UpMenu";
 
 const SHARED = "3f2b8c1e-5d4a-4c3b-9a2e-1f0e9d8c7b6a";
+/** The copy's dataflow, which uses a package the account lacked. */
+const COPIED = { dataflow: { nodes: [], edges: [], packages: ["ai.urbanlab.uhvi@1"] } };
 
 function sharedView() {
   return {
@@ -80,7 +91,7 @@ function sharedView() {
     serverCategories: {},
     scenarios: [],
     updateDataflowCategories: jest.fn(),
-    saveAsNewProject: jest.fn().mockResolvedValue({ id: "copy-1" }),
+    saveAsNewProject: jest.fn().mockResolvedValue({ id: "copy-1", spec: COPIED }),
     discardProject: jest.fn(),
     packages: [],
     nodes: [],
@@ -104,6 +115,7 @@ let errorSpy: jest.SpyInstance;
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockRefreshPackageRegistry.mockResolvedValue(undefined);
   mockFlow = sharedView();
   errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
 });
@@ -150,12 +162,21 @@ test("a copy whose outputs' files could not be copied says so in the toast, as a
   expect(screen.getByTestId("where").textContent).toBe("/dataflow/copy-1");
 });
 
+test("the canvas, now the copy's, reads the packages that came with it and has their libraries installed", async () => {
+  await saveTheSharedDataflow();
+
+  expect(mockEnsureWorkflowDeps.mock.calls).toEqual([[COPIED]]);
+  expect(mockRefreshPackageRegistry).toHaveBeenCalledTimes(1);
+});
+
 test("a copy the server refuses says why in an error toast, and the page stays where it was", async () => {
   const refused = "This dataflow could not be copied.";
   mockFlow.saveAsNewProject = jest.fn().mockRejectedValue(new Error(refused));
 
   await saveTheSharedDataflow();
 
+  expect(mockEnsureWorkflowDeps).not.toHaveBeenCalled();
+  expect(mockRefreshPackageRegistry).not.toHaveBeenCalled();
   expect(mockShowToast).toHaveBeenCalledTimes(1);
   expect(mockShowToast).toHaveBeenCalledWith(refused, "error");
   expect(screen.getByTestId("where").textContent).toBe(`/dataflow/${SHARED}`);

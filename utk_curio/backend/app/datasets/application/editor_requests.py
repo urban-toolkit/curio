@@ -26,6 +26,9 @@ of his Data Catalog onto her dataflow each ask her (:func:`asked`), as a
 * a dataset of her own a build of hers reads while the dataflow has editors
   asks her too (``herBuild``, ``agents/application/loader_datasets.py``), so
   nothing of hers joins the dataflow without her Apply.
+
+A copy of a dataflow another account made brings the datasets it lists as an
+Apply copies one (:func:`copy_for_a_copy`).
 """
 
 from __future__ import annotations
@@ -258,50 +261,93 @@ def _group_title(folders: list[Any], group_id: str) -> str:
 def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
     """The owner's Apply of a request for a dataset, in two parts.
 
-    First, holding the install lock of each folder it copies into her store
-    and of each collection their rows name that the copies bring there
-    (``carry.to_hold``), all of them taken in their order by path before the
-    first copy (``installer.install_locks``), it copies its folders from the
-    asker's store into hers, unless hers holds them already, and a
-    collection's cached files with them. A copy that cannot finish takes back
-    what this Apply copied, which no other action could use while the locks
-    were held, then lets go. Where those collections changed before the
-    locks were taken (``carry.NotHeld``), it takes back what it copied, lets
-    go and tries again, ``installer.TRIES`` times in all, then refuses in
-    words that say to try again (``carry.TryAgain``). Then, the locks let
-    go, the dataset is added to the dataflow as her Add to project adds it,
-    as her change. Where it cannot be added, what this Apply copied stays in
-    her store, whole and unlisted: once the locks are let go, another action
-    may have found it there. Where the dataflow lists it and only its
-    updated date could not be written now, the add's error says so, and the
-    dataset is added (:func:`added_anyway`)."""
+    First it copies the dataset from the asker's store into hers
+    (:func:`_copy_dataset`). Then, the locks let go, the dataset is added to
+    the dataflow as her Add to project adds it, as her change. Where it
+    cannot be added, what this Apply copied stays in her store, whole and
+    unlisted: once the locks are let go, another action may have found it
+    there. Where the dataflow lists it and only its updated date could not be
+    written now, the add's error says so, and the dataset is added
+    (:func:`added_anyway`)."""
     from utk_curio.backend.app.datasets.application.catalog_service import DatasetCatalogService
+
+    dataset_id = str(request["datasetId"])
+    store = str(request.get("store") or "")
+    if store:
+        _copy_dataset(
+            store, flow.owner_key, dataset_id, [str(dir_name) for dir_name in request.get("dirNames") or []],
+            name=str(request.get(NAME) or dataset_id), collection=request.get("format") == "collection",
+        )
+    item = DatasetCatalogService(flow.user).install_dataset(flow.project_id, dataset_id)
+    return {"installedDataset": {"id": item.get("id") or dataset_id,
+                                 "name": request.get("datasetName") or item.get("title")}}
+
+
+def copy_for_a_copy(from_key: str, to_key: str, dataset_id: str) -> None:
+    """Copy the dataset *dataset_id*, which a dataflow of the account
+    *from_key* lists, into the store of *to_key*, whose copy of that dataflow
+    lists it too (``projects/services._bring_what_it_lists``), as an Apply
+    copies one (:func:`_copy_dataset`). One the shared catalog holds is every
+    account's, and its cached files come. Raises ``carry.FilesNotCopied``,
+    whose words name the dataset and say why, where it cannot."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    folders, collection = _own_folders(from_key, dataset_id)
+    name = (folders[0].title if folders else None) or dataset_id
+    try:
+        _copy_dataset(
+            from_key, to_key, dataset_id, [row.dir_name for row in folders], name=name, collection=collection,
+        )
+    except carry.FilesNotCopied:
+        raise
+    except Exception as error:
+        raise carry.FilesNotCopied(name, error) from error
+
+
+def _copy_dataset(
+    from_key: str, to_key: str, dataset_id: str, dir_names: list[str], *, name: str, collection: bool,
+) -> None:
+    """Copy the dataset *dataset_id*, the folders *dir_names* of the store
+    *from_key*, into the store *to_key*, unless that one holds them already,
+    with what its rows need (:func:`_copy`). Of a *collection* a store that
+    holds a part alone gets the rows it lacks (``carry.into_account``'s
+    *whole*), and the files the media cache of *from_key* holds come too, as
+    they do of one with no folder, the shared catalog's.
+
+    It holds the install lock of each folder it copies and of each collection
+    their rows name that the copies bring (``carry.to_hold``), all of them
+    taken in their order by path before the first copy
+    (``installer.install_locks``). A copy that cannot finish takes back what
+    this one copied, which no other action could use while the locks were
+    held, then lets go. Where those collections changed before the locks were
+    taken (``carry.NotHeld``), it takes back what it copied, lets go and tries
+    again, ``installer.TRIES`` times in all, then refuses in words that say to
+    try again (``carry.TryAgain``)."""
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.install.installer import TRIES, install_locks
 
-    store = str(request.get("store") or "")
-    dir_names = [str(dir_name) for dir_name in request.get("dirNames") or []]
-    name = str(request.get(NAME) or request["datasetId"])
-    own = dict.fromkeys((dataset_dir(flow.owner_key, dir_name) for dir_name in dir_names), name)
+    own = dict.fromkeys((dataset_dir(to_key, dir_name) for dir_name in dir_names), name)
     for _attempt in range(TRIES):
         brought = carry.to_hold(
-            carry.Account(store), flow.owner_key, [dataset_dir(store, dir_name) for dir_name in dir_names],
-        ) if store else []
+            carry.Account(from_key), to_key, [dataset_dir(from_key, dir_name) for dir_name in dir_names],
+        )
         with install_locks({**dict.fromkeys(brought, name), **own}) as held:
             copied: list[Path] = []
             try:
                 for dir_name in dir_names:
-                    target = _copy(store, flow.owner_key, dir_name, held=held)
+                    target = _copy(from_key, to_key, dir_name, held=held)
                     if target is not None:
                         copied.append(target)
-                if store and request.get("format") == "collection":
+                if collection and not copied:
+                    carry.into_account(carry.Account(from_key), to_key, [], held=held, name=name, whole=[dataset_id])
+                if collection or not dir_names:
                     # The last step: a copy of cached files that stops partway
                     # takes back what it copied itself.
-                    _copy_cached_files(store, flow.owner_key, str(request["datasetId"]), name)
+                    _copy_cached_files(from_key, to_key, dataset_id, name)
             except Exception as error:
                 for target in copied:
-                    _forget_copy(flow.owner_key, target)
+                    _forget_copy(to_key, target)
                 if isinstance(error, carry.NotHeld):
                     # Its collections changed before the locks were taken:
                     # they are read again, and it tries again.
@@ -310,9 +356,6 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
             break
     else:
         raise carry.TryAgain(name)
-    item = DatasetCatalogService(flow.user).install_dataset(flow.project_id, str(request["datasetId"]))
-    return {"installedDataset": {"id": item.get("id") or request["datasetId"],
-                                 "name": request.get("datasetName") or item.get("title")}}
 
 
 def refusal(exc: Exception) -> str | None:
