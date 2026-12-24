@@ -334,6 +334,7 @@ export function useGraphEdits({
         }
         const wired = Array.from(new Set(Array.from(handles.values()).map(inputSlotOf).filter((s) => s >= 0)))
             .sort((a, b) => a - b);
+        const written = rewritten === code ? {} : { code: rewritten, ...writtenCode(rewritten) };
 
         if (moved.size > 0) {
             setEdges((eds) => eds.map((e) => (moved.has(e.id) ? { ...e, targetHandle: moved.get(e.id) } : e)));
@@ -341,12 +342,8 @@ export function useGraphEdits({
         setNodes((nds) =>
             nds.map((node) => {
                 if (node.id !== target.id) return node;
-                const data = { ...node.data, inputSlots, sourceSlots, input: nodeInputFromSlots(inputSlots, wired) };
-                if (rewritten !== code) {
-                    data.code = rewritten;
-                    data.defaultCode = rewritten;
-                }
-                return { ...node, data };
+                const input = nodeInputFromSlots(inputSlots, wired);
+                return { ...node, data: { ...node.data, inputSlots, sourceSlots, input, ...written } };
             }),
         );
     };

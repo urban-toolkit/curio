@@ -1,14 +1,14 @@
 {
   "sha256": {
-    "README.md": "a7ff635bbd1ec51eb6a62cb4e17b9662d9c74f45379dbbe0060109fa81e38692",
-    "manifest.json": "2b1b0c9c9313a4f62c5cebd9e78445e0ddd7c4163508bfadc94fe224f0a92084",
+    "README.md": "54880bff5fbaddb451919d82f6d027ea6652fef3ccb9a7287ad04fbcfa4af22e",
+    "manifest.json": "fdf8176ee5569539d043714608ba6271b68c5bcce3e2266d63c69782e88b1399",
     "skills/tile2net/SKILL.md": "bc655af2713728448db297e4add7c5d0c046bd2ebc4712376e79631c972f4ea1",
     "skills/tile2net/evals/evals.json": "ecf747dea9765a6706024dad55dea7abcb8d505fe6553c021a620c95017c70b8",
     "skills/tile2net/evals/files/west-loop.json": "582d8ec4ba3be12161047ddd25c111b2a3241302de7a38ab5556741864804f3e",
     "skills/tile2net/evals/truth.json": "9c663235cb5b866028e6ed863efd7a961781b586fd7e384ea83d90669d56f2d5",
     "sources/extract-sidewalks.py": "5635fad6b3681ddd3989a98d15a6897c3a84de5a27208e30b021edf4df861355",
     "sources/screen-tiles.py": "4a8eee47bee0205220e2c82339906745b3bb1eaa5a6250234d78196fc2a88513",
-    "sources/tile2net_sidewalks/__init__.py": "44eed0438cba387c44ba67228658d770ed5e049395fdfc3f6199f9501e5912c0",
+    "sources/tile2net_sidewalks/__init__.py": "b3526ea09d11b14099b39165dd9770db6b9457a9a6ad00fb841eaaaa44a9acdd",
     "sources/tile2net_sidewalks/city_cache.py": "36547492d61ac1adc13ae8c325dcee2e3c664ea4fcea419f95bf7e862f2eb2a6",
     "sources/tile2net_sidewalks/city_discovery.py": "653fe65693ca1d41500b947fe89cf1684b9e5d17e85c95c8c856cb2f6e04113c",
     "sources/tile2net_sidewalks/city_signals.py": "c9e58c2d8a4452e4a7aa6ec8402e1f70ed5b14e3892f3c407038bc90f7f667e9",

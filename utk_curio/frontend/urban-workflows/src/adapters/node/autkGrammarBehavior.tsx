@@ -2325,8 +2325,15 @@ export const useAutkGrammarBehavior = (
                 // panes of the document it ran.
                 const panes = arrangeViews(spec).panes;
                 // A raster whose edges cannot be bled is drawn as autk-map drew
-                // it, and the person is told.
-                bleedRasterEdges(grammar, spec, reportMapProblem);
+                // it, and the person is told. One autk-map cannot color, by a
+                // scheme it does not know, fails the run, saying why, and no
+                // node keeps its maps.
+                try {
+                    bleedRasterEdges(grammar, spec, reportMapProblem);
+                } catch (err) {
+                    destroyLastMaps();
+                    throw err;
+                }
                 // Each map is framed on its layers and the map tiles this draw
                 // selects on it again, then turned by the camera
                 // its own entry writes, through the grammar's applyCamera,

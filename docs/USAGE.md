@@ -1282,8 +1282,7 @@ The Network Fixer agent finds the places to fix in such a layer, and fixes them 
 edits in this list when you ask ([Fixing a network of lines](#fixing-a-network-of-lines)).
 
 The heading of the node's list counts what its edits removed, changed,
-restored, redrew and added in the first layer you edited, the one its code
-names. Edits of other layers are in the list but not in its count.
+restored, redrew and added, in all its layers together.
 
 A rule or an expression reads a feature's columns by name (`height`, or
 `` `Mean Acc shadow` `` in backticks). It takes numbers, quoted texts, `true`,
