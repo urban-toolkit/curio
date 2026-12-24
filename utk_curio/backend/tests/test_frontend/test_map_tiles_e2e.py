@@ -60,7 +60,7 @@ from .test_agent_view_pictures_e2e import (
     send,
     the_picture_sent,
 )
-from .test_autark_map_keys_e2e import _CREDITS_JS, _drawing, _layer
+from .test_autark_map_keys_e2e import _CREDITS_JS, _drawing, _every_tile_drawn, _layer
 from .test_dashboard_raster_e2e import _pin, _serve_dashboards
 from .test_guests_and_an_editor_on_one_example_e2e import _example
 from .test_map_tile_links_e2e import _account, _ask, _invite, _own_collection, _play
@@ -472,10 +472,9 @@ def _canvas_shows(page, shows, what: str, *, node: str = MAP) -> None:
 
 def _draws_map_tiles(page, title: str, *, node: str = MAP) -> None:
     """The map *node* draws the tiles of the image *title*, every one it needs,
-    once they have settled. Tiles that were all refused settle too, and are
-    missing."""
-    drawn = _drawing(page, node, lambda now: (now.get("tiles") or {}).get("settled"), "map tiles that settle",
-                     timeout=60000)
+    once they have settled. Tiles that were refused settle too, and the map
+    never draws them all."""
+    drawn = _drawing(page, node, _every_tile_drawn, "map tiles that settle", timeout=60000)
     tiles, layers = drawn["tiles"], [(layer["id"], layer["type"]) for layer in drawn["layers"]]
     assert tiles["title"] == title and (title, "tiles") in layers, (
         f"the map draws the tiles of {tiles['title']!r} among {layers}, not those of {title!r}")

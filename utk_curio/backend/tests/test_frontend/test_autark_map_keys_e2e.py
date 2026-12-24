@@ -229,6 +229,14 @@ def _drawing(page, node_id: str, holds, what: str, *, timeout: float = 120000) -
         page.wait_for_timeout(500)
 
 
+def _every_tile_drawn(drawn: dict) -> bool:
+    """Whether the map *drawn* waits for no map tile and draws each one its view
+    needs. The map counts what it draws at each frame, so a tile that has just
+    come counts from the next frame on."""
+    tiles = drawn.get("tiles") or {}
+    return bool(tiles.get("settled")) and tiles["ready"] == tiles["selected"]
+
+
 def _layer(drawn: dict, layer_id: str) -> dict:
     return next((layer for layer in drawn.get("layers", []) if layer["id"] == layer_id), {})
 
