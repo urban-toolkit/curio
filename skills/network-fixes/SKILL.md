@@ -55,7 +55,7 @@ A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel a
 - the map, with view.picture, when it draws a photo or the buildings under the lines. The picture shows the map only as the user's open tab stands, so a place outside it, or too small in it, cannot be judged from it;
 - what the user says of the place.
 
-Name each place that is no mistake, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again. When that is more than 20 places, name a few, say how many there are, and select their kinds with problems instead.
+Name each place that is no mistake, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again. When that is more than 20 places, name a few, say that there are more, and select their kinds with problems instead.
 
 ### Mending with network.fix
 
@@ -67,7 +67,7 @@ Each kind has its fix, with line and to as the check gives them:
 4. A line drawn twice: `remove`.
 5. A part cut off from the rest: `join`, when the piece between the two lines is missing, or `remove` with line and shorterThan, a little over the part's length, when the part is a mistake. Where nothing tells which, leave it and ask the user.
 
-Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other. A call makes at most 50: with more, ask for the first 50 in that order, check again, since the lines and their ids have changed, and go on. Each answer counts the fixes of the whole message so far: give those numbers. After three such calls for one message, stop: select the lines of the places that are left with problems, say how many there are, and ask the user whether to go on.
+Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other. A call makes at most 50: with more, ask for the first 50 in that order, check again, since the lines and their ids have changed, and go on. Each answer counts the fixes the message made so far in that {{template.label:curio.builtin/edit-features}}: give those numbers. After three such calls for one message, stop: select the lines of the places that are left with problems, say how many there are, and ask the user whether to go on.
 
 In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of the call: say in your answer how many places it has.
 

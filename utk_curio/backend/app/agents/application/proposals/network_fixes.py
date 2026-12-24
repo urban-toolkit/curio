@@ -259,8 +259,7 @@ def _answer(summary: str, editor: str, by: str, titles: list, answer: dict) -> s
     left_out, more = answer["leftOut"], []
     if left_out:
         more.append(agent_text.message(
-            "network-fix.left-out", made=len(titles), asked=len(titles) + len(left_out),
-            fixes="; ".join(agent_text.message(
+            "network-fix.left-out", fixes="; ".join(agent_text.message(
                 "network-fix.left-out-one", number=one["n"], fix=one["fix"],
                 lines=", ".join(network_fixes.named(one[name]) for name in ("line", "to") if name in one),
             ) for one in left_out)))

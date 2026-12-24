@@ -69,7 +69,7 @@ def test_the_lines_in_problems_are_selected_with_no_id_in_the_call(app, client, 
     from utk_curio.backend.app.projects import output_reads
 
     mine = _played(client, flow, _walks(TWO_KINDS))
-    _answer, checked = _checked(app, flow, {"nodeId": "map"})
+    checked = _checked(app, flow, {"nodeId": "map"})[1]
     attached = _attached(client, flow)
 
     card = _card(_select(client, flow, script, attached, nodeId="map", problems={}))

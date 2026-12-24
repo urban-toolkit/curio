@@ -106,21 +106,21 @@ def summary(count: int, editor: str) -> str:
     return agent_text.message("network-fix.summary", count=count, editor=editor)
 
 
-def _did(kind: str) -> str:
-    """What the fixes of *kind* did, before their number."""
+def _did(kind: str, count: str) -> str:
+    """What each of *count* fixes of *kind* did."""
     if kind == "snap-end":
-        return agent_text.message("network-fix.did-snap-end")
+        return agent_text.message("network-fix.did-snap-end", count=count)
     if kind == "corner":
-        return agent_text.message("network-fix.did-corner")
+        return agent_text.message("network-fix.did-corner", count=count)
     if kind == "split":
-        return agent_text.message("network-fix.did-split")
+        return agent_text.message("network-fix.did-split", count=count)
     if kind == "join":
-        return agent_text.message("network-fix.did-join")
+        return agent_text.message("network-fix.did-join", count=count)
     if kind == "near-duplicate":
-        return agent_text.message("network-fix.did-near-duplicate")
+        return agent_text.message("network-fix.did-near-duplicate", count=count)
     if kind == "cut-off-part":
-        return agent_text.message("network-fix.did-cut-off-part")
-    return agent_text.message("network-fix.did-dead-end")
+        return agent_text.message("network-fix.did-cut-off-part", count=count)
+    return agent_text.message("network-fix.did-dead-end", count=count)
 
 
 def so_far(made: list, editor: str) -> str:
@@ -130,7 +130,7 @@ def so_far(made: list, editor: str) -> str:
     counts = Counter(kind for kind, _edits in made)
     return agent_text.message(
         "network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=f"{sum(edits for _kind, edits in made):,}",
-        kinds=", ".join(f"{_did(kind)}: {counts[kind]:,}" for kind in KINDS if counts[kind]))
+        kinds=", ".join(_did(kind, f"{counts[kind]:,}") for kind in KINDS if counts[kind]))
 
 
 def misfit(fix: dict) -> str:

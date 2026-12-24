@@ -218,6 +218,10 @@ TOOLS_WORDS = (
     "I can mend the real ones with `network.fix`.",
     "Only the selection changed, and the user can undo it from the chat.",
     "The check read the results of the asker's last run.",
+    "I looked at the last run with node.runtime.read.",
+    "network__check found 214 problems.",
+    "One place (n: 26) has two ends.",
+    "31 places are of the kind \"touch\".",
 )
 #: The same told in the words of the screen, and words that only look alike.
 SCREENS_WORDS = (
@@ -226,6 +230,8 @@ SCREENS_WORDS = (
     "Pick `Split` in the Map Editor, or click Run this node on `Walks, mended`.",
     "I made 70 fixes in Walks, mended, 14 of them lines removed that were drawn twice, at a tolerance of 3 metres.",
     "A part 20 metres from the rest stays: tell me from which end to join it, and you can undo each fix.",
+    "The walks come from another source. Saved outputs were read, their gaps from: 0.5 to 3 metres.",
+    "Nothing else in the user interface changed.",
 )
 
 

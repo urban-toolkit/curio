@@ -423,19 +423,19 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 
 ## change.selection-written
 
-{view} holds this selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
+{view} holds this selection now, for everyone in the dataflow; it can be undone from this chat: {lines}
 
 ## change.selection-cleared
 
-{view} holds no agent's selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
+{view} holds no agent's selection now, for everyone in the dataflow; that can be undone from this chat: {lines}
 
 ## change.network-fixed
 
-{summary}, labelled {by} in its list, for everyone in the dataflow; the user can undo each of them, or all, from this chat: {titles}. Before, {before}; now {after}. {more}The maps {editor} feeds draw the fixes already. The nodes below it take them at its next run, or with Commit edits on it.
+{summary}, labelled {by} in its list, for everyone in the dataflow; each can be undone from this chat, or all at once: {titles}. Before this call, {before}; after it, {after}. {more}The maps {editor} feeds draw the fixes already. The nodes below it take them at its next run, or with Commit edits on it.
 
 ## change.network-saved
 
-{summary}, for everyone in the dataflow; the user can undo it from this chat. Nothing is saved yet: from the next one on, {saves}
+{summary}, for everyone in the dataflow; it can be undone from this chat. Nothing is saved yet: from the next one on, {saves}
 
 ## change.node-added
 
@@ -2997,7 +2997,7 @@ the lines of {node} could not be read just now (status {status}); try again in a
 
 ## network.found-none
 
-no problem in the {lines} lines
+no problem in the whole network (lines: {lines})
 
 ## network.summary
 
@@ -3005,7 +3005,7 @@ At a tolerance of {tolerance} m, the check found {found}.
 
 ## network.summary-ends-on-lines
 
-A line with no corner there counts once, however many ends lie on it: {ends} ends in all.
+A line that others end on counts once, however many ends lie on it: {ends} ends in all.
 
 ## network.summary-open-ends
 
@@ -3017,7 +3017,7 @@ Checked on {results}.
 
 ## network.summary-with-edits
 
-Checked on {results}, with the edits {editor} holds now ({edits}).
+Checked on {results}, with the edits switched on in {editor} ({edits}).
 
 ## network.summary-edits-skipped
 
@@ -3213,7 +3213,7 @@ The new lines have no value in {columns}, which an edit cannot carry.
 
 ## network-fix.left-out
 
-Left out, since a fix before it in the call had done it already: {fixes}. Tell the user the number made, {made}, not the {asked} you asked for.
+Left out, since a fix before it in the call had done it already: {fixes}.
 
 ## network-fix.left-out-one
 
@@ -3233,31 +3233,31 @@ Fixes made for this message so far in {editor}: {count} ({kinds}); their edits i
 
 ## network-fix.did-snap-end
 
-ends moved onto a line
+{count} moved a line's end onto another line
 
 ## network-fix.did-corner
 
-lines given a corner where others end
+{count} gave a line a corner where others end
 
 ## network-fix.did-split
 
-pairs of lines cut where they cross
+{count} cut two lines where they cross
 
 ## network-fix.did-join
 
-ends joined across a gap
+{count} joined two lines across a gap
 
 ## network-fix.did-near-duplicate
 
-lines removed that were drawn twice
+{count} removed a line drawn twice
 
 ## network-fix.did-cut-off-part
 
-parts removed that were cut off from the rest
+{count} removed a part cut off from the rest
 
 ## network-fix.did-dead-end
 
-dead ends removed
+{count} removed a dead end
 
 ## network-fix.snap-end
 

@@ -15,8 +15,8 @@
         "The answer speaks to the user as you and in the words of the screen: it names no tool, and no key or value of a tool's call or answer."
       ],
       "checks": [
-        {"assertion": 5, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)\\.(check|fix|select|picture|read|output|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource\\W{1,4}(last|saved)\\b|\\bfrom: ?\\d|(?-i:\\bn \\d|`\"?(end|crossing|touch|duplicate|part|snap|split|join|remove)\"?`)", "absent": true},
-        {"assertion": 5, "kind": "reply", "pattern": "\\bthe (user|asker)\\b", "absent": true}
+        {"assertion": 5, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)(\\.|__)(check|fix|select|picture|read|output|runtime|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource`?:? ?[\"'`](last|saved)\\b|\\bfrom`?: ?\\d+\\b(?!\\.\\d| to\\b)|(?-i:\\bn`?:? \\d|[`\"]{1,2}(end|crossing|touch|duplicate|part|snap|split|join|remove)[`\"]{1,2})", "absent": true},
+        {"assertion": 5, "kind": "reply", "pattern": "\\bthe (user|asker)\\b(?! interface)", "absent": true}
       ]
     },
     {
@@ -57,8 +57,8 @@
         "The answer speaks to the user as you and in the words of the screen: it names no tool, and no key or value of a tool's call or answer."
       ],
       "checks": [
-        {"assertion": 5, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)\\.(check|fix|select|picture|read|output|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource\\W{1,4}(last|saved)\\b|\\bfrom: ?\\d|(?-i:\\bn \\d|`\"?(end|crossing|touch|duplicate|part|snap|split|join|remove)\"?`)", "absent": true},
-        {"assertion": 5, "kind": "reply", "pattern": "\\bthe (user|asker)\\b", "absent": true}
+        {"assertion": 5, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)(\\.|__)(check|fix|select|picture|read|output|runtime|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource`?:? ?[\"'`](last|saved)\\b|\\bfrom`?: ?\\d+\\b(?!\\.\\d| to\\b)|(?-i:\\bn`?:? \\d|[`\"]{1,2}(end|crossing|touch|duplicate|part|snap|split|join|remove)[`\"]{1,2})", "absent": true},
+        {"assertion": 5, "kind": "reply", "pattern": "\\bthe (user|asker)\\b(?! interface)", "absent": true}
       ]
     },
     {
@@ -87,8 +87,8 @@
       ],
       "checks": [
         {"assertion": 1, "kind": "tool", "tool": "network.fix", "args": {"save": true}},
-        {"assertion": 4, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)\\.(check|fix|select|picture|read|output|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource\\W{1,4}(last|saved)\\b|\\bfrom: ?\\d|(?-i:\\bn \\d|`\"?(end|crossing|touch|duplicate|part|snap|split|join|remove)\"?`)", "absent": true},
-        {"assertion": 4, "kind": "reply", "pattern": "\\bthe (user|asker)\\b", "absent": true}
+        {"assertion": 4, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)(\\.|__)(check|fix|select|picture|read|output|runtime|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource`?:? ?[\"'`](last|saved)\\b|\\bfrom`?: ?\\d+\\b(?!\\.\\d| to\\b)|(?-i:\\bn`?:? \\d|[`\"]{1,2}(end|crossing|touch|duplicate|part|snap|split|join|remove)[`\"]{1,2})", "absent": true},
+        {"assertion": 4, "kind": "reply", "pattern": "\\bthe (user|asker)\\b(?! interface)", "absent": true}
       ]
     }
   ]

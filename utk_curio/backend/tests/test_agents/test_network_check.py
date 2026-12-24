@@ -312,19 +312,21 @@ def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, c
 def test_an_edit_counts_before_any_run(app, client, flow):
     """alice drew s1 on to s2 in the Map Editor and ran nothing since: s1 no
     longer stops short, and now ends on s2 where s2 has no corner. An edit of
-    a line that is no longer there is counted, as a run skips it."""
+    a line that is no longer there is counted, as a run skips it, and one
+    switched off is not."""
     mine = _played(client, flow)
     assert _checked(app, flow, {"nodeId": "map"})[1]["counts"] == ONE_END
 
     joined = {"op": "geometry", "ids": ["s1"], "geometry": _shape([(100, 0), (100, 100)]), "crs": "EPSG:4326"}
     gone = {"op": "remove", "ids": ["s9"]}
-    _join(flow, content={"edits": editor_code(joined, gone, key="segment_id")})
+    off = {"op": "remove", "ids": ["s2"], "enabled": False}
+    _join(flow, content={"edits": editor_code(joined, gone, off, key="segment_id")})
     answer, card = _checked(app, flow, {"nodeId": "map"})
 
     assert card["counts"] == {**ONE_END, "end": 0, "touch": 1}
     assert answer["summary"] == (
         "At a tolerance of 3 m, the check found 1 problem in 2 of the 4 lines (ends on a line with no corner there: 1). "
-        "Checked on the dataflow's last results, with the edits Mend the walks holds now (2). A run skips 1 of those "
+        "Checked on the dataflow's last results, with the edits switched on in Mend the walks (2). A run skips 1 of those "
         "edits, whole or in part.")
     assert [asked["names"] for asked in flow.sandbox["asked"]] == [[mine], [mine]]
 
@@ -390,27 +392,28 @@ def test_from_goes_on_from_an_earlier_answer_and_adds_no_card(app, client, flow)
     assert [(problem["n"], problem["kind"]) for problem in json.loads(text)["problems"]] == [(2, "part")]
     assert json.loads(text)["summary"] == first["summary"] == (
         "At a tolerance of 3 m, the check found 2 problems in 3 of the 5 lines (ends that stop short: 1, parts cut off "
-        "from the rest: 1). Checked on the dataflow's last results.")
+        "from the rest: 1). Ends near no other line, not at the network's edge: 1. Checked on the dataflow's last results.")
 
 
 @pytest.mark.parametrize("numbers, results, said", [
     ({}, "last",
-     "At a tolerance of 3 m, the check found no problem in the 4,522 lines. Checked on the dataflow's last results."),
+     "At a tolerance of 3 m, the check found no problem in the whole network (lines: 4,522). Checked on the dataflow's "
+     "last results."),
     ({"counts": {"end": 4, "crossing": 9, "touch": 31, "duplicate": 14, "part": 156}, "linesInProblems": 1896,
       "endsOnLines": 33, "openEnds": 877, "edits": 4}, "last",
      "At a tolerance of 3 m, the check found 214 problems in 1,896 of the 4,522 lines (ends that stop short: 4, crossings "
      "with no shared corner: 9, ends on a line with no corner there: 31, lines drawn twice: 14, parts cut off from the "
-     "rest: 156). A line with no corner there counts once, however many ends lie on it: 33 ends in all. Ends near no other "
-     "line, not at the network's edge: 877. Checked on the dataflow's last results, with the edits Walks, mended holds "
-     "now (4)."),
+     "rest: 156). A line that others end on counts once, however many ends lie on it: 33 ends in all. Ends near no other "
+     "line, not at the network's edge: 877. Checked on the dataflow's last results, with the edits switched on in Walks, "
+     "mended (4)."),
     ({"counts": {"touch": 2}, "linesInProblems": 3, "endsOnLines": 1, "tolerance": 0.5, "sharedIds": 12}, "saved",
      "At a tolerance of 0.5 m, the check found 2 problems in 3 of the 4,522 lines (ends on a line with no corner there: "
      "2). Checked on the dataflow's saved output. Lines whose id another line has: 12. A selection or an edit by such an id "
      "reaches every line that has it."),
     ({"counts": {"part": 1}, "linesInProblems": 2, "edits": 1200, "editsUnmatched": 1100}, "saved",
      "At a tolerance of 3 m, the check found 1 problem in 2 of the 4,522 lines (parts cut off from the rest: 1). Checked on "
-     "the dataflow's saved output, with the edits Walks, mended holds now (1,200). A run skips 1,100 of those edits, whole "
-     "or in part."),
+     "the dataflow's saved output, with the edits switched on in Walks, mended (1,200). A run skips 1,100 of those edits, "
+     "whole or in part."),
 ], ids=["a-sound-network", "every-kind", "shared-ids-on-the-saved-output", "edits-a-run-skips"])
 def test_the_summary_says_in_words_what_there_is_to_tell(numbers, results, said):
     """The second is what example 42's network held when an agent, which read
