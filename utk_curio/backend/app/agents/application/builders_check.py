@@ -169,9 +169,12 @@ def inputs(user_key: str, project_id: str, loop_ctx: dict, given: dict, node_id:
     the runtime's whatever the hand-off wrote under them (:func:`decided`).
     *given* as it is for no node, a node the dataflow does not hold, or code
     handed with no node named."""
+    stopping = loop_ctx.get("stopping") or _never
     check = decided(user_key, project_id, loop_ctx, given, node_id)
-    check.start(loop_ctx.get("stopping") or _never)
-    check.wait(_never)
+    check.start(stopping)
+    if not check.wait(stopping):
+        # The run was stopped, and its steps end now.
+        check.wait(_never)
     return check.handed()
 
 

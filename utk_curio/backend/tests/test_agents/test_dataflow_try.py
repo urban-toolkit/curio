@@ -1325,7 +1325,7 @@ def test_an_error_on_the_server_before_the_node_ran_is_told_as_one(client, peopl
     check is told so, in its own words, not as a busy place."""
     from utk_curio.backend.app.agents.application import dataflow_tries
 
-    def broken(_trial, _stopping):
+    def broken(_trial):
         raise RuntimeError("the engine broke")
 
     nodes, edges = _street_trees()

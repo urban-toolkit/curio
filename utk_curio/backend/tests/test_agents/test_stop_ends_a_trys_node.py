@@ -188,6 +188,30 @@ def test_one_stop_ends_every_step_a_try_has_in_the_sandbox(people, sandbox, tree
     assert [sandbox.body(node)["stop_key"] for node in ("grid", "bars")] == sandbox.stops * 2
 
 
+def test_a_try_one_of_whose_steps_ends_right_after_the_stop_is_answered_as_stopped(
+        people, sandbox, trees, monkeypatch):
+    """bob presses Stop while Grid's code runs in the sandbox, and Bars's run
+    ends right after, a while before his turn next looks at its Stop. The try
+    answers that it was stopped, and nothing it made is read."""
+    from utk_curio.backend.app.agents.application import dataflow_tries
+
+    def bars_ends_after_the_stop(node_id):
+        if node_id == "bars":
+            sandbox.began.wait(WAIT_S)
+
+    monkeypatch.setattr(dataflow_tries, "LOOK_S", 2.0)
+    sandbox.holds.add("grid")
+    sandbox.during = bars_ends_after_the_stop
+
+    status, text = _try(people, trees, {"nodeIds": ["grid", "bars"]}, stopping=sandbox.began.is_set)
+
+    assert (status, str(text)) == ("error", _message("dataflow-try.stopped-while-running"))
+    assert _eventually(lambda: _tries(people.bob_key), lambda left: not left) == []
+    every_stop_told()
+    assert sandbox.stops == [sandbox.body("grid")["stop_key"]]
+    assert (sorted(sandbox.ran()), sandbox.reads, sandbox.checked) == (["bars", "grid"], [], [])
+
+
 @pytest.mark.parametrize("ended_by", ["stop", "clock", "detach"])
 def test_a_builders_checks_run_ends_with_its_turn(builder, people, monkeypatch, ended_by):
     """alice's Node Builder hands Grid's code to the builders' check, which

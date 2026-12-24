@@ -286,13 +286,13 @@ class _Trial:
             media_dirs.forget_kept(user_key, media)
 
 
-def _driven(trial: _Trial, stopping) -> tuple[dict, dict, set]:
+def _driven(trial: _Trial) -> tuple[dict, dict, set]:
     """Drive *trial*'s plan, its steps on the engine's threads, each in an app
-    context of this thread's app and for the visitor this thread serves; a
-    Stop of the turn cancels the steps not yet started and ends those that
-    run. Every step's last event, by node id; the outputs each node hands on,
-    those its values do not reach among them; and the nodes whose outputs the
-    try made."""
+    context of this thread's app and for the visitor this thread serves; once
+    ``trial.cancelled`` is set, no step starts and those that run end. Every
+    step's last event, by node id; the outputs each node hands on, those its
+    values do not reach among them; and the nodes whose outputs the try
+    made."""
     from utk_curio.backend.app.execution.run_engine import node_input, passed_on, run_events
 
     def wrap(fn):
@@ -304,8 +304,6 @@ def _driven(trial: _Trial, stopping) -> tuple[dict, dict, set]:
     made: set = set()
     for kind, payload in run_events(plan, trial.execute, cancelled=trial.cancelled, wrap=wrap,
                                     read=trial.read, keys=trial.handed):
-        if stopping():
-            trial.cancelled.set()
         if kind != "step_finished":
             continue
         node_id, status = payload.get("nodeId"), payload.get("status")
@@ -365,12 +363,13 @@ class TryRun:
             return self._refuse(refused)
         self.started_at = time.time()
         if stopping():
+            self.trial.cancelled.set()
             try:
-                self._body(stopping)
+                self._body()
             finally:
                 self._end(place)
             return True
-        body = job_registry.in_app_context(visitor_copies.carrying(lambda: self._body(stopping)))
+        body = job_registry.in_app_context(visitor_copies.carrying(self._body))
 
         def run() -> None:
             try:
@@ -395,11 +394,11 @@ class TryRun:
         self.done.set()
         return False
 
-    def _body(self, stopping: Callable[[], bool]) -> None:
+    def _body(self) -> None:
         """Drive the try's steps, read what they made (*answer*), then forget
         it; what raised is kept for the turn that waits."""
         try:
-            ran = _driven(self.trial, stopping)
+            ran = _driven(self.trial)
             self.ended_at = time.time()
             self.result = self._answer(ran)
         except Exception as exc:  # noqa: BLE001 - raised to the turn that waits (outcome), or logged
