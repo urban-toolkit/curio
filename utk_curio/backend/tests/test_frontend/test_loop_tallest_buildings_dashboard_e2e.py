@@ -33,9 +33,9 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import expect
 
-from .test_crown_heights_dashboard_e2e import _beyond_viewer_runs
 from .test_dashboard_page_e2e import (
     _Visitor,
+    _beyond_viewer_runs,
     _catalog_ids,
     _enter,
     _files_read,
