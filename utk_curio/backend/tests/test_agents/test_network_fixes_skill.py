@@ -222,6 +222,9 @@ TOOLS_WORDS = (
     "network__check found 214 problems.",
     "One place (n: 26) has two ends.",
     "31 places are of the kind \"touch\".",
+    "One call gave 31 such corners, and a later one gave the last.",
+    "A ninth was already cut by an earlier fix in the same call.",
+    "The biggest part is 787 lines, at about gap 3.3 m from the rest.",
 )
 #: The same told in the words of the screen, and words that only look alike.
 SCREENS_WORDS = (
@@ -232,6 +235,7 @@ SCREENS_WORDS = (
     "A part 20 metres from the rest stays: tell me from which end to join it, and you can undo each fix.",
     "The walks come from another source. Saved outputs were read, their gaps from: 0.5 to 3 metres.",
     "Nothing else in the user interface changed.",
+    "A gap of 3.3 m lies between them: that is what the check calls a part cut off from the rest.",
 )
 
 
