@@ -1139,7 +1139,7 @@ def reference_problem(
         if "column" not in parsed:
             if language == "json":
                 layers = found.get("layers")
-                if isinstance(layers, list) and len(layers) > 1:
+                if isinstance(layers, list) and len(layers) > 1 and not found.get("namesOne"):
                     names = ", ".join(str(l.get("name")) for l in layers)
                     return (
                         f"{reference}: input_{slot} carries several layers ({names}). "
@@ -1635,7 +1635,7 @@ def resolve_references(
 
     *inputs* are the node's wired inputs, ``{"slot": <circle>, "dataType"?,
     "layerName"?, "columns"?: [...], "dtypes"?: {...}, "layers"?: [{"name",
-    "columns"?}, ...], "scenario"?: {"scenario"?, "name", "color", "rank"?}}``
+    "columns"?}, ...], "namesOne"?, "scenario"?: {"scenario"?, "name", "color", "rank"?}}``
     each, ``scenario`` the label its rows carry, which the scenario chips write
     (``WorkflowSpec.input_scenarios``). *selections* are the node's selection
     tags (``metadata.selections``).

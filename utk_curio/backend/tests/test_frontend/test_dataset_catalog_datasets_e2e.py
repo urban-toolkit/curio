@@ -15,7 +15,8 @@ node, a Vega-Lite chart of a per-feature measure derived from the parsed
 geometry, so the coordinates are proven to survive all the way to a rendered
 mark rather than merely to a row count. A collection whose files are in a
 bucket has them cached from its details before it loads, from the recorded
-corpus, since no e2e stack mounts a bucket.
+corpus, since no e2e stack mounts a bucket. A photo of map tiles has no file:
+its consumer reads one tile, from that corpus too, which is taken out after it.
 
 WHY THIS IS NOT COVERED BY THE EXISTING SUITE
 ---------------------------------------------
@@ -59,12 +60,14 @@ import pytest
 import re
 from playwright.sync_api import expect
 
+from utk_curio.backend.app.discovery.domain.request_form import picture_tile
 from utk_curio.backend.tests.dataset_catalog_coverage import (
     CatalogDataset,
     bucket_source,
     catalog_datasets,
     expected_markers,
     marker_text,
+    photo_of,
     plan_for,
 )
 
@@ -91,6 +94,7 @@ from .utils import (
     set_node_code,
     require_owner_view,
     stub_login_and_enter_workflow,
+    take_out_photo_tiles,
     wait_for_node_code,
     wait_for_node_done,
 )
@@ -215,12 +219,17 @@ def test_dataset_loads_and_feeds_a_consumer(
     app_frontend: "FrontendPage",
     current_server: str,
     page,
+    request,
 ):
     """Install one catalog dataset, load it, and consume it downstream."""
 
     plan = plan_for(dataset)
     markers = expected_markers(dataset)
     positions = POS_TRIPLE if plan.vega_spec else POS_PAIR
+    if photo := photo_of(dataset):
+        source, resource = photo
+        request.addfinalizer(lambda: take_out_photo_tiles(
+            current_server, source.dir_name, resource.id, [picture_tile(resource.request.tile)]))
 
     def reframe():
         """Re-pin the camera before each drop on the three-node path."""

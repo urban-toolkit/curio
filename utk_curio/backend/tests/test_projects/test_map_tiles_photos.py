@@ -22,6 +22,7 @@ from utk_curio.backend import config
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
+from utk_curio.backend.app.discovery.domain.request_form import map_address
 from utk_curio.backend.app.discovery.infrastructure import storage as discovery_storage
 from utk_curio.backend.app.discovery.infrastructure import transport
 from utk_curio.backend.app.discovery.service import DiscoveryService
@@ -29,6 +30,7 @@ from utk_curio.backend.app.projects import photo_tiles, visitor_copies
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.tests._support import map_tiles as tiles
 from utk_curio.backend.tests._support import tile_sources as S
+from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos, photo_of
 from utk_curio.backend.tests.test_discovery.conftest import write_source
 from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT
 from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import VISITOR_A, VISITOR_B
@@ -36,6 +38,9 @@ from utk_curio.backend.tests.test_projects.test_map_tiles_guests import example,
 from utk_curio.common import tile_files
 
 RUN_TOKEN = "X-Curio-Run-Token"
+
+#: The photos the Data Catalog ships.
+COMMITTED = committed_photos()
 
 #: What a map gets for the photo of ``tile_sources.photo_source``, whose
 #: service is asked by a tile's edges, and the address of one asked by a
@@ -340,6 +345,48 @@ def test_an_examples_photo_draws_for_everyone(client, guest, carol, example, san
     ):
         assert _got(client, sandbox, route, saved, token=signed_in) == DRAWN, (route, signed_in)
     assert _on_its_page(client, VISITOR_A, photo) == BY_ITS_EDGES
+
+
+@pytest.fixture(params=COMMITTED, ids=[dataset.dataset_id for dataset in COMMITTED])
+def committed(request, monkeypatch) -> tuple:
+    """A photo the Data Catalog ships, by its id, and what a map gets for it."""
+    monkeypatch.setenv(discovery_storage.ENV_ROOT, str(tiles.REPO / "discovery"))
+    source, photo = photo_of(request.param)
+    tile = photo.request.tile
+    return request.param.dataset_id, {
+        "urlTemplate": map_address(source.provider.base_url, photo.request), "bounds": list(tile.bounds),
+        "minZoom": tile.min_zoom, "maxZoom": tile.max_zoom, "tileSize": tile.size, "attribution": source.credit,
+        "fromService": True,
+    }
+
+
+def test_a_shipped_photo_an_example_lists_draws_for_everyone(
+    client, guest, carol, example, sandbox, monkeypatch, committed,
+):
+    """As an example's own does."""
+    photo, drawn = committed
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    tiles.add_to_dataflow(client, VISITOR_A, example, {"id": photo})
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    saved = tiles.save(sandbox, guest, example, tiles.Output("shipped", collections=(photo,)))
+
+    for route, signed_in in (
+        (_canvas(example), VISITOR_A), (_canvas(example), VISITOR_B), (_canvas(example), carol[1]),
+        (_dashboard(example), VISITOR_A), (_dashboard(example), None),
+    ):
+        assert _got(client, sandbox, route, saved, token=signed_in) == drawn, (route, signed_in)
+
+
+def test_a_shipped_photo_draws_before_and_after_an_account_adds_it(client, alice, flow, sandbox, committed):
+    """An add puts a copy of the dataset in the account's store."""
+    photo, drawn = committed
+    _user, token = alice
+    sandbox.made[(token, "photo")] = tiles.Output("photo", collections=(photo,))
+
+    before = _got(client, sandbox, _canvas(flow), "photo", token=token)
+    tiles.add_to_dataflow(client, token, flow, {"id": photo})
+
+    assert before == _got(client, sandbox, _canvas(flow), "photo", token=token) == drawn
 
 
 def test_a_photo_a_guest_added_draws_for_them_alone(client, guest, example, sandbox):

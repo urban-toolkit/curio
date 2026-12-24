@@ -204,18 +204,21 @@ return gpd.GeoDataFrame(
 ).to_crs(4326)
 ```
 
-A comparison with OpenStreetMap: wire, as the second input, a Data Loading node of OpenStreetMap's mapped sidewalks and crossings, `footway=sidewalk` and `footway=crossing` from the Discovery Catalog's OpenStreetMap source (Features by tag). A line is found by the other source when at least half of it lies within 5 m of the other's lines:
+A comparison with OpenStreetMap: wire, as the second input, a Data Loading node of OpenStreetMap's mapped sidewalks and crossings, `footway=sidewalk` and `footway=crossing` from the Discovery Catalog's OpenStreetMap source (Features by tag), downloaded for a box that holds every tile of the photo that the model read: a line beyond the box would count as one OpenStreetMap lacks. A line is found by the other source when at least half of it lies within 5 m of the other's lines. OpenStreetMap's lines reach past the photo: cut to the tiles the model drew lines from, none beyond them counts as missed:
 
 ```python
 import pandas as pd
 
 lines = [!! input_0:pedestrian_network !!]
+tiles = [!! input_0:coverage !!]
 osm = input_1[input_1.geom_type.isin(["LineString", "MultiLineString"])]
-# In meters, in the area's UTM zone: a line is found by the other when at
-# least half of it lies within 5 m of the other's lines.
+# In meters, in the area's UTM zone, OpenStreetMap's lines cut to the tiles the
+# model drew lines from. A line is found by the other when at least half of it
+# lies within 5 m of the other's lines.
 utm = lines.estimate_utm_crs()
-ours, theirs = lines.to_crs(utm), osm.to_crs(utm)
-ours_near = ours.intersection(theirs.buffer(5).union_all()).length / ours.length
+ours, osm = lines.to_crs(utm), osm.to_crs(utm)
+theirs = osm.clip(tiles[tiles["vectorized_context"]].to_crs(utm).union_all())
+ours_near = ours.intersection(osm.buffer(5).union_all()).length / ours.length
 theirs_near = theirs.intersection(ours.buffer(5).union_all()).length / theirs.length
 only_ours = ours.loc[ours_near < 0.5, ["segment_id", "f_type", "length_m", "geometry"]]
 only_theirs = theirs.loc[theirs_near < 0.5, ["geometry"]]
@@ -225,16 +228,18 @@ return pd.concat([
 ], ignore_index=True).to_crs(4326)
 ```
 
-Project Sidewalk's labels per line: wire, as the second input, a Data Loading node of a city's labels, such as Chicago's, `data.projectsidewalk.chicago-labels`: points with `label_type` (`CurbRamp`, `NoCurbRamp`, `Obstacle`, `SurfaceProblem` and others), `severity`, and `agree_count` and `disagree_count`, its validators' votes. Each label counts on the line nearest it, within 10 m, and each line gets a column per label type and their sum, `labels`:
+Project Sidewalk's labels per line: wire, as the second input, a Data Loading node of a city's labels, such as Chicago's, `data.projectsidewalk.chicago-labels`: points with `label_type` (`CurbRamp`, `NoCurbRamp`, `Obstacle`, `SurfaceProblem` and others), `severity`, and `agree_count` and `disagree_count`, its validators' votes. Each label counts on the line nearest it, within 10 m, on one line alone where two are as near, as at a corner, and each line gets a column per label type and their sum, `labels`:
 
 ```python
 import geopandas as gpd
 import pandas as pd
 
 lines = [!! input_0:pedestrian_network !!]
-# Each label counts on the line nearest it, within 10 m.
+# Each label counts on the line nearest it, within 10 m, and on one line alone
+# where two are as near, as at a corner.
 utm = lines.estimate_utm_crs()
 near = gpd.sjoin_nearest(input_1.to_crs(utm), lines.to_crs(utm)[["segment_id", "geometry"]], max_distance=10)
+near = near[~near.index.duplicated()]
 counts = pd.crosstab(near["segment_id"], near["label_type"])
 counts["labels"] = counts.sum(axis=1)
 out = lines.join(counts, on="segment_id")

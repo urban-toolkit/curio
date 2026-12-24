@@ -35,6 +35,7 @@ from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
 from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, names_of, stored
 from utk_curio.backend.tests._support.tile_service import KEPT_S, PICTURE, fetched_ago
+from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos
 from utk_curio.backend.tests.test_discovery.conftest import FIXTURES, SHIPPED_ROOT
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
     alice,
@@ -65,6 +66,9 @@ from utk_curio.common.tile_grid import tile_of_id
 
 #: What a photo's page is told once the four tiles each run here reads are here.
 FOUR = {"count": 4, "bytes": 4 * len(PICTURE.data)}
+
+#: The photos the Data Catalog ships.
+COMMITTED = committed_photos()
 
 
 @pytest.fixture()
@@ -394,12 +398,15 @@ def recorded(app, monkeypatch) -> str:
 
 
 def test_a_play_brings_the_pictures_a_service_sends_with_the_ending_of_each(client, alice, alices, recorded, sandbox):
+    """None of the three comes with Curio, so the service is asked for each."""
     photo = tile_runs.add_photo(alice, recorded)["id"]
-    tiles = [tile_of_id(name) for name in ("19/134528/194864", "19/134529/194864", "19/133620/195659")]
+    tiles = [tile_of_id(name) for name in ("19/134528/194860", "19/134529/194860", "19/133620/195659")]
     endings = ("jpg", "jpg", "png")
+    before = len(transport.RECORDED_CALLS)
 
     assert _play(client, alices, code_of(photo, tiles))["stderr"] == ""
 
+    assert len(transport.RECORDED_CALLS) - before == 3
     digest = tile_runs.digest_of(recorded)
     [body] = sandbox.runs
     [came] = body["tiles"][photo]["calls"].values()
@@ -594,6 +601,96 @@ def test_a_run_of_an_examples_photo_adds_its_tiles_to_nobodys(
     assert [body["tiles"] for body in sandbox.runs] == [examples.sent] * 2
     assert calls.askers == [_account(alice), _account(bob)] and _used(alice, bob) == [0, 0]
     assert len(service.asked) == 4, "a tile was downloaded for each account"
+
+
+@pytest.fixture(params=COMMITTED, ids=[dataset.dataset_id for dataset in COMMITTED])
+def committed(request, service, monkeypatch) -> SimpleNamespace:
+    """A photo the Data Catalog ships, whose source ships with it."""
+    monkeypatch.setenv(storage.ENV_ROOT, str(SHIPPED_ROOT))
+    dataset = request.param
+    row = {"id": dataset.dataset_id, "path": str(dataset.data_file)}
+    return _of(dataset.dataset_id, dataset.manifest.collection["sourceId"], row=row)
+
+
+def test_a_shipped_photos_tiles_come_for_everyone_and_are_added_to_nobodys(
+    client, alice, alices, guest, committed, sandbox, service, calls,
+):
+    """For an account, before and after its store has the copy that opening a
+    dataflow leaves there, for a hosted guest, and for a visitor at a
+    dashboard."""
+    from utk_curio.backend.app.datasets.seed import ensure_dataflow_datasets_installed
+
+    folder = f"{committed.id}@1"
+    dashboard = _a_dataflow(client, alices, committed.code, drawn=True)
+    _play(client, alices, committed.code)
+    ensure_dataflow_datasets_installed(
+        tile_runs.key_of(alice), {"dataflow": {"datasets": [{"datasetId": committed.id, "dirName": folder}]}})
+    assert dataset_dir(tile_runs.key_of(alice), folder).is_dir()
+    _play(client, alices, committed.code)
+    _play(client, GUESTS_TOKEN, committed.code, address=ADDRESS)
+    _shown(client, dashboard, _open(client, dashboard))
+
+    assert [body["tiles"] for body in sandbox.runs] == [committed.sent] * 4
+    assert calls.askers == [_account(alice)] * 2 + [Asker(f"address:{ADDRESS}", True)] * 2
+    assert _used(alice, guest) == [0, 0] and len(service.asked) == 4
+
+
+def test_a_run_finds_a_shipped_photo_by_its_row(client, alices, committed, sandbox, service):
+    """Which comes in on a circle."""
+    sandbox.rows["photo"] = tile_runs.row_of(committed.row)
+    code = code_of("input_0", committed.tiles)
+
+    _play(client, alices, code, input={"path": "photo", "dataType": "dataframe"})
+
+    [body] = sandbox.runs
+    assert body["tiles"] == asked_for(code, committed.id, committed.sent[committed.id]["store"], committed.tiles)
+
+
+#: The photo's place among a node's inputs, by what its code calls it: the input
+#: as the comparison run posts it to the sandbox.
+INPUTS = {
+    "input_0": {"filePath": "photo", "dataType": "dataframe", "inputSlots": [0]},
+    "input_2": {
+        "filePath": [{"path": "other", "dataType": "dataframe"}, {"path": "photo", "dataType": "dataframe"}],
+        "dataType": "outputs", "inputSlots": [0, 2],
+    },
+}
+
+
+def _for_the_comparison_run(client, code: str, **on_circles) -> tuple[dict | None, str | None]:
+    """The tiles ``/api/testing/dataset-paths`` answers for alice's run of
+    *code*, and why it gets none."""
+    asked = {"code": tile_runs.as_played(code), "username": "alice", **on_circles}
+    answer = client.post("/api/testing/dataset-paths", json=asked).get_json()
+    return answer["tiles"], answer["tilesRefused"]
+
+
+@pytest.mark.parametrize("named", INPUTS)
+def test_the_comparison_run_of_the_e2e_is_handed_what_a_play_is(
+    client, alice, alices, committed, sandbox, service, calls, named,
+):
+    """It posts a node to the sandbox itself, with what this route answers."""
+    sandbox.rows.update(photo=tile_runs.row_of(committed.row), other={"height": 3.0})
+    code = code_of(named, committed.tiles)
+    sent = asked_for(code, committed.id, committed.sent[committed.id]["store"], committed.tiles)
+
+    assert _for_the_comparison_run(client, code, **INPUTS[named]) == (sent, None)
+    assert _for_the_comparison_run(client, committed.code) == (committed.sent, None)
+    assert calls.askers == [_account(alice)] * 2 and len(service.asked) == 4
+    # The first input holds no photo.
+    assert _for_the_comparison_run(client, code_of("input_0", committed.tiles), **INPUTS["input_2"]) == (None, None)
+
+
+def test_the_comparison_run_is_told_what_a_play_says_when_it_gets_no_tiles(
+    client, alices, committed, sandbox, service,
+):
+    code = code_of(committed.id, committed.tiles, most=3)
+
+    tiles, words = _for_the_comparison_run(client, code)
+
+    assert tiles is None and words and words in _play(client, alices, code)["stderr"]
+    assert _for_the_comparison_run(client, "return 1", **INPUTS["input_0"]) == (None, None)
+    assert sandbox.read == [] == service.asked and sandbox.runs == []
 
 
 @pytest.fixture()

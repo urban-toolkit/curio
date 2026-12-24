@@ -187,6 +187,14 @@ class _Layer:
         return self.shown or self.place, self.alone_on, self.own
 
     @property
+    def note(self) -> dict:
+        """What a Map Editor before the node says of it, or the node of a new
+        layer (``codec.MAP_EDITOR``)."""
+        from utk_curio.sandbox.util.codec import map_editor_note
+
+        return map_editor_note((self.fc or {}).get("metadata") if self.frame is None else vars(self.frame))
+
+    @property
     def label(self) -> str:
         name = self.name or (None if self.alone_on else self.place)
         return f"layer {name}" if name else "the input"
@@ -364,9 +372,18 @@ def _call_by_place(inputs, by_input=False, every=False) -> None:
             layer.drawn = layer.placed and called not in taken and _has_shapes(layer)
             if every or layer.placed or not layer.shown:
                 taken.add(called)
-        placed = [layer for layer in layers if layer.placed] or layers
-        if len(placed) == 1 and (placed[0].shown or len(layers) == 1):
-            placed[0].alone_on = f"input_{circle}"
+        only = all_it_brings([layer for layer in layers if layer.placed] or layers)
+        if only and (only.shown or len(layers) == 1):
+            only.alone_on = f"input_{circle}"
+
+
+def all_it_brings(layers):
+    """The one of *layers*, those an input brings, that is all it brings: the
+    only one, or the only one but for those a Map Editor drew there
+    (``isAllItsInputBrings`` in ``utils/autkInput.ts``). None when it brings
+    more."""
+    came = layers if len(layers) == 1 else [layer for layer in layers if not layer.note.get("made")]
+    return came[0] if len(came) == 1 else None
 
 
 def _has_shapes(layer: _Layer) -> bool:
@@ -946,7 +963,12 @@ def _edit_frame(layer: _Layer, edits, key, say, crs=None):
     end (``codec.named_levels_as_columns``)."""
     import pandas as pd
 
-    from utk_curio.sandbox.util.codec import active_geometry_name, is_geospatial_frame, named_levels_as_columns
+    from utk_curio.sandbox.util.codec import (
+        MAP_EDITOR,
+        active_geometry_name,
+        is_geospatial_frame,
+        named_levels_as_columns,
+    )
 
     frame, levels = named_levels_as_columns(layer.frame)
     if key not in frame.columns:
@@ -1096,6 +1118,10 @@ def _edit_frame(layer: _Layer, edits, key, say, crs=None):
     meta = getattr(frame, "metadata", None)
     if isinstance(meta, dict):
         result.__dict__["metadata"] = dict(meta)
+    # And what says the name the node's map shows it by (``_noted``).
+    for told in (stored_inputs._SHOWN_NAME, MAP_EDITOR):
+        if told in vars(layer.frame):
+            result.__dict__[told] = vars(layer.frame)[told]
     return result, {REMOVE: int(removed.sum()), SET: int(changed.sum()), RESTORE: int(restored.sum()), **counts_extra}
 
 
@@ -1312,7 +1338,10 @@ def _shared_workspace(layers):
 def _new_layers(defs, crs_of, workspace=None):
     """The empty layers *defs* name (``new_layers``), each an Autark layer of
     its geometry, in the CRS its drawn features are in (*crs_of*), and in the
-    *workspace* the input's layers share, so the map that reads it draws them."""
+    *workspace* the input's layers share, so the map that reads it draws them,
+    and marked as made by a Map Editor (``codec.MAP_EDITOR``)."""
+    from utk_curio.sandbox.util.codec import MAP_EDITOR
+
     made = []
     for position, spec in enumerate(defs or []):
         if not isinstance(spec, dict) or not isinstance(spec.get("name"), str) or not spec["name"].strip():
@@ -1322,16 +1351,38 @@ def _new_layers(defs, crs_of, workspace=None):
                 f"{_NAME}: new layer {spec['name']} has geometry {spec.get('geometry')!r}; "
                 "it takes Point, LineString or Polygon."
             )
-        fc = {"type": "FeatureCollection", "features": []}
+        fc = {"type": "FeatureCollection", "features": [], "metadata": {MAP_EDITOR: {"made": True}}}
         if crs_of is not None:
             fc["crs"] = crs_of
         made.append(_Layer(name=spec["name"], layer_type=NEW_LAYER_TYPES[spec["geometry"]], fc=fc, workspace=workspace))
     return made
 
 
-def _envelope(layer: _Layer, edited: bool):
+def _noted(value, shown, said=None, note=None):
+    """*value*, which the node hands on as *said*, a geo table with the name
+    *shown* its map shows it by in its ``metadata`` (``codec.MAP_EDITOR``),
+    when that is another name: a map after the node reads the table by it too.
+    With no such name, the one a Map Editor before it said (*note*, else what
+    the table came with), whose mark of a layer drawn there stays as well. A
+    copy, which shares its rows. Any other value as it is."""
+    from utk_curio.sandbox.util.codec import MAP_EDITOR, is_geospatial_frame, map_editor_note
+
+    if not is_geospatial_frame(value):
+        return value
+    note = {**(map_editor_note(vars(value)) if note is None else note), **({"name": shown} if shown else {})}
+    if note.get("name") == said:
+        note.pop("name", None)
+    if not note:
+        return value
+    noted, own = value.copy(deep=False), vars(value).get("metadata")
+    noted.__dict__["metadata"] = {**(own if isinstance(own, dict) else {}), MAP_EDITOR: note}
+    return noted
+
+
+def _envelope(layer: _Layer, edited: bool, shown=None, note=None):
     """A layer as the envelope an Autark node hands it on in: the one it came
-    in when it was not edited."""
+    in when it was not edited. *shown* is the name the node's map shows it by,
+    and *note* what else the run says of a table (:func:`_noted`)."""
     envelope = layer.envelope
     if (
         layer.name
@@ -1358,7 +1409,7 @@ def _envelope(layer: _Layer, edited: bool):
         from utk_curio.sandbox.util.codec import is_geospatial_frame, named_levels_as_columns
         from utk_curio.sandbox.util.parsers import parseOutput
 
-        frame = layer.frame
+        frame = _noted(layer.frame, shown, layer.name, note)
         if is_geospatial_frame(frame):
             # GeoJSON keeps no row labels but by the names the node shows them by.
             frame, _ = named_levels_as_columns(frame)
@@ -1470,7 +1521,13 @@ def _handed_on(value, done: EditedLayers, by_input):
         return layers[0].frame
     keyed = not by_input and input_layers._keyed_layers(value) is not None
     if not keyed and not any(layer.loose for layer in layers):
-        envelopes = [_envelope(layer, id(layer) in edited or layer in made) for layer in [*layers, *made]]
+        # A single table goes on under a name only here, beside new layers: a
+        # map after the node, told so, keeps it in the place it has alone.
+        note = {**layers[0].note, "single": True} if done.single_table and layers[0].name else None
+        envelopes = [
+            _envelope(layer, id(layer) in edited or layer in made, layer.names[0] if by_input else layer.shown, note)
+            for layer in [*layers, *made]
+        ]
         return envelopes[0] if len(envelopes) == 1 and (edited or made) else {"dataType": "outputs", "data": envelopes}
     if keyed or by_input or all(layer.shown for layer in layers):
         named: dict = {}
@@ -1478,12 +1535,24 @@ def _handed_on(value, done: EditedLayers, by_input):
             again = (f"{layer.names[0]}_{n}" for n in itertools.count(1))
             name = next(each for each in itertools.chain(layer.names[:2], again) if each and each not in named)
             if layer.fc is not None:
-                named[name] = input_layers._read(_record(layer), layer.name)
+                named[name] = _noted(input_layers._read(_record(layer), layer.name), layer.shown, name, layer.note)
             else:
                 named[name] = layer.item if layer.frame is None else layer.frame
         return named
     items = [_in_its_place(layer) if id(layer) in edited else layer.item for layer in layers]
     return (tuple if isinstance(value, tuple) and not made else list)([*items, *map(_record, made)])
+
+
+def _as_shown(value):
+    """*value*, what the node hands on, with the name the node's map shows each
+    of its tables by beside the table, where it goes on under none or another
+    (:func:`_noted`)."""
+    if isinstance(value, dict) and input_layers._keyed_layers(value) is not None:
+        return {key: _noted(one, stored_inputs.shown_name(one), str(key)) for key, one in value.items()}
+    if not isinstance(value, (list, tuple)):
+        return _noted(value, stored_inputs.shown_name(value))
+    noted = [_noted(one, stored_inputs.shown_name(one)) for one in value]
+    return value if all(one is came for one, came in zip(noted, value)) else type(value)(noted)
 
 
 def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None, crs=None, by_input=False):
@@ -1503,6 +1572,6 @@ def edit_features(value, edits, key=None, layer=None, keys=None, new_layers=None
         done = edited_layers(
             value, edits, key=key, layer=layer, keys=keys, new_layers=new_layers, crs=crs, by_input=by_input)
         if done.edited or done.made:
-            return _handed_on(value, done, by_input)
+            return _as_shown(_handed_on(value, done, by_input))
     print(f"{_NAME}: {'every edit is switched off' if asked else 'no edits yet'}; the input is handed on as it came.")
-    return _handed_on(value, done, True) if by_input else value
+    return _as_shown(_handed_on(value, done, True) if by_input else value)

@@ -15,8 +15,10 @@
  * one of a tuple's values. It has no columns; a preview keeps its size, its
  * bands and its CRS.
  */
+import { inputTableName } from "../../contracts/autkGrammar";
 import type { CodeLanguage, IndexLevels, InputScope, LayerScope } from "./codeReferences";
 import { isReferenceableColumn, isReferenceableLayer } from "./codeReferences";
+import { namedFrames, namesOf } from "../autkInput";
 import { systemCode } from "../geoCrs";
 import { inputSlotOf, isDataEdge, wiredInputSlots } from "../inputSlots";
 import { readGrammarInput, type GrammarFrame, type GrammarInput } from "../grammarInput";
@@ -43,6 +45,8 @@ export interface InputColumns {
     resettableIndexColumns?: string[];
     /** The named layers it carries, when it carries several. */
     layers?: LayerScope[];
+    /** Whether `input_<k>` names a table on a map beside them (`InputScope.namesOne`). */
+    namesOne?: boolean;
     /** How many values it holds, when it is a tuple: a bundle of values with no names. */
     tuple?: number;
 }
@@ -94,6 +98,7 @@ export function inputScopeFor(
             if (read.indexColumns?.length) scope.indexColumns = read.indexColumns;
             if (read.resettableIndexColumns?.length) scope.resettableIndexColumns = read.resettableIndexColumns;
             if (read.layers) scope.layers = read.layers;
+            if (read.namesOne) scope.namesOne = true;
             if (read.tuple) scope.tuple = read.tuple;
         } else if (value == null || value === "") {
             // Nothing has arrived yet, so there is nothing to read.
@@ -163,7 +168,7 @@ export function columnsOfPreview(preview: InputPreview): InputColumns {
                 ? { name: layer.name, columns: layer.table.columns, dtypes: layer.table.dtypes, ...levelsOf(layer.table) }
                 : { name: layer.name, columns: [], dtypes: {}, raster: true },
         );
-        return { columns: [], dtypes: {}, layers };
+        return { columns: [], dtypes: {}, layers, ...(preview.namesOne ? { namesOne: true } : {}) };
     }
     if (preview.kind === "frame") {
         const { columns, dtypes } = preview.table;
@@ -295,8 +300,9 @@ export type TuplePart = { table: PreviewTable } | { raster: PreviewRaster | null
 export type InputPreview =
     | { kind: "frame"; table: PreviewTable }
     /** Named layers, as an Autark node hands on its tables and rasters, or a
-     * Python node's dict of frames. */
-    | { kind: "layers"; layers: PreviewLayer[] }
+     * Python node's dict of frames; and whether `input_<k>` names a table on a
+     * map beside them (`InputScope.namesOne`). */
+    | { kind: "layers"; layers: PreviewLayer[]; namesOne?: boolean }
     /** A bundle of values with no names, as a Python node's `return a, b` gives:
      * how many values it holds, as the header counts them, and each one. */
     | { kind: "tuple"; size: number; parts: TuplePart[] }
@@ -339,10 +345,11 @@ const isRecord = (value: unknown): value is Record<string, any> =>
  * What *value*, an input's value, holds, from one read of it: the 100-row
  * preview of the artifact it names, or the value itself when it is inline (a
  * Data Pool hands on its rows). Its first rows, its size, and each column over
- * the rows read; of a raster, its size, its bands and its CRS. A failed read
- * throws.
+ * the rows read; of a raster, its size, its bands and its CRS. For an Autark
+ * node (*forMap*), a table a Map Editor handed on goes by the name that
+ * editor's map showed it by too, as the node reads it. A failed read throws.
  */
-export async function readInputPreview(value: unknown): Promise<InputPreview> {
+export async function readInputPreview(value: unknown, forMap = false): Promise<InputPreview> {
     if (value == null || value === "") return { kind: "empty" };
     const declared = isRecord(value) && typeof value.dataType === "string" ? value.dataType : undefined;
     const path = isRecord(value) && typeof value.path === "string" && value.path ? value.path : null;
@@ -367,7 +374,7 @@ export async function readInputPreview(value: unknown): Promise<InputPreview> {
         return envelope;
     };
     const grammar = await readGrammarInput(value, { label: "this input", preview: true, bundles: true, rasters: true, read });
-    return previewOf(grammar, path ? reads.get(path) : value, declared, reads);
+    return previewOf(grammar, path ? reads.get(path) : value, declared, reads, forMap);
 }
 
 /**
@@ -387,13 +394,26 @@ export async function readInputValue(value: unknown): Promise<unknown> {
     return plainOf(path ? await fetchPreviewData(path) : value);
 }
 
+/**
+ * Whether a map reads one table of *frames*, an input's, by that input's own
+ * name, both when the map has no other input (`namesOf`) and when it is one of
+ * several: there, a table with no name of its own, or the only one that no Map
+ * Editor drew.
+ */
+function inputNamesOne(frames: readonly GrammarFrame[]): boolean {
+    return namedFrames(frames).some(({ frame, name }) => namesOf(frame, frames, name).includes(inputTableName(0)))
+        && (frames.some((frame) => !frame.name) || frames.filter((frame) => !frame.mapEditor?.made).length === 1);
+}
+
 function previewOf(
     grammar: GrammarInput,
     envelope: unknown,
     declared: string | undefined,
     reads: Map<string, any>,
+    forMap: boolean,
 ): InputPreview {
-    const frames = grammar.frames;
+    const frames = grammar.frames.map((frame) =>
+        forMap && !frame.name && frame.mapEditor?.name ? { ...frame, name: frame.mapEditor.name } : frame);
     const size = frames.length + (grammar.skipped?.length ?? 0);
     const bundle = declared === "outputs" || frames.length > 1;
     if (bundle && size > 1 && frames.every((frame) => frame.name == null)) {
@@ -406,7 +426,7 @@ function previewOf(
                 const name = frame.name as string;
                 return frame.dataType === "raster" ? { name, raster: rasterOfFrame(frame) } : { name, table: tableOf(frame) };
             });
-        return { kind: "layers", layers };
+        return { kind: "layers", layers, ...(forMap && inputNamesOne(grammar.frames) ? { namesOne: true } : {}) };
     }
     if (frames.length === 1) {
         if (frames[0].dataType !== "raster") return { kind: "frame", table: tableOf(frames[0]) };

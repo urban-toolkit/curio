@@ -37,10 +37,11 @@ hold, pip's behaviour, the wheelhouse's pip settings, a broken library's
 import path and the monitor's histories written now (``monitor-flush``).
 ``discovery-requests`` reads in every process what it asked of the recorded
 Discovery corpus, and ``reset-db`` closes every process's door before it
-deletes, and opens every one after. Users, projects, the shared catalog and the
-package stores are the database and the disk, which every process reads, so
-those routes act once. The scripted model's queues are the dataflow's own
-process's, so ``agent-script`` is sent there by its dataflow's key.
+deletes, and opens every one after. Users, projects, the shared catalog, the
+package stores and the map tiles Curio has downloaded are the database and the
+disk, which every process reads, so those routes act once. The scripted model's
+queues are the dataflow's own process's, so ``agent-script`` is sent there by
+its dataflow's key.
 """
 
 from __future__ import annotations
@@ -315,10 +316,13 @@ def dataset_paths():
         where the browser runs every node as the shared guest.
       * ``dataflow_id`` – optional, forwarded to the catalog listing.
       * ``nodeType``: optional, the node's type, for ``packageModules``.
+      * ``filePath``, ``dataType`` and ``inputSlots``: optional, the node's
+        input as ``/exec`` takes it, on which a photo of map tiles may come in.
 
     Response: ``{"paths": {"<id>": "<absolute path>"}, "formats": {...},
     "collections": {...}, "mediaDir": ..., "models": {...},
-    "modelWeights": {...}, "packageModules": ...}``: ``formats`` as
+    "modelWeights": {...}, "packageModules": ..., "tiles": {...},
+    "tilesRefused": ...}``: ``formats`` as
     ``/processPythonCode`` sends them for ``curio_load_data``, ``collections``
     and ``mediaDir`` as ``resolve_exec_collections`` gives them for
     ``curio_load_collection`` calls, ``models`` as ``node_exec.resolve_models_for``
@@ -326,15 +330,21 @@ def dataset_paths():
     ``modelWeights`` as ``node_exec.resolve_fetched_weights_for`` does for
     them, ``packageModules`` as
     ``node_exec.resolve_package_modules`` does for the node's package, as
-    that user or the shared guest. Ids that do not resolve are simply absent,
+    that user or the shared guest, and ``tiles`` as ``run_tiles.look`` finds and
+    brings them for ``curio_load_tiles`` calls, or ``tilesRefused``, what the
+    node would say instead. Ids that do not resolve are simply absent,
     matching production's fail-open behaviour.
     """
     from flask import g
 
+    from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.discovery.application.exec_collections import (
+        read_account_for,
         resolve_exec_collections,
     )
+    from utk_curio.backend.app.execution import run_starter, run_tiles
     from utk_curio.backend.app.execution.node_exec import (
+        parse_input_slots,
         resolve_dataset_paths,
         resolve_fetched_weights_for,
         resolve_models_for,
@@ -364,9 +374,19 @@ def dataset_paths():
     models = resolve_models_for(code, user_key)
     model_weights = resolve_fetched_weights_for(code, user_key) if models else {}
     package_modules = resolve_package_modules(body.get("nodeType"), user_key, body.get("dataflow_id"))
+
+    def first_row(slot: int):
+        name = run_tiles.stored_on(
+            slot, body.get("filePath"), body.get("dataType"), parse_input_slots(body.get("inputSlots")))
+        return run_tiles.read_first_row(name, session_id=None, account=read_account_for(g.user)) if name else None
+
+    photos = run_tiles.photos_for(g.user, body.get("dataflow_id"), run_starter.of(g.user))
+    with left_out_files.downloading():
+        brought = run_tiles.look(code, first_row=first_row, photos=photos).bring()
     return jsonify({
         "paths": paths, "formats": formats, "collections": collections, "mediaDir": media_dir,
         "models": models, "modelWeights": model_weights, "packageModules": package_modules,
+        "tiles": brought.tiles, "tilesRefused": str(brought.refused) if brought.refused else None,
     }), 200
 
 
@@ -2107,8 +2127,9 @@ def catalog_package():
 
 #: The most a stand-in's files may weigh in all: a tiny model, never real weights.
 _STAND_IN_MAX_BYTES = 128 * 1024 * 1024
-#: The record a plant keeps in the entry folder of what it wrote there, so a
-#: removal takes that alone. A dotfile, which the package's integrity and
+#: The record a plant keeps in the entry folder of what it wrote in the
+#: package, and of the package's own text of each source it wrote another of, so
+#: a removal takes that alone. A dotfile, which the package's integrity and
 #: archives leave out, as they leave out the stamps.
 _PLANTED_RECORD = ".curio-test-planted.json"
 
@@ -2118,13 +2139,22 @@ def _is_relative(rel: object) -> bool:
             and ".." not in rel.split("/"))
 
 
-def _remove_planted(root, entry) -> list[str]:
-    """Take out what a plant put in *entry*, the entry folder of the catalog
-    package in *root*, by its record: each file still as planted, with its
-    stamp, then the record, then each folder the plant made, once it is
-    empty. A file that is no longer as planted, such as one a download put
-    in its place, stays. The files removed, by their path in the entry."""
+def _is_as_planted(folder, rel: str, digest: str) -> bool:
     import hashlib
+
+    target = folder / rel
+    return (_is_relative(rel) and target.is_file() and not target.is_symlink()
+            and hashlib.sha256(target.read_bytes()).hexdigest() == digest)
+
+
+def _remove_planted(root, entry) -> list[str]:
+    """Take out what a plant put in the catalog package in *root*, by the record
+    in its entry folder *entry*: each file still as planted, with its stamp,
+    and each source still as planted, for which the package's own text comes
+    back, with its own ``integrity.json``; then the record, then each folder
+    the plant made, once it is empty. A file or a source that is no longer as
+    planted, such as a file a download put in its place, stays. The files
+    removed, by their path in the entry."""
     import json as _json
 
     from utk_curio.backend.app.packages.domain import model_fetch
@@ -2134,20 +2164,34 @@ def _remove_planted(root, entry) -> list[str]:
         record = _json.loads(record_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return []
-    removed = []
-    for rel, digest in sorted((record.get("files") or {}).items()):
-        target = entry / rel
-        if not _is_relative(rel) or target.is_symlink() or not target.is_file():
-            continue
-        if hashlib.sha256(target.read_bytes()).hexdigest() == digest:
-            model_fetch.discard(target)
-            removed.append(rel)
+    removed = [rel for rel, digest in sorted((record.get("files") or {}).items()) if _is_as_planted(entry, rel, digest)]
+    for rel in removed:
+        model_fetch.discard(entry / rel)
+    sources = record.get("sources") or {}
+    planted = [rel for rel, source in sources.items() if _is_as_planted(root, rel, source["planted"])]
+    for rel in planted:
+        (root / rel).write_bytes(sources[rel]["own"].encode("utf-8"))
+    if planted:
+        (root / "integrity.json").write_bytes(record["integrity"].encode("utf-8"))
     record_path.unlink(missing_ok=True)
     for rel in record.get("folders") or []:
         if _is_relative(rel):
             with contextlib.suppress(OSError):
                 (root / rel).rmdir()
     return removed
+
+
+def _package_digest(root) -> str:
+    """One digest of the package in *root*: of its files, each read, and of its
+    ``integrity.json``. The same before a plant and after its removal, it says
+    that the removal put the package back."""
+    import hashlib
+    import json as _json
+
+    from utk_curio.backend.app.packages.repositories.archive import _build_integrity
+
+    held = [_build_integrity(root), (root / "integrity.json").read_text(encoding="utf-8")]
+    return hashlib.sha256(_json.dumps(held).encode("utf-8")).hexdigest()
 
 
 @testing_bp.route("/fetched-weights", methods=["POST"])
@@ -2158,28 +2202,36 @@ def fetched_weights():
     No CI run holds such weights (SAM 3's are Meta's 3.4 GB) and no test may
     open a socket to download them, so a test of a dataflow that runs such a
     model plants a stand-in, a tiny model with random weights
-    (``tests/_support/tiny_sam3.py``), in the catalog's copy of the package,
-    laid out as ``scripts/fetch_model_weights.py`` leaves the real ones: each
-    file the block lists in its entry folder, readable by every account, and
-    stamped with the digest the block names (``model_fetch.write_stamp``),
-    the stamp being what Curio reads to tell they are in place
-    (``model_fetch.is_stamped``). A node then runs on the stand-in, and the
-    Model Catalog says the weights need no download. The catalog is in the
-    stack's own filesystem, which a pytest process talking to a container
-    cannot write, so it is written here.
+    (``tests/_support/tiny_sam3.py``) or the model's recorded answers
+    (``tests/_support/tile2net_answers/``), in the catalog's copy of the
+    package, laid out as ``scripts/fetch_model_weights.py`` leaves the real
+    ones: each file the block lists in its entry folder, readable by every
+    account, and stamped with the digest the block names
+    (``model_fetch.write_stamp``), the stamp being what Curio reads to tell
+    they are in place (``model_fetch.is_stamped``). Where the package's code
+    checks its weights, or could not read a stand-in for them, the plant writes
+    another text of that source too, and the package's ``integrity.json``
+    after it: an account's copy of the package follows the catalog's. A node
+    then runs on the stand-in, and the Model Catalog says the weights need no
+    download. The catalog is in the stack's own filesystem, which a pytest
+    process talking to a container cannot write, so it is written here.
 
     Body (JSON):
       * ``action``  - ``"plant"`` or ``"remove"``.
       * ``dirName`` - a package of the catalog whose model block has a ``fetch``.
       * ``files``   - plant: ``{path in the entry: base64}``, every file the
         ``fetch`` lists and no other.
+      * ``sources`` - plant, optional: ``{path in the package: text}``, files
+        the package has under ``sources/``.
 
     A plant is refused (409) where ``--model-weights-dir`` names the folder of
     the weights, which stacks share, and where a file the block lists, or its
     stamp, is already in the entry folder: real weights, or a download's,
-    which no plant replaces. It keeps a record of what it wrote, and a
-    ``remove`` takes out that alone (:func:`_remove_planted`); a plant of a
-    package already planted takes the earlier plant out first.
+    which no plant replaces. It keeps a record of what it wrote, with the
+    package's own texts, before it writes any of it, and a ``remove`` takes out
+    that alone (:func:`_remove_planted`); a plant of a package already planted
+    takes the earlier plant out first. A ``remove`` answers ``package`` too, a
+    digest of the package with no plant in it (:func:`_package_digest`).
     """
     import base64 as _base64
     import binascii as _binascii
@@ -2190,6 +2242,7 @@ def fetched_weights():
     from utk_curio.backend.app.packages.domain import model_fetch
     from utk_curio.backend.app.packages.domain.manifest import ManifestError
     from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
+    from utk_curio.backend.app.packages.repositories.archive import refresh_package_integrity
     from utk_curio.backend.app.packages.repositories.catalog_dir import catalog_root as _catalog_root
     from utk_curio.backend.app.packages.repositories.catalog_dir import model_weights_dir
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
@@ -2211,7 +2264,8 @@ def fetched_weights():
         return jsonify({"error": f"{dir_name} is not a model package whose weights a fetch names"}), 400
     entry = root / block.entry
     if action == "remove":
-        return jsonify({"removed": _remove_planted(root, entry), "dirName": dir_name}), 200
+        removed = _remove_planted(root, entry)
+        return jsonify({"removed": removed, "dirName": dir_name, "package": _package_digest(root)}), 200
 
     if model_weights_dir() is not None:
         return jsonify({
@@ -2231,6 +2285,12 @@ def fetched_weights():
             return jsonify({"error": f"{rel!r} is not base64"}), 400
     if sum(len(data) for data in planted.values()) > _STAND_IN_MAX_BYTES:
         return jsonify({"error": "a stand-in is a tiny model, a few files of a few megabytes"}), 400
+    sources = body.get("sources") or {}
+    if not isinstance(sources, dict):
+        return jsonify({"error": "sources must map paths under sources/ to text"}), 400
+    for rel, source in sources.items():
+        if not (_is_relative(rel) and rel.startswith("sources/") and (root / rel).is_file() and isinstance(source, str)):
+            return jsonify({"error": f"{rel!r} is no text for a file {dir_name} has under sources/"}), 400
 
     _remove_planted(root, entry)
     in_place = sorted(
@@ -2251,15 +2311,92 @@ def fetched_weights():
             new.mkdir()
             os.chmod(new, model_fetch.FOLDER_MODE)
             made.append(new.relative_to(root).as_posix())
+    record = {
+        "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in planted.items()},
+        # The deepest first, so each is empty when its turn to go comes.
+        "folders": sorted(made, key=lambda rel: rel.count("/"), reverse=True),
+        "sources": {
+            rel: {"planted": hashlib.sha256(source.encode("utf-8")).hexdigest(),
+                  "own": (root / rel).read_bytes().decode("utf-8")}
+            for rel, source in sources.items()
+        },
+        "integrity": (root / "integrity.json").read_bytes().decode("utf-8"),
+    }
+    (entry / _PLANTED_RECORD).write_text(_json.dumps(record, indent=2), encoding="utf-8")
     for rel, data in planted.items():
         target = entry / rel
         target.write_bytes(data)
         os.chmod(target, model_fetch.FILE_MODE)
         model_fetch.write_stamp(target, listed[rel])
-    record = {
-        "files": {rel: hashlib.sha256(data).hexdigest() for rel, data in planted.items()},
-        # The deepest first, so each is empty when its turn to go comes.
-        "folders": sorted(made, key=lambda rel: rel.count("/"), reverse=True),
-    }
-    (entry / _PLANTED_RECORD).write_text(_json.dumps(record, indent=2), encoding="utf-8")
+    for rel, source in sources.items():
+        (root / rel).write_bytes(source.encode("utf-8"))
+    if sources:
+        refresh_package_integrity(root)
     return jsonify({"planted": dir_name, "files": sorted(listed)}), 200
+
+
+@testing_bp.route("/source-tiles", methods=["POST"])
+def map_tiles_of_a_photo():
+    """Put map tiles of a photo where a run finds those Curio has downloaded, or
+    take them out.
+
+    A node's run downloads the tiles its code asks ``curio_load_tiles`` for,
+    each once for every account (``discovery/infrastructure/tile_store.py``),
+    and one that is there is not asked for again. No test asks a photo's
+    service, so a test of a dataflow whose node reads a photo puts its tiles
+    there first. They are in the stack's own filesystem, which a pytest process
+    talking to a container cannot write, so they are written here.
+
+    Body (JSON):
+      * ``action``   - ``"plant"`` or ``"remove"``.
+      * ``source``   - the photo's source, by its folder in ``discovery/``.
+      * ``resource`` - the photo, by its id in that source.
+      * ``tiles``    - plant: ``{tile id: base64}``, each tile's picture;
+        remove: the ids.
+
+    Both first delete what is there of those tiles, so a run reads the pictures
+    a plant sent, and after a removal it finds none of them. ``there`` says how
+    many of them are there in the end.
+    """
+    import base64 as _base64
+
+    from utk_curio.backend.app.discovery.application.catalog import DiscoveryCatalog
+    from utk_curio.backend.app.discovery.domain.errors import SourceNotFound
+    from utk_curio.backend.app.discovery.domain.request_form import request_digest
+    from utk_curio.backend.app.discovery.infrastructure import tile_store
+    from utk_curio.backend.app.discovery.providers.request import NoTile, check_tile
+    from utk_curio.common.tile_grid import tile_of_id
+
+    body = request.get_json(silent=True) or {}
+    action, asked = body.get("action"), body.get("tiles")
+    if action not in ("plant", "remove"):
+        return jsonify({"error": "action must be 'plant' or 'remove'"}), 400
+    if not isinstance(asked, dict if action == "plant" else list) or not asked:
+        return jsonify({"error": "tiles must map tile ids to base64, or list the ids to remove"}), 400
+    try:
+        manifest = DiscoveryCatalog().get_manifest(str(body.get("source")))
+    except SourceNotFound as unknown:
+        return jsonify({"error": str(unknown)}), 404
+    photo = manifest.resource(body.get("resource"))
+    if photo is None or photo.request is None:
+        return jsonify({"error": f"{manifest.dir_name} has no photo of map tiles {body.get('resource')!r}"}), 400
+    tiles, pictures = [], {}
+    for tile_id in asked:
+        try:
+            tile = tile_of_id(tile_id)
+            if not photo.request.tile.offers(tile):
+                raise ValueError(f"{manifest.name} has no such tile")
+            if action == "plant":
+                picture = _base64.b64decode(asked[tile_id], validate=True)
+                pictures[tile] = picture, check_tile(picture, size=photo.request.tile.size, source=manifest.name)
+        except (TypeError, ValueError, NoTile) as wrong:
+            return jsonify({"error": f"tile {tile_id!r}: {wrong}"}), 400
+        tiles.append(tile)
+
+    digest = request_digest(manifest.provider.base_url, photo.request)
+    for tile in tiles:
+        while (path := tile_store.file_of(digest, tile)) is not None:
+            path.unlink()
+    for tile, (picture, ext) in pictures.items():
+        tile_store.keep(digest, tile, picture, ext)
+    return jsonify({"there": len(tile_store.held(digest, tiles))}), 200

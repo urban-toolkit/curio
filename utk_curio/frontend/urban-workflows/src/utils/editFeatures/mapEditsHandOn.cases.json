@@ -1,5 +1,5 @@
 {
-  "description": "What a Map Editor node hands on of an input of several layers, rasters and values, read by Jest (tests/utils/mapEditsHandOn.test.ts, through editedOutput in mapEditsPreview.ts, which the map the node feeds draws before Commit edits) and by pytest (utk_curio/sandbox/tests/test_feature_edits_cases.py, through curio_edit_features), so the map and a run hand on the same layers in the same places. `inputs`: what each circle of the node brings, a dict, a tuple or a list a Python node returns, or one thing by itself: `table` (two lines whose id is 1 and 2), `table in east` (the same, in Autark's workspace `east`), `rows` (a table with no shapes), `raster` or a number. `edits` and `newLayers`: the node's, on the id column `id`. `handsOn`: what the node hands on, in order: each layer's `kind`, its `name` when it goes on under one, its `workspace` when it is not the default one, and the ids a table is left with; null for the place of a number.",
+  "description": "What a Map Editor node hands on of an input of several layers, rasters and values, read by Jest (tests/utils/mapEditsHandOn.test.ts, through editedOutput in mapEditsPreview.ts, which the map the node feeds draws before Commit edits) and by pytest (utk_curio/sandbox/tests/test_feature_edits_cases.py, through curio_edit_features), so the map and a run hand on the same layers in the same places. `inputs`: what each circle of the node brings, a dict, a tuple or a list a Python node returns, or one thing by itself: `table` (two lines whose id is 1 and 2), `table in east` (the same, in Autark's workspace `east`), `rows` (a table with no shapes), `raster` or a number. `edits` and `newLayers`: the node's, on the id column `id`. `handsOn`: what the node hands on, in order: each layer's `kind`, its `name` when it goes on under one, its `workspace` when it is not the default one, the ids a table is left with, and `made` for a layer the node made; null for the place of a number. `input_1`, where a case has it: what a map whose second input the node feeds reads by that name, before Commit edits and after a run: a table's ids, `raster`, or null when nothing goes by it.",
   "cases": [
     {
       "name": "a table of a dict is edited by its key, and the number and the raster after it stay in their places",
@@ -42,15 +42,51 @@
       "handsOn": [
         { "name": "roads", "workspace": "east", "kind": "table", "ids": [1, 2] },
         { "name": "dem", "kind": "raster" },
-        { "name": "findings", "workspace": "east", "kind": "table", "ids": ["n1"] }
-      ]
+        { "name": "findings", "workspace": "east", "kind": "table", "ids": ["n1"], "made": true }
+      ],
+      "input_1": null
     },
     {
       "name": "a raster by itself takes a new layer after it",
       "inputs": ["raster"],
       "newLayers": [{ "name": "sketch", "geometry": "Point" }],
       "edits": [{ "op": "add", "layer": "sketch", "id": "n1", "geometry": { "type": "Point", "coordinates": [0, 0] } }],
-      "handsOn": [{ "kind": "raster" }, { "name": "sketch", "kind": "table", "ids": ["n1"] }]
+      "handsOn": [{ "kind": "raster" }, { "name": "sketch", "kind": "table", "ids": ["n1"], "made": true }],
+      "input_1": "raster"
+    },
+    {
+      "name": "a table by itself, of any name, keeps its input's name beside a new layer",
+      "inputs": [{ "dict": { "roads": "table" } }],
+      "newLayers": [{ "name": "findings", "geometry": "Point" }],
+      "edits": [{ "op": "add", "layer": "findings", "id": "n1", "geometry": { "type": "Point", "coordinates": [0, 0] } }],
+      "handsOn": [
+        { "name": "roads", "kind": "table", "ids": [1, 2] },
+        { "name": "findings", "kind": "table", "ids": ["n1"], "made": true }
+      ],
+      "input_1": [1, 2]
+    },
+    {
+      "name": "a raster by itself, of any name, keeps its input's name beside a new layer",
+      "inputs": [{ "dict": { "dem": "raster" } }],
+      "newLayers": [{ "name": "sketch", "geometry": "Point" }],
+      "edits": [{ "op": "add", "layer": "sketch", "id": "n1", "geometry": { "type": "Point", "coordinates": [0, 0] } }],
+      "handsOn": [
+        { "name": "dem", "kind": "raster" },
+        { "name": "sketch", "kind": "table", "ids": ["n1"], "made": true }
+      ],
+      "input_1": "raster"
+    },
+    {
+      "name": "of two tables beside a new layer, neither has its input's name",
+      "inputs": [{ "dict": { "roads": "table", "paths": "table" } }],
+      "newLayers": [{ "name": "findings", "geometry": "Point" }],
+      "edits": [{ "op": "add", "layer": "findings", "id": "n1", "geometry": { "type": "Point", "coordinates": [0, 0] } }],
+      "handsOn": [
+        { "name": "roads", "kind": "table", "ids": [1, 2] },
+        { "name": "paths", "kind": "table", "ids": [1, 2] },
+        { "name": "findings", "kind": "table", "ids": ["n1"], "made": true }
+      ],
+      "input_1": null
     },
     {
       "name": "of several circles, each layer and raster goes on under the name the map gives it by its circle",
@@ -60,6 +96,16 @@
         { "name": "input_0", "kind": "raster" },
         { "name": "input_0_1", "kind": "table", "ids": [2] },
         { "name": "input_1", "kind": "raster" }
+      ]
+    },
+    {
+      "name": "a dict whose keys are numbers goes on in the order a page reads them in",
+      "inputs": [{ "dict": { "10": "table", "9": "table", "dem": "raster" } }],
+      "edits": [{ "op": "remove", "layer": "10", "ids": [1] }],
+      "handsOn": [
+        { "name": "9", "kind": "table", "ids": [1, 2] },
+        { "name": "10", "kind": "table", "ids": [2] },
+        { "name": "dem", "kind": "raster" }
       ]
     }
   ]
