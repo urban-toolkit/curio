@@ -3273,15 +3273,15 @@ the end of {line} that can move is {metres} m from {to}, past the tolerance of {
 
 ## network-fix.mended
 
-That mended {mended} places: the {found} the check found, and {came_up} that came up as the fixes changed the lines.
+That mended {mended} places: the {found} of these kinds that the check found, and {came_up} that came up as the fixes changed the lines.
 
 ## network-fix.mended-found
 
-That mended {mended} of the {places} the check found.
+That mended {mended} of the {places} of these kinds that the check found.
 
 ## network-fix.mended-all
 
-That mended the {places} the check found.
+That mended the {places} of these kinds that the check found.
 
 ## network-fix.needed-none
 
