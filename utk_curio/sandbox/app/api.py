@@ -1699,9 +1699,9 @@ def exec():
     package_modules = package_modules_util.shape(request.json.get('package_modules'))
     # {name: {path or session, dataType}}: the inputs that are saved outputs of
     # the run's dataflow, with the file its owner's store holds, or outputs its
-    # owner's runs kept, with the kept session that made them, resolved by the
-    # backend like dataset_paths. Read so when the store has no row for them
-    # that this session may read.
+    # runs kept, with the kept session that made them, resolved by the backend
+    # like dataset_paths. Read so when the store has no row for them that this
+    # session may read.
     saved_paths = shape_saved_paths(request.json.get('saved_paths'))
     # The key /stop ends the run by, for a run that can be stopped.
     stop_key = _stop_key(request.json.get('stop_key'))

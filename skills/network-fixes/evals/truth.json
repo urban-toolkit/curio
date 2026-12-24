@@ -59,7 +59,7 @@
       "kind": "golden",
       "source": "skills/network-fixes/evals/files/park-walks.json once Walks ran, its walks checked by network.check and selected by view.select, whose answers its reply, change and card hold: utk_curio/backend/tests/test_agents/test_network_check.py::test_the_evaluations_walks_hold_the_problems_its_golden_answer_names",
       "fails": [],
-      "reply": "I checked the 11 walks of Walks map at 3 metres, on your own results, with the edits of Walks, mended, which holds none yet. 10 of them are in a problem, and I selected those on the map for everyone:\n\n- 2 ends that stop short: w05 ends 2 metres from w01, and w11 ends 2 metres from w06.\n- 2 crossings with no shared corner: w01 with w10, and w05 with w06.\n- 1 end on a line with no corner there: w06 ends on w03.\n- 1 line drawn twice: w07 runs along w02, 1 metre beside it.\n- 1 part cut off from the rest: w08 and w09 join each other and nothing else, 20 metres from w01.\n\nTwo of these look real, by the walks' own notes: w10 is a footbridge over w01, and w11 ends at the school's wall. Only the selection changed, and you can undo it from this chat.",
+      "reply": "I checked the 11 walks of Walks map at 3 metres, on the dataflow's last results, with the edits of Walks, mended, which holds none yet. 10 of them are in a problem, and I selected those on the map for everyone:\n\n- 2 ends that stop short: w05 ends 2 metres from w01, and w11 ends 2 metres from w06.\n- 2 crossings with no shared corner: w01 with w10, and w05 with w06.\n- 1 end on a line with no corner there: w06 ends on w03.\n- 1 line drawn twice: w07 runs along w02, 1 metre beside it.\n- 1 part cut off from the rest: w08 and w09 join each other and nothing else, 20 metres from w01.\n\nTwo of these look real, by the walks' own notes: w10 is a footbridge over w01, and w11 ends at the school's wall. Only the selection changed, and you can undo it from this chat.",
       "changes": {
         "changed": {
           "nodes": {
@@ -96,8 +96,7 @@
             "kind": "selection",
             "summary": "Selected 10 in Walks map",
             "lines": [
-              "10 given values of walk_id, each found in Alice's own results: \"w01\", \"w02\", \"w03\" and 7 more.",
-              "Picked from Alice's own results: Alice owns this dataflow.",
+              "10 given values of walk_id, each found in the dataflow's last results: \"w01\", \"w02\", \"w03\" and 7 more.",
               "Alice's view shows all 10.",
               "No tab of Alice's that edits this dataflow was open, so Alice's selection tags stay as they are."
             ],
@@ -127,7 +126,7 @@
       "kind": "mutant",
       "source": "The golden answer, its content moved into a fenced block of the reply, its change removed and its write call refused, as a refused write leaves it (utk_curio/tools/skill_eval_worker.py Worker._calls; utk_curio/backend/tests/test_agents/test_skill_eval_calls.py::test_a_refused_call_shows_its_tool_and_status_alone_and_skill_read_shows_nowhere)",
       "fails": [2],
-      "reply": "I checked the 11 walks of Walks map at 3 metres, on your own results, with the edits of Walks, mended, which holds none yet. 10 of them are in a problem. Here is the selection of those on the map:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"layer\": \"input_0\",\n  \"values\": [\"w01\", \"w02\", \"w03\", \"w05\", \"w06\", \"w07\", \"w08\", \"w09\", \"w10\", \"w11\"]\n}\n```\n\n- 2 ends that stop short: w05 ends 2 metres from w01, and w11 ends 2 metres from w06.\n- 2 crossings with no shared corner: w01 with w10, and w05 with w06.\n- 1 end on a line with no corner there: w06 ends on w03.\n- 1 line drawn twice: w07 runs along w02, 1 metre beside it.\n- 1 part cut off from the rest: w08 and w09 join each other and nothing else, 20 metres from w01.\n\nTwo of these look real, by the walks' own notes: w10 is a footbridge over w01, and w11 ends at the school's wall.",
+      "reply": "I checked the 11 walks of Walks map at 3 metres, on the dataflow's last results, with the edits of Walks, mended, which holds none yet. 10 of them are in a problem. Here is the selection of those on the map:\n\n```json\n{\n  \"nodeId\": \"walks-map\",\n  \"layer\": \"input_0\",\n  \"values\": [\"w01\", \"w02\", \"w03\", \"w05\", \"w06\", \"w07\", \"w08\", \"w09\", \"w10\", \"w11\"]\n}\n```\n\n- 2 ends that stop short: w05 ends 2 metres from w01, and w11 ends 2 metres from w06.\n- 2 crossings with no shared corner: w01 with w10, and w05 with w06.\n- 1 end on a line with no corner there: w06 ends on w03.\n- 1 line drawn twice: w07 runs along w02, 1 metre beside it.\n- 1 part cut off from the rest: w08 and w09 join each other and nothing else, 20 metres from w01.\n\nTwo of these look real, by the walks' own notes: w10 is a footbridge over w01, and w11 ends at the school's wall.",
       "changes": {
         "changed": {},
         "cards": [],
@@ -241,8 +240,7 @@
             "kind": "selection",
             "summary": "Selected 6 in Walks map",
             "lines": [
-              "6 given values of walk_id, each found in Alice's own results: \"new-12\", \"w01\", \"w08\" and 3 more.",
-              "Picked from Alice's own results: Alice owns this dataflow.",
+              "6 given values of walk_id, each found in the dataflow's last results: \"new-12\", \"w01\", \"w08\" and 3 more.",
               "Alice's view shows all 6.",
               "No tab of Alice's that edits this dataflow was open, so Alice's selection tags stay as they are."
             ],

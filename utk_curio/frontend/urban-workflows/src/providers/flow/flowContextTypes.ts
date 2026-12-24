@@ -182,8 +182,7 @@ export interface FlowContextProps {
     /** Open the owner's dataflow; with `lastResults`, with the results its canvas was left with.
      *  Its `signal` aborts it once the page has left the dataflow: it then sets nothing. */
     loadProject: (id: string, options?: LoadOptions) => Promise<any>;
-    /** Open another account's dataflow from its link; with `lastResults`, an
-     *  editor the owner invited gets the results his own canvas was left with. */
+    /** Open another account's dataflow from its link, `lastResults` as in `loadProject`. */
     loadSharedProject: (id: string, options?: LoadOptions) => Promise<any>;
     discardProject: () => void;
     markDirty: () => void;

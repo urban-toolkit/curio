@@ -1741,8 +1741,8 @@ def shape_saved_paths(raw):
     """``{name: {"path" or "session", "dataType"}}`` from a request: the
     inputs of the run's dataflow that the backend resolved for it
     (``execution/node_exec``). A saved output names the file its owner's store
-    holds (``path``). An output the owner's runs kept, named as the input of a
-    run that is not kept, names the kept session that made it (``session``),
+    holds (``path``). An output the dataflow's runs kept, named as the input of
+    a run that is not kept, names the kept session that made it (``session``),
     which the run's own session cannot read (``common/kept_sessions.py``).
     Anything else is dropped, a session that is not a kept one among them."""
     if not isinstance(raw, dict):
@@ -1763,9 +1763,9 @@ def shape_saved_paths(raw):
 
 def load_artifact(art_id, session_id=None, saved_paths=None):
     """An artifact by id: the store first, then, for a saved output of the
-    run's dataflow, the file its owner's store holds, or, for an output the
-    owner's runs kept, the store under the kept session that made it
-    (*saved_paths*, see :func:`shape_saved_paths`).
+    run's dataflow, the file its owner's store holds, or, for an output its
+    runs kept, the store under the kept session that made it (*saved_paths*,
+    see :func:`shape_saved_paths`).
 
     The one rule every reader of a saved output follows, ``/get`` and node
     inputs alike (#407, #408). The store is session-tagged, so after a reopen
@@ -1810,7 +1810,7 @@ def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     a saved output's first bytes and a Parquet file's key alone, with no
     value read: a row of such a kind (:data:`_ROW_READS`), or one that a
     tuple, list or dict of outputs holds, at any depth
-    (:func:`load_from_duckdb`); else the rows of an output the owner's runs
+    (:func:`load_from_duckdb`); else the rows of an output the dataflow's runs
     kept, under the tag the kept run gave them, or a saved output whose file
     is a bundle's ``bundle.json`` or holds such a kind
     (:func:`saved_output_kind`). An output neither has holds none: reading

@@ -11,8 +11,9 @@ The dataflow's owner runs it, and so does an editor the owner invited
 (``projects/access.agents_role``, as the dataflow's agents ask it). Either
 way the dataflow is read from its owner's store. An editor's run is the
 editor's: its record, the cap on the editor's runs at once, and its steps,
-which run as the editor's Play does, their outputs kept as his
-(``execution/node_exec._kept_run``). Only the owner's run records its
+which run as the editor's Play does. Their outputs are the dataflow's results,
+as the owner's are (``execution/node_exec._kept_run``): each one's run reuses
+what the others' made. Only the owner's run records its
 outputs in the dataflow. The owner sees every run of her dataflow, whoever
 started it, and stops any of them; an editor sees and stops his own.
 
@@ -518,7 +519,7 @@ def _run_thread(
     *user_key* is the store key of the dataflow's owner, whose packages say
     what each node's template declares. With *records_outputs*, the owner's run, an output is recorded
     in the dataflow as ``save_policy`` says; an invited editor's run records
-    none, its outputs staying in the editor's session as their Play's do.
+    none, as their Play does not.
 
     The run counts once in the monitor's Usage tab (``monitor/usage.py``'s
     ``run``), from its start to its end: as it finishes, failed when it ends
@@ -549,9 +550,9 @@ def _run_thread(
     cancelled = jobs.cancel_flag(run_id)
     # The nodes the run was asked for (a Play's node, an automatic run's)
     # always run. Every other step asks what a dashboard viewer's step asks
-    # (``viewer._run_events``): whether the runs of its maker, the owner or the
-    # editor who started it, kept an output of its node under its key.
-    maker = kept.MADE_BY_OWNER if records_outputs else kept.MADE_BY_EDITOR
+    # (``viewer._run_events``): whether a run of the dataflow, the owner's or
+    # an editor's, kept an output of its node under its key.
+    maker = kept.MADE_BY_OWNER if records_outputs else kept.account_private(user_id)
     reuse_packages: dict = {}
     # What each step's run read, by the output it made (step 5.11): a step
     # reads what the steps before it made, which an editor's run journals
@@ -560,7 +561,7 @@ def _run_thread(
     reads_by_output: dict = {}
 
     def kept_answer(user, step, code, input_ref, node_run):
-        """The step's answer from what its maker's runs kept under its key,
+        """The step's answer from what the dataflow's runs kept under its key,
         built as a dashboard viewer's step builds it, or None when it runs."""
         if step.node_id in (plan.target_node_id, *plan.target_node_ids):
             return None
@@ -568,17 +569,20 @@ def _run_thread(
             # An input that holds a value of its own keys none of it.
             if kept.holds_inline(node_run.input):
                 return None
-            if "key" not in reuse_packages:
+            if "of" not in reuse_packages:
                 runner = _user_dir_key(user)
-                reuse_packages["key"] = kept.packages_key(user_key or runner, runner)
+                reuse_packages["of"] = (
+                    kept.packages_fingerprint(user_key or runner), runner,
+                    node_exec.owners_packages_for(user, project_id),
+                )
+            owners, *own = reuse_packages["of"]
             call = kept.step_call(plan, step, code, input_ref)
+            packages = kept.packages_key(owners, kept.own_packages(f"{step.node_type} {call.code}", *own))
             key = kept.call_key(
-                call, packages=reuse_packages["key"], node_type=step.node_type,
+                call, packages=packages, node_type=step.node_type,
                 datasets=kept.datasets_read(call.code, project_id, user),
             )
-            reply = kept.kept_reply(
-                project_id, key, kept.reader_of(maker, user_id), made_by=maker, node_id=step.node_id,
-            )
+            reply = kept.kept_reply(project_id, key, maker, node_id=step.node_id)
             if reply is None:
                 return None
             return node_exec.answer_from_kept(user, node_run, reply, language=call.engine)
@@ -754,7 +758,7 @@ def _record_step(run_id, step, payload, runtime_journal) -> None:
     output = payload.get("output") or {}
     reply = payload.get("reply") or {}
     installed = reply.get("installedDataset") if isinstance(reply.get("installedDataset"), dict) else {}
-    # A step that answered with what its maker's runs kept ran nothing.
+    # A step that answered with what the dataflow's runs kept ran nothing.
     reused = reply.get("reused") if isinstance(reply.get("reused"), dict) else {}
     fields = {
         "status": payload["status"],

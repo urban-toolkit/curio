@@ -21,7 +21,7 @@ export function triesFootnote(now: string | null): string {
 
 /** What a check whose failing rows the card leaves out says in their place. */
 export function rowsLeftOutWords(asker: string): string {
-  return `The rows are left out: they are ${asker}'s own results, and everyone in this dataflow sees this chat.`;
+  return `The rows are left out: only ${asker} sees this result, and everyone in this dataflow sees this chat.`;
 }
 
 /** What a node the report could not check says. */

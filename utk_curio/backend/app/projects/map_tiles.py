@@ -202,7 +202,8 @@ class Files:
 class Reader:
     """Whose raster collections a table's files are read from: those the
     account *account_id* reads, its own and those listed by *through*, a
-    dataflow it owns or was invited to edit. For a hosted guest, *guest* names
+    dataflow it owns or was invited to edit, None for one it only watches. For
+    a hosted guest, *guest* names
     the visitor (``visitor_copies.visitor_of``), since every guest has one
     account: what another guest added is not found. A link's tiles ask with
     the same three, so they find what its page found. A lookup that fails, as
@@ -329,12 +330,14 @@ def on_a_canvas(user, project_id: str, asked: Asked, *, sign_in: Optional[str]) 
     """The link to *asked* on the canvas of the dataflow *project_id*, for
     *user*, signed in as *sign_in*: opened as their canvas reads it
     (``output_reads.output_read``), and the files of a raster collection as
-    they read them through the dataflow. Someone who may open the dataflow but
-    not those files gets them where everyone does: as a card of its dashboard
-    that reads the same table shows them (:func:`_a_cards`). A photo that
-    comes as map tiles has no such files, so they get it as its owner reads
-    it, when the dataflow lists it (``photo_tiles.listed_photos``). None while
-    the source is prepared."""
+    they read them through the dataflow. A result of the dataflow, saved or
+    its nodes' last, is for whoever opens the dataflow, so for someone who
+    does not read those files they are read as its owner reads them, as a card
+    of its dashboard shows them to everyone (:func:`_a_cards`); what a run of
+    their own made is not, and draws only what they read. A photo that comes as
+    map tiles has no such files, so they get it as its owner reads it, when
+    the dataflow lists it (``photo_tiles.listed_photos``). None while the
+    source is prepared."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.models import Project
 
@@ -348,25 +351,14 @@ def on_a_canvas(user, project_id: str, asked: Asked, *, sign_in: Optional[str]) 
     opening = Opening(asked, read.session, read.saved_path, tuple(read.owners), visitor=guest is not None)
     edits = guest is None and access.agents_role(user, project) in access.EDIT_ROLES
     reader = Reader(user.id, project_id if edits else None, guest)
-    account = output_reads.reader_account(user, project_id)
+    account = output_reads.reader_account(user, project_id, read)
     owns_it = project is None or project.user_id == user.id
     try:
         return _an_accounts(opening, reader, page, account=account, whole=not owns_it)
     except NotTheirs:
-        output = _shown_to_everyone(project_id, asked)
-    return _a_cards(output, asked, page, visitor=guest is not None)
-
-
-def _shown_to_everyone(project_id: str, asked: Asked) -> "services.CardOutput":
-    """*asked* as a card of *project_id*'s dashboard shows it to everyone who
-    opens it. Raises :class:`NotTheirs` when none does."""
-    try:
-        output = services.card_output(project_id, asked.file_name)
-    except NotFoundError:
-        raise NotTheirs() from None
-    if output.private:
-        raise NotTheirs()
-    return output
+        if read.private or not (read.last or read.saved_path):
+            raise
+    return _an_accounts(opening, Reader.owner_of(project_id), page, account=account, whole=False)
 
 
 def on_an_unsaved_canvas(user, asked: Asked, *, sign_in: Optional[str]) -> Optional[dict]:
@@ -406,10 +398,12 @@ def _an_accounts(
     (``photo_tiles.listed_photos``). A raster that reads other files than its
     own may read those of the dataflow's owner for an editor (*opening*'s
     ``owners``): its link names the editor's account, and draws while they
-    edit the dataflow."""
+    edit the dataflow. For someone who does not, only a result of the dataflow
+    reads another's files (``output_reads.output_read``), and its link names
+    nobody."""
     said = _opened(opening, account=account)
     if said["state"] != "collections":
-        as_an_editor = bool(opening.owners) and not said.get("oneFile")
+        as_an_editor = bool(opening.owners) and not said.get("oneFile") and reader.through is not None
         return _link(said, page, visitor=opening.visitor, reader=reader if as_an_editor else None)
     files = reader.files(said["collections"])
     found = files.found
@@ -433,18 +427,19 @@ def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor
     table made for one page alone holds what that page sent, and may name any
     collection of the owner's, so it opens none."""
     from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.app.runs import viewer
+    from utk_curio.backend.app.runs.viewer_routes import _reader_of
     from utk_curio.backend.app.users.dependencies import get_current_user
 
     entry, project_id = output.entry, output.project_id
-    account = (
-        viewer.page_reader(project_id, entry.project_id) if entry is not None
-        else read_account(output.owner, dataflow_id=project_id, viewers_step=True)
+    read_for = (
+        _reader_of(project_id, entry) if entry is not None
+        else {"account": read_account(output.owner, dataflow_id=project_id, viewers_step=True), "owners": ()}
     )
+    account = read_for["account"]
     saved = services.saved_output_of(project_id, asked.file_name) if entry is None else None
     opening = Opening(
         asked, entry.session_id if entry is not None else None,
-        str(saved.path) if saved is not None else None, visitor=visitor,
+        str(saved.path) if saved is not None else None, tuple(read_for["owners"]), visitor=visitor,
     )
     said = _opened(opening, account=account)
     reader = files = None

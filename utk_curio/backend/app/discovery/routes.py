@@ -92,14 +92,15 @@ def _icon_path(manifest: DiscoverySourceManifest):
     return candidate
 
 
-def _service(dataflow_id: str | None = None) -> DiscoveryService:
+def _service(dataflow_id: str | None = None, *, to_show: bool = False) -> DiscoveryService:
     """The per-request service, carrying who is asking.
 
     The user is needed for two things and nothing else: the per-source rate
     limit is per account, and a portal token is an account credential. Both
     come from ``g.user``, which ``@require_auth`` has already resolved.
     *dataflow_id*, for a read of a collection's files, is the dataflow the
-    caller reads it through (``DiscoveryService.collection``).
+    caller reads it through (``DiscoveryService.collection``), and *to_show*
+    is for a route that shows one of them to whoever opens it.
     """
     from utk_curio.backend.app.projects.services import _user_dir_key
 
@@ -109,6 +110,7 @@ def _service(dataflow_id: str | None = None) -> DiscoveryService:
         user=user,
         icon_url_for=_icon_url_for,
         dataflow_id=dataflow_id,
+        to_show=to_show,
     )
 
 

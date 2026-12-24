@@ -1,8 +1,8 @@
 /**
  * What a dataflow opens with. A canvas asks for the results it was left with
- * (`GET /api/projects/<id>?results=last`, `runs/reopen.py`): each node its
- * owner's runs ran shows its last kept result, and the load builds those nodes
- * as having run, told which results something changed since. Its last run on
+ * (`GET /api/projects/<id>?results=last`, `runs/reopen.py`): each node shows
+ * its last kept result, whoever ran it, and the load builds those nodes as
+ * having run, told which results something changed since. Its last run on
  * the server is then followed only if it still goes or waits for a tab. A
  * dashboard opens with what was saved, and its viewers' runs.
  */

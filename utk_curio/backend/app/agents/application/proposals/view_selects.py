@@ -17,9 +17,9 @@ has written is one when a photo reaches its input, whose one row is read.
 
 The values come from the call (``values``), or from a condition read on the
 view's data (``where``, ``top``) by the sandbox's read ``output.match``
-(``projects/output_reads.output_match``). Which data: the asker's own results
-when the dataflow's owner reads every dataset they read, else the dataflow's
-saved output (``node_outputs.for_everyone``); with neither, nothing changes.
+(``projects/output_reads.output_match``). Which data: the dataflow's last
+results, whoever ran them, else its saved output
+(``node_outputs.for_everyone``); with neither, nothing changes.
 ``values`` are checked against the same data. A view whose data only a browser
 holds takes ``values`` alone, from the owner's agent, and they are not
 counted.
@@ -70,9 +70,9 @@ ORDERS = ("largest", "smallest")
 MOST = shared_selections.MAX_VALUES
 #: How many of a selection's values a line names.
 NAMED = 3
-#: Where the values come from: the asker's own results, the dataflow's
-#: saved output, or the call alone, for a view whose data only a browser holds.
-OWN, SAVED, UNCHECKED = "own", "saved", "unchecked"
+#: Where the values come from: the dataflow's last results, its saved output,
+#: or the call alone, for a view whose data only a browser holds.
+LAST, SAVED, UNCHECKED = "last", "saved", "unchecked"
 #: The keys of a Vega-Lite spec that hold the specs of its views.
 _VEGA_NESTS = ("layer", "concat", "hconcat", "vconcat", "spec")
 #: The canvas mutation a selection's landing and its Undo note.
@@ -134,8 +134,8 @@ class _View:
 
 @dataclass(frozen=True)
 class _Source:
-    """The data a selection's values come from (:data:`OWN`, :data:`SAVED` or
-    :data:`UNCHECKED`): but for the last, the stored outputs *found* for
+    """The data a selection's values come from (:data:`LAST`, :data:`SAVED` or
+    :data:`UNCHECKED`): but for the last of these, the stored outputs *found* for
     everyone (``node_outputs.ForEveryone``), none held with *kind* None, and
     the sandbox's answer to a match on those held, ``match(held, ask)``."""
 
@@ -424,18 +424,15 @@ def _stored(user_key: str, project_id: str, spec: dict, workflow, node_id: str, 
     def match(held, ask):
         return output_reads.output_match(held.reads[0], ask, account=output_reads.reader_account(asker, held.dataflow))
 
-    found = node_outputs.for_everyone(who, user_key, output_for, names_of)
+    found = node_outputs.for_everyone(who, output_for, names_of)
     return view, _Source(found.kind, found, match)
 
 
 def _no_rows(found: node_outputs.ForEveryone, view: _View, who: dict) -> str:
     """Why no stored rows are read for everyone, *found* holding none."""
-    if found.why == "unknown":
-        return agent_text.message("view-select.own-unknown-no-saved", name=who["name"], view=view.name,
+    if found.private is not None:
+        return agent_text.message("view-select.private-no-saved", name=who["name"], view=view.name,
                                   owner=who["owner_name"])
-    if found.why == "unreadable":
-        return agent_text.message("view-select.own-unreadable-no-saved", name=who["name"], view=view.name,
-                                  datasets=_named(list(found.datasets)), owner=who["owner_name"])
     return agent_text.message("view-select.no-data", view=view.name)
 
 
@@ -455,19 +452,17 @@ def _named(values: list, total: Optional[int] = None) -> str:
     return agent_text.message("view-select.and-more", values=shown, more=f"{more:,}")
 
 
-def _source_words(source: _Source, who: dict) -> str:
-    if source.kind == OWN:
-        return agent_text.message("view-select.source-own", name=who["name"])
-    return agent_text.message("view-select.source-saved")
+def _source_words(source: _Source) -> str:
+    return agent_text.message("view-select.source-last" if source.kind == LAST else "view-select.source-saved")
 
 
-def _picked(way: _Way, view: _View, values: list, source: _Source, who: dict) -> str:
+def _picked(way: _Way, view: _View, values: list, source: _Source) -> str:
     """The line that says what was selected, from which data."""
     named = _named(values)
     if source.kind == UNCHECKED:
         return agent_text.message("view-select.picked-unchecked", count=f"{len(values):,}", field=view.field,
                                   values=named, view=view.name)
-    words = _source_words(source, who)
+    words = _source_words(source)
     if way.mode == "where":
         given = way.given["value"]
         shown = f"({_named(given)})" if way.given["op"] == "in" else _shown_value(given)
@@ -512,23 +507,6 @@ def _tied(way: _Way, view: _View, values: list, tie: dict) -> Optional[str]:
     return f"{line} {then}"
 
 
-def _why(source: _Source, who: dict) -> Optional[str]:
-    """The line that says why the values come from that data."""
-    why = source.found.why if source.found is not None else None
-    if why == "owner":
-        return agent_text.message("view-select.why-owner", name=who["name"])
-    if why == "readable":
-        return agent_text.message("view-select.why-readable", name=who["name"], owner=who["owner_name"])
-    if why == "no-own":
-        return agent_text.message("view-select.why-no-own", name=who["name"])
-    if why == "unreadable":
-        return agent_text.message("view-select.why-unreadable", name=who["name"], owner=who["owner_name"],
-                                  datasets=_named(list(source.found.datasets)))
-    if why == "unknown":
-        return agent_text.message("view-select.why-unknown", name=who["name"])
-    return None
-
-
 # ── the match ────────────────────────────────────────────────────────────────
 
 def _refusal_of(refused, view: _View, words: str) -> str:
@@ -561,7 +539,7 @@ def _refusal_of(refused, view: _View, words: str) -> str:
     return agent_text.message("view-select.read-failed", source=words, view=view.name, status=refused.status)
 
 
-def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple:
+def _matched(way: _Way, view: _View, source: _Source) -> tuple:
     """``(values, shown, tie, layer)``: the values the call selects, read on
     *source*'s data; how many of them the asker's view holds, None when that
     could not be read; the tie at a top's cut, the match's ``tie``, empty when
@@ -570,7 +548,7 @@ def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple:
     the match."""
     from utk_curio.backend.app.projects import output_reads
 
-    words = _source_words(source, who)
+    words = _source_words(source)
     found = source.match(source.found.held, {"field": view.field, way.mode: way.given})
     values = [value for value in found.get("values") or [] if shared_selections.is_value(value)]
     if way.mode == "values" and found.get("missingCount"):
@@ -583,9 +561,9 @@ def _matched(way: _Way, view: _View, source: _Source, who: dict) -> tuple:
         raise _Refused(agent_text.message("view-select.too-many", count=f"{len(values):,}", most=f"{MOST:,}"))
     tie = found.get("tie") if way.mode == "top" and isinstance(found.get("tie"), dict) else {}
     shown = len(values)
-    if source.found.own is not None:
+    if source.found.private is not None:
         try:
-            held = source.match(source.found.own, {"field": view.field, "values": values})
+            held = source.match(source.found.private, {"field": view.field, "values": values})
         except output_reads.MatchRefused:
             shown = None
         else:
@@ -603,7 +581,7 @@ def _read(user_key: str, project_id: str, spec: dict, workflow, node_id: str, vi
     from utk_curio.backend.app.projects.repositories import NotFoundError
 
     def refused_as(refused, source) -> _Refused:
-        return _Refused(_refusal_of(refused, view, _source_words(source, who)))
+        return _Refused(_refusal_of(refused, view, _source_words(source)))
 
     kept_back = None
     try:
@@ -612,7 +590,7 @@ def _read(user_key: str, project_id: str, spec: dict, workflow, node_id: str, vi
                 kept_back = kept_back or source.found
                 continue
             try:
-                values, shown, tie, layer = _matched(way, view, source, who)
+                values, shown, tie, layer = _matched(way, view, source)
             except output_reads.MatchRefused as refused:
                 if refused.code in _OF_THE_CALL:
                     raise refused_as(refused, source) from None
@@ -630,9 +608,9 @@ def _read(user_key: str, project_id: str, spec: dict, workflow, node_id: str, vi
         return view, source, list(way.given), None, {}
     if source.found.held is None:
         # The map has none of its own yet, but a Map Editor above it does.
-        raise _Refused(_no_rows(kept_back if kept_back and source.found.why == "no-own" else source.found, view, who))
+        raise _Refused(_no_rows(kept_back if kept_back and source.found.private is None else source.found, view, who))
     try:
-        values, shown, tie, _layer = _matched(way, view, source, who)
+        values, shown, tie, _layer = _matched(way, view, source)
     except output_reads.MatchRefused as refused:
         raise refused_as(refused, source) from None
     return view, source, values, shown, tie
@@ -677,13 +655,12 @@ def _mint(user_key: str, project_id: str, loop_ctx: dict, req: dict):
         return _mint_tiles(user_key, project_id, loop_ctx, spec, node_id, view, way)
     who = node_outputs.who_asks(loop_ctx, project_id)
     view, source, values, shown, tie = _read(user_key, project_id, spec, workflow, node_id, view, way, who)
-    lines = [_picked(way, view, values, source, who)]
+    lines = [_picked(way, view, values, source)]
     tied = _tied(way, view, values, tie) if tie else None
     if tied:
         lines.append(tied)
-    why = _why(source, who)
-    if why:
-        lines.append(why)
+    if source.found is not None and source.found.private is not None:
+        lines.append(agent_text.message("view-select.why-private", name=who["name"]))
     if source.kind != UNCHECKED:
         lines.append(agent_text.message("view-select.shown-unknown", name=who["name"]) if shown is None else
                      agent_text.message("view-select.shown-all", name=who["name"], count=f"{shown:,}")

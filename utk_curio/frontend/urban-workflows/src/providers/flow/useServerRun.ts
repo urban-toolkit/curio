@@ -497,7 +497,7 @@ export function useServerRun({
      * and offer to finish it if it waits for a tab. What a finished run made
      * came with the load, which shows each node's last kept result
      * (`GET /api/projects/<id>?results=last`). The run is this account's
-     * own: the owner lists her editors' runs too, whose outputs are theirs.
+     * own: the owner lists her editors' runs too, which their tabs follow.
      */
     const attachLatestRun = async (projectId: string) => {
         if (followedRef.current || startingRef.current) return;

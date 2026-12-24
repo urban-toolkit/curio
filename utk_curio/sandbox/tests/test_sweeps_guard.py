@@ -102,12 +102,10 @@ REACH = {
     ),
     (MEDIA_DIRS, "forget_kept"): "the removal of the runs' folders no output names any more, and their thumbnails",
     (RECORDS, "account_folders"): "the read of an account's saved outputs' records, which the removals of runs' folders keep folders by",
-    (RECORDS, "dataflow_folders"): "the read of a dataflow's saved outputs' records, for an invited editor's read",
-    (RECORDS, "_store_folders"): "the records of the datasets of an account's store, or of those of one dataflow",
+    (RECORDS, "_store_folders"): "the records of the datasets of an account's store",
     (RECORDS, "recorded_folders"): "the records of one dataset's folder, read before a delete removes it",
     (RECORDS, "folders_of_data_file"): (
-        "the record of a saved output's data file, for the folders a kept output that read it keeps, and for an "
-        "invited editor's read"
+        "the record of a saved output's data file, for the folders a kept output that read it keeps"
     ),
     (RECORDS, "_records_under"): "the records in one dataset's folder, opened by its path",
     (RECORDS, "_records_in"): "the records in one dataset's folder, every level down",

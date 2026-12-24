@@ -18,11 +18,11 @@ datasets do (``visitor_copies.visitor_of``), never by the sign-in, and its
 file is read as that visitor's (``visitor_copies.serving_visitor``).
 
 ``?dataflowId=`` reads the collection through that dataflow
-(``DiscoveryService.collection``), the last one a URL names: its owner and
-an editor she invited read the files of a collection it lists, from her
-store, and the files her saved outputs name that her runs derived. ``?kept=`` is the folder of the run that
-derived the file, which the URL of its row names (``collections.KEPT_MEDIA``),
-and a link to it says the same.
+(``DiscoveryService.collection``), the last one a URL names: whoever opens
+it reads the files of a collection it lists, from its owner's store, and the
+files the runs of its results derived, the owner's and its editors'.
+``?kept=`` is the folder of the run that derived the file, which the URL of
+its row names (``collections.KEPT_MEDIA``), and a link to it says the same.
 """
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ def collection_media(dataset_id: str, file_id: str):
     variant = request.args.get("variant") or "thumb"
     if variant not in _VARIANTS:
         return jsonify({"error": f"variant must be one of {', '.join(_VARIANTS)}"}), 400
-    return _serve(_service(dataflow_id=_dataflow_id()), dataset_id, file_id, variant, kept=_kept())
+    return _serve(_service(dataflow_id=_dataflow_id(), to_show=True), dataset_id, file_id, variant, kept=_kept())
 
 
 @media_bp.route("/datasets/<dataset_id>/media/<file_id>/link", methods=["POST"])
@@ -128,7 +128,7 @@ def collection_media_link(dataset_id: str, file_id: str):
     """A URL a ``<video>`` or ``<audio>`` element can play, valid for ten minutes."""
     from utk_curio.backend.app.projects import visitor_copies
 
-    service = _service(dataflow_id=_dataflow_id())
+    service = _service(dataflow_id=_dataflow_id(), to_show=True)
     handle, _mimetype = media.original(media.locate(service, dataset_id, file_id, kept=_kept()))
     handle.close()  # opened to check what the link will serve, which it opens again
     user = getattr(g, "user", None)
@@ -160,7 +160,7 @@ def signed_media(token: str):
         return jsonify({"error": f"variant must be one of {', '.join(_VARIANTS)}"}), 400
     claims = media.verify(token)
     user = _user_by_id(claims.get("u")) if claims.get("u") is not None else None
-    service = DiscoveryService(claims["k"], user=user, dataflow_id=claims.get("df"))
+    service = DiscoveryService(claims["k"], user=user, dataflow_id=claims.get("df"), to_show=True)
     with visitor_copies.serving_visitor(claims.get("v")):
         return _serve(service, claims["d"], claims["f"], variant, kept=claims.get("kept"), cache_seconds=0)
 

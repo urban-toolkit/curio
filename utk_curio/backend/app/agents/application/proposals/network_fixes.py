@@ -216,12 +216,9 @@ def _words(project_id: str, loop_ctx: dict, named: networks.Named):
         if code == "bad-read" and feed.reading is None:
             # The lines are there, and no Map Editor holds them.
             raise _no_editor(named)
-        if code in ("unknown", "unreadable"):
+        if code == "private":
             who = node_outputs.who_asks(loop_ctx, project_id)
-            if code == "unknown":
-                return agent_text.message("network-fix.own-unknown-no-saved", name=who["name"], owner=who["owner_name"])
-            return agent_text.message("network-fix.own-unreadable-no-saved", name=who["name"], owner=who["owner_name"],
-                                      datasets=", ".join(meta["datasets"]))
+            return agent_text.message("network-fix.private-no-saved", name=who["name"], owner=who["owner_name"])
         return None
 
     return words
@@ -336,8 +333,8 @@ def _save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: net
     if who["owns"]:
         # The page offers Commit edits while the nodes below lack the edits.
         waits = below and (feed.reading.get("settings") or {}).get("edits") and not any(
-            read.own for read in node_outputs.to_read(spec, node_id, user_key=user_key, project_id=project_id,
-                                                      reader=loop_ctx.get("asker")).reads)
+            read.last for read in node_outputs.to_read(spec, node_id, user_key=user_key, project_id=project_id,
+                                                       reader=loop_ctx.get("asker")).reads)
         saves = agent_text.message("network-fix.saves", run=agent_text.message("network-fix.run-commit") if waits else
                                    agent_text.message("network-fix.run-play"))
     else:

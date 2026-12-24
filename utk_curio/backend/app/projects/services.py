@@ -370,6 +370,7 @@ def _auto_install_computed_outputs(
     labels: Optional[dict] = None,
     on_record: frozenset = frozenset(),
     readable: Optional[frozenset] = None,
+    made_on: Optional[str] = None,
 ) -> Optional[dict]:
     """Save each newly computed output to the account-level user store as
     ``computed.<dataflowId>.<nodeId>@1/`` with its producer/upstream lineage,
@@ -383,7 +384,8 @@ def _auto_install_computed_outputs(
 
     Any other output is installed from the store, when it is in *readable*
     (:func:`_readable_sent_outputs`) or *readable* is None; one that is not
-    fails as one that is gone does.
+    fails as one that is gone does. *made_on* is the dataflow a Save a copy
+    copies, whose runs made them (``bundle.install_node_output``).
 
     Computed outputs are account-level assets by default: this NO LONGER
     installs them into the project (no ``dataflow.datasets`` ref is written).
@@ -469,6 +471,7 @@ def _auto_install_computed_outputs(
                     data_type=data_type,
                     node_name=title,
                     dataflow_id=dataflow_id,
+                    made_on=made_on,
                     node_type=node_type,
                     dataflow_name=dataflow_name,
                     upstream_inputs=upstream_inputs,
@@ -499,19 +502,28 @@ def _auto_install_computed_outputs(
     return spec
 
 
-def _readable_sent_outputs(user, refs, sign_in: Optional[str]) -> Optional[frozenset]:
-    """The outputs among *refs* the saving account may read
-    (``runs/kept.readable_by``), for a save a request sent: *sign_in* is its
-    caller's. The request names them, so one another account's run made is
-    not installed. None, any output, for a save the backend makes itself.
+def _readable_sent_outputs(user, refs, sign_in: Optional[str], copied: Optional[str] = None) -> Optional[frozenset]:
+    """The outputs among *refs* the saving account may read, for a save a
+    request sent: *sign_in* is its caller's. The request names them, so only
+    what the account reads anyway is installed (``runs/kept.readable_by``),
+    and, for a Save a copy, a result of the dataflow *copied*, which whoever
+    opens it reads (``kept.dataflow_entry``). None, any output, for a save
+    the backend makes itself.
 
     Asked before the save takes its spec lock or writes its row, since it
     waits on the sandbox."""
     if sign_in is None or not refs:
         return None
+    from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
 
-    return frozenset(kept.readable_by(getattr(user, "id", None), sign_in, [ref.filename for ref in refs]))
+    names = {str(ref.filename) for ref in refs if ref.filename}
+    readable = kept.readable_by(getattr(user, "id", None), sign_in, names)
+    project = db.session.get(Project, copied) if copied else None
+    if project is not None:
+        member = kept.reader_of(user, project)
+        readable |= {name for name in names - readable if kept.dataflow_entry(project.id, name, member) is not None}
+    return frozenset(readable)
 
 
 def _extract_graph_preview(spec: Optional[dict], lookup) -> Optional[dict]:
@@ -1184,7 +1196,8 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     A node whose output is the one the dataflow *data* copies saved gets that
     saved output, copied from its owner's Data Catalog
     (:func:`_saved_outputs_to_copy`, :func:`_copy_saved_outputs`); any other
-    output is installed as a save installs one.
+    output, a result the copied dataflow shows among them, whoever ran it, is
+    installed as a save installs one.
 
     The new dataflow keeps the history it carries, imported when its doc
     first opens, or, copying a dataflow whose history *user* may read
@@ -1205,7 +1218,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     history_from = history_from or _history_to_copy(user, data)
     copied_from, to_copy = _saved_outputs_to_copy(data)
     sent = [ref for ref in data.outputs if to_copy.get(ref.node_id) != ref.filename]
-    readable = _readable_sent_outputs(user, sent, sign_in)
+    readable = _readable_sent_outputs(user, sent, sign_in, copied=data.copy_of)
 
     ukey = _user_dir_key(user)
     # First-time real users have no per-user package store yet; seed builtin
@@ -1249,7 +1262,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
         ukey, output_refs, data.spec, install_warnings,
         dataflow_id=project_id, dataflow_name=data.name,
         labels=_labels_for_unnamed(ukey, project_id, output_refs),
-        readable=readable,
+        readable=readable, made_on=data.copy_of,
     ) or data.spec
     # Drop dataset refs keyed on visualization/sink nodes (passthrough duplicates).
     effective_spec = _prune_sink_node_dataset_refs(effective_spec, ukey)
@@ -1838,11 +1851,29 @@ def _saved_outputs(
     return spec, readable, missing
 
 
+def _left_with(user, project, ukey: str, spec, readable: list, *, kept_on: Optional[str] = None) -> list:
+    """The outputs *project* opens with on the canvas of *user*, None for no
+    one signed in: each node a run ran showing its last result, whoever ran
+    it, one something changed since marked so (``runs/reopen.py``, which
+    *kept_on* names a hosted guest's copy to), else *readable*, its saved
+    outputs."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.reopen import last_results
+
+    try:
+        return last_results(
+            project.owner, ukey, project.id, spec, readable, member=kept.reader_of(user, project), kept_on=kept_on,
+            stale=True,
+        )
+    except Exception:  # noqa: BLE001 - a dataflow always opens, with its saved outputs at least
+        logger.exception("could not find the kept results of dataflow %s", project.id)
+        return readable
+
+
 def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     """The owner's dataflow, its spec and the outputs it opens with: its saved
-    outputs, or, with *last_results*, as its canvas left them, each node its
-    runs ran showing its last kept result, one something changed since marked
-    so (``runs/reopen.py``). A hosted guest who has a copy of the
+    outputs, or, with *last_results*, each node's last result
+    (:func:`_left_with`). A hosted guest who has a copy of the
     dataflow of their own (``visitor_copies.py``) opens that copy, with the
     results their plays kept on it, and opens its own new dataflow
     (:func:`_load_kept`); another visitor's is not found.
@@ -1886,16 +1917,10 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     opened = own if own is not None else spec
     shown = readable
     if last_results:
-        from utk_curio.backend.app.runs.reopen import last_results as kept_results
-
-        try:
-            shown = kept_results(
-                user, ukey, project_id, opened, readable,
-                kept_on=visitor_copies.for_request(user, project_id, make=False) if own is not None else None,
-                stale=True,
-            )
-        except Exception:  # noqa: BLE001 - a dataflow always opens, with its saved outputs at least
-            logger.exception("could not find the kept results of dataflow %s", project_id)
+        shown = _left_with(
+            user, project, ukey, opened, readable,
+            kept_on=visitor_copies.for_request(user, project_id, make=False) if own is not None else None,
+        )
     elif own is not None:
         # A dashboard that loads its own data (no ``results=last``) shows a
         # hosted guest's copy with the saved outputs that hold for it, as the
@@ -1927,14 +1952,7 @@ def _load_kept(user, own: str, *, last_results: bool) -> dict:
     ukey = _user_dir_key(user)
     ensure_user_packages_initialized(ukey)
     detail = _kept_detail(user, own)
-    shown: list = []
-    if last_results:
-        from utk_curio.backend.app.runs.reopen import last_results as kept_results
-
-        try:
-            shown = kept_results(user, ukey, own, detail.spec, [], kept_on=own, stale=True)
-        except Exception:  # noqa: BLE001 - a dataflow always opens, with no output at least
-            logger.exception("could not find the kept results of dataflow %s", own)
+    shown = _left_with(user, visitor_copies.own_new(user, own), ukey, detail.spec, []) if last_results else []
     # Its page names its own id, which copies no dataflow.
     return {"project": detail, "spec": detail.spec, "outputs": [_output_ref_dict(r) for r in shown], "copy_id": None}
 
@@ -1961,34 +1979,14 @@ def _opened_by_link(project_id: str):
     return project, ukey
 
 
-def _editors_last_results(user, project, ukey: str, spec, readable: list) -> list:
-    """The outputs *project* opens with for *user* when the owner invited
-    them to edit it: each node their own runs kept a result for showing the
-    last one, marked when something changed since (``runs/reopen.py``), else
-    *readable*, its saved outputs, which everyone else opening its link gets."""
-    from utk_curio.backend.app.projects import access
-
-    if user is None or access.agents_role(user, project) != access.EDITOR:
-        return readable
-    from utk_curio.backend.app.runs.reopen import last_results as kept_results
-
-    try:
-        return kept_results(
-            project.owner, ukey, project.id, spec, readable, editor=user, editor_key=_user_dir_key(user), stale=True,
-        )
-    except Exception:  # noqa: BLE001 - a dataflow always opens, with its saved outputs at least
-        logger.exception("could not find an editor's kept results of dataflow %s", project.id)
-        return readable
-
-
 def load_shared_project(project_id: str, *, user=None, last_results: bool = False) -> dict:
     """Load a project for any caller, regardless of ownership.
 
     Used by the unauthenticated ``GET /api/projects/<id>/shared`` route to
-    power link-based sharing (:func:`_opened_by_link`). With *last_results*,
-    an editor the owner invited (*user*, signed in) opens it as his canvas
-    left it: each node his runs ran showing his last kept result
-    (:func:`_editors_last_results`); anyone else gets the saved outputs.
+    power link-based sharing (:func:`_opened_by_link`). With *last_results*
+    it opens as the owner's does, each node showing its last result, whoever
+    ran it (:func:`_left_with`); *user*, signed in, sees what their own saved
+    keys made too.
 
     ``missing_outputs`` are the saved outputs the manifest lists that have no
     file left to read (``_saved_outputs``): a dashboard that needs one says to
@@ -2014,7 +2012,7 @@ def load_shared_project(project_id: str, *, user=None, last_results: bool = Fals
     )
     # Don't leak server filesystem layout to shared-link visitors.
     detail.folder_path = ""
-    shown = _editors_last_results(user, project, ukey, spec, readable) if last_results else readable
+    shown = _left_with(user, project, ukey, spec, readable) if last_results else readable
 
     return {
         "project": detail,
@@ -2373,9 +2371,10 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
     token): one built on what a page sent (``private_to``) could name any of
     the owner's files, so it has none. Its rows are read as the page reads
     them, and every media URL in them counts (``collections.media_refs``).
-    Each link reads its file as the dataflow's owner does (``media.sign``),
-    one a viewer's step derived in that step's own folder (``kept``), and,
-    for a hosted guest who asks, as that visitor (*visitor*). Raises
+    Each link reads its file as the dataflow's owner does, through the
+    dataflow (``media.sign``), one a run derived in that run's own folder
+    (``kept``), an editor's among them, and, for a hosted guest who asks, as
+    that visitor (*visitor*). Raises
     :class:`NotFoundError` for anything else, and :class:`ProjectError` when
     the output cannot be read now."""
     from utk_curio.backend.app.discovery.application import media
@@ -2389,7 +2388,9 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
     for asked in files:
         ref = (asked["datasetId"], asked["fileId"], asked.get("kept") or None)
         if ref in named:
-            token = media.sign(output.owner_id, output.owner, ref[0], ref[1], visitor=visitor, kept=ref[2])
+            token = media.sign(
+                output.owner_id, output.owner, ref[0], ref[1], project_id, visitor=visitor, kept=ref[2],
+            )
             links.append((*ref, token))
     return links
 
@@ -2451,15 +2452,15 @@ def card_output(project_id: str, file_name: str, *, token: Optional[str] = None)
 
 def _card_output_rows(output: CardOutput) -> dict:
     """*output* as ``/get`` sends it: a saved output from its file, read for
-    the dataflow's owner, as the dashboard's own steps run; or what a run of
-    the dashboard kept, read for the account its step ran as
+    the dataflow's owner, as the dashboard's own steps run; or one kept for
+    the dashboard, read as its output routes read it
     (``runs/viewer_routes._reader_of``)."""
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.backend.app.runs.viewer_routes import _reader_of
 
     if output.entry is not None:
         return _kept_output_envelope(
-            output.file_name, output.entry.session_id, account=_reader_of(output.project_id, output.entry),
+            output.file_name, output.entry.session_id, **_reader_of(output.project_id, output.entry),
         )
 
     def saved_path_of(filename: str):
@@ -2473,15 +2474,15 @@ def _card_output_rows(output: CardOutput) -> dict:
         raise ProjectError("This output could not be read; try again in a moment.", 503) from exc
 
 
-def _kept_output_envelope(file_name: str, session_id: str, *, account) -> dict:
+def _kept_output_envelope(file_name: str, session_id: str, *, account, owners=()) -> dict:
     """The kept output *file_name* as ``/get`` sends it, read in the session
-    that made it for *account*, the account its step ran as, as the
-    dashboard's output routes read it (``runs/viewer_routes._reader_of``)."""
+    that made it for *account* and *owners*, as the dashboard's output routes
+    read it (``runs/viewer_routes._reader_of``)."""
     from utk_curio.backend.app.api.routes import SANDBOX_GET_TIMEOUT, _sandbox_call
 
     resp = _sandbox_call(
         "get", "/get", label="/get (dashboard media)", timeout=SANDBOX_GET_TIMEOUT,
-        params={"fileName": file_name, "sessionId": session_id}, account=account,
+        params={"fileName": file_name, "sessionId": session_id}, account=account, owners=owners,
     )
     if isinstance(resp, tuple):  # transport failure, already a Flask tuple
         raise ProjectError("This output could not be read; try again in a moment.", 503)
@@ -2856,27 +2857,19 @@ def _copy_saved_outputs(
     artifacts, which may be gone, and an output with no file left stays out.
     Each project is read or written under its own spec lock, one at a time
     (#941). Into another account, what the copied datasets' rows need beyond
-    their tables comes too (``datasets/install/carry.py``): the runs' folders
+    their tables comes too (``carry.bring``): the runs' folders
     they name, copied into its media folder under the same names, each file
-    its own, the collections they name under their own ids, each under its
-    install lock in that store (``carry.to_hold``), and each row's ``path``
-    pointed at its copy of the file, before any output is recorded.
+    its own, the collections they name under their own ids, and each row's
+    ``path`` pointed at its copy of the file, before any output is recorded.
     Where the outputs' files cannot be copied, their folders or what their
     rows need, a full disk among the reasons, none of the datasets placed
     stays and no output is recorded: it raises ``carry.FilesNotCopied``,
-    whose words name the copied dataflow and say why. Where the collections
-    changed before their locks were taken, each of ``installer.TRIES``
-    times, its words say to try again (``carry.TryAgain``).
+    whose words name the copied dataflow and say why.
     """
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
-    from utk_curio.backend.app.datasets.install.installer import (
-        TRIES,
-        InstallerError,
-        computed_dataset_id,
-        install_locks,
-    )
+    from utk_curio.backend.app.datasets.install.installer import InstallerError, computed_dataset_id
 
     staged = []
     entries: Dict[str, dict] = {}
@@ -2914,22 +2907,7 @@ def _copy_saved_outputs(
                 while staged:
                     copy = staged.pop(0)
                     placed_folders.append(dataset_copy.place_staged_copy(target_key, copy, name=name).dest)
-                if target_key != source_key and placed_folders:
-                    # Under the install lock of each collection the copy
-                    # brings into the account's store (``carry.to_hold``).
-                    source = carry.Account(source_key)
-                    for _attempt in range(TRIES):
-                        brought = carry.to_hold(source, target_key, placed_folders)
-                        try:
-                            with install_locks(dict.fromkeys(brought, name)) as held:
-                                carry.into_account(source, target_key, placed_folders, name=name, held=held)
-                            break
-                        except carry.NotHeld:
-                            # Its collections changed before the locks were
-                            # taken: they are read again, and it tries again.
-                            pass
-                    else:
-                        raise carry.TryAgain(name)
+                carry.bring([source_key], target_key, placed_folders, name=name)
             except Exception:
                 # Whatever stopped the copy: none of the datasets placed stays.
                 dataset_copy.forget_placed(target_key, placed_folders)

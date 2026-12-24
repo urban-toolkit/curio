@@ -311,8 +311,8 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
     not collide. Recurses for container kinds, extending the prefix as it goes.
     An artifact this session's store cannot serve that is a saved output of
     the run's dataflow (*saved_paths*) is staged from its own file
-    (:func:`stage_saved_output`); one the owner's runs kept is staged from the
-    store under the kept session that made it, its parts too.
+    (:func:`stage_saved_output`); one the dataflow's runs kept is staged from
+    the store under the kept session that made it, its parts too.
 
     *read_as* says how the child reads a stored list or dict, by the rule the
     in-process path follows (``stored_inputs.read_stored``): as a node's one

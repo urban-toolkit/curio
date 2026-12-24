@@ -1281,7 +1281,7 @@ describe("AgentChangeCard: an agent's selection in a view (view.select)", () => 
       view: "*",
       field: "building_id",
       count: 20,
-      source: "own",
+      source: "last",
       lines: [LINE],
       ...overrides,
     });
@@ -1293,7 +1293,7 @@ describe("AgentChangeCard: an agent's selection in a view (view.select)", () => 
     expect(within(card).getByText(LINE)).toBeInTheDocument();
     // Its source is a word its lines say in full: no Data source line.
     expect(screen.queryByRole("group", { name: "Data source" })).toBeNull();
-    expect(screen.queryByText("own")).toBeNull();
+    expect(screen.queryByText("last")).toBeNull();
     expect(within(card).getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
 

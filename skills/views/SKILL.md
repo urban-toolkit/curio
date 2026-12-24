@@ -3,7 +3,7 @@ name: views
 description: >-
   Use this skill when a user asks what a chart, a map or a table shows, how a view looks, which
   rows they selected, or to select rows in a chart or a map for everyone in the dataflow. It says
-  what node.output.read gives and whose output it reads, how it finds rows by a condition, when to
+  what node.output.read gives and which output it reads, how it finds rows by a condition, when to
   look at a view with view.picture and when at an image a node made with node.output.picture,
   what the selections a message carries hold, how view.select names rows by key values, a
   condition or the top rows, which data a selection picks from, and what it refuses, for every
@@ -20,7 +20,7 @@ A view is what a node draws: a chart, a map or a plot. Each kind of node that dr
 
 ### Reading what a node made
 
-node.output.read gives a node's output as the asker's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the asker's own last result of the node, and the dataflow's saved output when the asker has none, and its source says which: one person's agent never reads another's results. Say which one your answer reads when it matters, as in a shared dataflow, where each person's results can differ. A view's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as a map that loads its own data, has no output on the server, and the tool says so.
+node.output.read gives a node's output as the asker's canvas shows it: its kind (a table, a geo table, a raster, a list or dict, a collection), its columns and their types, its row count, its coordinate system and its first rows, with saved keys taken out. It reads the node's last result, whoever in the dataflow ran it, and the dataflow's saved output when there is none, and its source says which: "last" or "saved". Say which one your answer reads when it matters. A view's output is the data it was given, so read a view's data with node.output.read and its spec with node.read. A node only the browser runs, such as a map that loads its own data, has no output on the server, and the tool says so.
 
 To read rows past the first ones, name them one way:
 
@@ -33,7 +33,7 @@ It answers how many rows match and at most 50 of them, each with its position in
 
 ### Seeing a view
 
-view.picture shows you one view as the asker's open tab draws it now: the node's view, or in a node of several views the one view names. Use it when the question is how a view looks: the pattern it shows, whether its marks, colors, labels and legend read well, or whether it draws what its data holds. Read numbers with node.output.read, never off a picture. The picture is of the asker's own results, so only they see it on its card in the chat. A turn sees at most {{pictures.per_turn}} pictures, and only the latest of each view stays in it. A result with no picture says why, such as no tab of the asker's open, a view not drawn yet, a view its node draws no picture of, or a model that takes no pictures, which gets the view's node as node.read gives it: then answer from its spec and its data, and say that you did not see the view.
+view.picture shows you one view as the asker's open tab draws it now: the node's view, or in a node of several views the one view names. Use it when the question is how a view looks: the pattern it shows, whether its marks, colors, labels and legend read well, or whether it draws what its data holds. Read numbers with node.output.read, never off a picture. The picture is of the asker's tab, so only they see it on its card in the chat. A turn sees at most {{pictures.per_turn}} pictures, and only the latest of each view stays in it. A result with no picture says why, such as no tab of the asker's open, a view not drawn yet, a view its node draws no picture of, or a model that takes no pictures, which gets the view's node as node.read gives it: then answer from its spec and its data, and say that you did not see the view.
 
 view.picture sees a view as the asker's tab draws it. A photo, a video's frame, a recording or a raster that a node's output holds is node.output.picture's: Curio's server draws it from the row node.output.read gives its position, with no tab, and the images skill says how to name it.
 
@@ -50,9 +50,9 @@ view.select selects rows of one view for everyone in the dataflow, by the view's
 - top: the n rows with the largest or the smallest values of a column, such as the 20 tallest buildings;
 - clear: take your selection off the view.
 
-The selection lands at once, and the user can undo it from the chat. Every tab of the dataflow shows it, the views linked to it by interaction edges light the same rows, and a badge below the view names it. It is a list of key values, never a query each tab runs again: each person's view shows their own results, so the same values can match fewer rows in another tab, and the result says how many the asker's view holds. The selection tags on the view follow it, written from the asker's tab.
+The selection lands at once, and the user can undo it from the chat. Every tab of the dataflow shows it, the views linked to it by interaction edges light the same rows, and a badge below the view names it. It is a list of key values, never a query each tab runs again: an open tab shows the results it opened with and those it ran since, so the same values can match fewer rows in another tab, and the result says how many the asker's view holds. The selection tags on the view follow it, written from the asker's tab.
 
-where and top pick from the asker's own results only when the dataflow's owner can read every dataset those results read, since everyone in the dataflow sees a selection; else from the dataflow's saved output; with neither, the tool refuses. values are checked against the same data. Say in your reply which data the rows came from, and why, as the result says.
+where and top pick from the dataflow's last results, whoever ran them, else from its saved output; with neither, the tool refuses. A result made with a key the asker saved is the asker's alone, so it is not picked from unless the asker owns the dataflow, since everyone in it sees a selection. values are checked against the same data. Say in your reply which data the rows came from, as the result says.
 
 It refuses, saying why:
 

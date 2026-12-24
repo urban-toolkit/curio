@@ -190,8 +190,8 @@ export const projectsApi = {
 
   /**
    * The dataflow, its spec and its outputs: the saved ones, or with
-   * `lastResults` the results its canvas was left with, each node its
-   * owner's runs ran showing its last kept result.
+   * `lastResults` the results its canvas was left with, each node showing its
+   * last kept result, whoever ran it.
    */
   get(id: string, options?: LoadOptions): Promise<LoadResponse> {
     return apiFetch<LoadResponse>(`/api/projects/${id}${options?.lastResults ? "?results=last" : ""}`, {
@@ -199,12 +199,8 @@ export const projectsApi = {
     });
   },
 
-  /**
-   * The dataflow as anyone who opens its link reads it. With `lastResults`,
-   * an editor the owner invited gets it as his canvas left it, each node his
-   * runs ran showing his last kept result; anyone else gets its saved
-   * outputs.
-   */
+  /** The dataflow as anyone who opens its link reads it, `lastResults` as in
+   *  `get`. */
   getShared(id: string, options?: LoadOptions): Promise<LoadResponse> {
     return apiFetch<LoadResponse>(`/api/projects/${id}/shared${options?.lastResults ? "?results=last" : ""}`, {
       signal: options?.signal,

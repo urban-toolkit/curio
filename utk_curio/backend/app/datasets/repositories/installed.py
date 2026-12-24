@@ -103,6 +103,10 @@ class InstalledDatasetRepository:
         #: editor the dataflow's owner invited reads those of the owner's
         #: store, and no other (``PathResolver._allowed_read_roots``).
         self._listed: dict[Path, str] = {}
+        #: Whether whoever opens a dataflow reads the datasets it lists, not
+        #: its owner and its editors alone: only for a route that shows a
+        #: collection's files (``DiscoveryService``'s *to_show*).
+        self.for_anyone = False
 
     @property
     def listed_folders(self) -> list[Path]:
@@ -119,7 +123,7 @@ class InstalledDatasetRepository:
         of one, which its agents' tools name by its id and which has no row,
         is read as its own (``visitor_copies.own_copy_source``), by the
         request's sign-in alone. Anyone else is told the dataflow is not
-        found."""
+        found, but with :attr:`for_anyone`."""
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
         from utk_curio.backend.app.projects import access, visitor_copies
@@ -131,7 +135,7 @@ class InstalledDatasetRepository:
         project = db.session.get(Project, dataflow_id)
         if project is None and visitor_copies.own_copy_source(self.user, dataflow_id) is not None:
             project = visitor_copies.as_row(dataflow_id)
-        if project is None or access.agents_role(self.user, project) not in access.EDIT_ROLES:
+        if project is None or not (self.for_anyone or access.agents_role(self.user, project) in access.EDIT_ROLES):
             raise NotFoundError(f"Project {dataflow_id} not found")
         return project, _owner_user_dir_key(project)
 

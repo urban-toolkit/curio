@@ -24,7 +24,7 @@ from utk_curio.backend.app.datasets.install.installer import (
     install_computed_file_for_node,
     output_install_lock,
     write_whole,
-)  # install_computed_file_for_node used in install_node_output
+)  # install_computed_file_for_node used in _install_node_output
 from utk_curio.backend.app.datasets.domain.manifest import (
     DatasetManifest,
     ManifestError,
@@ -620,6 +620,33 @@ def install_computed_bundle_for_node(
 
 
 def install_node_output(
+    user_key: str, *, dataflow_id: str | None = None, made_on: str | None = None, **output,
+) -> Any:
+    """Install an output of a node of *dataflow_id* into the store of the
+    account *user_key* (:func:`_install_node_output`, which *output* is for),
+    with the files its rows name, whoever's run made it: those the media
+    folder of another member of the dataflow it was made on holds (*made_on*,
+    the one a Save a copy copies, else *dataflow_id*) are copied into the
+    account's, with the collections they came from (``carry.bring``). Files
+    that cannot be copied raise ``carry.FilesNotCopied``, the output
+    installed."""
+    from utk_curio.backend.app.datasets.install import carry, media_records
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    result = _install_node_output(user_key, dataflow_id=dataflow_id, **output)
+    if result is None or not (made_on or dataflow_id):
+        return result
+    folders = media_records.folders_of_data_file(result.dest / result.manifest.data_file)
+    if folders != set():
+        members = [key for key in kept.members_keys(made_on or dataflow_id) if key != user_key]
+        # A record not read now may name any of them.
+        sources = members if folders is None else media_dirs.holders(members, folders)
+        carry.bring(sources, user_key, [result.dest], name=result.manifest.name)
+    return result
+
+
+def _install_node_output(
     user_key: str,
     *,
     node_id: str,

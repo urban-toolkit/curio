@@ -717,6 +717,29 @@ def _runs_there(sweep, account: str, names: set) -> set | None:
     return None if sweep.unread[0] != before else found
 
 
+def holders(user_keys, names) -> dict:
+    """``{key: names}``: of the accounts *user_keys*, those whose own media
+    folders hold any of the runs' folders *names* (:func:`kept_media_name`),
+    each with those it holds, looked up by name (:func:`media_folder`). An
+    account where the look cannot tell, its folder not its system account's
+    yet among the reasons (``exec_folders.NotHandedOver``), is given with
+    the name: what it may hold is never taken for not there."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    held: dict = {}
+    for key in user_keys:
+        for name in names:
+            try:
+                media_folder(key, *derived_names(kept=name)).close()
+            except (FileNotFoundError, exec_folders.LinkRefused) as missing:
+                if not isinstance(missing, exec_folders.NotHandedOver):
+                    continue
+            except OSError:
+                log.warning("Could not tell whether the account %s holds a run's folder", key, exc_info=True)
+            held.setdefault(key, []).append(name)
+    return held
+
+
 #: The most entries the size or the last write of one run's folder reads
 #: (:func:`kept_bytes`, :func:`last_written`): of a folder that holds more,
 #: its size is not known, and its last write is the newest time read. A

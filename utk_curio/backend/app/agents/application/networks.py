@@ -267,7 +267,7 @@ def for_everyone(user_key: str, project_id: str, spec: dict, who: dict, feed: Fe
     from utk_curio.backend.app.projects import output_reads
 
     return node_outputs.for_everyone(
-        who, user_key, lambda person: output_reads.node_input(person, user_key, project_id, spec, feed.node_id),
+        who, lambda person: output_reads.node_input(person, user_key, project_id, spec, feed.node_id),
         lambda ref: input_names(parse_input_ref(ref)),
     )
 
@@ -373,11 +373,8 @@ def _unread(who: dict, found: node_outputs.ForEveryone, given, name: str, above:
     """Why there is no stored input to read for a check that everyone in the
     dataflow sees (*found*), *given* being what the asker's canvas holds of
     the node *name*'s input and *above* the names of the nodes that feed it."""
-    if found.why == "unknown":
-        return Refused(agent_text.message("network.own-unknown-no-saved", name=who["name"], owner=who["owner_name"]))
-    if found.why == "unreadable":
-        return Refused(agent_text.message("network.own-unreadable-no-saved", name=who["name"],
-                                          owner=who["owner_name"], datasets=", ".join(found.datasets)))
+    if found.private is not None:
+        return Refused(agent_text.message("network.private-no-saved", name=who["name"], owner=who["owner_name"]))
     if given.role == "browser":
         return Refused(agent_text.message("network.browser-only", node=name))
     if not above:
@@ -580,7 +577,7 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
             results = for_everyone(user_key, project_id, spec, who, feed)
             if results.held is None:
                 given = output_reads.node_input(who["asker"], user_key, project_id, spec, feed.node_id)
-                raise (in_its_own_words(feed, results.why, {"datasets": results.datasets})
+                raise (in_its_own_words(feed, "private" if results.private is not None else None, {})
                        or _unread(who, results, given, editor or named.name, above))
             answer = ask(named.workflow, who, named.drawn, feed, named.drawn.tables, results.held, asked)
         except NotFoundError:

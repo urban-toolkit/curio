@@ -128,7 +128,7 @@ class DataflowRunStep(db.Model):
     # ``dataset_install_warnings`` lists them (JSON).
     install_warnings = db.Column(db.Text, nullable=True)
     # When the output this step reused was made, for a step that answered
-    # with what its maker's runs kept under its key and ran nothing
+    # with what the dataflow's runs kept under its key and ran nothing
     # (``kept.kept_reply``); null for a step that ran.
     reused_made_at = db.Column(db.DateTime, nullable=True)
     # What the step's run read (JSON, ``execution/run_text.reads``): the
@@ -155,9 +155,10 @@ class KeptStepOutput(db.Model):
     in, its inputs, the owner's packages and the datasets the code reads, and
     Curio's version. Its artifacts carry a session of their own
     (``common/kept_sessions.py``), which the sandbox forgets when the entry
-    goes. *made_by* says whose run made it, the dataflow's owner's or a
-    viewer's; each keeps a budget of its own. An entry built on a result a
-    viewer's browser sent is *private_to* that run: only its tab reads it.
+    goes. *made_by* says whose run made it, the dataflow's owner's, an
+    editor's or a viewer's; whoever opens the dataflow reads it all the same.
+    One a person's saved keys made is *private_to* that person, and one built
+    on a result a viewer's browser sent to that run: only its tab reads it.
     Deleting the project deletes its entries.
     """
 
@@ -175,9 +176,12 @@ class KeptStepOutput(db.Model):
     # node that hands on several values, theirs. A read names one of these.
     artifact_ids = db.Column(db.Text, nullable=False, default="[]")
     size_bytes = db.Column(db.BigInteger, nullable=False, default=0)
-    # A digest of the run token of the one tab that may read it.
+    # Who alone may read it: the person whose saved keys made it
+    # (``kept.reader_of``), or one tab, by a digest of its run token. Empty for
+    # one whoever opens the dataflow reads.
     private_to = db.Column(db.String(64), nullable=True)
-    # Whose run made it: "owner" or "viewer" (``kept.MADE_BY_*``).
+    # Whose run made it: "owner", "viewer" (``kept.MADE_BY_*``), or an
+    # editor's account (``kept.account_private``).
     made_by = db.Column(db.String(16), nullable=False, default="viewer")
     # The folders of the runs before it whose files its rows may name (JSON):
     # those the kept outputs it read name (``kept.folders_named_by``). Its own

@@ -18,7 +18,7 @@ metadata:
 
 ### Which outputs hold pictures
 
-node.output.picture sees one image a node made. Curio's server draws it, at most 1,600 pixels on a side, from the output node.output.read reads: the asker's own last result, else the dataflow's saved output. No tab needs to be open. The outputs that hold pictures:
+node.output.picture sees one image a node made. Curio's server draws it, at most 1,600 pixels on a side, from the output node.output.read reads: the node's last result, else the dataflow's saved output. No tab needs to be open. The outputs that hold pictures:
 
 - a collection's photos, videos and recordings, which `curio_load_collection` loads, and the output of every node that keeps its rows;
 - the frames a node samples from a video, each a row of its own;
@@ -42,7 +42,7 @@ A recording's picture is the spectrogram of its first minute: time runs left to 
 
 - Say only what the picture shows. Say when something is too small, too dark or too blurred to tell, and never guess what lies outside it.
 - Read numbers from the output's columns with node.output.read, never off a picture: a time, a place, a size or a count the row holds.
-- Name the row, and the time for a video, of each picture you describe, and say whether it came from the asker's own results or from the dataflow's saved output, as the result says.
+- Name the row, and the time for a video, of each picture you describe, and say whether it came from the dataflow's last results or from its saved output, as the result says.
 - To compare two images, see each, then say what both show and how they differ, naming each by its row.
 - To check a model's output against its photo, such as a segmentation's mask, a detection's boxes or a count, see the photo and read the model's columns for the same row, then say where they agree and where they do not.
 

@@ -3,11 +3,10 @@
  *
  * The backend serves a collection's files by id, `/api/datasets/<id>/media/<file>`.
  * With `dataflowId`, it also finds a collection that dataflow lists, from its
- * owner's store, for the owner and an editor she invited
- * (`DiscoveryService.collection`): what an invited editor's canvas needs to
- * show the owner's collection. Anyone else gets what no dataflow gives. A
- * row's URL is read through the canvas's dataflow alone: a dataflow its own
- * query names is left out.
+ * owner's store, for whoever opens the dataflow (`DiscoveryService.collection`):
+ * what a canvas of another account's needs to show its collection. A row's URL
+ * is read through the canvas's dataflow alone: a dataflow its own query names
+ * is left out.
  *
  * A file a dashboard viewer's step derived is in a folder of that step's own,
  * which the URL of its row names (`?kept=<name>`, `sandbox/util/collections.py`):

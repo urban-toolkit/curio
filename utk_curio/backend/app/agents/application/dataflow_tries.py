@@ -45,13 +45,12 @@ judges the node's code (:func:`for_a_check`, ``builders_check.py``): once,
 with no values, as the person who asked, on what its inputs show on that
 person's canvas, so no node above it runs, kept on no turn, the node's
 output read with each column's empty values counted as ``node.check``
-counts them. What only the asker may see of it, its output's first rows and
-what a failed step printed, comes to the check whole only when everyone in
-the dataflow may see the asker's own results (:func:`_rows_for_everyone`);
-else the rows are left out, and of what the step printed the check holds
-only the line that names its error, which can quote a value the step read
-(:func:`_for_everyone`). A chart's or a map's spec is not run: the check is
-told what its inputs hand it.
+counts them. Its output's first rows and what a failed step printed, which
+the asker's saved keys may have made, come to the check whole only when the
+asker owns the dataflow; else the rows are left out, and of what the step
+printed the check holds only the line that names its error, which can quote
+a value the step read (:func:`_for_everyone`). A chart's or a map's spec is
+not run: the check is told what its inputs hand it.
 """
 
 from __future__ import annotations
@@ -186,11 +185,7 @@ def _shown(asker, user_key: str, project_id: str, spec: dict) -> dict:
     from utk_curio.backend.app.runs.reopen import last_results
 
     to = output_reads.shown_to(asker, user_key, project_id)
-    terms = dict(to.terms)
-    if terms.pop("kept", True):
-        refs = last_results(to.owner, user_key, to.dataflow, spec, to.saved, **terms)
-    else:
-        refs = to.saved
+    refs = last_results(to.owner, user_key, to.dataflow, spec, to.saved, **to.terms)
     return {
         ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""}
         for ref in refs if getattr(ref, "filename", None)
@@ -839,10 +834,9 @@ def for_a_check(user_key: str, project_id: str, loop_ctx: dict, node_id: str, sp
     returned not yet started (:class:`TryRun`), its place among the asker's
     agent jobs taken as it starts; its answer is ``{"nodes": [its entry]}``,
     as a try answers it, each column of its output counted for its empty
-    values. Unless everyone in the dataflow may see the asker's own results
-    (:func:`_rows_for_everyone`), its first rows are left out, and of what a
-    failed step printed it holds only the line that names its error
-    (:func:`_for_everyone`), which can quote a value the step read.
+    values. Unless the asker owns the dataflow, its first rows are left out,
+    and of what a failed step printed it holds only the line that names its
+    error (:func:`_for_everyone`), which can quote a value the step read.
 
     Else ``{"notRun": why}``, in words written for the check: a chart, a map
     or a node only a browser runs, whose spec is not run, with ``inputs``,
@@ -888,8 +882,7 @@ def for_a_check(user_key: str, project_id: str, loop_ctx: dict, node_id: str, sp
 
     def answer(ran: tuple) -> dict:
         entries = _answer(trial, [node_id], {}, {}, ran, user_key=user_key, spec=spec, empties=True)["nodes"]
-        if not _rows_for_everyone(trial, ran[1].get(node_id) if node_id in ran[2] else None,
-                                  user_key=user_key, project_id=project_id):
+        if not node_outputs.owner_of(trial.asker(), project_id)[0]:
             _for_everyone(entries, trial.keys)
         return {"nodes": entries}
 
@@ -954,25 +947,9 @@ def _handed_to(asker, user_key: str, project_id: str, spec: dict, node_id: str, 
     return handed
 
 
-def _rows_for_everyone(trial: _Trial, ref: Optional[dict], *, user_key: str, project_id: str) -> bool:
-    """Whether what the try's step made as the asker's own result, the
-    first rows of the output *ref* names, or what a step that made none
-    printed, may be shown to everyone in the dataflow, by the rule the
-    report's card shows a check's rows by (``node_outputs.shown_to_everyone``),
-    asked of the output by its name, and of a step that made none by no
-    name, which no run of the asker's recorded."""
-    from utk_curio.backend.app.projects import output_reads
-
-    names = node_outputs.output_names(ref or {})
-    found = node_outputs.ToRead(None, reader=trial.asker(), dataflow=project_id)
-    read = output_reads.OutputRead(file_name=names[0] if names else "", session=trial.session, saved_path=None,
-                                   own=True)
-    return node_outputs.shown_to_everyone(found, read, user_key=user_key, project_id=project_id)
-
-
 def _for_everyone(entries: list, keys: dict) -> None:
-    """Take out of *entries*, a try's answer of the asker's own results,
-    what not everyone in the dataflow may see: each output's first rows
+    """Take out of *entries*, a try's answer to an asker who does not own the
+    dataflow, what not everyone in it may see: each output's first rows
     (:func:`_without_rows`), and of what a failed step printed all but the
     line that names its error (:func:`_error_line`), that line cut as a
     failure's words are (``job_registry.failure_text``), holding none of

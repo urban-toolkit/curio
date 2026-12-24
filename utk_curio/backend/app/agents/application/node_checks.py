@@ -1,7 +1,7 @@
 """``node.check`` ("Check a node's output"): checks from a fixed list run on
 the whole of what one node made, as the canvas of the person the run asks
-for shows it (``node_outputs.to_read``): their own last result, else the
-dataflow's saved output, never another person's.
+for shows it (``node_outputs.to_read``): its last result, whoever ran it,
+else the dataflow's saved output.
 
 The checks are those of the sandbox's read ``output.check``
 (``sandbox/reads/checks.py``), asked through the route a selection's match
@@ -303,6 +303,6 @@ def run(user_key: str, project_id: str, loop_ctx: dict, params: dict) -> tuple[s
     record = {"nodeId": node_id, "source": found.source, "rows": answer.get("rows"), "checks": results}
     # The report shows everyone in the dataflow the rows a check fails only
     # as view.select picks rows for everyone.
-    shown = node_outputs.shown_to_everyone(found, read, user_key=user_key, project_id=project_id)
+    shown = node_outputs.shown_to_everyone(found.reader, read, project_id)
     loop_ctx.setdefault(KEPT, []).append({**record, "title": title, "rowsShown": shown})
     return "ok", tools._truncate(json.dumps(record, ensure_ascii=False))
