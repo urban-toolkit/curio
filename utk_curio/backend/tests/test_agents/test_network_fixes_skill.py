@@ -15,6 +15,8 @@ import re
 import textwrap
 from pathlib import Path
 
+import pytest
+
 from utk_curio.backend.tests.test_agents import _map_networks
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -188,7 +190,61 @@ def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the
     assert left and all(len(place["lines"]) <= 2 for place in left)
 
 
+def test_no_text_names_a_number_of_the_checks_answer_by_a_key():
+    """An agent repeats to its user the keys that its texts name. The words of
+    the check's summary say each of these."""
+    from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.domain import agent_text
+
+    instruction = REPO_ROOT / "agents/agent.curio.network-fixer@1/prompts/network_fixer_instruction.md"
+    texts = {"the skill": agent_text.skill_text(SKILL), "the instruction": instruction.read_text(encoding="utf-8")}
+    for tool in ("network.check", "network.fix"):
+        texts |= {tool: tools.REGISTRY[tool].description, f"{tool}, native": json.dumps(tools.native_tools([tool], []))}
+
+    keys = ("linesInProblems", "openEnds", "endsOnLines", "editsUnmatched", "sharedIds", "atEdge")
+    assert [(where, key) for where, text in texts.items() for key in keys if key in text] == []
+
+
 # ── its evaluations ──────────────────────────────────────────────────────────
+
+#: What agents told users in the words of a tool's call and answer.
+TOOLS_WORDS = (
+    "The whole network has these problems at 3 m: An end that stops short (`end`): 4.",
+    "Two places each have two ends on one line (n 26, n 31).",
+    "156 parts are cut off, most of them at the edge of the data (`atEdge: true`).",
+    "877 more ends lie near no line (`openEnds`).",
+    "I read the dataflow's last results (`source: \"last\"`), and no edit was skipped (`editsUnmatched: 0`).",
+    "The list continues with `from: 73`.",
+    "I can mend the real ones with `network.fix`.",
+    "Only the selection changed, and the user can undo it from the chat.",
+    "The check read the results of the asker's last run.",
+    "I looked at the last run with node.runtime.read.",
+    "network__check found 214 problems.",
+    "One place (n: 26) has two ends.",
+    "31 places are of the kind \"touch\".",
+)
+#: The same told in the words of the screen, and words that only look alike.
+SCREENS_WORDS = (
+    "At a tolerance of 3 m, the check found 214 problems in 1,896 of the 4,522 lines (ends that stop short: 4, "
+    "parts cut off from the rest: 156). Checked on the dataflow's last results.",
+    "Pick `Split` in the Map Editor, or click Run this node on `Walks, mended`.",
+    "I made 70 fixes in Walks, mended, 14 of them lines removed that were drawn twice, at a tolerance of 3 metres.",
+    "A part 20 metres from the rest stays: tell me from which end to join it, and you can undo each fix.",
+    "The walks come from another source. Saved outputs were read, their gaps from: 0.5 to 3 metres.",
+    "Nothing else in the user interface changed.",
+)
+
+
+@pytest.mark.parametrize("case_id", [1, 4, 6])
+def test_the_checks_of_an_answers_words_fail_a_tools_and_pass_the_screens(case_id):
+    from utk_curio.backend.app.agents.evaluation import checks
+
+    _evals, case = _case(case_id)
+    words = [check for check in case.checks if check.kind == "reply"]
+    passed = [said for said in (*TOOLS_WORDS, *SCREENS_WORDS)
+              if all(checks.passes(check, checks.RunRecord(reply=said)) for check in words)]
+    assert passed == list(SCREENS_WORDS)
+
 
 def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left(tmp_path):
     """The call's fixes, made on the walks and written into the Map Editor's

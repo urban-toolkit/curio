@@ -13,12 +13,16 @@ without a lock the write here ends first and the child's stale write lands
 after it; with one, the write here waits until the child's has landed.
 
 Forked, never spawned, so the child keeps the test's patches, which is where
-its window is. A child must not use the test's database.
+its window is. A child must not use the test's database, nor take a lock that
+another thread of the test's process may hold as it is forked: the child gets
+it held, has not the thread that lets it go, and waits for good.
 """
 from __future__ import annotations
 
+import faulthandler
 import multiprocessing
 import os
+import signal
 import threading
 import time
 import traceback
@@ -83,6 +87,7 @@ class Raced:
 
 
 def _child(write: Callable[[], Any], report) -> None:
+    faulthandler.register(signal.SIGUSR1, file=report, all_threads=False)  # for _killed
     try:
         write()
     except Exception:  # the test fails on what is reported here
@@ -103,9 +108,7 @@ def _end(child, reader) -> str:
     """Wait for *child* to end; what it raised, or ""."""
     child.join(PATIENCE_S)
     if child.is_alive():
-        child.kill()
-        child.join()
-        return f"the child did not end within {PATIENCE_S:.0f} s and was killed"
+        return f"the child did not end within {PATIENCE_S:.0f} s and was killed. It stood at:\n{_killed(child, reader)}"
     try:
         reported = reader.recv() if reader.poll() else ""
     except EOFError:  # it ended without a word, as a crash or os._exit does
@@ -113,6 +116,17 @@ def _end(child, reader) -> str:
     if not reported and child.exitcode != 0:
         reported = f"the child ended with exit code {child.exitcode}"
     return reported
+
+
+def _killed(child, reader) -> str:
+    """Kill *child*, which does not end; where it stood, as it writes its
+    stack into the pipe of what it raised when asked by a signal."""
+    os.kill(child.pid, signal.SIGUSR1)
+    child.join(1)  # it goes on standing there: a second for the stack
+    child.kill()
+    child.join()
+    written = os.read(reader.fileno(), 1 << 16) if reader.poll() else b""
+    return written.decode(errors="replace").partition("(most recent call first):\n")[2]
 
 
 def race(window: Window, child_write: Callable[[], Any], here_write: Callable[[], Any], monkeypatch) -> Raced:

@@ -1,8 +1,8 @@
 """The words of ``network.fix`` (``application/proposals/network_fixes.py``):
-the title and the label of each fix, why one does not fit, and what the chat
-keeps of a call that landed: the block its card draws and the lines a later
-turn reads. ``networkChanges.cases.json``, which the page reads too, holds
-them.
+the title and the label of each fix, how many of each kind a message made, why
+one does not fit, and what the chat keeps of a call that landed: the block its
+card draws and the lines a later turn reads. ``networkChanges.cases.json``,
+which the page reads too, holds the titles, the labels and the cards.
 
 A fix is as the sandbox's read answers it (``fix`` in
 ``sandbox/reads/networks.py``): of the data it holds the lines' ids alone."""
@@ -10,6 +10,7 @@ A fix is as the sandbox's read answers it (``fix`` in
 from __future__ import annotations
 
 import json
+from collections import Counter
 
 from utk_curio.backend.app.agents.domain import agent_text
 
@@ -17,6 +18,8 @@ from utk_curio.backend.app.agents.domain import agent_text
 TOOL = "network.fix"
 #: The fixes a call asks for (``FIXES`` of ``sandbox/reads/networks.py``).
 FIXES = ("snap", "split", "join", "remove")
+#: What a fix did, its ``kind``, in the order a message's fixes are counted in.
+KINDS = ("snap-end", "corner", "split", "join", "near-duplicate", "cut-off-part", "dead-end")
 #: How many lines of a part a title names, and counts the others, when there are
 #: two of them or more.
 _NAMED = 3
@@ -101,6 +104,33 @@ def summary(count: int, editor: str) -> str:
     if count == 1:
         return agent_text.message("network-fix.summary-one", editor=editor)
     return agent_text.message("network-fix.summary", count=count, editor=editor)
+
+
+def _did(kind: str, count: str) -> str:
+    """What each of *count* fixes of *kind* did."""
+    if kind == "snap-end":
+        return agent_text.message("network-fix.did-snap-end", count=count)
+    if kind == "corner":
+        return agent_text.message("network-fix.did-corner", count=count)
+    if kind == "split":
+        return agent_text.message("network-fix.did-split", count=count)
+    if kind == "join":
+        return agent_text.message("network-fix.did-join", count=count)
+    if kind == "near-duplicate":
+        return agent_text.message("network-fix.did-near-duplicate", count=count)
+    if kind == "cut-off-part":
+        return agent_text.message("network-fix.did-cut-off-part", count=count)
+    return agent_text.message("network-fix.did-dead-end", count=count)
+
+
+def so_far(made: list, editor: str) -> str:
+    """The fixes one message made in the Map Editor *editor*, over all its
+    calls: *made* holds each as ``(kind, edits)``, how many edits it came out
+    as."""
+    counts = Counter(kind for kind, _edits in made)
+    return agent_text.message(
+        "network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=f"{sum(edits for _kind, edits in made):,}",
+        kinds=", ".join(_did(kind, f"{counts[kind]:,}") for kind in KINDS if counts[kind]))
 
 
 def misfit(fix: dict) -> str:

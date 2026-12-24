@@ -13,10 +13,24 @@ from this process (``_support/two_processes.py``).
 """
 from __future__ import annotations
 
+import pytest
+
 ACCOUNT, PROJECT = "7", "p1"
 SESSION = "0123456789abcdef0123456789abcdef"
 ATTACHMENT = "att-1"
 DELEGATED = "[Delegated by Node Builder] add a line on top of the node's code"
+
+
+@pytest.fixture(autouse=True)
+def _no_tab_is_told(monkeypatch):
+    """The open tabs are not told of these writes (``sessions.when_changed``):
+    a word to them takes a lock that a thread of this process may hold as the
+    child is forked (``roles.PacedWord``, whose wait after an earlier test's
+    last word ends on a thread of its own), and the child would wait for it
+    for good. ``test_chat_changes_in_the_room.py`` tests what tabs are told."""
+    from utk_curio.backend.app.agents.repositories import sessions
+
+    monkeypatch.setattr(sessions, "_changed", lambda *chat: None)
 
 
 def _stop_after_each_read(monkeypatch, sessions, window) -> None:
@@ -77,3 +91,16 @@ def test_a_turn_appended_while_a_proposal_is_applied_is_kept(tmp_curio, monkeypa
         f"a turn appended while a proposal was applied was lost: {[turn['text'] for turn in turns]}"
     )
     assert turns[0]["content"][0]["status"] == "applied", turns[0]["content"]
+
+
+def test_a_write_in_a_child_forked_while_a_word_to_the_tabs_is_under_way_ends(tmp_curio):
+    from utk_curio.backend.app.agents.application.turns import turn_jobs
+    from utk_curio.backend.app.agents.repositories import sessions
+    from utk_curio.backend.tests._support.two_processes import in_another_process
+
+    with turn_jobs._chats_word._lock:
+        failed = in_another_process(lambda: sessions.append_turns(
+            ACCOUNT, PROJECT, SESSION, ATTACHMENT, [sessions.make_turn("user", DELEGATED)]))
+
+    assert failed == "", failed
+    assert [turn["text"] for turn in sessions.read_turns(ACCOUNT, PROJECT, SESSION)] == [DELEGATED]

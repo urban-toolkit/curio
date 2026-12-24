@@ -125,8 +125,10 @@ SHOWN_MS = 120_000
 #: Where the agent mends the network: the middle of the map then, a longitude and a latitude in the northwest of the
 #: area, and its zoom, at which a line of a few metres shows.
 STREETS, STREETS_ZOOM = (-87.66442, 41.88633), 17.2
-#: The most places of each kind that the agent mends there.
+#: The most places of each kind that the agent mends there, and what the check's summary calls them.
 MENDS = {"end": 3, "crossing": 2, "touch": 2, "duplicate": 1}
+CALLED = {"end": "ends that stop short", "crossing": "crossings with no shared corner",
+          "touch": "ends on a line with no corner there", "duplicate": "lines drawn twice"}
 #: What the agent says at the end of each turn.
 CHECKED = "The sidewalks do not join in the places I counted."
 SELECTED = "I selected the lines of the places I would mend here, and those of a part that is cut off."
@@ -390,6 +392,17 @@ def _places_shown(problems: list[dict], view: MapView) -> tuple[list[dict], dict
     return mended, left
 
 
+def _told(answer: dict) -> dict:
+    """The numbers in the summary that a check's *answer* has for the user: the
+    problems, the lines in them, all the lines, and the problems of each kind
+    there is, by what the summary calls it."""
+    said = re.search(r"found ([\d,]+) problems in ([\d,]+) of the ([\d,]+) lines \(([^)]+)\)", answer["summary"])
+    assert said, answer["summary"]
+    problems, in_problems, lines = (int(number.replace(",", "")) for number in said.group(1, 2, 3))
+    kinds = {called: int(number.replace(",", "")) for called, number in re.findall(r"([a-z][a-z ]+): ([\d,]+)", said[4])}
+    return {"problems": problems, "in problems": in_problems, "lines": lines, "kinds": kinds}
+
+
 def _fix_of(problem: dict) -> dict:
     """What the agent asks for to mend the place *problem*: an end moves onto the
     line it stops short of, two lines are cut where they cross, a line gets a corner
@@ -598,7 +611,8 @@ class TestTheSidewalkReview:
         # 1. The agent checks the network, and selects on the map the lines of the places there.
         _asked(fixer, page, "Check the sidewalk network.", _call("network.check", {"nodeId": MAP}), CHECKED)
         before = _answer_read(fixer)
-        assert (before["layer"], before["key"], before["lines"]) == (NETWORK, KEY, len(shipped)), before
+        first = _told(before)
+        assert (before["layer"], before["key"], first["lines"]) == (NETWORK, KEY, len(shipped)), before
         there = {"nodeId": MAP, "layer": before["layer"]}
         mended, left = _places_shown(before["problems"], view)
         lines = _lines_to_select([*mended, left])
@@ -647,16 +661,17 @@ class TestTheSidewalkReview:
             _call("network.fix", {**there, "save": True}), SAVED,
         )
         after = _answer_read(fixer)
-        assert after["lines"] == len(network), after
-        for kind in MENDS:
+        again = _told(after)
+        assert again["lines"] == len(network), after
+        for kind, called in CALLED.items():
             ended = sum(each["kind"] == kind for each in mended)
-            assert after["counts"][kind] <= before["counts"][kind] - ended, (
-                f"{ended} of kind {kind} were mended: {before['counts']} before, {after['counts']} after")
+            assert again["kinds"].get(called, 0) <= first["kinds"][called] - ended, (
+                f"{ended} of kind {kind} were mended: {first['kinds']} before, {again['kinds']} after")
         still = [each for each in after["problems"] for one in mended
                  if (each["kind"], each["line"], each.get("to")) == (one["kind"], one["line"], one.get("to"))]
         assert not still, f"the check still finds places that the agent mended: {still}"
         expect(panel.locator("[data-curio-network-check]").last).to_contain_text(
-            f"Network check: {sum(after['counts'].values()):,} problems in {after['linesInProblems']:,} lines")
+            f"Network check: {again['problems']:,} problems in {again['in problems']:,} lines")
         turned_on = panel.get_by_role("group", name=f"Change: Turned on Save output of {NAME}", exact=True)
         expect(turned_on).to_be_visible()
         expect(saves).to_be_checked(timeout=30000)

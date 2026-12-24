@@ -423,19 +423,19 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 
 ## change.selection-written
 
-{view} holds this selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
+{view} holds this selection now, for everyone in the dataflow; it can be undone from this chat: {lines}
 
 ## change.selection-cleared
 
-{view} holds no agent's selection now, for everyone in the dataflow; the user can undo it from this chat: {lines}
+{view} holds no agent's selection now, for everyone in the dataflow; that can be undone from this chat: {lines}
 
 ## change.network-fixed
 
-{summary}, labelled with your name in its list, for everyone in the dataflow; the user can undo each of them, or all, from this chat: {titles}. Before, {problems_before} of the {lines_before} lines were in a problem ({counts_before}); now {problems} of {lines} are ({counts}). {more}The maps {editor} feeds draw the fixes already. The nodes below it take them at its next run, or with Commit edits on it.
+{summary}, labelled {by} in its list, for everyone in the dataflow; each can be undone from this chat, or all at once: {titles}. Before this call, {before}; after it, {after}. {more}The maps {editor} feeds draw the fixes already. The nodes below it take them at its next run, or with Commit edits on it.
 
 ## change.network-saved
 
-{summary}, for everyone in the dataflow; the user can undo it from this chat. Nothing is saved yet: from the next one on, {saves}
+{summary}, for everyone in the dataflow; it can be undone from this chat. Nothing is saved yet: from the next one on, {saves}
 
 ## change.node-added
 
@@ -2492,11 +2492,11 @@ The picture the tool result above describes.
 
 ## view-picture.taken
 
-the asker's tab drew the view as it shows it now, {width} × {height} pixels, and the picture comes with this result. It shows the results the asker's canvas holds
+the user's tab drew the view as it shows it now, {width} × {height} pixels, and the picture comes with this result. It shows the results the user's canvas holds
 
 ## view-picture.not-sent
 
-no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The asker's tab drew the view, {width} × {height} pixels, and their chat shows it
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The user's tab drew the view, {width} × {height} pixels, and their chat shows it
 
 ## view-picture.text-instead
 
@@ -2537,27 +2537,27 @@ no picture: no tab of the person who asked drew the view within {seconds} second
 
 ## view-picture.stopped
 
-no picture: the turn was stopped while it waited for the asker's tab
+no picture: the turn was stopped while it waited for the user's tab
 
 ## view-picture.not-drawn
 
-no picture: the view has drawn nothing yet in the asker's tab; it draws once its node runs there
+no picture: the view has drawn nothing yet in the user's tab; it draws once its node runs there
 
 ## view-picture.no-view
 
-no picture: the asker's tab shows no such view of the node; name one of its maps or plots by its id, or leave the view out
+no picture: the user's tab shows no such view of the node; name one of its maps or plots by its id, or leave the view out
 
 ## view-picture.no-picture
 
-no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the user's tab
 
 ## view-picture.no-picture-read-instead
 
-no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the asker's tab. These reads tell of it without a picture: {tools}
+no picture: {behavior}, the behavior that draws node {node_id}, draws no picture of that view in the user's tab. These reads tell of it without a picture: {tools}
 
 ## view-picture.draw-failed
 
-no picture: the asker's tab could not draw the view
+no picture: the user's tab could not draw the view
 
 ## view-picture.replaced
 
@@ -2987,6 +2987,50 @@ the lines of {node} could not be read just now (status {status}); try again in a
 
 {editor} feeds no map directly, so no map shows its edits before a run. Name the lines to the user, or select them in a map further on, by its id, once the nodes between have run.
 
+## network.found
+
+{count} problems in {in_problems} of the {lines} lines ({kinds})
+
+## network.found-one
+
+1 problem in {in_problems} of the {lines} lines ({kinds})
+
+## network.found-none
+
+no problem in the whole network (lines: {lines})
+
+## network.summary
+
+At a tolerance of {tolerance} m, the check found {found}.
+
+## network.summary-ends-on-lines
+
+A line that others end on counts once, however many ends lie on it: {ends} ends in all.
+
+## network.summary-open-ends
+
+Ends near no other line, not at the network's edge: {count}.
+
+## network.summary-results
+
+Checked on {results}.
+
+## network.summary-with-edits
+
+Checked on {results}, with the edits switched on in {editor} ({edits}).
+
+## network.summary-edits-skipped
+
+A run skips {count} of those edits, whole or in part.
+
+## network.summary-shared-ids
+
+Lines whose id another line has: {count}. A selection or an edit by such an id reaches every line that has it.
+
+## network.the-edge
+
+the edge of the data
+
 ## network.kind-end
 
 ends that stop short
@@ -3009,7 +3053,7 @@ parts cut off from the rest
 
 ## network.checked-in-an-earlier-turn
 
-[This turn called network.check with {call}. {in_problems} of its {lines} lines were in a problem ({counts}), and {open_ends} more ends, not at the network's edge, were near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name, select or fix any.]
+[This turn called network.check with {call}. It found {found}, and {open_ends} more ends, not at the network's edge, near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name, select or fix any.]
 
 ## network-fix.unknown-params
 
@@ -3169,7 +3213,7 @@ The new lines have no value in {columns}, which an edit cannot carry.
 
 ## network-fix.left-out
 
-Left out, since a fix before it in the call had done it already: {fixes}. Tell the user the number made, {made}, not the {asked} you asked for.
+Left out, since a fix before it in the call had done it already: {fixes}.
 
 ## network-fix.left-out-one
 
@@ -3182,6 +3226,38 @@ fix {number} ({fix} {lines})
 ## network-fix.summary-one
 
 1 fix in {editor}
+
+## network-fix.so-far
+
+Fixes made for this message so far in {editor}: {count} ({kinds}); their edits in its list: {edits}.
+
+## network-fix.did-snap-end
+
+{count} moved a line's end onto another line
+
+## network-fix.did-corner
+
+{count} gave a line a corner where others end
+
+## network-fix.did-split
+
+{count} cut two lines where they cross
+
+## network-fix.did-join
+
+{count} joined two lines across a gap
+
+## network-fix.did-near-duplicate
+
+{count} removed a line drawn twice
+
+## network-fix.did-cut-off-part
+
+{count} removed a part cut off from the rest
+
+## network-fix.did-dead-end
+
+{count} removed a dead end
 
 ## network-fix.snap-end
 
@@ -3433,7 +3509,7 @@ the server drew {what} from {whose}, {width} × {height} pixels, and the picture
 
 ## output-picture.not-sent
 
-no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The server drew {what}, {width} × {height} pixels, and the asker's chat shows it
+no picture was sent: the model's server refused a request that carried a picture, so the rest of this turn sends none. The server drew {what}, {width} × {height} pixels, and the user's chat shows it
 
 ## output-picture.text-instead
 

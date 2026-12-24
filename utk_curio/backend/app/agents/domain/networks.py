@@ -1,8 +1,9 @@
-"""A check of a network of lines (``network.check``), as the chat keeps it: a
-part of the turn that made it, which its card draws, and the line a later
-turn's request holds in its place (``sessions``). Everyone in the dataflow
-reads the chat, so a part holds the call and numbers, and nothing else of the
-lines."""
+"""A check of a network of lines (``network.check``) in the words people read
+(:func:`summary`), so an agent adds up nothing and quotes no key of its
+answer, and as the chat keeps it: a part of the turn that made it, which its
+card draws, and the line a later turn's request holds in its place
+(``sessions``). Everyone in the dataflow reads the chat, so a part holds the
+call and numbers, and nothing else of the lines."""
 
 from __future__ import annotations
 
@@ -30,11 +31,6 @@ def part_of(node_id: str, answer: dict) -> dict:
             **answer["card"]}
 
 
-def by_kind(counts: dict) -> str:
-    """How many problems of each kind there are, as the agents read it."""
-    return ", ".join(f"{kind} {counts.get(kind, 0)}" for kind in KINDS)
-
-
 def name(kind: str) -> str:
     """What the check's card and the skill ``network-fixes`` call the problems
     of *kind*."""
@@ -49,12 +45,63 @@ def name(kind: str) -> str:
     return agent_text.message("network.kind-part")
 
 
+def by_kind(counts: dict) -> str:
+    """How many problems of each kind there are (:func:`name`), a kind of
+    which there is none left out."""
+    return ", ".join(f"{name(kind)}: {counts[kind]:,}" for kind in KINDS if counts.get(kind))
+
+
+def found(numbers: dict) -> str:
+    """How many problems there are in a network, in how many of its lines and
+    of which kinds: *numbers* holds what a check counts (:data:`_NUMBERS`)."""
+    counts, lines, in_problems = numbers["counts"], f"{numbers['lines']:,}", f"{numbers['linesInProblems']:,}"
+    count = sum(counts.values())
+    if count == 0:
+        return agent_text.message("network.found-none", lines=lines)
+    if count == 1:
+        return agent_text.message("network.found-one", in_problems=in_problems, lines=lines, kinds=by_kind(counts))
+    return agent_text.message("network.found", count=f"{count:,}", in_problems=in_problems, lines=lines,
+                              kinds=by_kind(counts))
+
+
+def summary(answer: dict, results: str, editor: str | None) -> str:
+    """What a check tells the user who asked: the numbers of the whole network
+    in the sandbox's *answer*, which of the dataflow's *results* it read
+    (``node_outputs.ForEveryone.kind``), and the edits of the Map Editor
+    *editor*, None when none feeds the map."""
+    told = [agent_text.message("network.summary", tolerance=answer["tolerance"], found=found(answer))]
+    if answer["endsOnLines"] > answer["counts"]["touch"]:
+        told.append(agent_text.message("network.summary-ends-on-lines", ends=f"{answer['endsOnLines']:,}"))
+    if answer["openEnds"]:
+        told.append(agent_text.message("network.summary-open-ends", count=f"{answer['openEnds']:,}"))
+    read = (agent_text.message("view-select.source-last") if results == "last"
+            else agent_text.message("view-select.source-saved"))
+    if answer["edits"]:
+        told.append(agent_text.message("network.summary-with-edits", results=read, editor=editor,
+                                       edits=f"{answer['edits']:,}"))
+    else:
+        told.append(agent_text.message("network.summary-results", results=read))
+    if answer["editsUnmatched"]:
+        told.append(agent_text.message("network.summary-edits-skipped", count=f"{answer['editsUnmatched']:,}"))
+    if answer["sharedIds"]:
+        told.append(agent_text.message("network.summary-shared-ids", count=f"{answer['sharedIds']:,}"))
+    return " ".join(told)
+
+
+def listed(problem: dict) -> dict:
+    """*problem*, one the sandbox lists, as the agent reads it: that a part
+    reaches the edge of the data in words, and only of one that does."""
+    told = {key: value for key, value in problem.items() if key != "atEdge"}
+    if problem.get("atEdge"):
+        told["reaches"] = agent_text.message("network.the-edge")
+    return told
+
+
 def said(part: dict) -> str:
     """The line a later turn's request holds in place of *part*: its call, so
     the turn can make it again, and its counts."""
     return agent_text.message(
         "network.checked-in-an-earlier-turn",
         call=json.dumps({key: part[key] for key in ("nodeId", *_CALL) if key in part}, ensure_ascii=False),
-        counts=by_kind(part.get("counts") or {}), in_problems=part.get("linesInProblems"),
-        lines=part.get("lines"), open_ends=part.get("openEnds"),
+        found=found(part), open_ends=f"{part['openEnds']:,}",
     )

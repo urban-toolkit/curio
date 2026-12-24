@@ -9,9 +9,12 @@ reads the Map Editor's input in the dataflow's last result, whoever ran it,
 else in its saved output, with the edits the Map Editor's code holds now,
 before any run. The map and its Map Editor name the same lines.
 
-The answer names lines, their column and their places, and the card everyone
-in the dataflow sees holds the counts alone: no other value of the data is in
-either, nor a saved key of the asker's. The turns after read the card as one
+The answer opens with what the check has to tell alice, its numbers among it,
+in words she reads (:func:`test_the_summary_says_in_words_what_there_is_to_tell`):
+a model adds up nothing and quotes no key. It names lines, their column and
+their places for the calls that follow, and the card everyone in the dataflow
+sees holds the counts alone: no other value of the data is in either, nor a
+saved key of the asker's. The turns after read the card as one
 line. A call the model can fix is refused saying what to give, and anything
 else that leaves no lines to check says why; neither leaves a card.
 
@@ -205,6 +208,14 @@ def _answer(app, flow, params, who="alice", **asked) -> dict:
     return json.loads(text)
 
 
+def _checked(app, flow, params, who="alice") -> tuple[dict, dict]:
+    """The answer, and the card beside it, which holds the check's numbers."""
+    status, text, cards = _check(app, flow, params, who)
+    assert status == "ok", text
+    [card] = cards
+    return json.loads(text), card
+
+
 def _message(message_id, **named) -> str:
     from utk_curio.backend.app.agents.domain import agent_text
 
@@ -231,9 +242,10 @@ def test_the_owners_map_is_checked_on_the_last_result_with_its_map_editors_edits
     answer = json.loads(text)
     [problem] = answer.pop("problems")
     assert answer == {
-        "nodeId": "map", "editor": {"nodeId": "edits", "name": "Mend the walks"}, "source": "last",
-        "layer": "input_0", "key": "segment_id", "selects": "segment_id", "edits": 0, "editsUnmatched": 0,
-        "tolerance": 3, "lines": 4, "linesInProblems": 2, "sharedIds": 0, "counts": ONE_END, "openEnds": 0, "next": None}
+        "summary": "At a tolerance of 3 m, the check found 1 problem in 2 of the 4 lines (ends that stop short: 1). "
+                   "Checked on the dataflow's last results.",
+        "nodeId": "map", "editor": {"nodeId": "edits", "name": "Mend the walks"},
+        "layer": "input_0", "key": "segment_id", "selects": "segment_id", "tolerance": 3, "next": None}
     assert {key: problem[key] for key in ("n", "kind", "line", "to", "metres")} == {
         "n": 1, "kind": "end", "line": "s1", "to": "s2", "metres": 1.8}
     assert problem["at"] == pytest.approx([-87.637986, 41.875288], abs=1e-6)
@@ -266,13 +278,13 @@ def test_a_map_nobody_has_written_is_checked_on_the_layers_it_is_given(app, clie
     _join(flow, content={"plain": "", "map": "{}"})
     _played(client, flow)
 
-    alone = _answer(app, flow, {"nodeId": "plain", "key": "segment_id"})
+    alone, card = _checked(app, flow, {"nodeId": "plain", "key": "segment_id"})
     assert (alone["nodeId"], alone["editor"], alone["selects"]) == ("plain", None, None)
-    assert (alone["layer"], alone["counts"]) == ("input_0", ONE_END)
+    assert (alone["layer"], card["counts"]) == ("input_0", ONE_END)
 
-    edited = _answer(app, flow, {"nodeId": "map"})
+    edited, card = _checked(app, flow, {"nodeId": "map"})
     assert (edited["nodeId"], edited["editor"]) == ("map", {"nodeId": "edits", "name": "Mend the walks"})
-    assert (edited["key"], edited["selects"], edited["counts"]) == ("segment_id", None, ONE_END)
+    assert (edited["key"], edited["selects"], card["counts"]) == ("segment_id", None, ONE_END)
     assert _answer(app, flow, {"nodeId": "edits"}) == edited
 
 
@@ -290,9 +302,9 @@ def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, c
           edges=[("walks", "alone")])
     _played(client, flow)
 
-    answer = _answer(app, flow, {"nodeId": "alone"})
+    answer, card = _checked(app, flow, {"nodeId": "alone"})
 
-    assert (answer["nodeId"], answer["selects"], answer["counts"]) == (None, None, ONE_END)
+    assert (answer["nodeId"], answer["selects"], card["counts"]) == (None, None, ONE_END)
     assert answer["editor"] == {"nodeId": "alone", "name": "Spare edits"}
     assert answer["note"] == _message("network.no-map", editor="Spare edits")
 
@@ -300,17 +312,22 @@ def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, c
 def test_an_edit_counts_before_any_run(app, client, flow):
     """alice drew s1 on to s2 in the Map Editor and ran nothing since: s1 no
     longer stops short, and now ends on s2 where s2 has no corner. An edit of
-    a line that is no longer there is counted, as a run skips it."""
+    a line that is no longer there is counted, as a run skips it, and one
+    switched off is not."""
     mine = _played(client, flow)
-    assert _answer(app, flow, {"nodeId": "map"})["counts"] == ONE_END
+    assert _checked(app, flow, {"nodeId": "map"})[1]["counts"] == ONE_END
 
     joined = {"op": "geometry", "ids": ["s1"], "geometry": _shape([(100, 0), (100, 100)]), "crs": "EPSG:4326"}
     gone = {"op": "remove", "ids": ["s9"]}
-    _join(flow, content={"edits": editor_code(joined, gone, key="segment_id")})
-    answer = _answer(app, flow, {"nodeId": "map"})
+    off = {"op": "remove", "ids": ["s2"], "enabled": False}
+    _join(flow, content={"edits": editor_code(joined, gone, off, key="segment_id")})
+    answer, card = _checked(app, flow, {"nodeId": "map"})
 
-    assert answer["counts"] == {**ONE_END, "end": 0, "touch": 1}
-    assert (answer["edits"], answer["editsUnmatched"]) == (2, 1)
+    assert card["counts"] == {**ONE_END, "end": 0, "touch": 1}
+    assert answer["summary"] == (
+        "At a tolerance of 3 m, the check found 1 problem in 2 of the 4 lines (ends on a line with no corner there: 1). "
+        "Checked on the dataflow's last results, with the edits switched on in Mend the walks (2). A run skips 1 of those "
+        "edits, whole or in part.")
     assert [asked["names"] for asked in flow.sandbox["asked"]] == [[mine], [mine]]
 
 
@@ -325,9 +342,9 @@ def test_a_layer_is_checked_beside_a_new_one_that_no_run_made_yet(app, client, f
     _played(client, flow)
 
     for params in ({"nodeId": "map"}, {"nodeId": "map", "layer": "walks"}, {"nodeId": "edits"}):
-        answer = _answer(app, flow, params)
+        answer, card = _checked(app, flow, params)
         assert (answer["nodeId"], answer["layer"], answer["selects"]) == ("map", "input_0", "segment_id")
-        assert (answer["lines"], answer["counts"]) == (4, ONE_END)
+        assert (card["lines"], card["counts"]) == (4, ONE_END)
 
 
 def test_the_answer_and_the_card_hold_no_value_of_the_data_but_the_lines_ids(app, client, flow):
@@ -364,13 +381,75 @@ def test_a_saved_key_in_an_id_or_in_a_columns_name_comes_back_redacted(app, clie
 
 
 def test_from_goes_on_from_an_earlier_answer_and_adds_no_card(app, client, flow):
+    """Its summary is the first answer's: of the whole network, and not of the
+    problems it lists."""
     _played(client, flow, _walks([*STREETS, [(500, 500), (560, 500)]]))
-    _status, _text, first = _check(app, flow, {"nodeId": "map"})
+    first, _card = _checked(app, flow, {"nodeId": "map"})
 
     status, text, cards = _check(app, flow, {"nodeId": "map", "from": 2.0})
 
-    assert (status, len(first), cards) == ("ok", 1, [])
+    assert (status, cards) == ("ok", [])
     assert [(problem["n"], problem["kind"]) for problem in json.loads(text)["problems"]] == [(2, "part")]
+    assert json.loads(text)["summary"] == first["summary"] == (
+        "At a tolerance of 3 m, the check found 2 problems in 3 of the 5 lines (ends that stop short: 1, parts cut off "
+        "from the rest: 1). Ends near no other line, not at the network's edge: 1. Checked on the dataflow's last results.")
+
+
+@pytest.mark.parametrize("numbers, results, said", [
+    ({}, "last",
+     "At a tolerance of 3 m, the check found no problem in the whole network (lines: 4,522). Checked on the dataflow's "
+     "last results."),
+    ({"counts": {"end": 4, "crossing": 9, "touch": 31, "duplicate": 14, "part": 156}, "linesInProblems": 1896,
+      "endsOnLines": 33, "openEnds": 877, "edits": 4}, "last",
+     "At a tolerance of 3 m, the check found 214 problems in 1,896 of the 4,522 lines (ends that stop short: 4, crossings "
+     "with no shared corner: 9, ends on a line with no corner there: 31, lines drawn twice: 14, parts cut off from the "
+     "rest: 156). A line that others end on counts once, however many ends lie on it: 33 ends in all. Ends near no other "
+     "line, not at the network's edge: 877. Checked on the dataflow's last results, with the edits switched on in Walks, "
+     "mended (4)."),
+    ({"counts": {"touch": 2}, "linesInProblems": 3, "endsOnLines": 1, "tolerance": 0.5, "sharedIds": 12}, "saved",
+     "At a tolerance of 0.5 m, the check found 2 problems in 3 of the 4,522 lines (ends on a line with no corner there: "
+     "2). Checked on the dataflow's saved output. Lines whose id another line has: 12. A selection or an edit by such an id "
+     "reaches every line that has it."),
+    ({"counts": {"part": 1}, "linesInProblems": 2, "edits": 1200, "editsUnmatched": 1100}, "saved",
+     "At a tolerance of 3 m, the check found 1 problem in 2 of the 4,522 lines (parts cut off from the rest: 1). Checked on "
+     "the dataflow's saved output, with the edits switched on in Walks, mended (1,200). A run skips 1,100 of those edits, "
+     "whole or in part."),
+], ids=["a-sound-network", "every-kind", "shared-ids-on-the-saved-output", "edits-a-run-skips"])
+def test_the_summary_says_in_words_what_there_is_to_tell(numbers, results, said):
+    """The second is what example 42's network held when an agent, which read
+    the five counts and the first of the problems, told its user of 172
+    problems and of 46 ends on lines with no corner there."""
+    from utk_curio.backend.app.agents.domain import networks
+
+    counts = {**dict.fromkeys(networks.KINDS, 0), **numbers.get("counts", {})}
+    answer = {"tolerance": 3, "lines": 4522, "linesInProblems": 0, "openEnds": 0, "endsOnLines": 0, "edits": 0,
+              "editsUnmatched": 0, "sharedIds": 0, **numbers, "counts": counts}
+
+    assert networks.summary(answer, results, "Walks, mended") == said
+
+
+def test_the_longest_answer_is_not_cut_and_says_which_parts_reach_the_edge_of_the_data(app, client, flow):
+    """Parts cut off all round the network, more than fit one answer, each of
+    which takes more words than the sandbox counts. The longest, inside it,
+    comes first and says nothing of the edge."""
+    import geopandas as gpd
+    from shapely.geometry import LineString
+
+    # Metres east and north, along the parallels and the meridians that an area is cut by.
+    around = [[(at, side), (at + 6, side)] for side in (0, 640) for at in range(0, 640, 20)]
+    around += [[(side, at), (side, at + 6)] for side in (0, 640) for at in range(10, 630, 20)]
+    lines = [[(200, 300), (440, 300)], [(320, 200), (360, 200)], *around]
+    shapes = [LineString([(-87.64 + x / 83_000, 41.87 + y / 111_000) for x, y in line]) for line in lines]
+    _played(client, flow, gpd.GeoDataFrame(
+        {"segment_id": [f"{at:0>44}" for at in range(len(lines))]}, geometry=shapes, crs="EPSG:4326"))
+
+    status, text, _cards = _check(app, flow, {"nodeId": "map"})
+
+    assert (status, len(text) > 30_000) == ("ok", True), "the answer is a short one"
+    told = json.loads(text)
+    assert (told["next"], len(told["problems"])) == (101, 100)
+    assert [problem.get("reaches") for problem in told["problems"]] == [None, *["the edge of the data"] * 99]
+    assert "atEdge" not in text
 
 
 def test_the_bounds_and_the_kinds_the_tool_names_are_the_sandboxs():
@@ -412,8 +491,8 @@ def test_a_name_that_fits_two_layers_of_one_input_checks_neither(app, client, fl
         assert _check(app, flow, {"nodeId": node_id, **layer}) == ("refused", _message(
             "network.which-layer", node="Walks map" if editor else "Plain map", layers="'Old walks', 'New walks'"), [])
     for name, layer, lines in (("Old walks", "streets", 4), ("New walks", "paths", 3), ("input_0:paths", "paths", 3)):
-        answer = _answer(app, flow, {"nodeId": node_id, "layer": name})
-        assert (answer["layer"], answer["lines"]) == (layer, lines)
+        answer, card = _checked(app, flow, {"nodeId": node_id, "layer": name})
+        assert (answer["layer"], card["lines"]) == (layer, lines)
 
 
 def _two_networks(client, flow, *, edited, titles=("First walks", "Second walks")) -> None:
@@ -443,8 +522,8 @@ def test_a_map_of_two_map_editors_asks_for_the_layer_or_the_map_editor(app, clie
         "network.which-editor", node="Both networks", editors="Edits 0 (edits0), Edits 1 (edits1)"), [])
 
     for params in ({"nodeId": "both", "layer": "Second walks"}, {"nodeId": "edits1"}):
-        answer = _answer(app, flow, params)
-        assert (answer["nodeId"], answer["view"], answer["layer"], answer["lines"]) == ("both", "right", "input_1", 3)
+        answer, card = _checked(app, flow, params)
+        assert (answer["nodeId"], answer["view"], answer["layer"], card["lines"]) == ("both", "right", "input_1", 3)
         assert answer["editor"] == {"nodeId": "edits1", "name": "Edits 1"}
 
 
@@ -455,8 +534,8 @@ def test_a_map_of_two_networks_no_map_editor_feeds_asks_for_the_layer(app, clien
     assert (status, text, cards) == ("refused", _message(
         "network.which-layer", node="Both networks", layers="'First walks', 'Second walks'"), [])
 
-    answer = _answer(app, flow, {"nodeId": "both", "layer": "First walks"})
-    assert (answer["view"], answer["layer"], answer["lines"], answer["editor"]) == ("left", "input_0", 4, None)
+    answer, card = _checked(app, flow, {"nodeId": "both", "layer": "First walks"})
+    assert (answer["view"], answer["layer"], card["lines"], answer["editor"]) == ("left", "input_0", 4, None)
 
 
 @pytest.mark.parametrize("edited", [(0, 1), (0,), (1,)], ids=["two-map-editors", "the-first-below-one", "the-second-below-one"])
@@ -473,9 +552,9 @@ def test_a_title_that_layers_of_two_inputs_share_is_refused_before_either_is_rea
         "network.which-layer", node="Both networks", layers="'input_0', 'input_1'"), [])
     assert flow.sandbox["asked"] == []
 
-    answer = _answer(app, flow, {"nodeId": "both", "layer": "input_1"})
+    answer, card = _checked(app, flow, {"nodeId": "both", "layer": "input_1"})
     editor = {"nodeId": "edits1", "name": "Edits 1"} if 1 in edited else None
-    assert (answer["view"], answer["editor"], answer["lines"]) == ("right", editor, 3)
+    assert (answer["view"], answer["editor"], card["lines"]) == ("right", editor, 3)
 
 
 def test_a_fix_is_asked_of_the_very_lines_the_check_reads(app, client, flow):
@@ -662,11 +741,12 @@ def test_the_last_lines_are_checked_for_the_owner_and_an_editor_whoever_ran_them
     """bob ran the sidewalks, three of them, so his agent and alice's check
     those; once alice ran them after, both check her four."""
     his = _played(client, flow, _walks(STREETS[:3]), who="bob")
-    of_his = [_answer(app, flow, {"nodeId": "map"}, who=who) for who in ("bob", "alice")]
+    of_his = [_checked(app, flow, {"nodeId": "map"}, who=who) for who in ("bob", "alice")]
     hers = _played(client, flow)
-    of_hers = [_answer(app, flow, {"nodeId": "map"}, who=who) for who in ("bob", "alice")]
+    of_hers = [_checked(app, flow, {"nodeId": "map"}, who=who) for who in ("bob", "alice")]
 
-    assert [(answer["source"], answer["lines"]) for answer in of_his + of_hers] == [("last", 3)] * 2 + [("last", 4)] * 2
+    assert [(answer["summary"].endswith(" Checked on the dataflow's last results."), card["lines"])
+            for answer, card in of_his + of_hers] == [(True, 3)] * 2 + [(True, 4)] * 2
     alices, bobs = str(flow.alice.id), str(flow.bob.id)
     assert [(asked["names"], asked["account"]) for asked in flow.sandbox["asked"]] == [
         ([his], bobs), ([his], bobs), ([hers], alices), ([hers], alices)]
@@ -680,7 +760,7 @@ def test_lines_the_owner_and_an_editor_ran_are_read_for_the_editors_account(app,
     _played(client, flow, _walks(STREETS[:3]), who="bob", node="more")
 
     for who in ("alice", "bob"):
-        assert _answer(app, flow, {"nodeId": "both", "layer": "First walks"}, who=who)["lines"] == 4
+        assert _checked(app, flow, {"nodeId": "both", "layer": "First walks"}, who=who)[1]["lines"] == 4
 
     alices, bobs = str(flow.alice.id), str(flow.bob.id)
     assert [(asked["account"], {*asked["owners"], bobs}) for asked in flow.sandbox["asked"]] == [
@@ -701,8 +781,9 @@ def test_lines_a_saved_key_of_an_editors_made_give_way_to_the_saved_output(app, 
 
     _record_as_saved(flow.key, flow.pid, {"walks": "art-saved"})
     flow.sandbox["frames"]["art-saved"] = _walks()
-    answer = _answer(app, flow, {"nodeId": "map"}, who="bob")
-    assert (answer["source"], answer["lines"]) == ("saved", 4)
+    answer, card = _checked(app, flow, {"nodeId": "map"}, who="bob")
+    assert card["lines"] == 4
+    assert answer["summary"].endswith(" Checked on the dataflow's saved output.")
     assert [asked["names"] for asked in flow.sandbox["asked"]] == [["art-saved"]]
 
 
@@ -759,8 +840,8 @@ def test_the_network_fixers_turn_keeps_the_card_and_its_next_turn_reads_it_as_on
     _turn(client, flow, script, attached, "Select them and I will look.")
     _config, messages = script.calls[-1]
     asked = json.dumps({"nodeId": "map", "layer": "input_0", "key": "segment_id", "tolerance": 3})
-    line = _message("network.checked-in-an-earlier-turn", call=asked, lines=4, in_problems=2, open_ends=0,
-                    counts="end 1, crossing 0, touch 0, duplicate 0, part 0")
+    line = _message("network.checked-in-an-earlier-turn", call=asked, open_ends=0,
+                    found="1 problem in 2 of the 4 lines (ends that stop short: 1)")
     assert [message["role"] for message in messages if line in (message.get("content") or "")] == ["assistant"]
 
 
@@ -786,7 +867,7 @@ def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, cl
         "error", _message("network.no-input", node="Walks, mended", above="Walks"), [])
 
     _played(client, flow, space["made"]())
-    answer = _answer(app, flow, {"nodeId": "walks-map"})
+    answer, card = _checked(app, flow, {"nodeId": "walks-map"})
     lines: set = set()
     for problem in answer["problems"]:
         lines |= {problem["line"], *problem.get("lines", [])}
@@ -796,7 +877,9 @@ def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, cl
     assert selected == {"nodeId": "walks-map", "layer": answer["layer"], "problems": {"tolerance": answer["tolerance"]}}
     [map_node] = golden.changes["changed"]["nodes"]["changed"]
     assert map_node["changes"]["metadata.sharedSelections"]["after"]["*"]["values"] == sorted(lines)
-    assert [int(count) for count in re.findall(r"^- (\d+) ", golden.reply, re.M)] == list(answer["counts"].values())
+    assert [int(count) for count in re.findall(r"^- (\d+) ", golden.reply, re.M)] == list(card["counts"].values())
+    assert f" {sum(card['counts'].values())} places in all" in golden.reply
+    assert f"\n{card['openEnds']} more ends lie near no other walk" in golden.reply
 
     attached = _attached(client, flow)
     before = json.loads(json.dumps(dataflow_docs.live(flow.key, flow.pid)))

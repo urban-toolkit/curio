@@ -273,8 +273,8 @@ def test_the_tool_offers_the_fixes_the_sandbox_makes():
 def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, flow):
     """Eight fixes, of which the third was done by the second: seven land,
     their numbers their places in the call. The model reads what was done and
-    the number that was, the lines that are new, the column they lack, and
-    the counts before and after."""
+    the number that was, the lines that are new, the column they lack, the
+    problems before and after, and the fixes of its message so far."""
     _played(client, flow, _network())
 
     status, text, [card] = _fix(app, flow, CALL)
@@ -291,11 +291,45 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
     new = ", ".join(_message("network-fix.new-line", id=line, of=of) for line, of in (("new-11", "c1"), ("new-12", "a1")))
     split = _message("network-fix.left-out-one", number=3, fix="split", lines="a1, c1")
     assert (status, text) == ("applied", _message(
-        "change.network-fixed", summary=card["summary"], titles="; ".join(titles), editor=NAME, problems_before=7,
-        lines_before=8, counts_before="end 1, crossing 1, touch 1, duplicate 1, part 2", problems=0, lines=7,
-        counts="end 0, crossing 0, touch 0, duplicate 0, part 0", more=" ".join([
-            _message("network-fix.left-out", fixes=split, made=7, asked=8), _message("network-fix.new-lines", ids=new),
-            _message("network-fix.columns-left", columns="tags"), ""])))
+        "change.network-fixed", summary=card["summary"], by="Network Fixer", titles="; ".join(titles), editor=NAME,
+        before="6 problems in 7 of the 8 lines (ends that stop short: 1, crossings with no shared corner: 1, ends on a "
+               "line with no corner there: 1, lines drawn twice: 1, parts cut off from the rest: 2)",
+        after="no problem in the whole network (lines: 7)", more=" ".join([
+            _message("network-fix.left-out", fixes=split), _message("network-fix.new-lines", ids=new),
+            _message("network-fix.columns-left", columns="tags"), ""])) + (
+        " Fixes made for this message so far in Sidewalk network, fixed: 7 (1 moved a line's end onto another line, 1 gave "
+        "a line a corner where others end, 1 cut two lines where they cross, 1 joined two lines across a gap, 1 removed a "
+        "line drawn twice, 1 removed a part cut off from the rest, 1 removed a dead end); their edits in its list: 11."))
+
+
+def test_each_answer_counts_the_fixes_its_message_made_so_far(app, client, flow):
+    """Many fixes take several calls, and a model that adds them up can get it
+    wrong. A refused call counts for nothing, nor does a fix that the one
+    before it had done, and the next message starts from zero."""
+    _played(client, flow, _network())
+    message = _asking(flow)
+
+    for turn, fixes, status, so_far in (
+        (message, [SNAP], "applied", "1 (1 moved a line's end onto another line); their edits in its list: 2."),
+        (message, [SNAP], "refused", ""),
+        (message, FIXES[1:3], "applied",
+         "2 (1 moved a line's end onto another line, 1 cut two lines where they cross); their edits in its list: 6."),
+        (_asking(flow), [FIXES[7]], "applied", "1 (1 removed a dead end); their edits in its list: 1."),
+    ):
+        said, text, _cards = _fix(app, flow, {"nodeId": "map", "fixes": fixes}, turn=turn)
+        assert said == status, text
+        assert text.partition(f" Fixes made for this message so far in {NAME}: ")[2] == so_far, text
+
+
+def test_a_message_that_mends_two_networks_counts_the_fixes_of_each_map_editor(app, client, flow):
+    _two_networks(client, flow, edited=(0, 1))
+    message = _asking(flow)
+
+    for editor in (0, 1):
+        said, text, _cards = _fix(app, flow, {"nodeId": f"edits{editor}", "fixes": [
+            {"fix": "snap", "line": "s1", "to": "s2"}]}, turn=message)
+        assert said == "applied", text
+        assert f" Fixes made for this message so far in Edits {editor}: 1 (1 moved a line's end onto another line);" in text
 
 
 def test_the_fixes_go_after_a_persons_edits_which_stay_as_they_were(app, client, flow):
