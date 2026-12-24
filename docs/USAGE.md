@@ -622,7 +622,8 @@ saved is saved under its title by its first run.
   below it, in a tab. The tab that started the run runs them by itself;
   otherwise opening the dataflow offers **Finish run**.
 - While a run goes, **Run All** stops it. The run ends before its next node
-  starts; a node already running finishes, and its result is not kept.
+  starts; a node already running finishes, and the next **Run All** shows its
+  result.
 
 A dataflow opened while it runs shows the run going on. Opened afterwards, in
 any browser and after signing in again, it shows what was left: each node its
