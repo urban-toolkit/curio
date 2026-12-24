@@ -139,14 +139,14 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     const startingRef = useRef(false);
     const followedRef = useRef<FollowedDashboardRun | null>(null);
     const savedRef = useRef<Saved | null>(null);
-    // The nodes showing an output a viewer's run made, on the server or on
-    // this page.
+    // The nodes that show what a viewer's run made of them, on the server or on
+    // this page: an output, or why there is none.
     const changedRef = useRef(new Set<string>());
     // What each tile that draws told last (`drawn`).
     const drawnRef = useRef(new Map<string, string[] | null>());
-    // The saved outputs the page asked for again, their raster gone, and
-    // whether its next starts name them too.
-    const askedRef = useRef(new Map<string, boolean>());
+    // The saved outputs the page asked for again, their raster gone, each with
+    // its node, or with none once the next starts no longer name it.
+    const askedRef = useRef(new Map<string, string | null>());
     const askTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
     /** Put each node's saved output back, as the page opened with it. */
@@ -177,6 +177,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         // Of a run that makes a raster again, a node takes what it made, and
         // keeps what it shows when it made nothing.
         if (run.by === "raster" && !(change.kind === "result" && change.reply?.output?.path)) return;
+        changedRef.current.add(nodeId);
         // A running node says what its run does, such as how far what it
         // reads has downloaded, as on the canvas (useServerRun).
         if (showRunning(change, nodeId, run, outcomes.showOnNode)) return;
@@ -185,7 +186,6 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         if (change.kind === "result") {
             // As a load restores an output: passed downstream, the dataflow unchanged.
             outcomes.showResult(nodeId, change, { live: false });
-            changedRef.current.add(nodeId);
         } else if (change.kind === "skipped") {
             outcomes.showSkipped(nodeId, change.reason);
         } else {
@@ -198,10 +198,11 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         run.done = true;
         run.controller.abort();
         if (followedRef.current === run) followedRef.current = null;
-        // An output still shown is one the run could not make again.
-        for (const { output } of outputsRef.current) {
+        // An output its node still shows is one the run could not make again. A
+        // map hands on what it read, so it can name the old one until it draws.
+        for (const { nodeId, output } of outputsRef.current) {
             const name = sandboxArtifactId(output);
-            if (name && run.again.includes(name)) askedRef.current.set(name, false);
+            if (name && run.again.includes(name) && askedRef.current.get(name) === nodeId) askedRef.current.set(name, null);
         }
         setActive(false);
         setDownloads({});
@@ -241,6 +242,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
                 ? `"${stepName(failed[0])}" ran, but its result could not be kept. Change a control to run it again.`
                 : `"${stepName(failed[0])}" could not run in this browser.`;
         for (const nodeId of run.waiting) outcomes.showSkipped(nodeId, `No data yet: ${why}`);
+        for (const nodeId of [...failed, ...run.waiting]) changedRef.current.add(nodeId);
         setStopped(why);
     };
 
@@ -404,7 +406,7 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
         if (by !== "raster") setStopped(null);
         setDownloads({});
         const values = dashboardValues(reactFlow.getNodes());
-        const again = [...askedRef.current].filter(([, named]) => named).map(([name]) => name);
+        const again = [...askedRef.current].filter(([, nodeId]) => nodeId).map(([name]) => name);
         let started;
         try {
             started = await (again.length > 0
@@ -449,10 +451,10 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             const name = sandboxArtifactId(output);
             const readers = tiles.filter(({ reads }) => reads.includes(nodeId));
             const allTold = readers.length > 0 && readers.every(({ told }) => !!name && told?.includes(name));
-            return name && allTold && !askedRef.current.has(name) ? [name] : [];
+            return name && allTold && !askedRef.current.has(name) ? [{ name, nodeId }] : [];
         });
         if (gone.length === 0) return;
-        gone.forEach((name) => askedRef.current.set(name, true));
+        gone.forEach(({ name, nodeId }) => askedRef.current.set(name, nodeId));
         void start("raster");
     };
 

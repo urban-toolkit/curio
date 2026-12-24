@@ -11,7 +11,8 @@
  * - while a step runs, its node says what its run says it does, such as how
  *   far its weights have downloaded, as on the canvas;
  * - a node a later run does not reach, and every node when nothing needs to
- *   run, shows its saved output again, one the page ran among them;
+ *   run, shows its saved output again: one the server or the page ran, and one
+ *   a run left with no result;
  * - a step only a browser runs is the page's: it runs the node, sends what it
  *   made, and starts the run again on that with the same values and token,
  *   also when only a tile reads it and the run ends succeeded; a node it
@@ -336,6 +337,46 @@ describe("a change", () => {
 
         expect(hook.result.current.stopped).toBeNull();
     });
+
+    const tableStarts = { kind: "step_started", nodeId: "table", startedAt: 1 };
+    const tableEnds = (status: string, more = {}) => ({ kind: "step_finished", nodeId: "table", status, ...more });
+    const gridFailed = {
+        kind: "step_finished", nodeId: "grid", status: "error", output: { path: "", dataType: "str" }, stderrTail: "KeyError: 'count'",
+    };
+    const ended = (status: string) => ({ kind: "run_finished", status, ok: 0, failed: 0, skipped: 0, waiting: 0 });
+
+    test.each<[string, any[], boolean]>([
+        ["skipped its node below one that failed", [gridFailed, tableEnds("skipped", { skipReason: '"grid" failed.' }), ended("failed")], false],
+        ["was stopped while its node ran", [tableStarts, tableEnds("interrupted"), ended("interrupted")], false],
+        ["the page lost track of while its node ran", [tableStarts], true],
+    ])("back to the saved values, a card shows its saved output again after a run that %s", async (_how, events, lost) => {
+        let lose: (err: Error) => void = () => {};
+        mockFollow.mockImplementation(() => new Promise((_resolve, reject) => { lose = reject; }));
+        const savedTable = { nodeId: "table", output: { path: "saved-table", dataType: "dataframe" } };
+        const { nodes, outcomes, hook } = setUp({
+            saved: [SAVED_GRID, savedTable],
+            extra: [{ id: "table", data: { nodeId: "table", dashboardPinned: true, code: "return input_0", widgets: [] } }],
+            edges: [...EDGES, { id: "grid-table", source: "grid", target: "table" }],
+        });
+        await act(async () => { hook.result.current.opened("dash-1"); });
+        nodes[0].data.widgets = [{ ...period, value: "Month" }];
+        mockStart.mockResolvedValueOnce({ runId: "r1", token: "t1", joined: false, nodeIds: ["grid", "table"] });
+        await act(async () => { await hook.result.current.start(); });
+        events.forEach(followed().emit);
+        if (lost) await act(async () => { lose(new Error("stream closed")); });
+        expect(hook.result.current.active).toBe(false);
+        outcomes.showResult.mockClear();
+
+        nodes[0].data.widgets = [{ ...period }];
+        mockStart.mockResolvedValueOnce({ runId: null, token: null, joined: false, nodeIds: [] });
+        await act(async () => { await hook.result.current.start(); });
+
+        expect(outcomes.showResult).toHaveBeenCalledWith(
+            "table",
+            { kind: "result", reply: { stdout: [], stderr: "", output: savedTable.output } },
+            { live: false },
+        );
+    });
 });
 
 describe("a step only a browser runs", () => {
@@ -630,6 +671,26 @@ describe("a step only a browser runs", () => {
         ]);
     });
 
+    test("and so do a step the page could not run and the node that waited for it", async () => {
+        const saved = ["gpu", "after"].map((nodeId) => ({ nodeId, output: { path: `saved-${nodeId}`, dataType: "dict" } }));
+        const { nodes, hook, run, outcomes } = await aRunLeavingTheGpuStep((_outputs, hooks) => {
+            hooks.onNodeDone("gpu", { failed: true, message: "WebGPU is not available in this browser." });
+            hooks.onFinish();
+        }, [], [SAVED_GRID, ...saved]);
+        await act(async () => { run.emit(finished("needs_canvas")); });
+        await waitFor(() => expect(hook.result.current.active).toBe(false));
+        expect(outcomes.showSkipped).toHaveBeenCalledWith("after", expect.stringContaining("could not run in this browser"));
+        outcomes.showResult.mockClear();
+
+        nodes[0].data.widgets = [{ ...period }] as any;
+        mockStart.mockResolvedValueOnce({ runId: null, token: null, joined: false, nodeIds: [] });
+        await act(async () => { await hook.result.current.start(); });
+
+        expect(outcomes.showResult.mock.calls.map(([nodeId, change]) => [nodeId, change.reply.output.path])).toEqual([
+            ["grid", "saved-grid"], ["gpu", "saved-gpu"], ["after", "saved-after"],
+        ]);
+    });
+
     test("a run that cannot go on from the page's step leaves the tiles saying why, not computing", async () => {
         const { hook, run, showToast } = await aRunLeavingTheGpuStep((outputs, hooks) => {
             outputs.push({ nodeId: "gpu", output: { path: "page-1", dataType: "dict" } });
@@ -805,21 +866,22 @@ describe("a raster that is gone, which an Autark node handed on by its name", ()
      * on the map reaches it; the map reads the last of *through*, the Autark
      * nodes the raster goes through, and the tiles *beside* it read that node
      * too. The page plays a step of a run into an output of its own, unless
-     * *browser* says that it cannot.
+     * *browser* says that it cannot. The map hands on what it read, as it came,
+     * once it drew.
      */
     async function open({ through = ["flood"], beside = [], saved }: { through?: string[]; beside?: any[]; saved?: any[] } = {}) {
         const browser = { cannotRun: false };
         const quiet: boolean[] = [];
         const last = through[through.length - 1];
+        const handsOn = (nodeId: string, output: any) => {
+            page.outputsRef.current = [
+                ...page.outputsRef.current.filter((shown) => shown.nodeId !== nodeId), { nodeId, output },
+            ];
+        };
         const playNodes = jest.fn((nodeIds: string[], hooks: any) => {
             for (const nodeId of nodeIds) {
                 quiet.push(askedQuietly(nodeId));
-                if (!browser.cannotRun) {
-                    page.outputsRef.current = [
-                        ...page.outputsRef.current.filter((output) => output.nodeId !== nodeId),
-                        { nodeId, output: { path: `page-${nodeId}`, dataType: "dict" } },
-                    ];
-                }
+                if (!browser.cannotRun) handsOn(nodeId, { path: `page-${nodeId}`, dataType: "dict" });
                 hooks.onNodeDone(nodeId, { failed: browser.cannotRun, message: browser.cannotRun ? "no WebGPU" : undefined });
             }
             hooks.onFinish();
@@ -837,6 +899,9 @@ describe("a raster that is gone, which an Autark node handed on by its name", ()
             ],
         });
         const tells = async (nodeId: string, gone: string[] | null) => {
+            if (nodeId === "map" && gone) {
+                handsOn("map", page.outputsRef.current.find((shown) => shown.nodeId === last)?.output);
+            }
             act(() => { page.hook.result.current.drawn(nodeId, gone); });
             await aMoment();
         };

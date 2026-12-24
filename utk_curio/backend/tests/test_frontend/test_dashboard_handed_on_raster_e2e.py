@@ -473,8 +473,8 @@ def test_a_visitor_of_a_saved_copy_sees_the_raster_their_page_has_made_again(
     output, and nothing of the Python node that makes the image. The page of a
     visitor of the copy draws the streets first. Then it starts one run by
     itself, for that output, and its map draws the image under the streets.
-    Once the visitor changed another control, the map draws it still. No notice
-    shows."""
+    Once the visitor changed another control, whose run names that output too,
+    the map draws it still. No notice shows."""
     session = _enter(page, app_frontend, current_server, prefix="handed_on", spec=_dataflow("Raster of a copy", [
         _node(IMAGE, PYTHON, 0, BOTH_CODE, saveOutputDataset=False),
         _autark(FIRST, 700, _doubles("width", "doubled")),
@@ -511,6 +511,9 @@ def test_a_visitor_of_a_saved_copy_sees_the_raster_their_page_has_made_again(
         watch_node_run(visitor.page, MAP)
         _pick(visitor.page, PRODUCER, "five").check()
         visitor.waits_for("the rows of the value picked", lambda: _pool_shows(visitor.page, 5))
+        named = [sent.get("again") for sent, _drawn in visitor.starts]
+        assert named == [[saved[FIRST]]] * len(named), (
+            f"the page's starts asked for {named}, not each for {saved[FIRST]}{visitor.story()}")
         visitor.waits_for("the map's drawing after the pick", lambda: wait_for_node_run_to_end(
             visitor.page, MAP, timeout_ms=120000))
         visitor.sees(lambda: _shows_the_layers(visitor.page, (40, 60), "the visitor's map after the pick"), owners)
