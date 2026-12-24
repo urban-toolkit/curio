@@ -31,8 +31,9 @@ package's entry folder, or under the folder ``curio.py start
   those files again, in a folder of its revision, so two stacks that share
   the flag's folder keep their own; a file with no stamp is hashed once, and
   stamped when it matches or downloaded again when it does not, and no node
-  reads it meanwhile; weights an earlier Curio placed for the package are
-  found and linked in, never downloaded again.
+  reads it meanwhile; weights an earlier Curio placed for the package, or
+  that the package's own folder holds, are found and linked in, never
+  downloaded again, unless they are on another disk.
 - The Model Catalog's listing says the weights download on first use until
   they are here.
 - Integrity, ``scripts/regen_integrity.py`` among it, leaves them out.
@@ -60,6 +61,7 @@ import stat
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -582,17 +584,14 @@ def test_with_the_flag_the_weights_are_read_in_place_from_its_folder(catalog, we
     assert not (copy / "models").exists()
 
 
-def test_with_the_flag_the_packages_own_folder_and_a_stopped_fetch_count_as_not_here(catalog, weights_dir):
-    """The flag names the one place: weights left in the package's folder are
-    not read, and a folder that lacks one listed file is not complete, so the
-    weights download on first use. Asking where they are read downloads
-    nothing."""
+def test_with_the_flag_a_stopped_fetch_counts_as_not_here(catalog, weights_dir):
+    """A folder that lacks one listed file is not complete, so the weights
+    download on first use. Asking where they are read downloads nothing."""
     from utk_curio.backend.app.packages.application.model_packages import weights_on_first_use
     from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
     from utk_curio.backend.app.packages.service import resolve_model_weights
 
     copy = _add("guest", catalog)
-    _fetch_into(catalog / DIR)
     _fetch_into(_revision_root(weights_dir), "config.json")
     manifest = load_package_manifest(copy)
 
@@ -1006,6 +1005,17 @@ def test_a_file_an_earlier_version_named_counts_for_nothing_of_what_is_here(cata
     assert received(following, _place_by_hand(catalog / "by-hand", NEXT_FILES)) == len(CONFIG) + len(NEXT_WEIGHTS)
 
 
+def test_a_file_a_first_use_links_in_counts_as_here(catalog, weights_dir):
+    """What a start says is still to come of a later version's weights leaves
+    out the file it shares with the version before, in that one's folder."""
+    from utk_curio.backend.app.packages.infrastructure.fetched_weights import received
+
+    _fetch_into(_revision_root(weights_dir))
+    following = _parse(_manifest(model=_block(fetch=NEXT_FETCH)))
+
+    assert received(following, _revision_root(weights_dir, NEXT_REVISION)) == len(CONFIG)
+
+
 def test_two_curios_that_share_the_flags_folder_each_keep_their_versions_weights(
     catalog, weights_dir, tmp_curio, monkeypatch,
 ):
@@ -1102,6 +1112,88 @@ def test_weights_a_curio_placed_before_folders_per_revision_are_found_and_never_
     assert [_mode(entry / name) for name in STAMPS] == [0o644, 0o644]
     assert {name: (earlier / name).read_bytes() for name in FILES} == FILES
     assert not weights_on_first_use(load_package_manifest(copy), copy)
+
+
+@pytest.mark.parametrize("stamped", [True, False], ids=["stamped", "before stamps"])
+def test_weights_the_packages_own_folder_holds_are_linked_in_and_never_downloaded_again(
+    catalog, weights_dir, monkeypatch, stamped,
+):
+    """As a clone's are, which a Curio with no ``--model-weights-dir``
+    downloaded there, once it is started with one. No node reads them there:
+    the first use links each file into the flag's folder, downloading nothing
+    and copying no byte, one with no stamp hashed once before. The package's
+    folder reads as it did, for a Curio that has no other. What a start and
+    the Model Catalog say of them is read from the stamps alone."""
+    from utk_curio.backend.app.packages.application.model_packages import weights_on_first_use
+    from utk_curio.backend.app.packages.infrastructure.fetched_weights import received
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+    from utk_curio.backend.app.packages.service import resolve_model_dirs, resolve_model_weights
+
+    asked = _no_download(monkeypatch)
+    copy = _add("guest", catalog)
+    own = (_fetch_into if stamped else _place_by_hand)(catalog / DIR) / ENTRY
+    manifest, root = load_package_manifest(copy), _revision_root(weights_dir).resolve()
+    hashed = _spy_on_hashing(monkeypatch)
+    assert resolve_model_weights("guest", [PACKAGE_ID]) == {}, "the weights were read in the package's own folder"
+    assert weights_on_first_use(manifest, copy) == (not stamped)
+    assert received(manifest, root) == (len(CONFIG) + len(WEIGHTS) if stamped else 0)
+    assert hashed == []
+
+    for _ in range(2):
+        assert resolve_model_dirs("guest", [PACKAGE_ID]) == {PACKAGE_ID: str((catalog / DIR).resolve())}
+        assert resolve_model_weights("guest", [PACKAGE_ID]) == {PACKAGE_ID: str(root)}
+
+    assert asked.requests == []
+    assert sorted(hashed) == ([] if stamped else sorted(FILES))
+    entry = root / ENTRY
+    assert {name: (entry / name).read_bytes() for name in FILES} == FILES
+    assert [os.stat(entry / name).st_ino for name in FILES] == [os.stat(own / name).st_ino for name in FILES]
+    assert _stamps(entry) == _stamps(own) == STAMPS
+    assert not weights_on_first_use(manifest, copy)
+
+
+class _TwoDisks:
+    """``os``, for which the folder *other* is on another disk than the rest,
+    where no hard link leads."""
+
+    def __init__(self, other: Path):
+        self.other = other.resolve()
+
+    def __getattr__(self, name):
+        return getattr(os, name)
+
+    def stat(self, path):
+        found = os.stat(path)
+        return SimpleNamespace(st_dev=found.st_dev + Path(path).is_relative_to(self.other))
+
+    def link(self, source, target):
+        raise AssertionError(f"a link was tried from one disk to another: {source} to {target}")
+
+
+def test_weights_on_another_disk_than_the_flags_folder_download_into_it(catalog, weights_dir, monkeypatch):
+    """The Model Catalog says so, and a start counts them as still to come,
+    since no hard link leads from one disk to another. The package's folder
+    keeps its own."""
+    from utk_curio.backend.app.packages.application.model_packages import weights_on_first_use
+    from utk_curio.backend.app.packages.domain import model_fetch
+    from utk_curio.backend.app.packages.infrastructure.fetched_weights import received
+    from utk_curio.backend.app.packages.repositories.manifests import load_package_manifest
+    from utk_curio.backend.app.packages.service import resolve_model_dirs, resolve_model_weights
+
+    hugging_face = _hugging_face(monkeypatch)
+    copy = _add("guest", catalog)
+    own = _fetch_into(catalog / DIR) / ENTRY
+    monkeypatch.setattr(model_fetch, "os", _TwoDisks(catalog))
+    manifest, root = load_package_manifest(copy), _revision_root(weights_dir).resolve()
+    assert weights_on_first_use(manifest, copy)
+    assert received(manifest, root) == 0
+
+    resolve_model_dirs("guest", [PACKAGE_ID])
+
+    assert hugging_face.urls == _urls()
+    assert resolve_model_weights("guest", [PACKAGE_ID]) == {PACKAGE_ID: str(root)}
+    assert {name: (root / ENTRY / name).read_bytes() for name in FILES} == FILES
+    assert {name: (own / name).read_bytes() for name in FILES} == FILES
 
 
 def test_weights_placed_with_no_stamp_are_hashed_once_and_stamped_when_they_match(catalog, weights_dir, monkeypatch):
@@ -1430,6 +1522,17 @@ def test_a_file_bigger_than_the_model_is_refused(catalog, monkeypatch):
 
     assert f"over the {len(CONFIG) + len(WEIGHTS)}-byte bound" in message, message
     assert not (catalog / DIR / ENTRY / "model.safetensors").exists()
+
+
+def test_a_failure_names_the_folder_to_fetch_into_as_a_shell_reads_it(catalog, weights_dir, monkeypatch):
+    """In quotes when its path holds a space, as a home folder's may."""
+    _hugging_face(monkeypatch, status=503)
+    _add("guest", catalog)
+    assert f"python {SCRIPT} --into {weights_dir.resolve()}" in _failed_first_use(catalog)
+
+    spaced = weights_dir / "Ana Silva" / "model-weights"
+    monkeypatch.setenv("CURIO_MODEL_WEIGHTS_DIR", str(spaced))
+    assert f'python {SCRIPT} --into "{spaced.resolve()}"' in _failed_first_use(catalog)
 
 
 def test_a_folder_curio_cannot_write_says_so_and_names_the_script_with_into(catalog, tmp_curio, monkeypatch):

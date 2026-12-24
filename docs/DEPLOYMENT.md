@@ -418,9 +418,13 @@ again. A key's folder that no stack reads any more can be removed by hand.
   Face's included, so it needs name lookups even behind a proxy. The token
   is read from `HF_TOKEN` alone, sent only to huggingface.co, and never
   printed or saved.
-- **Without `--model-weights-dir`**, the weights go in the package's own
-  folder, `packages/<package id>@<major>/models/`, where the script puts them
-  without `--into`: for a clone run with `curio.py start`.
+- **Without `--model-weights-dir`**, a stack started with `--deploy` keeps
+  the weights in the package's own folder,
+  `packages/<package id>@<major>/models/`, where the script puts them without
+  `--into`. A Curio on your own computer, started without `--deploy`, keeps
+  them in `~/.curio/model-weights`, one folder for all your clones and
+  installs. A file that the package's own folder holds already is linked in
+  from there, not downloaded again, when both are on one disk.
 - Git, the image and the pip package hold none of these weights, and
   **Export**, **Publish** and **Save as package node** refuse such a model.
 

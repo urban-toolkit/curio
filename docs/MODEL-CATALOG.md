@@ -217,7 +217,7 @@ A template with no `source` opens with the cell Curio writes for a model package
 
 **Shipping a model.** Add its model package to `packages/` and restart; `--packages-root` moves that folder. The Docker image bakes `packages/` in. A model there must be one Curio may redistribute, with the weights' license in the package; weights in git are files directly in `models/`.
 
-**A model whose weights Curio fetches.** Curio downloads them the first time a node runs the model or, when a shipped example uses the package, at a start with `--with-examples`, into the package's folder, or into the folder `--model-weights-dir` names, a folder per revision of them in it, or per set of files a `fetch` names by URL, which the server writes and every account reads. `scripts/fetch_model_weights.py <package id>` fetches them there ahead, as [DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches) says.
+**A model whose weights Curio fetches.** Curio downloads them the first time a node runs the model or, when a shipped example uses the package, at a start with `--with-examples`, into the folder `--model-weights-dir` names, `~/.curio/model-weights` by default, a folder per revision of them in it, or per set of files a `fetch` names by URL. A server started with `--deploy` and no such flag keeps them in the package's folder. The server writes them, and every account reads them. `scripts/fetch_model_weights.py <package id>` fetches them there ahead, as [DEPLOYMENT.md](DEPLOYMENT.md#model-weights-a-package-fetches) says.
 
 ---
 

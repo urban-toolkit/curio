@@ -140,6 +140,23 @@ def test_a_start_downloads_the_examples_models_the_smallest_first_and_once(model
     assert _start() == ([], [])
 
 
+def test_a_start_asks_for_no_weights_the_packages_own_folder_holds(models, tmp_curio, monkeypatch):
+    """As a clone's may, from before a start gave it one folder for them all."""
+    from utk_curio.backend.app.packages.application import model_packages
+    from utk_curio.backend.app.packages.domain.model_fetch import write_stamp
+
+    for package_id in (SMALL, BIG):
+        folder = tmp_curio / "catalog" / f"{package_id}@1"
+        (folder / ENTRY).mkdir(parents=True)
+        for item in model_packages._model_manifest(folder).model.fetch.files:
+            (folder / ENTRY / item.path).write_bytes(WEIGHTS[package_id][item.path])
+            write_stamp(folder / ENTRY / item.path, item)
+    host = FakeFileHost(FILES, fail=AssertionError("weights that are here were asked for again")).serve(monkeypatch)
+
+    assert _start() == ([], [])
+    assert host.requests == []
+
+
 def test_a_download_that_fails_says_why_and_the_next_model_still_comes(models, monkeypatch):
     host = FakeFileHost(FILES, cut=OSError("Connection reset by peer"), cut_only=["small.pth"]).serve(monkeypatch)
 

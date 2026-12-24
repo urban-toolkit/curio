@@ -38,9 +38,10 @@ place only when its stamp names the digest the block names
 (:func:`is_stamped`): a block that names other digests, in a later version of
 its package, downloads its files again. A file with no stamp is hashed once
 (:func:`checked_in_place`). A file another folder of the package holds with
-the digest the block names, another key's or the one a Curio before folders
-per revision placed it in, is linked in rather than downloaded again
-(:func:`placed_elsewhere`, :func:`link_into_place`).
+the digest the block names, another key's, the one a Curio before folders
+per revision placed it in, or the catalog's copy of the package, is linked in
+rather than downloaded again (:func:`placed_elsewhere`,
+:func:`link_into_place`).
 
 This module imports nothing but the standard library: the fetch script reads
 it by its path, on a host that may hold no Curio dependencies.
@@ -370,17 +371,21 @@ def fetched_root(weights_dir, package_id: str, major: int, key: str) -> Path:
     return package_root(weights_dir, package_id, major) / key
 
 
-def placed_elsewhere(root: Path, entry: str, item: FetchedFile, *, check_unstamped: bool = True) -> Path | None:
-    """*item*'s file as another folder of its package under
-    ``--model-weights-dir`` holds it, *root* being the folder of its block's
-    key (:func:`fetched_root`), or None: the file a first use, or the
+def placed_elsewhere(
+    root: Path, entry: str, item: FetchedFile, *, own: Path, check_unstamped: bool = True,
+) -> Path | None:
+    """*item*'s file as another folder of its package holds it, *root* being
+    the folder of its block's key under ``--model-weights-dir``
+    (:func:`fetched_root`), or None: the file a first use, or the
     fetch script, links into *root* (:func:`link_into_place`) rather than
     download again. Looked for first where a Curio before folders per
     revision placed it, the package's folder's own *entry*, then in each
-    other key's folder; it must be a regular file there, a link never,
-    stamped with the digest *item* names (:func:`is_stamped`). With
+    other key's folder, then in *own*, the catalog's copy of the package,
+    where a Curio with no ``--model-weights-dir`` keeps it, when that is on
+    *root*'s disk, as a link needs. It must be a regular file there, a link
+    never, stamped with the digest *item* names (:func:`is_stamped`). With
     *check_unstamped*, a file a Curio before stamps placed in the earlier
-    folder is hashed once, and stamped when it matches
+    folder or in *own* is hashed once, and stamped when it matches
     (:func:`checked_in_place`); without it, nothing is read but stamps, and
     nothing is written."""
     root = Path(root)
@@ -393,13 +398,17 @@ def placed_elsewhere(root: Path, entry: str, item: FetchedFile, *, check_unstamp
         )
     except OSError:
         others = []
-    candidates = [package / entry / item.path, *(folder / entry / item.path for folder in others)]
-    for index, candidate in enumerate(candidates):
+    # Each folder, and whether a Curio before stamps may have placed the file in it.
+    folders = [(package, True), *((folder, False) for folder in others)]
+    if _on_one_disk(own, root):
+        folders.append((Path(own), True))
+    for folder, before_stamps in folders:
+        candidate = folder / entry / item.path
         try:
             if not stat.S_ISREG(os.lstat(candidate).st_mode):
                 continue
             found = (
-                checked_in_place(candidate, item) if index == 0 and check_unstamped
+                checked_in_place(candidate, item) if before_stamps and check_unstamped
                 else is_stamped(candidate, item)
             )
         except OSError:
@@ -407,6 +416,17 @@ def placed_elsewhere(root: Path, entry: str, item: FetchedFile, *, check_unstamp
         if found:
             return candidate
     return None
+
+
+def _on_one_disk(held: Path, root: Path) -> bool:
+    """Whether a file under *held* can be linked into *root*, which need not
+    be there yet."""
+    while not os.path.lexists(root):
+        root = root.parent
+    try:
+        return os.stat(held).st_dev == os.stat(root).st_dev
+    except OSError:
+        return False
 
 
 def link_into_place(source: Path, target: Path, item: FetchedFile) -> None:

@@ -409,8 +409,10 @@ def main():
             "from in place: "
             "<PATH>/<package id>@<major>/<revision>/, as scripts/fetch_model_weights.py "
             "--into PATH writes them too (sets CURIO_MODEL_WEIGHTS_DIR). "
-            "Without it, each package's own folder. The server writes it, and "
-            "every account must be able to read it: isolated nodes read it."
+            "Defaults to ~/.curio/model-weights, one folder for all your clones "
+            "and installs, and, where nodes run isolated, as with --deploy, to "
+            "each package's own folder. The server writes it, and every "
+            "account must be able to read it: isolated nodes read it."
         ),
     )
     parser.add_argument(

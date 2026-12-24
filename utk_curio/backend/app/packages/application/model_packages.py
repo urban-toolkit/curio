@@ -20,11 +20,12 @@ A package the store does not hold gives the node no model, and the sandbox's
 - the weights a shipped package's ``fetch`` names (its model block's
   ``fetch``, ``domain/model_fetch.py``) are in neither git nor the pip
   package: a node's first run downloads them through the same code
-  (``infrastructure/fetched_weights.py``), into the catalog's copy of the
-  package, or under the folder ``--model-weights-dir`` names, in a folder of
-  their key (their revision, or the digest of the files a URL form names),
-  where a node reads them in place
-  (:func:`fetched_weights_folder`), each file stamped with its digest, so a
+  (``infrastructure/fetched_weights.py``), under the folder
+  ``--model-weights-dir`` names, or a local start's default
+  (``catalog_dir.model_weights_dir``), in a folder of their key (their
+  revision, or the digest of the files a URL form names), or, where there is
+  neither, into the catalog's copy of the package, where a node reads them in
+  place (:func:`fetched_weights_folder`), each file stamped with its digest, so a
   later version of the package that names other digests downloads them
   again, and stacks that share the folder keep each version's.
   ``scripts/fetch_model_weights.py`` fetches them there ahead, stamped
