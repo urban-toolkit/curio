@@ -877,8 +877,8 @@ the sidewalk network", and it finds the places where they do not. Its reply show
 a card, such as "Network check: 19 problems in 39 lines", with how many there are
 of each of five kinds:
 
-- **Ends that stop short**: a line ends within 3 m of another and does not reach
-  it.
+- **Ends that stop short**: a line ends within 3 m of another, does not reach it,
+  and is joined to it nowhere within 6 m.
 - **Crossings with no shared corner**: two lines cross and have no corner in
   common there, so no route turns from one to the other.
 - **Ends on a line with no corner there**: a line ends on another that has no
@@ -1237,7 +1237,10 @@ properties and layers.
 Map Editor takes every input its map draws, such as a dict of tables, or a raster
 beside the layers. A raster stays on the map while you edit, and the nodes below
 get it as it came. Below a Map Editor fed a dict, a Python node reads
-`input_0["roads"]` with your edits and `input_0["elevation"]` as it was.
+`input_0["roads"]` with your edits and `input_0["elevation"]` as it was. A map
+below, on a dashboard too, reads each table by the name the edited map has for
+it, and one its document calls `input_0` keeps that name when you draw a new
+layer.
 
 Each edit is an entry in the node's list and in its Provenance drawer: switch it
 off, delete it, or **Undo** and **Redo** it (Ctrl+Z and Shift+Ctrl+Z, Cmd on a

@@ -21,7 +21,7 @@
  * same way (*onSelection*). Every action becomes an entry of the node's edit
  * log, through *onEdit*.
  */
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SelectionId } from "../../utils/references/selectionTags";
 import {
   NEW_LAYER_KEY,
@@ -57,7 +57,9 @@ import {
 } from "../../utils/editFeatures/areaCheck";
 import { partRedraw, partsRefusal, rowsOf, samePart } from "../../utils/editFeatures/featureParts";
 import { useLayerPlacings } from "../../utils/editFeatures/layerCoordinates";
-import { publishMapSession, type MapEditMode, type ReshapedPart } from "../../utils/editFeatures/mapEditBus";
+import {
+  editMap, editMapLayer, editMapLayerId, onMapSession, publishMapSession, type MapEditMode, type ReshapedPart,
+} from "../../utils/editFeatures/mapEditBus";
 import { piecesOf, splitEdits, type LinePlace } from "../../utils/editFeatures/networkTools";
 import { editSelection, sameIds, selectedIdsIn } from "../../utils/editFeatures/mapEditSelection";
 import { mapTableName } from "../../utils/editFeatures/mapEditsPreview";
@@ -66,6 +68,7 @@ import { partsOf, withPart } from "../../utils/editFeatures/geometryParts";
 import { idKey } from "../../utils/editFeatures/applyEdits";
 import { PART_COLUMN, buildingDefault, partConditions, partsForm, valueText } from "../../utils/editFeatures/featureParts";
 import { readableBuildingProperties } from "../../utils/buildingHeight";
+import type { GrammarFrame } from "../../utils/grammarInput";
 import { NodeType } from "../../constants";
 import LayerList from "./LayerList";
 import NewLayerForm from "./NewLayerForm";
@@ -132,6 +135,7 @@ export default function LayerWorkbench({
   removePickedRef,
   surfaces,
   circles = 1,
+  frames,
   incoming,
   onSelection,
   nodeId = "",
@@ -158,6 +162,8 @@ export default function LayerWorkbench({
   surfaces: EditSurface[];
   /** How many circles feed the node: its code names every layer when more than one. */
   circles?: number;
+  /** The node's input as read, which the maps name its layers from. */
+  frames?: readonly GrammarFrame[];
   /** The selections the interaction edges bring the node (its `data.interactions`): a pick on a map is one. */
   incoming?: unknown;
   /** Sends what the node selects, which the maps light up; null when it selects nothing. */
@@ -404,9 +410,18 @@ export default function LayerWorkbench({
   const partsToRemove = pickedRows.some((row) => partsOf(row.geometry).length > 1);
   // A line drawn in Add ends on the corners near its ends, unless Snap ends to corners is off.
   const snapping = action === "add" && kind === "lines" && snap;
-  /** The table *surface*'s map draws *layer* under. */
-  const tableOn = (surface: EditSurface, layer: WorkbenchLayer) =>
-    mapTableName(layer.table ?? layer.name, !!layer.newLayer || !!layer.ownName, { ...surface, circles });
+  /** The table each surface's map draws the layer worked on under, read again when one of the maps draws. */
+  const tablesKey = useSyncExternalStore(
+    (listener) => {
+      const ends = surfaces.map((surface) => onMapSession(surface.mapId, listener));
+      return () => ends.forEach((end) => end());
+    },
+    () => JSON.stringify(active ? surfaces.map((surface) => mapTableName(
+      active.table ?? active.name, !!active.newLayer || !!active.ownName, { ...surface, circles }, frames,
+      (name) => editMapLayer(editMap(surface.mapId), editMapLayerId(surface.mapId, name)) !== null,
+    )) : []),
+  );
+  const tables: string[] = JSON.parse(tablesKey);
 
   // A pick on a map: the map's selection, which the interaction edge carries
   // here, replaces the pick, read on the layer worked on by its id column; a
@@ -418,7 +433,7 @@ export default function LayerWorkbench({
     if (!active || !layerKey || !mode || drawn || byRule) return;
     const ids = selectedIdsIn(
       incoming,
-      (from, layer) => surfaces.some((surface) => surface.mapId === from && (layer ?? tableOn(surface, active)) === tableOn(surface, active)),
+      (from, layer) => surfaces.some((surface, i) => surface.mapId === from && (layer ?? tables[i]) === tables[i]),
       features,
     );
     if (ids === null) return;
@@ -434,9 +449,9 @@ export default function LayerWorkbench({
   useEffect(() => {
     if (!onSelection) return;
     if (!active || !layerKey || surfaces.length === 0) onSelection(null);
-    else onSelection(editSelection(outgoing, layerKey, tableOn(surfaces[0], active), NodeType.EDIT_FEATURES));
+    else onSelection(editSelection(outgoing, layerKey, tables[0], NodeType.EDIT_FEATURES));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [outgoingKey, active?.name, layerKey, JSON.stringify(surfaces)]);
+  }, [outgoingKey, active?.name, layerKey, JSON.stringify(surfaces), tablesKey]);
 
   // Linked to a map: the action is drawn there.
   const handlers = useRef({ onDrawn, onReshape, onSplit });
@@ -464,7 +479,7 @@ export default function LayerWorkbench({
         publishMapSession(surface.mapId, nodeId, null);
         continue;
       }
-      const table = tableOn(surface, active);
+      const table = tables[i];
       publishMapSession(surface.mapId, nodeId, {
         interactionId: nodeId,
         solo: solo ? table : null,
@@ -486,7 +501,7 @@ export default function LayerWorkbench({
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [surfacesKey, active, kind, mode, features, drawn, placings, nouns.one, solo, byRule, layerKey, snapping]);
+  }, [surfacesKey, tablesKey, active, kind, mode, features, drawn, placings, nouns.one, solo, byRule, layerKey, snapping]);
   // Back on the list of layers, the map shows them all again.
   useEffect(() => {
     if (activeName === null) setSolo(false);
@@ -542,7 +557,7 @@ export default function LayerWorkbench({
     return (
       <div className={styles.workbench} data-testid="interaction-workbench">
         <NewLayerForm
-          taken={layers.map((l) => l.name)}
+          taken={[...layers.map((l) => l.name), ...(frames ?? []).flatMap((frame) => frame.name ?? [])]}
           onCancel={() => setCreating(false)}
           onCreate={(def) => {
             onNewLayer(def);

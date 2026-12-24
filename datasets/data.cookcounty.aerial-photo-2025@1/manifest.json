@@ -1,0 +1,82 @@
+{
+  "id": "data.cookcounty.aerial-photo-2025",
+  "name": "Cook County aerial photo 2025",
+  "version": "1.0.0",
+  "format": "collection",
+  "description": "Cook County aerial photo 2025 from Cook County Aerial Imagery 2025, as map tiles. No license is named. Cook County's announcement of 9 December 2013, https://www.cookcountyil.gov/news/county-eliminates-charge-gis-data, says of its GIS data from 1 January 2014: “County open data will be free to all noncommercial users looking to use it for charitable, educational, or research purposes. Commercial users are authorized to utilize the Open GIS Data to further their commercial enterprise if they are compiling it with other data.” The imagery's item, https://www.arcgis.com/home/item.html?id=779996bcf5e24559817e296203acc8aa, says Cook County provides the data for use “as is”. Credit: Cook County GIS 2025 Imagery.",
+  "publisher": "Cook County",
+  "license": "No license is named. Cook County's announcement of 9 December 2013, https://www.cookcountyil.gov/news/county-eliminates-charge-gis-data, says of its GIS data from 1 January 2014: “County open data will be free to all noncommercial users looking to use it for charitable, educational, or research purposes. Commercial users are authorized to utilize the Open GIS Data to further their commercial enterprise if they are compiling it with other data.” The imagery's item, https://www.arcgis.com/home/item.html?id=779996bcf5e24559817e296203acc8aa, says Cook County provides the data for use “as is”. Credit: Cook County GIS 2025 Imagery.",
+  "tags": [
+    "cook county",
+    "chicago",
+    "illinois",
+    "aerial",
+    "orthoimagery",
+    "imagery",
+    "2025",
+    "endpoint"
+  ],
+  "dataFile": "data/index.parquet",
+  "compatibility": {
+    "major": 1
+  },
+  "sourceLabel": "Cook County Aerial Imagery 2025",
+  "rowCount": 1,
+  "featureCount": null,
+  "schema": null,
+  "createdAt": "2026-11-17T00:00:00Z",
+  "updatedAt": "2026-11-17T00:00:00Z",
+  "sourceUpdatedAt": null,
+  "sourceEncoding": null,
+  "groupId": null,
+  "layerName": null,
+  "producerNodeId": null,
+  "producerNodeType": null,
+  "producerDataflowId": null,
+  "producerDataflowName": null,
+  "upstreamInputs": null,
+  "discoverySource": {
+    "sourceId": "source.cookcounty.aerial-imagery-2025@1",
+    "sourceName": "Cook County Aerial Imagery 2025",
+    "resourceId": "photo",
+    "fileCount": 1,
+    "fetchedAt": "2026-11-17T00:00:00Z",
+    "fingerprint": "c02b4182671db7424ba74b6afc687bcd9077c91d44667b0874eaabfd7fb7bf0a"
+  },
+  "collection": {
+    "kind": "rasters",
+    "sourceId": "source.cookcounty.aerial-imagery-2025@1",
+    "sourceName": "Cook County Aerial Imagery 2025",
+    "provider": "request",
+    "resourceId": "photo",
+    "resource": "photo",
+    "resourceName": "Cook County aerial photo 2025",
+    "path": "",
+    "fields": [],
+    "fieldValues": [],
+    "counts": {
+      "raster": 1
+    },
+    "fileCount": 1,
+    "totalBytes": 0,
+    "hasGps": true,
+    "probeErrors": 0,
+    "indexedAt": "2026-11-17T00:00:00Z",
+    "fingerprint": "c02b4182671db7424ba74b6afc687bcd9077c91d44667b0874eaabfd7fb7bf0a",
+    "bounds": [
+      -88.2942,
+      41.441,
+      -87.4912,
+      42.1782
+    ],
+    "crs": [
+      "EPSG:3857"
+    ],
+    "tiles": {
+      "size": 256,
+      "zoom": 19,
+      "minZoom": 8,
+      "maxZoom": 20
+    }
+  }
+}

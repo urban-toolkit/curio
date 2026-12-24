@@ -188,6 +188,15 @@ EXAMPLE_INVARIANTS = [
     ("40-loop-tallest-buildings-linked-views.json", 3, 3,
      {"curio.builtin/python-computation": 1, "curio.builtin/vis-vega": 1,
       "curio.builtin/autk-grammar": 1}, True),
+    # The South Loop's sidewalks: an aerial photo's row feeds a map whose tiles
+    # people select, Tile2Net draws the sidewalk network of those selected, and
+    # its layers go to a map of what the model sees, four Python analyses, a
+    # chart, two maps over the photo and a Data Export. The last map's plot is
+    # linked to it inside the node's document, with no interaction edge.
+    ("41-tile2net-south-loop-sidewalks.json", 13, 17,
+     {"curio.builtin/data-loading": 1, "curio.builtin/autk-grammar": 5,
+      "model.curio.tile2net/extract-sidewalks": 1, "curio.builtin/python-computation": 4,
+      "curio.builtin/vis-vega": 1, "curio.builtin/data-export": 1}, False),
 ]
 
 
@@ -222,6 +231,9 @@ FAN_IN_NODES = {
     # The GPS fixes, the placed frames, the map, the cuts, Split Video's blocks
     # and the blocks' shares.
     "33-sideseeing-frames-segments-blocks.json": 6,
+    # What the model sees over the photo, the comparison with OpenStreetMap's
+    # lines and its map, and the network with its walk and its labels.
+    "41-tile2net-south-loop-sidewalks.json": 4,
 }
 
 

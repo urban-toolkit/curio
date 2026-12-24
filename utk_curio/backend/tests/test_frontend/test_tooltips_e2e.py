@@ -729,7 +729,8 @@ def test_the_canvas_draws_no_native_tooltip(
 @pytest.mark.parametrize(
     "path, heading, card",
     [
-        ("/catalog/data", "Data Catalog", "article[data-dataset-id]"),
+        # Named: the first is an aerial photo, whose details ask its service for a tile.
+        ("/catalog/data", "Data Catalog", 'article[data-dataset-id="data.cities-in-motion.idot-cameras"]'),
         ("/catalog/nodes", "Node Catalog", "article[data-pkg-dir]"),
     ],
     ids=["data-catalog", "node-catalog"],

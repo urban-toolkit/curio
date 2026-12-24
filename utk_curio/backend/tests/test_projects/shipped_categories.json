@@ -446,6 +446,24 @@
       "Geometries"
     ]
   },
+  "41-tile2net-south-loop-sidewalks": {
+    "tags": [
+      "Autark",
+      "Vega-Lite",
+      "GeoPandas",
+      "Pandas",
+      "PyTorch",
+      "Computer vision",
+      "Sidewalks"
+    ],
+    "data_type": [
+      "Tables",
+      "Geometries",
+      "Imagery",
+      "OpenStreetMap",
+      "Rasters"
+    ]
+  },
   "dataflows/autk-map": {
     "tags": [
       "Autark",

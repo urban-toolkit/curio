@@ -133,6 +133,18 @@ class TestLoadData:
         load = _helpers({"d": path}, {"d": {"format": "parquet"}})["curio_load_data"]
         assert load("d").metadata == {"name": "table_osm_roads", "layerType": "roads"}
 
+    def test_a_parquet_saved_from_a_map_editor_comes_back_with_its_metadata_alone(self, tmp_path):
+        """What the Map Editor said of it, for the map after, is not in it."""
+        import geopandas as gpd
+        from shapely.geometry import Point
+
+        path = tmp_path / "roads.parquet"
+        gpd.GeoDataFrame({"n": [1]}, geometry=[Point(0, 0)], crs="EPSG:4326").to_parquet(path)
+        said = {"name": "table_osm_roads", "curioMapEditor": {"name": "roads"}}
+        (tmp_path / "roads.parquet.decode.json").write_text(json.dumps({"frame_metadata": said}), encoding="utf-8")
+        load = _helpers({"d": path}, {"d": {"format": "parquet"}})["curio_load_data"]
+        assert load("d").metadata == {"name": "table_osm_roads"}
+
     def test_a_geoparquet_is_a_geodataframe_and_a_plain_one_a_table(self, tmp_path):
         """A computed geo dataset reloads with the type the producing node
         emitted; a table without geometry stays a DataFrame."""

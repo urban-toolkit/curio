@@ -13,6 +13,7 @@ jest.mock("../../services/api", () => ({
 }));
 
 import {
+  columnsOfPreview,
   inputSourcesFor,
   readInputColumns,
   readInputPreview,
@@ -227,6 +228,45 @@ describe("readInputPreview", () => {
   test("a read that fails throws, as the header's read does, so its caller can say so", async () => {
     mockFetchPreviewData.mockRejectedValue(new Error("Failed to fetch preview"));
     await expect(readInputPreview({ path: "gone", dataType: "dataframe" })).rejects.toThrow("Failed to fetch preview");
+  });
+});
+
+describe("readInputPreview for an Autark node, whose map finds a table by the name a Map Editor's map showed it by", () => {
+  /** What the header lists of *value*: its layers' names, and whether the input's own name is one of a table. */
+  const listed = async (value: unknown, forMap?: boolean) => {
+    const { layers, namesOne, tuple } = columnsOfPreview(await readInputPreview(value, forMap));
+    return { layers: layers?.map((layer) => layer.name), ...(namesOne ? { namesOne } : {}), ...(tuple ? { tuple } : {}) };
+  };
+  const table = (highway: string, more: object) => ({ dataType: "geodataframe", data: { ...fc("LineString", [{ highway }]), ...more } });
+
+  test("its run's tables are layers of those names, and still two values for code", async () => {
+    mockFetchPreviewData.mockResolvedValue({
+      dataType: "list",
+      data: ["roads", "paths"].map((name) => table("primary", { metadata: { name, curioMapEditor: { name } } })),
+    });
+    const input = { path: "art", dataType: "list" };
+    expect(await listed(input, true)).toEqual({ layers: ["roads", "paths"], namesOne: true });
+    expect(await listed(input)).toEqual({ layers: [], tuple: 2 });
+  });
+
+  test("beside a layer drawn there, the input's name is still its one layer's; of two, neither's", async () => {
+    const [roads, paths] = ["roads", "paths"].map((layerName) => ({ ...table("primary", {}), layerName }));
+    const drawn = { ...table("note", { metadata: { curioMapEditor: { made: true } } }), layerName: "findings" };
+    expect(await listed({ dataType: "outputs", data: [roads, drawn] }, true)).toEqual({ layers: ["roads", "findings"], namesOne: true });
+    expect(await listed({ dataType: "outputs", data: [roads, paths, drawn] }, true)).toEqual({ layers: ["roads", "paths", "findings"] });
+    expect(await listed({ dataType: "outputs", data: [roads, drawn] })).toEqual({ layers: ["roads", "findings"] });
+  });
+
+  test("it is none's where a map of this input alone finds no table by it", async () => {
+    const roads = { ...table("primary", {}), layerName: "roads" };
+    const findings = { ...table("note", { metadata: { curioMapEditor: { made: true } } }), layerName: "findings" };
+    expect(await listed({ dataType: "dict", data: { roads, findings } }, true)).toEqual({ layers: ["roads", "findings"], namesOne: true });
+    // The number has the first place, `input_0`, and is no table.
+    expect(await listed({ dataType: "dict", data: { count: { dataType: "int", data: 3 }, roads, findings } }, true))
+      .toEqual({ layers: ["roads", "findings"] });
+    // The first of a data node's layers has it, under its own name, so the table after them is `input_2`.
+    const records = ["roads", "paths"].map((name) => ({ dataType: "dict", data: { name, type: "roads", geojson: table("primary", {}).data } }));
+    expect(await listed({ dataType: "list", data: [...records, table("primary", {})] }, true)).toEqual({ layers: ["roads", "paths"] });
   });
 });
 

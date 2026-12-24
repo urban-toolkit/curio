@@ -142,6 +142,17 @@ describe("the stored output an input names", () => {
       .toEqual({ input_0: { fileName: "county", part: null } });
   });
 
+  it("is that of the one thing an input brings, of any name, beside a layer drawn there in a Map Editor", async () => {
+    const drawn = { ...geo("note"), layerName: "findings" };
+    stored.edited = {
+      dataType: "dict",
+      data: { photo, findings: { ...drawn, data: { ...drawn.data, metadata: { curioMapEditor: { made: true } } } } },
+    };
+    const input = { dataType: "outputs", data: [{ path: "walks", dataType: "geodataframe" }, { path: "edited", dataType: "dict" }] };
+    stored.walks = geo("walk");
+    expect(await outputsOf(input, { map: map("input_1", "input_0", "findings") })).toEqual({ input_1: { fileName: "edited", part: 0 } });
+  });
+
   it("is none while nothing arrived, and for a document with no map tiles", async () => {
     expect(await outputsOf("", { map: map("input_0") })).toEqual({});
     expect(await outputsOf(null, { map: map("input_0") })).toEqual({});
@@ -319,6 +330,14 @@ describe("what a draw loads", () => {
     const { frames } = await readAutkInput({ path: "keyed", dataType: "dict" });
     expect([...mapTiledFrames(frames, { map: map("input_0", "walks") })]).toEqual([frames[0]]);
     expect(mapTiledFrames(frames, { map: map("input_0", "photo", "walks") }).size).toBe(0);
+  });
+
+  it("keeps one that a layer names as the map of the Map Editor it came through shows it", async () => {
+    const row = held();
+    stored.edited = { dataType: "list", data: [{ ...row, data: { ...row.data, metadata: { curioMapEditor: { name: "aerial" } } } }, geo("a")] };
+    const { frames } = await readAutkInput({ path: "edited", dataType: "list" });
+    expect([...mapTiledFrames(frames, { map: map("input_0", "input_1") })]).toEqual([frames[0]]);
+    expect(mapTiledFrames(frames, { map: map("input_0", "aerial", "input_1") }).size).toBe(0);
   });
 
   it("keeps what it read while the input and what is left out of it stay the same", async () => {
