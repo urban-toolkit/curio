@@ -445,7 +445,7 @@ def test_the_longest_answer_is_not_cut_and_says_which_parts_reach_the_edge_of_th
     lines = [[(200, 300), (440, 300)], [(320, 200), (360, 200)], *around]
     shapes = [LineString([(-87.64 + x / 83_000, 41.87 + y / 111_000) for x, y in line]) for line in lines]
     _played(client, flow, gpd.GeoDataFrame(
-        {"segment_id": [f"{at:0>44}" for at in range(len(lines))]}, geometry=shapes, crs="EPSG:4326"))
+        {"segment_id": [f"{at:0>43}" for at in range(len(lines))]}, geometry=shapes, crs="EPSG:4326"))
 
     status, text, _cards = _check(app, flow, {"nodeId": "map"})
 
