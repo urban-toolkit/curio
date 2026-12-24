@@ -315,6 +315,21 @@ describe("UnresolvedNode", () => {
     expect(mockOpenModels).not.toHaveBeenCalled();
   });
 
+  it("reads the listing again on the click when it could not be read, and opens the Model Catalog on a model's", async () => {
+    // The Node Catalog lists no model packages, so opening it on one shows no match.
+    const modelPackage = "model.curio.ddrnet23-slim";
+    catalogLists([modelPackage, "1.0.0", [`${SEGMENTATION}@1`], MODEL]);
+    mockCatalog.mockRejectedValueOnce(new Error("HTTP 502"));
+    render(<UnresolvedNode nodeId="n1" nodeType={SEGMENTATION} registryReady />);
+    const install = await screen.findByRole("button");
+    expect(mockCatalog).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(install);
+    await waitFor(() => expect(mockOpenModels).toHaveBeenCalledWith({ search: modelPackage }));
+    expect(mockCatalog).toHaveBeenCalledTimes(2);
+    expect(mockOpenDrawer).not.toHaveBeenCalled();
+  });
+
   it("offers no install until the listing is read", async () => {
     let answer!: (listing: unknown) => void;
     mockCatalog.mockReturnValue(new Promise((resolve) => { answer = resolve; }));

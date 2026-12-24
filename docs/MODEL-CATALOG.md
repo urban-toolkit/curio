@@ -116,7 +116,7 @@ An agent writes only models your store holds into a node, and asks you to add an
 
 **I want a node that runs a model as a model of my own.** Click the cog on the node's header, then **Save as package node…**, and choose **New package…**. The new package holds a copy of the model's weights and shows in the Model Catalog, and the node becomes its node. Export or publish it as any model of yours.
 
-**A node says a model is not one of your models.** The node names a model whose package is not in your store, for example in a dataflow someone shared with you. Add that model (**Add to project** in the drawer, **Install** when the dataflow lists it already, or **Import package** with an archive of it), or drag one of yours onto the node.
+**A node says a model is not one of your models.** The node names a model whose package is not in your store, for example in a dataflow someone shared with you. Add that model (**Add to project** in the drawer, or **Import package** with an archive of it), or drag one of yours onto the node. When a dataflow of your own lists the model already, the drawer's button is **Install**.
 
 **I want to remove a model.** Open each dataflow that has it and use **Remove from project** in the Model Catalog drawer. When you remove it from the last one, Curio deletes it from your account and drops it from your defaults, and Python libraries it installed for the model alone may be uninstalled. Libraries that were already installed stay.
 

@@ -216,7 +216,9 @@ export function UnresolvedNode({
   const { viewerMode, packages } = useFlowContext();
   const role = canvasRole(viewerMode, useCollab());
   const hostedGuest = useHostedGuest();
-  // A dashboard served alone has no server to ask, and nobody adds to it.
+  // A page served with its data, a dashboard's or the canvas it goes on to,
+  // draws the packages it was served with until it is loaded again: one brought
+  // to the account would not reach its nodes.
   const servedAlone = isStandaloneDashboard();
   // Who brings a package to this dataflow: its owner, and an invited editor,
   // whose Add asks the owner, which it has no use for once the dataflow lists
@@ -304,9 +306,12 @@ export function UnresolvedNode({
   // Land on the package rather than the whole catalog: the Model Catalog, for a
   // model's. The install or the update is deliberately the user's click there,
   // after a review of what the package brings: one whose model runs on
-  // Transformers pulls ~3 GB of torch.
-  const openCatalogOn = (search: string, listed: PackagePayload | undefined) =>
+  // Transformers pulls ~3 GB of torch. A listing that could not be read for the
+  // card is read again here, since it says which of the two has the package.
+  const openCatalogOn = async (search: string) => {
+    const listed = offered ?? (await sharedCatalog())?.find((pkg) => pkg.packageId === search);
     (listed && isModelPackage(listed) ? openModelCatalogDrawer : openNodeCatalogDrawer)({ search });
+  };
 
   if (!registryReady || installing) {
     // Still on its way: the registry may yet name a package to blame, or Curio
@@ -335,7 +340,7 @@ export function UnresolvedNode({
       "Outdated node package",
       <>This node needs a newer version of <strong>{offered.name}</strong> than
         the one in your account.</>,
-      { label: `Update ${offered.name}…`, onClick: () => openCatalogOn(offered.packageId, offered) },
+      { label: `Update ${offered.name}…`, onClick: () => void openCatalogOn(offered.packageId) },
       { "data-testid": "unresolved-node" },
     );
   }
@@ -414,10 +419,10 @@ export function UnresolvedNode({
         dataflow.{bringsIt && hostedGuest ? ` ${guestAddRefusal(name)}` : null}</>
     ),
     // No button until the shared catalog is read, since it may not list the
-    // package. When it cannot be read, the button opens the Node Catalog,
-    // which says so.
+    // package. When it cannot be read, by the click either, the button opens
+    // the Node Catalog, which says so.
     bringsIt && !hostedGuest && (offered || catalog === null)
-      ? { label: `Install ${name}…`, onClick: () => openCatalogOn(packageId, offered) }
+      ? { label: `Install ${name}…`, onClick: () => void openCatalogOn(packageId) }
       : null,
     { "data-testid": "unresolved-node" },
   );

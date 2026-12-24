@@ -35,6 +35,7 @@ import { useEnsureWorkflowDeps } from "../../providers/packages/useEnsureWorkflo
 import { PACKAGE_CATALOG_REFRESH_EVENT } from "../../services/packages/modelPackages";
 import { packagesApi } from "../../services/packages/packagesApi";
 import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap";
+import { clearToken, setToken } from "../../utils/authApi";
 
 const mockCheck = packagesApi.checkWorkflowDeps as jest.Mock;
 const mockInstall = packagesApi.installWorkflowDeps as jest.Mock;
@@ -183,7 +184,14 @@ describe("useEnsureWorkflowDeps - several packages, each on its own", () => {
     errors = jest.spyOn(console, "error").mockImplementation(() => {});
     mockCheck.mockResolvedValue({ packages: [FAILS, LANDS] });
   });
-  afterEach(() => errors.mockRestore());
+  afterEach(() => {
+    errors.mockRestore();
+    mockShowToast.mockReset();
+    clearToken();
+  });
+
+  const couldNotInstall = (names: string) =>
+    [`Could not install ${names}. Nodes may fail until these are installed manually.`, "error"];
 
   /** An install of FAILS that fails, as when pip does, and of any other that lands. */
   const oneFails = async ([dirName]: string[]) => {
@@ -197,11 +205,30 @@ describe("useEnsureWorkflowDeps - several packages, each on its own", () => {
     mockInstall.mockImplementation(oneFails);
     await ensure(both);
     expect(mockInstall.mock.calls).toEqual([[[FAILS]], [[LANDS]]]);
+    // The failure as it happens, before the rest are in.
     const said = mockShowToast.mock.calls.slice(1);
-    expect(said).toEqual([
-      [`Installed ${LANDS}.`, "success"],
-      [`Could not install ${FAILS}. Nodes may fail until these are installed manually.`, "error"],
-    ]);
+    expect(said).toEqual([couldNotInstall(FAILS), [`Installed ${LANDS}.`, "success"]]);
+  });
+
+  it("those that fail share one message, the last taking the one before it down", async () => {
+    // An error stays until someone dismisses it, so one for each would pile up
+    // where nothing can be installed, as on a machine that is offline.
+    const takenDown: string[] = [];
+    mockShowToast.mockImplementation((message: string) => () => takenDown.push(message));
+    mockInstall.mockRejectedValue(new Error("pip exploded"));
+    await ensure(both);
+    expect(mockShowToast.mock.calls.slice(1)).toEqual([couldNotInstall(FAILS), couldNotInstall(`${FAILS}, ${LANDS}`)]);
+    expect(takenDown).toEqual([couldNotInstall(FAILS)[0]]);
+  });
+
+  it("asks for no more once another session is signed in, whose account the rest would go to", async () => {
+    setToken("the session the dataflow was opened in");
+    mockInstall.mockImplementation(async (dirNames: string[]) => {
+      setToken("the next one");
+      return { installedPackages: dirNames, importErrors: {} };
+    });
+    await ensure(both);
+    expect(mockInstall.mock.calls).toEqual([[[FAILS]]]);
   });
 
   it("the registry and an open catalog read the account again after each, a failed one too", async () => {

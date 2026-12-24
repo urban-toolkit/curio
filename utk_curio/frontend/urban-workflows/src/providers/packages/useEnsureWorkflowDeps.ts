@@ -8,6 +8,7 @@ import {
 } from "../../services/packages";
 import { startInstalling } from "../../registry/installingPackages";
 import { refreshPackageRegistry } from "../../registry/packageRegistryBootstrap";
+import { getToken } from "../../utils/authApi";
 
 interface DataflowSpec {
   // Index signature avoids TS "weak type" assignability errors when callers
@@ -50,6 +51,7 @@ export function useEnsureWorkflowDeps() {
       // Before the check answers, so a node of a package on its way never says
       // first that it is missing.
       const doneInstalling = startInstalling(packages);
+      const session = getToken();
       void (async () => {
         // The check is best-effort: a failure here (older backend without the
         // route, a transient dev-reloader restart) stays silent and never
@@ -89,8 +91,12 @@ export function useEnsureWorkflowDeps() {
         );
         const installed: string[] = [];
         const failed: string[] = [];
+        let takeDownFailure: (() => void) | undefined;
         const importErrors: Record<string, string> = {};
         for (const dirName of needed) {
+          // Each request goes out as whoever is signed in by then, so the rest
+          // are not asked for once that is no longer who opened the dataflow.
+          if (getToken() !== session) return;
           try {
             const result = await packagesApi.installWorkflowDeps([dirName]);
             installed.push(dirName);
@@ -98,6 +104,13 @@ export function useEnsureWorkflowDeps() {
           } catch (err) {
             console.error(`Workflow dependency install of ${dirName} failed:`, err);
             failed.push(dirName);
+            // Said as it happens, since the packages left can take minutes, in
+            // one message that names all that failed so far.
+            takeDownFailure?.();
+            takeDownFailure = showToast(
+              `Could not install ${failed.join(", ")}. Nodes may fail until these are installed manually.`,
+              "error"
+            );
           }
           // The registry reads the account's packages again: one that is in has
           // its nodes, and one that failed is out of the account again.
@@ -131,12 +144,6 @@ export function useEnsureWorkflowDeps() {
           } else {
             showToast(`Installed ${names}.`, "success");
           }
-        }
-        if (failed.length) {
-          showToast(
-            `Could not install ${failed.join(", ")}. Nodes may fail until these are installed manually.`,
-            "error"
-          );
         }
       })().finally(() => doneInstalling());
     },
