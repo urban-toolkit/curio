@@ -16,10 +16,10 @@ worth.
 > with a working GPU stack.
 
 Tile2Net itself runs on the server, and this example needs a GPU there. On dev.urbantk.org's, the whole
-dataflow takes a little over a minute. On a CPU the model alone would take about ten, the longest that Curio
-lets a node run. The first run on a Curio downloads the model's weights, 578 MB. The 960 tiles of the photo
-that the example reads come with Curio. The tiles of another box are downloaded from the county's service,
-which sent 960 in a minute and a half, and can take many minutes on a slow day.
+dataflow takes a little over a minute. On a CPU the model alone would take about ten minutes, the longest
+that Curio lets a node run. The first run on a Curio downloads the model's weights, 578 MB. The 960 tiles of
+the photo that the example reads come with Curio. The tiles of another box are downloaded from the county's
+service, which sent 960 in a minute and a half, and can take many minutes on a slow day.
 
 The numbers below are of a run on dev.urbantk.org. On another GPU, or with another build of PyTorch, the
 model can answer a little differently. Most numbers then hardly change, but the flags can, since they follow
@@ -281,9 +281,9 @@ sidewalk stops though the sidewalk goes on:
    dataflow just opened, the **Output** button of its header brings up its layers.
 3. On the map, click the corners of an area around the place, and double-click the last one.
 4. Fill in the form: a verdict, then for a mapping issue what is wrong with the map and what the photo shows
-   there, an observation in your own words, and the tile. Click **Add area**. The new finding is on the map
-   at once, in blue while it is picked.
-5. **Commit edits** runs the nodes below with it, in about four seconds.
+   there, an observation in your own words, and the tile. Click **Add area**. The map goes blank for a few
+   seconds, as after every edit, and draws again with the new finding, in blue while it is picked.
+5. **Commit edits** runs the nodes below with it, in about five seconds.
 
 To read a tile's id, choose the **Tiles** layer, then **Edit areas**, and click the tile on the map: the id
 heads the form. Choosing a layer in the Map Editor clears the brushed tiles, and while a tool is open a brush
