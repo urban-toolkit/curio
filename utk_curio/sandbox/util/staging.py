@@ -689,13 +689,22 @@ def _wrapper_in(held):
     return value if is_outputs_wrapper(value) else None
 
 
+def _may_be_a_raster(held):
+    """Whether the JSON *held* can be one Python node's raster with no
+    wrapper around it (``stored_inputs.raster_place``), told with none of it
+    parsed: it spells ``raster`` and holds at most
+    :data:`WRAPPER_PARSED_HERE`."""
+    return len(held) <= WRAPPER_PARSED_HERE and b'"raster"' in held
+
+
 def _wrapper_refs(held=None, path=None):
     """What a node's one input whose stored JSON is *held*, or the file
     *path* when None, reads beside it (``stored_inputs.wrapper_refs``):
     None for JSON that is no ``outputs`` wrapper, else the output each
-    element names and whether one it holds itself holds a Python node's
-    raster. JSON that cannot be one is left unparsed
-    (:func:`_may_name_outputs`). A wrapper of up to
+    element names, whether one it holds itself holds a Python node's
+    raster, and where each that is one was read from, as of one such raster
+    alone. JSON that cannot be either is left unparsed
+    (:func:`_may_name_outputs`, :func:`_may_be_a_raster`). A wrapper of up to
     :data:`WRAPPER_PARSED_HERE` is parsed here; a larger one only in a read
     of its own (``reads/kinds.py``, ``json.wrapper``), made as this server
     makes its reads (``reads.own_isolation``), whose answer alone reaches
@@ -709,7 +718,7 @@ def _wrapper_refs(held=None, path=None):
         with open(path, "rb") as handle:
             if not _may_name_outputs(iter(lambda: handle.read(_LOOK_BYTES), b"")):
                 return None
-    elif not _may_name_outputs([held]):
+    elif not _may_name_outputs([held]) and not _may_be_a_raster(held):
         return None
     elif len(held) <= WRAPPER_PARSED_HERE:
         try:
@@ -739,46 +748,64 @@ def _wrapper_refs_read(held, path):
 
 def _checked_refs(told):
     """*told*, what ``stored_inputs.wrapper_refs`` told of a wrapper, once
-    it holds what that tells: None, or ``{"refs", "rasters"}`` whose every
-    ref names an output by its id or is None. Anything else, such as a ref
-    that names an output by no id, is refused (``reads.ReadRefused``)."""
+    it holds what that tells: None, or ``{"refs", "rasters", "places"}``
+    whose every ref names an output by its id or is None, and whose every
+    place names one by its id with a part of it (:func:`_is_a_place`).
+    Anything else, such as a ref that names an output by no id, is refused
+    (``reads.ReadRefused``)."""
     from utk_curio.sandbox.reads import ReadRefused
 
     if told is None:
         return None
     if (isinstance(told, dict) and isinstance(told.get("refs"), list) and isinstance(told.get("rasters"), bool)
-            and all(name is None or isinstance(name, str) for name in told["refs"])):
+            and all(name is None or isinstance(name, str) for name in told["refs"])
+            and isinstance(told.get("places"), list) and all(_is_a_place(place) for place in told["places"])):
         return told
     raise ReadRefused(500, "read-failed", "The outputs this input's wrapper names could not be told.")
 
 
-def outputs_wrapper_names(art_id, saved_path=None):
+def _is_a_place(told):
+    """Whether *told* is ``[output, part]``, as ``stored_inputs.raster_place``
+    gives them: an output's id, and None or a whole number from 0."""
+    if not isinstance(told, list) or len(told) != 2 or not isinstance(told[0], str) or not told[0].strip():
+        return False
+    part = told[1]
+    return part is None or (isinstance(part, int) and not isinstance(part, bool) and part >= 0)
+
+
+def outputs_it_names(art_id, saved_path=None, *, session_id=None):
     """The outputs a persisted ``outputs`` wrapper stored as *art_id* names,
-    which a run whose input it is reads too (``worker._expand_outputs_wrapper``,
-    ``isolation/runner._build_input_spec``); [] for any other artifact, or
-    none. With no row, the saved output's own file the backend names
-    (*saved_path*), which a run reads in its place (``parsers.load_artifact``).
-    For the backend, which asks before a run. Told as a run's staging tells
-    them (:func:`_wrapper_refs`). One whose JSON is refused
-    (``parsers._held_json``), or that a read could not tell, is one it
-    cannot describe, None: the run that reads it is refused in the same
+    for the backend, ``{"wraps", "rasters"}``. ``wraps`` lists those a run
+    whose input it is reads too (``worker._expand_outputs_wrapper``,
+    ``isolation/runner._build_input_spec``), which the backend asks for before
+    a run. ``rasters`` lists each Python node's raster it holds, or is, by the
+    output it was read from and its part there
+    (``stored_inputs.raster_place``), which the backend asks for a dashboard's
+    map. Both are empty for any other artifact, or none. Read under
+    *session_id*, or under none; with no row that may be read so, from the
+    saved output's own file the backend names (*saved_path*), which a run
+    reads in its place (``parsers.load_artifact``). Told as a run's staging
+    tells them (:func:`_wrapper_refs`). One whose JSON is refused
+    (``parsers._held_json``), or that a read could not tell, is one it cannot
+    describe, None for both: the run that reads it is refused in the same
     words."""
     from utk_curio.sandbox.reads import ReadRefused
 
     try:
         try:
-            held = _stored_json(art_id, None)
+            held = _stored_json(art_id, session_id)
         except KeyError:
             named = _saved_wrapper_refs(art_id, saved_path) if saved_path else None
         else:
             named = None if held is None else _wrapper_refs(held)
     except ReadRefused:
-        return None
+        return {"wraps": None, "rasters": None}
+    named = named or {"refs": [], "places": []}
     names = []
-    for name in (named or {}).get("refs") or []:
+    for name in named["refs"]:
         if name and name not in names:
             names.append(name)
-    return names
+    return {"wraps": names, "rasters": named["places"]}
 
 
 def _saved_wrapper_refs(art_id, saved_path):

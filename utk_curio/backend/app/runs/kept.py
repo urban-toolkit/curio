@@ -539,6 +539,24 @@ def project_entry(project_id: str, name: str) -> Optional[KeptStepOutput]:
     )
 
 
+def held_entry(project_ids, name: str) -> Optional[KeptStepOutput]:
+    """The live output a run kept on one of the dataflows *project_ids* that
+    holds the artifact *name*, the newest, whoever reads it, or None. It tells
+    a name these dataflows hold for someone else from one they do not hold,
+    and gives nobody the output."""
+    if not name:
+        return None
+    return _newest_holding(KeptStepOutput.query.filter(KeptStepOutput.project_id.in_(project_ids)), name)
+
+
+def made_with_a_key(entry) -> bool:
+    """Whether a person's saved keys made the kept output *entry*, or one it
+    was made from, so it is that person's alone (:data:`OWNER_ONLY`,
+    :func:`account_private`)."""
+    private_to = entry.private_to or ""
+    return private_to == OWNER_ONLY or private_to.startswith(account_private(""))
+
+
 def dataflow_outputs(project_id: str, member: Optional[str] = None) -> list:
     """The outputs the runs of the owner and of the editors kept on
     *project_id* that *member* reads (:func:`_members`) and no later run

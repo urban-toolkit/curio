@@ -407,14 +407,14 @@ def _wrapper(count):
 
 def _named(place, value, folder):
     """The outputs the wrapper *value* names, kept in *place*, as the sandbox
-    tells the backend (``staging.outputs_wrapper_names``): ``stored``, a row
+    tells the backend (``staging.outputs_it_names``): ``stored``, a row
     of the store, or ``saved``, a dataflow's saved output in *folder*, which
     the store has no row for."""
     from utk_curio.sandbox.util import staging
 
     if place == "stored":
-        return staging.outputs_wrapper_names(_stored(value))
-    return staging.outputs_wrapper_names(NAME, str(_saved(folder, value)))
+        return staging.outputs_it_names(_stored(value))["wraps"]
+    return staging.outputs_it_names(NAME, str(_saved(folder, value)))["wraps"]
 
 
 #: Where a wrapper of outputs is kept: a row of the store, or a saved output's file.

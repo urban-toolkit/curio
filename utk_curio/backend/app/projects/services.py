@@ -2245,7 +2245,8 @@ def _as_the_visitors_copy(project_id: str, loaded: dict) -> dict:
     the dataflow's saved outputs that hold for the copy alone
     (``runs/viewer.made_as_saved``): one the copy's change reaches was made
     by code the copy no longer holds, and the page runs that node instead.
-    Anyone else gets *loaded* itself."""
+    Their nodes are ``holding``, which only a copy's answer has. Anyone else
+    gets *loaded* itself."""
     from utk_curio.backend.app.agents.repositories.project_agents import strip_agent_state
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs.viewer import made_as_saved
@@ -2268,7 +2269,17 @@ def _as_the_visitors_copy(project_id: str, loaded: dict) -> dict:
         "spec": shown,
         "outputs": held(loaded["outputs"]),
         "missing_outputs": held(loaded.get("missing_outputs", ())),
+        "holding": holding,
     }
+
+
+def dashboard_as_shown(project_id: str) -> dict:
+    """The dataflow *project_id* as its dashboard shows it to the visitor who
+    asks, in the shape :func:`load_shared_project` answers: a hosted guest's
+    own new dataflow (:func:`_visitors_new_dataflow`), a guest's own copy
+    (:func:`_as_the_visitors_copy`), or the dataflow as its link opens it.
+    Raises :class:`NotFoundError` for one that is not there."""
+    return _visitors_new_dataflow(project_id) or _as_the_visitors_copy(project_id, load_shared_project(project_id))
 
 
 def build_standalone_dashboard(
@@ -2313,9 +2324,7 @@ def build_standalone_dashboard(
     )
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
-    loaded = _visitors_new_dataflow(project_id) or _as_the_visitors_copy(
-        project_id, load_shared_project(project_id),
-    )
+    loaded = dashboard_as_shown(project_id)
     detail = loaded["project"]
     # The dataflow's nodes are what the owner's packages declare, and its
     # outputs are read for her account, as the dashboard's own steps run
@@ -2434,9 +2443,7 @@ def card_output(project_id: str, file_name: str, *, token: Optional[str] = None)
     project = _dashboard_row(project_id)
     if project is None or not file_name:
         raise repo.NotFoundError("No such output on this dashboard.")
-    loaded = _visitors_new_dataflow(project_id) or _as_the_visitors_copy(
-        project_id, load_shared_project(project_id),
-    )
+    loaded = dashboard_as_shown(project_id)
     owner = _owner_user_dir_key(project)
     tiles_read = dashboard_source_node_ids(loaded["spec"], TemplateGrammars.for_account(owner))
     entry = None
@@ -2453,25 +2460,22 @@ def card_output(project_id: str, file_name: str, *, token: Optional[str] = None)
 
 
 def _card_output_rows(output: CardOutput) -> dict:
-    """*output* as ``/get`` sends it: a saved output from its file, read for
-    the dataflow's owner, as the dashboard's own steps run; or one kept for
-    the dashboard, read as its output routes read it
-    (``runs/viewer_routes._reader_of``)."""
-    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    """*output* as ``/get`` sends it: a saved output from its file, or one
+    kept for the dashboard, read as its output routes read it, each for the
+    account ``output_reads.card_reader`` names."""
+    from utk_curio.backend.app.projects.output_reads import card_reader
     from utk_curio.backend.app.runs import kept
-    from utk_curio.backend.app.runs.viewer_routes import _reader_of
 
+    reader = card_reader(output)
     if output.entry is not None:
         return _kept_output_envelope(
-            output.file_name, output.entry.session_id,
-            account=_reader_of(output.project_id, output.entry), owners=kept.read_owners(output.entry),
+            output.file_name, output.entry.session_id, account=reader, owners=kept.read_owners(output.entry),
         )
 
     def saved_path_of(filename: str):
         found = saved_output_of(output.project_id, filename)
         return found.path if found is not None else None
 
-    reader = read_account(output.owner, dataflow_id=output.project_id, viewers_step=True)
     try:
         return _dashboard_envelope_reader(saved_path_of, account=reader)(output.file_name)
     except Exception as exc:  # noqa: BLE001 - the page asks again

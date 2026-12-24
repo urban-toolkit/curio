@@ -2,7 +2,7 @@ import { getToken } from "../utils/authApi";
 import { backendUrl } from "../utils/backendUrl";
 import { pageDashboard, requestHeaders } from "../utils/requestHeaders";
 import { embeddedArtifact, EmbeddedEnvelope, embeddedRaster, EmbeddedRaster } from "../standalone/dashboardPayload";
-import { dashboardRunHeaders, dashboardRunProject, dashboardRunRead } from "./runs/dashboardRunFiles";
+import { dashboardReadUrl, dashboardRunHeaders, dashboardRunProject, dashboardRunRead } from "./runs/dashboardRunFiles";
 import { noteDashboardOutput } from "./runs/dashboardMedia";
 import { askedOfPage, keepPageResult } from "./runs/dashboardRunSteps";
 import { dataflowRead, openDataflowId } from "./dataflowReads";
@@ -291,11 +291,14 @@ function rasterFromPage(raster: EmbeddedRaster): FetchedRaster {
  * larger than `maxCells` cells or `maxSide` on a side is not sent at all: the
  * answer is a 413 with its size, so nothing that large is downloaded only to
  * be refused.
- * A standalone dashboard carries the answer, given when the page was built.
+ * A standalone dashboard carries the answer, given when the page was built, but
+ * for a raster an Autark node handed on, which its page asks the dashboard for,
+ * saying which output named it (`namedBy`). One the dashboard does not find is
+ * asked for as anywhere else by a page someone is signed in on.
  */
 export async function fetchRaster(
     fileName: string,
-    opts: { part?: number; maxCells: number; maxSide: number },
+    opts: { part?: number; maxCells: number; maxSide: number; namedBy?: string },
 ): Promise<FetchedRaster> {
     // Asked before any request, as `fetchData` asks for an embedded artifact.
     const embedded = embeddedRaster(fileName, opts.part);
@@ -309,11 +312,24 @@ export async function fetchRaster(
     });
     if (opts.part != null) params.set("part", String(opts.part));
     const token = getToken();
-    const dashboard = dashboardRunRead(fileName, "raster", params);
-    const url = dashboard?.url ?? dataflowRead("raster", params) ?? `${backendUrl()}/raster?${params.toString()}`;
-    const response = await fetch(url, {
-        headers: requestHeaders(token, { ...(dashboard?.headers ?? {}) }),
-    });
+    const run = dashboardRunRead(fileName, "raster", params);
+    const dashboard = pageDashboard();
+    if (!run && dashboard && opts.namedBy) {
+        const query = new URLSearchParams(params);
+        query.set("namedBy", opts.namedBy);
+        const answer = await rasterAt(
+            dashboardReadUrl(dashboard, "raster", query),
+            requestHeaders(token, dashboardRunHeaders(opts.namedBy)),
+        );
+        if (answer.ok || answer.status !== 404 || !token) return answer;
+    }
+    const url = run?.url ?? dataflowRead("raster", params) ?? `${backendUrl()}/raster?${params.toString()}`;
+    return rasterAt(url, requestHeaders(token, run?.headers));
+}
+
+/** What a raster route answers at *url*: the GeoTIFF with its description, or why there is none. */
+async function rasterAt(url: string, headers: Record<string, string>): Promise<FetchedRaster> {
+    const response = await fetch(url, { headers });
     if (!response.ok) {
         let body: any = null;
         try {

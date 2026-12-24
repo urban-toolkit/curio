@@ -70,6 +70,10 @@ const STATIONS = {
 };
 /** A heatmap an Autark node made, in the envelope it hands a raster on in. */
 const HEAT = { ...wire.cases[0].envelope, layerName: "heat" };
+/** The raster of `art-tuple` as an Autark node hands it on: by the artifact and the place it has there. */
+const DEPTH = {
+  dataType: "raster", data: ".curio/data/artifacts/depth.tif", artifact: "art-tuple", part: 1, layerName: "input_1",
+};
 
 /** What `/get` answers for each artifact (sandbox/util/parsers.py `parseOutput`). */
 const READ: Record<string, any> = {
@@ -89,6 +93,21 @@ const READ: Record<string, any> = {
   "art-heatmap": { dataType: "list", data: [{ dataType: "dict", data: HEAT }] },
   "art-envelope": { dataType: "dict", data: HEAT },
   "art-text": { dataType: "str", data: "a note" },
+  // The tuple through an Autark node, which hands on its table, one of its
+  // own, then its raster.
+  "art-handed": {
+    dataType: "dict",
+    data: {
+      dataType: "outputs",
+      data: [
+        { dataType: "geodataframe", data: STATIONS, layerName: "input_0" },
+        { dataType: "geodataframe", data: PARKS, layerName: "parks" },
+        DEPTH,
+      ],
+    },
+  },
+  // That raster alone.
+  "art-handed-alone": { dataType: "dict", data: DEPTH },
 };
 
 /** What `/raster` answers for a Python raster, by artifact and part: the
@@ -238,6 +257,42 @@ describe("a node fed through a Data Pool receives what it receives fed directly"
     expect(parks.data.features.map((f: any) => f.properties.interacted)).toEqual(["0", "1"]);
     expect(heat).toEqual((normalizeFlowInput(outputCallback.mock.calls[0][1]) as any).data[1]);
     expect(await autarkLoads(echo)).toEqual(await autarkLoads(direct));
+  });
+});
+
+describe("a Python node's raster an Autark node hands on, through a Data Pool", () => {
+  test("is loaded as it is with no pool between: the pool leaves it the artifact and the place it names", async () => {
+    const direct = normalizeFlowInput({ path: "art-handed", dataType: "dict" });
+    const loads = await autarkLoads(direct);
+    expect(loads.rasters.map((raster) => raster.name)).toEqual(["input_1"]);
+    expect(loads.asked).toEqual([["art-tuple", 1]]);
+
+    expect(await autarkLoads(await throughPool(direct))).toEqual(loads);
+    expect(await autarkLoads(await throughPool(await throughPool(direct)))).toEqual(loads);
+  });
+
+  test.each(["art-handed", "art-handed-alone"])("%s is asked for by the output that named it too", async (stored) => {
+    const asked = async (input: unknown) => {
+      await autarkLoads(input);
+      return mockFetchRaster.mock.calls.map(([artifact, opts]) => [artifact, opts.part, opts.namedBy]);
+    };
+    const direct = normalizeFlowInput({ path: stored, dataType: "dict" });
+    const pooled = await throughPool(direct);
+
+    expect(await asked(direct)).toEqual([["art-tuple", 1, stored]]);
+    expect(await asked(pooled)).toEqual([["art-tuple", 1, stored]]);
+    expect(await asked(await throughPool(pooled))).toEqual([["art-tuple", 1, stored]]);
+  });
+
+  test("guard: one its own output brings is asked for by that alone", async () => {
+    for (const input of [{ path: "art-tuple", dataType: "outputs" }, { path: "art-raster", dataType: "raster" }]) {
+      const direct = normalizeFlowInput(input);
+      for (const fed of [direct, await throughPool(direct)]) {
+        await autarkLoads(fed);
+        expect(mockFetchRaster).toHaveBeenCalledTimes(1);
+        expect(mockFetchRaster.mock.calls[0][1]).not.toHaveProperty("namedBy");
+      }
+    }
   });
 });
 

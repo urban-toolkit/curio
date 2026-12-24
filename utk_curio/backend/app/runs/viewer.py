@@ -92,6 +92,7 @@ import secrets
 import threading
 import time
 import uuid
+from functools import lru_cache
 from typing import Callable, Iterator, Optional
 
 from utk_curio.backend.app.common import shared_budgets
@@ -916,24 +917,36 @@ def follow(project_id: str, run_id: str, token: Optional[str]) -> Iterator[tuple
 # The steps a run leaves to the page
 # ---------------------------------------------------------------------------
 
-def _tab_result_problem(value) -> Optional[str]:
+def _tab_result_problem(value, handed_on: Callable[[str], bool]) -> Optional[str]:
     """What is wrong with a page's result of a browser step, or None: it is
     one layer or several, as an Autark node hands its layers on, each the
     layer itself. A layer named by an output's id is refused: the steps below
     read the result in a kept session, which reads what any kept run made,
     and the sandbox reads each output such a result names
     (``worker._expand_outputs_wrapper``). So is a Python node's raster, which
-    a layer holds by its name (``stored_inputs.python_rasters``)."""
-    from utk_curio.sandbox.util.stored_inputs import python_rasters
+    a layer holds by its name (``stored_inputs.python_rasters``), but one that
+    is the layer itself (``stored_inputs.raster_place``) and that *handed_on*
+    says reaches the step, by the output it names: the maps below ask for it
+    by that name, and no step reads it (``stored_inputs.refuse_rasters_by_name``)."""
+    from utk_curio.sandbox.util.stored_inputs import python_rasters, raster_place
 
-    if not isinstance(value, dict) or value.get("dataType") not in TAB_RESULT_KINDS:
+    def is_a_layer(layer) -> bool:
+        raster = raster_place(layer)
+        if raster is not None:
+            return handed_on(raster[0])
+        return isinstance(layer, dict) and "path" not in layer and not python_rasters(layer)
+
+    layers = []
+    if raster_place(value) is not None:
+        layers = [value]
+    elif not isinstance(value, dict) or value.get("dataType") not in TAB_RESULT_KINDS:
         kinds = " or ".join(sorted(TAB_RESULT_KINDS))
         return f"A page's result of a step must be an object whose dataType is {kinds}."
-    if not isinstance(value.get("data"), (dict, list)):
+    elif not isinstance(value.get("data"), (dict, list)):
         return "A page's result of a step must carry its data."
-    if value.get("dataType") == "outputs" and isinstance(value["data"], list) and not all(
-        isinstance(layer, dict) and "path" not in layer and not python_rasters(layer) for layer in value["data"]
-    ):
+    elif value["dataType"] == "outputs" and isinstance(value["data"], list):
+        layers = value["data"]
+    if not all(is_a_layer(layer) for layer in layers):
         return "A page's result of a step must hold its layers, not name outputs."
     return None
 
@@ -950,11 +963,24 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     ``api._not_written_now``), 422 with the store's words when the store
     refused the result itself, nested deeper than it writes (its 400), as a
     result of another shape is refused, else 502. A result too big for
-    the dashboard to keep (``kept.keep``) is refused, its session forgotten."""
+    the dashboard to keep (``kept.keep``) is refused, its session forgotten.
+    A layer may be a raster of a Python node that feeds *node_id*, by its name
+    (``projects/handed_on_rasters.feeding_a_node``)."""
+    from utk_curio.backend.app.projects import handed_on_rasters
+
     known = _known_run(project_id, run_id, token)
     if node_id not in known.get("browserSteps", ()):
         raise RunError("That step is not one this run left to the page.", 409)
-    problem = _tab_result_problem(value)
+
+    @lru_cache(maxsize=None)
+    def handed_on(file_name: str) -> bool:
+        try:
+            handed_on_rasters.feeding_a_node(project_id, node_id, file_name, token=token)
+        except handed_on_rasters.NotHandedOn:
+            return False
+        return True
+
+    problem = _tab_result_problem(value, handed_on)
     if problem:
         raise RunError(problem, 422)
     session_id = new_session_id()

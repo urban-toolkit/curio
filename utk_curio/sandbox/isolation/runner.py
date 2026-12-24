@@ -496,7 +496,8 @@ DISCOVERY_READS = frozenset({
 #: :data:`READ_MEMORY_MB`: what a node's one input names when it is a dict
 #: that spells ``outputs`` (``json.wrapper``), read for the run it is staged
 #: for, whose own process parses that input at the run's budget, and for the
-#: backend's ask of the same before a run (``/artifacts/wraps``)
+#: backend's ask of the same before a run, and for a dashboard's map
+#: (``/artifacts/wraps``)
 #: (``test_confined_reads.py``'s
 #: ``test_a_python_nodes_input_that_names_outputs_is_read_at_the_runs_budget``);
 #: the media URLs a saved output's rows hold (``media.refs``), whose

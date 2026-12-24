@@ -118,6 +118,32 @@ def reader_account(user, project_id: str, read: Optional[OutputRead] = None) -> 
     return read_account_for(user) if project is None else read_account(services._owner_user_dir_key(project))
 
 
+def card_read(output: services.CardOutput) -> OutputRead:
+    """How *output*, one a dashboard shows whoever opens it, is read for them:
+    a kept one under the session that made it, with the files of the accounts
+    its run read (``kept.read_owners``), and a saved one from its file, under a
+    session of its own (:func:`read_alone`); for the account
+    :func:`card_reader` names."""
+    from utk_curio.backend.app.runs import kept
+
+    if output.entry is not None:
+        return OutputRead(output.file_name, output.entry.session_id, None, owners=kept.read_owners(output.entry))
+    saved = services.saved_output_of(output.project_id, output.file_name)
+    return OutputRead(output.file_name, read_alone(), str(saved.path) if saved is not None else None)
+
+
+def card_reader(output: services.CardOutput) -> Optional[str]:
+    """The account a read of *output* (:func:`card_read`) is made for: the one
+    whose run made it, for a kept one (``viewer_routes._reader_of``), and the
+    dataflow's owner's for a saved one, as the dashboard's own steps run."""
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.backend.app.runs.viewer_routes import _reader_of
+
+    if output.entry is not None:
+        return _reader_of(output.project_id, output.entry)
+    return read_account(output.owner, dataflow_id=output.project_id, viewers_step=True)
+
+
 @dataclass(frozen=True)
 class NodeOutput:
     """What the node *node_id* shows one person: *ref*, the output reference

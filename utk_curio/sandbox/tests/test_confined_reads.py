@@ -2929,11 +2929,12 @@ def _javascript_input_case(children, monkeypatch):
     return (lambda: _javascript_run(JAVASCRIPT_READS_THE_WRAPPER, art_id, "dict")), _the_value_it_made, THE_WRAPPER_READ
 
 
-def _outputs_it_names_case(children, monkeypatch):
+def _wraps_of(wrapper):
+    """``(call, read)`` of ``/artifacts/wraps`` for *wrapper*, stored under
+    :data:`MINE`: what is compared of its answer is its status and its JSON."""
     from utk_curio.sandbox.app import app
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
-    wrapper, named = _a_wrapper()
     art_id = save_to_duckdb(wrapper, session_id=MINE)
 
     def wraps():
@@ -2943,9 +2944,19 @@ def _outputs_it_names_case(children, monkeypatch):
         finally:
             response.close()
 
-    return wraps, (lambda answer: (answer[0], json.loads(answer[1]) if answer[0] == 200 else answer[1])), (
-        200, {"wraps": named},
-    )
+    return wraps, (lambda answer: (answer[0], json.loads(answer[1]) if answer[0] == 200 else answer[1]))
+
+
+def _outputs_it_names_case(children, monkeypatch):
+    wrapper, named = _a_wrapper()
+    return *_wraps_of(wrapper), (200, {"wraps": named, "rasters": []})
+
+
+def _rasters_it_holds_case(children, monkeypatch):
+    python_output = "1700000000000_5a7ed0c4"
+    raster = {"dataType": "raster", "data": ".curio/data/artifacts/photo.tif", "artifact": python_output, "part": 1}
+    wrapper = {"dataType": "outputs", "data": [{"rows": _rows()}, raster]}
+    return *_wraps_of(wrapper), (200, {"wraps": [], "rasters": [[python_output, 1]]})
 
 
 def _a_saved_scalar_case(children, monkeypatch):
@@ -3107,6 +3118,7 @@ ROUTES = {
     "a-python-input-saved": _python_input_saved_case,
     "a-javascript-input": _javascript_input_case,
     "the-outputs-a-wrapper-names": _outputs_it_names_case,
+    "the-rasters-a-wrapper-holds": _rasters_it_holds_case,
     "a-saved-scalar": _a_saved_scalar_case,
     "a-saved-file-not-named-json": _a_saved_file_not_named_json_case,
     "a-legacy-inline-row": _a_legacy_inline_row_case,
@@ -3131,7 +3143,8 @@ def test_no_route_parses_a_nodes_list_or_dict_output_in_the_servers_process(read
     does with isolation off, where the same functions read it here:
     ``/get``; a Python node's input, a stored output or a dataflow's saved
     one, and a JavaScript node's, each a dict that spells ``outputs`` and
-    names two outputs, past 1 MiB of JSON; the outputs such a wrapper names
+    names two outputs, past 1 MiB of JSON; the outputs such a wrapper names,
+    and where each Python node's raster it holds was read from
     (``/artifacts/wraps``); a saved ``.json`` whose record names a scalar,
     a saved file not named ``.json``, and a store row that keeps its list
     inline; a JavaScript node's result, kept with the table it saves, in

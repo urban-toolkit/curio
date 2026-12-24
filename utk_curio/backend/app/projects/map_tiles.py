@@ -417,7 +417,7 @@ def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor
     """The link to *asked*, the output *output* a card reads, on *page*: read
     as the dashboard reads it, a kept one in the session that made it, for the
     account whose run made it, and a saved one from its file, under a session
-    of its own (``output_reads.read_alone``). The files of a raster
+    of its own (``output_reads.card_read``). The files of a raster
     collection, or a photo that comes as map tiles, are read as the dataflow's
     owner reads them, since the card shows them to everyone: an editor's table
     that names one she does not read is refused (:class:`NotTheirs`). A table
@@ -425,20 +425,12 @@ def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor
     collection of the owner's, so it opens none."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
-    from utk_curio.backend.app.runs.viewer_routes import _reader_of
     from utk_curio.backend.app.users.dependencies import get_current_user
 
     entry, project_id = output.entry, output.project_id
-    account = (
-        _reader_of(project_id, entry) if entry is not None
-        else read_account(output.owner, dataflow_id=project_id, viewers_step=True)
-    )
-    saved = services.saved_output_of(project_id, asked.file_name) if entry is None else None
-    opening = Opening(
-        asked, entry.session_id if entry is not None else output_reads.read_alone(),
-        str(saved.path) if saved is not None else None,
-        tuple(kept.read_owners(entry)) if entry is not None else (), visitor=visitor,
-    )
+    account = output_reads.card_reader(output)
+    read = output_reads.card_read(output)
+    opening = Opening(asked, read.session, read.saved_path, tuple(read.owners), visitor=visitor)
     said = _opened(opening, account=account)
     reader = files = None
     if said["state"] == "collections":

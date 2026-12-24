@@ -18,6 +18,8 @@ import os
 
 import requests
 
+from utk_curio.common.kept_sessions import SESSION_HEADER
+
 log = logging.getLogger(__name__)
 
 SANDBOX_TOKEN_HEADER = "X-Curio-Sandbox-Token"
@@ -212,12 +214,35 @@ def readable(reads: dict, sessions=()) -> set[str]:
 def wrapped_names(art_id: str, saved_path: str | None = None) -> list[str] | None:
     """The outputs *art_id* names when it holds a persisted ``outputs``
     wrapper, which the sandbox reads for a run whose input it is
-    (``sandbox/util/staging.outputs_wrapper_names``); [] for any other
+    (``sandbox/util/staging.outputs_it_names``); [] for any other
     artifact, or none; None when the sandbox does not answer, or cannot
     describe it: a wrapper whose JSON it refuses. With no row, the saved
     output's file *saved_path*, which a run reads in its place."""
     if not art_id:
         return []
+    wraps = _outputs_it_names(art_id, saved_path).get("wraps")
+    return [str(name) for name in wraps if name] if isinstance(wraps, list) else None
+
+
+def named_rasters(
+    art_id: str, *, session_id: str, saved_path: str | None = None,
+) -> list[tuple[str, int | None]] | None:
+    """Each Python node's raster *art_id* holds as an element of a persisted
+    ``outputs`` wrapper, or is itself, as an Autark node stores those it hands
+    on: the output it was read from and its part there, None for an output
+    that is one raster. [] for any other artifact; None when the sandbox does
+    not answer, or cannot describe it. Read under *session_id* or, when that
+    session reads no row of it, from the saved output's file *saved_path*."""
+    rasters = _outputs_it_names(art_id, saved_path, session_id).get("rasters")
+    return [(name, part) for name, part in rasters] if isinstance(rasters, list) else None
+
+
+def _outputs_it_names(art_id: str, saved_path: str | None, session_id: str | None = None) -> dict:
+    """What the sandbox tells of the outputs *art_id* names, ``{"wraps",
+    "rasters"}`` (``sandbox/util/staging.outputs_it_names``), read under
+    *session_id* or, when None, under no session: told here in a process that
+    owns the database, as :func:`_local_row` reads a row; empty when the
+    sandbox does not answer."""
     try:
         from utk_curio.sandbox.util import db as sandbox_db
 
@@ -225,28 +250,29 @@ def wrapped_names(art_id: str, saved_path: str | None = None) -> list[str] | Non
     except Exception:  # noqa: BLE001 - asked of the sandbox instead
         local = False
     if local:
-        from utk_curio.sandbox.util.staging import outputs_wrapper_names
+        from utk_curio.sandbox.util.staging import outputs_it_names
 
         try:
-            return outputs_wrapper_names(art_id, saved_path)
+            return outputs_it_names(art_id, saved_path, session_id=session_id)
         except Exception:  # noqa: BLE001 - an unreadable row says nothing
-            return None
+            return {}
     params = {"fileName": art_id}
     if saved_path:
         params["savedPath"] = saved_path
+    headers = {**_headers(), **({SESSION_HEADER: session_id} if session_id else {})}
     try:
         response = _session.get(
-            _sandbox_url("/artifacts/wraps"), params=params, headers=_headers(), timeout=_TIMEOUT_S,
+            _sandbox_url("/artifacts/wraps"), params=params, headers=headers, timeout=_TIMEOUT_S,
         )
     except requests.RequestException:
-        return None
+        return {}
     if not response.ok:
-        return None
+        return {}
     try:
-        wraps = (response.json() or {}).get("wraps")
+        told = response.json()
     except ValueError:
-        return None
-    return [str(name) for name in wraps if name] if isinstance(wraps, list) else None
+        return {}
+    return told if isinstance(told, dict) else {}
 
 
 def made_by_a_kept_run(art_id: str) -> bool:

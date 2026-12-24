@@ -17,6 +17,8 @@ from datetime import timedelta
 
 import pytest
 
+from utk_curio.backend.tests._support import map_tiles as tiles
+
 CODE = "curio.builtin/python-computation"
 CHART = "curio.builtin/vis-vega"
 TOKEN_HEADER = "X-Curio-Run-Token"
@@ -1152,6 +1154,20 @@ COMPUTE = json.dumps({"compute": [{
 #: What a page sends of that node: one layer, as Autark hands it on.
 LAYER = {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": []}, "layerName": "grid"}
 
+#: What a page is told of a result that names what it may not hand on.
+NAMES_OUTPUTS = "A page's result of a step must hold its layers, not name outputs."
+
+
+def _raster_of(name):
+    """A Python node's raster as an Autark node hands it on: by the output it
+    was read from, *name*, and its part there."""
+    return {"dataType": "raster", "data": "dem.tif", "artifact": name, "part": 1, "layerName": "input_1"}
+
+
+def _with_a_layer(layer):
+    """What a page sends of a step that hands on LAYER and *layer*."""
+    return {"dataType": "outputs", "data": [LAYER, layer]}
+
 
 def _grid():
     """Grid, pinned with its own Period, which its code reads."""
@@ -1392,6 +1408,111 @@ class TestTheStepsLeftToThePage:
             assert sent.status_code == 422, held
             assert sent.get_json()["error"] == "A page's result of a step must hold its layers, not name outputs."
         assert sandbox.stored == []
+
+    @pytest.mark.parametrize("alone", [False, True], ids=["beside-a-layer", "alone"])
+    def test_a_page_hands_on_a_raster_of_the_node_that_feeds_its_step_by_its_name(self, client, gpu, sandbox, alone):
+        """As the step hands it on on the canvas: the maps below ask for the
+        raster by the output it was read from. The result is kept as it came,
+        for this page alone, as any other is."""
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        started = _month(client, gpu)
+        value = _raster_of("art-grid-1") if alone else _with_a_layer(_raster_of("art-grid-1"))
+        sent = _keep_step(client, gpu, started["runId"], started["token"], value=value)
+
+        assert sent.status_code == 200, sent.get_data(as_text=True)
+        assert [stored["value"] for stored in sandbox.stored] == [value]
+        entry = KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").one()
+        assert entry.private_to == kept.digest(started["token"])
+
+    def test_a_page_hands_on_no_raster_of_a_node_that_does_not_feed_its_step(
+        self, client, user_and_token, gpu, sandbox,
+    ):
+        """An output of a node below the step, one another dataflow holds, one
+        a run made for another page and one nobody holds: none is a raster of
+        the node that feeds the step, as this page reads it, so nothing is
+        kept."""
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        other = _create(client, user_and_token[1], nodes=_gpu_nodes(), edges=GPU_EDGES, name="Another dashboard")
+        _kept_entry(other)
+        assert KeptStepOutput.query.filter_by(project_id=other, node_id="grid").one().output_path == "p"
+        tiles.keep(tiles.Sandbox(), gpu, tiles.Output("art-after"), node_id="after")
+        tiles.keep(
+            tiles.Sandbox(), gpu, tiles.Output("art-other-page"),
+            node_id="grid", private_to=kept.digest("another-token"),
+        )
+        started = _month(client, gpu)
+
+        def sent(name):
+            return _keep_step(
+                client, gpu, started["runId"], started["token"], value=_with_a_layer(_raster_of(name)),
+            )
+
+        assert sent("art-grid-1").status_code == 200
+        for name in ("art-after", "p", "art-other-page", "1700000000000_deadbeef"):
+            answer = sent(name)
+            assert (answer.status_code, answer.get_json()["error"]) == (422, NAMES_OUTPUTS), name
+        assert len(sandbox.stored) == 1
+        assert KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").count() == 1
+
+    @pytest.mark.parametrize("hidden", [
+        {"dataType": "outputs", "data": [_raster_of("art-grid-1")]},
+        {"dataType": "list", "data": [_raster_of("art-grid-1")]},
+        {**_raster_of("art-grid-1"), "path": "art-grid-1"},
+        {**_raster_of("art-grid-1"), "part": "1"},
+        {**_raster_of("art-grid-1"), "part": -1},
+        {**_raster_of("art-grid-1"), "artifact": " "},
+    ], ids=["in-several", "in-a-list", "as-an-output", "a-part-in-words", "a-part-before-the-first", "with-no-name"])
+    def test_a_page_hands_on_a_rasters_name_as_a_layer_itself_and_no_other_way(self, client, gpu, sandbox, hidden):
+        started = _month(client, gpu)
+        run_id, token = started["runId"], started["token"]
+        plain = _with_a_layer(_raster_of("art-grid-1"))
+
+        assert _keep_step(client, gpu, run_id, token, value=plain).status_code == 200
+        answer = _keep_step(client, gpu, run_id, token, value=_with_a_layer(hidden))
+        assert (answer.status_code, answer.get_json()["error"]) == (422, NAMES_OUTPUTS)
+        assert [stored["value"] for stored in sandbox.stored] == [plain]
+
+    def test_a_raster_the_step_above_left_out_is_kept_for_the_page_that_names_it(
+        self, client, user_and_token, sandbox, saved,
+    ):
+        """Two Autark steps in a row: the page sends the first's layer alone,
+        then names the raster in what the second made. It is still a raster of
+        the node that feeds them both, so it is kept, and read by this page
+        alone."""
+        from utk_curio.backend.app.projects.schemas import OutputRef
+        from utk_curio.backend.app.runs import kept
+        from utk_curio.backend.app.runs.models import KeptStepOutput
+
+        saved[:] = [OutputRef(node_id="after", filename="saved-after", data_type="str")]
+        pid = _create(
+            client, user_and_token[1], nodes=[*_gpu_nodes(), {"id": "again", "type": AUTARK, "content": COMPUTE}],
+            edges=[
+                {"id": "grid-gpu", "source": "grid", "target": "gpu"},
+                {"id": "gpu-again", "source": "gpu", "target": "again"},
+                {"id": "again-after", "source": "again", "target": "after"},
+                {"id": "after-chart", "source": "after", "target": "chart"},
+            ],
+        )
+        first = _month(client, pid)
+        page = _keep_step(client, pid, first["runId"], first["token"]).get_json()["output"]["path"]
+        second = _on_the_page(client, pid, {"gpu": page}, first["token"])
+        assert second.status_code == 202, second.get_data(as_text=True)
+        second = second.get_json()
+        _wait(second["runId"])
+
+        value = _with_a_layer(_raster_of("art-grid-1"))
+        sent = _keep_step(client, pid, second["runId"], second["token"], node_id="again", value=value)
+
+        assert sent.status_code == 200, sent.get_data(as_text=True)
+        assert [stored["value"] for stored in sandbox.stored] == [LAYER, value]
+        entry = KeptStepOutput.query.filter_by(project_id=pid, node_id="again").one()
+        assert entry.private_to == kept.digest(first["token"])
+        unread = client.get(f"/api/projects/{pid}/dashboard/outputs/get?fileName={entry.output_path}")
+        assert unread.status_code == 404
 
     def test_the_next_start_runs_the_steps_below_on_what_the_page_sent(self, client, gpu, sandbox):
         from utk_curio.backend.app.runs import kept, viewer

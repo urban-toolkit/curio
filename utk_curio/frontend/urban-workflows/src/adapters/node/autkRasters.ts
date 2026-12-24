@@ -28,9 +28,11 @@
  *
  * A raster comes as GeoTIFF bytes: a Python node's rasterio dataset is asked
  * of the sandbox by its artifact (`/raster`; a standalone dashboard carries
- * that answer, see `fetchRaster`), and a collection an upstream Autark node
- * handed on is written back to GeoTIFF bytes here. Either way it is loaded at
- * its own size, with `nearest` resampling and its CRS (utils/raster/rasterLoad).
+ * that answer, or is asked for one an Autark node handed on, by the output
+ * that named it too, see `fetchRaster`), and a collection an upstream Autark
+ * node handed on is written back to GeoTIFF bytes here. Either way it is
+ * loaded at its own size, with `nearest` resampling and its CRS
+ * (utils/raster/rasterLoad).
  */
 import { fetchRaster } from '../../services/api';
 import { writtenTables, type AutkRasterInput } from '../../utils/autkInput';
@@ -140,6 +142,7 @@ async function resolveCells(raster: AutkRasterInput): Promise<CurioRasterSource 
         part: payload.part,
         maxCells: RASTER_MAX_CELLS,
         maxSide: RASTER_MAX_SIDE,
+        ...(payload.namedBy ? { namedBy: payload.namedBy } : {}),
     });
     if (!fetched.ok) {
         const meta = fetched.meta;

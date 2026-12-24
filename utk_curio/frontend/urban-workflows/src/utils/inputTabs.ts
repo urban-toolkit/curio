@@ -17,6 +17,11 @@ function isPythonRaster(value: any): boolean {
   return !!value && typeof value === "object" && value.dataType === RASTER_DATA_TYPE && typeof value.data === "string";
 }
 
+/** A raster that names the artifact it is read from, as a Python node's does once an Autark node hands it on. */
+function namesItsArtifact(raster: any): boolean {
+  return typeof raster.artifact === "string" && raster.artifact !== "";
+}
+
 /** A reference to a raster: one that names its artifact and carries no data. */
 function isRasterRef(value: any): boolean {
   return !!value && typeof value === "object" && value.dataType === RASTER_DATA_TYPE
@@ -55,11 +60,12 @@ const unwrapToKnown = (v: any): any => {
 // A raster among them keeps its envelope, in its place. A Python node's
 // raster (its data is the sandbox's file of it) names the artifact it
 // was read from and its part there, which is where a node after the pool
-// reads it (utils/grammarInput). An input that holds no table nor raster
+// reads it (utils/grammarInput). One that names them already, as an Autark
+// node hands it on, keeps its own. An input that holds no table nor raster
 // of its own has no tabs.
 const tabsOf = (value: any, artifact: string | null): any[] => {
   const placed = (item: any, part: number) =>
-    artifact && isPythonRaster(item) ? { ...item, artifact, part } : item;
+    artifact && isPythonRaster(item) && !namesItsArtifact(item) ? { ...item, artifact, part } : item;
   // A dict of frames is drawn as a tuple of them is: a tab per frame,
   // named after its key.
   const x = keyedFramesAsOutputs(value) ?? value;

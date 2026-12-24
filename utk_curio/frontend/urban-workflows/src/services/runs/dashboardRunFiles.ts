@@ -62,6 +62,10 @@ export function dashboardRunRead(
 ): { url: string; headers: Record<string, string> } | undefined {
   const remembered = files.get(fileName);
   if (!remembered) return undefined;
-  const path = `/api/projects/${encodeURIComponent(remembered.projectId)}/dashboard/outputs/${read}`;
-  return { url: `${backendUrl()}${path}?${query.toString()}`, headers: dashboardRunHeaders(fileName) };
+  return { url: dashboardReadUrl(remembered.projectId, read, query), headers: dashboardRunHeaders(fileName) };
+}
+
+/** The address a read of an output goes to on *projectId*'s dashboard, with *query* (its `fileName` included). */
+export function dashboardReadUrl(projectId: string, read: DashboardRead, query: URLSearchParams): string {
+  return `${backendUrl()}/api/projects/${encodeURIComponent(projectId)}/dashboard/outputs/${read}?${query.toString()}`;
 }

@@ -13,7 +13,7 @@ jest.mock("../../services/api", () => ({
 }));
 
 import { autkSourcesFrom, readAutkInput } from "../../utils/autkInput";
-import { readGrammarInput } from "../../utils/grammarInput";
+import { rasterAsItCame, readGrammarInput } from "../../utils/grammarInput";
 import { autkStarterText } from "../../utils/autkDefaultSpec";
 import cases from "../../utils/raster/rasterWire.cases.json";
 
@@ -129,6 +129,48 @@ describe("a raster an upstream Autark node handed on", () => {
     expect(raster("input_0")).toEqual({ envelope: base });
     expect(raster("input_1")).toEqual({ envelope: tall });
     expect(raster("heat")).toEqual({ envelope: base });
+  });
+});
+
+describe("a Python node's raster an upstream Autark node handed on", () => {
+  /** The raster of a Python tuple as an Autark node hands it on: by its artifact and its place there. */
+  const HANDED_ON = {
+    dataType: "raster", data: "/app/data/heat.tif", artifact: "art-tuple", part: 1, layerName: "input_1",
+  };
+  const LAYERS = [
+    { dataType: "geodataframe", data: fc(), layerName: "input_0" },
+    { dataType: "geodataframe", data: fc(), layerName: "doubled" },
+    HANDED_ON,
+  ];
+  const STORED = { dataType: "dict", data: { dataType: "outputs", data: LAYERS } };
+  const NAMED = { artifact: "art-tuple", part: 1, namedBy: "art-autk" };
+
+  const rasters = async (input: unknown) =>
+    (await readAutkInput(input)).frames.filter((frame) => frame.dataType === "raster").map((frame) => frame.payload);
+
+  test.each([
+    ["beside its layers", STORED, { path: "art-autk", dataType: "dict" }],
+    ["alone, with no wrapper", { dataType: "dict", data: HANDED_ON }, { path: "art-autk", dataType: "dict" }],
+    ["on one of several inputs", STORED, { dataType: "outputs", data: [{ path: "art-autk", dataType: "dict" }] }],
+  ])("%s, is known by the output that named it too", async (_how, stored, input) => {
+    mockFetchData.mockResolvedValue(stored);
+    expect(await rasters(input)).toEqual([NAMED]);
+  });
+
+  test.each([
+    ["of several layers", { dataType: "outputs", data: LAYERS, filename: "art-autk" }],
+    ["of one", { ...HANDED_ON, filename: "art-autk" }],
+    ["of one, on one of several inputs", { dataType: "outputs", data: [{ ...HANDED_ON, filename: "art-autk" }] }],
+  ])("through a Data Pool %s, is known by the output the pool says it read", async (_how, input) => {
+    expect(await rasters(input)).toEqual([NAMED]);
+    expect(mockFetchData).not.toHaveBeenCalled();
+  });
+
+  test("is handed on again by its own artifact alone, whichever output named it", async () => {
+    mockFetchData.mockResolvedValue(STORED);
+    const [payload] = await rasters({ path: "art-autk", dataType: "dict" });
+    expect(payload).toEqual(NAMED);
+    expect(rasterAsItCame(payload)).toStrictEqual(HANDED_ON);
   });
 });
 

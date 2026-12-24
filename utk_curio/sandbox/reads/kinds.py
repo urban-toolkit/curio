@@ -186,10 +186,11 @@ def _as_text(value) -> str:
 def json_wrapper(values, options, folder):
     """What a node's one input whose stored list or dict is the JSON file
     *values* holds reads beside it, when it is an ``outputs`` wrapper: the
-    outputs it names, and whether an element it holds itself holds a
-    Python node's raster (``stored_inputs.wrapper_refs``); None for any
-    other value and for text that is no JSON, or JSON nested too deep to
-    read. Only that answer leaves the read; the value is parsed here."""
+    outputs it names, whether an element it holds itself holds a Python
+    node's raster, and where each that is one was read from
+    (``stored_inputs.wrapper_refs``); None for any other value and for text
+    that is no JSON, or JSON nested too deep to read. Only that answer leaves
+    the read; the value is parsed here."""
     from utk_curio.sandbox.reads import geo_open
     from utk_curio.sandbox.util.stored_inputs import wrapper_refs
 

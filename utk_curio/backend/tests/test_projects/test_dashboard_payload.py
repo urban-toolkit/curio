@@ -519,6 +519,11 @@ class TestATileThatFetchesItsOwnData:
 #: What ``/get`` answers for a Python node's raster: the path of its file.
 RASTER_ENVELOPE = {"dataType": "raster", "data": "/srv/curio/data/r.tif"}
 
+#: The same raster as an Autark node that loads or computes hands it on, naming
+#: the output it was read from and its part there, and a layer beside it.
+HANDED_ON = {**RASTER_ENVELOPE, "artifact": "scenes_output", "part": 1, "layerName": "input_1"}
+LAYER = {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": []}, "layerName": "input_0"}
+
 #: A raster's description, as the sandbox's ``X-Curio-Raster`` header carries it.
 RASTER_META = {
     "width": 40, "height": 30, "count": 1, "crs": "EPSG:32616", "crsWkt": None,
@@ -699,6 +704,29 @@ class TestARasterBehindAPinnedMap:
 
         assert payload.to_dict()["rasters"] == []
 
+    @pytest.mark.parametrize("held", [
+        {"dataType": "outputs", "data": [LAYER, HANDED_ON]}, [LAYER, HANDED_ON], HANDED_ON,
+    ], ids=["among-layers", "in-a-list", "alone"])
+    def test_a_raster_an_autark_node_hands_on_by_its_name_stays_out_of_the_page(self, held):
+        # The map asks the backend for it by the output it names, so the page
+        # holds neither its cells nor a refusal in its place, and is no larger.
+        payload, asked = page_behind_an_autark_node(held, geotiff=b"\x00" * 3000, limit_bytes=2048)
+        body = payload.to_dict()
+
+        assert asked == [] and body["rasters"] == []
+        assert payload.total_bytes < 2048
+        assert body["outputs"] == {"blend": {"dataType": "dict", "data": held}}
+
+    def test_a_raster_that_names_no_output_travels_under_its_place_beside_one_that_does(self):
+        unnamed = {**HANDED_ON, "artifact": ""}
+
+        payload, asked = page_behind_an_autark_node(
+            {"dataType": "outputs", "data": [HANDED_ON, RASTER_ENVELOPE, unnamed]},
+        )
+
+        assert asked == [("blend", 1), ("blend", 2)]
+        assert [raster["part"] for raster in payload.to_dict()["rasters"]] == [1, 2]
+
     def test_an_output_saved_as_a_raster_is_asked_for_whole(self):
         # The map asks /raster for it by name whatever its envelope holds, so
         # the page carries that answer, here the sandbox's refusal.
@@ -840,6 +868,18 @@ def page_of(nodes, edges, outputs=None, geotiff=GEOTIFF, **fields):
         **fields,
     )
     return payload, asked
+
+
+def page_behind_an_autark_node(held, **fields):
+    """The page of a map that reads an Autark node which computes, below a
+    Python node, and saved *held* (:func:`page_of`)."""
+    compute = node("blend", "curio.builtin/autk-grammar", code=COMPUTE_SPEC)
+    return page_of(
+        [python("scenes"), compute, card("map", layer_map("input_0"))],
+        [edge("scenes", "blend"), edge("blend", "map")],
+        outputs={"blend": {"dataType": "dict", "data": held}},
+        **fields,
+    )
 
 
 class TestARasterDrawnAsMapTiles:

@@ -72,19 +72,25 @@ def names_outputs(value) -> bool:
 def wrapper_refs(value):
     """What a node's one input whose output is stored as *value* reads
     beside it: None for a value that is no ``outputs`` wrapper
-    (:func:`is_outputs_wrapper`); else ``{"refs", "rasters"}``: the output
-    each element names (:func:`ref_name`), None for one the wrapper holds
-    itself, or no refs at all for a wrapper that names none
-    (:func:`names_outputs`), and whether an element it holds itself holds
-    a Python node's raster (:func:`python_rasters`). The sandbox server
-    tells it without holding a large wrapper's value
+    (:func:`is_outputs_wrapper`); else ``{"refs", "rasters", "places"}``: the
+    output each element names (:func:`ref_name`), None for one the wrapper
+    holds itself, or no refs at all for a wrapper that names none
+    (:func:`names_outputs`); whether an element it holds itself holds a
+    Python node's raster (:func:`python_rasters`); and, of each element that
+    is itself such a raster, the output and the part it was read from
+    (:func:`raster_place`). One such raster with no wrapper around it, as an
+    Autark node hands on one layer alone, has that and no refs. The sandbox
+    server tells it without holding a large wrapper's value
     (``staging._wrapper_refs``, through the read ``json.wrapper``)."""
     if not is_outputs_wrapper(value):
-        return None
+        place = raster_place(value)
+        return None if place is None else {"refs": [], "rasters": False, "places": [list(place)]}
     data = value["data"]
+    places = [raster_place(item) for item in data]
     return {
         "refs": [ref_name(item) if is_ref(item) else None for item in data] if names_outputs(value) else [],
         "rasters": any(not is_ref(item) and bool(python_rasters(item)) for item in data),
+        "places": [list(place) for place in places if place is not None],
     }
 
 
@@ -177,6 +183,24 @@ def python_rasters(item) -> list:
     if item.get("dataType") in ("outputs", "list") and isinstance(data, list):
         return [found for element in data for found in python_rasters(element)]
     return []
+
+
+def raster_place(item):
+    """``(output, part)``, the output *item* was read from and its part there
+    (``staging.raster_source``), when *item*, a value or an element of a
+    wrapper, is itself a Python node's raster (:func:`python_rasters`); the
+    part is None for an output that is one raster. None for anything else: a
+    raster inside another value, one that names no output, and one whose part
+    is no place in it."""
+    if not isinstance(item, dict) or is_ref(item) or item.get("dataType") != "raster" or not python_rasters(item):
+        return None
+    from utk_curio.sandbox.util.staging import raster_source
+
+    try:
+        artifact, part, _where = raster_source(item)
+    except KeyError:
+        return None
+    return None if part is not None and part < 0 else (artifact, part)
 
 
 #: What an input fails with when an output read from the store holds a

@@ -4,7 +4,8 @@ None of these routes needs a sign-in, as the dashboard payload's does not:
 whoever can open a dashboard may change its pinned controls. A run is followed
 with the token its start answered, sent in ``RUN_TOKEN_HEADER``. Its outputs
 are read through the routes below, which name only what the dashboard's kept
-outputs hold.
+outputs hold, and the rasters that reach its cards through an Autark node
+(``projects/handed_on_rasters.py``).
 """
 from __future__ import annotations
 
@@ -171,13 +172,31 @@ def get_output_preview(project_id: str):
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/raster", methods=["GET"])
 def get_output_raster(project_id: str):
-    """``/raster`` for a raster a viewer's run made on this dashboard."""
+    """``/raster`` for a raster a viewer's run made on this dashboard. For any
+    other, a Python node's raster that the output ``namedBy``, which a card of
+    this dashboard reads, names on its way to the card
+    (``projects/handed_on_rasters.of_a_card``), or ``{error, message}``: the
+    code and the reason it is not given."""
     from utk_curio.backend.app.api.routes import relay_raster
+    from utk_curio.backend.app.projects import handed_on_rasters, output_reads
 
     entry, error = _kept(project_id)
-    return error or relay_raster(
-        request.args["fileName"], entry.session_id,
-        account=_reader_of(project_id, entry), owners=kept.read_owners(entry),
+    named_by = request.args.get("namedBy")
+    if entry is not None or error[1] != 404 or not named_by:
+        return error or relay_raster(
+            request.args["fileName"], entry.session_id,
+            account=_reader_of(project_id, entry), owners=kept.read_owners(entry),
+        )
+    try:
+        _named, output = handed_on_rasters.of_a_card(
+            project_id, named_by, request.args["fileName"], request.args.get("part", type=int), token=_token(),
+        )
+    except handed_on_rasters.NotHandedOn as why:
+        return jsonify({"error": why.code, "message": str(why)}), why.status
+    read = output_reads.card_read(output)
+    return relay_raster(
+        output.file_name, read.session, read.saved_path,
+        account=output_reads.card_reader(output), owners=read.owners,
     )
 
 
