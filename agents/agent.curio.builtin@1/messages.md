@@ -431,7 +431,7 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 
 ## change.network-fixed
 
-{summary}, labelled {by} in its list, for everyone in the dataflow; each can be undone from this chat, or all at once: {titles}. Before this call, {before}; after it, {after}. {more}The maps {editor} feeds draw the fixes already. The nodes below it take them at its next run, or with Commit edits on it.
+{summary}, labelled {by} in its list, for everyone in the dataflow; each can be undone from this chat, or all at once: {titles}. Before this change, {before}; after it, {after}. {more}The maps {editor} feeds draw the fixes already. The other nodes below it take them at its next run, or with Commit edits on it.
 
 ## change.network-saved
 
@@ -3213,7 +3213,7 @@ The new lines have no value in {columns}, which an edit cannot carry.
 
 ## network-fix.left-out
 
-Left out, since a fix before it in the call had done it already: {fixes}.
+Left out, since a fix before it had done it already: {fixes}.
 
 ## network-fix.left-out-one
 

@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -300,6 +301,9 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
         " Fixes made for this message so far in Sidewalk network, fixed: 7 (1 moved a line's end onto another line, 1 gave "
         "a line a corner where others end, 1 cut two lines where they cross, 1 joined two lines across a gap, 1 removed a "
         "line drawn twice, 1 removed a part cut off from the rest, 1 removed a dead end); their edits in its list: 11."))
+    # A model tells its user this in these words, and "call" is none of the user's.
+    assert not re.search(r"\bcalls?\b", text, re.IGNORECASE), text
+    assert f"The maps {NAME} feeds draw the fixes already. The other nodes below it take them at its next run" in text
 
 
 def test_each_answer_counts_the_fixes_its_message_made_so_far(app, client, flow):
