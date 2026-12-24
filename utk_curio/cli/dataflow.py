@@ -276,9 +276,11 @@ def _push(args):
 def _run(args):
     folder, told = Path(args.folder), set()
     dataflow = _all_pushed(folder)
-    target = {"target": _node(_graph(folder), args.node)["id"]} if args.node else {}
+    asked = {"target": _node(_graph(folder), args.node)["id"]} if args.node else {}
+    if args.fresh:
+        asked["fresh"] = True
     ask = _signed_in(args)
-    run = ask("POST", f"/api/projects/{dataflow}/runs", target)
+    run = ask("POST", f"/api/projects/{dataflow}/runs", asked)
     try:
         while True:
             for step in run["steps"]:
@@ -358,8 +360,10 @@ def _parser(prefix):
     command("connect", _connect, "Connect two nodes in the folder, each by its title, file or id.",
             "folder", "source", "target")
     command("push", _push, "Send what changed in the folder to Curio.", "folder")
-    command("run", _run, "Run the dataflow, or one node and those it reads from, and follow it. Exits with 0 when "
-            "done, 1 when it failed or was stopped, 3 when nodes are left for the canvas.", "folder", "node?")
+    command("run", _run, "Run the dataflow, or one node and those it reads from, and follow it. A node nothing "
+            "changed uses its stored result. Exits with 0 when done, 1 when it failed or was stopped, 3 when nodes "
+            "are left for the canvas.", "folder", "node?").add_argument(
+        "--fresh", action="store_true", help="run the code of the node, or of every node, though nothing changed")
     command("output", _output, "Show the first rows a node returned.", "folder", "node")
     return parser
 

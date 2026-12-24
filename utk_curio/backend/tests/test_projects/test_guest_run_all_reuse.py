@@ -2,11 +2,12 @@
 (dataflow audit step 6, step 9).
 
 A hosted guest's runs stay in the browser, one request per node. The
-browser's Run All says ``reuseKept`` in each, and a node whose key holds an
+browser says ``reuseKept`` in each, and a node whose key holds an
 output the guest's plays kept on their own copy answers with it and runs
 nothing, as a dashboard visitor's step does. Another guest's requests reuse
-none of it: their copy is their own. A request without the flag, a Play's,
-runs. The sandbox is the fake ``test_guest_copy_leaks.py`` plays against.
+none of it: their copy is their own. A request without the flag, that of a
+play told to run its node again (Shift+click), runs. The sandbox is the fake
+``test_guest_copy_leaks.py`` plays against.
 """
 from __future__ import annotations
 
@@ -46,8 +47,8 @@ def sent(sandbox, monkeypatch):
 
 
 def _request(client, token, project_id, node, *, reuse) -> dict:
-    """The guest signed in as *token* runs *node* as the canvas posts it, a
-    request of the browser's Run All with *reuse*, a Play's without; the
+    """The guest signed in as *token* runs *node* as the canvas posts it, or,
+    without *reuse*, as it posts a play told to run its node again; the
     reply."""
     body = {
         "code": _as_a_play_posts(_content(node)), "nodeType": f"{CODE}@1", "nodeId": node,
@@ -93,7 +94,8 @@ def test_a_hosted_guests_run_all_runs_a_node_again_once_its_result_is_past_its_d
 
 
 def test_a_hosted_guests_play_runs_though_their_copy_kept_its_output(client, example, sent):
-    """guard: a Play's request, which says nothing of reuse, always runs."""
+    """guard: the request of a play told to run its node again, which says
+    nothing of reuse, always runs."""
     _request(client, VISITOR_A, example, "a", reuse=True)
 
     _request(client, VISITOR_A, example, "a", reuse=False)

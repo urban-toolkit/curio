@@ -148,6 +148,16 @@ describe("what an event does to its node", () => {
     }
   });
 
+  it("a node whose package is not installed takes the result a run kept of it, and shows no failure of its own", () => {
+    const missing = { role: "missing" as const, status: "running" as const };
+    const reply = { stdout: [], stderr: "", output: { path: "art-a", dataType: "dataframe" }, reused: { madeAt: "2026-12-24T15:12:00" } };
+    expect(nodeChangeFor({ kind: "step_finished", nodeId: "a", status: "ok", reply }, missing, { started: false }))
+      .toMatchObject({ kind: "result", reply });
+    expect(nodeChangeFor(
+      { kind: "step_finished", nodeId: "a", status: "error", stderrTail: "No installed package provides x/y" }, missing, { started: false },
+    )).toBeNull();
+  });
+
   it("a step's progress says what the running node does, such as a download", () => {
     const message = "Downloading model.safetensors, a file of the weights of model.curio.sam3: 1.21 of 3.44 GB (35%)";
     // Cast: the event is the stream's, whatever the types of the code under test name.
@@ -626,6 +636,18 @@ describe("a run started on the canvas", () => {
     live.emit({ kind: "step_finished", nodeId: "chart", status: "forwarded" });
     expect(deps.playNodes).toHaveBeenCalledTimes(1);
     expect(deps.playNodes.mock.calls[0][0]).toEqual(["chart"]);
+  });
+
+  it.each([[false], [true]])("a play may use its node's kept result, on the server and in the tab, unless asked to compute it (%s)", async (fresh) => {
+    const live = stream();
+    api.start.mockResolvedValue(run("r1", [step("map", { role: "browser" })], { trigger: "node", targetNodeId: "map" }));
+    const { hook, deps } = harness([{ id: "map" }]);
+
+    await act(async () => { await hook.result.current.startRun("map", { fresh }); });
+    live.emit({ kind: "step_finished", nodeId: "map", status: "browser" });
+
+    expect(api.start).toHaveBeenCalledWith("p1", { target: "map", reuse: {}, ...(fresh ? { fresh: true } : {}) });
+    expect(deps.playNodes).toHaveBeenCalledWith(["map"], expect.anything(), fresh ? ["map"] : []);
   });
 
   it("a played browser node gets its earlier output back only while it still reads running", async () => {

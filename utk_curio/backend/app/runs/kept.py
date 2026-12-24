@@ -19,10 +19,11 @@ one copy of what their runs made, files and all.
 
 A step whose key holds an output it may read answers with it and runs
 nothing (:func:`kept_reply`): a dashboard viewer's step, whoever made the
-output, and a step of the owner's or an editor's runs that its run was not
-asked for (a Run All's, and the nodes above a Play's node), with what the
+output, and a step of the runs of the owner, of an editor or of whoever only
+has the dataflow's link, the node a Play is of among them, with what the
 owner's or any editor's runs kept of its node (:func:`kept_output`'s
-``node_id``). A reused output keeps its artifact names, so
+``node_id``), unless its run is asked to compute it again (Shift+click). A
+reused output keeps its artifact names, so
 the step below it keys the same and is reused too: a Run All repeated with
 nothing changed runs nothing and keeps nothing new. A step whose inputs ran
 again reads new artifacts, so its key is new and its output kept beside the
@@ -445,6 +446,22 @@ def forget_sessions(session_ids) -> None:
         log.warning("could not forget %d kept sessions in the sandbox", len(session_ids))
 
 
+def _forget_unnamed(session_ids) -> None:
+    """:func:`forget_sessions` for kept outputs that went, once their delete is
+    committed: those no output left names. A copy of a dataflow names the
+    sessions of the original's (:data:`MADE_BY_COPY`), so what one of the two
+    drops, the other still reads. Asked on a connection of its own, as the
+    session sends nothing while its commit ends (:func:`_forget_after_commit`)."""
+    named = db.select(KeptStepOutput.session_id).where(KeptStepOutput.session_id.in_(list(session_ids)))
+    try:
+        with db.engine.connect() as connection:
+            still = set(connection.scalars(named))
+    except Exception:  # noqa: BLE001 - the store's sweep takes them once their days are up
+        log.warning("could not tell which kept sessions are still named: the sandbox keeps them for now")
+        return
+    forget_sessions(sorted(set(session_ids) - still))
+
+
 # ---------------------------------------------------------------------------
 # Keeping and reading
 # ---------------------------------------------------------------------------
@@ -707,8 +724,8 @@ def readable_by_account(user_id, names) -> set:
     return sandbox_artifacts.readable(reads, sessions=sign_ins)
 
 
-def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
-                node_id: Optional[str] = None, made_from: Optional[str] = None) -> Optional[KeptStepOutput]:
+def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *, node_id: Optional[str] = None,
+                made_from: Optional[str] = None, touch: bool = True) -> Optional[KeptStepOutput]:
     """The newest output kept under *key* that this run may read, a shared one
     or one private to *private_to*, not replaced and not to go yet
     (:func:`_lasting`), or None. A step of the owner's or an editor's runs
@@ -716,7 +733,8 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
     dashboard viewer's step names none and reads whoever's. Touches it, so it
     is the last to go, and with *made_from* it is what that made from then on;
     a viewer's read makes none of the owner's or an editor's its node's last
-    result."""
+    result, nor does one with no *touch*, by whoever only has the dataflow's
+    link (``node_exec._shown_by_link``)."""
     now = naive_utc_now()
     readable = KeptStepOutput.private_to.is_(None)
     if private_to is not None:
@@ -729,7 +747,7 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
         .order_by(KeptStepOutput.created_at.desc())
         .first()
     )
-    if entry is None or (node_id is None and entry.made_by != MADE_BY_VIEWER):
+    if entry is None or not touch or (node_id is None and entry.made_by != MADE_BY_VIEWER):
         return entry
     entry_id = entry.id
     touched = {"used_at": now, **({"made_from": made_from} if made_from else {})}
@@ -753,18 +771,18 @@ def kept_output(project_id: str, key: str, private_to: Optional[str] = None, *,
     return json.loads(entry.output), json.loads(entry.artifact_ids or "[]")
 
 
-def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
-               node_id: Optional[str] = None, made_from: Optional[str] = None) -> Optional[dict]:
+def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *, node_id: Optional[str] = None,
+               made_from: Optional[str] = None, touch: bool = True) -> Optional[dict]:
     """The reply of a step whose key holds an output it may read
     (:func:`kept_output`), which runs nothing: no logs, the kept output, its
     artifact ids, and when it was made (``reused``). A dashboard viewer's
-    step answers with it, and so does a step of the owner's or an editor's
-    runs that its run was not asked for (``runs/service.py``,
-    ``execution/node_exec.py``). *made_from* is :func:`_kept_entry`'s. None
-    when no such output is kept."""
+    step answers with it, and so does a step of the owner's, of an editor's or
+    of a link reader's runs, unless it is asked to run again
+    (``runs/service.py``, ``execution/node_exec.py``). *made_from* and *touch*
+    are :func:`_kept_entry`'s. None when no such output is kept."""
     from utk_curio.backend.app.runs.service import _iso
 
-    entry = _kept_entry(project_id, key, private_to, node_id=node_id, made_from=made_from)
+    entry = _kept_entry(project_id, key, private_to, node_id=node_id, made_from=made_from, touch=touch)
     if entry is None:
         return None
     return {
@@ -902,9 +920,9 @@ def _mark_replaced(entries, when) -> int:
 
 def _drop(entries) -> int:
     """Delete the kept outputs *entries*: the sandbox forgets the sessions
-    that made their artifacts, and the runs' folders only they named go,
-    with the files the runs derived (:func:`forget_kept_media`). How many
-    went."""
+    that made their artifacts (:func:`_forget_unnamed`), and the runs' folders
+    only they named go, with the files the runs derived
+    (:func:`forget_kept_media`). How many went."""
     entries = list(entries)
     if not entries:
         return 0
@@ -917,7 +935,7 @@ def _drop(entries) -> int:
             KeptStepOutput.id.in_(ids)).delete(synchronize_session=False)
 
     commit_with_retry(_apply)
-    forget_sessions(sessions)
+    _forget_unnamed(sessions)
     forget_kept_media(media)
     return len(ids)
 
@@ -1534,7 +1552,7 @@ def _note_deleted_entry(_mapper, _connection, entry) -> None:
 def _forget_after_commit(session) -> None:
     sessions = session.info.pop(_FORGET_ON_COMMIT, None)
     if sessions:
-        forget_sessions(sorted(sessions))
+        _forget_unnamed(sessions)
 
 
 def _keep_after_rollback(session, *_args) -> None:

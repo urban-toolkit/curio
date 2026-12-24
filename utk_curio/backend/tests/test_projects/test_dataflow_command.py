@@ -253,6 +253,14 @@ def test_a_runs_exit_code_says_how_it_ended(scripted, typed, monkeypatch, ended,
     assert asked[0] == ("POST", "/api/projects/an-id/runs", {"target": "a"})
 
 
+@pytest.mark.parametrize("node, sent", [(["Roofs"], {"target": "a", "fresh": True}), ([], {"fresh": True})],
+                         ids=["a-node", "every-node"])
+def test_a_fresh_run_asks_for_the_code_to_run_though_nothing_changed(scripted, typed, node, sent):
+    asked = scripted({"/api/projects/an-id/runs": _ran("succeeded", status="ok")})
+    assert typed("run", "roofs", *node, "--fresh") == (0, "Roofs: done\n")
+    assert asked == [("POST", "/api/projects/an-id/runs", sent)]
+
+
 def test_ctrl_c_stops_the_run(scripted, typed, monkeypatch):
     def pressed(seconds):
         raise KeyboardInterrupt

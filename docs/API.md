@@ -88,7 +88,7 @@ rows = ask("GET", f"/api/projects/{dataflow}/outputs/get-preview?fileName={outpu
 print(rows)  # {'roof': ['B'], 'area': [340]}
 ```
 
-Your open canvas shows the run as it goes. A step only a browser can run, such as a map that loads its own data, ends as `browser`: click **Run this node** on it on the canvas. When other steps wait for it, the run ends as `needs_canvas`: open the dataflow and click **Finish run**.
+Your open canvas shows the run as it goes. A node that nothing changed since its last run uses its stored result, and its step says when that was made, in `reusedMadeAt`. A step only a browser can run, such as a map that loads its own data, ends as `browser`: click **Run this node** on it on the canvas. When other steps wait for it, the run ends as `needs_canvas`: open the dataflow and click **Finish run**.
 
 ## What a change does
 
@@ -117,7 +117,7 @@ Your open canvas shows the run as it goes. A step only a browser can run, such a
 | `DELETE /api/projects/<id>` | Deletes it |
 | `POST /api/packages/projects/<id>/install` | Adds a package: `{"dirName": "<package id>@<major>"}` |
 | `POST /api/dataflows/<id>/datasets/install` | Adds a dataset: `{"datasetId"}` |
-| `POST /api/projects/<id>/runs` | Runs it, or with `{"target": "<node id>"}` a node and those it reads from |
+| `POST /api/projects/<id>/runs` | Runs it, or with `{"target": "<node id>"}` a node and those it reads from. With `"fresh": true`, that node, or every node, runs its code though nothing changed |
 | `GET /api/runs/<run id>` | Reads a run and its steps |
 | `POST /api/runs/<run id>/cancel?dataflow=<id>` | Stops a run |
 | `GET /api/projects/<id>/outputs/get-preview?fileName=<outputPath>` | Reads what a step returned, the first 100 rows of a table |

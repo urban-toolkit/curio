@@ -1,8 +1,8 @@
 /**
  * What a node shows when a run reused the result its last run kept, as a
  * dashboard visitor's step does (dataflow audit step 6, step 9): Done, with
- * that result, and, in place of its logs, when the result was made and that
- * the node did not run. The same comes back from a run's record (a tab that
+ * that result, and, in place of its logs, when the result was made and how to
+ * run its code again. The same comes back from a run's record (a tab that
  * follows or reopens the run), and a reuse records no run in the provenance.
  */
 import { executionResultOutput, recordExecProvenance } from '../../utils/executionResult';
@@ -12,11 +12,11 @@ const MADE_AT = '2026-11-23T14:32:05.123456+00:00';
 const OUTPUT = { path: '1763905925123_ab12cd', dataType: 'dataframe' };
 const WHEN = new Date(MADE_AT).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const REUSED_LINE =
-  `Reused the result of ${WHEN}: same code, inputs and datasets, so the node did not run. ` +
-  'Click Run this node to run it again.';
+  `Reused the result of ${WHEN}: same code, inputs and datasets. ` +
+  'Shift+click Run this node to run its code again.';
 
 describe('a reused result', () => {
-  test('says when it was made and that the node did not run, in place of its logs', () => {
+  test('says when it was made and how to run its code again, in place of its logs', () => {
     const { shown, artifact } = executionResultOutput({
       stdout: [], stderr: '', output: OUTPUT, reused: { madeAt: MADE_AT },
     });

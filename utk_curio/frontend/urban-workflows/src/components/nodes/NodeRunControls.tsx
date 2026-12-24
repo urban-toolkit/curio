@@ -20,14 +20,16 @@ export interface NodeRunControlsProps {
     showSaveToggle: boolean;
     saveOutput: boolean;
     onSaveOutputChange: (next: boolean) => void;
-    onPlay: () => void;
+    /** *fresh*, a Shift+click: compute the node again though nothing changed. */
+    onPlay: (fresh: boolean) => void;
 }
 
 /** Play's size in the header. */
 const HEADER_PLAY_PX = 22;
 
-/** Play's name and its tooltip. */
+/** Play's name, and its tooltip, which also says what Shift+click does. */
 const PLAY_LABEL = `Run this node (${RUN_NODE_SHORTCUT_LABEL})`;
+const PLAY_TOOLTIP = `${PLAY_LABEL}. Shift+click runs its code again though nothing changed.`;
 
 export function NodeRunControls({
     nodeId,
@@ -63,14 +65,16 @@ export function NodeRunControls({
                 // "how do I run this" (#223). The
                 // same words name the icon.
                 aria-label={PLAY_LABEL}
-                data-tooltip={PLAY_LABEL}
+                data-tooltip={PLAY_TOOLTIP}
                 style={{
                     cursor: "pointer",
                     fontSize: `${HEADER_PLAY_PX}px`,
                     color: "rgb(251, 170, 105)",
                     flexShrink: 0,
                 }}
-                onClick={onPlay}
+                // A Shift+click also selects the page's text up to the pointer.
+                onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }}
+                onClick={(event) => onPlay(event.shiftKey)}
             />
         );
     }

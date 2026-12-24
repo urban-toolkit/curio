@@ -70,10 +70,12 @@ class NodeRun:
     # guest it serves (runs/viewer.py). Any other run is given a folder of its
     # own by _execute.
     kept_media: str | None = None
-    # A request of the browser's Run All (``reuseKept``): a kept run whose key
-    # holds an output the dataflow's runs kept of its node answers with it and
-    # runs nothing, as a dashboard viewer's step does (:func:`_reused`). A
-    # Play's request never says so, and always runs.
+    # What the browser says in every request of its runs but one told to run its
+    # node again (``reuseKept``; Shift+click): a node whose key holds an output
+    # the dataflow's runs kept of it answers with it and runs nothing, as a
+    # dashboard viewer's step does, for the owner and her editors
+    # (:func:`_reused`) and for whoever only has the dataflow's link
+    # (:func:`_shown_by_link`).
     reuse_kept: bool = False
     # Step 5.11: what the runs that made the outputs this run reads had read,
     # by output name, as a run on the server knows them of its own steps,
@@ -1397,7 +1399,7 @@ def answer_from_kept(user, run: NodeRun, reply: dict, *, language: str,
 
 
 def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=None) -> dict | None:
-    """The reply of a request of a Run All (``NodeRun.reuse_kept``), or of one
+    """The reply of a request that may reuse (``NodeRun.reuse_kept``), or of one
     that stores what a browser made (``NodeRun.result_of``), a kept
     run (:func:`_kept_run`), whose key (:func:`_step_key_of`) holds an output
     a run of the owner's or of an editor's kept of its node on the dataflow it
@@ -1422,6 +1424,29 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
         return answer_from_kept(user, run, reply, language=language, visitor=access.visitor)
     except Exception as e:  # noqa: BLE001 - such a request runs its node
         print(f"[node_exec] reused no kept output of node {run.node_id}: {e.__class__.__name__}", flush=True)
+        return None
+
+
+def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
+    """:func:`_reused` for someone who only has the dataflow's link, whose own
+    runs keep nothing: the output a run of its owner's or of an editor's kept
+    of the node under the key the owner's run of it has, which whoever opens
+    the dataflow reads. It is left as it was found, so their run never decides
+    which result the dataflow opens with. None when the node must run: when
+    nothing is kept so, for an input that holds a value of its own, which no
+    key holds, and for an output saved in their own Data Catalog."""
+    from utk_curio.backend.app.runs import kept
+
+    try:
+        if not run.node_id or run.save_output_dataset or kept.holds_inline(run.input):
+            return None
+        if _reader_on(user, run.dataflow_id) is None or _reader_on(user, run.dataflow_id, keeps=True) is not None:
+            return None
+        key, _ = _step_key_of(_dataflow_row(user, run.dataflow_id).owner, run, language=language)
+        reply = kept.kept_reply(run.dataflow_id, key, node_id=run.node_id, touch=False)
+        return None if reply is None else answer_from_kept(user, run, reply, language=language)
+    except Exception as e:  # noqa: BLE001 - such a request runs its node
+        print(f"[node_exec] showed no kept output of node {run.node_id}: {e.__class__.__name__}", flush=True)
         return None
 
 
@@ -1475,13 +1500,16 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # What a run of an editor the owner invited reads from her store: her
     # packages, which its key holds (:func:`_step_key_of`).
     owners = owners_packages_for(user, run.dataflow_id)
-    # A request of a Run All whose key holds what the dataflow's runs kept
+    # A request that may reuse, whose key holds what the dataflow's runs kept,
     # runs nothing, as a dashboard viewer's step (:func:`_reused`), nor does
     # one that would store again the rows a browser made before.
+    reused = None
     if (run.reuse_kept or run.result_of) and kept_run is not None:
         reused = _reused(user, run, access, language=language, owners=owners)
-        if reused is not None:
-            return reused, 200
+    elif run.reuse_kept:
+        reused = _shown_by_link(user, run, language=language)
+    if reused is not None:
+        return reused, 200
     if run.stored_as:
         # There are no rows here to store. A run that is not kept, as one below
         # a node that ran before the dataflow's first save, stored them under

@@ -184,7 +184,7 @@ def plan_run(
     Without a target, every node. With *target_node_id*, or several nodes in
     *target_node_ids*, those nodes and their ancestors, less the ancestors in
     *reuse* (``{nodeId: output}``): the outputs a canvas still holds for nodes
-    it judged need no new run. A target always runs. *labels*
+    it judged need no new run. A target is always a step. *labels*
     (``node_names.template_labels``) name each step as its node's header does.
     *packages* (a ``TemplateGrammars``, the account's when the run has one)
     reads what each node's template declares (``run_plan.node_role``).
@@ -390,6 +390,17 @@ def _blocked(plan: Plan, node_id: str, status: dict) -> Optional[tuple[str, str]
     return None
 
 
+def _reply_kept_of(plan: Plan, step: Step, input_ref, stored, read) -> Optional[dict]:
+    """What *stored* has of *step*, a node no installed package provides: the
+    reply of the result a run kept of it, or None."""
+    if stored is None:
+        return None
+    try:
+        return stored(step, sent_code(plan, step, picked_values(plan, step, input_ref, read)), input_ref)
+    except Exception:  # noqa: BLE001 - its code names nothing, or no lookup: it fails as a node nothing runs
+        return None
+
+
 def _finished(step: Step, status: str, **fields) -> tuple[str, dict]:
     payload = {"nodeId": step.node_id, "status": status}
     payload.update({k: v for k, v in fields.items() if v is not None})
@@ -404,6 +415,7 @@ def run_events(
     wrap: Callable = lambda fn: fn,
     read: Optional[Callable] = None,
     keys: Optional[Callable] = None,
+    stored: Optional[Callable] = None,
 ) -> Iterator[tuple[str, dict]]:
     """Walk *plan* and yield its events.
 
@@ -416,6 +428,8 @@ def run_events(
     node fails, saying its input has no value yet. *keys(step, code)* gives
     the keys *execute* hands the step's run, which the end of what it printed
     is kept without (:func:`_tail`); without it, a step's run is handed none.
+    *stored(step, code, input_ref)* gives the reply of the result a run kept
+    of a node no installed package provides, or None, which fails it.
     Once *cancelled* is set, nothing new starts, not even a step already
     announced (``step_started``), and a node that finishes afterwards is
     cancelled and its output dropped. A node that runs then goes on to its
@@ -465,8 +479,15 @@ def run_events(
                 yield settle(step, "browser")
             elif step.role == "missing":
                 # No installed package provides its type, so nothing can run
-                # it: it fails, naming the type, and what it feeds is skipped.
-                yield settle(step, "error", stderrTail=missing_type_message(step.node_type))
+                # it: it answers with the result a run kept of it, as a copy of
+                # a dataflow brings the results its original's packages made, or
+                # it fails, naming the type, and what it feeds is skipped.
+                reply = wrap(lambda s=step, i=input_ref: _reply_kept_of(plan, s, i, stored, read))()
+                if reply is None:
+                    yield settle(step, "error", stderrTail=missing_type_message(step.node_type))
+                else:
+                    outputs[node_id] = passed_on(reply["output"])
+                    yield settle(step, "ok", output=reply["output"], reply=reply)
             else:
                 ready.append((step, input_ref))
         if not ready:

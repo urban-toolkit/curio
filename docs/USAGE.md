@@ -595,20 +595,24 @@ opens them again.
 or Ctrl+Enter (Cmd+Enter on a Mac), runs that node and the nodes above it whose
 output is out of date. An output is out of date once something that made it
 changed: the code, a widget value, a selection or a connection of its node or of
-a node above it. A node run again with nothing changed leaves the outputs below
-it in use.
+a node above it.
 
-A code node whose code, inputs, packages and the datasets it reads are those of
-its last result, however old, or of another from the last 7 days, on the same
-version of Curio, shows that result again with **Run All**, without running,
-whether you, the dataflow's owner or an editor they invited ran it: its output
-panel says when the result was made. **Run this node** always runs the node. Use
-it on a node whose code reads what can change by itself, such as a web API, the
-clock, random numbers, a file by its URL or a file by a path that is no dataset;
-the nodes below it run again with the next **Run All**. What a node writes
-elsewhere, such as an export, is written again only when the node runs. A node
-that uses a module only a node above it imports fails when that node's result is
-shown again in a new sign-in: import the module in the node itself.
+A run uses the stored result of a code node that nothing changed, instead of
+running its code again. Its code, inputs, packages and the datasets it reads are
+those of its last result, however old, or of another from the last 7 days, on
+the same version of Curio, whether you, the dataflow's owner or an editor they
+invited made it. The node's output panel says when the result was made.
+
+**Shift+click** on **Run this node** runs the node's code again though nothing
+changed. Use it on a node whose code reads what can change by itself, such as a
+web API, the clock, random numbers, a file by its URL or a file by a path that
+is no dataset. The outputs below it stay in use until the next **Run All**,
+which runs those nodes again.
+
+What a node writes elsewhere, such as an export, is written again only when its
+code runs. A node that uses a module only a node above it imports fails when
+that node's stored result is used in a new sign-in: import the module in the
+node itself.
 
 On your own dataflow, and on one whose owner invited you to edit it, a run is
 made on the server, so it goes on when you close the tab. A dataflow you never

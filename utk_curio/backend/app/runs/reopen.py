@@ -1,7 +1,8 @@
 """What a dataflow shows whoever opens it: the results it was left with,
 whoever ran them.
 
-Each node a run executes (``run_plan.node_role`` ``run``) shows the newest
+Each node a run executes (``run_plan.node_role`` ``run``), or one of a package
+that is not installed here (``missing``), shows the newest
 output the runs of its owner and of the editors she invited kept
 (``runs/kept.py``) under the key the saved dataflow gives its step: its code
 as a run sends it, its input as the nodes above it are restored, the owner's
@@ -119,7 +120,7 @@ def last_results(
 
     sent, codes = {}, {}
     # What only a browser makes shows on a canvas alone.
-    kinds = ("run", "browser") if stale else ("run",)
+    kinds = ("run", "missing", "browser") if stale else ("run", "missing")
     for node_id, step in plan.steps.items():
         if step.role not in kinds:
             continue
@@ -172,7 +173,7 @@ def last_results(
                 kept.changed(made.get(ref.filename), now)
                 or (step.role in kinds and _ran_since(last.get(node_id), ref, by_name))
             ):
-                if stale or step.role == "run":
+                if stale or step.role != "browser":
                     outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
                 continue
             old = entry is None
