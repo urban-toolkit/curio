@@ -584,10 +584,21 @@ function NodeEditor({
     showCodeRef.current = () => {
         if (code || grammar) setActiveTab(resolveInitialEditorTab({ code, grammar, widgets: false }));
     };
+    const writeAgain = (text: string) =>
+        setRestoredCode((prev) => ({ code: text, nonce: (prev?.nonce ?? 0) + 1 }));
     restoreRunRef.current = (runCode: string) => {
-        setRestoredCode((prev) => ({ code: runCode, nonce: (prev?.nonce ?? 0) + 1 }));
+        writeAgain(runCode);
         showCodeRef.current();
     };
+    // Code written from outside the editor just as the editor was last
+    // handed it (`writtenCode`) goes in the same way. Meanwhile an Undo on
+    // the server, Ctrl+Z or typing can have changed what the editor holds.
+    const takenWriteRef = useRef(data.codeWrite);
+    useEffect(() => {
+        if (data.codeWrite === takenWriteRef.current) return;
+        takenWriteRef.current = data.codeWrite;
+        if (data.defaultCode === defaultCode) writeAgain(data.defaultCode);
+    }, [data.codeWrite]);
 
     // The Provenance pill is not a tab: it opens the node's runs in the
     // provenance drawer, and the node keeps the pane it shows.

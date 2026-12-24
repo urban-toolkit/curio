@@ -23,7 +23,7 @@ import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { normalizeFlowInput } from "../../utils/flowOutputRef";
 import { markSelectionEcho, SelectionEchoOptions } from "../../utils/selectionEcho";
 import { markRestored, unmarkedCopy } from "../../utils/restoredInput";
-import { nodeCodeWriter } from "../../utils/nodeCodeWriters";
+import { nodeCodeWriter, writtenCode } from "../../utils/nodeCodeWriters";
 import { nodeCode } from "../../utils/editFeatures/mapLayerEdits";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
 import type { IOutput } from "./flowTypes";
@@ -129,10 +129,11 @@ export function useGraphEdits({
                 return;
             }
             const live = reactFlow.getNodes().find((n) => n.id === nodeId);
+            const written = writtenCode(content);
             setNodes((nds: Node[]) =>
                 nds.map((n) =>
                     n.id === nodeId
-                        ? { ...n, data: { ...n.data, code: content, defaultCode: content } }
+                        ? { ...n, data: { ...n.data, code: content, ...written } }
                         : n,
                 ),
             );

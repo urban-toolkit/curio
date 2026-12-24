@@ -43,6 +43,7 @@ from .utils import (
     REPO_ROOT,
     api_json,
     canvas_nodes,
+    drag_onto_node,
     node_locator,
     read_node_code,
     require_owner_view,
@@ -240,29 +241,6 @@ def test_street_view_images_for_a_box_land_as_one_collection(
     _lands_as_a_collection(page, row, source_name="Google Street View", images="19 images")
 
 
-#: One HTML5 drag from a Models palette row onto a node. The drop is fired on
-#: the node's `<id>resizable` box, where its drop listeners sit: an event aimed
-#: at an ancestor, such as React Flow's node wrapper, never reaches them.
-_DRAG_MODEL_ONTO_NODE_JS = r"""({ modelSelector, nodeId }) => {
-    const row = document.querySelector(modelSelector);
-    if (!row) return `no model row matching ${modelSelector}`;
-    const source = row.querySelector("[draggable]");
-    const target = document.getElementById(`${nodeId}resizable`);
-    if (!source || !target) return "no drag source or drop target";
-    const box = target.getBoundingClientRect();
-    const coords = { clientX: box.x + box.width / 2, clientY: box.y + box.height / 2 };
-    const dataTransfer = new DataTransfer();
-    const fire = (el, type) => el.dispatchEvent(new DragEvent(type, {
-        bubbles: true, cancelable: true, dataTransfer, ...coords,
-    }));
-    fire(source, "dragstart");
-    fire(target, "dragover");
-    fire(target, "drop");
-    fire(source, "dragend");
-    return "ok";
-}"""
-
-
 def test_a_hugging_face_model_goes_onto_a_node_and_runs(
     app_frontend: "FrontendPage", current_server: str, page
 ):
@@ -306,7 +284,7 @@ def test_a_hugging_face_model_goes_onto_a_node_and_runs(
     _add_to_project(page, _card(drawer, added[0]["dirName"]), added[0]["name"])
     _close_drawer(page, MODEL_DRAWER)
     expect(page.locator(model_row)).to_be_visible(timeout=30000)
-    assert page.evaluate(_DRAG_MODEL_ONTO_NODE_JS, {"modelSelector": model_row, "nodeId": ROUTE_TWO}) == "ok"
+    drag_onto_node(page, page.locator(model_row), ROUTE_TWO)
     page.wait_for_function(
         """([nodeId, needle]) => {
             const nodeEl = document.querySelector(`.react-flow__node[data-id="${nodeId}"]`);

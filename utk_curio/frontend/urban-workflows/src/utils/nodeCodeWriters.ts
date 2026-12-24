@@ -26,3 +26,17 @@ export function registerNodeCodeWriter(nodeId: string, writer: NodeCodeWriter): 
 export function nodeCodeWriter(nodeId: string): NodeCodeWriter | undefined {
   return writers.get(nodeId);
 }
+
+let codeWrites = 0;
+
+/**
+ * *code* as a node's data holds it for the node's editor, when something
+ * other than the editor writes it: `defaultCode`, and a mark, another number
+ * at each write. The editor takes a `defaultCode` that changes. Code written
+ * again just as it was, an edit made again after its Undo or a dataset
+ * dropped again after Ctrl+Z, changes the mark alone (`NodeEditor`).
+ */
+export function writtenCode(code: string): { defaultCode: string; codeWrite: number } {
+  codeWrites += 1;
+  return { defaultCode: code, codeWrite: codeWrites };
+}

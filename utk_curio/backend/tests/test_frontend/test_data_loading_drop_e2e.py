@@ -11,7 +11,8 @@ to the node after it. Choose file, the widget's file dialog, does the same,
 and a file dropped on the empty canvas makes a Data Loading node that loads it.
 A GeoTIFF's loader names the window it reads, and the node shows no error.
 On a node whose code reads no dataset widget, a dropped file's loader goes into
-the code, as a Data Catalog card's does.
+the code, as a Data Catalog card's does, and goes in again when the dataset is
+dropped again after Ctrl+Z.
 
 A file from the computer is a ``DataTransfer`` holding a real ``File``, built in
 the page, as the browser builds one for a drop from the desktop.
@@ -33,12 +34,15 @@ import pytest
 
 from .utils import (
     CANVAS_DROP_TARGET,
+    api_json,
     assert_shows_only_controls,
     canvas_nodes,
     connect_nodes,
     dataset_widget_state,
     drag_builtin_to_canvas,
+    drag_onto_node,
     node_locator,
+    open_tools_palette,
     read_node_code,
     require_owner_view,
     run_node_and_wait,
@@ -46,6 +50,7 @@ from .utils import (
     set_canvas_zoom,
     set_node_code,
     stub_login_and_enter_workflow,
+    wait_for_changes_kept,
     wait_for_node_code,
 )
 
@@ -330,14 +335,32 @@ def test_a_file_dropped_on_the_empty_canvas_makes_a_data_loading_node(
 def test_a_file_dropped_on_code_that_reads_no_dataset_widget_goes_into_the_code(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    _enter(page, app_frontend.base_url, current_server, "Data Loading merge")
+    entered = _enter(page, app_frontend.base_url, current_server, "Data Loading merge")
     loader = drag_builtin_to_canvas(page, "#tile-data-loading", at=(170, 200))
-    set_node_code(page, loader, "import pandas as pd\n\nreturn pd.DataFrame({'a': [1]})\n")
+    own_code = "import pandas as pd\n\nreturn pd.DataFrame({'a': [1]})\n"
+    set_node_code(page, loader, own_code)
+    # Ctrl+Z takes back changes less than half a second apart as one: the drop
+    # is a change of its own.
+    page.wait_for_timeout(600)
 
     _drop_file(page, f'.react-flow__node[data-id="{loader}"] .monaco-editor', "trees.csv", TREES)
 
     code = node_locator(page, loader)
     expect(code).to_contain_text("# Curio dataset loader: Trees", timeout=60000)
-    assert "curio_load_data(" in read_node_code(page, loader)
+    with_loader = read_node_code(page, loader)
+    assert "curio_load_data(" in with_loader
     # The Data widget holds nothing: the code does not read it.
     expect(_data_widget(page, loader)).to_have_attribute("data-dataset-drop", "empty")
+
+    # Taken back with Ctrl+Z and dropped again, from the rail's palette, the
+    # loader goes in again, in the editor and on the server.
+    code.locator(".monaco-editor .view-lines").first.click(position={"x": 5, "y": 5})
+    page.keyboard.press("Control+z")
+    wait_for_node_code(page, loader, own_code)
+    open_tools_palette(page, "datasets")
+    drag_onto_node(page, page.locator('#datasets-palette [data-dataset-id^="imported."]'), loader)
+    wait_for_node_code(page, loader, with_loader)
+    wait_for_changes_kept(page)
+    spec = api_json(f"{current_server}/api/projects/{entered['project']['id']}", entered["token"])["spec"]
+    kept = {node["id"]: node["content"] for node in spec["dataflow"]["nodes"]}
+    assert kept[loader] == with_loader, f"the server does not have the loader dropped again: {kept[loader]!r}"
