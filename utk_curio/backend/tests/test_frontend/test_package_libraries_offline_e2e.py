@@ -383,12 +383,18 @@ def _load_dataflow_naming(page, tmp_path, packages: list[str], nodes: list[tuple
 LOCKFILE_INSTALL = "**/api/packages/workflow-deps/install"
 
 
-def _expect_failed_lockfile_install(page):
-    """The page's install of a package the lockfile names, which pip refuses."""
+def _expect_lockfile_install(page):
     return page.expect_response(
-        lambda r: "/api/packages/workflow-deps/install" in r.url and r.request.method == "POST"
-        and r.status == 502,
+        lambda r: "/api/packages/workflow-deps/install" in r.url and r.request.method == "POST",
         timeout=60000,
+    )
+
+
+def _assert_pip_refused(response, package: OfflinePackage) -> None:
+    said = response.text()
+    assert response.status == 400, f"{response.status}: {said[:600]}"
+    assert f"failed to install {package.dir_name}: package files installed but its dependencies failed" in said, (
+        said[:600]
     )
 
 
@@ -710,8 +716,9 @@ def test_a_package_that_fails_to_install_as_a_dataflow_opens_keeps_no_other_out_
     save_node_closeup(page, RETRY_STEM, RETRY_NODE, test_name="installing", sweep_toasts=True)
 
     assert len(held) == 1, f"the page asked for {RETRY.dir_name} {len(held)} times, not once"
-    with _expect_failed_lockfile_install(page):
+    with _expect_lockfile_install(page) as refused:
         held[0].continue_()
+    _assert_pip_refused(refused.value, RETRY)
 
     notifications = page.locator(NOTIFICATIONS)
     expect(notifications).to_contain_text(f"Installed {UI_TEST_PACKAGE}.", timeout=30000)
@@ -736,8 +743,9 @@ def test_a_package_whose_install_failed_is_installed_from_its_nodes_card_and_the
     [probe] = RETRY.nodes
 
     pip_behaviour("install-error")
-    with _expect_failed_lockfile_install(page):
+    with _expect_lockfile_install(page) as refused:
         _load_dataflow_naming(page, tmp_path, [RETRY.dir_name], [(RETRY_NODE, probe.type, probe.code)])
+    _assert_pip_refused(refused.value, RETRY)
     expect(page.locator(NOTIFICATIONS)).to_contain_text(f"Could not install {RETRY.dir_name}.", timeout=30000)
     # Nothing of it stays in the account, though the dataflow names it.
     _assert_not_added_yet(current_server, token, RETRY)
