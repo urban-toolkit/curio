@@ -866,7 +866,7 @@ def _hold_to_the_most(layers: MapLayers, lines: _Lines, network, mending, earlie
     if count and earlier:
         edits = [edit for edit in layers.settings["edits"] if not any(edit is one for one in earlier)]
         table, _skipped = layers.edited_by({**layers.settings, "edits": edits}, lines.layer.held)
-        without = network.with_lines(_lines_in(table)[1])
+        without = network.with_lines(_lines_in(table)[1], None)
         now, whole = whole, float(without.lengths.sum())
         count, metres = count + max(0, len(without) - len(network)), metres + max(0.0, whole - now)
     if count > MOST_LINES_REMOVED and metres > MOST_REMOVED * whole:

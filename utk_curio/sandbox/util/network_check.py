@@ -181,9 +181,11 @@ class Network:
     def __len__(self) -> int:
         return len(self.own)
 
-    def with_lines(self, own) -> "Network":
+    def with_lines(self, own, of) -> "Network":
         """The network of the lines *own*, in this one's coordinate system and
-        measured in its zone, however few they are."""
+        measured in its zone, however few they are. *of* holds the place here
+        of the line each of them is, or is a part of; None for lines only their
+        lengths are asked of."""
         return Network(own, self._crs, self._utm)
 
     @functools.cached_property

@@ -645,7 +645,7 @@ class Mending:
         self._groups = None if parts or self._groups is None else [
             group for at, group in enumerate(self._groups) if at not in now]
         self.lines = [line for at, before in enumerate(self.lines) for line in now.get(at, (before,))]
-        self.network = self.first.with_lines([line.shape for line in self.lines])
+        self.network = self.first.with_lines([line.shape for line in self.lines], [line.of for line in self.lines])
 
     def _can_write(self, line_id) -> None:
         """An edit reaches every row of its id, and the node's code holds no
