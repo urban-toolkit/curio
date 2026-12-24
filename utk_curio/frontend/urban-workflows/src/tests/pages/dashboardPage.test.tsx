@@ -26,6 +26,8 @@ let mockFlow: any = {};
 let mockUser: any = { user: { name: "Owner", is_guest: false }, enableUserAuth: true };
 let mockReactFlowProps: any = null;
 const mockShowToast = jest.fn();
+/** Every page load the page asked for: its address, and whether it replaces the page. */
+const mockLoadPage = jest.fn();
 const mockReactFlowInstance = {
   getNode: (id: string) => ({ id, data: { nodeId: id, title: "Renamed meanwhile" } }),
   getNodes: () => [],
@@ -74,12 +76,17 @@ jest.mock("../../providers/ToastProvider", () => ({
 jest.mock("../../providers/UserProvider", () => ({
   useUserContext: () => mockUser,
 }));
+// jsdom loads no page.
+jest.mock("../../utils/pageLoad", () => ({
+  loadPage: (...args: unknown[]) => mockLoadPage(...args),
+}));
 
 import DashboardPage, {
   LOAD_FAILED_BODY,
   LOAD_FAILED_TITLE,
   NOTHING_PINNED_TITLE,
 } from "../../pages/dashboard/DashboardPage";
+import { PageRouter } from "../../standalone/PageRouter";
 import { resetEmbeddedDashboardForTests } from "../../standalone/dashboardPayload";
 
 function flow(over: Record<string, unknown> = {}) {
@@ -104,21 +111,45 @@ function flow(over: Record<string, unknown> = {}) {
   };
 }
 
-async function renderPage() {
+const ROUTES = (
+  <Routes>
+    <Route path="/dashboard/:id" element={<DashboardPage />} />
+    <Route path="/dataflow/:id" element={<div data-testid="canvas" />} />
+    <Route path="/projects" element={<div data-testid="projects" />} />
+    <Route path="/auth/signin" element={<div data-testid="sign-in" />} />
+  </Routes>
+);
+
+async function renderPage(
+  page = <MemoryRouter initialEntries={[`/dashboard/${ID}`]}>{ROUTES}</MemoryRouter>,
+) {
   let utils: ReturnType<typeof render>;
   await act(async () => {
-    utils = render(
-      <MemoryRouter initialEntries={[`/dashboard/${ID}`]}>
-        <Routes>
-          <Route path="/dashboard/:id" element={<DashboardPage />} />
-          <Route path="/dataflow/:id" element={<div data-testid="canvas" />} />
-          <Route path="/projects" element={<div data-testid="projects" />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    utils = render(page);
   });
   return utils!;
 }
+
+const PAYLOAD_ID = "curio-dashboard-payload";
+
+/** The page as the page server serves it, with *payload* inside, in the
+ *  router `index.tsx` gives it. */
+function renderServedPage(payload: object) {
+  const el = document.createElement("script");
+  el.id = PAYLOAD_ID;
+  el.type = "application/json";
+  el.textContent = JSON.stringify(payload);
+  document.body.appendChild(el);
+  resetEmbeddedDashboardForTests();
+  window.history.replaceState(null, "", `/dashboard/${ID}`);
+  return renderPage(<PageRouter>{ROUTES}</PageRouter>);
+}
+
+afterEach(() => {
+  document.getElementById(PAYLOAD_ID)?.remove();
+  resetEmbeddedDashboardForTests();
+  window.history.replaceState(null, "", "/");
+});
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -497,28 +528,15 @@ describe("the states", () => {
       "",
       "Aggregate or filter upstream of these nodes, or unpin the tiles that use them.",
     ].join("\n");
-
-    beforeEach(() => {
-      const el = document.createElement("script");
-      el.id = "curio-dashboard-payload";
-      el.type = "application/json";
-      el.textContent = JSON.stringify({
-        meta: { projectId: ID, name: "Chicago trips" },
-        refused: { status: 413, message: REASON },
-      });
-      document.body.appendChild(el);
-      resetEmbeddedDashboardForTests();
-    });
-
-    afterEach(() => {
-      document.getElementById("curio-dashboard-payload")?.remove();
-      resetEmbeddedDashboardForTests();
-    });
+    const REFUSED = {
+      meta: { projectId: ID, name: "Chicago trips" },
+      refused: { status: 413, message: REASON },
+    };
 
     test("says why, in the server's own words", async () => {
       mockLoadState = "failed";
       mockFlow = flow({ nodes: [], dashboardPins: {} });
-      await renderPage();
+      await renderServedPage(REFUSED);
 
       const failed = screen.getByTestId("dashboard-load-failed");
       expect(failed.textContent).toContain(LOAD_FAILED_TITLE);
@@ -534,13 +552,78 @@ describe("the states", () => {
       // signed-out viewer. A full load of the link is the dataflow itself.
       mockLoadState = "failed";
       mockFlow = flow({ nodes: [], dashboardPins: {} });
-      await renderPage();
+      await renderServedPage(REFUSED);
 
       const link = screen.getByTestId("open-dataflow-link");
       expect(link.getAttribute("href")).toBe(`/dataflow/${ID}`);
       fireEvent.click(link);
 
+      expect(mockLoadPage.mock.calls).toEqual([[`/dataflow/${ID}`, false]]);
       expect(screen.queryByTestId("canvas")).toBeNull();
+    });
+  });
+
+  describe("a dashboard served with its data", () => {
+    // The page holds that dashboard's data for as long as it is open, so each
+    // way out loads the page it goes to (standalone/PageRouter.tsx).
+    const SERVED = {
+      meta: { projectId: ID, name: "Chicago trips" },
+      spec: { dataflow: { nodes: [], edges: [] } },
+      outputs: {},
+      outputRefs: [],
+    };
+    const WAYS_OUT: [string, () => HTMLElement, string, Record<string, unknown>][] = [
+      ["the bar's Open dataflow", () => screen.getByTestId("open-dataflow-link"), `/dataflow/${ID}`, {}],
+      ["the empty state's link", () => screen.getByText("Open the dataflow"), `/dataflow/${ID}`, { dashboardPins: {} }],
+      ["the logo", () => screen.getByAltText("Curio"), "/projects", {}],
+    ];
+
+    /** The dashboard is on screen, and no other page in its place. */
+    function expectTheDashboard() {
+      expect(screen.getByTestId("open-dataflow-link")).toBeTruthy();
+      for (const other of ["canvas", "projects", "sign-in"]) expect(screen.queryByTestId(other)).toBeNull();
+    }
+
+    test.each(WAYS_OUT)("%s loads the page it goes to", async (_way, exit, href, over) => {
+      mockFlow = flow(over);
+      await renderServedPage(SERVED);
+
+      fireEvent.click(exit());
+
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(mockLoadPage.mock.calls).toEqual([[href, false]]);
+      expectTheDashboard();
+    });
+
+    test.each(WAYS_OUT)("%s asks about an unsaved layout first", async (_way, exit, href, over) => {
+      mockFlow = flow({ ...over, dashboardLocked: false, projectDirty: true });
+      await renderServedPage(SERVED);
+
+      fireEvent.click(exit());
+      expect(screen.getByRole("dialog", { name: "Discard unsaved layout?" })).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Stay here" }));
+      expect(mockLoadPage).not.toHaveBeenCalled();
+
+      fireEvent.click(exit());
+      expect(mockLoadPage).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name: "Discard and continue" }));
+      expect(mockLoadPage.mock.calls).toEqual([[href, false]]);
+      expectTheDashboard();
+    });
+
+    test("Sign out loads the sign-in page, once the session has ended", async () => {
+      let ended!: () => void;
+      const signout = jest.fn(() => new Promise<void>((resolve) => { ended = resolve; }));
+      mockUser = { ...mockUser, signout };
+      await renderServedPage(SERVED);
+
+      await act(async () => { fireEvent.click(screen.getByTestId("signout-button")); });
+      expect(signout).toHaveBeenCalledTimes(1);
+      expect(mockLoadPage).not.toHaveBeenCalled();
+
+      await act(async () => { ended(); });
+      expect(mockLoadPage.mock.calls).toEqual([["/auth/signin", false]]);
+      expectTheDashboard();
     });
   });
 

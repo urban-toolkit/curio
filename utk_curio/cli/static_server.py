@@ -253,8 +253,11 @@ def run_spa_static_server(
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             # A page built for a sign-in can be that visitor's own: no cache on
-            # the way keeps it for anyone else.
-            self.send_header("Cache-Control", "private, no-cache" if sign_in else "no-cache")
+            # the way keeps it for anyone else. The browser keeps no page that
+            # holds a dashboard's data, so Back asks for it again: by then the
+            # dataflow can have changed, and Open dataflow signs a visitor in.
+            kept = "no-store" if extra else "no-cache"
+            self.send_header("Cache-Control", f"private, {kept}" if sign_in else kept)
             self.end_headers()
             if with_body:
                 self.wfile.write(body)

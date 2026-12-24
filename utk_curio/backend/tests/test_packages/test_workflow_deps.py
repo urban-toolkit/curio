@@ -334,10 +334,11 @@ def test_install_abandons_the_partial_set_on_a_mid_loop_failure(
     """A failure part-way through discards the names that already installed.
 
     The route returns on the first PackageServiceError, so ``installedPackages``
-    never reaches the client even for the packages that succeeded. The frontend
-    consequently reports "Could not install a, b" for the whole set. Pinning it
-    because the alternative (report partial success) is a plausible future
-    change that should be made deliberately, not by accident.
+    never reaches the client even for the packages that succeeded. The page
+    asks for one package at a time (``useEnsureWorkflowDeps``), so there one
+    that fails keeps no other out. Pinning it because the alternative (report
+    partial success) is a plausible future change that should be made
+    deliberately, not by accident.
     """
     attempted: list[str] = []
 

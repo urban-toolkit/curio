@@ -128,6 +128,22 @@ export function useSaveState({ provider, connected, projectDirty, projectSavedAt
     return { state: shown, savedAt: keptAt ?? projectSavedAt, pending };
 }
 
+/** Whether the page's next close asks nothing (`letPageClose`). */
+let closesUnasked = false;
+
+/**
+ * The page's next close asks nothing: a move inside Curio that loads a page
+ * has asked about unsaved work already, in the page's own dialog
+ * (`useLeaveGuard`). Its next close alone, so a page that stays, its load
+ * stopped, asks when it is closed after that.
+ */
+export function letPageClose(): void {
+    closesUnasked = true;
+    // The guard's listener, there before this one, has read it by then: the
+    // window's listeners run in the order they were added.
+    window.addEventListener("beforeunload", () => { closesUnasked = false; }, { once: true });
+}
+
 /**
  * Closing or reloading the tab asks while changes wait: a bound canvas's that
  * the server does not have yet (read as the tab closes), or a canvas bound to
@@ -140,6 +156,7 @@ export function useLeavePageGuard(provider: DataflowDocProvider | null, projectD
     useEffect(() => {
         if (!provider && !projectDirty) return;
         const handler = (e: BeforeUnloadEvent) => {
+            if (closesUnasked) return;
             if (provider ? provider.isKept() || provider.refused : !projectDirty) return;
             e.preventDefault();
             e.returnValue = "";

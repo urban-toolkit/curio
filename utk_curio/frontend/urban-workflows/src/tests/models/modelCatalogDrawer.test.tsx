@@ -2,7 +2,9 @@
  * The canvas Model Catalog drawer: the Node Catalog drawer's code, listing the
  * model packages (kind `model`) through the same services, with the same tabs,
  * Add, Remove, Import and restart notice. The Node Catalog drawer lists none of
- * them. And a model dropped from a card onto a node.
+ * them. A package the dataflow lists and the account does not have, as after an
+ * install that failed, offers Install beside Remove, in either catalog. And a
+ * model dropped from a card onto a node.
  *
  * The drop itself is handled in `NodeContainer` (components/styles.tsx), which
  * needs the whole provider stack to render (see nodeContainerBorder.test.tsx).
@@ -23,6 +25,8 @@ import { MemoryRouter } from "react-router-dom";
 import { ModelCatalogDrawer } from "../../components/models/catalog/ModelCatalogDrawer";
 import { NodeCatalogDrawer } from "../../components/packages/publishing/NodeCatalogDrawer";
 import { ModelCatalogDrawerProvider, useModelCatalogDrawer } from "../../providers/modelCatalog";
+import { clearPackageNodes, registerNode } from "../../registry/nodeRegistry";
+import type { NodeDescriptor } from "../../registry/types";
 import {
   builtinPackage,
   ddrnetPackage,
@@ -62,9 +66,11 @@ jest.mock("../../providers/ToastProvider", () => ({
 }));
 let mockLockfile: string[] = [];
 let mockNodes: Array<{ id: string; data: Record<string, unknown> }> = [];
+let mockViewerMode: "owner" | "shared" = "owner";
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     projectId: "p1",
+    viewerMode: mockViewerMode,
     projectName: "Street photos",
     packages: mockLockfile,
     nodes: mockNodes,
@@ -151,6 +157,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockLockfile = ["curio.rasterization@1", "model.curio.ddrnet23-slim@1"];
   mockNodes = [];
+  mockViewerMode = "owner";
   // The shared catalog: two model packages and two node packages.
   mockApi.catalog.mockResolvedValue({
     packages: [ddrnetPackage(), deepUmbraPackage(), builtinPackage(), rasterizationPackage()],
@@ -495,6 +502,123 @@ describe("the canvas Node Catalog drawer", () => {
     );
     await waitFor(() => expect(card(NODE_DRAWER, "curio.rasterization@1")).not.toBeNull());
     await expectThePinToLetThePageWork(NODE_DRAWER, "Node Catalog");
+  });
+});
+
+describe("a package the dataflow lists and the account does not have", () => {
+  // The dataflow lists Deep Umbra, which the catalog has and the account lacks:
+  // its install failed when the dataflow opened. The drawer said only that the
+  // dataflow had it, and offered nothing but Remove.
+  const DEEP_UMBRA = "model.scout.deep-umbra@1";
+  const DDRNET = "model.curio.ddrnet23-slim@1";
+  const accountHas = (...rows: unknown[]) => ({ packages: [ddrnetPackage(), builtinPackage(), ...rows] });
+  beforeEach(() => {
+    mockLockfile = [DDRNET, DEEP_UMBRA];
+    mockApi.getProjectPackages.mockResolvedValue({ packages: mockLockfile });
+    mockApi.listInstalled.mockResolvedValue(accountHas());
+  });
+
+  const button = (row: HTMLElement, name: string) => within(row).queryByRole("button", { name });
+
+  /** The registry holds Deep Umbra's node, as once the account has the package. */
+  const registerDeepUmbra = () =>
+    registerNode({
+      id: "model.scout.deep-umbra/accumulated-shadow@1",
+      source: "package",
+      package: { packageId: "model.scout.deep-umbra", major: 1, version: "1.0.0" },
+    } as unknown as NodeDescriptor);
+  afterEach(() => { act(() => clearPackageNodes()); });
+
+  test.each(["Browse all", "In project"] as const)("%s offers Install beside Remove, on that one alone", async (name) => {
+    renderModelDrawer();
+    await modelCard(DDRNET);
+    expect(tab("In project")).toHaveTextContent(/^In project2$/);
+    fireEvent.click(tab(name));
+
+    const deepUmbra = await modelCard(DEEP_UMBRA);
+    expect(button(deepUmbra, "Install")).toBeEnabled();
+    expect(button(deepUmbra, "Remove from project")).toBeEnabled();
+    expect(button(deepUmbra, "Add to project")).toBeNull();
+
+    const ddrnet = await modelCard(DDRNET);
+    expect(button(ddrnet, "Install")).toBeNull();
+    expect(button(ddrnet, "Remove from project")).toBeEnabled();
+  });
+
+  test("the Node Catalog offers it on a node package", async () => {
+    mockLockfile = ["curio.rasterization@1"];
+    render(
+      <MemoryRouter>
+        <NodeCatalogDrawer presented onRequestClose={jest.fn()} onExitComplete={jest.fn()} />
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(card(NODE_DRAWER, "curio.rasterization@1")).not.toBeNull());
+    expect(button(card(NODE_DRAWER, "curio.rasterization@1")!, "Install")).toBeEnabled();
+    expect(button(card(NODE_DRAWER, "curio.builtin@1")!, "Install")).toBeNull();
+  });
+
+  test("Install reviews the package, installs it, and leaves Remove alone on its card", async () => {
+    let installed!: (result: unknown) => void;
+    mockApi.installToProject.mockReturnValue(new Promise((resolve) => { installed = resolve; }));
+    renderModelDrawer();
+    fireEvent.click(button(await modelCard(DEEP_UMBRA), "Install")!);
+    const review = await screen.findByRole("dialog", { name: "" });
+    expect(review).toHaveTextContent('Add "Deep Umbra (accumulated shadows)"');
+    await act(async () => {
+      fireEvent.click(within(review).getByRole("button", { name: "Install" }));
+    });
+    expect(mockApi.installToProject).toHaveBeenCalledWith("p1", DEEP_UMBRA);
+    expect(within(review).getByRole("button", { name: "Installing…" })).toBeDisabled();
+
+    // The registry has the package before the drawer has listed the account
+    // again, and the review is open until then: its button keeps its words.
+    let listed!: (rows: unknown) => void;
+    mockApi.listInstalled.mockReturnValue(new Promise((resolve) => { listed = resolve; }));
+    await act(async () => installed({ packages: mockLockfile }));
+    act(() => registerDeepUmbra());
+    expect(within(review).getByRole("button", { name: "Installing…" })).toBeDisabled();
+
+    await act(async () => listed(accountHas(deepUmbraPackage())));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "" })).toBeNull());
+    const deepUmbra = await modelCard(DEEP_UMBRA);
+    expect(button(deepUmbra, "Install")).toBeNull();
+    expect(button(deepUmbra, "Remove from project")).toBeEnabled();
+  });
+
+  test("Curio installing it by itself is no time for Install, which is there once that has failed", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { startInstalling } = require("../../registry/installingPackages");
+    const done = startInstalling([DEEP_UMBRA]);
+    renderModelDrawer();
+    const deepUmbra = await modelCard(DEEP_UMBRA);
+    expect(button(deepUmbra, "Install")).toBeNull();
+    expect(button(deepUmbra, "Remove from project")).toBeEnabled();
+    act(() => done());
+    expect(button(deepUmbra, "Install")).toBeEnabled();
+  });
+
+  test("a package that reached the account while the drawer is open offers no Install", async () => {
+    // An agent, a dropped scenario and a node saved as a package each add one
+    // without a word to an open drawer, whose listing is then behind.
+    renderModelDrawer();
+    const deepUmbra = await modelCard(DEEP_UMBRA);
+    expect(button(deepUmbra, "Install")).toBeEnabled();
+    act(() => registerDeepUmbra());
+    expect(button(deepUmbra, "Install")).toBeNull();
+  });
+
+  test("someone else's dataflow offers none: its owner's copy is what its nodes run", async () => {
+    mockViewerMode = "shared";
+    renderModelDrawer();
+    expect(button(await modelCard(DEEP_UMBRA), "Install")).toBeNull();
+  });
+
+  test("a package whose copy in the account is an older one keeps Update", async () => {
+    mockApi.listInstalled.mockResolvedValue(accountHas(deepUmbraPackage({ version: "0.9.0" })));
+    renderModelDrawer();
+    const deepUmbra = await modelCard(DEEP_UMBRA);
+    expect(button(deepUmbra, "Update")).toBeEnabled();
+    expect(button(deepUmbra, "Install")).toBeNull();
   });
 });
 

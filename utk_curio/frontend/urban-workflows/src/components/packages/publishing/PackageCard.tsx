@@ -33,6 +33,9 @@ function iconVariantForCategory(category: string): string {
 export interface PackageCardProps {
   pkg: PackagePayload;
   isInstalled: boolean;
+  /** The dataflow lists the package and the account has no copy of it, as
+   *  after an install that failed: Install brings the copy. */
+  needsInstall?: boolean;
   hasUpdate: boolean;
   /** The catalog entry for this package, used to show the target update version. */
   catalogRow: PackagePayload | undefined;
@@ -54,6 +57,7 @@ export interface PackageCardProps {
 export const PackageCard: React.FC<PackageCardProps> = ({
   pkg,
   isInstalled,
+  needsInstall = false,
   hasUpdate,
   catalogRow,
   busy,
@@ -233,6 +237,16 @@ export const PackageCard: React.FC<PackageCardProps> = ({
             onClick={() => onInstall(pkg)}
           >
             Add to project
+          </button>
+        ) : needsInstall ? (
+          <button
+            type="button"
+            className={styles.btnInstall}
+            disabled={cardBusy}
+            data-tooltip={`Install ${pkg.name} in your account`}
+            onClick={() => onInstall(pkg)}
+          >
+            Install
           </button>
         ) : hasUpdate ? (
           <button

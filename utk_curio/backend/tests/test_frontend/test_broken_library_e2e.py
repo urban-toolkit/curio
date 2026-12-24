@@ -583,17 +583,8 @@ def test_sideloading_an_archive_reports_its_broken_library(
 #
 # "The library installed and does not import" is the case that had no coverage,
 # and every test above is about it. These hold the answers either side of it, so
-# a fix to one cannot quietly become the answer to all three.
-
-
-@pytest.fixture()
-def pip_behaviour(current_server: str):
-    """Make this backend's pip fail on purpose, and put it back afterwards."""
-    def _set(mode: str) -> None:
-        _testing_post(current_server, "pip-behaviour", {"mode": mode})
-
-    yield _set
-    _set("normal")
+# a fix to one cannot quietly become the answer to all three. ``pip_behaviour``
+# (conftest.py) makes the backend's pip fail and puts it back.
 
 
 def _sideload_through_the_drawer(page, archive_path):

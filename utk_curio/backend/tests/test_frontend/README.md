@@ -289,7 +289,7 @@ palette drag and the edge drag.
 | `drag_builtin_to_canvas(page, tile, *, at=None)` | That drag for a built-in node's tile (`#tile-<template>`): opens the rail's Built-in palette, drags the tile, and closes the palette again unless it was open, so its panel covers none of the canvas afterwards. |
 | `drag_to_canvas_with_the_mouse(page, grip, *, at)` | The same drag with `page.mouse`: press on *grip* (a card's title, a palette row's grip), move in steps, release over the canvas. The browser routes every event, so it is the only one that meets what lies over the canvas, such as an open drawer's scrim. Fails with the element that took the drop, or none. |
 | `drag_with_the_mouse_onto_canvas(page, grip, *, at)` | That mouse drag without waiting for a node, for a drop that opens a dialog first or is refused. Answers what the drop did: the element that took it, whether it is the canvas, and the drop effect. |
-| `offline_catalog_package(backend_url, dir_name, libraries)` | A context manager: a test package from `packages/` in the backend's catalog, and its libraries as wheels in a wheelhouse the backend's pip reads instead of an index (`PIP_NO_INDEX` with `PIP_FIND_LINKS`). Undone afterwards. `library_installed(backend_url, library)` says whether pip installed one. `offline_package(dir_name)` reads a test package's manifest: its name, its one library and its nodes. Each test of an install path has a package and a library of its own. `offline_libraries(backend_url, libraries)` stages libraries alone (`wheelhouse_library(dist, version)` names one), for a test that installs one by its name, and puts pip back afterwards. |
+| `offline_catalog_package(backend_url, dir_name, libraries)` | A context manager: a test package from `packages/` in the backend's catalog, and its libraries as wheels in a wheelhouse the backend's pip reads instead of an index (`PIP_NO_INDEX` with `PIP_FIND_LINKS`). Undone afterwards. `library_installed(backend_url, library)` says whether pip installed one. `offline_package(dir_name)` reads a test package's manifest: its name, its one library and its nodes. Each test of an install path has a package and a library of its own. `offline_libraries(backend_url, libraries)` stages libraries alone (`wheelhouse_library(dist, version)` names one), for a test that installs one by its name, and puts pip back afterwards. The `pip_behaviour` fixture (`conftest.py`) makes the backend's pip fail, in one of the ways `/api/testing/pip-behaviour` names, until the test ends or asks for `normal`. |
 | `connect_nodes(page, source_id, target_id, *, source_handle="out", target_handle="in")` | Draws an edge with real pointer moves between two `.react-flow__handle`s and returns the derived edge id. |
 | `set_node_code(page, node_id, code)` / `read_node_code(page, node_id)` | Writes / reads a code node's source through that node's own Monaco instance. |
 | `open_strip_category(page, node_id, category)` | Opens a category (`inputs`, `scenarios`, `widgets` or `selections`) of the header above a node's code or spec, unless it is open, and returns the locator of its chips. Every category starts closed, so a test that drags a tag opens its category first; opening one closes the one open in that header. Fails when the header has no such category. |
@@ -715,7 +715,8 @@ test_frontend/
   test_workflow_deps_e2e.py   # loading a dataflow auto-installs its declared packages
   test_package_libraries_offline_e2e.py  # a package's library installs on every path that adds
                                    # it: a drawer card drop (and its menu of a package's
-                                   # nodes), a dataflow's lockfile, the catalog page
+                                   # nodes), a dataflow's lockfile (and the node's card, when
+                                   # that install fails), the catalog page
                                    # (offline via /api/testing/wheelhouse and
                                    # /api/testing/catalog-package)
   test_library_install_integration.py  # library install -> sandbox import (NO browser)
@@ -804,7 +805,9 @@ Other things that surprise people here:
 
 - **"Installed" in a drawer means the project lockfile**, not the user store. A
   fresh project's Node and Data drawers therefore offer `Add to project`, even
-  though `.curio/users/*/packages/` persists across runs. Its Agent Catalog
+  though `.curio/users/*/packages/` persists across runs. A package the
+  lockfile names and the store lacks, as after an install that failed, has
+  `Install` beside `Remove from project`. Its Agent Catalog
   drawer offers `Remove from project` on every card: each new dataflow starts
   with the seven agents, so a test about adding one first takes it out through
   the API (`DELETE /api/agents/projects/<id>/<coord>`, or
