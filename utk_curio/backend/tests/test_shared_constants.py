@@ -172,6 +172,12 @@ def test_what_a_dashboard_viewer_never_changes_and_the_run_token_header_are_the_
     assert viewer.OPENED_AS_ANOTHER == data["openedAsAnother"]
 
 
+def test_the_code_by_which_a_dashboards_page_has_a_raster_made_again_is_the_files():
+    from utk_curio.backend.app.projects import handed_on_rasters
+
+    assert handed_on_rasters.GONE == _file("dashboardRuns")["rasterGone"]
+
+
 def test_the_router_keys_on_the_header_and_the_query_the_file_names(tmp_path):
     """Every request of the canvas and the dashboard names its dataflow in
     the file's header, and the room's socket in the file's query argument of

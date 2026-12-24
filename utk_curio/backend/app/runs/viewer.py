@@ -14,10 +14,12 @@ as a server run plans one (``run_engine.plan_run``). Its targets are the nodes
 whose outputs the tiles read (``dashboard_source_node_ids``) that the change
 reaches, or that have no saved output; the owner's saved outputs stand in for
 every node the change does not reach, but one the page needs and cannot read
-(:func:`_plan_for_the_page`). Each step runs in the owner's store as
-Play runs it there (``node_exec``), with no connection key: a node whose code
-reads one stops and says so. Nothing it makes is installed, recorded or
-journaled, and the saved spec is never written.
+(:func:`_plan_for_the_page`), and one the page asks for again whose raster the
+dataflow no longer has (``projects/handed_on_rasters.to_make_again``). Each
+step runs in the owner's store as Play runs it there (``node_exec``), with no
+connection key: a node whose code reads one stops and says so. Nothing it
+makes is installed, recorded or journaled, and the saved spec is never
+written.
 
 What is kept: each step's output, under a key of what made it, as viewers
 made it (``runs/kept.py``: ``step_key``, ``keep``), so a visitor who opens
@@ -92,6 +94,7 @@ import secrets
 import threading
 import time
 import uuid
+from functools import lru_cache
 from typing import Callable, Iterator, Optional
 
 from utk_curio.backend.app.common import shared_budgets
@@ -451,7 +454,7 @@ def _public(payload: dict) -> dict:
 def start_viewer_run(
     project_id: str, values, *, address: str,
     token: Optional[str] = None, browser_outputs: Optional[dict] = None,
-    trial: Optional[Try] = None,
+    again: Optional[list] = None, trial: Optional[Try] = None,
 ) -> dict:
     """Run *project_id*'s dashboard with *values* (``{nodeId: {widget:
     value}}``) laid over its saved controls, or join the run of the same
@@ -480,6 +483,13 @@ def start_viewer_run(
     is followed with the same token. The first such start after a run costs
     nothing, that run having been counted (:func:`_continues_a_run`).
 
+    *again* (``[path]``) are the page's saved outputs that name a raster its
+    maps were told is gone. Where one is, the output's node counts as not
+    saved, and so does every Autark node the raster comes through
+    (``handed_on_rasters.to_make_again``): the run makes them again, and the
+    node that makes the raster with them. Anything else in the list changes
+    nothing.
+
     Answers ``{"runId", "token", "joined", "nodeIds"}``, the token being what
     the tab follows the run with; ``runId`` is None when nothing needs to run
     (the values are the saved ones and every tile has its saved output).
@@ -507,7 +517,7 @@ def start_viewer_run(
 
     from utk_curio.backend.app.collaboration import owner_guard
     from utk_curio.backend.app.execution.node_names import template_labels
-    from utk_curio.backend.app.projects import storage, visitor_copies
+    from utk_curio.backend.app.projects import handed_on_rasters, storage, visitor_copies
 
     # The dataflow the dashboard's page names, whose dashboard the run is:
     # a hosted guest's own copy, made or not yet, else the dashboard's own.
@@ -564,7 +574,11 @@ def start_viewer_run(
         parse_workflow_dict(spec, templates=templates, labels=labels),
         parse_workflow_dict(overlaid, templates=templates, labels=labels),
     )
-    saved_by_node = {ref.node_id: ref for ref in saved}
+    # A saved output the page asks for again counts as not saved, where a
+    # raster it names is gone.
+    asked = {name for name in again if isinstance(name, str)} if isinstance(again, list) else set()
+    remade = handed_on_rasters.to_make_again(project_id, [ref.filename for ref in saved if ref.filename in asked])
+    saved_by_node = {ref.node_id: ref for ref in saved if ref.node_id not in remade}
     # A tile's own step that the page made and sent is done: the page shows it.
     targets = sorted(
         node_id for node_id in dashboard_source_node_ids(overlaid, packages)
@@ -599,6 +613,7 @@ def start_viewer_run(
         "revision": storage.spec_revision(user_key, kept_on),
         "values": _control_values(dashboard_controls(overlaid)),
         "targets": targets,
+        "again": sorted(remade),
         "tab": sorted((node_id, output.get("path")) for node_id, output in tab.items()),
     }
     if trial is not None:
@@ -916,24 +931,38 @@ def follow(project_id: str, run_id: str, token: Optional[str]) -> Iterator[tuple
 # The steps a run leaves to the page
 # ---------------------------------------------------------------------------
 
-def _tab_result_problem(value) -> Optional[str]:
+def _tab_result_problem(value, handed_on: Callable[[str], bool]) -> Optional[str]:
     """What is wrong with a page's result of a browser step, or None: it is
     one layer or several, as an Autark node hands its layers on, each the
     layer itself. A layer named by an output's id is refused: the steps below
     read the result in a kept session, which reads what any kept run made,
     and the sandbox reads each output such a result names
     (``worker._expand_outputs_wrapper``). So is a Python node's raster, which
-    a layer holds by its name (``stored_inputs.python_rasters``)."""
-    from utk_curio.sandbox.util.stored_inputs import python_rasters
+    a layer holds by its name (``stored_inputs.python_rasters``), but one that
+    is the layer itself (``stored_inputs.raster_place``) and that *handed_on*
+    says reaches the step, by the output it names: the maps below ask for it
+    by that name, and no step reads it (``stored_inputs.refuse_rasters_by_name``).
+    One that holds no data is a layer as any other: it opens nothing itself,
+    and a map that asks for the raster it names is answered by the same rule."""
+    from utk_curio.sandbox.util.stored_inputs import python_rasters, raster_place
 
-    if not isinstance(value, dict) or value.get("dataType") not in TAB_RESULT_KINDS:
+    def is_a_layer(layer) -> bool:
+        if python_rasters(layer):
+            raster = raster_place(layer)
+            return raster is not None and handed_on(raster[0])
+        return isinstance(layer, dict) and "path" not in layer
+
+    layers = []
+    if python_rasters(value) and raster_place(value) is not None:
+        layers = [value]
+    elif not isinstance(value, dict) or value.get("dataType") not in TAB_RESULT_KINDS:
         kinds = " or ".join(sorted(TAB_RESULT_KINDS))
         return f"A page's result of a step must be an object whose dataType is {kinds}."
-    if not isinstance(value.get("data"), (dict, list)):
+    elif not isinstance(value.get("data"), (dict, list)):
         return "A page's result of a step must carry its data."
-    if value.get("dataType") == "outputs" and isinstance(value["data"], list) and not all(
-        isinstance(layer, dict) and "path" not in layer and not python_rasters(layer) for layer in value["data"]
-    ):
+    elif value["dataType"] == "outputs" and isinstance(value["data"], list):
+        layers = value["data"]
+    if not all(is_a_layer(layer) for layer in layers):
         return "A page's result of a step must hold its layers, not name outputs."
     return None
 
@@ -950,11 +979,24 @@ def keep_tab_result(project_id: str, run_id: str, node_id: str, token: Optional[
     ``api._not_written_now``), 422 with the store's words when the store
     refused the result itself, nested deeper than it writes (its 400), as a
     result of another shape is refused, else 502. A result too big for
-    the dashboard to keep (``kept.keep``) is refused, its session forgotten."""
+    the dashboard to keep (``kept.keep``) is refused, its session forgotten.
+    A layer may be a raster of a Python node that feeds *node_id*, by its name
+    (``projects/handed_on_rasters.feeding_a_node``)."""
+    from utk_curio.backend.app.projects import handed_on_rasters
+
     known = _known_run(project_id, run_id, token)
     if node_id not in known.get("browserSteps", ()):
         raise RunError("That step is not one this run left to the page.", 409)
-    problem = _tab_result_problem(value)
+
+    @lru_cache(maxsize=None)
+    def handed_on(file_name: str) -> bool:
+        try:
+            handed_on_rasters.feeding_a_node(project_id, node_id, file_name, token=token)
+        except handed_on_rasters.NotHandedOn:
+            return False
+        return True
+
+    problem = _tab_result_problem(value, handed_on)
     if problem:
         raise RunError(problem, 422)
     session_id = new_session_id()

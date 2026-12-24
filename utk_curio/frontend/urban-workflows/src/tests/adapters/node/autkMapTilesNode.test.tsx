@@ -416,6 +416,90 @@ describe("an image that cannot be drawn", () => {
     });
 });
 
+// The page asks for it to be made again once its tiles have drawn (useDashboardRun).
+describe("a Python node's raster that an Autark node handed on, once the dataflow no longer has it", () => {
+    /** An Autark node's output, which names the raster *artifact* of a Python node's tuple. */
+    const naming = (artifact: string) => ({
+        dataType: "dict", data: { dataType: "raster", data: "/store/depth.tif", artifact, part: 0, layerName: "input_0" },
+    });
+    const FLOOD = { path: "flood", dataType: "dict" };
+    const DEPTH = { map: layers("input_0") };
+    const WHY = "this dataflow no longer has it; the node that makes it has to run again";
+    const refusedAs = (code: string) => {
+        mint.mockResolvedValue({ state: "refused", status: 404, code, message: WHY });
+        apiModule.fetchRaster.mockResolvedValue({ ok: false, status: 404, code, message: WHY });
+    };
+
+    beforeEach(() => {
+        flowDashboard.on = true;
+        flowEdges.current = [{ source: "flood", target: "map", sourceHandle: "out", targetHandle: "in" }];
+        inputsByPath.current.flood = naming("depth");
+    });
+
+    afterEach(() => { apiModule.fetchRaster.mockReset(); });
+
+    test.each([
+        ["as map tiles", FLOOD, ALONE],
+        ["as a layer", FLOOD, DEPTH],
+        ["as a layer, with an input it draws nothing of", several(FLOOD, FROM_WALKS), DEPTH],
+    ])("a dashboard's map that draws it alone, %s, says so in its tile, with no toast, and which output names it", async (_name, input, spec) => {
+        refusedAs("gone");
+        const node = mount(input, spec);
+        await node.play();
+        expect(node.lastOutput()).toMatchObject({ code: "error", gone: ["flood"] });
+        expect(notice()).toContain(`input_0 cannot be drawn: ${WHY}`);
+        expect(showToast).not.toHaveBeenCalled();
+        expect(mapsMade).toEqual([]);
+    });
+
+    test.each([
+        ["as map tiles", UNDER_WALKS, `input_0 cannot be drawn: ${WHY}.`],
+        ["as a layer", { map: layers("input_0", "input_1") }, `drew 1 of 2 layers: input_0 cannot be drawn: ${WHY}`],
+    ])(
+        "a dashboard's map that draws it %s draws its other layers without it, and says which output names it",
+        async (_name, spec, content) => {
+            refusedAs("gone");
+            const node = mount(several(FLOOD, FROM_WALKS), spec);
+            await node.play();
+            expect(mapsMade.map(layersOf)).toEqual([["input_1"]]);
+            expect(node.lastOutput()).toEqual({ code: "success", content, gone: ["flood"] });
+            expect(notice()).toBeNull();
+            expect(showToast).not.toHaveBeenCalled();
+        },
+    );
+
+    test("the map draws it once it is made again, and names no output then", async () => {
+        refusedAs("gone");
+        const node = mount(FLOOD, ALONE);
+        await node.play();
+        inputsByPath.current["flood-again"] = naming("depth-again");
+        mint.mockImplementation(async (fileName: string) => mapTilesLink(fileName));
+        node.feed({ path: "flood-again", dataType: "dict" });
+        await node.play();
+        expect(node.lastOutput()).toEqual(DREW);
+        expect(notice()).toBeNull();
+        expect(mapsMade.map(addressOf)).toEqual([expect.stringContaining("t=depth-again.")]);
+    });
+
+    test.each([
+        ["a dashboard has, and its page may not read", "closed", true],
+        ["a dashboard's page does not find", "not-found", true],
+        ["a canvas no longer has", "gone", false],
+    ])("guard: one that %s is said in a toast too, and the map names no output", async (_name, code, onADashboard) => {
+        flowDashboard.on = onADashboard;
+        refusedAs(code);
+        for (const spec of [ALONE, DEPTH]) {
+            showToast.mockClear();
+            const node = mount(FLOOD, spec);
+            await node.play();
+            expect(node.lastOutput()).toMatchObject({ code: "error", content: expect.stringContaining(WHY) });
+            expect(node.lastOutput()).not.toHaveProperty("gone");
+            expect(showToast).toHaveBeenCalledTimes(1);
+            node.unmount();
+        }
+    });
+});
+
 describe("while the server prepares an image", () => {
     test("the node runs until it can draw it, however long that takes", async () => {
         jest.useFakeTimers({ doNotFake: ["queueMicrotask", "nextTick"] });

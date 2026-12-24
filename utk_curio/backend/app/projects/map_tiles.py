@@ -3,8 +3,10 @@ them by, and the tiles behind a link.
 
 A page asks for a link on a route of its own: a dataflow's canvas
 (:func:`on_a_canvas`), a dashboard (:func:`on_a_dashboard`), and a canvas with
-no dataflow yet (:func:`on_an_unsaved_canvas`). The sandbox opens the output
-as that page's other reads open it, and answers the source it keeps for it
+no dataflow yet (:func:`on_an_unsaved_canvas`). A dashboard's also says which
+output named a Python node's raster that an Autark node handed on
+(``handed_on_rasters.py``). The sandbox opens the output as that page's other
+reads open it, and answers the source it keeps for it
 (``sandbox/app/map_tiles.py``). A table of a raster collection's files names
 only the ids of its collections, which are looked up here for whoever reads
 them (:class:`Reader`) before the sandbox opens a file of one. One of them may
@@ -24,7 +26,8 @@ made for may still read what it draws, which is asked again every
 
 ``tests/test_projects/test_map_tiles.py`` and the ``test_map_tiles_*.py``
 beside it, on collections, dashboards, hosted guests and the logs, hold who
-gets a link and who gets its tiles.
+gets a link and who gets its tiles, as ``test_handed_on_rasters.py`` does for
+a raster an Autark node handed on.
 """
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ from utk_curio.backend.app.discovery.application import exec_collections
 from utk_curio.backend.app.discovery.application.exec_collections import read_account, read_account_for
 from utk_curio.backend.app.discovery.domain.errors import DiscoveryError
 from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError, sandbox_request
-from utk_curio.backend.app.projects import output_reads, photo_tiles, services, visitor_copies
+from utk_curio.backend.app.projects import handed_on_rasters, output_reads, photo_tiles, services, visitor_copies
 from utk_curio.backend.app.projects.repositories import NotFoundError
 from utk_curio.backend.extensions import db
 from utk_curio.common import map_tiles as grid
@@ -115,6 +118,10 @@ def _not_now() -> Refused:
     return Refused(503, "unavailable", "it cannot be read now; try again in a moment")
 
 
+def _no_card() -> Refused:
+    return Refused(404, "not-found", "no card of this dashboard reads it")
+
+
 def _not_a_link() -> Refused:
     """The one answer to a token that opens nothing here: not one of ours, past
     its time, of another dataflow, or whose reader lost access."""
@@ -129,30 +136,36 @@ def _not_a_link() -> Refused:
 class Asked:
     """The output a page asks a link to, as it names one to ``/raster``:
     *file_name*, and *part*, its place in what a node returned together, or
-    None."""
+    None. *named_by* is the output that named it, for a raster an Autark node
+    handed on, which a dashboard alone asks about."""
 
     file_name: str
     part: Optional[int] = None
+    named_by: Optional[str] = None
 
     @classmethod
     def of(cls, body) -> "Asked":
         """What *body*, a request's, asks a link to. Raises :class:`Refused`
         for one that does not name an output."""
         body = body if isinstance(body, dict) else {}
-        file_name, part = body.get("fileName"), body.get("part")
+        file_name, part, named_by = body.get("fileName"), body.get("part"), body.get("namedBy")
         a_place = part is None or (isinstance(part, int) and not isinstance(part, bool) and part >= 0)
-        if not isinstance(file_name, str) or not file_name or not a_place:
-            raise Refused(400, "bad-request", "name an output as fileName, and its part, a whole number, as part")
-        return cls(file_name, part)
+        a_name = named_by is None or (isinstance(named_by, str) and named_by != "")
+        if not isinstance(file_name, str) or not file_name or not a_place or not a_name:
+            raise Refused(
+                400, "bad-request",
+                "name an output as fileName, its part, a whole number, as part, and what named it as namedBy",
+            )
+        return cls(file_name, part, named_by)
 
 
 @dataclass(frozen=True)
 class Opening:
-    """How the sandbox opens what a page asked for: in the session *session*,
-    or from the saved output's file *saved_path*, with the accounts whose
-    files it reads for the reader's, *owners*. *visitor* says it is for a
-    dashboard's page or a hosted guest, whose reads have places of their
-    own."""
+    """How the sandbox opens what a page asked for: from the saved output's
+    file *saved_path*, when there is one, or in the session *session*, with
+    the accounts whose files it reads for the reader's, *owners*. *visitor*
+    says it is for a dashboard's page or a hosted guest, whose reads have
+    places of their own."""
 
     asked: Asked
     session: Optional[str]
@@ -377,13 +390,28 @@ def on_a_dashboard(project_id: str, asked: Asked, *, token: Optional[str]) -> Op
     """The link to *asked* on the dashboard of *project_id*, for whoever opens
     it, signed in or not: an output of a node a card reads, saved or kept by a
     run of the dashboard, or made for the one page that follows its run with
-    *token* (``services.card_output``). None while the source is prepared."""
+    *token* (``services.card_output``). For any other, a Python node's raster
+    that an output a card reads named, as *asked* says
+    (``handed_on_rasters.of_a_card``). None while the source is prepared."""
+    named = None
     try:
         output = services.card_output(project_id, asked.file_name, token=token)
     except NotFoundError:
-        raise Refused(404, "not-found", "no card of this dashboard reads it") from None
+        named, output = _handed_on(project_id, asked, token=token)
     page = Page.of(project_id, visitor_copies.dashboard_copy_id(project_id))
-    return _a_cards(output, asked, page, visitor=True)
+    return _a_cards(output, asked, page, visitor=True, named=named)
+
+
+def _handed_on(project_id: str, asked: Asked, *, token: Optional[str]) -> tuple:
+    """The output *asked* says named its raster, and the raster's own, as
+    ``handed_on_rasters.of_a_card`` finds them. Raises :class:`Refused` when
+    *asked* says none, or with the reason the raster is not given."""
+    if asked.named_by is None:
+        raise _no_card()
+    try:
+        return handed_on_rasters.of_a_card(project_id, asked.named_by, asked.file_name, asked.part, token=token)
+    except handed_on_rasters.NotHandedOn as why:
+        raise Refused(why.status, why.code, str(why)) from None
 
 
 def _an_accounts(
@@ -413,33 +441,35 @@ def _an_accounts(
     return _link(said, page, visitor=opening.visitor, reader=reader, files=files)
 
 
-def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor: bool) -> Optional[dict]:
+def _a_cards(
+    output: "services.CardOutput", asked: Asked, page: Page, *, visitor: bool,
+    named: Optional["services.CardOutput"] = None,
+) -> Optional[dict]:
     """The link to *asked*, the output *output* a card reads, on *page*: read
-    as the dashboard reads it, for the account whose run made it, and the files
-    of a raster collection, or a photo that comes as map tiles, as the
-    dataflow's owner reads them, since the card shows them to everyone: an
-    editor's table that names one she does not read is refused
-    (:class:`NotTheirs`). A table made for one page alone holds what that page
-    sent, and may name any collection of the owner's, so it opens none."""
+    as the dashboard reads it, a kept one in the session that made it, for the
+    account whose run made it, and a saved one from its file, under a session
+    of its own (``output_reads.card_read``). The files of a raster
+    collection, or a photo that comes as map tiles, are read as the dataflow's
+    owner reads them, since the card shows them to everyone: an editor's table
+    that names one she does not read is refused (:class:`NotTheirs`). A table
+    made for one page alone holds what that page sent, and may name any
+    collection of the owner's, so it opens none. When *output* is a raster
+    handed on, *named* is the output that names it, which the card reads
+    (:func:`_handed_on`): a table of files there opens none either, and the
+    tiles need that *output*'s node still feeds *named*'s."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
-    from utk_curio.backend.app.runs.viewer_routes import _reader_of
     from utk_curio.backend.app.users.dependencies import get_current_user
 
     entry, project_id = output.entry, output.project_id
-    account = (
-        _reader_of(project_id, entry) if entry is not None
-        else read_account(output.owner, dataflow_id=project_id, viewers_step=True)
-    )
-    saved = services.saved_output_of(project_id, asked.file_name) if entry is None else None
-    opening = Opening(
-        asked, entry.session_id if entry is not None else None,
-        str(saved.path) if saved is not None else None,
-        tuple(kept.read_owners(entry)) if entry is not None else (), visitor=visitor,
-    )
+    account = output_reads.card_reader(output)
+    read = output_reads.card_read(output)
+    opening = Opening(asked, read.session, read.saved_path, tuple(read.owners), visitor=visitor)
     said = _opened(opening, account=account)
     reader = files = None
     if said["state"] == "collections":
+        if named is not None:
+            raise _no_card()
         if output.private:
             raise Refused(404, "not-found", "a table made on this page draws no files; one made by a node does")
         guest = visitor_copies.visitor_of() if visitor_copies.copies_for(get_current_user()) else None
@@ -451,7 +481,8 @@ def _a_cards(output: "services.CardOutput", asked: Asked, page: Page, *, visitor
         if photo is not None:
             return photo
         said = _opened(opening, account=account, files=files)
-    return _link(said, page, visitor=visitor, node=output.node_id, reader=reader, files=files)
+    node, maker = (output.node_id, None) if named is None else (named.node_id, output.node_id)
+    return _link(said, page, visitor=visitor, node=node, maker=maker, reader=reader, files=files)
 
 
 def _photo(ids: list, found: dict) -> Optional[dict]:
@@ -509,19 +540,20 @@ def _opened(opening: Opening, *, account: Optional[str], files: Optional[Files] 
 
 
 def _link(
-    said: dict, page: Page, *, visitor: bool, node: Optional[str] = None, reader: Optional[Reader] = None,
-    files: Optional[Files] = None,
+    said: dict, page: Page, *, visitor: bool, node: Optional[str] = None, maker: Optional[str] = None,
+    reader: Optional[Reader] = None, files: Optional[Files] = None,
 ) -> Optional[dict]:
     """The link on *page* to the source the sandbox opened, as *said* gives it
     (:func:`_opened`), or None while it is prepared. Its tiles need that a card
-    reads *node*, when it is a dashboard's, that *reader* reads the collections
-    of *files* it draws, when there are any, and that a *reader* given with no
-    *files* edits the dataflow."""
+    reads *node*, when it is a dashboard's, that *maker*, the node of a raster
+    *node* hands on, feeds it, that *reader* reads the collections of *files*
+    it draws, when there are any, and that a *reader* given with no *files*
+    edits the dataflow."""
     if said["state"] == "preparing":
         return None
     grant = Grant(
         key=said["key"], bounds=tuple(said["bounds"]), zooms=(said["minZoom"], said["maxZoom"]), visitor=visitor,
-        dataflow=page.dataflow, example=page.example, node=node,
+        dataflow=page.dataflow, example=page.example, node=node, maker=maker,
         account_id=reader.account_id if reader is not None else None,
         guest=reader.guest if reader is not None else None,
         collections=tuple((dataset_id, files.stores[dataset_id]) for dataset_id in said["collections"])
@@ -561,10 +593,11 @@ class Grant:
     The path it opens, *dataflow*'s, or, with None, the one that names no
     dataflow, and *example* (:class:`Page`). And the ids each tile's check
     needs (:func:`_still_reads`): *node*, for a dashboard, which a card of it
-    reads; for the files of raster collections, *account_id* and *guest*,
-    whose they are read as (:class:`Reader`), and *collections*, ``(id,
-    store)`` pairs, each with the key of the store that held it; and for a
-    raster that may read the owner's files for an editor, that editor's
+    reads, and *maker*, for a raster *node* hands on, the node that made it,
+    which feeds *node*; for the files of raster collections, *account_id* and
+    *guest*, whose they are read as (:class:`Reader`), and *collections*,
+    ``(id, store)`` pairs, each with the key of the store that held it; and
+    for a raster that may read the owner's files for an editor, that editor's
     *account_id* alone. Whoever holds a link can read what its token says, so
     it never says a sign-in, a read session or an output's name."""
 
@@ -575,6 +608,7 @@ class Grant:
     dataflow: Optional[str] = None
     example: Optional[str] = None
     node: Optional[str] = None
+    maker: Optional[str] = None
     account_id: Optional[int] = None
     guest: Optional[str] = None
     collections: tuple = ()
@@ -583,7 +617,7 @@ class Grant:
         """The grant as its token holds it; what it does not say is left out."""
         said = {
             "k": self.key, "b": list(self.bounds), "z": list(self.zooms), "v": 1 if self.visitor else None,
-            "d": self.dataflow, "e": self.example, "n": self.node,
+            "d": self.dataflow, "e": self.example, "n": self.node, "m": self.maker,
             "u": self.account_id, "g": self.guest, "c": dict(self.collections) or None,
         }
         return {name: value for name, value in said.items() if value is not None}
@@ -596,7 +630,7 @@ class Grant:
         first, last = claims["z"]
         return cls(
             key=claims["k"], bounds=(west, south, east, north), zooms=(first, last), visitor=bool(claims.get("v")),
-            dataflow=claims.get("d"), example=claims.get("e"), node=claims.get("n"),
+            dataflow=claims.get("d"), example=claims.get("e"), node=claims.get("n"), maker=claims.get("m"),
             account_id=claims.get("u"), guest=claims.get("g"),
             collections=tuple(dict(claims.get("c") or {}).items()),
         )
@@ -605,7 +639,7 @@ class Grant:
     def access(self) -> tuple:
         """What :func:`_still_reads` asks about: two links that agree on it
         have one check."""
-        return self.dataflow, self.example, self.node, self.account_id, self.guest, self.collections
+        return self.dataflow, self.example, self.node, self.maker, self.account_id, self.guest, self.collections
 
     def shows(self, z: int, x: int, y: int) -> bool:
         """Whether the source has anything on the tile *z*/*x*/*y*."""
@@ -640,17 +674,18 @@ def _granted(token: Optional[str], dataflow: Optional[str]) -> tuple:
 def _still_reads(grant: Grant) -> bool:
     """Whether whoever *grant*'s link was made for may read what it draws now:
     the dataflow it names, or the hosted guest's copy, is still there; for a
-    dashboard, a card still reads the node; for the files of raster
-    collections, the account they are read as still reads each collection,
-    from the store it was opened from; and for a raster that may read the
-    owner's files for an editor, that account still edits the dataflow. A
-    lookup that fails raises, and refuses nobody."""
+    dashboard, a card still reads the node, and the node that made a raster
+    handed on still feeds it; for the files of raster collections, the account
+    they are read as still reads each collection, from the store it was opened
+    from; and for a raster that may read the owner's files for an editor, that
+    account still edits the dataflow. A lookup that fails raises, and refuses
+    nobody."""
     there = grant.dataflow
     if grant.example is not None and not visitor_copies.is_copy(there):
         there = grant.example
     if there is not None and not _is_there(there):
         return False
-    if grant.node is not None and (there is None or not _a_card_reads(grant.node, there)):
+    if grant.node is not None and (there is None or not _a_card_reads(grant.node, there, grant.maker)):
         return False
     if grant.collections:
         opened_from = dict(grant.collections)
@@ -677,9 +712,11 @@ def _edits(account_id: int, dataflow_id: str) -> bool:
     return access.agents_role(user_by_id(account_id), db.session.get(Project, dataflow_id)) in access.EDIT_ROLES
 
 
-def _a_card_reads(node_id: str, dataflow_id: str) -> bool:
+def _a_card_reads(node_id: str, dataflow_id: str, maker: Optional[str] = None) -> bool:
     """Whether a card pinned to the dashboard of *dataflow_id*, as it is now,
-    reads the node *node_id* (``services.card_output``'s rule)."""
+    reads the node *node_id* (``services.card_output``'s rule), and, with
+    *maker*, whether that node's rasters reach *node_id*
+    (``handed_on_rasters.makers_above``)."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.projects.dashboard_payload import dashboard_source_node_ids
     from utk_curio.backend.app.projects.models import Project
@@ -691,7 +728,10 @@ def _a_card_reads(node_id: str, dataflow_id: str) -> bool:
         spec = dataflow_docs.read(owner, dataflow_id)
     else:
         owner, spec = GUEST_KEY, visitor_copies.spec_of(dataflow_id)
-    return node_id in dashboard_source_node_ids(spec or {}, TemplateGrammars.for_account(owner))
+    packages = TemplateGrammars.for_account(owner)
+    if node_id not in dashboard_source_node_ids(spec or {}, packages):
+        return False
+    return maker is None or maker in handed_on_rasters.makers_above(spec, node_id, packages)
 
 
 @dataclass

@@ -231,6 +231,10 @@ export interface FlowContextProps {
     /** A dashboard opened (#1117): what its nodes are saved with is kept, and a tile with
      * no saved output runs the nodes before it. Only on a dashboard. */
     dashboardOpened?: (projectId: string) => void;
+    /** A dashboard's tile *nodeId* drew, or said why it cannot, and *gone* are the outputs it
+     * read that name a raster the dataflow no longer has; null while it has yet to
+     * (useDashboardRun). Only on a dashboard. */
+    dashboardDrawn?: (nodeId: string, gone: string[] | null) => void;
     defaultSaveOutputDataset: boolean;
     setDefaultSaveOutputDataset: (value: boolean) => void;
 

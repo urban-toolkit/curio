@@ -2,9 +2,10 @@
 
 A dashboard served at ``/dashboard/<id>`` is meant to be a finished HTML
 document: it renders its tiles without calling the backend, the sandbox, or
-anything else but the map tile services its maps name, Curio's own among them.
-That is only possible if the rows the tiles draw travel with the page, so this
-module assembles them.
+anything else but the map tile services its maps name, Curio's own among them,
+and the backend for a raster an Autark node hands on by its name. That is only
+possible if the rows the tiles draw travel with the page, so this module
+assembles them.
 
 Two separate things go into the page and they come from different places:
 
@@ -30,7 +31,9 @@ Two separate things go into the page and they come from different places:
     page answers ``fetchRaster`` from these as it answers ``fetchData`` from
     ``outputs``. A raster the page's maps draw only as map tiles is not here
     (:func:`map_tiled_places`): each map asks the backend for the tiles it
-    shows, by the output's filename. Nor is one that no map of the page reads:
+    shows, by the output's filename. Nor is one an Autark node handed on, which
+    names the output it was read from: the map asks the backend for it by that
+    name (``handed_on_rasters.py``). Nor is one that no map of the page reads:
     what any other tile shows of a raster is in its envelope.
 
 Only the outputs a tile actually needs are embedded. A dataflow saved under
@@ -492,6 +495,13 @@ def _is_raster_by_path(value: object) -> bool:
     return _is_envelope(value) and value["dataType"] == "raster" and isinstance(value["data"], str)
 
 
+def _names_its_output(raster: dict) -> bool:
+    """Whether *raster*, a Python node's raster by path, names the output it
+    was read from (``artifact``), as an Autark node hands one on: a map asks
+    for it by that name (``rasterFrame`` in ``utils/grammarInput.ts``)."""
+    return isinstance(raster.get("artifact"), str) and raster["artifact"] != ""
+
+
 def _keyed_frames_as_outputs(value: object) -> Optional[dict]:
     """A dict of frames, or of rasters, read as a tuple of them
     (``keyedFramesAsOutputs``), in the order a page reads a dict's keys, which
@@ -521,8 +531,10 @@ def raster_places(
     envelopes are peeled, a dict of frames or rasters reads as a tuple of them, a raster
     by path is the output itself, and one in a tuple or a list is the part at
     its place. A raster that travels as its collection is in the envelope
-    already. A map may read a dict's rasters by their keys too, so each of
-    them is asked for, *tiled* or not.
+    already, and one that names the output it was read from is asked for by
+    that name, never by this output's (:func:`_names_its_output`). A map may
+    read a dict's rasters by their keys too, so each of them is asked for,
+    *tiled* or not.
     """
     whole: List[Optional[int]] = [] if None in tiled else [None]
     if data_type == "raster":
@@ -537,16 +549,19 @@ def raster_places(
     keyed = _keyed_frames_as_outputs(value)
     value = keyed or value
     if _is_raster_by_path(value):
-        return whole
+        return [] if _names_its_output(value) else whole
     parts: List[Optional[int]] = []
     if _is_envelope(value) and value["dataType"] == "outputs" and isinstance(value["data"], list):
         parts = [
             index
             for index, item in enumerate(value["data"])
-            if _is_raster_by_path(item) and not (isinstance(item.get("path"), str) and item["path"])
+            if _is_raster_by_path(item) and not _names_its_output(item)
+            and not (isinstance(item.get("path"), str) and item["path"])
         ]
     elif isinstance(value, list):
-        parts = [index for index, item in enumerate(value) if _is_raster_by_path(item)]
+        parts = [
+            index for index, item in enumerate(value) if _is_raster_by_path(item) and not _names_its_output(item)
+        ]
     return parts if keyed else [part for part in parts if part not in tiled]
 
 

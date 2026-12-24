@@ -2,7 +2,7 @@ import { getToken } from "../utils/authApi";
 import { backendUrl } from "../utils/backendUrl";
 import { pageDashboard, requestHeaders } from "../utils/requestHeaders";
 import { embeddedArtifact, EmbeddedEnvelope, embeddedRaster, EmbeddedRaster } from "../standalone/dashboardPayload";
-import { dashboardRunHeaders, dashboardRunProject, dashboardRunRead } from "./runs/dashboardRunFiles";
+import { dashboardReadUrl, dashboardRunHeaders, dashboardRunProject, dashboardRunRead } from "./runs/dashboardRunFiles";
 import { noteDashboardOutput } from "./runs/dashboardMedia";
 import { askedOfPage, keepPageResult } from "./runs/dashboardRunSteps";
 import { dataflowRead, openDataflowId } from "./dataflowReads";
@@ -266,7 +266,14 @@ export const RASTER_META_HEADER = "X-Curio-Raster";
 
 export type FetchedRaster =
     | { ok: true; bytes: ArrayBuffer; meta: any }
-    | { ok: false; status: number; meta?: any; message: string };
+    | {
+        ok: false;
+        status: number;
+        meta?: any;
+        /** What the server calls the reason, when it names one. */
+        code?: string;
+        message: string;
+    };
 
 /** The raster as the network would have answered, from what the page carries. */
 function rasterFromPage(raster: EmbeddedRaster): FetchedRaster {
@@ -291,11 +298,15 @@ function rasterFromPage(raster: EmbeddedRaster): FetchedRaster {
  * larger than `maxCells` cells or `maxSide` on a side is not sent at all: the
  * answer is a 413 with its size, so nothing that large is downloaded only to
  * be refused.
- * A standalone dashboard carries the answer, given when the page was built.
+ * A standalone dashboard carries the answer, given when the page was built, but
+ * for a raster an Autark node handed on, which its page asks the dashboard for,
+ * saying which output named it (`namedBy`). One the dashboard does not find is
+ * asked for as anywhere else by a page someone is signed in on, and when it is
+ * not found there either, the dashboard's answer is the answer: it says why.
  */
 export async function fetchRaster(
     fileName: string,
-    opts: { part?: number; maxCells: number; maxSide: number },
+    opts: { part?: number; maxCells: number; maxSide: number; namedBy?: string },
 ): Promise<FetchedRaster> {
     // Asked before any request, as `fetchData` asks for an embedded artifact.
     const embedded = embeddedRaster(fileName, opts.part);
@@ -309,11 +320,27 @@ export async function fetchRaster(
     });
     if (opts.part != null) params.set("part", String(opts.part));
     const token = getToken();
-    const dashboard = dashboardRunRead(fileName, "raster", params);
-    const url = dashboard?.url ?? dataflowRead("raster", params) ?? `${backendUrl()}/raster?${params.toString()}`;
-    const response = await fetch(url, {
-        headers: requestHeaders(token, { ...(dashboard?.headers ?? {}) }),
-    });
+    const run = dashboardRunRead(fileName, "raster", params);
+    const dashboard = pageDashboard();
+    let notThere: FetchedRaster | null = null;
+    if (!run && dashboard && opts.namedBy) {
+        const query = new URLSearchParams(params);
+        query.set("namedBy", opts.namedBy);
+        const answer = await rasterAt(
+            dashboardReadUrl(dashboard, "raster", query),
+            requestHeaders(token, dashboardRunHeaders(opts.namedBy)),
+        );
+        if (answer.ok || answer.status !== 404 || !token) return answer;
+        notThere = answer;
+    }
+    const url = run?.url ?? dataflowRead("raster", params) ?? `${backendUrl()}/raster?${params.toString()}`;
+    const answer = await rasterAt(url, requestHeaders(token, run?.headers));
+    return notThere && !answer.ok && answer.status === 404 ? notThere : answer;
+}
+
+/** What a raster route answers at *url*: the GeoTIFF with its description, or why there is none. */
+async function rasterAt(url: string, headers: Record<string, string>): Promise<FetchedRaster> {
+    const response = await fetch(url, { headers });
     if (!response.ok) {
         let body: any = null;
         try {
@@ -325,6 +352,7 @@ export async function fetchRaster(
             ok: false,
             status: response.status,
             meta: body?.meta,
+            code: typeof body?.error === "string" ? body.error : undefined,
             message: typeof body?.message === "string" ? body.message : `HTTP ${response.status}`,
         };
     }
@@ -385,16 +413,18 @@ export function mapTilesRoute(fileName: string): string {
 /**
  * Ask for a link to the map tiles of the output *fileName*, a raster or a
  * table of a raster collection's files, for an Autark map to draw; `part`
- * picks one out of a tuple, a list or a dict, as `fetchRaster`'s does. A table
- * that names an image a tile service holds is answered with that service's
- * address, given as it came. It never rejects: a request that got no answer is
- * a refusal of status 0. The link opens the image to whoever holds it, so
- * nothing here writes it to the console.
+ * picks one out of a tuple, a list or a dict, and `namedBy` tells a dashboard
+ * which output named a raster an Autark node handed on, as `fetchRaster`'s do.
+ * A table that names an image a tile service holds is answered with that
+ * service's address, given as it came. It never rejects: a request that got no
+ * answer is a refusal of status 0. The link opens the image to whoever holds
+ * it, so nothing here writes it to the console.
  */
 export async function mintMapTiles(
     fileName: string,
-    opts: { part: number | null; signal?: AbortSignal },
+    opts: { part: number | null; namedBy?: string; signal?: AbortSignal },
 ): Promise<MapTilesAnswer> {
+    const { part, namedBy } = opts;
     let status = 0;
     let body: any = null;
     try {
@@ -402,9 +432,10 @@ export async function mintMapTiles(
             method: "POST",
             headers: requestHeaders(getToken(), {
                 ...dashboardRunHeaders(fileName),
+                ...(namedBy ? dashboardRunHeaders(namedBy) : {}),
                 "Content-Type": "application/json",
             }),
-            body: JSON.stringify({ fileName, part: opts.part }),
+            body: JSON.stringify({ fileName, part, namedBy }),
             signal: opts.signal,
         });
         status = response.status;

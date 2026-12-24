@@ -21,7 +21,8 @@
  *  - On a dashboard a tile also draws again with new values of its own
  *    widgets, a viewer's controls (#1117): once per new set of values, never
  *    twice in one tick, and a value set while it draws or while a run goes is
- *    drawn after.
+ *    drawn after. It also tells its page whether it has drawn, and which of the
+ *    outputs it read name a raster that is gone (useDashboardRun).
  *  - An input or a value that lands while a draw only waits for the server,
  *    which prepares a map's tiles, is drawn at once, in that draw's place.
  *  - Only an Autark node, a package's too: it needs WebGPU; a data or compute
@@ -40,6 +41,8 @@ const mockSetOutput = jest.fn();
 let mockDashboardOn = false;
 // Why the dashboard's last run stopped short of the tiles (useDashboardRun).
 let mockDashboardStopped: string | null = null;
+// What a tile tells its page of its drawing (useDashboardRun).
+const mockDashboardDrawn = jest.fn();
 let mockFlowEdges: any[] = [];
 let mockIsRunActive = false;
 let mockServerRunActive = false;
@@ -139,6 +142,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     signalNodeExecDone: () => {},
     dashboardOn: mockDashboardOn,
     dashboardStopped: mockDashboardStopped,
+    dashboardDrawn: (...args: unknown[]) => mockDashboardDrawn(...args),
     edges: mockFlowEdges,
     isRunActive: mockIsRunActive,
     serverRunActive: mockServerRunActive,
@@ -638,6 +642,72 @@ describe.each([
       expect(mockSendCode).toHaveBeenCalledTimes(1);
     });
   });
+
+  // The page asks for a raster that is gone to be made again once every tile
+  // has drawn (useDashboardRun), which each tells it.
+  describe("what a dashboard's tile tells its page of its drawing", () => {
+    const tile = (extra: Record<string, unknown> = {}) =>
+      node({ defaultCode: spec, input: INPUT_A, dashboardPinned: true, ...extra });
+    const EXEC = { output: { code: "exec", content: "" } };
+    const ended = (output: Record<string, unknown> = {}) => ({ output: { code: "success", content: "", ...output } });
+    const tells = (gone: string[] | null) => expect(mockDashboardDrawn).toHaveBeenLastCalledWith("n1", gone);
+    beforeEach(() => {
+      mockDashboardOn = true;
+      wire();
+    });
+
+    test("that it has yet to draw, then which outputs it read name a raster that is gone", async () => {
+      const utils = await open(tile());
+      tells(null);
+      await next(utils, tile(EXEC));
+      tells(null);
+
+      await next(utils, tile(ended({ gone: ["art_a"] })));
+
+      tells(["art_a"]);
+    });
+
+    test("none once it has drawn all it read, or cannot draw for another reason", async () => {
+      const utils = await open(tile());
+      await next(utils, tile(EXEC));
+      await next(utils, tile(ended()));
+      tells([]);
+
+      await next(utils, tile(EXEC));
+      tells(null);
+      await next(utils, tile(ended({ code: "error", content: "why it cannot be drawn" })));
+      tells([]);
+    });
+
+    test("that it has yet to draw, while the input that came during its drawing waits", async () => {
+      const utils = await open(tile());
+      await next(utils, tile({ input: INPUT_B, ...EXEC }));
+
+      await next(utils, tile({ input: INPUT_B, ...ended({ gone: ["art_a"] }) }));
+
+      expect(mockSendCode).toHaveBeenCalledTimes(2);
+      tells(null);
+    });
+
+    test("that it has yet to draw, while it shows only the outcome its load brought", async () => {
+      await open(tile({ input: "", ...ended() }));
+
+      tells(null);
+    });
+
+    test("nothing when it is not pinned, nor on a canvas", async () => {
+      const drawn = async (extra: Record<string, unknown>) => {
+        const utils = await open(tile(extra));
+        await next(utils, tile({ ...extra, ...EXEC }));
+        await next(utils, tile({ ...extra, ...ended({ gone: ["art_a"] }) }));
+      };
+      await drawn({ dashboardPinned: false });
+      mockDashboardOn = false;
+      await drawn({});
+
+      expect(mockDashboardDrawn).not.toHaveBeenCalled();
+    });
+  });
 });
 
 describe.each([
@@ -885,6 +955,46 @@ describe.each([
     await act(async () => { answer({ supported: true }); });
 
     expect(mockSendCode).toHaveBeenCalledTimes(2);
+  });
+
+  test("a tile's new input has yet to draw as soon as it comes, while WebGPU's answer is out", async () => {
+    // Told only as the drawing began, its page could start a run in between,
+    // which would hold that drawing back (useDashboardRun).
+    mockDashboardOn = true;
+    mockFlowEdges = [{ id: "e", source: "up", target: "n1" }];
+    const tile = (extra: Record<string, unknown> = {}) =>
+      data(type, { code: MAP_SPEC, defaultCode: MAP_SPEC, input: INPUT_A, dashboardPinned: true, ...extra });
+    const drew = { output: { code: "success", content: "" } };
+    const utils = await mount(tile());
+    await settle();
+    await rerenderWith(utils, tile({ output: { code: "exec", content: "" } }));
+    await rerenderWith(utils, tile(drew));
+    expect(mockDashboardDrawn).toHaveBeenLastCalledWith("n1", []);
+
+    mockWebGpuAnswer = new Promise(() => undefined);
+    await rerenderWith(utils, tile({ ...drew, input: INPUT_B }));
+
+    expect(mockSendCode).toHaveBeenCalledTimes(1);
+    expect(mockDashboardDrawn).toHaveBeenLastCalledWith("n1", null);
+  });
+
+  test("a pinned map with no input tells its page of its drawing too, and a pinned data step has none", async () => {
+    mockDashboardOn = true;
+    const pinned = (spec: string, extra: Record<string, unknown> = {}) =>
+      data(type, { code: spec, defaultCode: spec, dashboardPinned: true, ...extra });
+    const drawnOnce = async (spec: string) => {
+      const utils = await mount(pinned(spec));
+      await settle();
+      await rerenderWith(utils, pinned(spec, { output: { code: "exec", content: "" } }));
+      await rerenderWith(utils, pinned(spec, { output: { code: "success", content: "" } }));
+    };
+    await drawnOnce(DATA_SPEC);
+    expect(mockDashboardDrawn).not.toHaveBeenCalled();
+
+    await drawnOnce(MAP_SPEC);
+
+    expect(mockDashboardDrawn).toHaveBeenCalledWith("n1", null);
+    expect(mockDashboardDrawn).toHaveBeenLastCalledWith("n1", []);
   });
 });
 

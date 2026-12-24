@@ -4,7 +4,8 @@ None of these routes needs a sign-in, as the dashboard payload's does not:
 whoever can open a dashboard may change its pinned controls. A run is followed
 with the token its start answered, sent in ``RUN_TOKEN_HEADER``. Its outputs
 are read through the routes below, which name only what the dashboard's kept
-outputs hold.
+outputs hold, and the rasters that reach its cards through an Autark node
+(``projects/handed_on_rasters.py``).
 """
 from __future__ import annotations
 
@@ -64,13 +65,15 @@ def _refuse_a_page_opened_as_another(project_id: str) -> None:
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/runs", methods=["POST"])
 def start(project_id: str):
-    """``{values: {nodeId: {widget: value}}, browserOutputs?}``: run the
-    dashboard with those values, or join the run of them already going. 202
-    with the run and its token, or 200 with no run when nothing needs to run.
-    ``browserOutputs`` (``{nodeId: path}``) are the page's results of the
-    steps a run left to it, under that run's token. A start whose page was
-    opened under another sign-in is refused before anything of the run is made
-    (:func:`_refuse_a_page_opened_as_another`)."""
+    """``{values: {nodeId: {widget: value}}, browserOutputs?, again?}``: run
+    the dashboard with those values, or join the run of them already going.
+    202 with the run and its token, or 200 with no run when nothing needs to
+    run. ``browserOutputs`` (``{nodeId: path}``) are the page's results of the
+    steps a run left to it, under that run's token. ``again`` (``[path]``) are
+    the saved outputs its maps were told name a raster that is gone, to be
+    made again where that is so (``projects/handed_on_rasters.to_make_again``).
+    A start whose page was opened under another sign-in is refused before
+    anything of the run is made (:func:`_refuse_a_page_opened_as_another`)."""
     body = request.get_json(silent=True) or {}
     values = body.get("values", {})
     if not isinstance(values, dict):
@@ -79,7 +82,7 @@ def start(project_id: str):
         _refuse_a_page_opened_as_another(project_id)
         started = viewer.start_viewer_run(
             project_id, values, address=request.remote_addr or "",
-            token=_token(), browser_outputs=body.get("browserOutputs"),
+            token=_token(), browser_outputs=body.get("browserOutputs"), again=body.get("again"),
         )
     except RunError as exc:
         return _error(exc)
@@ -171,23 +174,43 @@ def get_output_preview(project_id: str):
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/outputs/raster", methods=["GET"])
 def get_output_raster(project_id: str):
-    """``/raster`` for a raster a viewer's run made on this dashboard."""
+    """``/raster`` for a raster a viewer's run made on this dashboard. For any
+    other, a Python node's raster that the output ``namedBy``, which a card of
+    this dashboard reads, names on its way to the card
+    (``projects/handed_on_rasters.of_a_card``), or ``{error, message}``: the
+    code and the reason it is not given."""
     from utk_curio.backend.app.api.routes import relay_raster
+    from utk_curio.backend.app.projects import handed_on_rasters, output_reads
 
     entry, error = _kept(project_id)
-    return error or relay_raster(
-        request.args["fileName"], entry.session_id,
-        account=_reader_of(project_id, entry), owners=kept.read_owners(entry),
+    named_by = request.args.get("namedBy")
+    if entry is not None or error[1] != 404 or not named_by:
+        return error or relay_raster(
+            request.args["fileName"], entry.session_id,
+            account=_reader_of(project_id, entry), owners=kept.read_owners(entry),
+        )
+    try:
+        _named, output = handed_on_rasters.of_a_card(
+            project_id, named_by, request.args["fileName"], request.args.get("part", type=int), token=_token(),
+        )
+    except handed_on_rasters.NotHandedOn as why:
+        return jsonify({"error": why.code, "message": str(why)}), why.status
+    read = output_reads.card_read(output)
+    return relay_raster(
+        output.file_name, read.session, read.saved_path,
+        account=output_reads.card_reader(output), owners=read.owners,
     )
 
 
 @dashboard_runs_bp.route("/api/projects/<project_id>/dashboard/map-tiles", methods=["POST"])
 def link_map_tiles(project_id: str):
-    """``{fileName, part}``: a link to the map tiles of a raster, or of a
-    table of a raster collection's files, that a card of this dashboard reads,
-    one of the dataflow's saved outputs or what a viewer's run made
-    (``projects/map_tiles.linked`` says what it answers). Its tiles are read
-    at ``/api/projects/<id>/map-tiles/<z>/<x>/<y>``, as a canvas's are."""
+    """``{fileName, part, namedBy}``: a link to the map tiles of a raster, or
+    of a table of a raster collection's files, that a card of this dashboard
+    reads, one of the dataflow's saved outputs or what a viewer's run made; or
+    of a raster that the output ``namedBy``, which a card reads, names, as
+    ``/dashboard/outputs/raster`` gives it (``projects/map_tiles.linked`` says
+    what it answers). Its tiles are read at
+    ``/api/projects/<id>/map-tiles/<z>/<x>/<y>``, as a canvas's are."""
     from utk_curio.backend.app.projects import map_tiles
 
     return map_tiles.linked(lambda asked: map_tiles.on_a_dashboard(project_id, asked, token=_token()))

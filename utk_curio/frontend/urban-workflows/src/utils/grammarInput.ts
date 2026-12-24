@@ -31,10 +31,12 @@ export type FrameType = "dataframe" | "geodataframe" | "raster";
 /**
  * Where a raster frame's raster is: an artifact (a Python node's rasterio
  * dataset, `part` naming its place in a tuple), or the envelope an upstream
- * Autark node handed on (utils/raster/rasterWire).
+ * Autark node handed on (utils/raster/rasterWire). `namedBy` is the stored
+ * output that named the artifact, when that is another one: an Autark node's,
+ * which handed the raster on.
  */
 export type RasterPayload =
-  | { artifact: string; part?: number }
+  | { artifact: string; part?: number; namedBy?: string }
   | { envelope: any };
 
 export type GrammarFrame = {
@@ -237,7 +239,8 @@ const rasterElements = new WeakMap<object, any>();
 /**
  * The element the raster of *payload* came in, which a node that hands a
  * raster on as it came hands on (adapters/node/autkHandOn): an Autark node's
- * envelope, or a Python node's raster by its artifact and its place there.
+ * envelope, or a Python node's raster by its artifact and its place there,
+ * never by the output that named it (`namedBy`).
  */
 export function rasterAsItCame(payload: RasterPayload): any {
   if ("envelope" in payload) return payload.envelope;
@@ -269,11 +272,24 @@ function rasterFrameOf(
 }
 
 /**
+ * Which stored output named *artifact*, where the raster *item* is read, when
+ * that is another one (`RasterPayload`'s `namedBy`): *source*, the one the
+ * value it came in was read from, else the one a Data Pool says of the raster
+ * (utils/inputTabs).
+ */
+export function namedByAnother(artifact: string, item: any, source?: string): { namedBy?: string } {
+  const namedBy = source ?? (typeof item.namedBy === "string" ? item.namedBy : undefined);
+  return namedBy && namedBy !== artifact ? { namedBy } : {};
+}
+
+/**
  * The frame for a `{dataType: "raster"}` value: the collection it holds, or,
  * for a Python raster (its data is the file's path), the artifact `source`
  * that holds it, with `part` its place in a tuple or a list, and what the
- * sandbox read of it. A raster a Data Pool took out of an artifact names that
- * artifact and its part there itself (`artifact`, `part`; hook/useTableData).
+ * sandbox read of it. A raster a Data Pool took out of an artifact, or one an
+ * Autark node handed on, names that artifact and its part there itself
+ * (`artifact`, `part`; hook/useTableData), and its payload keeps the output
+ * that named it (`namedByAnother`).
  * Null when rasters are not read or there is nothing to say where it is.
  */
 function rasterFrame(
@@ -290,8 +306,11 @@ function rasterFrame(
   const artifact = named ? item.artifact : opts.source;
   if (typeof item.data === "string" && artifact) {
     const part = named ? (isCount(item.part) ? item.part : undefined) : place.part;
-    const payload: RasterPayload = part == null ? { artifact } : { artifact, part };
-    rasterElements.set(payload, { ...item, artifact, ...(part == null ? {} : { part }) });
+    const at = part == null ? { artifact } : { artifact, part };
+    const payload: RasterPayload = { ...at, ...namedByAnother(artifact, item, opts.source) };
+    // What a Data Pool says of where it read the raster is no part of it.
+    const { namedBy: _namedBy, filename: _filename, ...element } = item;
+    rasterElements.set(payload, { ...element, ...at });
     return rasterFrameOf(payload, name, place, item.meta);
   }
   return null;
@@ -336,10 +355,11 @@ function readFrom(source: string | undefined, frames: GrammarFrame[]): GrammarFr
 
 /**
  * Where what *frame* holds is stored: its artifact, and its place there when
- * the artifact is a tuple, a list or a dict of several. Null for a table or a
- * raster the browser holds alone, as one an Autark node made.
+ * the artifact is a tuple, a list or a dict of several; for a raster an Autark
+ * node handed on, also the output that named it (`RasterPayload`). Null for a
+ * table or a raster the browser holds alone, as one an Autark node made.
  */
-export function storedPlaceOf(frame: GrammarFrame): { artifact: string; part?: number } | null {
+export function storedPlaceOf(frame: GrammarFrame): { artifact: string; part?: number; namedBy?: string } | null {
   if (frame.dataType !== "raster") return storedPlaces.get(frame.payload) ?? null;
   return "artifact" in frame.payload ? frame.payload : null;
 }
@@ -366,7 +386,8 @@ function asFeatureCollection(value: any): any | null {
  * `refs` for the caller to fetch.
  *
  * With `rasters`, a raster becomes a frame too; `source` is the artifact the
- * payload was read from, which is where a Python raster in it is loaded from.
+ * payload was read from, which is where a Python raster in it is loaded from,
+ * unless the raster names another, and then what named it (`namedBy`).
  * With `values`, a bundle item that is a value comes back in `values`, as the
  * plain value it holds.
  */

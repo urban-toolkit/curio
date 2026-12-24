@@ -1004,19 +1004,23 @@ def artifact_meta():
 @require_sandbox_token
 @holds_duckdb
 def artifacts_wraps():
-    """``{"wraps": [names]}``: the outputs ``fileName`` names when it holds a
-    persisted ``outputs`` wrapper, which a run whose input it is reads too;
-    empty for any other artifact, or none; null for a wrapper whose JSON is
-    refused, which it cannot describe. With no row, the saved output's own
-    file ``savedPath`` names, which a run reads in its place
-    (``staging.outputs_wrapper_names``). The backend asks before it decides
-    a run's session and the sessions it names for the run's inputs."""
-    from utk_curio.sandbox.util.staging import outputs_wrapper_names
+    """``{"wraps": [names], "rasters": [[name, part]]}``: the outputs
+    ``fileName`` names when it holds a persisted ``outputs`` wrapper.
+    ``wraps``, those a run whose input it is reads too, which the backend
+    asks before it decides a run's session and the sessions it names for the
+    run's inputs; ``rasters``, the output each Python node's raster it holds
+    was read from, with its part there, which the backend asks for a
+    dashboard's map. Both empty for any other artifact, or none; null for a
+    wrapper whose JSON is refused, which it cannot describe. Read under the
+    session the request names (:func:`_read_session`), or under none; with no
+    row that may be read so, the saved output's own file ``savedPath`` names,
+    which a run reads in its place (``staging.outputs_it_names``)."""
+    from utk_curio.sandbox.util.staging import outputs_it_names
 
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
-    return jsonify({'wraps': outputs_wrapper_names(art_id, request.args.get('savedPath') or None)})
+    return jsonify(outputs_it_names(art_id, request.args.get('savedPath') or None, session_id=_read_session()))
 
 
 #: The most sessions one call to the routes below names.

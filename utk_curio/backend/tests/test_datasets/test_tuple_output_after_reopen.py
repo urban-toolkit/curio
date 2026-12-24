@@ -9,8 +9,9 @@ the output as a bundle: ``data/bundle.json`` and a file per value under
 store refuses reads the saved output in place, from the file the backend names
 for it (``projects/storage.saved_output_file``, handed over as ``savedPath``
 or ``saved_paths``): ``/get``, a Python node's inputs in process, the staging
-of an isolated node's input (``staging.stage_input``) and ``/raster``. Nothing
-is copied into the shared data directory, and nothing reads a copy there.
+of an isolated node's input (``staging.stage_input``) and ``/raster``, and the
+page a dashboard is built into through both routes. Nothing is copied into the
+shared data directory, and nothing reads a copy there.
 
 A copy of a tuple once held the bundle's ``bundle.json`` alone, so after a
 reopen under a new sign-in each of them read the bundle's description, a dict,
@@ -25,6 +26,7 @@ their order, and not as a tuple of its parts.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import shutil
@@ -90,14 +92,15 @@ def _earlier_sign_in(token) -> str:
     return EARLIER
 
 
-def _save(client, token, *outputs) -> str:
-    """A dataflow saved with *outputs*: the save installs each one. The
-    canvas sends it in the sign-in that ran the nodes, the only one of the
-    account that may read what they made."""
+def _save(client, token, *outputs, **changed) -> str:
+    """A dataflow saved with *outputs*: the save installs each one, and saves
+    what else of the dataflow *changed*, its ``spec``. The canvas sends it in
+    the sign-in that ran the nodes, the only one of the account that may read
+    what they made."""
     project_id = create_project(client, token, name="Tuple after a reopen")
     saved = client.put(
         f"/api/projects/{project_id}",
-        data=json.dumps({"outputs": list(outputs)}),
+        data=json.dumps({"outputs": list(outputs), **changed}),
         headers=auth_headers(_earlier_sign_in(token)),
     )
     assert saved.status_code == 200, saved.get_data(as_text=True)
@@ -429,6 +432,54 @@ def test_the_raster_route_serves_a_raster_part_after_a_reopen(client, user_and_t
     assert (meta["width"], meta["height"], meta["crs"]) == (40, 30, "EPSG:32616")
     with MemoryFile(response.get_data()) as memory, memory.open() as served:
         _assert_same_raster(served, expected[RASTER_PART])
+
+
+def _write_again(returned: Path) -> None:
+    """The node's file *returned* as a later run of its code leaves it: a
+    raster of the same size, each cell 7 more, in a new file of that name."""
+    import rasterio
+
+    later = returned.with_name("later.tif")
+    with rasterio.open(returned) as earlier, rasterio.open(later, "w", **earlier.profile) as target:
+        target.write(earlier.read() + 7)
+    os.replace(later, returned)
+
+
+def test_a_dashboards_page_holds_the_raster_of_the_saved_tuple(client, user_and_token, tmp_path, monkeypatch):
+    """A dashboard's page reads the saved tuple from its own file, its rows
+    and its raster alike. The store's row is another session's, and names the
+    file the node has written again since the save."""
+    from rasterio.io import MemoryFile
+
+    from utk_curio.backend.tests._support import sandbox_reads
+    from utk_curio.common.kept_sessions import is_kept_session
+
+    _user, token = user_and_token
+    art_id, expected, returned = _every_kind_of_part(tmp_path)
+    layer = {"dataRef": f"input_{RASTER_PART}", "getFnv": "band_1"}
+    project_id = _save(client, token, _output(PARTS_NODE, art_id, "outputs"), spec={"dataflow": {
+        "name": "Tuple on a dashboard",
+        "nodes": [
+            {"id": PARTS_NODE, "type": "curio.builtin/python-computation", "x": 0, "y": 0},
+            {"id": "map", "type": "curio.builtin/autk-grammar", "x": 300, "y": 0, "dashboardPinned": True,
+             "content": json.dumps({"map": {"layerRefs": [layer]}})},
+        ],
+        "edges": [{"id": "parts-map", "source": PARTS_NODE, "target": "map"}],
+    }})
+    _write_again(returned)
+    asked = sandbox_reads.every_call_answered_here(monkeypatch)
+
+    answer = client.get(f"/api/projects/{project_id}/dashboard")
+
+    assert answer.status_code == 200, answer.get_data(as_text=True)
+    [raster] = answer.get_json()["rasters"]
+    assert (raster["filename"], raster["part"], raster["status"]) == (art_id, RASTER_PART, 200), raster
+    with MemoryFile(base64.b64decode(raster["geotiff"])) as memory, memory.open() as served:
+        _assert_same_raster(served, expected[RASTER_PART])
+    assert [read.path for read in asked] == ["/get", "/raster"]
+    sessions = {read.session for read in asked}
+    assert len(sessions) == 2 and not sessions & {None, EARLIER, token}, sessions
+    assert not any(is_kept_session(session) for session in sessions), sessions
 
 
 # -- a list or a dict of frames ----------------------------------------------

@@ -3050,8 +3050,14 @@ the page opens. A node there whose last result **Run All** would show again
   and videos a Simple View tile shows come from the server, to a viewer with no account
   too: the page reads each through a link to that one file, and no other file of yours.
   So do the [map tiles](#large-rasters-as-map-tiles) of a large raster, through a link to
-  that image alone. An [endpoint's map tiles](#map-tiles-from-an-endpoint) come straight
-  from its service. Only its owner edits its layout.
+  that image alone. A Python node's raster that reaches a map through an Autark node that
+  loads or computes comes from the server too, so that raster does not draw while the
+  server is unreachable. When the dataflow no longer has that raster, as a copy of a
+  dataflow may not, the page first draws what it has, then runs those nodes again and
+  draws the raster too. With a chart on the page that reads the same Autark node, nothing
+  runs and the chart keeps its saved rows: the map goes without the raster until you run
+  the nodes on the canvas and save. An [endpoint's map tiles](#map-tiles-from-an-endpoint)
+  come straight from its service. Only its owner edits its layout.
 
 Two dashboards cannot be served this way: one whose data is too large to travel with the
 page (25 MB), and one with a pinned Autark tile that loads its own data. Opening either
@@ -3061,7 +3067,9 @@ shows why, naming the nodes to change, and draws nothing. For the second, move t
 A pinned Autark map draws in the viewer's browser, so it needs WebGPU there. A map over a
 raster draws too: the raster travels with the page, and its size counts toward the 25 MB.
 A raster the dashboard draws only as [map tiles](#large-rasters-as-map-tiles) stays on the
-server, outside that limit. A code node's console output does not show on a dashboard.
+server, outside that limit, and so does a Python node's raster that reaches the map
+through an Autark node that loads or computes. A code node's console output does not show
+on a dashboard.
 
 ## Finding a dataflow
 

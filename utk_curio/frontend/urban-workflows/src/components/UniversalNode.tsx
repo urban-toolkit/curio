@@ -217,7 +217,10 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const showLoading = behavior.showLoading ?? false;
   const playDisabledByTemplate = behavior.disablePlay ?? adapter.container.disablePlay ?? false;
 
-  const { signalNodeExecDone, dashboardOn, dashboardStopped, projectId, edges: flowEdges, isRunActive, serverRunActive, nodes: flowNodes, viewerMode } = useFlowContext();
+  const {
+    signalNodeExecDone, dashboardOn, dashboardStopped, dashboardDrawn, projectId, edges: flowEdges, isRunActive, serverRunActive,
+    nodes: flowNodes, viewerMode,
+  } = useFlowContext();
   // In the notebook view the node is a cell: the page's width and as tall as
   // its content, its dots on the right edge where the bar draws its
   // connections, no cardinality markers.
@@ -400,6 +403,21 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const drawing = output?.code === "exec" && !nodeState.output?.waits;
   const drawingRef = useRef(drawing);
   drawingRef.current = drawing;
+  // A dashboard's tile that draws tells its page once it has drawn, or said
+  // why it cannot, which of the outputs it read name a raster that is gone,
+  // and null while it has yet to: the page has such a raster made again once
+  // every tile has drawn (useDashboardRun). A chart, and a map nobody has
+  // written, draw from an input alone. This effect comes before those that
+  // draw, so a tile that ends one drawing and begins another has yet to.
+  const tileDraws = !!dashboardOn && !!data.dashboardPinned && !disablePlay && (vegaChart || autarkNode)
+    && (vegaChart || writtenSpecIsEmpty ? connected : classifyAutkSpecString(data.defaultCode) === "render");
+  const hasBegunRef = useRef(false);
+  useEffect(() => {
+    if (!tileDraws) return;
+    if (output?.code === "exec") hasBegunRef.current = true;
+    const ended = hasBegunRef.current && (output?.code === "success" || output?.code === "error");
+    dashboardDrawn?.(data.nodeId, ended ? nodeState.output?.gone ?? [] : null);
+  }, [tileDraws, output]);
   /**
    * Draw the node as a Play does, from its input and its widgets' values as
    * they stand.
@@ -420,6 +438,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
    */
   const draw = () => {
     const seq = ++drawSeqRef.current;
+    if (tileDraws) dashboardDrawn?.(data.nodeId, null);
     const code = nodeState.code;
     // The input and values a draw goes with count as drawn once it goes. One
     // the probe's answer turns back (a run started, or the node is drawing)

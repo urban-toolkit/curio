@@ -326,6 +326,17 @@ def _sandbox_serving_a_raster(monkeypatch, raster_reply):
     return asked
 
 
+def _assert_each_reads_alone(asked, sign_in):
+    """Each read of *asked* names a session, one of its own: not *sign_in*,
+    no kept run's, and no other read's."""
+    from utk_curio.common.kept_sessions import is_kept_session
+
+    sessions = [params.get("sessionId") for _path, params in asked]
+    assert sessions and all(isinstance(session, str) and session for session in sessions), sessions
+    assert len(set(sessions)) == len(sessions), "two reads share a session"
+    assert sign_in not in sessions and not any(is_kept_session(session) for session in sessions), sessions
+
+
 def test_a_raster_behind_a_pinned_map_travels_as_its_geotiff(
     client, user_and_token, tmp_curio, monkeypatch
 ):
@@ -348,20 +359,22 @@ def test_a_raster_behind_a_pinned_map_travels_as_its_geotiff(
     assert raster["meta"] == RASTER_META
     assert base64.b64decode(raster["geotiff"]) == geotiff
     # Asked as the editor's map asks: by name, for no more than a map loads.
-    # No session: the sandbox reads the saved output's own file, which the
-    # backend names when the dataflow records one (see the test below).
+    # Under a session of its own: the sandbox reads the saved output's own
+    # file, which the backend names when the dataflow records one (see the
+    # test below).
     [params] = [params for path, params in asked if path == "/raster"]
     assert params["fileName"] == "r_output"
     assert int(params["maxCells"]) == 4096 * 4096 and int(params["maxSide"]) == 8192
-    assert "part" not in params and "sessionId" not in params
+    assert "part" not in params
+    _assert_each_reads_alone(asked, token)
 
 
 def test_each_saved_output_is_read_from_the_file_its_owners_store_holds(
     client, user_and_token, tmp_curio, monkeypatch, tmp_path,
 ):
-    # Nothing copies a saved output where a read with no session would find it
-    # by name, so the page's builder names the sandbox the file the dataflow's
-    # owner's Data Catalog keeps, for the envelope and for the raster alike.
+    # The page's builder names the sandbox the file the dataflow's owner's Data
+    # Catalog keeps, for the envelope and for the raster alike, each read under
+    # a session of its own, so that file is what is read.
     from utk_curio.backend.app.projects.storage import SavedOutputFile
 
     _, token = user_and_token
@@ -381,7 +394,7 @@ def test_each_saved_output_is_read_from_the_file_its_owners_store_holds(
     assert [(path, params.get("savedPath")) for path, params in asked] == [
         ("/get", str(held)), ("/raster", str(held)),
     ]
-    assert all("sessionId" not in params for _path, params in asked)
+    _assert_each_reads_alone(asked, token)
 
 
 def test_a_raster_too_large_for_a_map_travels_as_the_editors_refusal(

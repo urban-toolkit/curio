@@ -18,10 +18,14 @@ import {
   autkTableName, documentTableRefs, isAllItsInputBrings, madeTables, namesOf, ownTableNames, readAutkInput, sectionInputRefs,
 } from "./autkInput";
 import { sandboxArtifactId } from "./flowOutputRef";
-import { storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
+import { namedByAnother, storedPlaceOf, type GrammarFrame, type GrammarInput } from "./grammarInput";
 
-/** A stored output, for a page to name to the server: its artifact, and its place there when that holds several. */
-export type StoredOutput = { fileName: string; part: number | null };
+/**
+ * A stored output, for a page to name to the server: its artifact, its place
+ * there when that holds several, and, for a raster an Autark node handed on,
+ * the output that named it (utils/grammarInput `RasterPayload`).
+ */
+export type StoredOutput = { fileName: string; part: number | null; namedBy?: string };
 
 /** The outputs that are one table or one raster, which their references say. */
 const ONE_OUTPUT = new Set(["dataframe", "geodataframe", "raster"]);
@@ -34,6 +38,18 @@ function circlesOf(input: any): any[] {
 }
 
 /**
+ * The place in *circles* of the one *name* names, as `frameNamed` finds it
+ * among what they hold: the layer or raster of that name, as a Data Pool hands
+ * on an Autark node's, else what the circle of that number brings. An item
+ * that names its own output is known by its circle alone. -1 for none.
+ */
+function circleNamed(circles: readonly any[], name: string): number {
+  const inputs = circles.map((_, circle) => inputTableName(circle));
+  const tables = circles.map((item, circle) => (sandboxArtifactId(item) === null && item?.layerName) || inputs[circle]);
+  return tables.includes(name) ? tables.indexOf(name) : inputs.indexOf(name);
+}
+
+/**
  * The stored output *item* names by itself, when it is a table or a raster.
  * Null for one that must be read first, such as a tuple, and for one the
  * browser holds alone: a raster an Autark node made, or a table with no
@@ -43,7 +59,8 @@ function outputNamedBy(item: any): StoredOutput | null {
   if (!isOneOutput(item)) return null;
   // A Python node's raster a Data Pool hands on names its artifact and its place there.
   if (typeof item.artifact === "string" && item.artifact) {
-    return { fileName: item.artifact, part: Number.isInteger(item.part) ? item.part : null };
+    const part = Number.isInteger(item.part) ? item.part : null;
+    return { fileName: item.artifact, part, ...namedByAnother(item.artifact, item) };
   }
   if (item.dataType === "raster" && item.data !== null && typeof item.data === "object") return null;
   const fileName = sandboxArtifactId(item);
@@ -108,9 +125,9 @@ export async function mapTiledOutputs(
   let frames: GrammarFrame[] | null = holdsThem ? (await read(input)).frames : null;
   for (const name of names) {
     if (!holdsThem) {
-      const inputs = circles.map((_, circle) => inputTableName(circle));
-      if (!inputs.includes(name)) return { outputs, problem: autkMapTilesProblem(spec, inputs) };
-      const named = outputNamedBy(circles[inputs.indexOf(name)]);
+      const circle = circleNamed(circles, name);
+      if (circle < 0) return { outputs, problem: autkMapTilesProblem(spec, circles.map((_, at) => inputTableName(at))) };
+      const named = outputNamedBy(circles[circle]);
       if (named) {
         outputs.set(name, named);
         continue;
@@ -121,7 +138,8 @@ export async function mapTiledOutputs(
     if (frame) {
       const stored = storedPlaceOf(frame);
       if (!stored) return { outputs, problem: onlyInTheBrowser(name, frame.dataType === "raster") };
-      outputs.set(name, { fileName: stored.artifact, part: stored.part ?? null });
+      const { artifact: fileName, part = null, namedBy } = stored;
+      outputs.set(name, { fileName, part, ...(namedBy ? { namedBy } : {}) });
       continue;
     }
     const layers = frames.filter(({ circle }) => inputTableName(circle) === name).map(autkTableName);
@@ -151,10 +169,11 @@ function tablesRead(spec: any): Set<string> {
  * (`mapTiledFrames`).
  */
 export function withoutMapTiled(input: any, spec: any): any {
-  const only = new Set(autkMapTilesOnly(spec));
-  if (only.size === 0 || input === null || typeof input !== "object") return input;
+  const only = autkMapTilesOnly(spec);
+  if (only.length === 0 || input === null || typeof input !== "object") return input;
   const circles = circlesOf(input);
-  const kept = circles.map((item, circle) => (only.has(inputTableName(circle)) && isOneOutput(item) ? null : item));
+  const tiled = new Set(only.map((name) => circleNamed(circles, name)));
+  const kept = circles.map((item, circle) => (tiled.has(circle) && isOneOutput(item) ? null : item));
   if (kept.every((item, circle) => item === circles[circle])) return input;
   if (kept.every((item) => item === null)) return null;
   return { ...input, data: kept };

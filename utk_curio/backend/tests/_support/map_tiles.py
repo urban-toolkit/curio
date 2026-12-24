@@ -7,8 +7,10 @@
 as the sandbox does: an output is found by its saved file, or by its name in
 the session that made it, and is not there for anyone else. A table of raster
 files answers the ids of its collections before any of them is named to it,
-and refuses one it is not given. Every opening and every tile it is asked is
-kept, for a test to say what reached it and what did not.
+and refuses one it is not given. For a test that asks, it also tells which
+rasters of other outputs an output names (:func:`tells_what_outputs_name`).
+Every opening and every tile it is asked is kept, for a test to say what
+reached it and what did not.
 """
 from __future__ import annotations
 
@@ -59,13 +61,16 @@ class Output:
     of the raster collections it names. *one_file* is false for a raster that
     reads other files than its own, as a VRT does; *state* is ``ready`` or
     ``preparing``; *refusal*, ``(status, code, words)``, is what opening it
-    answers instead."""
+    answers instead. *rasters* are the rasters of other outputs it names, each
+    ``(output, part)``, as what an Autark node hands on does
+    (:func:`tells_what_outputs_name`)."""
 
     name: str
     collections: tuple = ()
     one_file: bool = True
     state: str = "ready"
     refusal: Optional[tuple] = None
+    rasters: tuple = ()
 
 
 class Reply:
@@ -140,7 +145,16 @@ class Sandbox:
             url=url, session=headers.get(SESSION_HEADER), account=headers.get(ACCOUNT_HEADER),
             params=dict(asked.get("params") or {}),
         ))
+        if url.endswith("/artifacts/wraps"):
+            params, session = self.reads[-1].params, self.reads[-1].session
+            output = self._held(params.get("savedPath"), session, params["fileName"])
+            return Reply(200, {"wraps": [], "rasters": list(output.rasters) if output is not None else []})
         return refused(404, "not-found", "not one of the map tiles' routes")
+
+    def _held(self, saved_path, session, file_name) -> Optional[Output]:
+        """The output a read finds: by its saved file, or by its name in the
+        session that made it."""
+        return self.saved.get(saved_path) or self.made.get((session, file_name))
 
     def _next(self) -> Optional[Reply]:
         if not self.answers:
@@ -151,7 +165,7 @@ class Sandbox:
         return answer
 
     def _opened(self, opening) -> Reply:
-        output = self.saved.get(opening.savedPath) or self.made.get((opening.session, opening.fileName))
+        output = self._held(opening.savedPath, opening.session, opening.fileName)
         if output is None:
             return refused(404, "not-found", NOT_THERE)
         if output.refusal is not None:
@@ -191,6 +205,17 @@ def stand_in(monkeypatch) -> Sandbox:
     return sandbox
 
 
+def tells_what_outputs_name(monkeypatch, sandbox: Sandbox) -> None:
+    """Have *sandbox* answer which rasters of other outputs an output names
+    (``Output.rasters``) too, asked over HTTP, as a backend that does not own
+    the store asks it (``datasets/infrastructure/sandbox_artifacts.py``)."""
+    from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
+    from utk_curio.sandbox.util import db as store
+
+    monkeypatch.setattr(store, "_writer_process", False)
+    monkeypatch.setattr(sandbox_artifacts, "_session", sandbox)
+
+
 class Clock:
     """The clock the links' checks are remembered by and their requests
     counted by, which stands still until a test moves it."""
@@ -211,11 +236,11 @@ def auth(token: Optional[str]) -> dict:
     return {"Content-Type": "application/json", **signed_in}
 
 
-def ask(client, route: str, file_name: str, *, token: Optional[str] = None, part=None, headers=None):
-    """The answer of the link route *route* for the output *file_name*."""
-    return client.post(
-        route, data=json.dumps({"fileName": file_name, "part": part}), headers={**auth(token), **(headers or {})},
-    )
+def ask(client, route: str, file_name: str, *, token: Optional[str] = None, part=None, named_by=None, headers=None):
+    """The answer of the link route *route* for the output *file_name*, which
+    the output *named_by* named, when it is a raster an Autark node handed on."""
+    body = {"fileName": file_name, "part": part, **({} if named_by is None else {"namedBy": named_by})}
+    return client.post(route, data=json.dumps(body), headers={**auth(token), **(headers or {})})
 
 
 def link(client, route: str, file_name: str, **asked) -> dict:

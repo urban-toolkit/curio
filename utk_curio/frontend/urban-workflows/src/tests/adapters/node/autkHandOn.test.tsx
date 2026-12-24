@@ -120,6 +120,7 @@ import {
   grammarRuns,
   heldDraws,
   inputsByPath,
+  markNodeErrored,
   resetAutkNodeMocks,
   showToast,
 } from '../../_support/autkNodeMocks';
@@ -729,6 +730,26 @@ describe("on a viewer's dashboard page", () => {
 
     expect(node.lastOutput()).toEqual(expect.objectContaining({ code: 'success' }));
     expect(interpretCode).not.toHaveBeenCalled();
+    expect(mockKeepStep).not.toHaveBeenCalled();
+  });
+
+  test('a step that fails says nothing in a run the page asked for by itself, and says so in any other', async () => {
+    computeRuns.gpgpu.mockRejectedValue(new Error('the pass has no such attribute'));
+    /** How many toasts and marks a failing step leaves while a run asks the page for *nodeId*. */
+    const leftBy = async (nodeId: string, quiet?: boolean) => {
+      showToast.mockClear();
+      markNodeErrored.mockClear();
+      askPage('project-1', 'run-1', 'token-1', [nodeId], quiet);
+      const node = mountNode('flood', { input: ONE_LAYER });
+      await node.run({ compute: [pass('lanes', 'twice')] });
+      expect(node.lastOutput()).toEqual(expect.objectContaining({ code: 'error' }));
+      return { toasts: showToast.mock.calls.length, marks: markNodeErrored.mock.calls.length };
+    };
+
+    expect(await leftBy('flood', true)).toEqual({ toasts: 0, marks: 0 });
+    expect(await leftBy('flood')).toEqual({ toasts: 1, marks: 1 });
+    // A node that run does not ask for: a tile, which draws by itself.
+    expect(await leftBy('another', true)).toEqual({ toasts: 1, marks: 1 });
     expect(mockKeepStep).not.toHaveBeenCalled();
   });
 });

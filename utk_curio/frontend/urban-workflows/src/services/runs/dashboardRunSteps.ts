@@ -13,6 +13,8 @@ interface Asked {
   runId: string;
   token: string;
   nodeIds: Set<string>;
+  /** The run says nothing when a step fails, so neither does the step (`askedQuietly`). */
+  quiet: boolean;
   /**
    * The steps that ran here but whose result the run could not keep, each
    * with the words its answer said why in, or null when it said none.
@@ -22,9 +24,11 @@ interface Asked {
 
 let asked: Asked | null = null;
 
-/** The run *runId* leaves *nodeIds* to this page. */
-export function askPage(projectId: string, runId: string, token: string, nodeIds: Iterable<string>): void {
-  asked = { projectId, runId, token, nodeIds: new Set(nodeIds), notKept: new Map() };
+/** The run *runId* leaves *nodeIds* to this page, with *quiet* saying nothing of one that fails. */
+export function askPage(
+  projectId: string, runId: string, token: string, nodeIds: Iterable<string>, quiet = false,
+): void {
+  asked = { projectId, runId, token, nodeIds: new Set(nodeIds), quiet, notKept: new Map() };
 }
 
 /** No step is this page's to run for a viewer's run any more. */
@@ -35,6 +39,15 @@ export function forgetPageSteps(): void {
 /** Whether a viewer's run asked this page to run *nodeId*. */
 export function askedOfPage(nodeId: string): boolean {
   return !!asked && asked.nodeIds.has(nodeId);
+}
+
+/**
+ * Whether *nodeId* runs here for a run the page asked for by itself, to have a
+ * raster made again: one that fails raises no toast and leaves no mark, so
+ * the tiles stay as they were (useDashboardRun).
+ */
+export function askedQuietly(nodeId: string): boolean {
+  return askedOfPage(nodeId) && !!asked?.quiet;
 }
 
 /** Whether *nodeId* ran here and the run could not keep what it made. */

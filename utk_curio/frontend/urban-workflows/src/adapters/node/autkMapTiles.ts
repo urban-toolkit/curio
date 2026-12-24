@@ -99,7 +99,7 @@ export function documentWithTiles(spec: any, { links }: Pick<RunTiles, 'links'>)
 export type BasemapsDrawn = {
     /** Whether each map, by its place in the document, draws with no layer. */
     draws: boolean[];
-    /** The inputs asked for as map tiles, one for each map, but one whose files its reader may not see. */
+    /** The inputs asked for as map tiles, one for each map, but one the maps go without (`RunTiles.unread`). */
     images: string[];
     /** Those of them whose image is at hand. */
     atHand: string[];

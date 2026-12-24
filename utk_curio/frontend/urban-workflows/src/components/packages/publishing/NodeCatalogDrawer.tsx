@@ -90,6 +90,7 @@ const DRAWER_COPY: Record<PackageKind, {
   rootAttribute: string;
   searchPlaceholder?: string;
   sortAriaLabel?: string;
+  loading: string;
   noneInProject: string;
   noneMatch: string;
   /** What it lists, as an Add, Remove or Import names it. */
@@ -101,6 +102,7 @@ const DRAWER_COPY: Record<PackageKind, {
     subtitle: "Node packages available in this project.",
     kindIcon: "package",
     rootAttribute: "data-curio-node-catalog-drawer",
+    loading: "Loading packages…",
     noneInProject: "No packages added to this project yet.",
     noneMatch: "No packages match the current filters.",
     items: "packages",
@@ -113,6 +115,7 @@ const DRAWER_COPY: Record<PackageKind, {
     rootAttribute: "data-curio-model-catalog-drawer",
     searchPlaceholder: "Search models, publishers, tags…",
     sortAriaLabel: "Sort models",
+    loading: "Loading models…",
     noneInProject: "No models added to this project yet.",
     noneMatch: "No models match the current filters.",
     items: "models",
@@ -544,6 +547,16 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
   });
   const missingRows = shown(missing.map((dirName) => listedPackageRow(dirName)));
 
+  /** A tab with no card: only listings that arrived can say *why*, as on the
+   *  catalog's page. Before then the drawer is loading, and a failed load says
+   *  so above. */
+  const noCards = (why: string) =>
+    loaded ? (
+      <div className={shell.empty}>{why}</div>
+    ) : loadFailed ? null : (
+      <div className={shell.empty} aria-busy="true">{copy.loading}</div>
+    );
+
   const anyBusy = busy || importBusy;
   // dev/92 B-2: the restart-honesty line (backend-declared, never inferred) from
   // a project install (the hook) or from a sideload (this surface's import path).
@@ -647,9 +660,7 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
             ) : null}
             {tab === "installed" ? (
               inProject.length + missingRows.length === 0 ? (
-                <div className={shell.empty}>
-                  {projectInstalledDirs.size === 0 ? copy.noneInProject : copy.noneMatch}
-                </div>
+                noCards(projectInstalledDirs.size === 0 ? copy.noneInProject : copy.noneMatch)
               ) : (
                 /* The SAME card as the Browse tab next door, in the same card
                    list. This tab rendered `MyPackagesList` - a compact
@@ -695,7 +706,7 @@ export const NodeCatalogDrawer: React.FC<NodeCatalogDrawerProps> = ({
             ) : (
               <>
                 {filteredCatalog.length === 0 ? (
-                  <div className={shell.empty}>{copy.noneMatch}</div>
+                  noCards(copy.noneMatch)
                 ) : (
                   <div className={shell.cardList}>
                     {filteredCatalog.map((pkg) => {

@@ -25,11 +25,14 @@ export interface DashboardRunStart {
 /** One step's outcome, as a viewer's stream sends it: no reply, the artifacts its output holds. */
 export type DashboardRunEvent = RunEvent & { artifactIds?: string[] };
 
-/** What the page made of the steps a run left to it, under that run's token. */
-export interface PageResults {
-  token: string;
-  /** Each step's output, as `keepStep` answered it. */
-  browserOutputs: Record<string, string>;
+/** What a start names beside the controls' values. */
+export interface StartNames {
+  /** The token of the run that left steps to this page: the start goes on from that run. */
+  token?: string;
+  /** What the page made of those steps: each one's output, as `keepStep` answered it. */
+  browserOutputs?: Record<string, string>;
+  /** The saved outputs that name a raster the dataflow no longer has, to be made again (`useDashboardRun`). */
+  again?: string[];
 }
 
 /** What the run keeps of a step the page ran: its output and the artifacts it holds. */
@@ -43,14 +46,17 @@ const dashboardPath = (projectId: string) => `/api/projects/${encodeURIComponent
 export const dashboardRunsApi = {
   /**
    * Run the dashboard with *values*, or join the run of them already going.
-   * With *page*, the steps a run left to this page stand on what the page made
-   * of them, and the run is followed with the same token.
+   * With *browserOutputs*, the steps a run left to this page stand on what the
+   * page made of them, and the run is followed with the same *token*. With
+   * *again*, those saved outputs are made again where their raster is gone.
    */
-  start(projectId: string, values: DashboardValues, page?: PageResults): Promise<DashboardRunStart> {
+  start(
+    projectId: string, values: DashboardValues, { token, ...named }: StartNames = {},
+  ): Promise<DashboardRunStart> {
     return apiFetch<DashboardRunStart>(`${dashboardPath(projectId)}/runs`, {
       method: "POST",
-      headers: page ? { [RUN_TOKEN_HEADER]: page.token } : {},
-      body: JSON.stringify(page ? { values, browserOutputs: page.browserOutputs } : { values }),
+      headers: token ? { [RUN_TOKEN_HEADER]: token } : {},
+      body: JSON.stringify({ values, ...named }),
     });
   },
 
