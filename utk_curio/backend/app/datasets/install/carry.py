@@ -9,7 +9,9 @@ them (:func:`into_account`): an add of a published dataset
 (:func:`from_catalog`), Save a copy into another account
 (``projects/services._copy_saved_outputs``), an owner's Apply of an invited
 editor's dataset (``datasets/application/editor_requests``) and the install of
-a result another account's run made (``bundle.install_node_output``). It puts the
+a result another account's run made (``bundle.install_node_output``). So does
+a copy of a dataflow with each result it is given a record of, whose runs'
+folders that record names (``projects/services._bring_results``). It puts the
 runs' folders the rows name into the target's media folder under the same
 names, their regular files only, by descriptor (``exec_folders``), a link in
 a run's folder left out (:func:`_bring_folder`): an add gives a second name
@@ -853,6 +855,7 @@ def _collections(source, target_key: str, needs: _Needs) -> list[tuple[Path, Pat
 
 def into_account(
     source, target_key: str, folders: Iterable[Path], *, held: Iterable[Path], name: str | None = None,
+    runs: Iterable[str] = (),
 ) -> None:
     """Bring into the account *target_key* what the rows of the dataset
     folders *folders*, its copies of the *source*'s (an :class:`Account` or a
@@ -863,8 +866,10 @@ def into_account(
     each collection they name that the shared catalog does not hold, in its
     store under its own id, with only the files they name
     (:func:`_carry_collection`); and each row's ``path`` pointed at its copy
-    of the file (:func:`point_paths_at`). What it holds already stays. One
-    copy into an account at a time, under its store's lock. A copy that
+    of the file (:func:`point_paths_at`). With *runs*, the runs' folders the
+    record of a kept output names (``kept.folders_of``), those *source* holds
+    come too. What the account holds already stays. One copy into an account
+    at a time, under its store's lock. A copy that
     cannot finish, for any reason, from the read of the folders' rows on,
     first takes back all it put (:func:`_take_back`), then raises
     :class:`FilesNotCopied`, naming the dataset *name*, by default the first
@@ -885,7 +890,7 @@ def into_account(
     before it puts anything, for its caller to try again."""
     folders = [Path(folder) for folder in folders]
     try:
-        _bring_in(source, target_key, folders, frozenset(Path(path).resolve() for path in held), name)
+        _bring_in(source, target_key, folders, frozenset(Path(path).resolve() for path in held), name, runs)
     except Exception as error:
         if isinstance(error, NotHeld):
             raise
@@ -895,7 +900,9 @@ def into_account(
         raise FilesNotCopied(name or _name_of(folders), error) from error
 
 
-def bring(source_keys: Iterable[str], target_key: str, folders: Iterable[Path], *, name: str) -> None:
+def bring(
+    source_keys: Iterable[str], target_key: str, folders: Iterable[Path], *, name: str, runs: Iterable[str] = (),
+) -> None:
     """:func:`into_account` from each of the accounts *source_keys* but the
     target, one after the other, holding the install lock of each of
     *folders* and of each collection it brings (:func:`to_hold`). Where those
@@ -910,7 +917,7 @@ def bring(source_keys: Iterable[str], target_key: str, folders: Iterable[Path], 
             named = dict.fromkeys([*folders, *to_hold(source, target_key, folders)], name)
             try:
                 with install_locks(named) as held:
-                    into_account(source, target_key, folders, name=name, held=held)
+                    into_account(source, target_key, folders, name=name, held=held, runs=runs)
                 break
             except NotHeld:
                 # Its collections changed before the locks were taken: they
@@ -920,7 +927,25 @@ def bring(source_keys: Iterable[str], target_key: str, folders: Iterable[Path], 
             raise TryAgain(name)
 
 
-def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str | None) -> None:
+def _runs_held(source, runs: Iterable[str]) -> set[str]:
+    """Those of the runs' folders *runs* that *source* holds, reached without
+    a link; ``exec_folders.NotHandedOver`` for an account whose folder is not
+    its own yet, as :func:`_bring_folder` raises it."""
+    from utk_curio.sandbox.isolation import exec_folders
+
+    found = set()
+    for name in runs:
+        try:
+            source.open_run_folder(name).close()
+        except exec_folders.NotHandedOver:
+            raise
+        except (FileNotFoundError, exec_folders.LinkRefused):  # its run derived no file, or another account's did
+            continue
+        found.add(name)
+    return found
+
+
+def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str | None, runs=()) -> None:
     """:func:`into_account`'s copy, which takes back all it put where it
     cannot finish and raises what stopped it. The collections it relies on,
     extends or puts are read once, under its store's lock, before it puts
@@ -937,6 +962,7 @@ def _bring_in(source, target_key: str, folders: list, held: frozenset, name: str
     account = read_account(target_key)
     data_files = [file for folder in folders for file in _data_files(folder)]
     needs = _needs(data_files, account=account)
+    needs.folders |= _runs_held(source, runs)
     if not needs.folders and not needs.files:
         return
     store = user_datasets_dir(target_key)

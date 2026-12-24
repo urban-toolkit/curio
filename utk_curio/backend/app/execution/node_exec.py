@@ -971,8 +971,10 @@ def _step_key_of(
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
     request that may reuse looks up (:func:`_reused`). With it, what makes
     that output (``kept.made_from``), *made* what made its inputs. A run that
-    stores what a browser made (``NodeRun.result_of``) is keyed by that, its
-    own code, and told by the step that made it."""
+    stores what a browser made (``NodeRun.result_of``) is keyed by that alone,
+    its own code, whatever the packages and datasets there are, so it is
+    stored once in a copy of the dataflow too, and told by the step that made
+    it."""
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.runs import kept
 
@@ -985,8 +987,9 @@ def _step_key_of(
     datasets = kept.datasets_read(made_by.code, run.dataflow_id, user, paths=dataset_paths)
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))
+    reads = {"packages": packages, "datasets": datasets} if step is run else {"packages": "", "datasets": {}}
     return (
-        kept.call_key(call, packages=packages, node_type=step.node_type, datasets=datasets),
+        kept.call_key(call, node_type=step.node_type, **reads),
         kept.made_from(
             made_by, packages=kept.packages_named(text, owner, runner),
             node_type=step.node_type, datasets=datasets, made=made,

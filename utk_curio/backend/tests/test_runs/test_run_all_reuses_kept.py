@@ -31,8 +31,9 @@ dataflow's link among them.
 - a page left open keeps the result it shows when someone else runs its node
   again; once one is gone, a Play below it reads the node's last result, and
   one only the page's tab has is reused as it is;
-- a Play on a copy, its owner's Duplicate or another account's Save a copy,
-  runs its node alone, on the outputs the copy brought;
+- a Play told to compute again, on a copy, its owner's Duplicate or another
+  account's Save a copy, runs its node alone, on the outputs the copy brought
+  (``test_copies_bring_results.py`` has every other run of a copy);
 - a reused output is saved as a run's is: a Save turned on since the first
   run, or a node played with other code in between and set back, whose
   reused output the dataflow saves again over the newer one, through the
@@ -726,7 +727,7 @@ def test_a_play_on_a_copy_runs_its_node_alone_on_the_outputs_the_copy_brought(st
     opened = _open(client, token, copy_id)
     assert opened == made
 
-    played = _run(client, token, copy_id, target="read", reuse={
+    played = _run(client, token, copy_id, target="read", fresh=True, reuse={
         node: {"path": opened[node], "dataType": "dataframe"} for node in ("load", "draw")
     })
 

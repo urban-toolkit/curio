@@ -24,12 +24,22 @@ One only the browser makes (an Autark compute node, or an Autark map or plot
 that also loads data or runs a pass) shows, on a canvas alone, the last result
 a browser stored of it (``node_exec.NodeRun.result_of``), told as any other,
 or its saved output. Nothing runs and nothing is written.
+
+A copy of a dataflow is given a record of its own of each result the original
+shows whoever copies it (:func:`copy_results`), told by the same walk, so it
+opens with them and its runs use them.
 """
 from __future__ import annotations
 
 import json
 
 from utk_curio.backend.app.runs import kept
+
+#: How a node's result was found (:func:`_results`): under the key a run of
+#: the node now looks up, so that run uses it; by what made it, so nothing in
+#: the dataflow changed, though a run makes it again; or as the node's last,
+#: out of date.
+BY_KEY, BY_MADE, LAST = "key", "made", "last"
 
 
 def _datasets_by_node(codes: dict, project_id: str, owner) -> dict:
@@ -73,6 +83,126 @@ def _ran_since(last, saved, by_name: dict) -> bool:
     )
 
 
+class _Steps:
+    """The nodes of *project_id*'s dataflow, *spec*, that show a result, each
+    told as a run of it now would be from *owner*'s store (*user_key*), those
+    only a browser runs among them with *browser*. Raises
+    ``run_engine.PlanError`` for a dataflow that cannot be planned."""
+
+    def __init__(self, owner, user_key: str, project_id: str, spec: dict, *, browser: bool):
+        from utk_curio.backend.app.execution.node_names import template_labels
+        from utk_curio.backend.app.execution.run_engine import plan_run, sent_code
+        from utk_curio.backend.app.packages.service import roster_templates
+        from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+        self.plan = plan_run(
+            spec, templates=roster_templates(user_key, project_id),
+            labels=template_labels(user_key, project_id),
+            packages=TemplateGrammars.for_account(user_key),
+        )
+        self.kinds = ("run", "missing", "browser") if browser else ("run", "missing")
+        self.sent, codes = {}, {}
+        for node_id, step in self.plan.steps.items():
+            if step.role not in self.kinds:
+                continue
+            try:
+                self.sent[node_id] = sent_code(self.plan, step)
+                # An Autark document is keyed by the JavaScript it compiles to.
+                codes[node_id] = kept.step_call(self.plan, step, self.sent[node_id], None).code
+            except Exception:  # noqa: BLE001 - a node whose code does not resolve or compile is not keyed
+                self.sent.pop(node_id, None)
+        self.datasets = _datasets_by_node(codes, project_id, owner)
+        self.packages = kept.packages_key(kept.packages_fingerprint(user_key))
+        # An editor's step may name packages of his own.
+        self.stores = kept.members_keys(project_id)
+
+    def told(self, outputs: dict, made: dict):
+        """Each node in a run's order, ``(node id, step, key, made from)``:
+        the key a run of it now looks up (``kept.call_key``), and what that
+        run would make its output from (``kept.made_from``), both None for a
+        node with nothing to key. Its input is what the nodes above it show
+        when its turn comes, *outputs*, and *made* says what made each output
+        by its name: whoever walks sets both for each node it is given, and a
+        node a run forwards hands its input on by itself."""
+        from utk_curio.backend.app.execution.run_engine import node_input, reads_no_input
+
+        for level in self.plan.levels:
+            for node_id in level:
+                step = self.plan.steps[node_id]
+                input_ref = None if reads_no_input(step) else node_input(self.plan.spec, node_id, outputs)
+                if step.role == "forward":
+                    if input_ref is not None:
+                        outputs[node_id] = input_ref
+                    continue
+                key = now = None
+                # A node waiting on a missing input has nothing to key.
+                if node_id in self.sent and (
+                    input_ref is not None or reads_no_input(step) or not self.plan.spec.upstream_nodes(node_id)
+                ):
+                    call = kept.step_call(self.plan, step, self.sent[node_id], input_ref)
+                    read = self.datasets[node_id]
+                    key = kept.call_key(call, packages=self.packages, node_type=step.node_type, datasets=read)
+                    now = kept.made_from(
+                        call, packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
+                        node_type=step.node_type, datasets=read, made=made,
+                    )
+                yield node_id, step, key, now
+
+
+def _names_of(output_path: str, artifact_ids: str) -> list:
+    """Every name its run gave a kept output, since a JavaScript node's saved
+    output is its table."""
+    return [output_path, *json.loads(artifact_ids or "[]")]
+
+
+def _results(steps: _Steps, entries: list, saved: list, *, stale: bool, own=frozenset()) -> tuple[dict, set]:
+    """``({node id: (kept output, how it was found)}, the nodes that show
+    nothing)``: which of *entries*, the outputs kept on a dataflow, the last
+    made or reused first, each of *steps* shows (:func:`last_results`). A
+    node in neither shows its output in *saved*. For the nodes *own*, that
+    one shows over their last result: another person's run made it
+    (:func:`copy_results`)."""
+    from utk_curio.backend.app.execution.run_engine import passed_on
+
+    # The last made or reused of each, the entries being so ordered.
+    by_key, by_made, last = {}, {}, {}
+    for entry in entries:
+        by_key.setdefault(entry.step_key, entry)
+        by_made.setdefault(entry.made_from, entry)
+        if entry.node_id not in own:
+            last.setdefault(entry.node_id, entry)
+    by_name = {name: entry for entry in entries for name in _names_of(entry.output_path, entry.artifact_ids)}
+    made = {name: entry.made_from for name, entry in by_name.items()}
+    saved_by_node = {ref.node_id: ref for ref in saved}
+    outputs: dict = {}
+    found: dict = {}
+    left_out: set = set()
+    for node_id, step, key, now in steps.told(outputs, made):
+        ref = saved_by_node.get(node_id)
+        entry, how = by_key.get(key), BY_KEY
+        if entry is None and now is not None:
+            entry, how = by_made.get(now), BY_MADE
+        if entry is None and ref is not None and not (
+            kept.changed(made.get(ref.filename), now)
+            or (step.role in steps.kinds and _ran_since(last.get(node_id), ref, by_name))
+        ):
+            if stale or step.role != "browser":
+                outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
+            continue
+        if entry is None and stale and step.role in steps.kinds:
+            entry, how = last.get(node_id) or (ref and by_name[ref.filename]), LAST
+        if entry is None:
+            # It shows nothing: the nodes below it are told by what a run of it now would make.
+            left_out.add(node_id)
+            if now:
+                outputs[node_id] = {"path": now}
+                made[now] = now
+            continue
+        found[node_id] = entry, how
+        outputs[node_id] = passed_on(json.loads(entry.output or "{}"))
+    return found, left_out
+
+
 def last_results(
     owner, user_key: str, project_id: str, spec: dict, saved: list, *, member=None, kept_on=None,
     stale: bool = False,
@@ -93,106 +223,89 @@ def last_results(
     left. Without it, as an agent reads the dataflow and tries it, such a node
     shows nothing, nor does one whose result was made from what it showed, or
     from what only a browser makes."""
-    from utk_curio.backend.app.execution.node_names import template_labels
-    from utk_curio.backend.app.execution.run_engine import (
-        PlanError,
-        node_input,
-        passed_on,
-        plan_run,
-        reads_no_input,
-        sent_code,
-    )
-    from utk_curio.backend.app.packages.service import roster_templates
+    from utk_curio.backend.app.execution.run_engine import PlanError
     from utk_curio.backend.app.projects.schemas import OutputRef
-    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
     entries = kept.dataflow_outputs(kept_on or project_id, member)
     if not entries or not isinstance(spec, dict):
         return list(saved)
     try:
-        plan = plan_run(
-            spec, templates=roster_templates(user_key, project_id),
-            labels=template_labels(user_key, project_id),
-            packages=TemplateGrammars.for_account(user_key),
-        )
+        # What only a browser makes shows on a canvas alone.
+        steps = _Steps(owner, user_key, project_id, spec, browser=stale)
     except PlanError:
         return list(saved)
-
-    sent, codes = {}, {}
-    # What only a browser makes shows on a canvas alone.
-    kinds = ("run", "missing", "browser") if stale else ("run", "missing")
-    for node_id, step in plan.steps.items():
-        if step.role not in kinds:
-            continue
-        try:
-            sent[node_id] = sent_code(plan, step)
-            # An Autark document is keyed by the JavaScript it compiles to.
-            codes[node_id] = kept.step_call(plan, step, sent[node_id], None).code
-        except Exception:  # noqa: BLE001 - a node whose code does not resolve or compile is not keyed
-            sent.pop(node_id, None)
-    datasets = _datasets_by_node(codes, project_id, owner)
-    packages = kept.packages_key(kept.packages_fingerprint(user_key))
-    # An editor's step may name packages of his own.
-    stores = kept.members_keys(project_id)
-    # The last made or reused of each, the entries being so ordered.
-    by_key, by_made, last = {}, {}, {}
-    for entry in entries:
-        by_key.setdefault(entry.step_key, entry)
-        by_made.setdefault(entry.made_from, entry)
-        last.setdefault(entry.node_id, entry)
-    # Every kept output by each name its run gave it, since a JavaScript node's saved output is its table.
-    by_name = {
-        name: entry for entry in entries
-        for name in (entry.output_path, *json.loads(entry.artifact_ids or "[]"))
+    found, left_out = _results(steps, entries, saved, stale=stale)
+    shown = {
+        node_id: OutputRef(
+            node_id=node_id, filename=entry.output_path,
+            data_type=json.loads(entry.output or "{}").get("dataType") or "", stale=how == LAST,
+        )
+        for node_id, (entry, how) in found.items()
     }
-    made = {name: entry.made_from for name, entry in by_name.items()}
+    restored = [shown.get(ref.node_id, ref) for ref in saved if ref.node_id not in left_out]
+    listed = {ref.node_id for ref in saved}
+    return restored + [ref for node_id, ref in shown.items() if node_id not in listed]
+
+
+def copy_results(user, project, copy_id: str, spec: dict, saved: list, *, sent=frozenset(), bring) -> None:
+    """Give *copy_id*, the dataflow *user* just made as a copy of *project*'s,
+    a record of its own of each result *project* shows them
+    (``kept.keep_copies``). *spec* is the copy's dataflow and *saved* its
+    saved outputs. The nodes *sent* had theirs named by whoever copies: one
+    *project* keeps no such result of shows *user*'s own run's, over its last
+    result there. ``bring(<runs' folders>)`` puts the files the rows of a
+    result name in *user*'s account, and says whether it could: a result
+    whose files do not come is not recorded.
+
+    Each is recorded as a run of the copy's would have made it, from *user*'s
+    store: under the key that run looks up, and with what it would be made
+    from. So the copy shows what *project* does, and its runs use it. One
+    that *project*'s own run would make again keeps the key it has there, and
+    one out of date there keeps what made it too: the copy's run makes them
+    again as well."""
+    from utk_curio.backend.app.execution.run_engine import PlanError, passed_on
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
+
+    copier = kept.reader_of(user, project)
+    entries = kept.dataflow_outputs(project.id, copier)
+    if not entries:
+        return
+    try:
+        original = _Steps(project.owner, _owner_user_dir_key(project), project.id, spec, browser=True)
+        copy = _Steps(user, _user_dir_key(user), copy_id, spec, browser=True)
+    except PlanError:
+        return
+    names = {name for entry in entries for name in _names_of(entry.output_path, entry.artifact_ids)}
+    own = {ref.node_id for ref in saved if ref.node_id in sent and ref.filename not in names}
+    # Read whole now: what is written while the files come expires the rows.
+    taken = {
+        node_id: (how, entry.id, kept.folders_of(entry), {
+            **kept.taken_over(entry, copier),
+            "node_id": node_id, "step_key": entry.step_key, "made_from": entry.made_from,
+        })
+        for node_id, (entry, how) in _results(original, entries, saved, stale=True, own=own)[0].items()
+    }
+    taken = {node_id: each for node_id, each in taken.items() if bring(each[2])}
     saved_by_node = {ref.node_id: ref for ref in saved}
     outputs: dict = {}
-    shown: dict = {}
-    left_out: set = set()
-    for level in plan.levels:
-        for node_id in level:
-            step, ref = plan.steps[node_id], saved_by_node.get(node_id)
-            input_ref = None if reads_no_input(step) else node_input(plan.spec, node_id, outputs)
-            if step.role == "forward":
-                if input_ref is not None:
-                    outputs[node_id] = input_ref
-                continue
-            entry = now = None
-            # A node waiting on a missing input has nothing to key.
-            if node_id in sent and (input_ref is not None or reads_no_input(step) or not plan.spec.upstream_nodes(node_id)):
-                call = kept.step_call(plan, step, sent[node_id], input_ref)
-                # What a run of it now would make it from.
-                now = kept.made_from(
-                    call, packages=kept.packages_named(f"{step.node_type} {call.code}", *stores),
-                    node_type=step.node_type, datasets=datasets[node_id], made=made,
-                )
-                key = kept.call_key(call, packages=packages, node_type=step.node_type, datasets=datasets[node_id])
-                entry = by_key.get(key) or by_made.get(now)
-            if entry is None and ref is not None and not (
-                kept.changed(made.get(ref.filename), now)
-                or (step.role in kinds and _ran_since(last.get(node_id), ref, by_name))
-            ):
-                if stale or step.role != "browser":
-                    outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
-                continue
-            old = entry is None
-            if old and stale and step.role in kinds:
-                entry = last.get(node_id) or (ref and by_name[ref.filename])
-            if entry is None:
-                # It shows nothing: the nodes below it are told by what a run of it now would make.
-                left_out.add(node_id)
-                if now:
-                    outputs[node_id] = {"path": now}
-                    made[now] = now
-                continue
-            output = json.loads(entry.output or "{}")
-            shown[node_id] = OutputRef(
-                node_id=node_id, filename=entry.output_path, data_type=output.get("dataType") or "", stale=old,
-            )
-            outputs[node_id] = passed_on(output)
-    restored = [shown.get(ref.node_id, ref) for ref in saved if ref.node_id not in left_out]
-    return restored + [ref for node_id, ref in shown.items() if node_id not in saved_by_node]
+    made: dict = {}
+    for node_id, _step, key, now in copy.told(outputs, made):
+        if node_id in taken:
+            how, _entry_id, _folders, record = taken[node_id]
+            if how == BY_KEY and key:
+                record["step_key"] = key
+            if how != LAST and now:
+                record["made_from"] = now
+            outputs[node_id] = passed_on(json.loads(record["output"] or "{}"))
+            made.update(dict.fromkeys(_names_of(record["output_path"], record["artifact_ids"]), record["made_from"]))
+        elif node_id in saved_by_node:
+            ref = saved_by_node[node_id]
+            outputs[node_id] = {"path": ref.filename, "dataType": ref.data_type or ""}
+        elif now:
+            # The nodes below one that shows nothing, as :func:`_results` tells them.
+            outputs[node_id] = {"path": now}
+            made[now] = now
+    kept.keep_copies(copy_id, [(entry_id, record) for _how, entry_id, _folders, record in taken.values()])
 
 
 def shown_outputs(

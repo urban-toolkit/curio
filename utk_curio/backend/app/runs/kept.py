@@ -49,6 +49,12 @@ One a person's saved keys made, or one made from it, is that person's alone,
 the owner's (:data:`OWNER_ONLY`) or an editor's (:func:`account_private`), for
 its full days.
 
+A copy of a dataflow starts with an entry of its own for each result the
+original shows whoever copies it (``reopen.copy_results``, :func:`keep_copies`),
+under the key its own runs look up. The two name the same artifacts, which go
+once neither does (:func:`_forget_unnamed`), and each account's own copy of the
+files their rows name.
+
 The same sweep empties the sandbox's store of what it made more than
 :data:`KEPT_DAYS` ago that no kept output holds (:func:`sweep_store`), so the
 shared data directory holds at most that many days of results, and each node's
@@ -96,6 +102,10 @@ MAX_KEPT_BYTES = 2 * 1024 ** 3
 #: One an editor the owner invited made names his account (:func:`account_private`).
 MADE_BY_OWNER = "owner"
 MADE_BY_VIEWER = "viewer"
+#: Who made one that came with the dataflow, itself a copy of another
+#: (:func:`keep_copies`): whoever copied it, its owner, or anyone else.
+MADE_BY_COPIER = "copier"
+MADE_BY_COPY = "copy"
 #: The ``private_to`` of an output the owner's keys made, or one made from
 #: such an output: never a digest, so no run token, and so no viewer, reads
 #: or reuses it.
@@ -877,6 +887,45 @@ def keep(
     return ids
 
 
+#: What the record a copy of a dataflow has of an output takes over as it is.
+_TAKEN_OVER = ("session_id", "output", "output_path", "artifact_ids", "size_bytes", "media_folders", "reads",
+               "created_at", "used_at")
+
+
+def taken_over(entry, copier: str) -> dict:
+    """What a copy of a dataflow records of *entry*, an output kept on the
+    original that whoever copied it, *copier* (:func:`reader_of`), reads
+    there: the same artifacts under the same session, the same runs' folders
+    and what its run had read, with its dates. It is the copier's alone where
+    it was, and :data:`MADE_BY_COPIER` or :data:`MADE_BY_COPY`."""
+    copiers = (copier, MADE_BY_COPIER) if copier == OWNER_ONLY else (copier,)
+    return {
+        **{name: getattr(entry, name) for name in _TAKEN_OVER},
+        "private_to": OWNER_ONLY if entry.private_to is not None else None,
+        "made_by": MADE_BY_COPIER if entry.made_by in copiers else MADE_BY_COPY,
+    }
+
+
+def keep_copies(project_id: str, copies: list) -> None:
+    """Keep on *project_id*, a dataflow just made as a copy of another, the
+    outputs *copies*, each ``(the id of the original's, fields)``
+    (:func:`taken_over`), in one commit. One whose original went before that
+    commit goes too: the sandbox may have forgotten its artifacts by then, as
+    no other output named them yet (:func:`_forget_unnamed`)."""
+    if not copies:
+        return
+    commit_with_retry(lambda: db.session.add_all(
+        [KeptStepOutput(project_id=project_id, **fields) for _original, fields in copies]
+    ))
+    originals = KeptStepOutput.query.with_entities(KeptStepOutput.id).filter(
+        KeptStepOutput.id.in_([original for original, _fields in copies]),
+    )
+    there = {original for (original,) in originals}
+    gone = sorted({fields["node_id"] for original, fields in copies if original not in there})
+    if gone:
+        _drop(KeptStepOutput.query.filter_by(project_id=project_id).filter(KeptStepOutput.node_id.in_(gone)).all())
+
+
 def _not_replaced():
     """The kept outputs no later run of their step replaced (:func:`keep`):
     the ones a reuse, a reopen or a replace may pick."""
@@ -978,6 +1027,12 @@ def _media_of(session_id: str, media_folders: Optional[str]) -> set:
     except (TypeError, ValueError):
         log.warning("a kept output's folders could not be read: %r", media_folders)
     return named
+
+
+def folders_of(entry) -> set:
+    """The runs' folders whose files the rows of the kept output *entry* may
+    name (:func:`_media_of`)."""
+    return _media_of(entry.session_id, entry.media_folders)
 
 
 def _named_folders(query) -> set:
