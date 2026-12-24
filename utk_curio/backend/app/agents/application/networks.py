@@ -15,7 +15,9 @@ of each tool. The sandbox's read ``map.network`` makes each read
 
 What ``network.check`` answers holds ids, numbers, the kinds of the problems
 and the names of nodes, layers and the key column, and nothing else of the
-data. The card it leaves in the chat holds the numbers (``domain/networks.py``).
+data. Its counts are in its ``summary`` alone, which is written to the user who
+asked, and in the card it leaves in the chat (``domain/networks.py``); the rest
+is what the agent's next calls take.
 """
 
 from __future__ import annotations
@@ -644,12 +646,13 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
         part = networks.part_of(named.node_id, answer)
         if part not in minted:
             minted.append(part)
-    del answer["card"]
-    shown = drawn.table_of(answer["layer"], answer.pop("workspace", None))
+    shown = drawn.table_of(answer["layer"], answer.get("workspace"))
     record = {
+        "summary": networks.summary(answer, found.results.kind, found.editor),
         "nodeId": drawn.node_id, **({"view": shown.view} if shown and shown.view else {}),
         "editor": {"nodeId": found.feed.node_id, "name": found.editor} if found.editor else None,
-        "source": found.results.kind, **answer,
+        **{name: answer[name] for name in ("layer", "key", "selects", "tolerance", "next")},
+        "problems": [networks.listed(problem) for problem in answer["problems"]],
     }
     if drawn.node_id is None:
         record["note"] = agent_text.message("network.no-map", editor=found.editor)

@@ -665,9 +665,9 @@ def _execute_tool_request(
     ``target`` and ``asker``, which they read) and for a plan's block
     (:func:`_mint_plan_block`). A mint's other writes to *loop_ctx* follow
     its change's landing, after which a raise ends the turn (``_landed``,
-    ``_note_creates``), name the run's mints rather than the call
-    (``_mint_sequence_id``), or come with the card a refusal shows once a
-    turn (``network_fixes._CARD_SHOWN``).
+    ``_note_creates``, ``network_fixes._MADE``), name the run's mints rather
+    than the call (``_mint_sequence_id``), or come with the card a refusal
+    shows once a turn (``network_fixes._CARD_SHOWN``).
 
     Appends to ``tool_calls`` (the execution record's tool history) and
     ``minted`` (the change and proposal parts for the persisted turn). A

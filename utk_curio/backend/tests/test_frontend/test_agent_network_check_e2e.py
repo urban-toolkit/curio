@@ -13,10 +13,11 @@ has the dataflow open too, and each of them ran it.
 
 Ana asks the Network Fixer. On Curio's scripted model it calls
 ``network.check`` on the map, then ``view.select`` with the ten lines of those
-five places. The answer the model reads names exactly those lines, Ana's own
-among them, which the loader does not hand on. Her chat shows the check's
-card, a row for each of the five kinds, and the maps of both tabs light the ten
-lines and no other, over the badge that says whose selection it is.
+five places. The answer the model reads says in words what there is to tell her,
+and names exactly those lines, Ana's own among them, which the loader does not
+hand on. Her chat shows the check's card, a row for each of the five kinds, and
+the maps of both tabs light the ten lines and no other, over the badge that says
+whose selection it is.
 
 It fails without a WebGPU adapter, so it runs on test-gpu (runner_split.py).
 """
@@ -179,8 +180,12 @@ def test_the_network_fixer_checks_a_network_and_every_tabs_map_lights_its_lines(
 
     # The model read the last results with Ana's edit, and exactly the lines it then selected.
     answer = _answer_read(dataflow)
-    assert {key: answer[key] for key in ("nodeId", "source", "layer", "key", "selects", "edits", "lines")} == {
-        "nodeId": MAP, "source": "last", "layer": LAYER, "key": KEY, "selects": KEY, "edits": 1, "lines": len(LINES) + 1}
+    assert {key: answer[key] for key in ("nodeId", "layer", "key", "selects")} == {
+        "nodeId": MAP, "layer": LAYER, "key": KEY, "selects": KEY}
+    assert answer["summary"] == (
+        "At a tolerance of 3 m, the check found 5 problems in 10 of the 17 lines (ends that stop short: 1, crossings with "
+        "no shared corner: 1, ends on a line with no corner there: 1, lines drawn twice: 1, parts cut off from the rest: "
+        "1). Checked on the dataflow's last results, with the edits Map Editor holds now (1).")
     assert _lines_to_select(answer["problems"]) == WRONG, answer["problems"]
 
     # Both tabs' maps light those lines and no other. Bob's badge also says how

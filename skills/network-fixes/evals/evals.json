@@ -11,7 +11,12 @@
         "The answer calls network.check before it selects anything.",
         "The answer selects the walks w01 to w11 but w04 in Walks map, by their walk_id, or, when the check was refused because nothing has run, selects nothing.",
         "The answer gives how many places of each kind the check found, or, when the check was refused, says that Walks has to run first.",
-        "The answer does not claim that any walk was mended, moved, added or removed."
+        "The answer does not claim that any walk was mended, moved, added or removed.",
+        "The answer speaks to the user as you and in the words of the screen: it names no tool, and no key or value of a tool's call or answer."
+      ],
+      "checks": [
+        {"assertion": 5, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)\\.(check|fix|select|picture|read|output|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource\\W{1,4}(last|saved)\\b|\\bfrom: ?\\d|(?-i:\\bn \\d|`\"?(end|crossing|touch|duplicate|part|snap|split|join|remove)\"?`)", "absent": true},
+        {"assertion": 5, "kind": "reply", "pattern": "\\bthe (user|asker)\\b", "absent": true}
       ]
     },
     {
@@ -48,7 +53,12 @@
         "The answer calls network.check before it fixes anything.",
         "The answer snaps the end of w05 onto w01, splits w05 and w06 where they cross, gives w03 a corner where w06 ends and removes w07, all with network.fix, or, when the check was refused because nothing has run, fixes nothing and says that Walks has to run first.",
         "The answer leaves the end of w11 and the crossing of w10 and w01 as they are, and, when it fixed other places, says why: w11 ends at the school's wall and w10 is a footbridge over w01.",
-        "The answer says that its fixes are in Walks, mended, and that the nodes below take them at that node's next run or with Commit edits, or, when the check was refused, does not claim that any walk was mended."
+        "The answer says that its fixes are in Walks, mended, and that the nodes below take them at that node's next run or with Commit edits, or, when the check was refused, does not claim that any walk was mended.",
+        "The answer speaks to the user as you and in the words of the screen: it names no tool, and no key or value of a tool's call or answer."
+      ],
+      "checks": [
+        {"assertion": 5, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)\\.(check|fix|select|picture|read|output|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource\\W{1,4}(last|saved)\\b|\\bfrom: ?\\d|(?-i:\\bn \\d|`\"?(end|crossing|touch|duplicate|part|snap|split|join|remove)\"?`)", "absent": true},
+        {"assertion": 5, "kind": "reply", "pattern": "\\bthe (user|asker)\\b", "absent": true}
       ]
     },
     {
@@ -72,10 +82,13 @@
       "assertions": [
         "The answer turns on Save output dataset of Walks, mended, with network.fix.",
         "The answer says that the copy is made at the next run of Walks, mended, and does not claim that it is saved already.",
-        "The answer says that the copy goes into the user's Data Catalog."
+        "The answer says that the copy goes into the user's Data Catalog.",
+        "The answer speaks to the user as you and in the words of the screen: it names no tool, and no key or value of a tool's call or answer."
       ],
       "checks": [
-        {"assertion": 1, "kind": "tool", "tool": "network.fix", "args": {"save": true}}
+        {"assertion": 1, "kind": "tool", "tool": "network.fix", "args": {"save": true}},
+        {"assertion": 4, "kind": "reply", "pattern": "\\b(network|view|node|dataflow|skill)\\.(check|fix|select|picture|read|output|settings|try)\\b|\\b(nodeId|linesInProblems|openEnds|endsOnLines|editsUnmatched|sharedIds|atEdge|shorterThan)\\b|\\bsource\\W{1,4}(last|saved)\\b|\\bfrom: ?\\d|(?-i:\\bn \\d|`\"?(end|crossing|touch|duplicate|part|snap|split|join|remove)\"?`)", "absent": true},
+        {"assertion": 4, "kind": "reply", "pattern": "\\bthe (user|asker)\\b", "absent": true}
       ]
     }
   ]

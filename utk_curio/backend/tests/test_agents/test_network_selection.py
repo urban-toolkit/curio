@@ -29,6 +29,7 @@ from utk_curio.backend.tests.test_agents.test_network_check import (  # noqa: F4
     WALKS,
     _answer,
     _attached,
+    _checked,
     _join,
     _message,
     _played,
@@ -68,7 +69,7 @@ def test_the_lines_in_problems_are_selected_with_no_id_in_the_call(app, client, 
     from utk_curio.backend.app.projects import output_reads
 
     mine = _played(client, flow, _walks(TWO_KINDS))
-    checked = _answer(app, flow, {"nodeId": "map"})
+    _answer, checked = _checked(app, flow, {"nodeId": "map"})
     attached = _attached(client, flow)
 
     card = _card(_select(client, flow, script, attached, nodeId="map", problems={}))
@@ -111,8 +112,8 @@ def test_the_kinds_and_the_tolerance_pick_the_problems(client, flow, script):  #
 def test_every_line_is_selected_past_those_an_answer_of_the_check_lists(app, client, flow, script):  # noqa: F811
     teeth = [[(at * 10, 0), (at * 10, 50)] for at in range(150)]
     _played(client, flow, _walks([*teeth, [(0, 52), (1500, 52)]]))
-    checked = _answer(app, flow, {"nodeId": "map"})
-    assert (len(checked["problems"]), checked["next"], checked["linesInProblems"]) == (100, 101, 151)
+    answer, checked = _checked(app, flow, {"nodeId": "map"})
+    assert (len(answer["problems"]), answer["next"], checked["linesInProblems"]) == (100, 101, 151)
 
     _card(_select(client, flow, script, _attached(client, flow), nodeId="map", problems={}))
 
@@ -216,8 +217,8 @@ def test_two_cities_with_a_layer_of_one_name_are_each_selected_in_their_own_map(
     attached = _attached(client, flow)
 
     for title, view, lines in (("Loop", "map_chicago", ["c1", "c2"]), ("Back Bay", "map_boston", ["b1", "b2", "b4"])):
-        answer = _answer(app, flow, {"nodeId": "plain", "layer": title})
-        assert (answer["view"], answer["layer"], answer["linesInProblems"]) == (view, "roads", len(lines))
+        answer, checked = _checked(app, flow, {"nodeId": "plain", "layer": title})
+        assert (answer["view"], answer["layer"], checked["linesInProblems"]) == (view, "roads", len(lines))
         assert "workspace" not in answer
         card = _card(_select(client, flow, script, attached, nodeId="plain", layer=title, problems={}))
         assert (card["view"], _held(flow, "plain")[view]["values"]) == (view, lines)

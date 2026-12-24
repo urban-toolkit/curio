@@ -25,7 +25,7 @@ node.output.picture sees one image a node made. Curio's server draws it, at most
 - a segmentation's masks and the photos they were made from;
 - a raster a node returned, which no row names: name the node, and part when the raster is one of the inputs a node of several hands on; a picture shows its bands as a thumbnail stretches them.
 
-A row's file is the one a collection's media link in its cells names: the file the asker's {{template.label:curio.builtin/vis-simple}} shows for that row. When a cell holds anything else, the tool says what it holds and draws nothing.
+A row's file is the one a collection's media link in its cells names: the file the user's {{template.label:curio.builtin/vis-simple}} shows for that row. When a cell holds anything else, the tool says what it holds and draws nothing.
 
 ### Naming the file
 

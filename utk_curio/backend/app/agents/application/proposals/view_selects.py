@@ -755,8 +755,7 @@ def _mint_problems(user_key: str, project_id: str, loop_ctx: dict, spec: dict, p
     values = [value for value in answer["values"] if shared_selections.is_value(value)]
     if not values:
         raise _Refused(agent_text.message("view-select.none-match", source=words, view=view_name))
-    counts = ", ".join(f"{domain_networks.name(kind)}: {answer['counts'][kind]:,}" for kind in kinds
-                       if answer["counts"][kind])
+    counts = domain_networks.by_kind({kind: answer["counts"][kind] for kind in kinds})
     lines = [agent_text.message("view-select.picked-problems", count=f"{answer['picked']:,}", counts=counts,
                                 tolerance=answer["tolerance"], source=words, field=view.field, values=_named(values))]
     if len(values) != answer["picked"]:

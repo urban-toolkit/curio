@@ -379,7 +379,8 @@ def test_a_check_answers_ids_numbers_kinds_and_places_alone(tmp_path):
     assert answer == {
         "layer": "input_0", "key": "segment_id", "selects": "segment_id", "edits": 0, "editsUnmatched": 0,
         "tolerance": 3, "lines": 4, "linesInProblems": 2, "sharedIds": 0,
-        "counts": {"end": 1, "crossing": 0, "touch": 0, "duplicate": 0, "part": 0}, "openEnds": 0, "next": None,
+        "counts": {"end": 1, "crossing": 0, "touch": 0, "duplicate": 0, "part": 0}, "openEnds": 0,
+        "endsOnLines": 0, "next": None,
         "problems": [{
             "n": 1, "kind": "end", "line": "s1", "to": "s2", "metres": 1.8,
             "at": pytest.approx(_lonlat(100, 98.2), abs=1e-6),
@@ -405,9 +406,26 @@ def test_each_kind_names_its_lines_by_their_ids(tmp_path):
          "atEdge": True},
     ]
     assert answer["counts"] == {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1}
-    assert (answer["linesInProblems"], answer["openEnds"]) == (11, 5)
+    assert (answer["linesInProblems"], answer["openEnds"], answer["endsOnLines"]) == (11, 5, 2)
     assert answer["card"] == {"beside": 1.5, "parts": [2]}
     assert _checked(tmp_path, _table(), ask={"tolerance": 1})["card"]["beside"] == 0.5
+
+
+@pytest.mark.parametrize("lines, touches, ends", [
+    pytest.param([[(0, 0), (300, 0)], [(50, 0), (50, 60)], [(150, 0), (150, 60)]], 1, 2, id="two-lines-end-on-one"),
+    pytest.param([[(0, 0), (300, 0)], [(50, 0), (50, 60), (150, 60), (150, 0)]], 1, 2, id="both-ends-of-a-line-on-one"),
+    pytest.param([[(0, 0), (300, 0)], [(0, 100), (300, 100)], [(150, 0), (150, 100)]], 2, 2, id="a-line-from-one-to-another"),
+    pytest.param([[(0, 0), (300, 0)], [(100, -50), (200, 50)], [(150, 0), (150, 60)]], 2, 1, id="an-end-where-two-lines-cross"),
+    pytest.param([[(0, 0), (150, 0), (300, 0)], [(150, 0), (150, 60)]], 0, 0, id="an-end-on-a-corner"),
+])
+def test_the_ends_that_lie_on_lines_with_no_corner_there_are_counted_once_each(tmp_path, lines, touches, ends):
+    """A line that others end on is one problem however many ends lie on it,
+    and an answer lists some problems of many, so the ends have a number of
+    their own, whichever kind is asked."""
+    answer = _checked(tmp_path, _table([_line(*points) for points in lines]))
+
+    assert (answer["counts"]["touch"], answer["endsOnLines"]) == (touches, ends)
+    assert _checked(tmp_path, _table([_line(*points) for points in lines]), ask={"kind": "part"})["endsOnLines"] == ends
 
 
 def test_a_check_reads_the_lines_with_the_edits_the_map_editor_holds_now(tmp_path, capfd):

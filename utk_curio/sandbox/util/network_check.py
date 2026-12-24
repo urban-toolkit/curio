@@ -252,7 +252,8 @@ def problems(network: Network, tolerance: float) -> dict:
     no line but those they are joined to, those at the edge of its bounds left
     out; and how many lines the problems name, but for the line a part is
     nearest to. A problem names its lines by their place: ``line``, ``to`` and
-    ``lines``. Raises :class:`TooDense`."""
+    ``lines``; a ``touch``, which is one line that others end on, also names
+    the ``ends`` that lie on it, by theirs. Raises :class:`TooDense`."""
     return problems_and_groups(network, tolerance)[0]
 
 
@@ -531,7 +532,8 @@ def _touches(network: Network, end: list, line: list, bare: list) -> list:
                 continue
         held.setdefault(to, []).append((mine, index))
     return [
-        {"kind": "touch", "line": to, "lines": sorted({mine for mine, _index in lying}), "xy": places[lying[0][1]]}
+        {"kind": "touch", "line": to, "lines": sorted({mine for mine, _index in lying}),
+         "ends": [index for _mine, index in lying], "xy": places[lying[0][1]]}
         for to, lying in sorted(held.items())
     ]
 

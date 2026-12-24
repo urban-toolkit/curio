@@ -39,7 +39,8 @@ TOLERANCE = 3.0
 LEAST_TOLERANCE = 0.5
 MOST_TOLERANCE = 10.0
 #: The most problems one answer lists, and the most characters of JSON they
-#: take: the backend cuts a tool's result at 32,000.
+#: take: the backend cuts a tool's result at 32,000, and adds its summary and
+#: words on each part that reaches the edge of the data.
 MOST_PROBLEMS = 100
 MOST_CHARS = 28_000
 #: The most characters the lines of one problem take, beside their count.
@@ -604,11 +605,13 @@ def check(layers: MapLayers, ask) -> dict:
     """The answer of ``network.check`` (``tools.md``) but for the nodes and the
     results it names: *ask*'s ``layer``, ``key``, ``tolerance``, ``kind`` and
     ``from``, each optional. Every number counts the whole network, whatever
-    ``kind`` and ``from`` ask. ``card`` holds what the chat's card says beside
-    them: how near two lines run that are one drawn twice (``beside``, in
-    metres) and how many lines each of the first :data:`PARTS_TOLD` parts cut
-    off from the rest has (``parts``); ``workspace``, the layer's when it is of
-    one, finds it in the map's document."""
+    ``kind`` and ``from`` ask; ``endsOnLines`` is how many ends lie on the lines
+    ``counts`` has under ``touch``, where several may end on one. ``card``
+    holds what the chat's card says beside them: how near two lines run that
+    are one drawn twice (``beside``, in metres) and how many lines each of the
+    first :data:`PARTS_TOLD` parts cut off from the rest has (``parts``);
+    ``workspace``, the layer's when it is of one, finds it in the map's
+    document."""
     from utk_curio.sandbox.util import network_check
 
     kind, first = ask.get("kind"), ask.get("from", 1)
@@ -623,7 +626,8 @@ def check(layers: MapLayers, ask) -> dict:
     return {
         **lines.named(), "key": lines.key, "selects": lines.selects,
         "edits": layers.edits, "editsUnmatched": layers.unmatched, "tolerance": lines.tolerance,
-        **lines.counted(found, len(lines.ids)), "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
+        **lines.counted(found, len(lines.ids)), "endsOnLines": len({end for one in problems for end in one.get("ends", ())}),
+        "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
         "card": {
             "beside": network_check.beside_within(lines.tolerance),
             "parts": [len(problem["lines"]) for problem in problems if problem["kind"] == "part"][:PARTS_TOLD],

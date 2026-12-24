@@ -45,7 +45,7 @@ from utk_curio.backend.app.agents.application import tool_rounds as agents_tool_
 from utk_curio.backend.app.agents.application.errors import AgentServiceError
 from utk_curio.backend.app.agents.application.proposals import changes as agents_changes
 from utk_curio.backend.app.agents.domain import agent_text, content, map_edits, network_edits, network_fixes
-from utk_curio.backend.app.agents.domain.networks import by_kind
+from utk_curio.backend.app.agents.domain import networks as domain_networks
 from utk_curio.backend.app.agents.repositories import sessions
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.collaboration import history
@@ -66,6 +66,9 @@ _EDITS = {
 }
 #: Where a turn's context says that the turn showed the card of :func:`_no_editor`.
 _CARD_SHOWN = "_no_editor_card_shown"
+#: Where it keeps the fixes the turn made, by the Map Editor they are in, as
+#: ``network_fixes.so_far`` counts them. Many fixes take several calls.
+_MADE = "_network_fixes_made"
 
 
 # ── who may, and what the call says ──────────────────────────────────────────
@@ -251,9 +254,9 @@ def _composed(named: networks.Named, found: networks.Found, fixes: list, edits: 
     return code
 
 
-def _answer(summary: str, editor: str, titles: list, answer: dict) -> str:
-    """What the model reads once the fixes of *answer* landed."""
-    before, after, left_out, more = answer["before"], answer["after"], answer["leftOut"], []
+def _answer(summary: str, editor: str, by: str, titles: list, answer: dict) -> str:
+    """What the model reads once the fixes of *answer* landed, labelled *by*."""
+    left_out, more = answer["leftOut"], []
     if left_out:
         more.append(agent_text.message(
             "network-fix.left-out", made=len(titles), asked=len(titles) + len(left_out),
@@ -268,9 +271,8 @@ def _answer(summary: str, editor: str, titles: list, answer: dict) -> str:
     if answer["columnsLeft"]:
         more.append(agent_text.message("network-fix.columns-left", columns=", ".join(answer["columnsLeft"])))
     return agent_text.message(
-        "change.network-fixed", summary=summary, titles="; ".join(titles), editor=editor,
-        problems_before=before["linesInProblems"], lines_before=before["lines"], counts_before=by_kind(before["counts"]),
-        problems=after["linesInProblems"], lines=after["lines"], counts=by_kind(after["counts"]),
+        "change.network-fixed", summary=summary, by=by, titles="; ".join(titles), editor=editor,
+        before=domain_networks.found(answer["before"]), after=domain_networks.found(answer["after"]),
         more="".join(f"{sentence} " for sentence in more),
     )
 
@@ -297,7 +299,7 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     return {
         "tool": TOOL, "nodeId": found.feed.node_id, "editor": found.editor, "summary": summary, "by": by, "code": code,
         "fixes": list(zip(answer["fixes"], titles, map(len, edits))), "left": left,
-        "answer": _answer(summary, found.editor, titles, said), "found": found,
+        "answer": _answer(summary, found.editor, by, titles, said), "found": found,
     }
 
 
@@ -454,8 +456,11 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     agents_changes.landed(loop_ctx, change, {
         "kind": "node-content-applied", "nodeId": node_id, "content": code, "agent": proposal["by"],
     })
+    made = loop_ctx.setdefault(_MADE, {}).setdefault(node_id, [])
+    made += [(fix["kind"], edits) for fix, _title, edits in proposal["fixes"]]
     shown = {**part, "network": network_fixes.block(change, sum(len(fix["edits"]) for fix in change["fixes"]))}
-    return agents_changes.LANDED, proposal["answer"], agents_changes.card(shown, change, network_fixes.lines(change))
+    return (agents_changes.LANDED, f"{proposal['answer']} {network_fixes.so_far(made, editor)}",
+            agents_changes.card(shown, change, network_fixes.lines(change)))
 
 
 def _land_save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):

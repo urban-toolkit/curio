@@ -240,6 +240,20 @@ class TestTheTextTheAgentsShow:
                     wrong.append(f"{page.relative_to(REPO_ROOT).as_posix()}:{number}: {line.strip()[:120]}")
         assert not wrong, "\n".join(wrong)
 
+    def test_no_page_an_agent_reads_calls_its_user_the_asker(self):
+        """An agent repeats what it reads of its user, to its user, and "the
+        asker" is the code's word. A heading of messages.md is a message's id,
+        which no agent reads."""
+        pages = [*_pages(), *sorted((REPO_ROOT / "packages").glob("*/skills/*/SKILL.md"))]
+        assert len(pages) > 50, f"the scan read {len(pages)} pages; it would mean nothing"
+        wrong = []
+        for page in pages:
+            for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):
+                is_an_id = page.name == "messages.md" and line.startswith("## ")
+                if re.search(r"\baskers?\b", line, re.IGNORECASE) and not is_an_id:
+                    wrong.append(f"{page.relative_to(REPO_ROOT).as_posix()}:{number}: {line.strip()[:120]}")
+        assert not wrong, "these pages call an agent's user \"the asker\":\n" + "\n".join(wrong)
+
     def test_each_folder_left_out_or_read_too_is_there_and_says_why(self):
         for folder, why in LEFT_FOLDERS.items():
             assert (PACKAGE / folder).is_dir() and why, folder
