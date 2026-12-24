@@ -41,7 +41,7 @@ from .test_agent_view_pictures_e2e import _node
 from .test_agent_widget_auto_run_e2e import EXECUTED
 from .test_auto_run_e2e import READS_ID, _move_slider, _runs, _wait_for_output
 from .test_auto_run_e2e import _spec as _with_a_slider
-from .test_autark_map_keys_e2e import _VIEWS_JS, _at_rest, _drawing
+from .test_autark_map_keys_e2e import _VIEWS_JS, _drawing
 from .test_autark_map_zoom_pick_e2e import _CANVAS_JS, _wait_for
 from .test_map_tile_links_e2e import _account
 from .test_map_tiles_e2e import AUTARK, PYTHON, TileRequests, _new_dataflow
@@ -198,6 +198,12 @@ def _add_the_tag(page) -> None:
     expect(form.get_by_label("Selection tag name")).to_have_value(TAG)
     form.get_by_role("button", name="Add selection tag", exact=True).click()
     _wait_for_tag_state(page, READER, TAG, "Nothing selected", "Once the form has added the tag")
+
+
+def _at_rest(drawn: dict) -> bool:
+    """Whether the map *drawn* has every tile its view needs."""
+    tiles = drawn.get("tiles") or {}
+    return bool(tiles.get("settled")) and tiles["missing"] == 0
 
 
 def _standing(page, node: str = MAP, size: tuple[int, int] | None = None) -> MapView:

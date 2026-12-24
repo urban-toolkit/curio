@@ -543,11 +543,7 @@ def _wait_for_map_tiles(page) -> bool:
     try:
         # On a timer: one look reads every layer of every map.
         came = page.wait_for_function(_MAP_TILES_JS, polling=250, timeout=MAP_TILES_TIMEOUT_MS)
-        if came.json_value() == "refused":
-            # A map counts its tiles at each frame, so one that has just come
-            # looks refused until the next: that frame has 5 seconds to come.
-            page.wait_for_function(f"() => ({_MAP_TILES_JS})() === 'drawn'", polling=250, timeout=5000)
-        return True
+        return came.json_value() == "drawn"
     except Exception:  # noqa: BLE001 - a settle wait must never fail a test
         return False
 

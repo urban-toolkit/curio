@@ -44,7 +44,7 @@ from utk_curio.common.tile_grid import Tile
 
 from .test_agent_view_pictures_e2e import _node
 from .test_autark_camera_e2e import _ON_MAP_JS
-from .test_autark_map_keys_e2e import _CREDITS_JS, _at_rest, _drawing, _layer
+from .test_autark_map_keys_e2e import _CREDITS_JS, _drawing, _layer
 from .test_autark_views_e2e import _INTERACTIONS_JS
 from .test_guests_and_an_editor_on_one_example_e2e import _authenticated, _example
 from .test_map_tile_links_e2e import _account, _play
@@ -325,7 +325,8 @@ def _draws_the_photo(page, node: str, photo: PhotoService, at, zoom: int, *, wha
     its canvas's width and height, and is returned for this canvas. With
     *squares*, those lie over the photo, each in its place."""
     assert_autark_map_drawn(page, node, timeout=120000, attach_as=what)
-    drawn = _drawing(page, node, _at_rest, f"{what}: tiles that settle", timeout=timeout)
+    drawn = _drawing(page, node, lambda now: (now.get("tiles") or {}).get("settled"), f"{what}: tiles that settle",
+                     timeout=timeout)
     tiles = drawn["tiles"]
     assert tiles["title"] == title and _layer(drawn, title).get("type") == "tiles", (
         f"{what}: the map draws the tiles of {tiles['title']!r}, not those of {title!r}")

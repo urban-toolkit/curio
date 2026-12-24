@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import os
 import re
-from types import SimpleNamespace
 
 import pytest
 from PIL import Image
@@ -662,18 +661,3 @@ class TestWhatACaptureWaitsFor:
         assert any("__curio_mapDrawing" in script for script in waited_before[0]), (
             f"the capture did not wait for a map's tiles: it waited for {waited_before[0]!r}"
         )
-
-    @pytest.mark.parametrize("comes", [True, False])
-    def test_a_map_tile_that_came_after_the_last_frame(self, comes):
-        # A map counts its tiles at each frame, so until the next one a tile
-        # that has just come looks as one its service refused.
-        waits = []
-
-        def wait_for_function(script, **_k):
-            waits.append(script)
-            if len(waits) > 1 and not comes:
-                raise capture_waits.PlaywrightTimeoutError("no frame drew it")
-            return SimpleNamespace(json_value=lambda: "refused")
-
-        page = SimpleNamespace(wait_for_function=wait_for_function)
-        assert capture_waits._wait_for_map_tiles(page) is comes
