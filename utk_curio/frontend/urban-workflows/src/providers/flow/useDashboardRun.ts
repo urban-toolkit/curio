@@ -139,7 +139,8 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
     const startingRef = useRef(false);
     const followedRef = useRef<FollowedDashboardRun | null>(null);
     const savedRef = useRef<Saved | null>(null);
-    // The nodes showing an output a viewer's run made.
+    // The nodes showing an output a viewer's run made, on the server or on
+    // this page.
     const changedRef = useRef(new Set<string>());
     // What each tile that draws told last (`drawn`).
     const drawnRef = useRef(new Map<string, string[] | null>());
@@ -287,8 +288,12 @@ export function useDashboardRun({ enabled, reactFlow, outcomes, outputsRef, show
             await new Promise<void>((resolve) => {
                 const playing = playNodes([...run.browserSteps], {
                     onNodeDone: (nodeId, outcome) => {
-                        if (outcome.failed) failed.push(nodeId);
-                        else made.set(nodeId, pageResultOf(nodeId));
+                        if (outcome.failed) {
+                            failed.push(nodeId);
+                            return;
+                        }
+                        changedRef.current.add(nodeId);
+                        made.set(nodeId, pageResultOf(nodeId));
                     },
                     onFinish: () => resolve(),
                 });

@@ -11,7 +11,7 @@
  * - while a step runs, its node says what its run says it does, such as how
  *   far its weights have downloaded, as on the canvas;
  * - a node a later run does not reach, and every node when nothing needs to
- *   run, shows its saved output again;
+ *   run, shows its saved output again, one the page ran among them;
  * - a step only a browser runs is the page's: it runs the node, sends what it
  *   made, and starts the run again on that with the same values and token,
  *   also when only a tile reads it and the run ends succeeded; a node it
@@ -343,15 +343,18 @@ describe("a step only a browser runs", () => {
 
     /**
      * A change whose run leaves "gpu" to the page, with "after" waiting below
-     * it. *runsGpu* plays the node: what playNodes would make of it.
+     * it. *runsGpu* plays the node: what playNodes would make of it. The page
+     * opens on the outputs *saved*, when given.
      */
-    async function aRunLeavingTheGpuStep(runsGpu: (outputs: any[], hooks: any) => void, extra: any[] = []) {
+    async function aRunLeavingTheGpuStep(
+        runsGpu: (outputs: any[], hooks: any) => void, extra: any[] = [], saved?: any[],
+    ) {
         const box: { outputs: any[] } = { outputs: [] };
         const playNodes = jest.fn((_nodeIds: string[], hooks: any) => {
             runsGpu(box.outputs, hooks);
             return true;
         });
-        const setup = setUp({ playNodes, extra });
+        const setup = setUp({ playNodes, extra, saved });
         box.outputs = setup.outputsRef.current;
         mockStart.mockResolvedValueOnce({ runId: "r1", token: "t1", joined: false, nodeIds: ["grid", "gpu", "after"] });
         await act(async () => { setup.hook.result.current.opened("dash-1"); });
@@ -603,6 +606,28 @@ describe("a step only a browser runs", () => {
         );
         await waitFor(() => expect(setup.hook.result.current.active).toBe(false));
         expect(setup.hook.result.current.stopped).toBeNull();
+    });
+
+    test("back to the saved values, a step the page ran shows its saved output again too", async () => {
+        const { nodes, hook, run, outcomes } = await aRunLeavingTheGpuStep((outputs, hooks) => {
+            const shown = outputs.findIndex(({ nodeId }) => nodeId === "gpu");
+            outputs[shown] = { nodeId: "gpu", output: { path: "page-1", dataType: "dict" } };
+            hooks.onNodeDone("gpu", { failed: false });
+            hooks.onFinish();
+        }, [], [SAVED_GRID, { nodeId: "gpu", output: { path: "saved-gpu", dataType: "dict" } }]);
+        mockStart.mockResolvedValue({ runId: null, token: null, joined: false, nodeIds: [] });
+        await act(async () => { run.emit(finished("succeeded")); });
+        await waitFor(() => expect(hook.result.current.active).toBe(false));
+        expect(mockStart.mock.calls[1][2]).toEqual({ token: "t1", browserOutputs: { gpu: "page-1" } });
+        outcomes.showResult.mockClear();
+
+        nodes[0].data.widgets = [{ ...period }] as any;
+        await act(async () => { await hook.result.current.start(); });
+
+        expect(mockStart.mock.calls[2]).toEqual(["dash-1", { param: { period: "Date" } }]);
+        expect(outcomes.showResult.mock.calls.map(([nodeId, change]) => [nodeId, change.reply.output.path])).toEqual([
+            ["grid", "saved-grid"], ["gpu", "saved-gpu"],
+        ]);
     });
 
     test("a run that cannot go on from the page's step leaves the tiles saying why, not computing", async () => {

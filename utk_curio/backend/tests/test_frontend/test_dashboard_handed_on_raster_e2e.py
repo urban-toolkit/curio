@@ -14,7 +14,7 @@ streets, which lie on the borders between the image's areas. The image comes:
 - through a Data Pool, behind a node that computes on its other input, as a
   layer;
 - behind two nodes in a row that compute, as a layer, once a visitor picked
-  another value of the control that changes it;
+  another value of the control that changes it, and the saved one again;
 - behind the same two nodes, as map tiles, before such a pick and after it;
 - out of a tuple, behind a node that computes, as map tiles, where a hosted
   guest changed the Python node in their own copy of an example;
@@ -366,7 +366,8 @@ def test_a_visitor_sees_the_raster_of_the_value_they_pick_behind_two_nodes_that_
     """The Python node's choice is on the dashboard and mirrors the image, and
     two Autark nodes in a row double the streets' width. The visitor picks the
     other value: their page runs both nodes, one after the other, and the map
-    draws the mirrored image under the streets."""
+    draws the mirrored image under the streets. Once they pick the first value
+    again, it draws the image the owner saved."""
     either = _with_choice(_node(IMAGE, PYTHON, 0, EITHER_WAY_CODE), "shown", "Shown", ["plain", "mirrored"])
     dataflow = _plays(page, app_frontend, current_server, "Raster of a value picked", [
         either,
@@ -383,6 +384,13 @@ def test_a_visitor_sees_the_raster_of_the_value_they_pick_behind_two_nodes_that_
         visitor.picks("mirrored")
         visitor.sees(lambda: _shows_the_layers(
             visitor.page, (80, 120), "the visitor's map of the value picked", mirrored=True), owners)
+
+        watch_node_run(visitor.page, MAP)
+        _pick(visitor.page, IMAGE, "plain").check()
+        visitor.waits_for("the map's drawing of the value saved", lambda: wait_for_node_run_to_end(
+            visitor.page, MAP, timeout_ms=120000))
+        visitor.sees(lambda: _shows_the_layers(
+            visitor.page, (80, 120), "the visitor's map of the value saved"), owners)
 
 
 def test_a_visitor_sees_map_tiles_of_the_value_they_pick_behind_two_nodes_that_compute(
