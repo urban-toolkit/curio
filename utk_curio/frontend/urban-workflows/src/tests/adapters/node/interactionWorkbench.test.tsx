@@ -6,7 +6,8 @@
  * which names that layer and its id column; the Edit form's words on how to
  * pick a feature, with the article its noun takes; a feature picked on a
  * layer other than the one the node starts on, which stays picked across the
- * node's first edit (#1111); a pick, and what the node lights up, under the
+ * node's first edit (#1111); the log's head, which counts the edits of every
+ * layer; a pick, and what the node lights up, under the
  * name the map reads the layer by; and the tools for a network of lines: Snap ends
  * to corners in Add, on by default, At a point and In a box in Remove's Pick
  * by, whose pick Click keeps, and Split, a shape mode of a line picked in
@@ -450,6 +451,23 @@ test("Remove on a layer of lines picks by a click, a rule, At a point or In a bo
   expect(screen.getByTestId("interaction-remove-by-rule")).toBeInTheDocument();
   expect(screen.queryByTestId("interaction-remove-at-a-point")).toBeNull();
   expect(screen.queryByTestId("interaction-remove-in-a-box")).toBeNull();
+});
+
+test("the log's head counts the edits of every layer, a new one's among them, and none that is switched off", async () => {
+  mountLive(LINKED, {
+    layer: "table_osm_buildings",
+    key: "building_id",
+    keys: { table_osm_roads: "osm_id" },
+    newLayers: [{ name: "findings", geometry: "Polygon" }],
+    edits: [
+      { op: "remove", ids: [119] },
+      { op: "remove", ids: [7], layer: "table_osm_roads" },
+      { op: "set", ids: [8], column: "highway", value: "footway", layer: "table_osm_roads" },
+      { op: "add", id: "new-1", geometry: square, layer: "findings" },
+      { op: "add", id: "new-2", geometry: square, layer: "findings", enabled: false },
+    ],
+  });
+  await waitFor(() => expect(screen.getByTestId("interaction-counts")).toHaveTextContent(/^2 removed, 1 changed, 1 added$/));
 });
 
 test("Split, a shape mode of a line picked in Edit, writes the line redrawn up to the point and the rest as a new line with its values, both labelled Split and its id, which the log's head counts", async () => {
