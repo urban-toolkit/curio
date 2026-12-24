@@ -46,7 +46,7 @@ services:
     command: ["--backend-url", "https://lab-name.your-uni.edu/curio/api", "--base-path", "/curio", "--exec-memory-mb", "24576"]
 ```
 
-The three directories you created, `instance/`, `datasets/` and `.curio/`, are bind-mounted into the container and persist across recreates:
+The three directories you created, `instance/`, `datasets/` and `.curio/`, are bind-mounted into the container and persist across recreates, and so is `model-weights/`, which Docker creates:
 
 | Directory | Holds | Back up? |
 |---|---|---|
@@ -54,6 +54,7 @@ The three directories you created, `instance/`, `datasets/` and `.curio/`, are b
 | `datasets/` | The shared Data Catalog: every dataset your users publish | **Yes** |
 | `discovery/` | The Discovery Catalog's shipped sources: one manifest per portal or storage source. Ships with the image | No |
 | `.curio/` | Per-user stores, logs, sandbox artifacts, each account's agent imports, catalog settings and LLM configurations, and your own sources in `.curio/discovery/` | Yes, if users' imported datasets, computed outputs and settings matter |
+| `model-weights/` | The weights of the models whose files Curio downloads, about 4 GB for the examples' ([Model weights a package fetches](#model-weights-a-package-fetches)) | No, they download again |
 
 `packages/` is **not** mounted: the node catalog, with the Model Catalog's
 shipped models as model packages, is baked into the image, so it always
@@ -1052,7 +1053,7 @@ flooding it cannot push real errors out of the log.
 | A node that imports torch fails with `failed to map segment from shared object` | Its nodes run under the address-space cap (**Node memory** on `/monitor`), and its memory budget is too small for PyTorch's CUDA libraries. Give the container writable cgroups, or pass `--exec-memory-mb 24576` in `docker-compose.site.yml`. |
 | `docker events` shows an `oom` event for the container, or a stopped container's `docker inspect` says `"OOMKilled": true` | A node used more than its memory budget and was stopped, with every process it started; the node's error says so. The container and its servers kept running. |
 | A node, or a line of the log marked `[Examples]`, says *Curio could not download ..., a file of the weights of ...* | The model's weights could not be downloaded, for the reason the message gives. When the server cannot reach huggingface.co or the hosts its manifest's URLs name, or the repository asks for a token, fetch them ahead with the script the message names ([Model weights a package fetches](#model-weights-a-package-fetches)). |
-| A node says *Curio could not write the weights of ...* | The server cannot write the folder the weights download into: give the folder `--model-weights-dir` names to the container's root ([Model weights a package fetches](#model-weights-a-package-fetches)). |
+| A node, or a line of the log marked `[Examples]`, says *Curio could not write the weights of ...* | The server cannot write the folder the weights download into: give the folder `--model-weights-dir` names to the container's root ([Model weights a package fetches](#model-weights-a-package-fetches)). |
 | `docker compose up` cannot start `bucket-mounts` | The host lacks one of the three things [Bucket mounts](#bucket-mounts) checks: `/dev/fuse`, a shared mount where the mounts live, or the loaded AppArmor profile. |
 | `/monitor` shows **Bucket mounts** *unavailable* | Curio's test of the mount service failed, for the reason the line gives. Recent errors holds the details, and `docker compose logs bucket-mounts` the service's side. |
 | **Bucket mounts** says the mount service *could not reach Curio's proxy on port 3128*, or adding a bucket's files says it *cannot reach* it | The service's container does not reach port 3128 of Curio's container, where Curio's proxy listens on the backend's `--backend-host`. Keep both containers on the overlay's `bucket-mounts` network, and the backend on `--backend-host 0.0.0.0`, as `docker-compose.deploy.yml` starts it. |
