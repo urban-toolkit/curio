@@ -491,7 +491,7 @@ export type DrawnTiles = {
     selected: number;
     ready: number;
     missing: number;
-    /** Whether each tile the view needs has come or was refused. */
+    /** Whether each tile the view needs came and was drawn, or was refused. */
     settled: boolean;
 };
 
@@ -511,7 +511,8 @@ export function drawnTilesOf(map: any): DrawnTiles | null {
         selected,
         ready: Number(stats?.readyTiles ?? 0),
         missing: Number(stats?.missingTiles ?? 0),
-        settled: selected > 0 && stats.idle === true,
+        // A tile that came is drawn, and counted, by the map's next frame. Until then autk-map keeps its layer marked.
+        settled: selected > 0 && stats.idle === true && layer._dataIsDirty !== true,
     };
 }
 

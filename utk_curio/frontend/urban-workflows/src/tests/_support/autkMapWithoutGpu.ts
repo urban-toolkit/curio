@@ -45,6 +45,49 @@ export function autkMapWithoutGpu(): any {
     return { ...build, AutkMap, Renderer };
 }
 
+/**
+ * A map of autk-map's own build on the canvas *id*, started as a page starts it, on a stand-in for WebGPU that takes
+ * every call and draws nothing. Unlike the maps above, it asks for its tiles and runs its frames, each once the
+ * timers reach it: a test makes them Jest's first (`jest.useFakeTimers`). A tile comes when the test calls
+ * *tilesCome*, which answers those asked for so far and returns how many they were.
+ */
+export async function mapThatRunsFrames(id: string): Promise<{ map: any; tilesCome: () => Promise<number> }> {
+    const gpu: any = new Proxy(() => undefined, {
+        get: (_gpu, name) => {
+            if (name === Symbol.toPrimitive) return () => 0;
+            // Nothing awaits the stand-in itself, and its device is never lost.
+            if (name === "then") return undefined;
+            return name === "lost" ? new Promise(() => undefined) : gpu;
+        },
+        apply: () => gpu,
+    });
+    const asked: Array<(answer: object) => void> = [];
+    Object.assign(globalThis, {
+        GPUBufferUsage: gpu,
+        GPUShaderStage: gpu,
+        GPUTextureUsage: gpu,
+        fetch: () => new Promise((resolve) => { asked.push(resolve); }),
+        createImageBitmap: async () => ({ width: 256, height: 256, close: () => undefined }),
+    });
+    const adapter = { requestDevice: async () => gpu };
+    Object.defineProperty(navigator, "gpu", {
+        value: { getPreferredCanvasFormat: () => "bgra8unorm", requestAdapter: async () => adapter },
+        configurable: true,
+    });
+    jest.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(gpu);
+    const { AutkMap } = jest.requireActual(BUILD);
+    const map = new AutkMap(mapCanvas(id), { showUi: false });
+    await map.init();
+    map.draw();
+    const tilesCome = async () => {
+        const come = asked.splice(0);
+        come.forEach((answer) => answer({ ok: true, status: 200, blob: async () => ({}) }));
+        await jest.advanceTimersByTimeAsync(0);
+        return come.length;
+    };
+    return { map, tilesCome };
+}
+
 /** The layers of *map*, the bottom one first: each one's title, and whether it is hidden. */
 export const layersOf = (map: any): string[] =>
     map.layerManager.layers.map((layer: any) => `${layer.layerInfo.id}${layer.layerRenderInfo.isSkip ? " (hidden)" : ""}`);
