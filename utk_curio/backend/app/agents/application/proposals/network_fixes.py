@@ -256,13 +256,10 @@ def _composed(named: networks.Named, found: networks.Found, fixes: list, edits: 
 
 def _answer(summary: str, editor: str, by: str, titles: list, answer: dict) -> str:
     """What the model reads once the fixes of *answer* landed, labelled *by*."""
-    left_out, more = answer["leftOut"], []
-    if left_out:
+    more = []
+    if answer["leftOut"]:
         more.append(agent_text.message(
-            "network-fix.left-out", fixes="; ".join(agent_text.message(
-                "network-fix.left-out-one", number=one["n"], fix=one["fix"],
-                lines=", ".join(network_fixes.named(one[name]) for name in ("line", "to") if name in one),
-            ) for one in left_out)))
+            "network-fix.left-out", places="; ".join(dict.fromkeys(map(network_fixes.place, answer["leftOut"])))))
     new = [agent_text.message("network-fix.new-line", id=network_fixes.named(one["id"]), of=network_fixes.named(one["of"]))
            for fix in answer["fixes"] for one in fix["added"]]
     if new:

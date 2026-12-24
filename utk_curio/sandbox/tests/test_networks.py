@@ -380,7 +380,7 @@ def test_a_check_answers_ids_numbers_kinds_and_places_alone(tmp_path):
         "layer": "input_0", "key": "segment_id", "selects": "segment_id", "edits": 0, "editsUnmatched": 0,
         "tolerance": 3, "lines": 4, "linesInProblems": 2, "sharedIds": 0,
         "counts": {"end": 1, "crossing": 0, "touch": 0, "duplicate": 0, "part": 0}, "openEnds": 0,
-        "endsOnLines": 0, "next": None,
+        "endsOnLines": 0, "partsAtEdge": 0, "next": None,
         "problems": [{
             "n": 1, "kind": "end", "line": "s1", "to": "s2", "metres": 1.8,
             "at": pytest.approx(_lonlat(100, 98.2), abs=1e-6),
@@ -406,7 +406,7 @@ def test_each_kind_names_its_lines_by_their_ids(tmp_path):
          "atEdge": True},
     ]
     assert answer["counts"] == {"end": 2, "crossing": 2, "touch": 1, "duplicate": 1, "part": 1}
-    assert (answer["linesInProblems"], answer["openEnds"], answer["endsOnLines"]) == (11, 5, 2)
+    assert (answer["linesInProblems"], answer["openEnds"], answer["endsOnLines"], answer["partsAtEdge"]) == (11, 5, 2, 1)
     assert answer["card"] == {"beside": 1.5, "parts": [2]}
     assert _checked(tmp_path, _table(), ask={"tolerance": 1})["card"]["beside"] == 0.5
 
@@ -426,6 +426,18 @@ def test_the_ends_that_lie_on_lines_with_no_corner_there_are_counted_once_each(t
 
     assert (answer["counts"]["touch"], answer["endsOnLines"]) == (touches, ends)
     assert _checked(tmp_path, _table([_line(*points) for points in lines]), ask={"kind": "part"})["endsOnLines"] == ends
+
+
+@pytest.mark.parametrize("ask, listed", [({}, 4), ({"kind": "end"}, 0), ({"from": 3}, 2)], ids=["all", "one-kind", "from-3"])
+def test_the_parts_at_the_edge_of_the_data_are_counted_whatever_an_answer_lists(tmp_path, ask, listed):
+    """An answer lists the longest parts first and some of many, so how many of
+    them all reach the edge has a number of its own: here the second longest
+    and the shortest of four do."""
+    streets = [[(0, 0), (400, 0)], [(0, 0), (0, 400)], [(400, 0), (400, 350)]]
+    parts = [[(150, 150), (290, 150)], [(300, 400), (400, 400)], [(200, 60), (240, 60)], [(410, 0), (440, 0)]]
+    answer = _checked(tmp_path, _table([_line(*points) for points in [*streets, *parts]]), ask=ask)
+
+    assert (answer["counts"]["part"], answer["partsAtEdge"], len(answer["problems"])) == (4, 2, listed)
 
 
 def test_a_check_reads_the_lines_with_the_edits_the_map_editor_holds_now(tmp_path, capfd):

@@ -133,6 +133,23 @@ def so_far(made: list, editor: str) -> str:
         kinds=", ".join(_did(kind, f"{counts[kind]:,}") for kind in KINDS if counts[kind]))
 
 
+def place(fix: dict) -> str:
+    """The place *fix*, as a call asks one, is for: one that another fix
+    mended too, so that this one was not made."""
+    line, to = (named(fix[name]) if name in fix else "" for name in ("line", "to"))
+    if fix["fix"] == "snap" and "line" in fix:
+        return agent_text.message("network-fix.place-end", line=line, to=to)
+    if fix["fix"] == "snap":
+        return agent_text.message("network-fix.place-ends", to=to)
+    if fix["fix"] == "split":
+        return agent_text.message("network-fix.place-crossing", line=line, to=to)
+    if fix["fix"] == "join":
+        return agent_text.message("network-fix.place-join", line=line, to=to)
+    if "to" in fix:
+        return agent_text.message("network-fix.place-duplicate", line=line, to=to)
+    return line
+
+
 def misfit(fix: dict) -> str:
     """Why *fix*, one the sandbox could not make, does not fit the network:
     its ``why`` and what that names (``Misfit`` in

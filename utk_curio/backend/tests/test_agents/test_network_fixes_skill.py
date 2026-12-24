@@ -229,7 +229,9 @@ TOOLS_WORDS = (
 #: The same told in the words of the screen, and words that only look alike.
 SCREENS_WORDS = (
     "At a tolerance of 3 m, the check found 214 problems in 1,896 of the 4,522 lines (ends that stop short: 4, "
-    "parts cut off from the rest: 156). Checked on the dataflow's last results.",
+    "parts cut off from the rest: 156). Parts cut off from the rest that reach the edge of the data, where the network "
+    "may go on outside it: 24 of 156. Checked on the dataflow's last results.",
+    "The crossing of w01 and w10 needed no fix of its own, since another one mended it too.",
     "Pick `Split` in the Map Editor, or click Run this node on `Walks, mended`.",
     "I made 70 fixes in Walks, mended, 14 of them lines removed that were drawn twice, at a tolerance of 3 metres.",
     "A part 20 metres from the rest stays: tell me from which end to join it, and you can undo each fix.",

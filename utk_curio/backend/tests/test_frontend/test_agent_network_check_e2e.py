@@ -185,7 +185,8 @@ def test_the_network_fixer_checks_a_network_and_every_tabs_map_lights_its_lines(
     assert answer["summary"] == (
         "At a tolerance of 3 m, the check found 5 problems in 10 of the 17 lines (ends that stop short: 1, crossings with "
         "no shared corner: 1, ends on a line with no corner there: 1, lines drawn twice: 1, parts cut off from the rest: "
-        "1). Checked on the dataflow's last results, with the edits switched on in Map Editor (1).")
+        "1). Parts cut off from the rest that reach the edge of the data, where the network may go on outside it: 1 of 1. "
+        "Checked on the dataflow's last results, with the edits switched on in Map Editor (1).")
     assert _lines_to_select(answer["problems"]) == WRONG, answer["problems"]
 
     # Both tabs' maps light those lines and no other. Bob's badge also says how
