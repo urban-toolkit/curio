@@ -28,6 +28,7 @@ from __future__ import annotations
 import itertools
 import json
 import math
+import re
 from collections import Counter
 from typing import NamedTuple, Optional
 
@@ -519,8 +520,9 @@ class _Lines(NamedTuple):
     """The network a check or a fix is of: the *layer* a tab reads by the name
     *name* and whose document *selects* by a field, as a *table*; which of its
     rows are its lines (*kept*), their *shapes* in the coordinate system *crs*,
-    and their *ids* in the column *key*; and how far an end may be from a line
-    it is short of (*tolerance*, in metres)."""
+    and their *ids* in the column *key*; how far an end may be from a line it
+    is short of (*tolerance*, in metres); and the tags that say which level each
+    line is on (*level_tags*, :func:`_levels`)."""
 
     name: str
     selects: Optional[str]
@@ -532,6 +534,7 @@ class _Lines(NamedTuple):
     key: str
     ids: list
     tolerance: float
+    level_tags: list
 
     def named(self) -> dict:
         """What an answer names the layer by: its *name*, and its ``workspace``
@@ -571,6 +574,40 @@ def _lines_in(table) -> tuple:
     return kept, shapes[kept]
 
 
+#: A tag in GDAL's text of those a layer has no column for, ``"bridge"=>"yes"``.
+_OTHER_TAG = r'"((?:[^"\\]|\\.)*)"=>"((?:[^"\\]|\\.)*)"'
+
+
+def _levels(table, kept) -> tuple:
+    """``(levels, tags)``: the level each line *kept* names of *table* is on
+    (``network_check.Level``), None when no tag says, and the tags that do, of
+    ``network_check.LEVEL_TAGS``. Each is read from its column, or, where there
+    is none, out of the column ``other_tags``, and ``layer`` and ``level`` only
+    from lines with a column ``osm_id``."""
+    from utk_curio.sandbox.util import network_check
+
+    columns = [str(label) for label in table.columns]
+
+    def texts(name) -> list:
+        """What each line holds in the column *name*, None for nothing."""
+        held = _column(table, name)[kept]
+        return [None if empty else str(value) for value, empty in zip(held.tolist(), held.isna().tolist())]
+
+    others = [dict(re.findall(_OTHER_TAG, text or "")) for text in texts("other_tags")] if "other_tags" in columns else []
+    told = {}
+    for tag in network_check.LEVEL_TAGS:
+        if tag in ("bridge", "tunnel") or "osm_id" in columns:
+            values = texts(tag) if tag in columns else [held.get(tag) for held in others]
+            if any(value is not None for value in values):
+                told[tag] = values
+    if not told:
+        return None, []
+    nothing = [None] * int(kept.sum())
+    of_each = list(zip(*(told.get(tag, nothing) for tag in network_check.LEVEL_TAGS)))
+    levels = {tags: network_check.Level.of(*tags) for tags in set(of_each)}
+    return [levels[tags] for tags in of_each], list(told)
+
+
 def _network(layers: MapLayers, ask) -> tuple:
     """``(lines, network)``: the network *ask*'s ``layer``, ``key`` and
     ``tolerance`` name, each optional (:class:`_Lines`), and its geometry
@@ -593,12 +630,13 @@ def _network(layers: MapLayers, ask) -> tuple:
         raise _refused(422, "too-large", "the network is larger than a check takes",
                        lines=len(shapes), corners=corners, mostLines=MOST_LINES, mostCorners=MOST_CORNERS)
     key, ids = _key_of(table, kept, ask.get("key"), (layer.key, selects))
+    levels, tags = _levels(table, kept)
     try:
-        network = network_check.Network(shapes, crs)
+        network = network_check.Network(shapes, crs, levels=levels)
     except network_check.Misplaced:
         raise _refused(422, "misplaced", "the coordinates are no place in the system the layer names") from None
     tolerance = int(tolerance) if float(tolerance).is_integer() else tolerance
-    return _Lines(name, selects, layer, table, kept, shapes, crs, key, ids, tolerance), network
+    return _Lines(name, selects, layer, table, kept, shapes, crs, key, ids, tolerance, tags), network
 
 
 def check(layers: MapLayers, ask) -> dict:
@@ -612,7 +650,10 @@ def check(layers: MapLayers, ask) -> dict:
     two lines run that are one drawn twice (``beside``, in metres) and how many
     lines each of the first :data:`PARTS_TOLD` parts cut off from the rest has
     (``parts``); ``workspace``, the layer's when it is of one, finds it in the
-    map's document."""
+    map's document. ``aside``, for the summary alone, is there only where the
+    levels of the lines leave something out: how many of each
+    (``network_check.problems``), and the tags that tell those levels
+    (``tags``)."""
     from utk_curio.sandbox.util import network_check
 
     kind, first = ask.get("kind"), ask.get("from", 1)
@@ -630,6 +671,7 @@ def check(layers: MapLayers, ask) -> dict:
         **lines.counted(found, len(lines.ids)), "endsOnLines": len({end for one in problems for end in one.get("ends", ())}),
         "partsAtEdge": sum(problem["kind"] == "part" and problem["atEdge"] for problem in problems),
         "sharedIds": _sharing(lines.ids), "next": further, "problems": listed,
+        **({"aside": {**found["aside"], "tags": lines.level_tags}} if "aside" in found else {}),
         "card": {
             "beside": network_check.beside_within(lines.tolerance),
             "parts": [len(problem["lines"]) for problem in problems if problem["kind"] == "part"][:PARTS_TOLD],

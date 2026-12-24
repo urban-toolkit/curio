@@ -74,29 +74,45 @@ class Line(NamedTuple):
 
 class _End(NamedTuple):
     """An end of a line: the *line*, by its place, and its *piece*; whether it
-    is the piece's *last* point or its first; and where it is, in metres (*xy*)
-    and in the layer's own coordinates (*own*)."""
+    is the piece's *last* point or its first; where it is, in metres (*xy*) and
+    in the layer's own coordinates (*own*); and its place among the network's
+    ends (*at*)."""
 
     line: int
     piece: int
     last: bool
     xy: list
     own: list
+    at: int
 
 
 # ── what lies where ──────────────────────────────────────────────────────────
 
-def _apart(network, xy, line) -> float:
-    """How far the place *xy* is from the line *line*, in metres."""
+def _seen_apart(network, end, line) -> float:
+    """How far the end *end* is from the line *line* as seen from above,
+    whatever their levels, in metres."""
     import shapely
 
-    return float(shapely.distance(shapely.Point(xy), network.metres[line]))
+    return float(shapely.distance(shapely.Point(end.xy), network.metres[line]))
+
+
+def _apart(network, end, line) -> float:
+    """How far the end *end* is from where it would meet the line *line*
+    (``Network.away``), in metres."""
+    return float(network.away(np.array([end.at]), np.array([line]))[0])
+
+
+def _on_one_level(network, a, b) -> bool:
+    return bool(network.on_one_level(np.array([a]), np.array([b]))[0])
 
 
 def _touching(network, lines) -> list:
-    """The other lines of *network* that one of *lines* lies on."""
-    pairs = network.tree.query(network.metres[lines], predicate="dwithin", distance=ON_A_LINE)
-    return sorted({*pairs[1].tolist()} - {*lines})
+    """The other lines of *network* that one of *lines* lies on: one on another
+    level only where the two meet, as the check tells."""
+    a, b = network.tree.query(network.metres[lines], predicate="dwithin", distance=ON_A_LINE)
+    a = np.asarray(lines)[a]
+    meet = network_check._meet_on(network, a, b, network.metres[a], network.metres[b])
+    return sorted({*b[meet].tolist()} - {*lines})
 
 
 def _ends(network, line) -> list:
@@ -106,10 +122,11 @@ def _ends(network, line) -> list:
     first, own = int(network.start[line]), shapely.get_coordinates(network.own[line])
     counts = shapely.get_num_coordinates(shapely.get_parts(network.own[line]))
     starts, ends = first + np.cumsum(counts) - counts, []
-    for corner in network.ends[[*network.ends_of(line)]].tolist():
+    for at in network.ends_of(line):
+        corner = int(network.ends[at])
         piece = int(np.searchsorted(starts, corner, side="right")) - 1
         ends.append(_End(
-            line, piece, bool(corner != starts[piece]), network.xy[corner].tolist(), own[corner - first].tolist()))
+            line, piece, bool(corner != starts[piece]), network.xy[corner].tolist(), own[corner - first].tolist(), at))
     return ends
 
 
@@ -122,7 +139,8 @@ def _share_a_corner(network, a, b) -> bool:
 def _drawn_twice(network, a, b, tolerance) -> bool:
     """Whether the lines *a* and *b* are one drawn twice, as the check finds."""
     short, long = sorted((a, b), key=lambda line: (round(float(network.lengths[line]), 3), -line))
-    return network_check._runs_beside(network, short, long, network_check.beside_within(tolerance)) is not None
+    return _on_one_level(network, a, b) and network_check._runs_beside(
+        network, short, long, network_check.beside_within(tolerance)) is not None
 
 
 def _bare_ends_on(network, line, tolerance) -> list:
@@ -131,7 +149,7 @@ def _bare_ends_on(network, line, tolerance) -> list:
     drawn twice with it."""
     found = []
     for other in _touching(network, [line]):
-        ends = [end for end in _ends(network, other) if _apart(network, end.xy, line) <= ON_A_LINE
+        ends = [end for end in _ends(network, other) if _apart(network, end, line) <= ON_A_LINE
                 and not network.share_a_corner_at(line, other, end.xy)]
         if ends and not _drawn_twice(network, line, other, tolerance):
             found += ends
@@ -370,16 +388,18 @@ class Mending:
             if cut == any(self.network.share_a_corner_at(at, part, end.xy) for part in found if part != at)
         ]
 
-    def _nearest(self, xy, found) -> tuple:
-        """``(place, metres)``: the part of the line *found* nearest *xy*."""
-        return min(((at, _apart(self.network, xy, at)) for at in found), key=lambda near: near[1])
+    def _nearest(self, end, found, apart=_apart) -> tuple:
+        """``(place, metres)``: the part of the line *found* nearest *end*, as
+        *apart* measures."""
+        return min(((at, apart(self.network, end, at)) for at in found), key=lambda near: near[1])
 
     def _lying_on(self, end) -> list:
-        """The other lines the end *end* lies on."""
+        """The other lines the end *end* lies on (``Network.lies_on``)."""
         import shapely
 
         on = self.network.tree.query(shapely.Point(end.xy), predicate="dwithin", distance=ON_A_LINE)
-        return [at for at in on.tolist() if at != end.line]
+        on = on[on != end.line]
+        return on[self.network.lies_on(np.full(len(on), end.at), on)].tolist()
 
     def _is_open(self, end) -> bool:
         """Whether *end* lies on no other line but one drawn twice with its own."""
@@ -404,29 +424,37 @@ class Mending:
         not."""
         import shapely
 
-        at = shapely.points([end.xy])
-        around = shapely.intersection(self.network.metres[end.line], shapely.buffer(at[0], self.tolerance))
-        if float(shapely.distance(around, self.network.metres[on])) > ON_A_LINE or any(
-                math.dist(place[2], end.xy) <= self.tolerance
-                for place in network_check.crossings_of(self.network, [end.line], [on])):
+        network, line, its = self.network, np.array([end.line]), np.array([on])
+        around = shapely.intersection(network.metres[line], shapely.buffer(shapely.Point(end.xy), self.tolerance))
+        if (shapely.distance(around, network.metres[its])[0] > ON_A_LINE
+                or not network_check._meet_on(network, line, its, around, network.metres[its])[0]
+                or any(math.dist(place[2], end.xy) <= self.tolerance for place in network_check.crossings_of(network, line, its))):
             return False
-        return bool(network_check._joined_within(
-            self.network, self.network.tree, at, np.array([0]), np.array([on]), 2 * self.tolerance)[0])
+        return bool(network_check._joined_within(network, np.array([end.at]), its, 2 * self.tolerance)[0])
 
     def _meet(self, one, other) -> bool:
         """Whether the lines *one* and *other* lie on each other anywhere."""
         return any(other_one in _touching(self.network, [at]) for at in one for other_one in other)
 
-    def _nothing_to_do(self, one, other, why):
+    def _pass_by(self, one, other, reach) -> bool:
+        """Whether the lines *one* and *other* are on different levels and, as
+        seen from above, within *reach* metres of each other."""
+        import shapely
+
+        apart = shapely.distance(self.network.metres[one][:, None], self.network.metres[other])
+        return bool(apart.min() <= reach) and not _on_one_level(self.network, one[0], other[0])
+
+    def _nothing_to_do(self, one, other, why, reach=ON_A_LINE):
         """Raise why a fix of the lines *one* and *other* changes nothing: it is
         left out when a fix before it was of the two or joined them; else the
         one ends on the other (:meth:`_turned`), the two were joined already,
-        or it is *why*."""
+        are on different levels within the *reach* of the fix, or it is *why*."""
         lines = [self.lines[found[0]].of for found in (one, other)]
         joined = any(_share_a_corner(self.network, a, b) for a in one for b in other)
         if frozenset(lines) in self._pairs or (joined and not _share_a_corner(self.first, *lines)):
             raise _Done
-        raise self._turned(other, one) or self._turned(one, other) or (Misfit("already") if joined else why)
+        raise self._turned(other, one) or self._turned(one, other) or (
+            Misfit("already") if joined else Misfit("other-level") if self._pass_by(one, other, reach) else why)
 
     def _turned(self, ending, ons=None) -> Misfit | None:
         """Why a fix that has nothing to do was asked the wrong way round: the
@@ -452,15 +480,20 @@ class Mending:
 
     def _land(self, end, on) -> None:
         """Move *end*, with the ends that lie on it, onto the line *on*: onto
-        its nearest corner within the tolerance, else onto the place nearest
-        it (:meth:`_Draft.landing`). A piece that has its other end there
-        closes on it, but for a short one, which is joined there already and
-        keeps its length, and one that would lie on itself, there and back,
-        which lands beside that corner."""
+        its nearest corner within the tolerance, of a line on another level the
+        end of its own there, else onto the place nearest it
+        (:meth:`_Draft.landing`). A piece that has its other end there closes
+        on it, but for a short one, which is joined there already and keeps its
+        length, and one that would lie on itself, there and back, which lands
+        beside that corner."""
         its, near = self._draft(on), 2 * self.tolerance
         ends = [moving for moving in (end, *self._ends_at(end)) if moving.line != on]
         closings = [self._draft(moving.line).closing(moving, near) for moving in ends]
-        corner = its.landing(end.xy, self.tolerance, {there for there, short, flat in closings if flat and not short})
+        but = {there for there, short, flat in closings if flat and not short}
+        tips = [] if _on_one_level(self.network, end.line, on) else [
+            (math.dist(tip.xy, end.xy), tip.own, tip.xy) for tip in _ends(self.network, on) if corner_key(tip.own) not in but]
+        tip = min(tips, default=(math.inf,))
+        corner = tip[1:] if tip[0] <= self.tolerance else its.landing(end.xy, self.tolerance, but)
         for moving in ends:
             mine = self._draft(moving.line)
             there, short, flat = mine.closing(moving, near)
@@ -480,11 +513,11 @@ class Mending:
     def _snap(self, one, other) -> str:
         moves, gaps = [], []
         for end in self._ends_of(one):
-            on, apart = self._nearest(end.xy, other)
+            on, apart = self._nearest(end, other)
             if apart <= ON_A_LINE:
                 self._corner_at(end, on)
             elif self._can_move(end):
-                gaps.append(apart)
+                gaps.append(self._nearest(end, other, _seen_apart)[1])
                 if apart <= self.tolerance and not self._comes_from(end, on):
                     moves.append((apart, end, on))
         # An end other lines end at goes only when no open one does. Of two
@@ -494,7 +527,7 @@ class Mending:
             self._land(end, on)
         if not any(draft.change for draft in self._drafts.values()):
             self._nothing_to_do(one, other, Misfit("meets") if self._meet(one, other) else (
-                _too_far(min(gaps), self.tolerance) if gaps else Misfit("no-open-end")))
+                _too_far(min(gaps), self.tolerance) if gaps else Misfit("no-open-end")), self.tolerance)
         return "snap-end" if self._moved else "corner"
 
     def _corners(self, other) -> str:
@@ -521,7 +554,7 @@ class Mending:
         for parts, others in ((one, other), (other, one)):
             for end in self._ends_of(parts, cut=True):
                 for at in others:
-                    if _apart(network, end.xy, at) <= ON_A_LINE and not network.share_a_corner_at(at, end.line, end.xy):
+                    if _apart(network, end, at) <= ON_A_LINE and not network.share_a_corner_at(at, end.line, end.xy):
                         self._draft(at).cut(end.own, end.xy)
                         self._on.append(end.line)
         for at, draft in self._drafts.items():
@@ -534,7 +567,7 @@ class Mending:
         return "split"
 
     def _join(self, one, other) -> str:
-        ends = [(end, *self._nearest(end.xy, other)) for end in self._ends_of(one)]
+        ends = [(end, *self._nearest(end, other)) for end in self._ends_of(one)]
         if not ends:
             raise Misfit("no-open-end")
         end, on, apart = min(ends, key=lambda near: near[2])
@@ -547,22 +580,30 @@ class Mending:
             self._nothing_to_do(one, other, Misfit("meets"))
         reach = min(JOIN_TIMES * self.tolerance, JOIN_MOST)
         if apart > reach:
-            raise _too_far(apart, reach)
-        corner = self._draft(on).hold(*self._draft(on).nearest(end.xy))
+            raise Misfit("other-level") if self._pass_by(one, other, reach) else _too_far(
+                min(self._nearest(end, other, _seen_apart)[1] for end, *_on in ends), reach)
+        place = self._draft(on).nearest(end.xy)
+        if not _on_one_level(self.network, end.line, on):
+            tip = min(_ends(self.network, on), key=lambda tip: math.dist(tip.xy, end.xy))
+            place = tip.own, tip.xy
+        corner = self._draft(on).hold(*place)
         self._draft(end.line).end_at(end, *corner, keep=True)
         self._moved = apart
         self._on.append(on)
         return "join"
 
     def _remove_twin(self, one, other) -> str:
-        within = network_check.beside_within(self.tolerance)
-        if network_check._runs_beside(self.first, *(self.lines[found[0]].of for found in (one, other)), within) is None:
+        within, lines = network_check.beside_within(self.tolerance), [self.lines[found[0]].of for found in (one, other)]
+        if network_check._runs_beside(self.first, *lines, within) is None:
             raise Misfit("not-a-duplicate", within=within)
+        if not _on_one_level(self.first, *lines):
+            raise Misfit("other-level")
         for at in _touching(self.network, one):
             for end in _ends(self.network, at) if at not in other else ():
-                if self._nearest(end.xy, one)[1] > ON_A_LINE:
+                if self._nearest(end, one)[1] > ON_A_LINE:
                     continue
-                on, apart = self._nearest(end.xy, other)
+                # On whatever level, what ended on the line that goes ends on its twin.
+                on, apart = self._nearest(end, other, _seen_apart)
                 if apart <= ON_A_LINE:
                     self._corner_at(end, on)
                 elif self._can_move(end, but=one):
@@ -593,8 +634,12 @@ class Mending:
         place alone."""
         import shapely
 
-        others = shapely.union_all(self.network.metres[_touching(self.network, [at])])
-        met = shapely.intersection(self.network.metres[at], shapely.buffer(others, ON_A_LINE))
+        network, others = self.network, np.array(_touching(self.network, [at]), dtype=np.int64)
+        mine = np.full(len(others), at)
+        level = network.on_one_level(mine, others)
+        _of, places = network_check._meeting_places(network, mine[~level], others[~level])
+        others = shapely.union_all([*network.metres[others[level]], *places])
+        met = shapely.intersection(network.metres[at], shapely.buffer(others, ON_A_LINE))
         one_place = not shapely.is_empty(met) and shapely.get_num_geometries(met) == 1
         return bool(one_place) and any(map(self._is_open, _ends(self.network, at)))
 
