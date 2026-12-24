@@ -1,10 +1,10 @@
 /**
- * A code node's run names the dataflow it is of, by the rule the dataflow's
- * agents follow (`useAgentsDataflowId`): the owner's canvas sends the dataflow
- * it saves, an invited editor's the dataflow its route opened, though the
- * editor's canvas saves none (`loadSharedProject`), and a watcher's sends none.
- * The backend then gives the run that dataflow's datasets and saved outputs,
- * for its owner and its editors alone.
+ * A code node's run names the dataflow it is of: the owner's canvas sends the
+ * dataflow it saves, and any other the dataflow its link opened, though it
+ * saves none (`loadSharedProject`): an invited editor's, before the room has
+ * named their role too, and that of someone who only has the link. The backend
+ * tells who runs it: it gives the dataflow's results to whoever has the link,
+ * and its datasets to its owner and its editors alone.
  */
 import React from "react";
 import { render, act } from "@testing-library/react";
@@ -131,15 +131,21 @@ describe("a code node's run names the dataflow it is of", () => {
         expect(dataflowOfItsRun()).toBe(ALICES);
     });
 
-    test("on a watcher's, none", () => {
+    test("on a watcher's, the dataflow its link opened, whose results the run then uses", () => {
         mockFlow = { projectId: null, viewerMode: "shared" };
         mockRole = "watcher";
         setCurrentProject(ALICES, []);
-        expect(dataflowOfItsRun() ?? null).toBeNull();
+        expect(dataflowOfItsRun()).toBe(ALICES);
     });
 
-    test("on an editor's the room has not named one yet, none", () => {
+    test("on an editor's the room has not named one yet, the dataflow its link opened", () => {
         mockFlow = { projectId: null, viewerMode: "shared" };
+        setCurrentProject(ALICES, []);
+        expect(dataflowOfItsRun()).toBe(ALICES);
+    });
+
+    test("on a canvas not saved yet, none, whatever dataflow the tab showed before", () => {
+        mockFlow = { projectId: null, viewerMode: "owner" };
         setCurrentProject(ALICES, []);
         expect(dataflowOfItsRun() ?? null).toBeNull();
     });

@@ -414,12 +414,12 @@ function CodeEditor({
         // selection, widget value or code changed while it runs leaves the
         // node stale.
         const runKey = runKeyOf(code, data.widgets, data.selections);
-        // The dataflow the run is of, by the rule its agents follow
-        // (useAgentsDataflowId): the one the owner's canvas saves, the one an
-        // invited editor's route opened, and none on a watcher's canvas. The
-        // run then reads the dataflow's datasets and saved outputs, and an
-        // editor's the packages it uses, from the owner's store.
-        const runDataflowId = agentsDataflowId(canvasRole(viewerMode, collab), projectId, getCurrentProjectId());
+        // The dataflow the run is of: the one the owner's canvas saves, and on
+        // anyone else's the one its link opened. The server knows who runs it:
+        // whoever has the link reads and uses the dataflow's results, and an
+        // editor the owner invited also reads its datasets and the packages it
+        // uses, from the owner's store.
+        const runDataflowId = (viewerMode === "shared" ? getCurrentProjectId() : projectId) ?? null;
         if (backendRun) {
             // dev/91: a backendHandler template Runs through the package
             // backend sandbox — registry-driven dispatch, never another
