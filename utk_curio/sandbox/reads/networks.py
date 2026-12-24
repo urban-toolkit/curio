@@ -579,33 +579,30 @@ _OTHER_TAG = r'"((?:[^"\\]|\\.)*)"=>"((?:[^"\\]|\\.)*)"'
 
 
 def _levels(table, kept) -> tuple:
-    """``(levels, tags)``: the level each line *kept* names of *table* is on
-    (``network_check.Level``), None when no tag says, and the tags that do, of
-    ``network_check.LEVEL_TAGS``. Each is read from its column, or, where there
-    is none, out of the column ``other_tags``, and ``layer`` and ``level`` only
-    from lines with a column ``osm_id``."""
+    """``(levels, tags)``: the level each of the lines *kept* names is on
+    (``network_check.Level``), and the tags some of them hold that tell it. A
+    tag is a column of *table*, or else read out of its column ``other_tags``;
+    ``layer`` and ``level`` count only beside a column ``osm_id``."""
     from utk_curio.sandbox.util import network_check
 
-    columns = [str(label) for label in table.columns]
+    columns, nothing = [str(label) for label in table.columns], [""] * int(kept.sum())
 
     def texts(name) -> list:
-        """What each line holds in the column *name*, None for nothing."""
+        """What each line holds in the column *name*, empty for nothing."""
+        if name not in columns:
+            return nothing
         held = _column(table, name)[kept]
-        return [None if empty else str(value) for value, empty in zip(held.tolist(), held.isna().tolist())]
+        return ["" if none else str(value) for value, none in zip(held.tolist(), held.isna().tolist())]
 
-    others = [dict(re.findall(_OTHER_TAG, text or "")) for text in texts("other_tags")] if "other_tags" in columns else []
-    told = {}
-    for tag in network_check.LEVEL_TAGS:
-        if tag in ("bridge", "tunnel") or "osm_id" in columns:
-            values = texts(tag) if tag in columns else [held.get(tag) for held in others]
-            if any(value is not None for value in values):
-                told[tag] = values
-    if not told:
-        return None, []
-    nothing = [None] * int(kept.sum())
-    of_each = list(zip(*(told.get(tag, nothing) for tag in network_check.LEVEL_TAGS)))
-    levels = {tags: network_check.Level.of(*tags) for tags in set(of_each)}
-    return [levels[tags] for tags in of_each], list(told)
+    others = [dict(re.findall(_OTHER_TAG, text)) for text in texts("other_tags")]
+    told = {
+        tag: nothing if tag in ("layer", "level") and "osm_id" not in columns
+        else texts(tag) if tag in columns else [held.get(tag, "") for held in others]
+        for tag in network_check.LEVEL_TAGS
+    }
+    lines = list(zip(*told.values()))
+    levels = {tags: network_check.Level.of(*tags) for tags in set(lines)}
+    return [levels[tags] for tags in lines], [tag for tag, values in told.items() if any(values)]
 
 
 def _network(layers: MapLayers, ask) -> tuple:
