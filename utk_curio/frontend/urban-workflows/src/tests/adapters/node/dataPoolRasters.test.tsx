@@ -41,8 +41,9 @@ jest.mock("../../../services/nodeRuntimeReport", () => ({
 
 import { useDataPoolBehavior } from "../../../adapters/node/dataPoolBehavior";
 import { resolveRasterInputs } from "../../../adapters/node/autkRasters";
-import { prepareAutkInput } from "../../../utils/autkInput";
+import { prepareAutkInput, readAutkInput } from "../../../utils/autkInput";
 import { executionInputRef, normalizeFlowInput } from "../../../utils/flowOutputRef";
+import { mapTiledOutputs } from "../../../utils/mapTiledInputs";
 import table from "../../../hook/dataPoolHandOn.cases.json";
 import wire from "../../../utils/raster/rasterWire.cases.json";
 
@@ -74,6 +75,8 @@ const HEAT = { ...wire.cases[0].envelope, layerName: "heat" };
 const DEPTH = {
   dataType: "raster", data: ".curio/data/artifacts/depth.tif", artifact: "art-tuple", part: 1, layerName: "input_1",
 };
+/** `art-raster`, an output that is one raster, as an Autark node hands it on: by the artifact alone. */
+const WHOLE = { dataType: "raster", artifact: "art-raster", layerName: "input_1" };
 
 /** What `/get` answers for each artifact (sandbox/util/parsers.py `parseOutput`). */
 const READ: Record<string, any> = {
@@ -108,6 +111,13 @@ const READ: Record<string, any> = {
   },
   // That raster alone.
   "art-handed-alone": { dataType: "dict", data: DEPTH },
+  // An output that is one raster through an Autark node, which never reads it:
+  // beside a table, and alone.
+  "art-handed-whole": {
+    dataType: "dict",
+    data: { dataType: "outputs", data: [{ dataType: "geodataframe", data: STATIONS, layerName: "input_0" }, WHOLE] },
+  },
+  "art-handed-whole-alone": { dataType: "dict", data: WHOLE },
 };
 
 /** What `/raster` answers for a Python raster, by artifact and part: the
@@ -271,17 +281,43 @@ describe("a Python node's raster an Autark node hands on, through a Data Pool", 
     expect(await autarkLoads(await throughPool(await throughPool(direct)))).toEqual(loads);
   });
 
+  /** The rasters a node fed *input* asks for: each one's artifact, its part there, and the output that named it. */
+  const asked = async (input: unknown) => {
+    await autarkLoads(input);
+    return mockFetchRaster.mock.calls.map(([artifact, opts]) => [artifact, opts.part, opts.namedBy]);
+  };
+
   test.each(["art-handed", "art-handed-alone"])("%s is asked for by the output that named it too", async (stored) => {
-    const asked = async (input: unknown) => {
-      await autarkLoads(input);
-      return mockFetchRaster.mock.calls.map(([artifact, opts]) => [artifact, opts.part, opts.namedBy]);
-    };
     const direct = normalizeFlowInput({ path: stored, dataType: "dict" });
     const pooled = await throughPool(direct);
 
     expect(await asked(direct)).toEqual([["art-tuple", 1, stored]]);
     expect(await asked(pooled)).toEqual([["art-tuple", 1, stored]]);
     expect(await asked(await throughPool(pooled))).toEqual([["art-tuple", 1, stored]]);
+  });
+
+  test("through a pool of several inputs, each raster is asked for by the input that named it", async () => {
+    const pooled = await throughPool(normalizeFlowInput({
+      dataType: "outputs",
+      data: [{ path: "art-raster", dataType: "raster" }, { path: "art-handed", dataType: "dict" }],
+    }));
+
+    const each = [["art-raster", undefined, undefined], ["art-tuple", 1, "art-handed"]];
+    expect(await asked(pooled)).toEqual(each);
+    expect(await asked(await throughPool(pooled))).toEqual(each);
+  });
+
+  test.each<[string, string, object[], string]>([
+    ["beside a layer", "art-handed-whole", [], "input_1"],
+    ["alone, to a pool of several inputs", "art-handed-whole-alone", [{ path: "art-tables", dataType: "list" }], "input_0"],
+  ])("a whole output that is one, handed on by its name %s, is drawn as map tiles", async (_how, stored, beside, name) => {
+    const handed = { path: stored, dataType: "dict" };
+    const pooled = await throughPool(normalizeFlowInput(beside.length === 0 ? handed : { dataType: "outputs", data: [handed, ...beside] }));
+    const map = { basemap: { source: { urlTemplate: name, attribution: "" } }, layerRefs: [] };
+
+    expect(await mapTiledOutputs(pooled, { map }, readAutkInput)).toEqual({
+      outputs: new Map([[name, { fileName: "art-raster", part: null, namedBy: stored }]]), problem: null,
+    });
   });
 
   test("guard: one its own output brings is asked for by that alone", async () => {

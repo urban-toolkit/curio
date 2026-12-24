@@ -18,8 +18,8 @@ function isPythonRaster(value: any): boolean {
 }
 
 /** A raster that names the artifact it is read from, as a Python node's does once an Autark node hands it on. */
-function namesItsArtifact(raster: any): boolean {
-  return typeof raster.artifact === "string" && raster.artifact !== "";
+function namesItsArtifact(value: any): boolean {
+  return value?.dataType === RASTER_DATA_TYPE && typeof value.artifact === "string" && value.artifact !== "";
 }
 
 /** A reference to a raster: one that names its artifact and carries no data. */
@@ -61,11 +61,12 @@ const unwrapToKnown = (v: any): any => {
 // raster (its data is the sandbox's file of it) names the artifact it
 // was read from and its part there, which is where a node after the pool
 // reads it (utils/grammarInput). One that names them already, as an Autark
-// node hands it on, keeps its own. An input that holds no table nor raster
-// of its own has no tabs.
+// node hands it on, keeps its own, and says which artifact named it
+// (`namedBy`). An input that holds no table nor raster of its own has no tabs.
 const tabsOf = (value: any, artifact: string | null): any[] => {
+  const named = (item: any) => (artifact && namesItsArtifact(item) ? { ...item, namedBy: artifact } : item);
   const placed = (item: any, part: number) =>
-    artifact && isPythonRaster(item) && !namesItsArtifact(item) ? { ...item, artifact, part } : item;
+    artifact && isPythonRaster(item) && !namesItsArtifact(item) ? { ...item, artifact, part } : named(item);
   // A dict of frames is drawn as a tuple of them is: a tab per frame,
   // named after its key.
   const x = keyedFramesAsOutputs(value) ?? value;
@@ -107,7 +108,7 @@ const tabsOf = (value: any, artifact: string | null): any[] => {
     });
     return tabs;
   }
-  return typeof x === 'object' && KNOWN_TYPES.has(x.dataType) ? [x] : [];
+  return typeof x === 'object' && KNOWN_TYPES.has(x.dataType) ? [named(x)] : [];
 };
 
 /** The inputs a node's input holds: each of a bundle's, else the one. */

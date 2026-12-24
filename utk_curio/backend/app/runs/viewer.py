@@ -941,17 +941,19 @@ def _tab_result_problem(value, handed_on: Callable[[str], bool]) -> Optional[str
     a layer holds by its name (``stored_inputs.python_rasters``), but one that
     is the layer itself (``stored_inputs.raster_place``) and that *handed_on*
     says reaches the step, by the output it names: the maps below ask for it
-    by that name, and no step reads it (``stored_inputs.refuse_rasters_by_name``)."""
+    by that name, and no step reads it (``stored_inputs.refuse_rasters_by_name``).
+    One that holds no data is a layer as any other: it opens nothing itself,
+    and a map that asks for the raster it names is answered by the same rule."""
     from utk_curio.sandbox.util.stored_inputs import python_rasters, raster_place
 
     def is_a_layer(layer) -> bool:
-        raster = raster_place(layer)
-        if raster is not None:
-            return handed_on(raster[0])
-        return isinstance(layer, dict) and "path" not in layer and not python_rasters(layer)
+        if python_rasters(layer):
+            raster = raster_place(layer)
+            return raster is not None and handed_on(raster[0])
+        return isinstance(layer, dict) and "path" not in layer
 
     layers = []
-    if raster_place(value) is not None:
+    if python_rasters(value) and raster_place(value) is not None:
         layers = [value]
     elif not isinstance(value, dict) or value.get("dataType") not in TAB_RESULT_KINDS:
         kinds = " or ".join(sorted(TAB_RESULT_KINDS))

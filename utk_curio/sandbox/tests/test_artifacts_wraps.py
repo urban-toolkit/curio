@@ -123,6 +123,18 @@ class ArtifactsWrapsTestCase(unittest.TestCase):
             {"wraps": [], "rasters": [[B, 1]]},
         )
 
+    def test_a_raster_that_holds_no_data_is_told_by_the_output_it_names(self):
+        """As an Autark node hands on an output that is one raster, beside a
+        layer of its own or alone."""
+        whole = {"dataType": "raster", "artifact": A, "layerName": "input_1"}
+        layer = {"dataType": "geodataframe", "data": {"type": "FeatureCollection", "features": []}, "layerName": "input_0"}
+
+        for handed_on in ({"dataType": "outputs", "data": [layer, whole]}, whole):
+            with self.subTest(handed_on=handed_on):
+                stored = save_to_duckdb(handed_on, node_id="n")
+
+                self.assertEqual(self.asked(stored), {"wraps": [], "rasters": [[A, None]]})
+
     def test_a_raster_that_is_not_an_element_itself_or_names_no_place_is_not_told(self):
         heatmap = {"type": "FeatureCollection", "features": []}
         for held in (
@@ -137,7 +149,9 @@ class ArtifactsWrapsTestCase(unittest.TestCase):
             raster(A, part=-1),
             raster(A, part=1.5),
             {**raster(A, part=0), "data": heatmap},
-            {"dataType": "raster", "artifact": A, "part": 0},
+            {**raster(A, part=0), "data": None},
+            {"dataType": "raster", "layerName": "input_1"},
+            {"dataType": "raster", "artifact": A, "part": -1},
             {"dataType": "geodataframe", "data": heatmap, "artifact": A, "part": 0},
         ):
             with self.subTest(held=held):

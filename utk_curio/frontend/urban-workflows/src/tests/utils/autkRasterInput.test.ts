@@ -144,6 +144,8 @@ describe("a Python node's raster an upstream Autark node handed on", () => {
   ];
   const STORED = { dataType: "dict", data: { dataType: "outputs", data: LAYERS } };
   const NAMED = { artifact: "art-tuple", part: 1, namedBy: "art-autk" };
+  /** The same raster as a Data Pool hands it on: with the output the pool read it from (utils/inputTabs). */
+  const POOLED = { ...HANDED_ON, namedBy: "art-autk" };
 
   const rasters = async (input: unknown) =>
     (await readAutkInput(input)).frames.filter((frame) => frame.dataType === "raster").map((frame) => frame.payload);
@@ -158,17 +160,21 @@ describe("a Python node's raster an upstream Autark node handed on", () => {
   });
 
   test.each([
-    ["of several layers", { dataType: "outputs", data: LAYERS, filename: "art-autk" }],
-    ["of one", { ...HANDED_ON, filename: "art-autk" }],
-    ["of one, on one of several inputs", { dataType: "outputs", data: [{ ...HANDED_ON, filename: "art-autk" }] }],
+    ["of several layers", { dataType: "outputs", data: [LAYERS[0], LAYERS[1], POOLED], filename: "art-autk" }],
+    ["of several inputs", { dataType: "outputs", data: [LAYERS[0], LAYERS[1], POOLED] }],
+    ["of one", { ...POOLED, filename: "art-autk" }],
+    ["of one, on one of several inputs", { dataType: "outputs", data: [{ ...POOLED, filename: "art-autk" }] }],
   ])("through a Data Pool %s, is known by the output the pool says it read", async (_how, input) => {
     expect(await rasters(input)).toEqual([NAMED]);
     expect(mockFetchData).not.toHaveBeenCalled();
   });
 
-  test("is handed on again by its own artifact alone, whichever output named it", async () => {
+  test.each([
+    ["the output it is read from", { path: "art-autk", dataType: "dict" }],
+    ["a Data Pool", { ...POOLED, filename: "art-autk" }],
+  ])("is handed on again by its own artifact alone, whichever output named it: %s", async (_how, input) => {
     mockFetchData.mockResolvedValue(STORED);
-    const [payload] = await rasters({ path: "art-autk", dataType: "dict" });
+    const [payload] = await rasters(input);
     expect(payload).toEqual(NAMED);
     expect(rasterAsItCame(payload)).toStrictEqual(HANDED_ON);
   });

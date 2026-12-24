@@ -188,11 +188,14 @@ def python_rasters(item) -> list:
 def raster_place(item):
     """``(output, part)``, the output *item* was read from and its part there
     (``staging.raster_source``), when *item*, a value or an element of a
-    wrapper, is itself a Python node's raster (:func:`python_rasters`); the
-    part is None for an output that is one raster. None for anything else: a
+    wrapper, is itself a Python node's raster (:func:`python_rasters`), or
+    names one and holds no data, as an Autark node hands on an output that is
+    one raster; the part is None for such an output. None for anything else: a
     raster inside another value, one that names no output, and one whose part
     is no place in it."""
-    if not isinstance(item, dict) or is_ref(item) or item.get("dataType") != "raster" or not python_rasters(item):
+    if not isinstance(item, dict) or is_ref(item) or item.get("dataType") != "raster":
+        return None
+    if "data" in item and not python_rasters(item):
         return None
     from utk_curio.sandbox.util.staging import raster_source
 

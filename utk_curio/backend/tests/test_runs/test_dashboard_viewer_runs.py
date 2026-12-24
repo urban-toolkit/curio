@@ -1429,6 +1429,17 @@ class TestTheStepsLeftToThePage:
         entry = KeptStepOutput.query.filter_by(project_id=gpu, node_id="gpu").one()
         assert entry.private_to == kept.digest(started["token"])
 
+    def test_a_pages_result_keeps_a_raster_that_holds_no_data(self, client, gpu, sandbox):
+        """As the step hands on an output that is one raster: the name alone,
+        which opens nothing itself, so the result is kept whatever it names."""
+        started = _month(client, gpu)
+        value = _with_a_layer({"dataType": "raster", "artifact": "1700000000000_deadbeef", "layerName": "input_1"})
+
+        sent = _keep_step(client, gpu, started["runId"], started["token"], value=value)
+
+        assert sent.status_code == 200, sent.get_data(as_text=True)
+        assert [stored["value"] for stored in sandbox.stored] == [value]
+
     def test_a_page_hands_on_no_raster_of_a_node_that_does_not_feed_its_step(
         self, client, user_and_token, gpu, sandbox,
     ):

@@ -39,6 +39,8 @@ const held = () => ({
 const photo = { dataType: "raster", data: "/store/photo.tif", meta: { width: 9000, height: 9000, count: 3 } };
 /** A raster of a Python tuple as an Autark node hands it on: by the tuple's artifact and its place there. */
 const handedOn = (part: number) => ({ ...photo, artifact: "tuple", part, layerName: `input_${part}` });
+/** The same as a Data Pool's tab, which says the output the pool read it from (utils/inputTabs). */
+const pooled = (part: number) => ({ ...handedOn(part), namedBy: "handedOn" });
 /** A raster as an Autark node hands one on: its cells, held by the browser. */
 const heatmap = { dataType: "raster", data: { type: "FeatureCollection", features: [], grid: {} }, layerName: "heat" };
 
@@ -153,16 +155,39 @@ describe("the stored output an input names", () => {
   });
 
   it.each<[string, unknown, string]>([
-    ["of one tab", { ...handedOn(2), filename: "handedOn" }, "input_0"],
-    ["of several tabs", { dataType: "outputs", data: [geo("a"), handedOn(2)], filename: "handedOn" }, "input_1"],
+    ["of one tab", { ...pooled(2), filename: "handedOn" }, "input_0"],
+    ["of several tabs", { dataType: "outputs", data: [geo("a"), pooled(2)], filename: "handedOn" }, "input_1"],
+    ["of several inputs", { dataType: "outputs", data: [geo("a"), pooled(2)] }, "input_1"],
     [
       "of one tab, on one of several inputs",
-      { dataType: "outputs", data: [{ path: "walks", dataType: "geodataframe" }, { ...handedOn(2), filename: "handedOn" }] },
+      { dataType: "outputs", data: [{ path: "walks", dataType: "geodataframe" }, { ...pooled(2), filename: "handedOn" }] },
       "input_1",
     ],
   ])("is named, through a Data Pool %s, by the output the pool says it read", async (_how, input, name) => {
     expect(await outputsOf(input, { map: map(name) })).toEqual({ [name]: { fileName: "tuple", part: 2, namedBy: "handedOn" } });
     expect(mockFetchData).not.toHaveBeenCalled();
+  });
+
+  it("is the raster of that name among a Data Pool's tabs, as it is for a layer, wherever it stands there", async () => {
+    // An Autark node handed on a table of its own before the rasters, so neither is at its number's place.
+    const tabs = [{ ...geo("a"), layerName: "input_0" }, { ...geo("b"), layerName: "doubled" }, pooled(1), pooled(2)];
+    const input = { dataType: "outputs", data: tabs, filename: "handedOn" };
+    const of = (part: number) => ({ fileName: "tuple", part, namedBy: "handedOn" });
+
+    expect(await outputsOf(input, { map: [map("input_2", "input_0"), map("input_1")] })).toEqual({ input_2: of(2), input_1: of(1) });
+    // A name no tab has is its number's: the fourth tab.
+    expect(await outputsOf(input, { map: map("input_3") })).toEqual({ input_3: of(2) });
+    expect(mockFetchData).not.toHaveBeenCalled();
+
+    const spec = { map: map("input_2", "input_0") };
+    expect(withoutMapTiled(input, spec)).toEqual({ ...input, data: [tabs[0], tabs[1], tabs[2], null] });
+    const { frames } = await readAutkInput(input);
+    expect([...mapTiledFrames(frames, spec)]).toEqual([frames[3]]);
+  });
+
+  it("guard: is the one on its circle, for a Data Pool of one tab beside another input, whatever name the tab has", async () => {
+    const input = { dataType: "outputs", data: [{ ...pooled(1), filename: "handedOn" }, { path: "photo", dataType: "raster" }] };
+    expect(await outputsOf(input, { map: map("input_1") })).toEqual({ input_1: { fileName: "photo", part: null } });
   });
 
   it("is that of the one row of an image a tile service holds, as it is of a raster collection's rows", async () => {
