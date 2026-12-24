@@ -1,6 +1,7 @@
 """The lines an Autark map draws, as ``network.check`` checks them and
 ``network.fix`` mends them (``proposals/network_fixes.py``), and the features
-of a map a Map Editor feeds, as ``view.select`` picks them.
+of a map a Map Editor feeds, as ``view.select`` picks them, the lines in the
+problems of a network among them.
 
 A map shows a Map Editor's edits before any run (``editFeedsOf`` in
 ``utils/editFeatures/mapEditsPreview.ts``), so each tool reads the Map
@@ -217,6 +218,15 @@ class DrawnMap:
         own = [feed for feed in self.feeds if feed.reading is None] if places - {feed.place for feed in editors} else []
         return editors + own or list(self.feeds)
 
+    def table_of(self, layer: str, workspace: Optional[str] = None) -> Optional[Table]:
+        """The table a tab reads the layer *layer* of *workspace* by, as the
+        sandbox names the two, in the first view that selects in it, else in
+        the first that draws it; None for a map nobody has written. The
+        sandbox reads the field a selection goes by off the same one
+        (``MapLayers.shown``)."""
+        shown = [table for table in self.tables or () if table.workspace == workspace and layer in (table.name, table.one)]
+        return min(shown, key=lambda table: not table.fields, default=None)
+
 
 def _shown_by(user_key: str, project_id: str, workflow, node) -> Optional[DrawnMap]:
     """What the maps of *node* draw, None when it draws none."""
@@ -304,9 +314,9 @@ def _reads_of(who: dict, held: node_outputs.Held) -> tuple:
 
 
 def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_outputs.Held, asked: dict) -> dict:
-    """What the sandbox answers *asked*, one ``check``, one ``fix`` or one
-    ``match``, of the layers *tables* names that *feed* brings the map
-    *drawn*, or of every one it brings with None, read from *held*
+    """What the sandbox answers *asked*, one ``check``, one ``problems``, one
+    ``fix`` or one ``match``, of the layers *tables* names that *feed* brings
+    the map *drawn*, or of every one it brings with None, read from *held*
     (``output_reads.map_network``). Raises ``output_reads.MatchRefused`` when
     it refuses."""
     from utk_curio.backend.app.projects import output_reads
@@ -336,9 +346,9 @@ def ask(workflow, who: dict, drawn: DrawnMap, feed: Feed, tables, held: node_out
 # ── the call ─────────────────────────────────────────────────────────────────
 
 def lines_asked(params: dict) -> dict:
-    """What a call of either tool says of the lines it wants, checked, as the
-    sandbox's read takes it: the layer, the key that names each line and the
-    tolerance, without those the call leaves out."""
+    """What a call says of the lines it wants, checked, as the sandbox's read
+    takes it: the layer, the key that names each line and the tolerance,
+    without those the call leaves out."""
     for name in ("layer", "key"):
         if params.get(name) is not None and not (isinstance(params[name], str) and params[name].strip()):
             raise Refused(agent_text.message("network.name-not-text", name=name), params=True)
@@ -511,9 +521,10 @@ def which_editor(name: str, editors, name_of: Callable[[str], str]) -> Refused:
 
 def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict], params: dict) -> Named:
     """The network a call with *params* names in *spec*, the dataflow as it is
-    now, None for one that is not there. A name that fits layers of two inputs
-    is refused here, and so is a map several Map Editors feed when the call
-    gives no layer: no read of one input knows of the other. Raises
+    now, None for one that is not there: with ``view``, which ``view.select``
+    takes, one that view of the map's node draws. A name that fits layers of
+    two inputs is refused here, and so is a map several Map Editors feed when
+    the call gives no layer: no read of one input knows of the other. Raises
     :class:`Refused`."""
     from utk_curio.backend.app.execution.node_names import template_labels
     from utk_curio.backend.app.execution.workflow_spec import parse_workflow_dict
@@ -538,6 +549,13 @@ def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict
     drawn = map_of(user_key, project_id, workflow, node)
     if drawn is None:
         raise Refused(agent_text.message("network.not-a-map", node=name), params=True)
+    views = list(dict.fromkeys(table.view for table in drawn.tables or () if table.view))
+    if views and params.get("view") is not None:
+        if params["view"] not in views:
+            raise Refused(agent_text.message("view-select.which-view", node=name, views=", ".join(map(repr, views))),
+                          params=True)
+        its = tuple(table for table in drawn.tables if table.view == params["view"])
+        drawn = replace(drawn, tables=its, feeds=tuple(drawn.feeds_of(its)))
     layer = params.get("layer")
     tables, names = layers_meant(drawn.tables or (), layer, lambda table: table.written)
     feeds = drawn.feeds_of(tables) if tables else drawn.feeds
@@ -553,12 +571,13 @@ def named_by(user_key: str, project_id: str, loop_ctx: dict, spec: Optional[dict
 def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Named, asked: dict,
          words: Optional[Callable[[Feed, str, dict], Optional[str]]] = None) -> Found:
     """The network *named* names, with what the sandbox answers *asked* of it,
-    one ``check`` or one ``fix`` (:func:`ask`), on *spec*, the dataflow it was
-    named in. Both tools find it here, the feeds read in one order, so a fix
-    mends the network the check read. Raises :class:`Refused` when it cannot
-    be read, or the sandbox refuses: in the words *words* gives for the feed,
-    the refusal's code and what it says (its meta, saved keys taken out), a
-    tool's own, else in the check's."""
+    one ``check``, one ``problems`` or one ``fix`` (:func:`ask`), on *spec*, the
+    dataflow it was named in. Each tool finds it here, the feeds read in one
+    order, so a fix mends the network the check read, and a selection is of its
+    lines. Raises :class:`Refused` when it cannot be read, or the sandbox
+    refuses: in the words *words* gives for the feed, the refusal's code and
+    what it says (its meta, saved keys taken out), a tool's own, else in the
+    check's."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.projects.repositories import NotFoundError
     from utk_curio.common import redaction
@@ -625,10 +644,9 @@ def _checked(user_key: str, project_id: str, loop_ctx: dict, params: dict, minte
         if part not in minted:
             minted.append(part)
     del answer["card"]
-    shown = sorted((table for table in drawn.tables or () if answer["layer"] in (table.name, table.one)),
-                   key=lambda table: not table.fields)
+    shown = drawn.table_of(answer["layer"], answer.pop("workspace", None))
     record = {
-        "nodeId": drawn.node_id, **({"view": shown[0].view} if shown and shown[0].view else {}),
+        "nodeId": drawn.node_id, **({"view": shown.view} if shown and shown.view else {}),
         "editor": {"nodeId": found.feed.node_id, "name": found.editor} if found.editor else None,
         "source": found.results.kind, **answer,
     }

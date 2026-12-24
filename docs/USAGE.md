@@ -903,6 +903,8 @@ of the [Map Editor](#the-map-editor-node), then ask it to check again. Only the
 Network Fixer gives two lines one corner where they cross, or where one ends on
 the other.
 
+- It selects every line in a problem, or those of the kinds you name: "Select
+  only the lines drawn twice".
 - It checks the lines as the map draws them, with the edits its Map Editor
   holds, committed or not.
 - Ask for another distance than 3 m, from 0.5 to 10 m, when the lines are coarse

@@ -48,6 +48,7 @@ view.select selects rows of one view for everyone in the dataflow, by the view's
 - values: the key values, such as a list of building_id, or, the one way on a map whose tiles people select, the tiles' ids;
 - where: one condition on one column of the view's data, with one of =, !=, <, <=, >, >= and in;
 - top: the n rows with the largest or the smallest values of a column, such as the 20 tallest buildings;
+- problems: for an agent that holds network.check, the lines in the problems it finds, as the network-fixes skill says;
 - clear: take your selection off the view.
 
 The selection lands at once, and the user can undo it from the chat. Every tab of the dataflow shows it, the views linked to it by interaction edges light the same rows, and a badge below the view names it. It is a list of key values, never a query each tab runs again: each person's view shows their own results, so the same values can match fewer rows in another tab, and the result says how many the asker's view holds. The selection tags on the view follow it, written from the asker's tab.

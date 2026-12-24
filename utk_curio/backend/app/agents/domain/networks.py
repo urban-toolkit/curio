@@ -35,6 +35,20 @@ def by_kind(counts: dict) -> str:
     return ", ".join(f"{kind} {counts.get(kind, 0)}" for kind in KINDS)
 
 
+def name(kind: str) -> str:
+    """What the check's card and the skill ``network-fixes`` call the problems
+    of *kind*."""
+    if kind == "end":
+        return agent_text.message("network.kind-end")
+    if kind == "crossing":
+        return agent_text.message("network.kind-crossing")
+    if kind == "touch":
+        return agent_text.message("network.kind-touch")
+    if kind == "duplicate":
+        return agent_text.message("network.kind-duplicate")
+    return agent_text.message("network.kind-part")
+
+
 def said(part: dict) -> str:
     """The line a later turn's request holds in place of *part*: its call, so
     the turn can make it again, and its counts."""

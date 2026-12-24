@@ -2107,7 +2107,7 @@ view.select takes no {unknown}: it takes {keys}
 
 ## view-select.one-way
 
-give exactly one of values, where, top and clear (true), so nothing changed
+give exactly one of values, where, top, problems and clear (true), so nothing changed
 
 ## view-select.values-invalid
 
@@ -2124,6 +2124,10 @@ where is {"column": a column of the view's data, "op": one of =, !=, <, <=, >, >
 ## view-select.top-invalid
 
 top is {"column": a column of the view's data, "n": a whole number from 1 to {most}, "order": "largest" or "smallest", largest when left out}, such as {"column": "height_m", "n": 20}
+
+## view-select.problems-invalid
+
+problems is {"kinds": a list of some of {kinds}, every kind when left out, "tolerance": the check's, a number of metres from {least} to {most}, "key": the check's, the column of the lines' ids}, each optional and each inside problems, such as {"problems": {"tolerance": 3}}
 
 ## view-select.not-a-view
 
@@ -2160,6 +2164,10 @@ the spec of {node} does not read as JSON, so its views are not known and nothing
 ## view-select.views-have-no-ids
 
 {node} has several views and none has an id, so no view can be named and nothing changed. Tell the user to give each view an id.
+
+## view-select.map-has-no-id
+
+{node} has several views and its map of these lines has no id, so no selection in it can be kept and nothing changed. Tell the user to give that map an id.
 
 ## view-select.no-select-fields
 
@@ -2241,6 +2249,14 @@ a value of {field} in {source} is longer than {chars} characters, which a select
 
 no row of {source} of {view} matches, so nothing changed
 
+## view-select.no-check
+
+problems are what network.check finds, and you do not hold it, so nothing changed: tell the user that the {{agent.name:agent.curio.network-fixer}} checks a network and selects the lines in its problems
+
+## view-select.no-problems
+
+a check of {view} at {tolerance} metres finds none of these, so nothing changed: {kinds}. A selection you made there before stays until clear takes it off.
+
 ## view-select.nothing-to-clear
 
 {view} holds no agent's selection, so there is nothing to clear
@@ -2260,6 +2276,10 @@ the selection is more than one can hold, at most {most} values in {kb} kB, so no
 ## view-select.source-saved
 
 the dataflow's saved output
+
+## view-select.source-lines
+
+the lines it draws
 
 ## view-select.picked-where
 
@@ -2300,6 +2320,14 @@ A where on {column} {at} would not take exactly the tie.
 ## view-select.picked-values
 
 {count} given values of {field}, each found in {source}: {values}.
+
+## view-select.picked-problems
+
+Lines in problems: {count}, as a check at {tolerance} metres finds them in {source} ({counts}), by {field}: {values}.
+
+## view-select.problems-values
+
+Values of {field} they hold: {count}. A line that holds none is not selected, and lines that share one are selected together.
 
 ## view-select.picked-unchecked
 
@@ -2983,6 +3011,26 @@ the lines of {node} could not be read just now (status {status}); try again in a
 
 {editor} feeds no map directly, so no map shows its edits before a run. Name the lines to the user, or select them in a map further on, by its id, once the nodes between have run.
 
+## network.kind-end
+
+ends that stop short
+
+## network.kind-crossing
+
+crossings with no shared corner
+
+## network.kind-touch
+
+ends on a line with no corner there
+
+## network.kind-duplicate
+
+lines drawn twice
+
+## network.kind-part
+
+parts cut off from the rest
+
 ## network.checked-in-an-earlier-turn
 
 [This turn called network.check with {call}. {in_problems} of its {lines} lines were in a problem ({counts}), and {open_ends} more ends, not at the network's edge, were near no line. No place it found is kept here, and the lines may have changed since: call network.check again before you name, select or fix any.]
@@ -3058,6 +3106,10 @@ a fix names {line} as both its line and its to
 ## network-fix.no-end-on-it
 
 no end lies on {to} without a corner there
+
+## network-fix.ends-on
+
+{line} ends on {id}, which has no corner there: {"fix": "snap", "to": {to}} gives it one
 
 ## network-fix.do-not-cross
 

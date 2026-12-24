@@ -304,6 +304,18 @@ def _keys(rows, name) -> list:
     return keys
 
 
+def values_at(value, field, rows) -> list:
+    """The key values the *rows* of the stored table *value*, by their places,
+    hold in the column *field*, each once, in their order: what
+    :func:`matched` answers of rows a read has found by itself. Refused as a
+    match by that column is."""
+    keys, kind = _key(_table(value), field)
+    if kind == "empty":
+        return []
+    held = keys.take(rows).to_pylist()
+    return _keys([(one,) for one in held if one is not None and (isinstance(one, str) or math.isfinite(one))], field)
+
+
 def _too_many(count) -> Exception:
     return _refused(413, "too-many", f"{count:,} key values match, and a selection holds at most {MOST:,}.",
                     {"count": count})

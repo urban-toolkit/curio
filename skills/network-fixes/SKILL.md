@@ -41,8 +41,8 @@ network.check reads the lines as their map draws them, with the edits its {{temp
 
 - Name the map, or the {{template.label:curio.builtin/edit-features}} that feeds it, and the layer when the map draws several layers of lines.
 - Start with a tolerance of 3 metres. Lower it where paths run close together, such as the two sides of a narrow alley: lines more than half the tolerance apart never count as a line drawn twice. Raise it, to 10 at most, for coarse data.
-- An answer lists at most 100 problems, while its counts and linesInProblems are of the whole network. While next is a number, call again with from set to it. kind lists one kind alone, by its key.
-- Then select the lines with view.select, on the map, in the view and the layer the answer names. They are the ids in line, to and lines, but not a part's to, which is only the line nearest to it. A problem's lines stop at about 4,000 characters, and its count says how many there are: when that is more than it lists, say how many of them you selected. When selects is the answer's key, give them as values; when it is another column, use where on key with in. Name all of them in one call, since a selection replaces your last one there. When selects is null, the layer takes no selection: name the lines, and say that the {{agent.name:agent.curio.node-builder}} can add "selectFields" with the key to the layer.
+- An answer lists at most 100 problems, while its counts and linesInProblems are of the whole network. While next is a number, call again with from set to it, but only for places you name or fix: a selection needs no more than the first answer. kind lists one kind alone, by its key.
+- Then select the lines with view.select, naming the node and the layer as you did in the check, with problems: the check's tolerance, its key when you gave one, and in kinds those the user asked for, or no kinds for every one. Curio finds the lines again itself, thousands of them too, so write no ids. Select in one call, since a selection replaces your last one there. For a few places alone, give the ids of their lines as values, on the map, in the view and the layer the answer names: those in line, to and lines, but not a part's to, which is only the line nearest to it. When selects is not the answer's key, use where on key with in for them. When selects is null, the layer takes no selection: name the first few lines, say how many there are, and say that the {{agent.name:agent.curio.node-builder}} can add "selectFields" with the key to the layer.
 - Then say how many problems of each kind there are, in how many of the lines, at which tolerance, and that only the selection changed. Say which results were read: source "own" is the user's own, "saved" the dataflow's saved output. Say when editsUnmatched is above 0, since a run skips that many edits, and when sharedIds is, since a selection or an edit by an id reaches every line that has it.
 
 A later message no longer holds the answer, and the lines may have changed: check again before you name, select or fix any.
@@ -55,7 +55,7 @@ A path can end at a door or a wall. Lines can cross on a bridge or in a tunnel a
 - the map, with view.picture, when it draws a photo or the buildings under the lines. The picture shows the map only as the user's open tab stands, so a place outside it, or too small in it, cannot be judged from it;
 - what the user says of the place.
 
-Name each place that is no mistake, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again.
+Name each place that is no mistake, and why. Where nothing tells, say so, select those lines alone, and ask the user to zoom in on them and ask again. When that is more than 20 places, name a few, say how many there are, and select their kinds with problems instead.
 
 ### Mending with network.fix
 
@@ -63,17 +63,19 @@ Each kind has its fix, with line and to as the check gives them:
 
 1. An end that stops short: `snap`. The end moves onto the other line, to its nearest corner within the tolerance, else to the nearest place on it, which becomes a corner.
 2. A crossing with no shared corner: `split`. One split cuts the two lines at every place they cross. The parts past the first are new lines, each with the whole line's values, its length among them, so a sum of lengths counts the line once for each part.
-3. An end on a line with no corner there: `snap` with to alone, set to the check's line. That line gets a corner at each end on it, and nothing moves.
+3. An end on a line with no corner there: `snap` with to alone, set to the check's line, the one the others end on. That line gets a corner at each end on it, and nothing moves.
 4. A line drawn twice: `remove`.
 5. A part cut off from the rest: `join`, when the piece between the two lines is missing, or `remove` with line and shorterThan, a little over the part's length, when the part is a mistake. Where nothing tells which, leave it and ask the user.
 
-Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other.
+Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other. A call makes at most 50: with more, ask for the first 50 in that order, check again, since the lines and their ids have changed, and go on. After three such calls for one message, stop: select the lines of the places that are left with problems, say how many there are, and ask the user whether to go on.
+
+In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of the call: say in your answer how many places it has.
 
 When one does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is. A line of several pieces cannot be cut: leave its crossing, and say so.
 
 Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length. Name the others that should go, and say how the user removes them by hand.
 
-Then check again, since the lines and their ids have changed, and select the lines of the places that are left, or clear your selection when none is.
+Then check again, since the lines and their ids have changed, and select the lines of the places that are left with problems, or clear your selection when none is.
 
 ### Mending by hand
 
