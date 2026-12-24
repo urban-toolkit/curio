@@ -1,8 +1,9 @@
 """The words of ``network.fix`` (``application/proposals/network_fixes.py``):
 the title and the label of each fix, how many of each kind a message made, why
-one does not fit, and what the chat keeps of a call that landed: the block its
-card draws and the lines a later turn reads. ``networkChanges.cases.json``,
-which the page reads too, holds the titles, the labels and the cards.
+one does not fit, what a call by the kinds of problem did, and what the chat
+keeps of a call that landed: the block its card draws and the lines a later
+turn reads. ``networkChanges.cases.json``, which the page reads too, holds the
+titles, the labels and the cards.
 
 A fix is as the sandbox's read answers it (``fix`` in
 ``sandbox/reads/networks.py``): of the data it holds the lines' ids alone."""
@@ -12,12 +13,14 @@ from __future__ import annotations
 import json
 from collections import Counter
 
-from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.app.agents.domain import agent_text, networks
 
 #: The tool that mends a network.
 TOOL = "network.fix"
-#: The fixes a call asks for (``FIXES`` of ``sandbox/reads/networks.py``).
+#: The fixes a call asks for (``FIXES`` of ``sandbox/reads/networks.py``), and
+#: the kinds of problem it may name in their place (``MENDED_BY`` there).
 FIXES = ("snap", "split", "join", "remove")
+MENDED = ("end", "crossing", "touch", "duplicate")
 #: What a fix did, its ``kind``, in the order a message's fixes are counted in.
 KINDS = ("snap-end", "corner", "split", "join", "near-duplicate", "cut-off-part", "dead-end")
 #: How many lines of a part a title names, and counts the others, when there are
@@ -123,16 +126,20 @@ def _did(kind: str, count: str) -> str:
     return agent_text.message("network-fix.did-dead-end", count=count)
 
 
+def did(kinds) -> str:
+    """What fixes did, *kinds* holding the kind of each: how many did what."""
+    counts = Counter(kinds)
+    return ", ".join(_did(kind, f"{counts[kind]:,}") for kind in KINDS if counts[kind])
+
+
 def so_far(made: list, editor: str) -> str:
     """The fixes one message made in the Map Editor *editor*, over all its
     calls: *made* holds each as ``(kind, edits, added, removed)``, how many
     edits it came out as, and how many lines it added to the network and
     removed from it."""
-    counts = Counter(kind for kind, *_numbers in made)
     edits, added, removed = (f"{sum(fix[at] for fix in made):,}" for at in (1, 2, 3))
-    return agent_text.message(
-        "network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=edits, added=added, removed=removed,
-        kinds=", ".join(_did(kind, f"{counts[kind]:,}") for kind in KINDS if counts[kind]))
+    return agent_text.message("network-fix.so-far", editor=editor, count=f"{len(made):,}", edits=edits, added=added,
+                              removed=removed, kinds=did(kind for kind, *_numbers in made))
 
 
 def place(fix: dict) -> str:
@@ -152,12 +159,30 @@ def place(fix: dict) -> str:
     return line
 
 
-def misfit(fix: dict) -> str:
+def cut_off(told: dict) -> str:
+    """The lines fixes would cut off, those the sandbox names in *told*, with
+    how many the others are (``_cut_off`` in ``sandbox/reads/networks.py``)."""
+    names, more = ", ".join(map(named, told["lines"])), told["count"] - len(told["lines"])
+    return agent_text.message("view-select.and-more", values=names, more=f"{more:,}") if more else names
+
+
+def misfit(fix: dict, by_kind: bool = False) -> str:
     """Why *fix*, one the sandbox could not make, does not fit the network:
     its ``why`` and what that names (``Misfit`` in
-    ``sandbox/util/network_fix.py``)."""
+    ``sandbox/util/network_fix.py``). With *by_kind* no call named the fix,
+    one that would mend a place of a kind of problem."""
     why, line_id = fix["why"], named(fix.get("id"))
     line, to = (named(fix[name]) if name in fix else "" for name in ("line", "to"))
+    if why == "cuts-off":
+        return agent_text.message("network-fix.place-cuts-off", lines=cut_off(fix))
+    if why == "removes-too-much":
+        return agent_text.message("network-fix.place-removes-too-much", percent=fix["percent"], most=fix["most"],
+                                  most_lines=fix["mostLines"])
+    if why == "too-far" and by_kind:
+        return agent_text.message("network-fix.place-too-far", line=line, to=to, metres=f"{fix['metres']:g}",
+                                  reach=f"{fix['reach']:g}")
+    if why == "ends-on" and by_kind:
+        return agent_text.message("network-fix.place-ends-on", line=named(fix["ends"]), id=line_id)
     if why == "no-line":
         return agent_text.message("network-fix.no-line", id=line_id)
     if why == "shared-id":
@@ -199,6 +224,63 @@ def misfit(fix: dict) -> str:
     return agent_text.message("network-fix.id-too-large", id=line_id)
 
 
+def _many(count: int, noun: str) -> str:
+    """A count and its noun, ``1,872 places`` and ``1 place``."""
+    return f"{count:,} {noun}{'' if count == 1 else 's'}"
+
+
+def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list) -> str:
+    """What a call by *kinds* did, in sentences its agent can pass on, from the
+    sandbox's *answer*: its fixes, as so many *edits* of the Map Editor
+    *editor*, the places they mended, and what the check finds after them. The
+    places add up (``byKinds``): those found and those that came up are those
+    mended, left, not mended and still to mend. *unfit* holds the entries of
+    ``left`` that name no place."""
+    fixes, told, before, after = (answer[name] for name in ("fixes", "byKinds", "before", "after"))
+    mended, places, alone = told["mended"], told["found"] + told["cameUp"], told["mended"] - len(fixes)
+    parts, were = (_many(then["counts"]["part"], "part") for then in (after, before))
+    others = {kind: after["counts"][kind] for kind in MENDED if kind not in kinds}
+    added, removed = (sum(len(fix[which]) for fix in fixes) for which in ("added", "removed"))
+    lines = [added and agent_text.message("network-fix.lines-more", count=f"{added:,}"),
+             removed and agent_text.message("network-fix.lines-fewer", count=f"{removed:,}")]
+    whys = "; ".join(dict.fromkeys(f"{place(one)} ({misfit(one, by_kind=True)})" for one in told["why"]))
+    more = told["notMended"] - len(told["why"])
+    said = [
+        not places and agent_text.message("network-fix.no-such-place"),
+        places and not fixes and agent_text.message("network-fix.none-mended", places=_many(places, "place")),
+        fixes and agent_text.message("network-fix.by-kinds", summary=summary(len(fixes), editor),
+                                     edits=_many(edits, "edit"), kinds=did(fix["kind"] for fix in fixes)),
+        fixes and told["cameUp"] and agent_text.message(
+            "network-fix.mended", mended=f"{mended:,}" if mended == places else f"{mended:,} of {places:,}",
+            found=f"{told['found']:,}", came_up=f"{told['cameUp']:,}"),
+        fixes and not told["cameUp"] and mended < places and agent_text.message(
+            "network-fix.mended-found", mended=f"{mended:,}", places=_many(places, "place")),
+        fixes and not told["cameUp"] and mended == places and agent_text.message(
+            "network-fix.mended-all", places=_many(places, "place")),
+        alone == 1 and agent_text.message("network-fix.needed-none-one"),
+        alone > 1 and agent_text.message("network-fix.needed-none", count=f"{alone:,}"),
+        any(lines) and agent_text.message("network-fix.lines-now", after=f"{after['lines']:,}",
+                                          before=f"{before['lines']:,}", changes=joined(list(filter(None, lines)))),
+        fixes and mended == places and agent_text.message("network-fix.none-left"),
+        told["left"] and agent_text.message("network-fix.left-as-asked", places=_many(told["left"], "place")),
+        whys and agent_text.message(
+            "network-fix.not-mended", places=_many(told["notMended"], "place"),
+            whys=agent_text.message("view-select.and-more", values=whys, more=f"{more:,}") if more else whys),
+        told["waiting"] and told["full"] and agent_text.message(
+            "network-fix.no-room", places=_many(told["waiting"], "place"), editor=editor),
+        told["waiting"] and not told["full"] and agent_text.message(
+            "network-fix.waiting", places=_many(told["waiting"], "place"), count=f"{len(fixes):,}"),
+        any(others.values()) and agent_text.message("network-fix.other-kinds", kinds=networks.by_kind(others)),
+        after["counts"]["part"] and parts == were and agent_text.message("network-fix.parts-as-before", parts=parts),
+        parts != were and agent_text.message("network-fix.parts-joined", parts=parts, before=were),
+        answer["columnsLeft"] and agent_text.message(
+            "network-fix.columns-left", columns=", ".join(answer["columnsLeft"])),
+        unfit and agent_text.message("network-fix.unfit", places="; ".join(joined(one["lines"]) for one in unfit)),
+        fixes and agent_text.message("network-fix.landed", editor=editor),
+    ]
+    return " ".join(sentence for sentence in said if sentence)
+
+
 def block(change: dict, edits: int) -> dict:
     """What the card of *change* draws, its fixes and the places left as they
     are, *edits* being how many of its edits the node's list holds."""
@@ -211,11 +293,16 @@ def block(change: dict, edits: int) -> dict:
 
 def lines(change: dict) -> list[str]:
     """What a later turn reads of *change*: each fix, and whether it was
-    undone, and each place left."""
-    return [
-        fix["title"] if fix["status"] == "applied" else agent_text.message("network-fix.line-undone", title=fix["title"])
-        for fix in change["fixes"]
-    ] + [
+    undone, or for a call by kinds what its fixes *did* and how many of them
+    were undone, and each place left."""
+    if "did" in change:
+        undone = sum(fix["status"] != "applied" for fix in change["fixes"])
+        since = [agent_text.message("network-fix.line-undone-since", count=f"{undone:,}")] if undone else []
+        fixes = [change["did"], *since]
+    else:
+        fixes = [fix["title"] if fix["status"] == "applied" else
+                 agent_text.message("network-fix.line-undone", title=fix["title"]) for fix in change["fixes"]]
+    return fixes + [
         agent_text.message("network-fix.line-left", lines=joined(place["lines"]), why=place["why"])
         for place in change["left"]
     ]

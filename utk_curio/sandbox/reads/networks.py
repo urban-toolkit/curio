@@ -26,6 +26,7 @@ words each for the agent by its code (``application/networks.py``).
 """
 from __future__ import annotations
 
+import contextlib
 import functools
 import itertools
 import json
@@ -796,7 +797,7 @@ def fix(layers: MapLayers, ask) -> dict:
         and str(edit.get("label") or "").startswith(f"{by}, ")]))
     editor = {"layer": held.name, "key": lines.key, "crs": lines.crs, "made": held.made}
     if by_kinds:
-        mending = _ByKinds(ask, lines, network, before, mending_of, removed, {**layers.settings, "edits": []}, editor)
+        mending = _ByKinds(layers, ask, lines, network, before, mending_of, removed, editor)
         mending.mend()
     else:
         mending = mending_of(network, before["groups"], lines.ids, lines.shapes)
@@ -982,25 +983,27 @@ class _ByKinds:
 
     A place is one an earlier check found when both are of one kind and of the
     same lines of the layer, those its ``line`` and ``to`` are, or are parts of
-    (its *key*). *bare* is the node's settings with no edit, and *editor* what
-    its new edits go on; the call's ``labels``, one for each kind of fix, and
-    its ``room``, in characters, say how many edits the node's code takes."""
+    (its *key*). The node's code takes edits up to the call's ``most``
+    characters, its comment lines left out, each under the label its
+    ``labels`` give the kind of the fix."""
 
-    def __init__(self, ask, lines: _Lines, network, found, mending_of, removed, bare, editor):
+    def __init__(self, layers: MapLayers, ask, lines: _Lines, network, found, mending_of, removed, editor):
         from utk_curio.sandbox.util import network_check
-        from utk_curio.sandbox.util.feature_edits_code import py_literal
+        from utk_curio.sandbox.util.feature_edits_code import edit_features_code, py_literal
 
         self._ask, self._layer, self._mending_of, self._removed = ask, lines, mending_of, removed
-        self._bare, self._editor = bare, editor
+        self._bare, self._editor = {**layers.settings, "edits": []}, editor
         first = mending_of(network, found["groups"], lines.ids, lines.shapes)
         self.lines, self.network, self.found, self._joined = first.lines, network, found, network_check.joined(network)
         self.fixes, self.left_out, self.part_of, self.gone, self.gone_metres = [], [], {}, 0, 0.0
         #: Why each place the last round looked at is not mended, by its key,
         #: and why each whose fix would cut lines off is not tried again.
         self._why, self._aside = {}, {}
-        #: The characters the edits take in the node's code, with what the call
-        #: says beside them; and whether the next fix has no room there.
+        #: The characters of the node's code, with what its call says once it
+        #: holds new edits; and whether the next fix has no room there.
         self._written, self._full = len(py_literal(editor)), False
+        with contextlib.suppress(ValueError):  # Code the node would not read back is refused when it is written.
+            self._written += len(edit_features_code(layers.settings, len(layers._circles), []))
         #: The lines each entry of ``left`` names, by their places in the
         #: layer, and the entries that name a place some check found.
         self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
@@ -1054,7 +1057,7 @@ class _ByKinds:
                 why = mending.misfits[-1] if len(mending.misfits) > misfits else None
             if len(mending.fixes) == len(after):
                 written = after[-1][-1] + self._size(mending)
-                full = written > self._ask.get("room", math.inf)
+                full = written > self._ask.get("most", math.inf)
                 if full:
                     break
                 after.append((mending.lines, mending.gone, mending.gone_metres, written))

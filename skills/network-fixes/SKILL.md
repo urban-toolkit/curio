@@ -59,7 +59,7 @@ Name each place that is no mistake, and why. Where nothing tells, say so, select
 
 ### Mending with network.fix
 
-Each kind has its fix, with line and to as the check gives them:
+Make one call with kinds, the keys of the kinds asked for: Curio mends every place of them itself, on the lines as each fix leaves them, and you write no ids. A call with fixes asks for them one by one instead, with line and to as the check gives them. Each kind has its fix:
 
 1. An end that stops short: `snap`. The end moves onto the other line, to its nearest corner within the tolerance, else to the nearest place on it, which becomes a corner.
 2. A crossing with no shared corner: `split`. One split cuts the two lines at every place they cross. The parts past the first are new lines, each with the whole line's values, its length among them, so a sum of lengths counts the line once for each part.
@@ -67,15 +67,13 @@ Each kind has its fix, with line and to as the check gives them:
 4. A line drawn twice: `remove`.
 5. A part cut off from the rest: `join`, when the piece between the two lines is missing, or `remove` with line and shorterThan, a little over the part's length, when the part is a mistake. Where nothing tells which, leave it and ask the user.
 
-Ask for all of them in one call: the snaps, then the splits, the joins and the removals. A snap pulls back an end that went a little past a line, which a split would leave as a stub, and a line that an earlier fix removed takes no other. A call makes at most 50: with more, ask for the first 50 in that order, check again, since the lines and their ids have changed, and go on. Each answer counts the fixes the message made so far in that {{template.label:curio.builtin/edit-features}}: give those numbers. After three such calls for one message, stop: select the lines of the places that are left with problems, say how many there are, and ask the user whether to go on.
+A part goes with fixes, since a join or a removal is a choice, and so does a single place the user names. When one of them does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is.
 
-In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of the call: say in your answer how many places it has.
+In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of kinds.
 
-When one does not fit, none is made: change it as its reason says, or take it out, and ask for them all again. A join that is too far takes a larger tolerance, in a call of its own: 5 metres gives it 25, the longest there is. A line of several pieces cannot be cut: leave its crossing, and say so.
+The answer to kinds is written for the user: tell them all of it, its numbers as they stand. A place that cannot be mended stays, and it says why. Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by hand. A call stops at 250 fixes: when places are still to mend, ask the user whether to go on, and then make the same call again.
 
-Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length. Name the others that should go, and say how the user removes them by hand.
-
-Then check again, since the lines and their ids have changed, and select the lines of the places that are left with problems, or clear your selection when none is.
+It needs no check after it: select the lines of the places that are left with problems and the same kinds, or clear your selection when none is.
 
 ### Mending by hand
 

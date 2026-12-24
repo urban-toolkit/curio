@@ -3069,11 +3069,15 @@ not run: network.fix takes {keys}, not {unknown}
 
 ## network-fix.fixes-or-save
 
-not run: give fixes, a list of 1 to {most}, or save: true alone, with no fixes and no left
+not run: give one of these: kinds, a list of the kinds of problem to mend every place of; fixes, a list of 1 to {most}; or save: true, with no left
+
+## network-fix.bad-kinds
+
+not run: kinds holds some of {kinds}, each once. A part cut off from the rest goes with fixes, since a join or a removal of it is a choice.
 
 ## network-fix.too-many
 
-nothing changed: a call takes at most {most} fixes, and this one gives {count}. Write the first {most}, check again, then go on.
+nothing changed: a call takes at most {most} fixes, and this one gives {count}. Name the kinds of problem in kinds, and Curio mends every place of them, or write the first {most}, check again, then go on.
 
 ## network-fix.bad-fix
 
@@ -3247,6 +3251,106 @@ the piece missing between {line} and {to}
 
 {line}, drawn twice with {to}
 
+## network-fix.place-cuts-off
+
+mending it would cut off lines that are joined to the rest now: {lines}
+
+## network-fix.place-removes-too-much
+
+its removal would bring the agent's to {percent}% of the network, and the most is {most}%, or {most_lines} lines
+
+## network-fix.place-too-far
+
+the end of {line} that can move is {metres} m from {to}, past the tolerance of {reach} m
+
+## network-fix.place-ends-on
+
+{line} ends on {id}, which has no corner there
+
+## network-fix.by-kinds
+
+{summary}, in {edits}: {kinds}.
+
+## network-fix.mended
+
+That mended {mended} places: the {found} the check found, and {came_up} that came up as the fixes changed the lines.
+
+## network-fix.mended-found
+
+That mended {mended} of the {places} the check found.
+
+## network-fix.mended-all
+
+That mended the {places} the check found.
+
+## network-fix.needed-none
+
+{count} of them needed no fix of their own, since others mended them too.
+
+## network-fix.needed-none-one
+
+One of them needed no fix of its own, since another one mended it too.
+
+## network-fix.lines-now
+
+The network has {after} lines now, where it had {before}: {changes}.
+
+## network-fix.lines-more
+
+{count} more from the cuts
+
+## network-fix.lines-fewer
+
+{count} fewer from the removals
+
+## network-fix.no-such-place
+
+nothing changed: the check finds no place of these kinds.
+
+## network-fix.none-mended
+
+nothing changed. The check finds {places} of these kinds.
+
+## network-fix.none-left
+
+Nothing of these kinds is left.
+
+## network-fix.left-as-asked
+
+Left as they are, as asked: {places}.
+
+## network-fix.not-mended
+
+Not mended, {places}: {whys}.
+
+## network-fix.waiting
+
+Still to mend: {places}, since the mending stopped after {count} fixes. Ask the user whether to go on: the same call then takes the next ones.
+
+## network-fix.no-room
+
+Still to mend: {places}, and the list of {editor} is full. Tell the user to run the node, then to put a second {{template.label:curio.builtin/edit-features}} between it and the map, where you can go on.
+
+## network-fix.other-kinds
+
+Of the kinds not asked for, the check finds these now: {kinds}.
+
+## network-fix.parts-as-before
+
+Cut off from the rest, as before: {parts}.
+
+## network-fix.parts-joined
+
+Cut off from the rest: {parts}, where there were {before}, since the fixes joined the others.
+
+## network-fix.unfit
+
+The check finds no place for these entries of left, so leave them out of your answer: {places}.
+
+## network-fix.landed
+
+Everyone in the dataflow sees the fixes, and the user can undo one or all of them from this chat. The maps {editor} feeds draw them already. The other nodes below it take them at its next run, or with Commit edits on it.
+
 ## network-fix.summary
 
 {count} fixes in {editor}
@@ -3358,6 +3462,10 @@ Removed the dead end {line} ({metres} m)
 ## network-fix.line-undone
 
 {title} (undone)
+
+## network-fix.line-undone-since
+
+{count} of them undone since
 
 ## network-fix.line-left
 
