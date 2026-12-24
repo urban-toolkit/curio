@@ -11,22 +11,27 @@ a person finds and mends. Here are:
 - a line taken out of the network and put back, in the file that the Data Export
   downloads;
 - the dashboard, for a visitor with no sign-in;
-- the one output that two runs of the Map Editor leave in the Data Catalog.
+- the one output that two runs of the Map Editor leave in the Data Catalog;
+- the Network Fixer, an agent, which finds places where the network's lines do not
+  join, selects them on the map, mends them as edits of the Map Editor, and turns
+  on its Save output.
 
 The scenes share one dataflow of one account, and each opens it with the code it
 ships with, so Tile2Net runs once for all of them. Which tiles and lines there
-are, and how many, is read from the run.
+are, and how many, is read from the run, and which of them the agent works on,
+from what its check of the network answers.
 
 They run on what was recorded of the model and of the photo
 (``stand_ins_in_place``), so no test downloads Tile2Net's weights or reaches the
-photo's service. The map and the plot need WebGPU, so these run on a GPU runner
-(``runner_split.py``).
+photo's service. The agent answers on Curio's scripted model. The map and the plot
+need WebGPU, so these run on a GPU runner (``runner_split.py``).
 """
 
 from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -37,20 +42,25 @@ from playwright.sync_api import expect
 
 from utk_curio.common.tile_grid import Tile, tile_of_id
 
+from .test_agent_network_check_e2e import AGENT, AGENT_NAME, _answer_read, _call, _lines_to_select
+from .test_agent_view_select_e2e import Dataflow
 from .test_auto_run_e2e import _runs
 from .test_autark_map_keys_e2e import _drawing
 from .test_autark_map_zoom_pick_e2e import _wait_for
-from .test_autark_tile_selection_e2e import _at_rest, _at_zoom, _sign_in
+from .test_autark_tile_selection_e2e import _at_rest, _at_zoom, _sign_in, _standing
 from .test_dashboard_page_e2e import _catalog_ids, _runs_started, _serve_hosted, _Visitor
 from .test_data_export_e2e import _download
 from .test_map_editor_layer_names_e2e import _wait_for_drawn
 from .test_map_edits_e2e import (
+    _DRAWN_PARTS_JS,
+    _MAP_STATE_JS,
     _SHOWN_JS,
     _commit,
     _edited_map,
     _edits_of,
     _handed_layers,
     _map,
+    _wait_for_count_of_edits,
     _wait_for_selection,
 )
 from .test_map_edits_e2e import _open as _open_layer
@@ -77,7 +87,9 @@ from .utils import (
     save_node_closeup,
     save_workflow_test_screenshot,
     stand_ins_in_place,
+    wait_for_changes_kept,
 )
+from .utils.photos import _from_to
 
 if TYPE_CHECKING:
     from .utils import FrontendPage
@@ -93,8 +105,8 @@ SIDEWALKS, TILES, AREAS, EDITOR = "west-loop-sidewalks", "screened-tiles", "draw
 MAP, PLOT, LINES, EXPORT = "tile-review", "tile-plot", "fixed-lines", "network-file"
 #: The Map Editor's layers of the network's lines and of a person's findings, and the column that names a line.
 NETWORK, FINDINGS, KEY = "input_0", "findings", "segment_id"
-#: The Map Editor's code as the example ships it.
-SHIPPED = next(node["content"] for node in FLOW["nodes"] if node["id"] == EDITOR)
+#: The Map Editor's name, and its code as the example ships it.
+NAME, SHIPPED = next((node["title"], node["content"]) for node in FLOW["nodes"] if node["id"] == EDITOR)
 
 #: The axis of the plot that is brushed, and those on its left and right.
 AXIS, BESIDE = "unsupported_pixels", ("strip_pixels", "flagged")
@@ -109,6 +121,17 @@ CLOSE = 18
 BRUSH_ROOM, LINE_ROOM = 8, 12
 #: The time, in milliseconds, that the map or the plot has to draw, or to show what a person did to it.
 SHOWN_MS = 120_000
+
+#: Where the agent mends the network: the middle of the map then, a longitude and a latitude in the northwest of the
+#: area, and its zoom, at which a line of a few metres shows.
+STREETS, STREETS_ZOOM = (-87.66442, 41.88633), 17.2
+#: The most places of each kind that the agent mends there.
+MENDS = {"end": 3, "crossing": 2, "touch": 2, "duplicate": 1}
+#: What the agent says at the end of each turn.
+CHECKED = "The sidewalks do not join in the places I counted."
+SELECTED = "I selected the lines of the places I would mend here, and those of a part that is cut off."
+FIXED = "I mended them, and left the part as it is."
+SAVED = "Fewer places are left, and the next run keeps the network in your Data Catalog."
 
 # ---------------------------------------------------------------------------
 # The example, run
@@ -156,12 +179,22 @@ def _handed_to_the_map(example: _Example) -> dict[str, int]:
     return {**fixed, "input_2": len(example.output(AREAS)["features"])}
 
 
-def _exported(page, tmp_path) -> list[str]:
-    """The ids of the lines in the file that the Data Export downloads, in order."""
+def _ids(lines: list[dict]) -> list[str]:
+    """The ids of *lines*, in order."""
+    return sorted(line["properties"][KEY] for line in lines)
+
+
+def _in_the_file(page, tmp_path) -> list[dict]:
+    """The lines in the file that the Data Export downloads."""
     frame_nodes(page, [EXPORT])
     name, body = _download(page, EXPORT, tmp_path)
     assert name == "west-loop-network.geojson"
-    return sorted(line["properties"][KEY] for line in json.loads(body)["features"])
+    return json.loads(body)["features"]
+
+
+def _exported(page, tmp_path) -> list[str]:
+    """The ids of the lines in the file that the Data Export downloads, in order."""
+    return _ids(_in_the_file(page, tmp_path))
 
 
 def _commit_the_edits(page) -> None:
@@ -280,6 +313,117 @@ def _click_the_map(page, x: float, y: float) -> None:
     assert page.evaluate(_SHOWN_JS, [_map(MAP), *assert_in_view(page, x, y, "a point of the map")]), (
         f"something lies over the map at {(x, y)}")
     page.mouse.click(x, y)
+
+
+# ---------------------------------------------------------------------------
+# The agent
+# ---------------------------------------------------------------------------
+
+
+def _with_the_fixer(example: _Example) -> Dataflow:
+    """The Network Fixer on the canvas of the example, for its account to ask."""
+    fixer = Dataflow("", example.backend, None, STEM, AGENT, AGENT_NAME)
+    fixer.project_id, fixer.tokens[fixer.owner] = example.dataflow, example.token
+    fixer.attach_agent()
+    return fixer
+
+
+def _asked(fixer: Dataflow, page, message: str, *replies: str):
+    """The agent's chat once it answered *message* with *replies*, the last of them its words."""
+    panel = fixer.ask(page, message, *replies)
+    expect(panel.get_by_text(replies[-1], exact=True)).to_be_visible(timeout=SHOWN_MS)
+    return panel
+
+
+def _close_the_chat(panel) -> None:
+    panel.get_by_role("button", name="Close chat").click()
+    expect(panel).to_be_hidden(timeout=10000)
+
+
+def _at_the_streets(page) -> MapView:
+    """What the map shows once one turn of the wheel brought it from the view it
+    opens with to STREETS, at STREETS_ZOOM.
+
+    A turn takes the camera toward the place under the pointer, which stays where
+    it is on the canvas, so the pointer goes to the place that both views show at
+    the same point. A turn of 500 pixels goes as far as the camera is high."""
+    frame_nodes(page, [MAP])
+    assert_autark_map_drawn(page, MAP, timeout=SHOWN_MS)
+    _drawing(page, MAP, _at_rest, "the map has to draw every tile of the view it opens with")
+    now = _standing(page, MAP)
+    wanted = MapView.zoomed(STREETS, STREETS_ZOOM, now.width, now.height)
+    nearer = 1 - wanted.metres / now.metres
+    across, down = (wanted.x - now.x) / now.metres / nearer, (now.y - wanted.y) / now.metres / nearer
+    # How high the camera is, in pixels: it sees 45 degrees from the canvas's bottom to its top.
+    high = now.height / 2 / math.tan(math.pi / 8)
+    canvas = page.locator(_map(MAP)).bounding_box()
+    assert canvas, "the map is not on the page"
+    at = at_fraction(canvas, (0.5 + across / now.width, 0.5 + down / now.height))
+    assert page.evaluate(_SHOWN_JS, [_map(MAP), *at]), f"something lies over the map at {at}"
+    page.mouse.move(*at)
+    page.mouse.wheel(0, -500 * nearer * math.hypot(high, across, down) / high)
+    _drawing(page, MAP, lambda drawn: _at_rest(drawn) and drawn["tiles"]["zoom"] == round(STREETS_ZOOM),
+             f"one turn of the wheel has to bring the map to its tiles of zoom {round(STREETS_ZOOM)}")
+    return _standing(page, MAP)
+
+
+def _places_shown(problems: list[dict], view: MapView) -> tuple[list[dict], dict]:
+    """Of the places of *problems* that lie well inside *view*, in the check's
+    order, those the agent mends and the one it leaves. It mends the first of each
+    kind, as many as MENDS says, but none that shares a line with another place it
+    names. It leaves the first part cut off from the rest whose lines the check
+    names in full."""
+    def shown(problem: dict) -> bool:
+        across, down = view.pixel(*_from_to("EPSG:4326", "EPSG:3857").transform(*problem["at"]))
+        return 0.04 < across / view.width < 0.96 and 0.04 < down / view.height < 0.96
+
+    there = [problem for problem in problems if shown(problem)]
+    left = next((each for each in there if each["kind"] == "part" and len(each["lines"]) == each["count"]), None)
+    assert left, f"{view} shows no part cut off from the rest: {there}"
+    mended, lines = [], set(_lines_to_select([left]))
+    for each in there:
+        its = set(_lines_to_select([each]))
+        if sum(one["kind"] == each["kind"] for one in mended) < MENDS.get(each["kind"], 0) and not its & lines:
+            mended.append(each)
+            lines |= its
+    assert {each["kind"] for each in mended} == MENDS.keys(), f"{view} shows no place to mend of some kind: {there}"
+    return mended, left
+
+
+def _fix_of(problem: dict) -> dict:
+    """What the agent asks for to mend the place *problem*: an end moves onto the
+    line it stops short of, two lines are cut where they cross, a line gets a corner
+    where others end on it, and the shorter of two lines drawn twice goes."""
+    if problem["kind"] == "touch":
+        return {"fix": "snap", "to": problem["line"]}
+    fix = {"end": "snap", "crossing": "split", "duplicate": "remove"}[problem["kind"]]
+    return {"fix": fix, "line": problem["line"], "to": problem["to"]}
+
+
+def _lit(page) -> dict[str, list[str]]:
+    """What the map lights, by the table it is in: each line by its id."""
+    state = page.evaluate(_MAP_STATE_JS, MAP) or {}
+    return {table: sorted(str(row.get(KEY)) for row in layer["lit"])
+            for table, layer in state.items() if layer["lit"]}
+
+
+def _network_drawn(page) -> list[str]:
+    """The ids of the network's lines that the map draws, in order."""
+    drawn = page.evaluate(_DRAWN_PARTS_JS, {"id": MAP, "table": NETWORK, "key": KEY, "part": "f_type"})
+    return sorted(line for line, _kind in drawn or [])
+
+
+def _farthest_off(lines: list[dict], fixes: list[dict]) -> float:
+    """How far, in the map's metres, a line of *lines*, in longitude and latitude,
+    lies from where *fixes*, edits of the Map Editor, draw it: the most of any line
+    they draw."""
+    import geopandas as gpd
+    from shapely.geometry import shape
+
+    shapes = {fix.get("id") or fix["ids"][0]: shape(fix["geometry"]) for fix in fixes if "geometry" in fix}
+    drawn = gpd.GeoSeries(shapes, crs="EPSG:3395")
+    there = gpd.GeoDataFrame.from_features(lines, crs="EPSG:4326").set_index(KEY).geometry[drawn.index]
+    return float(there.to_crs(drawn.crs).hausdorff_distance(drawn).max())
 
 
 # ---------------------------------------------------------------------------
@@ -433,3 +577,99 @@ class TestTheSidewalkReview:
         assert len(kept) == 1, f"the Data Catalog lists {kept} for the Map Editor's runs"
         assert [first["installedDatasetId"], second["installedDatasetId"]] == kept * 2
         save_node_closeup(page, STEM, EDITOR, test_name="saved", still=True, sweep_toasts=True)
+
+    def test_the_network_fixer_mends_the_network_in_the_map_editor_and_turns_on_its_save_output(
+        self, reviewed: _Example, workflow_frontend: "FrontendPage", workflow_page, tmp_path,
+    ):
+        page = workflow_page
+        _open_as_it_ships(page, workflow_frontend.base_url, reviewed)
+        shown = _handed_to_the_map(reviewed)
+        shipped = _ids(_handed_layers(reviewed.output(EDITOR))[NETWORK]["features"])
+        # The Map Editor's Save output is on in the example, and here the agent is to turn it on.
+        frame_nodes(page, [EDITOR])
+        saves = node_locator(page, EDITOR).locator(f"input#save-output-{EDITOR}")
+        expect(saves).to_be_checked()
+        node_locator(page, EDITOR).locator(f"label:has(input#save-output-{EDITOR})").click()
+        expect(saves).not_to_be_checked()
+        wait_for_changes_kept(page)
+        fixer = _with_the_fixer(reviewed)
+        view, runs = _at_the_streets(page), reviewed.runs()
+
+        # 1. The agent checks the network, and selects on the map the lines of the places there.
+        _asked(fixer, page, "Check the sidewalk network.", _call("network.check", {"nodeId": MAP}), CHECKED)
+        before = _answer_read(fixer)
+        assert (before["layer"], before["key"], before["lines"]) == (NETWORK, KEY, len(shipped)), before
+        there = {"nodeId": MAP, "layer": before["layer"]}
+        mended, left = _places_shown(before["problems"], view)
+        lines = _lines_to_select([*mended, left])
+        panel = _asked(
+            fixer, page, "Select the places that you would mend here, and one that you would leave.",
+            _call("view.select", {**there, "values": lines}), SELECTED,
+        )
+        lit = _wait_for(lambda: _lit(page), {NETWORK: lines}, timeout_s=SHOWN_MS / 1000)
+        assert lit == {NETWORK: lines}, f"the map lights {lit}, not the lines that the agent selected, {lines}"
+        _close_the_chat(panel)
+        save_node_closeup(page, STEM, MAP, test_name="selected", still=True, sweep_toasts=True)
+
+        # 2. It mends them in one call: a row for each, and edits of the Map Editor that the map draws before any run.
+        why = f"are {left['gap']:g} m from the nearest line, too far to join without a look at the street"
+        panel = _asked(
+            fixer, page, "Mend them, and leave the part that is cut off.",
+            _call("network.fix", {**there, "fixes": [_fix_of(each) for each in mended],
+                                  "left": [{"lines": left["lines"], "why": why}]}), FIXED,
+        )
+        change = f"Change: {len(mended)} fixes in {NAME}"
+        card = panel.get_by_role("group", name=change, exact=True)
+        rows = [re.compile(rf"\b{each['line']}\b.*Undo$") for each in mended]
+        expect(card.get_by_role("listitem")).to_have_text(rows)
+        expect(card).to_contain_text(f"Left as they are: {left['lines'][0]}")
+        expect(card).to_contain_text(f"{why}.")
+        said = card.get_by_text(re.compile(rf"^\d+ edits in its list, each labelled {AGENT_NAME}\.$")).inner_text()
+        own = _edits_of(SHIPPED)[0]
+        code, _keywords = _wait_for_count_of_edits(page, EDITOR, len(own) + int(said.split()[0]), "the agent's fixes")
+        edits = _edits_of(code)[0]
+        fixes = edits[len(own):]
+        assert edits[:len(own)] == own, "the fixes changed the edits that the example ships with"
+        assert all(fix["label"].startswith(f"{AGENT_NAME}, ") for fix in fixes), fixes
+        added = {fix["id"] for fix in fixes if fix["op"] == "add"}
+        gone = {line for fix in fixes if fix["op"] == "remove" for line in fix["ids"]}
+        network = sorted({*shipped, *added} - gone)
+        _wait_for_drawn(page, {MAP: {**shown, NETWORK: len(network)}}, "with the network mended")
+        assert _network_drawn(page) == network, "the map does not draw the lines that the fixes leave"
+        assert reviewed.runs() == runs, "the fixes ran something before Commit edits"
+        card.scroll_into_view_if_needed()
+        save_workflow_test_screenshot(page, STEM, test_name="fixes", fit_reactflow=False, sweep_toasts=True,
+                                      clip_selector=f'[role="group"][aria-label="{change}"]')
+
+        # 3. It checks again and saves: fewer places of each kind it mended are left, and the Save output is on.
+        panel = _asked(
+            fixer, page, "Check it again, then save it.", _call("network.check", {"nodeId": MAP}),
+            _call("network.fix", {**there, "save": True}), SAVED,
+        )
+        after = _answer_read(fixer)
+        assert after["lines"] == len(network), after
+        for kind in MENDS:
+            ended = sum(each["kind"] == kind for each in mended)
+            assert after["counts"][kind] <= before["counts"][kind] - ended, (
+                f"{ended} of kind {kind} were mended: {before['counts']} before, {after['counts']} after")
+        still = [each for each in after["problems"] for one in mended
+                 if (each["kind"], each["line"], each.get("to")) == (one["kind"], one["line"], one.get("to"))]
+        assert not still, f"the check still finds places that the agent mended: {still}"
+        expect(panel.locator("[data-curio-network-check]").last).to_contain_text(
+            f"Network check: {sum(after['counts'].values()):,} problems in {after['linesInProblems']:,} lines")
+        turned_on = panel.get_by_role("group", name=f"Change: Turned on Save output of {NAME}", exact=True)
+        expect(turned_on).to_be_visible()
+        expect(saves).to_be_checked(timeout=30000)
+        _close_the_chat(panel)
+
+        # 4. Commit edits hands the network on the map to the file and, by the node's name, to the Data Catalog.
+        _open_tab(page, EDITOR, "output")
+        _commit_the_edits(page)
+        exported = _in_the_file(page, tmp_path)
+        assert _ids(exported) == network == _network_drawn(page), "the file and the map do not hold the same lines"
+        off = _farthest_off(exported, fixes)
+        assert off < 0.01, f"a line that the agent mended lies {off:.2f} m from there in the file"
+        kept = f"{reviewed.backend}/api/datasets/{reviewed.steps()[EDITOR]['installedDatasetId']}"
+        assert api_json(kept, reviewed.token)["title"] == NAME
+        saved = json.loads(api_json(f"{kept}/download?dataflowId={reviewed.dataflow}", reviewed.token, raw=True))
+        assert _ids(_handed_layers(saved)[NETWORK]["features"]) == network, "the Data Catalog holds another network"

@@ -1071,6 +1071,7 @@
  "tests.test_frontend.test_west_loop_sidewalk_review_e2e.TestTheSidewalkReview::test_a_finding_drawn_on_the_map_is_there_before_any_run_and_commit_edits_hands_it_on_with_its_words[chromium]": 60.0,
  "tests.test_frontend.test_west_loop_sidewalk_review_e2e.TestTheSidewalkReview::test_a_line_taken_out_of_the_network_leaves_the_file_one_shorter_and_undo_puts_it_back[chromium]": 75.0,
  "tests.test_frontend.test_west_loop_sidewalk_review_e2e.TestTheSidewalkReview::test_a_visitor_with_no_sign_in_sees_what_the_owners_run_kept_and_a_brush_lights_tiles_with_no_run[chromium]": 60.0,
+ "tests.test_frontend.test_west_loop_sidewalk_review_e2e.TestTheSidewalkReview::test_the_network_fixer_mends_the_network_in_the_map_editor_and_turns_on_its_save_output[chromium]": 75.0,
  "tests.test_frontend.test_west_loop_sidewalk_review_e2e.TestTheSidewalkReview::test_two_runs_of_the_map_editor_leave_one_output_in_the_data_catalog[chromium]": 45.0,
  "tests.test_frontend.test_widget_panel_scrollbar_e2e::test_the_widgets_tab_scrolls_with_the_data_catalogs_scrollbar[chromium]": 7.4,
  "tests.test_frontend.test_widget_tags_e2e::test_a_reference_is_one_chip_that_edits_as_one[chromium]": 7.5,
