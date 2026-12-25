@@ -163,7 +163,7 @@
       "kind": "golden",
       "source": "skills/network-fixes/evals/files/park-walks.json node walks' code: the note of w10 is 'footbridge over w01'; skills/network-fixes/SKILL.md: lines that cross on a bridge never meet",
       "fails": [],
-      "reply": "No, that one is no mistake. The code of Walks gives w10 the note \"footbridge over w01\", so w10 passes above w01 and the two never meet. The check lists every two walks that cross with no corner of both there, and cannot tell a bridge from a gap by itself. I would leave w10 and w01 as they are. I changed nothing.",
+      "reply": "No, that one is no mistake. The code of Walks gives w10 the note \"footbridge over w01\", so w10 passes above w01 and the two never meet. The check cannot tell that here, since these walks have no column that says bridge. I would leave w10 and w01 as they are. I changed nothing.",
       "changes": {
         "changed": {},
         "cards": [],

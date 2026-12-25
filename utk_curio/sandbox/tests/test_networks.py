@@ -2241,3 +2241,14 @@ def test_250_fixes_of_the_largest_network_by_kinds_are_made_in_a_process_of_its_
     _add_up(answer, FOUR)
     assert len(answer["fixes"]) == networks.MOST_BY_KINDS == 250
     assert answer["byKinds"]["waiting"] > 0 and answer["after"]["counts"]["end"] == 0
+
+
+def test_the_rounds_of_a_call_by_kinds_keep_the_level_of_each_line(tmp_path):
+    """The bridge, its double and the line across them are cut in two rounds,
+    and the two streets below them in neither."""
+    table = _lines(*TWICE, [(50, -30), (50, 30)], [(80, -30), (80, 30)], bridge=["yes"] * 3 + [None] * 2)
+
+    answer, _settings, out = _every(tmp_path, table, "end", "crossing", "touch")
+
+    assert [[one["of"] for one in made["added"]] for made in answer["fixes"]] == [["s0", "s2"], ["s1", "new-12"]]
+    assert _counted(_checked(tmp_path, out)) == ({"duplicate": 2, "part": 2}, (2, 0, 0, ["bridge"]))
