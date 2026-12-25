@@ -2903,6 +2903,10 @@ not run: {node} draws the edits of several {{template.label:curio.builtin/edit-f
 
 not run: {node} draws several layers. Give layer, the one of lines you mean, of {layers}.
 
+## network.no-such-layer
+
+not run: no layer of {node} is named {layer}. Give layer, the one of lines you mean, of {layers}.
+
 ## network.no-layer
 
 not run: {node} draws no layer of lines named {layer}. Its layers of lines are {layers}.
@@ -3369,7 +3373,7 @@ Everyone in the dataflow sees the fixes, and each can be undone from this chat, 
 
 ## network-fix.drawn-already
 
-The fixes are drawn already in {maps}.
+The fixes are drawn already in {nodes}.
 
 ## network-fix.at-the-next-run
 

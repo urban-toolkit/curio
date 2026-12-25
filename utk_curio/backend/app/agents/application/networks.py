@@ -39,6 +39,8 @@ TOOL = networks.TOOL
 PARAMS = ("nodeId", "layer", "key", "tolerance", "kind", "from")
 #: The bounds of ``tolerance``, in metres (``sandbox/reads/networks.py``).
 LEAST_TOLERANCE, MOST_TOLERANCE = 0.5, 10
+#: The sandbox's refusals of an input whose stored output is not there.
+_NO_OUTPUT = ("no-input", "not-found")
 
 
 class Refused(Exception):
@@ -453,7 +455,7 @@ def _refusal(refused, meta: dict, name: str, editor: Optional[str], above: list)
         return Refused(agent_text.message(
             "network.too-large", node=name, lines=f"{meta['lines']:,}", corners=f"{meta['corners']:,}",
             most_lines=f"{meta['mostLines']:,}", most_corners=f"{meta['mostCorners']:,}"))
-    if code in ("no-input", "not-found"):
+    if code in _NO_OUTPUT:
         return Refused(agent_text.message("network.no-input", node=editor or name, above=", ".join(above)))
     return Refused(agent_text.message("network.read-failed", node=name, status=refused.status))
 
@@ -489,10 +491,14 @@ class Named:
     name_of: Callable[[str], str]
 
     @property
-    def of_no_layer(self) -> bool:
-        """Whether the call gives the name of no layer, in a map whose
-        document names each it draws."""
-        return self.layer is not None and self.drawn.tables is not None and not self.tables
+    def misnamed(self) -> Optional[Refused]:
+        """The refusal of a call that gives the layer a name the map's document
+        gives none of its layers: those it gives. None for any other call. A
+        name a layer has of its own besides is known once its input is read."""
+        if self.layer is None or self.drawn.tables is None or self.tables:
+            return None
+        return Refused(agent_text.message("network.no-such-layer", node=self.name, layer=self.layer,
+                                          layers=", ".join(map(repr, self.names))), params=True)
 
     def above(self, feed: Feed) -> list:
         """The names of the nodes that feed what *feed* reads."""
@@ -586,8 +592,8 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
     lines. Raises :class:`Refused` when it cannot be read, or the sandbox
     refuses: in the words *words* gives for the feed, the refusal's code and
     what it says (its meta, saved keys taken out), a tool's own, else in the
-    check's. A call that names no layer of the map is told the layers of lines
-    of the feeds that can be read, whatever keeps another from being read."""
+    check's. Where the server holds no output to read, a call that names no
+    layer of the map is told so first (:attr:`Named.misnamed`)."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.projects.repositories import NotFoundError
     from utk_curio.common import redaction
@@ -599,8 +605,7 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
     who = node_outputs.who_asks(loop_ctx, project_id)
     keys = askers.saved_key_values(askers.keys_account(user_key, who["asker"]))
     layers: list = []
-
-    def read(feed: Feed) -> Optional[Found]:
+    for feed in named.feeds:
         editor = named.name_of(feed.node_id) if feed.reading is not None else None
         if editor and feed.reading.get("problem"):
             raise Refused(agent_text.message("network.unreadable-editor", editor=editor,
@@ -610,7 +615,8 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
             results = for_everyone(user_key, project_id, spec, who, feed)
             if results.held is None:
                 given = output_reads.node_input(who["asker"], user_key, project_id, spec, feed.node_id)
-                raise (in_its_own_words(feed, "private" if results.private is not None else None, {})
+                raise (named.misnamed
+                       or in_its_own_words(feed, "private" if results.private is not None else None, {})
                        or _unread(who, results, given, editor or named.name, above))
             answer = ask(named.workflow, who, named.drawn, feed, named.drawn.tables, results.held, asked)
         except NotFoundError:
@@ -618,43 +624,51 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
         except output_reads.MatchRefused as refused:
             meta = redaction.redact_tree(refused.meta if isinstance(refused.meta, dict) else {}, keys)
             if refused.code not in ("no-layer", "no-lines"):
-                raise (in_its_own_words(feed, refused.code, meta)
+                misnamed = named.misnamed if refused.code in _NO_OUTPUT else None
+                raise (misnamed or in_its_own_words(feed, refused.code, meta)
                        or _refusal(refused, meta, named.name, editor, above)) from None
-            layers.extend(meta.get("layers") or [])
-            return None
-        return Found(feed, editor, who, results, answer, keys)
-
-    unread = None
-    for feed in named.feeds:
-        try:
-            found = read(feed)
-        except Refused as refused:
-            if not named.of_no_layer:
-                raise
-            unread = unread or refused
+            layers += meta.get("layers") or []
             continue
-        if found is not None:
-            return found
-    if unread is not None and not layers:
-        raise unread
+        return Found(feed, editor, who, results, answer, keys)
     raise _not_brought(named.name, named.layer, layers)
 
 
-def below(user_key: str, project_id: str, named: Named, editor_id: str) -> tuple[list, list]:
+def _draws_at_once(user_key: str, workflow, node, editor_id: str) -> bool:
+    """Whether a map or a plot of *node* draws what the Map Editor *editor_id*
+    feeds it with nothing between: the page draws that with the edits of its
+    list, before any run (``readDrawnInput`` in ``autkGrammarBehavior.tsx``)."""
+    from utk_curio.backend.app.projects import dashboard_payload
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    fed_by = list(zip(workflow.upstream_nodes(node.id), workflow.input_slots(node.id)))
+    saved, packages = {"type": node.raw_type, "content": node.content}, TemplateGrammars.for_account(user_key)
+    if editor_id not in dict(fed_by) or not dashboard_payload._is_autark_node(saved, packages):
+        return False
+    if dashboard_payload.draws_a_starter(saved, packages):
+        return True
+    circles = sorted({slot for _source, slot in fed_by})
+    drawn = {part_of(table.one or table.name) for view in document_views(workflow, node) or [] for table in view.tables
+             if table.name}
+    # A table with a name of its own may be of any input, and is of the only one.
+    return bool(drawn) and (None in drawn or len(circles) == 1 or not drawn.isdisjoint(
+        circles.index(slot) for source, slot in fed_by if source == editor_id))
+
+
+def below(user_key: str, named: Named, editor_id: str) -> tuple[list, list]:
     """The names of the nodes below the Map Editor *editor_id* of the dataflow
-    *named* is in, in its order: the maps it feeds with nothing between, which
-    draw its edits at once, and the others, which take them at its next run."""
+    *named* is in, in its order: those that draw its edits at once
+    (:func:`_draws_at_once`), and the others, which take them at its next
+    run."""
     workflow, reached, ahead = named.workflow, set(), {editor_id}
     while ahead:
         ahead = {node.id for node in workflow.nodes if ahead.intersection(workflow.upstream_nodes(node.id))} - reached
         reached |= ahead
-    maps, others = [], []
+    drawn, others = [], []
     for node in workflow.nodes:
         if node.id in reached:
-            at_once = (editor_id in workflow.upstream_nodes(node.id)
-                       and _shown_by(user_key, project_id, workflow, node) is not None)
-            (maps if at_once else others).append(named.name_of(node.id))
-    return maps, others
+            at_once = _draws_at_once(user_key, workflow, node, editor_id)
+            (drawn if at_once else others).append(named.name_of(node.id))
+    return drawn, others
 
 
 # ── network.check ────────────────────────────────────────────────────────────

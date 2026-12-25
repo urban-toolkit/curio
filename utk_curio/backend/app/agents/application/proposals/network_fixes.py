@@ -305,7 +305,7 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     answer = dict(found.answer)
     edits, held = answer.pop("edits"), answer.pop("editor")
     said, kept = redaction.redact_tree(answer, found.keys), {}
-    seen = network_fixes.seen_in(found.editor, *networks.below(user_key, project_id, named, found.feed.node_id))
+    seen = network_fixes.seen_in(found.editor, *networks.below(user_key, named, found.feed.node_id))
     if kinds:
         unfit = [left[at] for at in said["byKinds"]["unfit"]]
         # By the ids their lines have now, which the next call names them by.

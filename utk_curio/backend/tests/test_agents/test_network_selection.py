@@ -349,7 +349,8 @@ def test_a_layer_whose_name_is_a_letter_off_is_refused_with_the_right_one(client
 
     said = _refused(_select(client, flow, script, attached, nodeId="both", layer="Input_0", problems={"kinds": ["end"]}), script)
 
-    assert _message("network.no-layer", node="Both networks", layer="Input_0", layers="'First walks'") in said
+    assert _message("network.no-such-layer", node="Both networks", layer="Input_0",
+                    layers="'First walks', 'Second walks'") in said
     _card(_select(client, flow, script, attached, nodeId="both", layer="First walks", problems={"kinds": ["end"]}))
     assert _held(flow, "both")["left"]["values"] == ["s1", "s2"]
 

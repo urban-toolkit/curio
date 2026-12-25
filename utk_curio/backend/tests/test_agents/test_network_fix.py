@@ -47,6 +47,7 @@ from utk_curio.backend.tests.test_agents.test_network_check import (  # noqa: F4
     _dataflow,
     _join,
     _message,
+    _one_name_twice,
     _played,
     _shape,
     _signed_in,
@@ -96,18 +97,22 @@ def _nodes() -> list:
 
 def _more_below(flow) -> None:
     """More below the Map Editor than the map: its lines as a table, which a
-    file and a map read, and a second map that it feeds."""
-    maps = [{"id": node_id, "type": AUTARK, "content": json.dumps(WALKS), "title": title}
-            for node_id, title in (("far", "Map of the table"), ("night", "Night map"))]
+    file and a map read, and a map and a plot that it feeds. It also feeds a
+    map that draws another node's lines alone."""
+    plot = {"plot": {"mark": "histogram", "dataRef": "input_0", "axis": ["width"], "selectFields": ["segment_id"]}}
+    others = {"map": {"layerRefs": [{"dataRef": "input_1", "title": "As they were"}]}}
+    views = [{"id": node_id, "type": AUTARK, "content": json.dumps(document), "title": title} for node_id, title, document in (
+        ("far", "Map of the table", WALKS), ("night", "Night map", WALKS), ("widths", "Widths", plot), ("old", "Old map", others))]
     _join(flow, {"id": "table", "type": CODE, "content": _content("table"), "title": "Fixed lines"},
-          {**EXPORT, "title": "Export"}, *maps,
-          edges=[("edit-1", "table"), ("table", "file"), ("table", "far"), ("edit-1", "night")])
+          {**EXPORT, "title": "Export"}, *views,
+          edges=[("edit-1", "table"), ("table", "file"), ("table", "far"), ("edit-1", "night"), ("edit-1", "widths"),
+                 ("edit-1", "old"), ("walks", "old", "in_1")])
 
 
 #: Where the fixes are seen with those there.
-MORE_SEEN = ("The fixes are drawn already in West Loop map and Night map.",
-             "Fixed lines, Export and Map of the table will take them at the next run of Sidewalk network, fixed, or with Commit "
-             "edits on it.")
+MORE_SEEN = ("The fixes are drawn already in West Loop map, Night map and Widths.",
+             "Fixed lines, Export, Map of the table and Old map will take them at the next run of Sidewalk network, fixed, or "
+             "with Commit edits on it.")
 
 
 def _network(lines=LINES, **columns) -> "object":
@@ -352,8 +357,8 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
         "Lines they added to the network, each a part of a line they cut: 2; lines they removed from it: 3."))
     # A model tells its user this in these words, and "call" is none of the user's.
     assert not re.search(r"\bcalls?\b", text, re.IGNORECASE), text
-    assert ("The fixes are drawn already in West Loop map and Night map. Fixed lines, Export and Map of the table will take "
-            "them at the next run of Sidewalk network, fixed, or with Commit edits on it.") in text
+    assert ("The fixes are drawn already in West Loop map, Night map and Widths. Fixed lines, Export, Map of the table and Old "
+            "map will take them at the next run of Sidewalk network, fixed, or with Commit edits on it.") in text
 
 
 def test_each_answer_counts_the_fixes_its_message_made_so_far(app, client, flow):
@@ -603,6 +608,22 @@ def test_one_fix_that_does_not_fit_refuses_them_all_with_each_reason(app, client
         _message("network-fix.already", line="b1", to="a1"), _message("network-fix.no-line", id="z9"),
         _message("network-fix.too-far", line="f1", to="a1", metres="9", fix="snap", reach="3"),
         _message("network-fix.too-far", line="d1", to="f1", metres="80", fix="join", reach="15")))
+
+
+def test_a_fix_that_does_not_fit_the_network_a_name_means_is_made_in_no_other(app, client, flow):
+    """The name is the one two networks give themselves, each below a Map
+    Editor. The call means the first, as a check by that name does. In the
+    second the fix would fit, since s1 stops short of s2 there."""
+    from utk_curio.backend.app.agents.domain import map_edits
+
+    _one_name_twice(client, flow)
+
+    status, text, cards = _fix(app, flow, {
+        "nodeId": "both", "layer": "sidewalks", "fixes": [{"fix": "snap", "line": "s1", "to": "s2"}]})
+
+    assert (status, text, cards) == ("refused", _misfits(_message("network-fix.already", line="s1", to="s2")), [])
+    held = [map_edits.read(_node(flow, node)["content"])["settings"]["edits"] for node in ("edits0", "edits1")]
+    assert [[edit["op"] for edit in edits] for edits in held] == [["set"], ["set"]]
 
 
 def test_a_corner_asked_of_the_line_that_ends_there_names_the_fix_that_gives_it(app, client, flow):
@@ -1675,7 +1696,7 @@ def test_an_answer_by_kinds_is_sentences_whose_numbers_add_up(kinds, answer, edi
     assert network_fixes.by_kinds(answer, kinds, edits, "Walks", unfit, [WALL], [SEEN]) == {**told, "left": [WALL]}
 
 
-@pytest.mark.parametrize("maps, others, said", [
+@pytest.mark.parametrize("drawn, others, said", [
     (["Night map"], [], ["The fixes are drawn already in Night map."]),
     ([], ["Export"], ["Export will take them at the next run of Walks, or with Commit edits on it."]),
     (["Night map", "Day map"], ["Lines", "Areas", "Export", "Chart", "Table"], [
@@ -1683,18 +1704,19 @@ def test_an_answer_by_kinds_is_sentences_whose_numbers_add_up(kinds, answer, edi
         "Lines, Areas, Export and 2 more will take them at the next run of Walks, or with Commit edits on it."]),
     ([], [], []),
 ], ids=["a-map-alone", "no-map", "more-than-a-sentence-lists", "nothing-below"])
-def test_where_the_fixes_are_seen_is_told_by_the_names_of_the_nodes(maps, others, said):
+def test_where_the_fixes_are_seen_is_told_by_the_names_of_the_nodes(drawn, others, said):
     """An agent that was told of "the other nodes below" named a map that drew
     the fixes already, or a plot the Map Editor does not feed."""
     from utk_curio.backend.app.agents.domain import network_fixes
 
-    assert network_fixes.seen_in("Walks", maps, others) == said
+    assert network_fixes.seen_in("Walks", drawn, others) == said
 
 
 def test_an_answer_by_kinds_names_the_nodes_that_show_the_fixes_and_those_that_wait(app, client, flow):
-    """A map the Map Editor feeds draws its edits at once. What reads them of
-    another node takes them at the next run, a map among them; a node that is
-    not below the Map Editor is not named."""
+    """A map or a plot of what the Map Editor feeds draws its edits at once.
+    What reads them of another node takes them at the next run, a map among
+    them, and so does a map that draws none of them; a node that is not below
+    the Map Editor is not named."""
     _more_below(flow)
     _played(client, flow, _network())
 

@@ -231,11 +231,11 @@ def _many(count: int, noun: str) -> str:
     return f"{count:,} {noun}{'' if count == 1 else 's'}"
 
 
-def seen_in(editor: str, maps: list, others: list) -> list[str]:
+def seen_in(editor: str, drawn: list, others: list) -> list[str]:
     """Where the fixes in the list of the Map Editor *editor* show, by the
-    names of the nodes below it: at once in the *maps* it feeds, and in the
-    *others* from its next run on. A sentence for each that names any."""
-    told = [maps and agent_text.message("network-fix.drawn-already", maps=_shortened(maps)),
+    names of the nodes below it: at once in those that have *drawn* them, and
+    in the *others* from its next run on. A sentence for each that names any."""
+    told = [drawn and agent_text.message("network-fix.drawn-already", nodes=_shortened(drawn)),
             others and agent_text.message("network-fix.at-the-next-run", nodes=_shortened(others), editor=editor)]
     return list(filter(None, told))
 
