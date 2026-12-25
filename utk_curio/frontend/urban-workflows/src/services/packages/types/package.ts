@@ -84,6 +84,12 @@ export interface PackageDependencies {
   js: Record<string, string>;
 }
 
+/** A package a node needs: its `<packageId>@<major>` and its name. */
+export interface NeededPackage {
+  package: string;
+  name: string;
+}
+
 /** `model` for a model package, which ships its weights under `models/` and
  *  shows in the Model Catalog; `node` for every other package, which shows in
  *  the Node Catalog. */
@@ -187,6 +193,9 @@ export interface PackagePayload {
   /** Listings only: the Python modules the package ships under `sources/`,
    *  which its nodes import (`deep_umbra`). */
   modules?: string[];
+  /** The listing of another account's dataflow only: every module a node of
+   *  the package can import, by name, with the package that ships it. */
+  importableModules?: Record<string, NeededPackage>;
   /** The store listing asked with `usage` only: whether one of the account's
    *  dataflows uses the package (its lockfile names it), or another package of
    *  the account needs it. A catalog page offers Remove from account only when

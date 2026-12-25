@@ -3,7 +3,7 @@ import type { FunctionTemplatePayload, PackageTemplatePayload, PackagePayload } 
 import { isCuriosBehavior } from "../registry/behaviorRegistry";
 import { NodeDescriptor } from "../registry/types";
 import { NodeTemplateId } from "../registry/types";
-import { tryGetNodeDescriptor } from "../registry/nodeRegistry";
+import { getOwnersCopies, tryGetNodeDescriptor } from "../registry/nodeRegistry";
 import { BUILTIN_PACKAGE_ID } from "../registry/packageKeys";
 import { packageStarterName } from "../registry/packageStarter";
 import { getFlowNodeCanonicalType } from "./flowNodeCanonicalType";
@@ -28,6 +28,7 @@ import {
   STARTER_CODE,
   toApiPayload,
 } from "../services/packages/factoryDraft";
+import { modelIdsInCode } from "../services/packages/modelCode";
 
 /** Matches `PackageId` segment rules (`PACKAGE_DIR_RE` in `utk_curio.backend.app.packages.domain.package_id`). */
 const PACK_ID_SEGMENT_MAX_LEN = 63;
@@ -471,6 +472,24 @@ export function buildTemplateInstallDraft(opts: {
   return draft;
 }
 
+/** What the copy of a node of *desc* whose code is *code* may need of the
+ *  packages of the open dataflow's owner, which this account lacks: those
+ *  whose modules the node can import, and the models its code loads. The
+ *  backend names the ones the code uses among the copy's packages. */
+function ownersPackagesFor(desc: NodeDescriptor, code: string): Pick<Draft, "ownersModules" | "ownersModels"> {
+  const models: NonNullable<Draft["ownersModels"]> = {};
+  for (const id of modelIdsInCode(code)) {
+    const held = getOwnersCopies()?.find((pkg) => pkg.kind === "model" && [pkg.packageId, pkg.dirName].includes(id));
+    if (!held) continue;
+    models[id] = { package: held.dirName, name: held.name };
+    if (held.model?.fetch) models[id].weightsFrom = held.model.publisher || "its publisher";
+  }
+  return {
+    ...(desc.package?.importableModules ? { ownersModules: desc.package.importableModules } : {}),
+    ...(Object.keys(models).length > 0 ? { ownersModels: models } : {}),
+  };
+}
+
 /** Build a factory install draft when saving a single canvas node into a package (Save As). */
 export function buildSaveAsInstallDraft(opts: {
   canvasNode: RFNode<any>;
@@ -509,7 +528,7 @@ export function buildSaveAsInstallDraft(opts: {
     newPackage: { description: "Created from canvas Save As.", lineage },
   });
   if (src && !intoItsPackage) draft.savedFrom = `${src.packageId}@${src.major}`;
-  return draft;
+  return { ...draft, ...ownersPackagesFor(desc, runtimeCodeFromRfNode(opts.canvasNode)) };
 }
 
 /**

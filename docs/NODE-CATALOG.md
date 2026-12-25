@@ -75,7 +75,7 @@ There are two places you manage node packages:
 | **Update** (drawer), **Update all projects** (`/catalog/nodes`) | Shown when the shared catalog has a higher version than your copy | Your store copy, replaced by the catalog's version; Python libraries Curio installed for the old version alone may be uninstalled from your environment | Every project that uses the package gets the new version. A package with its own interface runs the new one after you reload the page. |
 | **Remove from project** | Drawer | This project's lockfile. When no other project uses the package, also your store copy, unless another package needs it, and your defaults entry, unless a package with an entry needs it. With the store copy, Python libraries Curio installed for it alone may be uninstalled from your environment | A confirmation first, then the package leaves this project's palette. Refused while a node of the package is on the canvas, and while another package in the project needs it: the message names the one to remove first. |
 | **Remove from account** | The `/catalog/nodes` details drawer, for a package of your own that no project uses and no other package needs | Your store copy and defaults entry; Python libraries Curio installed for it alone may be uninstalled from your environment | A confirmation first, then the package leaves your account. |
-| **New node from a Python function** | Drawer | A new package, or one of yours, and this project's lockfile | A node that calls the function appears in this project's palette ([part 4](#new-node-from-a-python-function)). |
+| **New node from a Python function** | Drawer | A new package, or one of yours, and this project's lockfile; on someone else's dataflow, the package alone | A node that calls the function appears in this project's palette ([part 4](#new-node-from-a-python-function)); on someone else's dataflow, a message says where it is ([part 4](#on-someone-elses-dataflow)). |
 | **Publish** | The Tools panel's **Node Catalog** dropdown, or the `/catalog/nodes` details drawer | The shared catalog | Every user on this install can browse the package. The button is hidden when the operator turns publishing off. |
 
 ### Workflows
@@ -89,6 +89,8 @@ There are two places you manage node packages:
 **I want other users on this install to be able to add a package I built.** Build it with **Save as package node** ([part 4](#4-creating-a-package-from-a-canvas-node)), then click **Publish** on it in the Tools panel's **Node Catalog** dropdown or in the `/catalog/nodes` details drawer.
 
 **I edit someone else's dataflow and want to add a package of mine.** On a dataflow whose owner invited you to edit it ([Collaboration](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a package reaches the dataflow through the owner's review. **Add to project** in the drawer asks the owner to add it, once you confirm, a card you drop on the canvas makes its node at once and asks too, and **Import package** puts an archive's package in your own account and asks. The node's **PACKAGE** pill reads **WAITING** until the owner reviews it. The owner's drawer lists your request under **Waiting for review**, with your name, the package's version and publisher and the permissions it asks for. **Apply** opens the review the owner's own **Add to project** opens; confirming there copies the package into the owner's account, its files checked against the record its install wrote, installs its libraries there and adds it to the dataflow, and your runs then use the owner's copy. **Dismiss** leaves nothing behind. A package of the shared catalog asks the owner too, and the owner's **Apply** installs it from the catalog.
+
+**I want a node of someone else's dataflow in a package of my own.** Save it with **Save as package node**: the package goes into your account, and the node on the dataflow stays as it is ([part 4](#on-someone-elses-dataflow)).
 
 ---
 
@@ -117,7 +119,7 @@ A Python node that calls a key-gated API reads the key by name, never as a liter
 
 On a dataflow you edit at its owner's invitation ([COLLABORATION.md](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a run of yours of a node of a package the owner added to the dataflow, from your tab, on the server or one its agents make, takes the package's Python modules from the owner's copy, as the owner's runs do. A node of any other package runs with your own copy. Nothing is added to your account, and the owner's packages stay the owner's to publish, export and remove.
 
-Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy, and so does the canvas of anyone who watches it. A watcher's node of such a package has no run button, unless it is a chart, a map, a Simple View or a Data Pool, which draws its input there as the built-in one does. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish). The drawer lists the dataflow's packages under **In project** without **Remove from project**, which is the owner's, and a row there says when neither the owner nor the shared catalog has a package. A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
+Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy, and so does the canvas of anyone who watches it. A watcher's node of such a package has no run button, unless it is a chart, a map, a Simple View or a Data Pool, which draws its input there as the built-in one does. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish), and a node you drag from it opens with the package's code and widgets. The drawer lists the dataflow's packages under **In project** without **Remove from project**, which is the owner's, and a row there says when neither the owner nor the shared catalog has a package. A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
 
 ### Functions a node can call
 
@@ -135,7 +137,7 @@ The flow is **Save as package node**: build the node on the canvas, then save it
 2. Click the **cog** on the node header to open the **Node settings** modal. Change the label, ports, or editor mode if you want.
 3. Click **Save as package node…**. A picker appears.
 4. Choose **New package…** (a fresh package containing this kind) or an installed package as the target. Read-only packages, including `curio.builtin@1`, are not offered; the way to change a read-only package is to fork it into a new one.
-5. After the save, the canvas node is rebound to the new package's kind.
+5. After the save, the canvas node is rebound to the new package's kind. A node on someone else's dataflow stays as it is ([below](#on-someone-elses-dataflow)).
 
 The copy is a node of the kind you saved: a chart or a map draws its document, and a copy of a Simple View, a Data Pool, a Map Editor, a Data Summary, a Note or a JavaScript node works as that node does. A new node of the saved kind opens with the code, the document or the words the node held, and with its widgets' values as defaults, a Simple View's Time column among them. A Note's color, the image column picked in a Simple View and the two **Conflict** choices of a Data Pool are not saved with it.
 
@@ -167,7 +169,7 @@ A package that ships Python modules in its `sources/` folder ([Modules beside yo
    - **Its default**, when the parameter has one: the call leaves it out.
 4. Name the node, choose the destination package as for **Save as package node**, and click **Create node**.
 
-The node joins this project's palette. Its code imports the function and returns its call, with the widgets and inputs as references:
+The node joins this project's palette, or, on someone else's dataflow, your account alone ([below](#on-someone-elses-dataflow)). Its code imports the function and returns its call, with the widgets and inputs as references:
 
 ```python
 from deep_umbra import season_factor
@@ -176,6 +178,20 @@ return season_factor(season=[!! season !!])
 ```
 
 The function's parameters are read from the module's source; the module is not imported or run until the node runs. A node saved into another package than the function's names the function's package in `dependencies.packages`, which lets its code import that package's modules. When the function's package itself depends on the package you save into, the save is refused, and the message says to save the node into a new package.
+
+### On someone else's dataflow
+
+On a dataflow you were invited to edit, or that you opened with only its link, **Save as package node** and **New node from a Python function** put the package in your own account and leave the dataflow as it is. A message says so:
+
+- For a saved node: *Saved "Depth" to My tools, in your account. The node on this dataflow stays as it is.*
+- For a new node from a function, when you edit the dataflow: *Added "Depth" to My tools, in your account. To use it on this dataflow, press Add to project in the Node Catalog, which asks the owner.* With only the link, it says that the dataflow does not have the package.
+
+A node there can call functions of a package, or load a model, that the dataflow's owner has and you do not. Its copy needs that package, and holds none of its functions and no weights of the model:
+
+- When the shared catalog has the package, the save adds it to your account too, with its Python libraries: *Saved "Depth" to My tools, in your account, with Flood tools, which it needs. The node on this dataflow stays as it is.*
+- When only the owner has it, nothing is saved. The dialog stays open and says which package it is and what to ask the owner for.
+
+**Export** in the same dialog downloads the copy in both cases. An account that imports it needs the package ([Importing](#importing)).
 
 ### Dependencies are detected from the source
 

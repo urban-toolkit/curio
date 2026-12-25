@@ -370,6 +370,9 @@ FETCHED_WEIGHTS_REFUSED = (
     "2 GiB a package carries. Each Curio downloads them the first time a node runs the model."
 )
 
+#: What Save as package node refuses of a node that loads such a model.
+NODE_REFUSED = "A node that loads {name} cannot be saved as a package"
+
 
 def refuse_fetched_weights(manifest: PackageManifest | None, refused: str) -> None:
     """Raise a 409 that says why when *manifest* is a model package whose
@@ -377,13 +380,15 @@ def refuse_fetched_weights(manifest: PackageManifest | None, refused: str) -> No
     says what was refused, ``{name}`` standing for the package's name."""
     if manifest is None or manifest.model is None or manifest.model.fetch is None:
         return
-    raise PackageServiceError(
-        FETCHED_WEIGHTS_REFUSED.format(
-            refused=refused.format(name=manifest.name or manifest.dir_name),
-            publisher=manifest.model.publisher or _served_by(manifest.model.fetch),
-        ),
-        409,
-    )
+    raise fetched_weights_refusal(
+        refused, manifest.name or manifest.dir_name, manifest.model.publisher or _served_by(manifest.model.fetch))
+
+
+def fetched_weights_refusal(refused: str, name: str, publisher: str) -> PackageServiceError:
+    """The refusal :func:`refuse_fetched_weights` raises, for the model *name*
+    whose weights come from *publisher*."""
+    return PackageServiceError(
+        FETCHED_WEIGHTS_REFUSED.format(refused=refused.format(name=name), publisher=publisher), 409)
 
 
 def _served_by(fetch) -> str:
@@ -607,7 +612,7 @@ def model_copy(user_key: str | None, model_id: str) -> tuple[dict, dict[str, Pat
     if found is None:
         return None
     manifest, folder = found
-    refuse_fetched_weights(manifest, "A node that loads {name} cannot be saved as a package")
+    refuse_fetched_weights(manifest, NODE_REFUSED)
     weights = folder if holds_weights(folder, manifest) else export_weights_folder(folder)
     raw = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     files: dict[str, Path] = {

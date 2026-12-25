@@ -5,6 +5,7 @@ import React from 'react';
 import { INodeData, ICodeData } from '../types';
 import { IPropagation } from '../providers/FlowProvider';
 import type { OutputOptions } from '../providers/flow/flowTypes';
+import type { NeededPackage } from '../services/packages/types';
 import type { WidgetDef } from '../utils/widgets/widgetModel';
 import type { ScenarioLabel } from '../utils/scenarios/scenarioColors';
 
@@ -67,6 +68,9 @@ export interface NodePackageMeta {
    *  runs use that copy; a watcher's canvas has no Play for its nodes, but
    *  those that run without their package (`runsWithoutItsPackage`). */
   ownersCopy?: boolean;
+  /** On such a package: every module a node of it can import, by name, with
+   *  the package that ships it. A copy of the node needs those its code calls. */
+  importableModules?: Record<string, NeededPackage>;
   /** Canonical creation instant from manifest `createdAt`. */
   createdAt?: string;
   /** Parsed ``createdAt`` for ordering (palette + Nodes Hub). */

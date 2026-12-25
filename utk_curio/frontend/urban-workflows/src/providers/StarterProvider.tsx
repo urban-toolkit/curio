@@ -5,9 +5,13 @@ import React, {
     ReactNode,
     useCallback,
     useEffect,
+    useRef,
+    useSyncExternalStore,
 } from "react";
 import { AccessLevelType } from "../constants";
+import { getCurrentProjectId, subscribe } from "../registry/projectPackagesStore";
 import { NodeTemplateId } from "../registry/types";
+import { useCollab } from "./CollaborationProvider";
 import useStarters from "./starters";
 import { getEmbeddedDashboard } from "../standalone/dashboardPayload";
 import { v4 as uuid } from "uuid";
@@ -51,6 +55,15 @@ export const StarterContext = createContext<StarterContextProps>({
 const StarterProvider = ({ children }: { children: ReactNode }) => {
     const [defaultStarters, setDefaultStarters] = useState<Starter[]>([]);
     const [userStarters, setUserStarters] = useState<Starter[]>([]);
+    // An editor of someone else's dataflow also drags the nodes of its
+    // owner's packages, which this account may lack: the request names that
+    // dataflow, and brings the code those nodes start with too.
+    const opened = useSyncExternalStore(subscribe, getCurrentProjectId);
+    const edited = useCollab().role === "editor" ? opened : undefined;
+    // The last request made, and the one whose answer is kept: an answer
+    // older than it is dropped, or it would take those starters away again.
+    const askedRef = useRef(0);
+    const keptRef = useRef(0);
 
     const fetchStarters = useCallback(async () => {
         // A standalone dashboard was served with these. They are what a package
@@ -63,13 +76,16 @@ const StarterProvider = ({ children }: { children: ReactNode }) => {
             setDefaultStarters((embedded.registry?.starters ?? []) as Starter[]);
             return;
         }
+        const asked = ++askedRef.current;
         try {
-            const starters = await useStarters();
+            const starters = await useStarters(edited);
+            if (asked < keptRef.current) return;
+            keptRef.current = asked;
             setDefaultStarters(starters);
         } catch {
             /* keep previous default starters */
         }
-    }, []);
+    }, [edited]);
 
     useEffect(() => {
         void fetchStarters();

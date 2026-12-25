@@ -103,9 +103,17 @@ def factory_function_template():
 def factory_install():
     """Build a draft and immediately install it for the current user — the
     wizard's "Save and install", dependency step included. ``copiedModel``
-    names the model a new package of a node that loads one copied."""
+    names the model a new package of a node that loads one copied, and
+    ``broughtPackages`` the packages the shared catalog added with a node of
+    someone else's dataflow. One that needs a package only the dataflow's
+    owner has is a 409, whose ``errorParts`` are the message cut at the names
+    it holds."""
     key = user_key()
     draft = request.get_json(silent=True) or {}
     built, result = packages_factory_install.install_draft(key, draft, replace=requests.replace_flag(draft))
-    copied = {"copiedModel": built.copied_model} if built.copied_model else {}
-    return jsonify({**_installed_payload(key, result), "filename": built.filename, **copied}), 201
+    body = {**_installed_payload(key, result), "filename": built.filename}
+    if built.copied_model:
+        body["copiedModel"] = built.copied_model
+    if built.brought and "dependencyError" not in body:
+        body["broughtPackages"] = [{"dirName": dir_name, "name": name} for dir_name, name in built.brought.items()]
+    return jsonify(body), 201

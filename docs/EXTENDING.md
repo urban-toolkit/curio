@@ -286,6 +286,7 @@ Its nodes can import the modules the named package ships in `sources/`, and thos
 - The review before an add lists them under **Dependencies**, and its conflict probe (`POST /api/packages/resolve`) resolves them from the catalog with the package, their libraries included.
 - A package stays while another one needs it, as a run of that one's node finds it (`needs_of_each` and `needed_by` in [`packages/application/package_dependencies.py`](../utk_curio/backend/app/packages/application/package_dependencies.py)). **Remove from project** is refused while the dataflow's lockfile holds what needs it, and **Remove from account** while the account does. Removed from its last dataflow, it keeps its copy in the account while another package there needs it, and so does a package `--guest-packages` gave and no longer names. Of two packages that need each other, either can go first.
 - A node saved into a package is refused when its code calls functions of a package that needs that one (`factory_install.refuse_a_need_both_ways`), since neither could then be added before the other. An agent's build of a package that names such a one is blocked (`review_package_dependencies` in [`packages/builder/deps.py`](../utk_curio/backend/app/packages/builder/deps.py)).
+- A node saved from someone else's dataflow can need a package that only its owner has. The save brings it from the shared catalog, or is refused before anything is written (`factory_install.refuse_what_only_the_owner_has`).
 
 #### When to still lazy-import
 

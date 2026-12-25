@@ -13,7 +13,9 @@
  *   user's typing.
  * - **A node with no code in the doc** gets what its editor shows (the
  *   starter of a node just dropped), or, while it shows nothing, its first
- *   change, from a tab that edits the dataflow.
+ *   change, from a tab that edits the dataflow. A starter goes in whole, one
+ *   that comes after the editor too: every tab whose starters hold the node's
+ *   writes it, and of two whole texts the node keeps one.
  * - **A starter is not an edit.** While the doc holds no code for the node
  *   and the editor shows none of its own (its empty spec, or a starter its
  *   node chose in this tab from its input, `hook/useStarterSpec`), nothing is
@@ -187,9 +189,10 @@ export function useYMonacoBinding(
         }
 
         // While the doc holds no code for the node (*text* is its empty text,
-        // or null when it has none): the editor's first edit becomes the
-        // node's code, from a tab that edits the dataflow, and code written
-        // into *text* elsewhere binds the editor.
+        // or null when it has none): the editor's first edit, or the starter
+        // that is written into it, becomes the node's code, from a tab that
+        // edits the dataflow, and code written into *text* elsewhere binds the
+        // editor.
         const awaitCode = (text: Y.Text | null) => {
             const model = editor.getModel?.();
             if (!edits && canWrite && model?.onDidChangeContent) {
@@ -201,13 +204,16 @@ export function useYMonacoBinding(
                     if (disposed || showsNoCode(shown) || !(node instanceof Y.Map)) return;
                     const held = node.get(CONTENT);
                     stopWaiting();
-                    // The node's code starts as what the editor showed; the
-                    // bind writes the edit over it as this tab's change.
+                    // A starter written into the editor of a node with no text
+                    // goes in whole: another tab may write it too, and of two
+                    // whole texts the node keeps one. At an edit the node's
+                    // code starts as what the editor showed, and the bind
+                    // writes the edit over it as this tab's change.
+                    edited = held instanceof Y.Text || shown !== baselineRef.current;
                     doc.transact(() => {
                         if (held instanceof Y.Text) replaceText(held, before);
-                        else node.set(CONTENT, new Y.Text(before));
+                        else node.set(CONTENT, new Y.Text(edited ? before : shown));
                     }, CANVAS_ORIGIN);
-                    edited = true;
                     void bind();
                 });
             }
