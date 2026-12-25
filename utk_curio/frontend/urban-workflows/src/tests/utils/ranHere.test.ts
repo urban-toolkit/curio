@@ -5,8 +5,9 @@
  * anything above the node changed (backend link_package_nodes.py).
  *
  * - Each run its input came from is told as it was asked for, the nearest
- *   first, through every circle; what a browser made, by its step alone. A run
- *   that says nothing of what it was made of is not told.
+ *   first, through every circle; what a browser made, by its step alone, and
+ *   what an Autark loader loaded, by its document alone. A run that says
+ *   nothing of what it was made of is not told.
  * - At most 200 are told, the nearest, as many as the server reads
  *   (`MAX_RAN_HERE`, node_exec.py). A run is kept as long as one that came
  *   from it, however often the nodes between ran since.
@@ -43,14 +44,14 @@ function run(
   nodeId: string,
   output: string,
   input: unknown = "",
-  asked: { code?: string; inputSlots?: number[]; resultOf?: BrowserStep; tells?: boolean } = {},
+  asked: { code?: string; inputSlots?: number[]; resultOf?: BrowserStep; tells?: boolean; loads?: string } = {},
 ): Promise<unknown> {
-  const { code = `return ${nodeId};`, inputSlots, resultOf, tells } = asked;
+  const { code = `return ${nodeId};`, inputSlots, resultOf, tells, loads } = asked;
   gives = output;
   return new Promise((resolve) => {
     new JavaScriptInterpreter().interpretCode(
       code, code, input as string, [], resolve, SCRIPT, nodeId, "A flood", jest.fn(),
-      undefined, false, undefined, inputSlots, resultOf, tells,
+      undefined, false, undefined, inputSlots, resultOf, tells, loads,
     );
   });
 }
@@ -97,6 +98,21 @@ test.each([
     output: "map-1", language: "javascript", code: "", nodeType: SCRIPT, nodeId: "map", input: "", resultOf: step,
   });
   expect(above.map((each: any) => each.output)).toEqual(["load-1"]);
+});
+
+test.each([
+  ["compiled it to", "const a=[];return a"],
+  ["compiled it to, however long", `return ${"3".repeat(100_000)};`],
+])("tells of what an Autark loader loaded by its document, without the code the page %s", async (_what, code) => {
+  const loads = '{"data":[{"type":"heatmap","joinDataRef":"input_0"}]}';
+  await run("rain", "rain-1");
+  await run("wells", "wells-1", ref("rain-1"), { code, loads });
+
+  const [wells, ...above] = await told(ref("wells-1"));
+  expect(wells).toEqual({
+    output: "wells-1", language: "javascript", code: "", nodeType: SCRIPT, nodeId: "wells", input: ref("rain-1"), loads,
+  });
+  expect(above.map((each: any) => each.output)).toEqual(["rain-1"]);
 });
 
 test.each([

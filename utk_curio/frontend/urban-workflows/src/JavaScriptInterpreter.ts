@@ -29,6 +29,9 @@ export class JavaScriptInterpreter {
         resultOf?: BrowserStep,
         /** Tell the server of this tab's runs that the input came from (`runsAbove`). */
         tellsRunsAbove = false,
+        /** The document of an Autark loader that the page compiled to *userCode*,
+         *  for the server to compile itself (`NodeRun.loads`). */
+        loads?: string,
     ) {
         const callbackError = (message: string) => {
             callback({
@@ -54,6 +57,7 @@ export class JavaScriptInterpreter {
                 ...(inputSlots && inputSlots.length > 0 ? { inputSlots } : {}),
                 ...(resultOf ? { resultOf } : {}),
                 ...(tellsRunsAbove ? { ranHere: runsAbove(executionInputRef(input)) } : {}),
+                ...(loads ? { loads } : {}),
                 saveOutputDataset,
             },
             nodeId,

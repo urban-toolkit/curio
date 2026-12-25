@@ -56,3 +56,21 @@ test.each<[string, Record<string, unknown>, string | null, string | null, string
   expect(mockOptions).toHaveBeenCalled();
   expect(mockOptions.mock.calls[0][0].dataflowId ?? null).toBe(named);
 });
+
+// An invited editor's tab is one the page cannot tell from a watcher's until
+// the room has named it: till then the node asks for what it always has.
+test.each<[string, Record<string, unknown>, string | null, boolean]>([
+  ["the owner's canvas", { projectId: ALICES, viewerMode: "owner" }, "owner", false],
+  ["an invited editor's", { projectId: null, viewerMode: "shared" }, "editor", false],
+  ["one its room has named no role for yet", { projectId: null, viewerMode: "shared" }, null, false],
+  ["a watched canvas", { projectId: null, viewerMode: "shared" }, "watcher", true],
+  ["a dashboard someone watches", { projectId: null, viewerMode: "shared", dashboardOn: true }, "watcher", false],
+])("the node knows whether it is only watched: %s", (_what, flow, role, watched) => {
+  mockFlow = flow;
+  mockRole = role;
+  setCurrentProject(ALICES, []);
+
+  renderHook(() => useAutkViewBehavior({ nodeId: "gpu" } as any, {} as any));
+
+  expect(!!mockOptions.mock.calls[0][0].watched).toBe(watched);
+});

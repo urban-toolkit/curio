@@ -47,7 +47,8 @@ export function unmarkReusable(nodeId?: string): void {
 }
 
 /** A run of this tab as it was asked for, and the output it gave. What a
- *  browser made goes by the step it ran, without its rows. */
+ *  browser made goes by the step it ran, without its rows, and what an Autark
+ *  loader loaded by its document, without the code the page compiled it to. */
 export interface RanHere {
     output: string;
     language: "python" | "javascript";
@@ -57,6 +58,7 @@ export interface RanHere {
     input: unknown;
     inputSlots?: number[];
     resultOf?: BrowserStep;
+    loads?: string;
 }
 
 /** The most runs of this tab kept, and so told: the most the server reads
@@ -107,15 +109,19 @@ export function runsAbove(input: unknown): RanHere[] {
 
 /** Keep the run *body* asked for, which gave *output*. The runs it came from
  *  stay as long as it does, and past `MAX_RAN_HERE` the oldest go. */
-function keepRun(language: RanHere["language"], body: Record<string, unknown>, nodeId: string, output: unknown): void {
-    const { code = "", nodeType, inputSlots, resultOf } = body as Partial<RanHere>;
+export function keepRun(
+    language: RanHere["language"], body: Record<string, unknown>, nodeId: string, output: unknown,
+): void {
+    const { code = "", nodeType, inputSlots, resultOf, loads } = body as Partial<RanHere>;
     const input = storedInputRef(body.input);
     if (typeof output !== "string" || !output || !nodeType || input === null) return;
-    if (!resultOf && code.length > MAX_RAN_CODE) return;
+    const toldByItsCode = !resultOf && !loads;
+    if (toldByItsCode && code.length > MAX_RAN_CODE) return;
     const run: RanHere = {
-        output, language, code: resultOf ? "" : code, nodeType, nodeId, input: input || body.input,
+        output, language, code: toldByItsCode ? code : "", nodeType, nodeId, input: input || body.input,
         ...(inputSlots ? { inputSlots } : {}),
         ...(resultOf ? { resultOf: { ...resultOf, storedAs: undefined } } : {}),
+        ...(loads ? { loads } : {}),
     };
     const kept = runsOfTheOpenDataflow();
     for (const each of [...runsAbove((resultOf ?? run).input).reverse(), run]) {

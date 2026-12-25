@@ -409,12 +409,21 @@ export type AutkBehaviorOptions = {
      * it: none on a canvas never saved.
      */
     dataflowId?: string | null;
+    /**
+     * Whether the tab only watches that dataflow, as its room says. The server
+     * is then told which document a node that only loads data loads
+     * (autkLayerMaterialize `LoadTold`), and rows a map makes again go on with
+     * no request (`RanStep`).
+     */
+    watched?: boolean;
 };
 
 export const useAutkGrammarBehavior = (
     data: NodeBehaviorData,
     nodeState: UseNodeStateReturn,
-    { marksNodeErrored = true, recordsProvenance = true, keepsView = false, onTagsKept, dataflowId }: AutkBehaviorOptions = {},
+    {
+        marksNodeErrored = true, recordsProvenance = true, keepsView = false, onTagsKept, dataflowId, watched = false,
+    }: AutkBehaviorOptions = {},
 ): NodeBehaviorResult => {
     const toasts = useToastContext();
     const wrapperRef = useRef<HTMLDivElement>(null);
@@ -609,7 +618,7 @@ export const useAutkGrammarBehavior = (
     // an unrelated edit (e.g. tweaking map colors) does not re-load OSM/PBF in
     // the backend. The cached DuckDB artifact stays valid until the data section
     // or the upstream input changes.
-    const dataCacheRef = useRef<{ key: string; ref: { path: string; dataType: string } } | null>(null);
+    const dataCacheRef = useRef<{ key: string; ref: { path: string; dataType: string }; told: boolean } | null>(null);
     // What a node that draws and also loads or computes kept in the sandbox
     // of what it handed on last: a redraw that hands on the same tables (a
     // color edit) hands that on again, and stores nothing (autkHandOn
@@ -1445,6 +1454,7 @@ export const useAutkGrammarBehavior = (
         const ranOn = dataflowId ? storedInputRef(data.input) : null;
         const ran = dataflowId && ranOn !== null ? {
             dataflowId,
+            watched,
             step: {
                 nodeType: data.nodeType, code: specString, input: ranOn,
                 inputSlots: wiredInputSlots(flowEdges ?? [], data.nodeId),
@@ -1791,15 +1801,21 @@ export const useAutkGrammarBehavior = (
                 const cacheKey = sectionInputs.length > 0
                     ? JSON.stringify([resolvedForBackend, loadOptions, executionInputRef(sentInput)])
                     : JSON.stringify([resolvedForBackend, loadOptions]);
+                // On a watched canvas, what a node that only loads data tells
+                // of its load. One made before the room named the tab a
+                // watcher told nothing, so it is asked for again.
+                const told = watched && dataflowId && classifyAutkSpec(spec) === 'data'
+                    ? { dataflowId, nodeType: data.nodeType, document: specString }
+                    : undefined;
 
-                if (dataCacheRef.current && dataCacheRef.current.key === cacheKey) {
+                if (dataCacheRef.current && dataCacheRef.current.key === cacheKey && (!told || dataCacheRef.current.told)) {
                     backendRef = dataCacheRef.current.ref;
                 } else {
                     try {
                         if (!data.jsInterpreter) throw new Error('No JS interpreter available for backend data load.');
                         const code = compileDataSpecToAutkDbJs(resolvedForBackend, loadOptions);
-                        backendRef = await runDataInBackend(data.jsInterpreter, code, data.nodeId, sentInput);
-                        dataCacheRef.current = { key: cacheKey, ref: backendRef };
+                        backendRef = await runDataInBackend(data.jsInterpreter, code, data.nodeId, sentInput, told);
+                        dataCacheRef.current = { key: cacheKey, ref: backendRef, told: !!told };
                     } catch (e: any) {
                         // Graceful fallback: load the data in-browser (the original
                         // path) so the node still works if the sandbox is down.

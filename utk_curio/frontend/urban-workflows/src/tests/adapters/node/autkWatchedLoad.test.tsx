@@ -1,0 +1,118 @@
+/**
+ * What an Autark node that only loads data asks the server for, by whose
+ * canvas it is on (adapters/node/autkGrammarBehavior, `runDataInBackend`).
+ *
+ * The page compiles the node's document with its own bundle, so the code it
+ * posts is never the text the server's compiler gives, by which a dataflow's
+ * results are kept. On a canvas someone only watches, the request also names
+ * the dataflow, the node's own type and the document, which the server
+ * compiles itself: an unchanged loader is then answered with its stored
+ * result, and a node of the owner's package below one that ran again is told
+ * that nothing changed (backend link_package_nodes.py). On every other canvas
+ * the request is what it was.
+ *
+ * The real node behavior and interpreter; the server is a fake behind `fetch`.
+ */
+jest.mock('../../../providers/FlowProvider', () => require('../../_support/autkNodeMocks').flowProviderModule);
+jest.mock('../../../providers/ToastProvider', () => require('../../_support/autkNodeMocks').toastProviderModule);
+jest.mock('../../../services/api', () => require('../../_support/autkNodeMocks').apiModule);
+jest.mock(
+  '@urban-toolkit/autk-grammar',
+  () => require('../../_support/autkNodeMocks').autkGrammarModule,
+  { virtual: true },
+);
+jest.mock('@urban-toolkit/autk-compute', () => ({ ComputeGpgpu: jest.fn() }), { virtual: true });
+
+import { JavaScriptInterpreter } from '../../../JavaScriptInterpreter';
+import type { AutkBehaviorOptions } from '../../../adapters/node/autkGrammarBehavior';
+import { clearCurrentProject, setCurrentProject } from '../../../registry/projectPackagesStore';
+import { runsAbove } from '../../../utils/nodeRunRequest';
+import { resetAutkNodeMocks } from '../../_support/autkNodeMocks';
+import { mountAutkNode, stubWebGpu, unstubWebGpu } from '../../_support/autkNode';
+
+/** A loader alice saved into a package of her own. */
+const LOADER = 'ai.test.flood-tools/wells@1';
+const FLOW = 'alices-flood';
+const WELLS = { data: [{ type: 'csv', csvFileUrl: 'data/wells.csv', outputTableName: 'wells' }] };
+/** The document as the editor hands it to a run, laid out as it was written. */
+const WRITTEN = JSON.stringify(WELLS, null, 2);
+const WATCHED: AutkBehaviorOptions = { dataflowId: FLOW, watched: true };
+
+let sent: any[] = [];
+const realFetch = global.fetch;
+
+beforeEach(() => {
+  resetAutkNodeMocks();
+  stubWebGpu();
+  setCurrentProject(FLOW, []);
+  sent = [];
+  global.fetch = jest.fn(async (_url: string, init: { body: string }) => {
+    sent.push(JSON.parse(init.body));
+    const output = { path: `art-${sent.length}`, dataType: 'list' };
+    return { ok: true, status: 200, json: async () => ({ stdout: [], stderr: '', output }) };
+  }) as any;
+});
+afterEach(() => {
+  unstubWebGpu();
+  clearCurrentProject();
+  global.fetch = realFetch;
+});
+
+function mount(options: AutkBehaviorOptions, input: unknown = '') {
+  return mountAutkNode('wells', undefined, {
+    input, options, data: { nodeType: LOADER, jsInterpreter: new JavaScriptInterpreter() },
+  });
+}
+
+/** What a canvas nobody only watches asks for: the code alone, as Curio's own Autark node. */
+const AS_EVER = {
+  code: expect.stringContaining('@urban-toolkit/autk-db'), input: '', inputTypes: [],
+  nodeType: 'curio.builtin/autk-grammar', nodeId: 'wells', saveOutputDataset: false,
+};
+
+test('on a watched canvas it names the dataflow, its own type and its document, which its run is told by', async () => {
+  const node = mount(WATCHED);
+
+  await node.run(WRITTEN);
+
+  expect(node.lastOutput()).toMatchObject({ code: 'success' });
+  expect(sent).toEqual([{ ...AS_EVER, dataflowId: FLOW, nodeType: LOADER, loads: WRITTEN }]);
+  expect(runsAbove({ path: 'art-1' })).toEqual([{
+    output: 'art-1', language: 'javascript', code: '', nodeType: LOADER, nodeId: 'wells', input: '', loads: WRITTEN,
+  }]);
+});
+
+test('so does one wired to rows that no stored output holds, none of which it reads', async () => {
+  const node = mount(WATCHED, { dataType: 'dataframe', data: { rain: [3] } });
+
+  await node.run(WRITTEN);
+
+  expect(sent).toEqual([{ ...AS_EVER, dataflowId: FLOW, nodeType: LOADER, loads: WRITTEN }]);
+});
+
+test.each<[string, AutkBehaviorOptions]>([
+  ["the owner's canvas or an invited editor's", { dataflowId: FLOW }],
+  ['a canvas never saved', {}],
+])('guard: on %s it asks as ever', async (_whose, options) => {
+  await mount(options).run(WRITTEN);
+
+  expect(sent).toEqual([AS_EVER]);
+});
+
+test('guard: a map that also loads data asks for its load as ever on a watched canvas, where its rows go by its step', async () => {
+  await mount(WATCHED).run({ ...WELLS, map: { layerRefs: [{ dataRef: 'wells' }] } });
+
+  expect(sent[0]).toEqual(AS_EVER);
+});
+
+test('what it loaded before the room named the tab a watcher is asked for again, then kept', async () => {
+  const options: AutkBehaviorOptions = { dataflowId: FLOW };
+  const node = mount(options);
+  await node.run(WRITTEN);
+
+  options.watched = true;
+  node.rerender();
+  for (let time = 0; time < 2; time += 1) await node.run(WRITTEN);
+
+  expect(sent.map(({ loads }) => loads)).toEqual([undefined, WRITTEN]);
+});
