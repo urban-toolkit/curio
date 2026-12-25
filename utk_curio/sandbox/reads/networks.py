@@ -1194,11 +1194,12 @@ class _ByKinds:
         ids, whys = [line.id for line in self.lines], {**self._why, **self._aside}
         left = sum(left for *_, left in self._places)
         why = [{**whys[key], **_fix_of(problem, ids)} for key, problem, left in self._places if not left and key in whys]
-        gone, count = [], Counter()
+        gone, count, by_key = [], Counter(), Counter(key[1] for key, *_ in self._left_now)
         for lines, there in self._first_left:
             its, count[lines] = {line.of for line in there}, count[lines] + 1
             # Still there while as many of those left now have its key, or two of its lines, the key's among them.
-            if count[lines] > sum(key[1] == lines or lines <= own and len(its & own) > 1 for key, own, *_ in self._left_now):
+            if count[lines] > by_key[lines] and count[lines] > sum(
+                    key[1] == lines or lines <= own and len(its & own) > 1 for key, own, *_ in self._left_now):
                 gone.append((lines, [line.id for line in there if len(lines) == 1 or line.of in lines]))
         return {
             "found": self._first, "cameUp": self._came_up, "mended": self._first + self._came_up - len(self._places),
