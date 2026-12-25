@@ -221,3 +221,15 @@ def dataflow_id_on(process: int, processes: int) -> str:
         raise ValueError(f"no dataflow id names backend process {process} of {processes}")
     lead = leads[secrets.randbelow(len(leads))]
     return str(uuid.UUID(bytes=bytes([lead]) + made.bytes[1:]))
+
+
+def made_from_a_name(dataflow_id: str) -> bool:
+    """Whether *dataflow_id* is a version 5 uuid, made from a name: one of the
+    dataflows Curio ships (``projects/seed.py``), a copy of one an account was
+    given at sign-up, or a hosted guest's own copy. One an account makes is a
+    version 4 (:func:`dataflow_id_on`). ``mayBeCurios`` in
+    ``src/utils/requestHeaders.ts`` is its twin."""
+    try:
+        return uuid.UUID(dataflow_id).version == 5
+    except ValueError:
+        return False

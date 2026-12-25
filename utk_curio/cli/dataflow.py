@@ -29,23 +29,25 @@ OUTCOMES = {"ok": "done", "forwarded": "done", "error": "failed", "browser": "re
 _OPENER = build_opener(ProxyHandler({}))
 
 
-def _signed_in(args):
-    """``ask(method, path, body)``: a call to the Curio on this computer, with an account signed in."""
-    token = ""
-
+def asking(backend_port, token=""):
+    """``ask(method, path, body)``: a call to the Curio on this computer, made with the sign-in *token*."""
     def ask(method, path, body=None):
-        request = Request(f"http://127.0.0.1:{args.backend_port}{path}", method=method,
+        request = Request(f"http://127.0.0.1:{backend_port}{path}", method=method,
                           data=None if body is None else json.dumps(body).encode(),
                           headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         with _OPENER.open(request) as answer:
             return json.load(answer)
 
-    way, account = ("", _load(Path(args.sign_in))) if args.sign_in else ("/auto-guest", {})
-    token = ask("POST", f"/api/auth/signin{way}", account)["token"]
     return ask
 
 
-def _said(error):
+def _signed_in(args):
+    """:func:`asking`, with an account signed in."""
+    way, account = ("", _load(Path(args.sign_in))) if args.sign_in else ("/auto-guest", {})
+    return asking(args.backend_port, asking(args.backend_port)("POST", f"/api/auth/signin{way}", account)["token"])
+
+
+def refusal(error):
     """Why the server refused a call."""
     text = error.read().decode()
     return json.loads(text).get("error", text) if text.startswith("{") else text
@@ -180,8 +182,24 @@ def _all_pushed(folder):
     return dataflow
 
 
+def _is_curios(answer):
+    """Whether a row or an opened dataflow is one of those Curio ships, which everyone opens and copies."""
+    return answer.get("owner") == "curio"
+
+
+def _opened(ask, dataflow):
+    """The dataflow as its owner opens it, or, for one of Curio's, as its link does."""
+    try:
+        return ask("GET", f"/api/projects/{dataflow}")
+    except HTTPError as error:
+        shared = ask("GET", f"/api/projects/{dataflow}/shared") if error.code == 404 else {}
+        if not _is_curios(shared):
+            raise
+        return shared
+
+
 def _fetch(args, ask, dataflow):
-    flow = ask("GET", f"/api/projects/{dataflow}")["spec"]["dataflow"]
+    flow = _opened(ask, dataflow)["spec"]["dataflow"]
     _write(Path(args.folder), dataflow, flow, _node_types(ask))
     print(f"{args.folder}: {len(flow['nodes'])} nodes. {CANVAS}{dataflow}")
 
@@ -193,7 +211,7 @@ def _refuse_a_pulled(folder):
 
 def _list(args):
     for row in _signed_in(args)("GET", "/api/projects"):
-        print(row["id"], row["name"])
+        print(row["id"], row["name"] + (" (Curio's)" if _is_curios(row) else ""))
 
 
 def _new(args):
@@ -208,9 +226,11 @@ def _pull(args):
         ask = _signed_in(args)
     else:
         _refuse_a_pulled(args.folder)
-        ask = _signed_in(args)
-        mine = [(row["id"], (row["name"], row["id"])) for row in ask("GET", "/api/projects")]
-        dataflow = _one(args.dataflow.split("/dataflow/")[-1], mine, "dataflows")
+        ask, called = _signed_in(args), args.dataflow.split("/dataflow/")[-1]
+        rows = ask("GET", "/api/projects")
+        # One's own is meant before one of Curio's that is called so too.
+        mine = [row for row in rows if not _is_curios(row) and called in (row["name"], row["id"])]
+        dataflow = _one(called, [(row["id"], (row["name"], row["id"])) for row in mine or rows], "dataflows")
     _fetch(args, ask, dataflow)
 
 
@@ -268,7 +288,7 @@ def _push(args):
     except HTTPError as error:
         names = _names(was, now)
         raise SystemExit(re.sub(r"(?:nodes|edges)/([^/,;:]+)", lambda part: names.get(part[1], part[0]),
-                                _said(error))) from error
+                                refusal(error))) from error
     _save(folder / PULLED, {"id": dataflow, "dataflow": now})
     print("Pushed:\n  " + "\n  ".join(changed))
 
@@ -352,10 +372,11 @@ def _parser(prefix):
             made.add_argument(argument.strip("?"), nargs="?" if argument.endswith("?") else None)
         return made
 
-    command("list", _list, "List your dataflows, each after its id.")
+    command("list", _list, "List your dataflows and Curio's, each after its id.")
     command("new", _new, "Make a dataflow, and a folder that holds it.", "name", "folder")
     command("pull", _pull, "Write a dataflow, by its name, id or canvas address, into a new folder. "
-            "With the folder alone, bring it up to date.", "dataflow?", "folder")
+            "With the folder alone, bring it up to date. One of Curio's is yours to read: to change or run it, copy it "
+            "in Curio first.", "dataflow?", "folder")
     command("add", _add, "Add a node to the folder. A type Curio does not have lists those it has.",
             "folder", "type", "title").add_argument(
         "--code", metavar="FILE", help="its code (default: what a new node of its type starts with)")
@@ -374,11 +395,15 @@ def _parser(prefix):
 def main(argv, prefix):
     # Whatever a node printed, also where a pipe takes fewer characters, as on Windows.
     sys.stdout.reconfigure(encoding="utf-8")
-    args = _parser(prefix).parse_args(argv)
+    return ended(_parser(prefix).parse_args(argv), prefix)
+
+
+def ended(args, prefix):
+    """What the command *args* names (``args.run``) ends with: its exit code, or why it could not go on."""
     try:
         return args.run(args)
     except HTTPError as error:
-        raise SystemExit(_said(error)) from error
+        raise SystemExit(refusal(error)) from error
     except URLError as error:
         raise SystemExit(f"No Curio answers on port {args.backend_port}. Start it with: {prefix} start") from error
     except OSError as error:

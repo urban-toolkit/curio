@@ -62,6 +62,7 @@ from .test_package_roundtrip_e2e import (
     uninstall_packages,  # noqa: F401 - a fixture of these tests
 )
 from .utils import (
+    _OUTPUT_ARTIFACT_JS,
     VIEWPORT_SETTLE_WAIT_MS,
     _wait_for_no_node_running,
     activate_header_icon,
@@ -71,6 +72,7 @@ from .utils import (
     close_after_routes,
     dismiss_toasts,
     empty_pane_point,
+    lose_from_the_common_store,
     node_locator,
     park_pointer,
     play_node,
@@ -1057,6 +1059,84 @@ def test_a_visitor_changes_a_pinned_control_and_the_next_one_gets_the_kept_outpu
     assert _catalog_ids(current_server, session["token"], project_id) == catalog_before, (
         "a visitor's run added to the Data Catalog"
     )
+
+
+FACTOR = "dash-factor"
+
+#: The number a pinned step makes of a Scale choice of its own.
+FACTOR_CODE = (
+    "scale = [!! scale !!]\n"
+    "return {'one': 1, 'ten': 10}[scale]\n"
+)
+
+
+def _unsaved_rows_spec() -> dict:
+    """The producer's rows times the number a pinned step makes, then a pinned
+    Data Pool and the chart. The producer has Save output dataset off and no
+    pinned node reads it, so its rows are in no output the dataflow saves."""
+    def edge(source: str, target: str, circle: str = "in") -> dict:
+        return {"id": f"reactflow__edge-{source}out-{target}{circle}", "source": source, "target": target,
+                "sourceHandle": "out", "targetHandle": circle}
+
+    return {
+        "dataflow": {
+            "name": "Dashboard stored result e2e",
+            "task": "",
+            "description": "",
+            "packages": [],
+            "datasets": [],
+            "nodes": [
+                {**_node(PRODUCER, "curio.builtin/data-loading", 0, PRODUCER_CODE), "saveOutputDataset": False},
+                _with_choice(_node(FACTOR, "curio.builtin/python-computation", 0, FACTOR_CODE) | {"y": 700},
+                             "scale", "Scale", ["one", "ten"]),
+                _node(SHAPER, "curio.builtin/python-computation", 700,
+                      "return input_0.assign(count=input_0['count'] * input_1)\n"),
+                {**_node(POOL, "curio.builtin/data-pool", 1400), "dashboardPinned": True},
+                _node(CHART, "curio.builtin/vis-vega", 2100, CHART_SPEC),
+            ],
+            "edges": [edge(PRODUCER, SHAPER), edge(FACTOR, SHAPER, "in_1"), edge(SHAPER, POOL), edge(POOL, CHART)],
+        },
+    }
+
+
+@pytest.mark.accounts
+def test_a_visitors_run_uses_the_owners_stored_result_with_none_of_it_in_the_common_store(
+    app_frontend: "FrontendPage", current_server, page, browser, monkeypatch,
+):
+    """A dashboard's run uses the results the dataflow's runs stored.
+
+    The owner ran every step. A visitor with no account opens the page, which
+    shows what she saved, and picks another Scale: the run computes the two
+    steps the choice reaches, and hands the second one the rows the owner's
+    producer made. Those are in her account, in no saved output and in no file
+    of the sandbox's common store.
+    """
+    session = _pinned_and_saved(
+        page, app_frontend, current_server, prefix="dash_stored", spec=_unsaved_rows_spec(),
+    )
+    made = page.evaluate(_OUTPUT_ARTIFACT_JS, PRODUCER)
+    assert made, "the owner's producer shows no output"
+    project_id = session["project"]["id"]
+    # Off the canvas first: it can still save on its way out.
+    page.goto("about:blank")
+    saved = {output["node_id"] for output in _project(current_server, session["token"], project_id)["outputs"]}
+    assert SHAPER in saved and PRODUCER not in saved, f"the dataflow saved the outputs of {sorted(saved)}"
+    hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
+    lose_from_the_common_store(made)
+
+    visitor = _Visitor(browser, current_server)
+    try:
+        visitor.opens(hosted, project_id)
+        visitor.waits_for("the saved tiles", lambda: _saved_tiles_drew(visitor.page))
+        _pick(visitor.page, FACTOR, "ten").check()
+        visitor.waits_for("the rows scaled ten times", lambda: _first_row_has_cell(visitor.page, "30"))
+        visitor.waits_for_runs(1)
+        [outputs] = _step_outputs(visitor)
+        assert outputs.get(PRODUCER) == made, (
+            f"the visitor's run did not use {made}, the owner's result: {outputs!r}" + visitor.story()
+        )
+    finally:
+        visitor.close()
 
 
 def _chart_drew_from_nothing(page) -> None:

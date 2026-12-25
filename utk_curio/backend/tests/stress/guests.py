@@ -2,21 +2,22 @@
 
 A Curio started with ``--deploy`` lets visitors in as hosted guests: each
 visit signs in to the shared guest's account (``POST /api/auth/signin/guest``),
-a session of its own, and its gallery lists the account's examples
-(``GET /api/projects``). A guest's edits, plays and agents work on a copy of
-the example of its own, made on its first change (``projects/visitor_copies.py``),
-so a workshop of guests on one example never meets each other's work.
+a session of its own, and its gallery lists the examples, which Curio's own
+account owns (``GET /api/projects``). A guest's edits, plays and agents work
+on a copy of the example of its own, made on its first change
+(``projects/visitor_copies.py``), so a workshop of guests on one example never
+meets each other's work.
 
 Each guest of a tier does what a guest's page does (:class:`GuestVisit`):
 
 * signs in, finds the example in its gallery by its name and loads it as the
-  canvas does (``GET /api/projects/<id>?results=last``), the load naming the
-  example in ``X-Curio-Dataflow``; what it opens must be the example, with no
-  work of any guest in it, and the load answers with the id of the guest's
-  own copy of it, made or not (``copy_id``), which the guest names from then
-  on in every call's header and in its socket's handshake, as its page does
-  (``requestHeaders.ts``, ``nameDataflow``), while paths and its join keep
-  naming the example;
+  canvas does (``GET /api/projects/<id>?results=last``), the load naming an
+  id of its own in ``X-Curio-Dataflow``, so any process answers it; what it
+  opens must be the example, with no work of any guest in it, and the load
+  answers with the id of the guest's own copy of it, made or not
+  (``copy_id``), which the guest names from then on in every call's header
+  and in its socket's handshake, as its page does (``requestHeaders.ts``,
+  ``nameDataflow``), while paths and its join keep naming the example;
 * behind the tier's start gate, opens a tab whose handshake names its copy
   and whose join names the example: the join answers with the id of the room
   it joined, which must be the copy its load named, and which the tab's later
@@ -57,6 +58,7 @@ its process and each process its copies (``report.copy_process``).
 from __future__ import annotations
 
 import time
+import uuid
 from typing import Optional
 
 from ..test_frontend.workflow_spec import parse_workflow_dict
@@ -190,7 +192,7 @@ def shared_rooms(outcomes: list) -> list[str]:
 
 class _Guest(VirtualUser):
     """A hosted guest: a visit to the shared guest's account, with its own
-    sign-in, on one example. Its load of the example names the example
+    sign-in, on one example. Its load of the example names an id of its own
     (``X-Curio-Dataflow``), as the page's load does before its answer; every
     call after it names what its page names the dataflow by then
     (``project_id``): a guest's own copy, once its load answered its id."""
@@ -213,11 +215,11 @@ class _Guest(VirtualUser):
         return self._call("GET", "/api/projects")
 
     def load(self, example_id: str) -> tuple[dict, Optional[str]]:
-        """Load *example_id* as the canvas does, the load naming the example:
-        its spec, the guest's own copy once it has one, and the id of the
+        """Load *example_id* as the canvas does, the load naming an id of its
+        own: its spec, the guest's own copy once it has one, and the id of the
         guest's own copy of it, made or not (``copy_id``), None when the
         answer names none."""
-        self.project_id = example_id
+        self.project_id = str(uuid.uuid4())
         body = self.read_example(example_id)
         copy_id = body.get("copy_id")
         return body["spec"], copy_id if isinstance(copy_id, str) and copy_id else None

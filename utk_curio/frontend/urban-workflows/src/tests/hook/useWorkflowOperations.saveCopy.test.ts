@@ -7,11 +7,16 @@
  * And the canvas, the copy's from then on, is titled with the copy's name: it
  * kept the name of the dataflow it copied, so the copy read as the original
  * until a save renamed it.
+ *
+ * It names each result the page shows as up to date too (`results`), whatever
+ * its node saves, so the copy gets what the page computed for itself.
  */
 import { renderHook, act } from "@testing-library/react";
 
+let mockNodes: any[] = [];
+let mockEdges: any[] = [];
 jest.mock("reactflow", () => ({
-  useReactFlow: () => ({ getNodes: () => [], getEdges: () => [] }),
+  useReactFlow: () => ({ getNodes: () => mockNodes, getEdges: () => mockEdges }),
   useNodesInitialized: () => false,
 }));
 jest.mock("../../providers/ProvenanceProvider", () => ({
@@ -50,6 +55,7 @@ jest.mock("../../registry/projectPackagesStore", () => ({
 import { useWorkflowOperations } from "../../hook/useWorkflowOperations";
 import { projectsApi } from "../../api/projectsApi";
 import { TrillGenerator } from "../../TrillGenerator";
+import { runKeyOf } from "../../utils/references/runKeys";
 
 const makeDeps = () =>
   ({
@@ -77,6 +83,8 @@ const SOURCE = "3f2b8c1e-5d4a-4c3b-9a2e-1f0e9d8c7b6a";
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockNodes = [];
+  mockEdges = [];
   (TrillGenerator.generateTrill as jest.Mock).mockReturnValue({ dataflow: { datasets: [] } });
   (projectsApi.create as jest.Mock).mockResolvedValue({
     id: "proj-copy",
@@ -107,6 +115,41 @@ it("names none when it copies no dataflow", async () => {
 
   expect(projectsApi.create).toHaveBeenCalledTimes(1);
   expect((projectsApi.create as jest.Mock).mock.calls[0][0]).not.toHaveProperty("copy_of");
+});
+
+/** A node that ran: *executedCode* is what its result was made with, and *code* what it holds now. */
+const ran = (id: string, executedCode: string, code = executedCode) => ({
+  id,
+  type: "curio.builtin/computation-analysis",
+  data: {
+    nodeId: id, nodeType: "curio.builtin/computation-analysis", code, saveOutputDataset: false,
+    output: { code: "success" }, executedCode: runKeyOf(executedCode, undefined),
+  },
+});
+
+it.each([
+  ["nothing changed since", "return 2", ["draw", "load", "read"]],
+  ["draw's code changed since, so neither its result nor the one below it", "return 3", ["load"]],
+])("names the results it shows as up to date, whatever their nodes save: %s", async (_when, code, named) => {
+  mockNodes = [ran("load", "return 1"), ran("draw", "return 2", code), ran("read", "return input_0"), { id: "new", data: {} }];
+  mockEdges = [
+    { id: "e1", source: "load", target: "draw", sourceHandle: "out", targetHandle: "in" },
+    { id: "e2", source: "draw", target: "read", sourceHandle: "out", targetHandle: "in" },
+  ];
+  const deps = makeDeps();
+  deps.outputsRef.current = ["load", "draw", "read"].map((nodeId) => (
+    { nodeId, output: { path: `${nodeId}_1`, dataType: "int" } }
+  ));
+  const { result } = renderHook(() => useWorkflowOperations(deps));
+
+  await act(async () => {
+    await result.current.saveAsNewProject("wf (copy)", SOURCE);
+  });
+
+  const sent = (projectsApi.create as jest.Mock).mock.calls[0][0];
+  expect(sent.outputs).toEqual([]);
+  expect(sent.results.map((ref: any) => ref.node_id).sort()).toEqual(named);
+  expect(sent.results[0]).toEqual({ node_id: "load", filename: "load_1", data_type: "int" });
 });
 
 it("titles the canvas with the copy's own name, not the name of the dataflow it copied", async () => {

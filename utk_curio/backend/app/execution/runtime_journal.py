@@ -404,15 +404,16 @@ def reads_of_outputs(user_key: str, project_id: str, names, *, given: dict | Non
 
 def _kept_reads(project_id: str, name: str) -> dict | None:
     """What the run that made the output *name* had read, as the output kept
-    of it on the dataflow says (``KeptStepOutput.reads``): an invited editor's
-    run writes no journal. Looked up for no member (``kept.dataflow_entry``),
+    of it on the dataflow, or on the one a hosted guest's copy shows it of,
+    says (``KeptStepOutput.reads``): an invited editor's
+    run writes no journal. Looked up for no member (``kept.shown_entry``),
     so what a saved key or a dashboard viewer's run made is not found. None for
     one that says nothing, and where no database can be asked, as on a Solve's
     thread, which reads only what it made itself."""
     with contextlib.suppress(Exception):
         from utk_curio.backend.app.runs import kept
 
-        entry = kept.dataflow_entry(project_id, name)
+        entry = kept.shown_entry(project_id, name)
         if entry is not None and entry.reads:
             return json.loads(entry.reads)
     return None

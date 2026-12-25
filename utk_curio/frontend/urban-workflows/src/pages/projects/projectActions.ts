@@ -14,6 +14,7 @@
 
 export type ProjectActionId =
   | "open"
+  | "copy"
   | "rename"
   | "categories"
   | "duplicate"
@@ -28,8 +29,8 @@ export interface ProjectAction {
 
 /** What changes what may be done to a project. */
 export interface ProjectActionState {
-  /** Seeded from ``docs/examples/`` - Curio put it there, the user did not. */
-  isExample?: boolean;
+  /** One of the dataflows Curio ships, which its own account owns. */
+  ownedByCurio?: boolean;
   /** A hosted guest's own new dataflow, which the server drops when it
    *  starts again: no one deletes it before. */
   keptForVisit?: boolean;
@@ -48,26 +49,22 @@ export interface ProjectActionState {
  * to contrast against, the plain verb plus the ``Permanently delete "…"?``
  * confirmation carries it.
  *
- * One state remains, and it subtracts rather than adds: an example dataflow
- * offers no Delete. The same rule the Data Catalog has had since "hide delete
- * for anything that came from the shared catalog" - what Curio seeded is yours
- * to open, rename and edit, but not to remove. It reads as fussy until you
- * notice there is no way back: since #270 the per-account marker means a
- * deleted example is never seeded again, so the mis-click was permanent. The
- * server refuses the same request, for the callers that never see this list.
- * A hosted guest's own new dataflow offers no Delete either: the server drops
- * it when it starts again.
+ * One of Curio's dataflows is in every account's gallery and belongs to none of
+ * them: it is opened, and copied to the account, whose copy has every action.
+ * The server refuses the rest, for the callers that never see this list. A
+ * hosted guest's own new dataflow offers no Delete: the server drops it when it
+ * starts again.
  */
 export function projectActions(state: ProjectActionState = {}): ProjectAction[] {
+  // The drawer's primary button's words: one action, one name, on both
+  // surfaces that offer it.
+  const open: ProjectAction = { id: "open", label: "Open dataflow" };
+  if (state.ownedByCurio) return [open, { id: "copy", label: "Copy to my account" }];
   return [
-    // The drawer's primary button's words: one action, one name, on both
-    // surfaces that offer it.
-    { id: "open", label: "Open dataflow" },
+    open,
     { id: "rename", label: "Rename" },
     { id: "categories", label: "Edit categories" },
     { id: "duplicate", label: "Duplicate" },
-    ...(state.isExample || state.keptForVisit
-      ? []
-      : [{ id: "delete" as const, label: "Delete", destructive: true }]),
+    ...(state.keptForVisit ? [] : [{ id: "delete" as const, label: "Delete", destructive: true }]),
   ];
 }

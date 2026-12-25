@@ -82,8 +82,10 @@ class NodeRun:
     # which no journal may hold (:func:`_what_it_read`).
     input_reads: dict | None = None
     # A dashboard viewer's step, or the read of a value one of its inputs
-    # holds (runs/viewer.py): an example's own dashboard's steps run as the
-    # shared guest account itself, whoever views it (_visitors_terms).
+    # holds (runs/viewer.py): the steps of a dataflow's own dashboard run as
+    # the account that owns it, Curio's for an example, whoever views it, and
+    # those of a dataflow the shared guest's account owns as that account
+    # itself (_visitors_terms).
     viewers_step: bool = False
     # The most seconds the sandbox may take to answer the run: an agent's try
     # of other values gives each node the validation's limit
@@ -248,8 +250,9 @@ def parse_input_ref(req_input: dict | None) -> dict:
     return result
 
 
-#: The most of a run's inputs whose saved outputs are resolved for it.
-MAX_SAVED_INPUTS = 64
+#: The most of a run's inputs that are found for it (the sandbox's
+#: ``parsers.MAX_SAVED_PATHS``).
+MAX_SAVED_INPUTS = 1000
 
 
 def input_names(input_ref: dict) -> list[str]:
@@ -301,12 +304,13 @@ def _kept_as_a_wrapper(dataflow_id: str | None, name: str, member: str | None = 
     """Whether the runs of *dataflow_id* kept *name*, for *member*
     (:func:`_reader_on`) to read, as an output the sandbox called a kind a
     wrapper is stored as. *dataflow_id* is the one the caller's runs keep on
-    (:func:`_hosted_guests_play`); None keeps nothing."""
+    (:func:`_hosted_guests_play`), with the results it shows of another
+    (``kept.shown_entry``); None keeps nothing."""
     from utk_curio.backend.app.runs import kept
 
     if not dataflow_id:
         return False
-    entry = kept.dataflow_entry(dataflow_id, name, member)
+    entry = kept.shown_entry(dataflow_id, name, member)
     if entry is None:
         return False
     try:
@@ -321,26 +325,28 @@ def wrapped_input_names(
 ) -> list[str] | None:
     """The outputs a run's one input names when that input is a persisted
     ``outputs`` wrapper, which the sandbox reads for the run as well
-    (``worker._expand_outputs_wrapper``): from its row, or from its saved file
-    once the row is gone, as the run reads it. [] for any other input; None
-    when the sandbox cannot say. Asked of the sandbox only for an input that
-    can be one: one the request calls a wrapper's kind, a saved output, whose
-    kind a save names, or one the dataflow's runs kept as such a kind on
-    *kept_on*, the dataflow the caller's runs keep on
+    (``worker._expand_outputs_wrapper``): from its row, under the session that
+    kept it when a run of the dataflow did, or from its saved file once the row
+    is gone, as the run reads it (*saved_inputs*, :func:`_found_inputs`). []
+    for any other input; None when the sandbox cannot say. Asked of the sandbox
+    only for an input that can be one: one the request calls a wrapper's kind,
+    a saved output, whose kind a save names, or one the dataflow's runs kept as
+    such a kind on *kept_on*, the dataflow the caller's runs keep on
     (:func:`_hosted_guests_play`)."""
     path = (input_ref or {}).get('path')
     if user is None or not run.dataflow_id or not isinstance(path, str) or not path:
         return []
     declared = str((run.input or {}).get('dataType') or '') if isinstance(run.input, dict) else ''
+    found = saved_inputs.get(path) or {}
     try:
-        if (declared not in WRAPPER_KINDS and path not in saved_inputs
+        if (declared not in WRAPPER_KINDS and not found.get("path")
                 and not _kept_as_a_wrapper(kept_on, path, _reader_on(user, run.dataflow_id))):
             return []
     except Exception:  # noqa: BLE001 - asked of the sandbox instead
         pass
     from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import wrapped_names
 
-    return wrapped_names(path, (saved_inputs.get(path) or {}).get("path"))
+    return wrapped_names(path, found.get("session"), found.get("path"))
 
 
 #: What a run in a kept session that is not the owner's, a dashboard viewer's
@@ -401,8 +407,8 @@ def _foreign_wrapped(dataflow_id: str | None, wrapped: list[str] | None, saved_i
     a saved output of the dataflow nor held by any output kept on
     *dataflow_id* (``kept.project_entry``), the dataflow the step keeps on: a
     hosted guest's own copy on that guest's dashboard (``NodeRun.kept_on``).
-    Such a session reads what any kept run made,
-    and has no other session to run in. A wrapper the sandbox could not
+    Such a session reads what any other like it made, another dashboard's
+    step, and has no other session to run in. A wrapper the sandbox could not
     describe (*wrapped* None) is not held against the step: the dataflow's
     owner wrote the code, and cannot make the sandbox leave a question
     unanswered."""
@@ -423,8 +429,8 @@ def resolve_saved_inputs(names: list[str], dataflow_id: str | None) -> dict:
     """``{name: {"path", "dataType"}}`` for each of *names*, the outputs a
     run reads, that is a saved output of its dataflow: the file its owner's
     store holds (``projects/services.saved_output_of``). The sandbox reads it
-    in place when its store has no row of that name for the run's session,
-    as after a reopen under a new sign-in.
+    in place when it finds no row of that name for the run, as once the result
+    it was saved from is gone.
 
     Fail-open like dataset paths: a name that does not resolve reads as the
     store answers it. Nothing else holds a saved output, so a resolution that
@@ -439,7 +445,7 @@ def resolve_saved_inputs(names: list[str], dataflow_id: str | None) -> dict:
         if len(names) > MAX_SAVED_INPUTS:
             print(
                 f"[node_exec] a run names {len(names)} inputs; only the first "
-                f"{MAX_SAVED_INPUTS} are read from their saved files",
+                f"{MAX_SAVED_INPUTS} are found for it",
                 flush=True,
             )
         resolved = {}
@@ -454,16 +460,31 @@ def resolve_saved_inputs(names: list[str], dataflow_id: str | None) -> dict:
 
 
 def _dataflow_row(user, dataflow_id: str):
-    """The row of the dataflow *dataflow_id*, or, for a hosted guest's own
-    new dataflow, which has none, that dataflow read as one
-    (``visitor_copies.own_new``): its guest's runs keep what they make on it,
-    as an owner's do."""
+    """The row of the dataflow *dataflow_id*, or, for a hosted guest, what
+    their runs on it keep what they make on, as an owner's do, read as a row:
+    their own copy of a dataflow every guest opens, once they have one
+    (``visitor_copies.own_copy``), which their agents name by its own id, or
+    their own new dataflow. Neither has a row of its own
+    (``visitor_copies.own_copy_source``)."""
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.extensions import db
 
     project = db.session.get(Project, dataflow_id)
-    return project if project is not None else visitor_copies.own_new(user, dataflow_id)
+    if project is None:
+        own = visitor_copies.own_copy_source(user, dataflow_id) is not None
+        return visitor_copies.as_row(dataflow_id) if own else None
+    return visitor_copies.own_copy(user, project) or project
+
+
+def _copied_from(user, dataflow_id: str | None) -> str | None:
+    """The dataflow whose saved outputs a run of *user* on *dataflow_id* reads,
+    and whose members made the files its results name: itself, or, for a
+    hosted guest's own copy, which their agents name by its own id, the one it
+    copies (``visitor_copies.own_copy_source``)."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    return visitor_copies.own_copy_source(user, dataflow_id) or dataflow_id
 
 
 def _reader_on(user, dataflow_id: str | None, *, keeps: bool = False) -> str | None:
@@ -492,20 +513,14 @@ def _only_by_its_link(user, dataflow_id: str | None) -> bool:
         return False
 
 
-def resolve_kept_inputs(
-    user, names: list[str], dataflow_id: str | None, saved_inputs: dict, *, kept_on: str | None,
-) -> dict:
-    """``{name: {"session"}}`` for each of *names*, the outputs read by a run
-    in the caller's own session (:func:`_kept_run`), that its dataflow's runs
-    kept for the caller to read (``kept.dataflow_entry``), whoever ran them
-    and whoever the caller is: the kept session
-    that made it, which the caller's own session cannot read. They are kept on *kept_on*:
-    the dataflow, or a hosted guest's own copy of it (:func:`_hosted_guests_play`).
-    A tab's run below a step only the browser makes is such a run, its input
-    from that step being the tab's own, and it may read what a run
-    on the server kept, an output a wrapper among its inputs names too; so is
-    every run of someone the owner did not invite. A name
-    *saved_inputs* resolves is left to its saved file. Fail-open, as saved
+def resolve_kept_inputs(user, names: list[str], dataflow_id: str | None, *, kept_on: str | None) -> dict:
+    """``{name: {"session"}}`` for each of *names*, the outputs a run reads,
+    that its dataflow's runs kept for the caller to read
+    (``kept.dataflow_entry``), whoever ran them and whoever the caller is: the
+    kept session that made it, which is where it is, and which no other
+    session reads. They are kept on *kept_on*: the dataflow, or a hosted
+    guest's own copy of it (:func:`_hosted_guests_play`), which reads the
+    dataflow's too, where they are (``kept.shown_entry``). Fail-open, as saved
     inputs are."""
     from utk_curio.backend.app.runs import kept
 
@@ -513,15 +528,23 @@ def resolve_kept_inputs(
         member = _reader_on(user, dataflow_id)
         if member is None or not kept_on:
             return {}
-        granted = {}
-        for name in names[:MAX_SAVED_INPUTS]:
-            entry = None if name in saved_inputs else kept.dataflow_entry(kept_on, name, member)
-            if entry is not None:
-                granted[name] = {"session": entry.session_id}
-        return granted
+        entries = {name: kept.shown_entry(kept_on, name, member) for name in names[:MAX_SAVED_INPUTS]}
+        return {name: {"session": entry.session_id} for name, entry in entries.items() if entry is not None}
     except Exception as e:  # noqa: BLE001 - resolution must never fail the execution
         print(f"[node_exec] kept input resolution failed: {e.__class__.__name__}", flush=True)
         return {}
+
+
+def _found_inputs(user, names: list[str], dataflow_id: str | None, *, kept_on: str | None) -> dict:
+    """``{name: {"session", "path", "dataType"}}``: where the sandbox finds
+    each of *names*, the outputs a run on *dataflow_id* reads: under the
+    session that kept it (:func:`resolve_kept_inputs`), and in the file a save
+    keeps it in (:func:`resolve_saved_inputs`), when there is one or the other.
+    It reads the first that answers."""
+    saved = resolve_saved_inputs(names, _copied_from(user, dataflow_id))
+    for name, kept_input in resolve_kept_inputs(user, names, dataflow_id, kept_on=kept_on).items():
+        saved[name] = {**saved.get(name, {}), **kept_input}
+    return saved
 
 
 def resolve_dataset_paths(code: str, dataflow_id: str | None, user, formats: dict | None = None) -> dict:
@@ -830,24 +853,41 @@ class _KeptRun:
     reads_as_caller: bool = False
 
 
+#: Why a hosted guest's play saves no dataset (``datasetDiagnostic``).
+VISITOR_OUTPUT_REASON = (
+    "a hosted guest's output stays in their own copy of the dataflow, out of the "
+    "Data Catalog every guest shares"
+)
+#: Why the local user's run of a node of Curio's as it is stored saves none.
+CURIOS_OUTPUT_REASON = (
+    "the output is stored with Curio's dataflow - copy the dataflow to your account to "
+    "save its outputs in your Data Catalog"
+)
+
+
 @dataclass(frozen=True)
 class _Visitor:
-    """A hosted guest's play of a dataflow their account owns, an example,
+    """A hosted guest's play of a dataflow every guest opens, one of Curio's,
     and the guest's own copy of it (``projects/visitor_copies.py``), or None
-    when none could be made; or of the guest's own new dataflow, itself."""
+    when none could be made; or of the guest's own new dataflow, itself. Or, on
+    a Curio of one local user, that user's run of a node of one of Curio's as
+    it is stored, and that dataflow (:func:`_as_curio`). Its output joins no
+    Data Catalog, for *reason*."""
 
     copy: str | None
+    reason: str = VISITOR_OUTPUT_REASON
 
 
 def _hosted_guests_play(user, session_token: str | None, run: NodeRun) -> _Visitor | None:
     """The play of a hosted guest, signed in as *session_token*, of a
-    dataflow their account owns, which every hosted guest opens as its own:
-    its output is kept on the guest's own copy of the dataflow, made now, and
-    its outcome recorded in the copy's runtime journal, which the guest's
-    agents read; it joins no Data Catalog, which every guest's lists. None
-    for any other run: a viewer's step in a kept session of its own, a run
-    that names no node or dataflow, anyone but a hosted guest, and a hosted
-    guest's run of another account's dataflow, which keeps nothing anyway.
+    dataflow every hosted guest opens as its own, one of Curio's
+    (``visitor_copies.every_guest_opens``): its output is kept on the guest's
+    own copy of the dataflow, made now, and its outcome recorded in the copy's
+    runtime journal, which the guest's agents read; it joins no Data Catalog,
+    which every guest's lists. None for any other run: a viewer's step in a
+    kept session of its own, a run that names no node or dataflow, anyone but
+    a hosted guest, and a hosted guest's run of another account's dataflow,
+    which keeps nothing anyway.
     The play of a hosted guest's own new dataflow, which no other guest
     opens, keeps on that dataflow and records in its journal, and joins no
     Data Catalog either. One that names a dataflow with no row that is not
@@ -874,7 +914,7 @@ def _hosted_guests_play(user, session_token: str | None, run: NodeRun) -> _Visit
         project = db.session.get(Project, run.dataflow_id)
         if project is None:
             return _Visitor(copy=None)
-        if project.user_id != getattr(user, "id", None):
+        if not visitor_copies.every_guest_opens(project):
             return None
     except Exception:  # noqa: BLE001 - a run never fails on this lookup
         return None
@@ -898,24 +938,23 @@ def _kept_run(
     names (:func:`wrapped_input_names`), which a node's code may have written
     to name any output. Its output is then kept too (``runs/kept.py``), and
     whoever opens the dataflow reads it through the dataflow's routes, for
-    as long as it is kept.
+    as long as it is kept. The session names the account the output goes in
+    (:func:`_goes_in`).
 
     Anything else runs in the caller's own session, as before: the play of
     someone she did not invite, an unsaved canvas, and a run whose input is
     not the dataflow's, such as one made before its first save, which reads
     the dataflow's kept outputs among its inputs under the sessions that made
-    them (:func:`resolve_kept_inputs`). The sandbox lets a kept session read
-    any kept output, so only this dataflow's names that the caller may read
-    reach one. A saved output is read from the store first, so a name its
-    manifest records that a kept run made, and that is none of the
-    dataflow's kept outputs the caller reads, is not one: the sandbox would
-    read that run's artifact, whoever's it is. A copy of a dataflow records
-    the names of the original's outputs so. A run that reads one reads in the
-    caller's own session, that output from its saved file
-    (``reads_as_caller``).
+    them (:func:`resolve_kept_inputs`). Only this dataflow's names that the
+    caller may read reach a kept session. A saved output is read from the
+    store first, so a name its manifest records that a kept run made there,
+    and that is none of the dataflow's kept outputs the caller reads, is not
+    one. A run that reads one reads in the caller's own session, that output
+    from its saved file (``reads_as_caller``).
 
     The dataflow's kept outputs are those kept on *kept_on*: the dataflow, or a
-    hosted guest's own copy of it (:func:`_hosted_guests_play`). None, for a
+    hosted guest's own copy of it (:func:`_hosted_guests_play`), and those that
+    copy shows of the dataflow (``kept.shown_entry``). None, for a
     hosted guest whose copy could not be made, keeps nothing.
     """
     if user is None or not run.dataflow_id or not run.node_id or not kept_on:
@@ -934,7 +973,7 @@ def _kept_run(
         return None
     private, made, as_caller = False, {}, False
     for name in names:
-        entry = kept.dataflow_entry(kept_on, name, maker)
+        entry = kept.shown_entry(kept_on, name, maker)
         if entry is not None:
             private = private or entry.private_to is not None
         elif name not in saved_inputs:
@@ -942,8 +981,21 @@ def _kept_run(
         else:
             as_caller = as_caller or made_by_a_kept_run(name)
         made[name] = entry.made_from if entry is not None else None
-    return _KeptRun(session_id=new_session_id(), private=private, made_by=maker, kept_on=kept_on, made=made,
-                    reads_as_caller=as_caller)
+    return _KeptRun(session_id=new_session_id(_goes_in(user, run, private, maker, kept_on)), private=private,
+                    made_by=maker, kept_on=kept_on, made=made, reads_as_caller=as_caller)
+
+
+def _goes_in(user, run: NodeRun, private: bool, maker: str, kept_on: str) -> str:
+    """The storage key of the account whose folder the output of *run*, a kept
+    run of *user*'s, goes in: that of the dataflow it is kept on, *kept_on*,
+    whoever of its owner and her editors, *maker*, runs it. But one that is an
+    editor's alone, as his saved keys make it or made what it reads
+    (*private*), goes in his."""
+    from utk_curio.backend.app.runs import kept
+
+    if maker != kept.OWNER_ONLY and (private or resolve_secrets(run.code, user, touch=False)):
+        return exec_user_key(user)
+    return kept.owner_key(kept_on)
 
 
 def _writes_dataflow_id(user, run: NodeRun) -> str | None:
@@ -964,13 +1016,6 @@ def _writes_dataflow_id(user, run: NodeRun) -> str | None:
     if project is not None and project.user_id != getattr(user, "id", None):
         return None
     return run.dataflow_id
-
-
-#: Why a hosted guest's play saves no dataset (``datasetDiagnostic``).
-VISITOR_OUTPUT_REASON = (
-    "a hosted guest's output stays in their own copy of the dataflow, out of the "
-    "Data Catalog every guest shares"
-)
 
 
 def _journal_on(user, run: NodeRun, visitor: _Visitor | None) -> str | None:
@@ -1027,7 +1072,7 @@ def as_compiled_here(run: NodeRun) -> NodeRun:
 
 def _step_key_of(
     user, run: NodeRun, *, language: str, owners=None, dataset_paths: dict | None = None, made: dict | None = None,
-    stores=(),
+    kept_on: str | None = None, stores=(),
 ) -> tuple[str, str]:
     """The key *run*'s output is kept under, built as a dashboard viewer's
     step builds it (``runs/viewer.py``, ``kept.call_key``): the call it makes
@@ -1035,7 +1080,9 @@ def _step_key_of(
     the dataflow's owner, with those an editor she invited runs the step with
     of his own (``kept.packages_key``, *owners* :func:`owners_packages_for`);
     and the datasets its code reads, from *dataset_paths* when its run
-    resolved them. So the owner's run and an editor's of one step share a key.
+    resolved them, on *kept_on*, the dataflow the run keeps on: *run*'s, unless
+    it is given, a hosted guest's own copy of it.
+    So the owner's run and an editor's of one step share a key.
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
     request that may reuse looks up (:func:`_reused`). With it, what makes
     that output (``kept.made_from``), *made* what made its inputs, and the
@@ -1051,7 +1098,7 @@ def _step_key_of(
     owner = owners.store_key if owners is not None else runner
     call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
     step, made_by = what_made(run, language=language)
-    datasets = kept.datasets_read(made_by.code, run.dataflow_id, user, paths=dataset_paths)
+    datasets = kept.datasets_read(made_by.code, kept_on or run.dataflow_id, user, paths=dataset_paths)
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))
     reads = {"packages": packages, "datasets": datasets} if step is run else {"packages": "", "datasets": {}}
@@ -1078,8 +1125,12 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
     *saved*, ``kept.folders_named_by``), since its rows may hand on theirs.
     When the record of a saved output it read cannot be read now, those
     folders are not known, and it keeps no output
-    (``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``)."""
+    (``test_no_output_is_kept_that_hands_on_a_saved_outputs_rows_while_its_record_cannot_be_read``).
+    The files an editor's shared output names go in the owner's account, as it
+    does (:func:`_goes_in`): where they cannot, the owner's runs on it are given
+    his (:func:`_whose_files_it_reads`)."""
     from utk_curio.backend.app.runs import kept
+    from utk_curio.sandbox.util.collections import kept_of
 
     if not (isinstance(output, dict) and output.get("path")):
         _forget_kept_run(kept_run)
@@ -1094,7 +1145,11 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             return
         key, made_from = _step_key_of(
             user, run, language=language, owners=owners, dataset_paths=dataset_paths, made=kept_run.made,
+            kept_on=kept_on,
         )
+        if private_to is None and kept_run.made_by != kept.OWNER_ONLY:
+            named = folders.union(filter(None, [kept_of(media_dir)]))
+            _bring_files(run, [exec_user_key(user)], kept.owner_key(kept_on), named)
         kept.keep(
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by, made_from=made_from,
@@ -1151,6 +1206,9 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     """How *run*, as *user* signed in as *session_token*, reads its inputs:
     the one rule its run on the sandbox reads them by (:func:`_execute`) and a
     read of a value on one of its circles (:func:`input_value`) follows."""
+    from utk_curio.backend.app.projects.output_reads import read_alone
+    from utk_curio.backend.app.runs import kept
+
     # A hosted guest's play keeps what it makes on their own copy of the
     # dataflow, made before anything is written (the spec lock comes before
     # the database, #909); a viewer's step on that guest's dashboard reads
@@ -1158,38 +1216,31 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     # dataflow.
     visitor = _hosted_guests_play(user, session_token, run)
     kept_on = (run.kept_on or run.dataflow_id) if visitor is None else visitor.copy
-    # The outputs a raster held inline is read from count among the inputs:
-    # resolved and checked as they are.
-    names = input_names(input_ref)
-    names += [name for name in inline_raster_names(input_ref) if name not in names]
-    saved_inputs = resolve_saved_inputs(names, run.dataflow_id)
-    # What a wrapper among the inputs names is read for the run too, so it is
-    # resolved and checked as the inputs are. A run whose wrapper the sandbox
-    # cannot describe is not kept, nor is one whose input holds a value of its
-    # own, which its key does not hold (``kept.holds_inline``).
-    from utk_curio.backend.app.projects.output_reads import read_alone
-    from utk_curio.backend.app.runs import kept
-
-    wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
-    names += [name for name in wrapped or [] if name not in names]
-    if wrapped:
-        saved_inputs = {**resolve_saved_inputs(wrapped, run.dataflow_id), **saved_inputs}
-    kept_run = (
-        None if wrapped is None or kept.holds_inline(run.input)
-        else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
-    )
-    if kept_run is None or kept_run.reads_as_caller:
-        saved_inputs = {
-            **saved_inputs,
-            **resolve_kept_inputs(user, names, run.dataflow_id, saved_inputs, kept_on=kept_on),
-        }
-    access = _InputAccess(visitor, kept_on, names, saved_inputs, wrapped, kept_run)
-    if _reads_what_a_copy_came_with(session_token, access):
-        # Each saved output from the copy's own file, as its page shows it,
-        # and the others, all this dataflow's, in the step's own session.
-        others = {name: {"session": session_token} for name in names}
-        return replace(access, alone=read_alone(), saved_inputs={**others, **saved_inputs})
-    return access
+    with kept.each_once():
+        # The outputs a raster held inline is read from count among the inputs:
+        # resolved and checked as they are.
+        names = input_names(input_ref)
+        names += [name for name in inline_raster_names(input_ref) if name not in names]
+        saved_inputs = _found_inputs(user, names, run.dataflow_id, kept_on=kept_on)
+        # What a wrapper among the inputs names is read for the run too, so it is
+        # resolved and checked as the inputs are. A run whose wrapper the sandbox
+        # cannot describe is not kept, nor is one whose input holds a value of its
+        # own, which its key does not hold (``kept.holds_inline``).
+        wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
+        names += [name for name in wrapped or [] if name not in names]
+        if wrapped:
+            saved_inputs = {**_found_inputs(user, wrapped, run.dataflow_id, kept_on=kept_on), **saved_inputs}
+        kept_run = (
+            None if wrapped is None or kept.holds_inline(run.input)
+            else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
+        )
+        access = _InputAccess(visitor, kept_on, names, saved_inputs, wrapped, kept_run)
+        if _reads_what_a_copy_came_with(session_token, access):
+            # Each saved output from the copy's own file, as its page shows it,
+            # and the others, all this dataflow's, in the step's own session.
+            others = {name: {"session": session_token} for name in names}
+            return replace(access, alone=read_alone(), saved_inputs={**others, **saved_inputs})
+        return access
 
 
 def _reads_a_foreign_wrapper(session_token, access: _InputAccess) -> bool:
@@ -1220,7 +1271,7 @@ def _reads_what_a_copy_came_with(session_token, access: _InputAccess) -> bool:
         and access.wrapped is not None and len(access.names) <= MAX_SAVED_INPUTS
         and not _reads_a_foreign_wrapper(session_token, access)
         and any(
-            saved.get("path") and kept.dataflow_entry(access.kept_on, name, kept.OWNER_ONLY) is None
+            saved.get("path") and kept.shown_entry(access.kept_on, name, kept.OWNER_ONLY) is None
             and made_by_a_kept_run(name)
             for name, saved in access.saved_inputs.items()
         )
@@ -1306,12 +1357,14 @@ def _input_on(run: NodeRun, slot: int) -> dict | None:
 
 def _whose_files_it_reads(user, user_key: str | None, run: NodeRun, access: _InputAccess) -> list:
     """The members of the dataflow, beside the account *run* runs as, whose
-    runs derived files the rows of its inputs name, as those of a result an
-    editor's run made and the owner's reuses do, where each account's node
+    runs derived files the rows of its inputs name, as those of a result the
+    owner's run made and an editor's reuses do, where each account's node
     code runs as a system account of its own: their runs' folders opened to
     this run (``media_grants.open_to_a_run``), so its code opens those files
-    by their paths. None for a run of someone who neither owns the dataflow
-    nor edits it. Fail-open: the run then says what it cannot open."""
+    by their paths; but the folders its own account holds, as the owner's does
+    those of an editor's result (:func:`_keep_run_output`). None for a run of
+    someone who neither owns the dataflow nor edits it. Fail-open: the run
+    then says what it cannot open."""
     from utk_curio.backend.app.datasets.install import media_grants
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
@@ -1323,6 +1376,8 @@ def _whose_files_it_reads(user, user_key: str | None, run: NodeRun, access: _Inp
             return []
         members = [key for key in kept.members_keys(access.kept_on) if key != user_key]
         folders = kept.folders_named_by(access.kept_on, access.names, saved=access.saved_inputs) if members else None
+        if folders:
+            folders -= set(media_dirs.holders([user_key], folders).get(user_key, ()))
         return media_grants.open_to_a_run(members, folders) if folders else []
     except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
         print(f"[node_exec] the files the inputs of node {run.node_id} name could not be opened to its run: "
@@ -1403,8 +1458,9 @@ def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
         return replace(run, map_tiles=look_at_tiles(user, session_token, run).bring(lambda: _stopped(run)))
 
 
-def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):
-    """``(installed dataset, diagnostic)`` of *output*, *run*'s: installed in
+def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str, made_in: str | None = None):
+    """``(installed dataset, diagnostic)`` of *output*, *run*'s, made in the
+    session *made_in*: installed in
     the account's Data Catalog when the run saves its output (not the public
     Data Catalog), as a computed dataset of the dataflow its writes are of
     (:func:`_writes_dataflow_id`); a hosted guest's skipped, since the guests'
@@ -1419,7 +1475,7 @@ def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag
     dataset_diagnostic = None
     if visitor is not None and run.save_output_dataset and isinstance(output, dict):
         dataset_diagnostic = skipped_diagnostic(
-            node_id=run.node_id, sandbox_output=output, reason=VISITOR_OUTPUT_REASON,
+            node_id=run.node_id, sandbox_output=output, reason=visitor.reason,
         )
     elif run.save_output_dataset and isinstance(output, dict) and run.node_id:
         dataset_diagnostic = auto_install_node_output(
@@ -1429,6 +1485,7 @@ def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag
             dataflow_id=_writes_dataflow_id(user, run),
             node_name=run.node_name,
             node_type=run.node_type,
+            session_id=made_in,
         )
         if dataset_diagnostic.get("status") == "installed":
             installed_dataset = dataset_diagnostic.get("dataset")
@@ -1483,7 +1540,9 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
 
     kept_run = access.kept_run
     try:
-        key, made_from = _step_key_of(user, run, language=language, owners=owners, made=kept_run.made)
+        key, made_from = _step_key_of(
+            user, run, language=language, owners=owners, made=kept_run.made, kept_on=kept_run.kept_on,
+        )
         if run.stored_as:
             entry = kept.dataflow_entry(kept_run.kept_on, run.stored_as, kept_run.made_by)
             key = entry.step_key if entry is not None else None
@@ -1499,47 +1558,136 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
         return None
 
 
-def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
+def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = None) -> dict | None:
     """:func:`_reused` for someone who only has the dataflow's link
-    (:func:`_only_by_its_link`), whose own runs keep nothing: the output a run
-    of its owner's or of an editor's kept of the node under the key the
-    owner's run of it has, which whoever opens the dataflow reads. It is left
-    as it was found, so their run never decides which result the dataflow
-    opens with, and one that saves its output saves none here, as no run of
-    theirs on the dataflow does. None when the node must run: when nothing is
-    kept so, for an input that holds a value of its own, which no key holds,
-    for an Autark document that does not compile (:func:`as_compiled_here`),
-    and for an output that names files its run derived, which the nodes below
-    could not open (:func:`_names_files_closed_to`)."""
-    from utk_curio.backend.app.runs import kept
+    (:func:`_only_by_its_link`), whose own runs keep nothing, and for a hosted
+    guest on a dataflow every guest opens, where their own copy holds nothing
+    under the node's key: the output a run of its owner's or of an editor's
+    kept of the node under the key the owner's run of it has, which whoever
+    opens the dataflow reads. It is left as it was found, so their run never
+    decides which result the dataflow opens with, and one that saves its
+    output saves none here, as no run of theirs on the dataflow does. A run of
+    theirs on it opens the files its rows name (:func:`_bring_what_it_reads`).
 
+    The rows a browser made again are the dataflow's when the step it ran is
+    the one that made those: *made* is what made each of its inputs, by name,
+    else what the dataflow's own say. None when the node must run: when nothing
+    is kept so, for an input that holds a value of its own, which no key holds,
+    and for an Autark document that does not compile (:func:`as_compiled_here`)."""
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.extensions import db
+
+    step = run.result_of or run
     try:
-        if not run.node_id or kept.holds_inline(run.input):
+        if not run.node_id or kept.holds_inline(step.input):
             return None
-        owner = _dataflow_row(user, run.dataflow_id).owner
-        key, _ = _step_key_of(owner, as_compiled_here(run), language=language)
-        reply = kept.kept_reply(run.dataflow_id, key, node_id=run.node_id, touch=False)
-        if reply is None or _names_files_closed_to(user, run.dataflow_id, reply):
+        project = db.session.get(Project, run.dataflow_id)
+
+        def its(name):
+            return kept.dataflow_entry(project.id, name)
+
+        if made is None:
+            read = {name: its(name) for name in input_names(parse_input_ref(step.input))}
+            made = {name: entry.made_from for name, entry in read.items() if entry is not None}
+        key, made_from = _step_key_of(project.owner, as_compiled_here(run), language=language, made=made)
+        if run.stored_as:
+            held = its(run.stored_as)
+            key = held.step_key if held is not None else None
+        reply = kept.kept_reply(project.id, key, node_id=run.node_id, touch=False)
+        if reply is None:
             return None
-        return answer_from_kept(user, run, reply, language=language)
+        if step is not run and kept.changed(its(reply["output"].get("path")).made_from, made_from):
+            return None
+        visitor = _Visitor(copy=None) if visitor_copies.own_copy_id(user, project) is not None else None
+        return answer_from_kept(user, run, reply, language=language, visitor=visitor)
     except Exception as e:  # noqa: BLE001 - such a request runs its node
         print(f"[node_exec] showed no kept output of node {run.node_id}: {e.__class__.__name__}", flush=True)
         return None
 
 
-def _names_files_closed_to(user, dataflow_id: str, reply: dict) -> bool:
-    """Whether the kept output *reply* gives (``kept.kept_reply``) names files
-    a run of a member of *dataflow_id* derived, which a run of *user*, who has
-    its link alone, may not open: where each account's node code runs as a
-    system account of its own, only the dataflow's members have each other's
-    runs' folders opened to their runs (:func:`_whose_files_it_reads`)."""
+def _as_curio(user, session_token, run: NodeRun, *, language: str) -> tuple | None:
+    """Curio's own account and *run* as its own run of the node posts it, when
+    *run* is the local user's, on a Curio started without ``--deploy``, of a
+    node of one of Curio's dataflows as it is stored (``reopen.as_stored``):
+    with the code its run there sends, or, for a step the browser ran, its
+    document. The local user's runs are what stores the results of Curio's
+    dataflows there, so such a run is made as Curio's own is, from its packages
+    and its datasets, and keeps its output on the dataflow, when every input is
+    one of the dataflow's own (:func:`_kept_run`). None for any other run, one
+    whose code reads a saved key among them, and always on a Curio started with
+    ``--deploy``, where nobody's run but Curio's own is Curio's."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.runs import reopen
+    from utk_curio.backend.app.users.capabilities import runs_as_curio
+    from utk_curio.backend.app.users.connection_keys import secret_names
+    from utk_curio.backend.extensions import db
+
+    if not run.dataflow_id or not run.node_id:
+        return None
+    step = run.result_of or run
+    try:
+        project = db.session.get(Project, run.dataflow_id)
+        if project is None or not runs_as_curio(user, project.owner) or secret_names(step.code):
+            return None
+        code = reopen.as_stored(
+            project, run.node_id, step.node_type, what_made(run, language=language)[1], loads=run.loads,
+            read=lambda _step, _input, slot: input_value(user, session_token, step, slot),
+        )
+        if code is None:
+            return None
+        return project.owner, replace(run, code=code) if step is run else run
+    except Exception as e:  # noqa: BLE001 - the run is then the user's own
+        print(f"[node_exec] node {run.node_id} could not be told from Curio's: {e.__class__.__name__}", flush=True)
+        return None
+
+
+def _bring_what_it_reads(user, run: NodeRun, access: _InputAccess) -> None:
+    """Bring the files the rows of *run*'s inputs name into the account it runs
+    as, for someone who only has the dataflow's link
+    (:func:`_only_by_its_link`), and for a run on a hosted guest's own copy,
+    which reads the results of the dataflow it copies where they are: where
+    each account's node code runs as a system account of its own, no other
+    account's are opened to theirs, as they are to a member's
+    (:func:`_whose_files_it_reads`). The hosted guests share one account, whose
+    files are opened to their runs, which run as an account beside it
+    (``accounts.visitors``)."""
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.discovery.application.exec_collections import visitors_run
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
-    if media_dirs.account_uid_of(exec_user_key(user)) is None:
+    try:
+        user_key = exec_user_key(user)
+        if not (user_key and access.names and access.kept_on) or media_dirs.account_uid_of(user_key) is None:
+            return
+        folders = kept.folders_named_by(access.kept_on, access.names, saved=access.saved_inputs)
+        came = bool(folders) and _bring_files(
+            run, kept.members_keys(_copied_from(user, run.dataflow_id)), user_key, folders,
+        )
+        if came and visitors_run(user_key, **_visitors_terms(run)):
+            media_grants.open_to_a_run([user_key], folders)
+    except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
+        print(f"[node_exec] the files the inputs of node {run.node_id} name could not be told: "
+              f"{e.__class__.__name__}", flush=True)
+
+
+def _bring_files(run: NodeRun, sources: list, into: str, folders) -> bool:
+    """Copy into the account *into* the runs' folders *folders* that the
+    accounts *sources* hold, as a copy of a dataflow gets them
+    (``carry.bring``), and say whether it could: the runs and the reads of that
+    account find there the files the rows name (``sandbox/util/own_files.py``).
+    *run*, which reads or made those rows, goes on either way."""
+    from utk_curio.backend.app.datasets.install import carry
+
+    try:
+        carry.bring(sources, into, [], name=run.node_name or run.node_id or "a node", runs=folders)
+        return True
+    except Exception as e:  # noqa: BLE001 - the rows still name the files where they are
+        print(f"[node_exec] the files the rows of node {run.node_id} name could not be copied: "
+              f"{e.__class__.__name__}: {e}", flush=True)
         return False
-    folders = kept.folders_named_by(dataflow_id, [reply["output"].get("path"), *reply["artifactIds"]])
-    return bool(media_dirs.holders(kept.members_keys(dataflow_id), folders))
 
 
 def _stopped(run: NodeRun) -> bool:
@@ -1564,6 +1712,8 @@ def _stopped_answer(
 
 
 def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict, int]:
+    from utk_curio.backend.app.runs import kept
+
     t0 = time.perf_counter()
     label = _LABELS[language]
     tag = label.lstrip('/')
@@ -1587,7 +1737,25 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             'stdout': [], 'stderr': refused, 'input': input_ref,
             'output': {'path': '', 'dataType': 'str'},
         }, 200
-    access = _input_access(user, session_token, step, parse_input_ref(step.input))
+    # A request that may reuse, or one that would store again the rows a browser
+    # made before.
+    asks = run.reuse_kept or run.result_of
+    by_link = _only_by_its_link(user, run.dataflow_id)
+    as_curio, access = _as_curio(user, session_token, run, language=language) if by_link else None, None
+    if as_curio is not None:
+        curio, its_run = as_curio
+        access = _input_access(curio, session_token, step, parse_input_ref(step.input))
+        if access.kept_run is not None:
+            user, by_link, run = curio, False, its_run
+            step = run.result_of or run
+            access = replace(access, visitor=_Visitor(copy=run.dataflow_id, reason=CURIOS_OUTPUT_REASON))
+    if by_link and asks:
+        # Before a hosted guest's copy is made, which only a run that computes needs.
+        reused = _shown_by_link(user, run, language=language)
+        if reused is not None:
+            return reused, 200
+    if access is None or by_link:
+        access = _input_access(user, session_token, step, parse_input_ref(step.input))
     visitor, saved_inputs, kept_run = access.visitor, access.saved_inputs, access.kept_run
     if _reads_a_foreign_wrapper(session_token, access):
         return {
@@ -1597,17 +1765,19 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # What a run of an editor the owner invited reads from her store: her
     # packages, which its key holds (:func:`_step_key_of`).
     owners = owners_packages_for(user, run.dataflow_id)
-    # A request that may reuse, whose key holds what the dataflow's runs kept,
-    # runs nothing, as a dashboard viewer's step (:func:`_reused`), nor does
-    # one that would store again the rows a browser made before.
-    reused = None
-    by_link = _only_by_its_link(user, run.dataflow_id)
-    if (run.reuse_kept or run.result_of) and kept_run is not None:
+    # One whose key holds what the dataflow's runs kept is answered with it, as
+    # a dashboard viewer's step is (:func:`_reused`): a hosted guest's with what
+    # their own copy holds, else with what the dataflow it copies does, asked
+    # above for a guest whose copy was made just now.
+    if asks and kept_run is not None:
         reused = _reused(user, run, access, language=language, owners=owners)
-    elif run.reuse_kept and by_link:
-        reused = _shown_by_link(user, run, language=language)
-    if reused is not None:
-        return reused, 200
+        if reused is None and not by_link and kept.copied_dataflow(access.kept_on) is not None:
+            reused = _shown_by_link(user, run, language=language, made=kept_run.made)
+        if reused is not None:
+            return reused, 200
+    by_link = by_link and visitor is None
+    if step is run and (by_link or kept.copied_dataflow(access.kept_on) is not None):
+        _bring_what_it_reads(user, run, access)
     if by_link:
         # What it computes is theirs and of no dataflow: beside its inputs,
         # found above, it reads what any run of theirs does.
@@ -1746,7 +1916,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     body.update(library_keys_of(owners, _whose_files_it_reads(user, user_key, run, access) if step is run else ()))
     # A hosted guest's run, in either language, whoever it serves, is marked
     # theirs, for the sandbox to run as the hosted guests' own system account.
-    # An example's dashboard's step is the shared guest account's own.
+    # A step of an example's own dashboard is Curio's, and is not.
     body.update(visitor_field(exec_user_key(user), **_visitors_terms(run)))
     if run.stop is not None:
         # What the sandbox ends the run by (/stop), for a run that has a stop.
@@ -1853,7 +2023,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         flush=True,
     )
 
-    installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag)
+    installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag, made_in=made_in)
 
     if not sandbox_refused:
         record_runtime_outcome(

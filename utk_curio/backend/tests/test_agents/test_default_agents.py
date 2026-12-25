@@ -2,8 +2,8 @@
 
 They are the catalog cards Curio ships: each agent whose manifest says
 ``catalog.listed``. An account gets them in My Imports and in every dataflow
-it has or makes, the examples Curio seeds for it among them, and so does the
-shared guest, whose hosted visitors' copies are made from its examples. An
+it has or makes, and so do Curio's own account, whose examples a hosted
+visitor's copies are made from, and the shared guest. An
 agent the account removes from all its projects stays out; one Curio ships
 later still arrives. Each test imports what main lacks inside itself, so a
 checkout without the defaults fails here test by test."""
@@ -17,6 +17,7 @@ from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.app.projects.services import _user_dir_key
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.curio_account import curio_account, seeded
 
 #: Two visitors' sign-ins to the shared guest account.
 VISITOR_A = "default-agents-visitor-a"
@@ -121,35 +122,42 @@ def test_the_dataflows_an_account_had_get_them_at_its_next_listing(client, new_a
     assert _lockfile(key, project_id) == _listed()
 
 
-def test_a_seeded_example_holds_them(client, new_account_and_token, tmp_curio):
+def test_a_seeded_example_holds_them(client, db, tmp_curio):
     from utk_curio.backend.app.projects import seed
 
-    user, _token = new_account_and_token
+    curio = curio_account()
     example = seed.shipped_dataflows()[0]
-    assert seed.seed_example_projects(user, prune=False, overwrite=False, only_keys=[example.key]) == 1
+    assert seed.seed_example_projects(curio, only_keys=[example.key]) == 1
 
-    project_id = seed._example_id(example.key, user)
-    assert _lockfile(_user_dir_key(user), project_id) == _listed()
+    project_id = seed._example_id(example.key)
+    assert _lockfile(_user_dir_key(curio), project_id) == _listed()
 
 
-def test_the_shared_guests_examples_get_them_each_time_they_are_put_back(client, db, tmp_curio):
+def test_curios_dataflows_get_them_each_time_they_are_put_back(client, db, tmp_curio):
+    """A start writes again one that is not as it ships."""
     from utk_curio.backend.app.projects import seed
 
-    guest = _shared_guest(db)
+    curio = curio_account()
+    key = _user_dir_key(curio)
     example = seed.shipped_dataflows()[0]
-    project_id = seed._example_id(example.key, guest)
+    project_id = seed._example_id(example.key)
     for _start in range(2):
-        assert seed.seed_example_projects(guest, only_keys=[example.key]) == 1
-        assert _lockfile(GUEST_KEY, project_id) == _listed()
+        assert seed.seed_example_projects(curio, only_keys=[example.key]) == 1
+        assert _lockfile(key, project_id) == _listed()
+        # As one no agent was put in, and changed, before the next start.
+        spec = storage.read_spec(key, project_id)
+        project_agents.set_project_agents(spec, [])
+        spec["dataflow"]["nodes"] = spec["dataflow"]["nodes"][:1]
+        storage.write_spec(key, project_id, spec)
 
 
 def test_a_hosted_guests_copy_of_an_example_holds_them(client, db, tmp_curio, monkeypatch):
     from utk_curio.backend.app.projects import seed, visitor_copies
 
-    guest = _shared_guest(db)
+    _shared_guest(db)
     example = seed.shipped_dataflows()[0]
-    assert seed.seed_example_projects(guest, only_keys=[example.key]) == 1
-    project_id = seed._example_id(example.key, guest)
+    seeded(example.key)
+    project_id = seed._example_id(example.key)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)  # Curio is hosted: the visitors are hosted guests
 
     # A request of the visitor's that writes makes the visitor's own copy.

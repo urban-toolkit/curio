@@ -4,8 +4,8 @@
  * with the one Curio tooltip saying only an account saves a dataflow. The
  * server drops them when it starts again, so neither the drawer nor the
  * right-click menu offers to delete one. A hosted guest saves no dataflow, so
- * its Duplicate, of either kind of card, says to sign in before anything is
- * sent. The harness is projectsPageChrome.test.tsx's.
+ * its Duplicate, and its Copy to my account of one of Curio's, say to sign in
+ * before anything is sent. The harness is projectsPageChrome.test.tsx's.
  */
 import React from "react";
 import { render, act, screen, fireEvent, within } from "@testing-library/react";
@@ -54,6 +54,7 @@ import { projectActions } from "../../pages/projects/projectActions";
 const KEPT = "Kept for this visit";
 const SIGN_IN_TO_SAVE = "Sign in to save dataflows.";
 const SIGN_IN_TO_DUPLICATE = "Sign in to duplicate dataflows.";
+const SIGN_IN_TO_COPY = "Sign in to copy dataflows.";
 
 function row(id: string, name: string, over: Record<string, unknown> = {}) {
   return {
@@ -67,15 +68,16 @@ function row(id: string, name: string, over: Record<string, unknown> = {}) {
     created_at: "2026-11-06T10:00:00Z",
     updated_at: "2026-11-06T11:00:00Z",
     graph_preview: null,
+    owner: "you",
     categories: { source: null, auto: { tags: [], data_type: [] }, hand: {} },
     ...over,
   };
 }
 
-/** What the server lists for a hosted guest: its own new dataflow first, then an example. */
+/** What the server lists for a hosted guest: its own new dataflow first, then one of Curio's. */
 const LISTED = [
   row("mine", "My parks", { kept_for_visit: true }),
-  row("ex1", "Example", { is_example: true, kept_for_visit: false }),
+  row("ex1", "Example", { owner: "curio", kept_for_visit: false }),
 ];
 
 async function renderPage() {
@@ -132,8 +134,18 @@ describe("a hosted guest's gallery", () => {
     const example = card(container, "ex1");
     expect(within(example).queryByText(KEPT)).toBeNull();
     expect(queryAllByTooltip(example, SIGN_IN_TO_SAVE)).toEqual([]);
-    // Its strip's badge is its revision, as an account's card's is.
-    expect(badgeOf(example).textContent).toBe("Rev 2");
+    // Its strip's badge says whose it is, as it does in an account's gallery.
+    expect(badgeOf(example).textContent).toBe("By Curio");
+  });
+
+  test("marks none of an account's own, whose badge is its revision", async () => {
+    mockUser = { name: "Ana", is_guest: false };
+    mockList.mockResolvedValue([row("trees", "Street trees")]);
+    const { container } = await renderPage();
+
+    const own = card(container, "trees");
+    expect(within(own).queryByText(KEPT)).toBeNull();
+    expect(badgeOf(own).textContent).toBe("Rev 2");
   });
 
   test("its drawer marks it too, and offers no Delete on either surface", async () => {
@@ -157,11 +169,11 @@ describe("a hosted guest's gallery", () => {
 });
 
 describe("a hosted guest's Duplicate", () => {
-  test("says to sign in before anything is sent, for its own dataflow and for an example", async () => {
+  test("says to sign in before anything is sent, and so does Copy to my account of one of Curio's", async () => {
     const { container, getByRole } = await renderPage();
 
-    // The drawer is open on the guest's own dataflow; the example's card
-    // offers Duplicate in its right-click menu.
+    // The drawer is open on the guest's own dataflow; Curio's card offers
+    // Copy to my account in its right-click menu.
     await act(async () => {
       fireEvent.click(getByRole("button", { name: "Duplicate" }));
     });
@@ -169,29 +181,30 @@ describe("a hosted guest's Duplicate", () => {
       fireEvent.contextMenu(card(container, "ex1"));
     });
     await act(async () => {
-      fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Copy to my account" }));
     });
 
     // One note for each, shown as the other sign-in notes are.
     expect(mockShowToast.mock.calls.filter(([, variant]) => variant === "warning")).toEqual([
       [SIGN_IN_TO_DUPLICATE, "warning"],
-      [SIGN_IN_TO_DUPLICATE, "warning"],
+      [SIGN_IN_TO_COPY, "warning"],
     ]);
     expect(mockDuplicate).not.toHaveBeenCalled();
   });
 
   test("is an account's Duplicate as before: it is sent", async () => {
     mockUser = { name: "Ana", is_guest: false };
+    mockList.mockResolvedValue([row("trees", "Street trees"), LISTED[1]]);
     const { container } = await renderPage();
 
     await act(async () => {
-      fireEvent.contextMenu(card(container, "ex1"));
+      fireEvent.contextMenu(card(container, "trees"));
     });
     await act(async () => {
       fireEvent.click(screen.getByRole("menuitem", { name: "Duplicate" }));
     });
 
-    expect(mockDuplicate).toHaveBeenCalledWith("ex1");
+    expect(mockDuplicate).toHaveBeenCalledWith("trees");
     expect(mockShowToast).not.toHaveBeenCalledWith(SIGN_IN_TO_DUPLICATE, "warning");
   });
 });

@@ -117,6 +117,21 @@ def objects_dir(user_key: str, dataset_id: str, *, create: bool = True) -> Path:
     return media_dirs.media_work_root(user_key) / "objects" / dataset_id
 
 
+def cached_for(user_key: str) -> str:
+    """The account whose **Cache files** copied the files that the runs of
+    *user_key* read of its own collections: itself, but on a Curio started
+    without ``--deploy`` the local user for Curio's account, whose dataflows
+    that user's runs make (``node_exec._as_curio``)."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.users.repositories import curio_account
+
+    if not config.CURIO_NO_AUTH or user_key == GUEST_KEY:
+        return user_key
+    curio = curio_account()
+    return GUEST_KEY if curio is not None and str(curio.id) == user_key else user_key
+
+
 def cached_names(user_key: str, dataset_id: str, file_id: str, ext: str) -> tuple[str, ...] | None:
     """Where a collection's cached file is below *user_key*'s media folder,
     as names (``objects``, the collection, the file), when it is there as a

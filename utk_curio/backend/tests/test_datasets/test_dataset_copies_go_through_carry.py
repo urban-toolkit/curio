@@ -43,10 +43,11 @@ Each listed function also names the full-disk cases that fail its write, by
 their ids, or says why none does. The cases are those of the test of each
 action that copies a dataset's files where the store that receives them has
 no room (``ACTIONS`` in ``test_published_derived_files.py``) and of a
-scenario drop's (``FULL_STORE_DROPS`` in ``test_copy_under_spec_lock.py``),
-and each checks that its fault was met. An id that is no case fails here, and
-so does a case no function names: a new caller of a copy comes with the case
-that fills the disk under it, or with its reason.
+scenario drop's (``FULL_STORE_DROPS`` in ``test_copy_under_spec_lock.py``,
+and, of one of Curio's scenarios, ``FULL_MEDIA_DROPS`` in
+``test_curios_scenarios.py``), and each checks that its fault was met. An id
+that is no case fails here, and so does a case no function names: a new caller
+of a copy comes with the case that fills the disk under it, or with its reason.
 
 A listed function says why its copy fails, but its callers decide what the
 account is told. So the lever (:func:`_lever`) follows the callers of each
@@ -202,11 +203,11 @@ SAVED_OUTPUT_CASES = ("save-a-copy-own-account", "save-a-copy-another-account", 
 #: The cases where the runs' folders a dataset's rows name find no room.
 RUNS_FOLDERS_CASES = ("publish-runs-folders", "apply-folder-runs-folders", "save-a-copy-another-account-runs-folders",
                       "save-a-copy-listed-dataset-runs-folders", "save-a-copy-result-runs-folders",
-                      "save-an-editors-result-runs-folders")
+                      "save-an-editors-result-runs-folders", "scenario-drop-runs-folders")
 #: Those of them whose copy tries again where the collections it brings
 #: changed before their locks were taken (``carry.bring``).
 BROUGHT_CASES = ("save-a-copy-another-account-runs-folders", "save-a-copy-result-runs-folders",
-                 "save-an-editors-result-runs-folders")
+                 "save-an-editors-result-runs-folders", "scenario-drop-runs-folders")
 
 #: Carry's own copies.
 CARRY = {
@@ -311,6 +312,17 @@ CALLERS = {
     ("projects/services.py", "_bring_results.bring"): Site(
         {"carry.bring": 1}, "the runs' folders the rows of a copy's results name, into the copy's account",
         ("save-a-copy-result-runs-folders",),
+    ),
+    ("execution/node_exec.py", "_bring_files"): Site(
+        {"carry.bring": 1},
+        "the runs' folders the rows of an editor's result name, into the dataflow's owner's account, and those of a "
+        "result someone who has only the link runs a node on, into theirs",
+        ("save-an-editors-result-runs-folders",),
+    ),
+    ("scenario_catalog/infrastructure/projects.py", "copy_outputs"): Site(
+        {"carry.bring": 1},
+        "what the rows of the saved outputs a drop of a scenario of Curio's copies need, into the account that drops it",
+        ("scenario-drop-runs-folders",),
     ),
 }
 
@@ -615,6 +627,20 @@ REACHED = {
     ("discovery/service.py", "DiscoveryService.start_cache._run"): Reached(
         "catches", ("installer.update_collection",), "a Cache files job, which ends failed in its error's words",
         DOWNLOAD,
+    ),
+    ("execution/node_exec.py", "_bring_what_it_reads"): Reached(
+        "catches", ("node_exec._bring_files",),
+        "the files a result names, before a run on it by someone who has only the dataflow's link or by a hosted "
+        "guest on their copy: where they cannot come, the run goes on, and says which it could not open",
+        "a run's own words for a file its code cannot open, and no answer of a copy: test_derived_files_per_run.py's "
+        "test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account and "
+        "test_an_agents_try_on_a_guests_copy_opens_the_files_of_curios_result have them come",
+    ),
+    ("execution/node_exec.py", "_keep_run_output"): Reached(
+        "catches", ("node_exec._bring_files",),
+        "the files an editor's result names, as his run ends: where they cannot come into the owner's account, the "
+        "result is kept all the same, and her runs on it are given his",
+        ("save-an-editors-result-runs-folders",),
     ),
     ("packages/application/example_downloads.py", "_download_files"): Reached(
         "catches, loops", FETCHES,
@@ -957,11 +983,12 @@ def _sites() -> dict[tuple[str, str], Site]:
 
 def _cases() -> set[str]:
     """The ids of the full-disk cases: of each action that copies a dataset's
-    files, and of a scenario drop."""
+    files, and of a scenario drop, one of Curio's scenarios among them."""
     from utk_curio.backend.tests.test_datasets.test_published_derived_files import ACTIONS
     from utk_curio.backend.tests.test_scenario_catalog.test_copy_under_spec_lock import FULL_STORE_DROPS
+    from utk_curio.backend.tests.test_scenario_catalog.test_curios_scenarios import FULL_MEDIA_DROPS
 
-    return {*ACTIONS, *FULL_STORE_DROPS}
+    return {*ACTIONS, *FULL_STORE_DROPS, *FULL_MEDIA_DROPS}
 
 
 def _case_problems(tables, cases: set[str]) -> list[str]:

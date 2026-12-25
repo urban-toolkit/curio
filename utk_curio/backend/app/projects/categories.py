@@ -357,6 +357,7 @@ class DatasetKinds:
             roots = ([user_datasets_dir(user_key)] if user_key else []) + [catalog_root()]
         self._roots: list[Path] = list(roots)
         self._memo: dict[str, list[dict]] = {}
+        self._held: dict[Path, dict[str, list[Path]]] = {}
 
     @classmethod
     def shipped(cls) -> "DatasetKinds":
@@ -407,18 +408,22 @@ class DatasetKinds:
                 break
         return copies
 
-    @staticmethod
-    def _candidates(root: Path, dataset_id: str) -> Iterable[Path]:
-        if "@" in dataset_id:
-            return [root / dataset_id]
-        if not root.is_dir():
-            return []
-        majors = []
-        for entry in root.glob(f"{dataset_id}@*"):
-            major = entry.name.rsplit("@", 1)[1]
-            if entry.is_dir() and major.isdigit():
-                majors.append((int(major), entry))
-        return [entry for _, entry in sorted(majors, reverse=True)]
+    def _candidates(self, root: Path, dataset_id: str) -> Iterable[Path]:
+        return [root / dataset_id] if "@" in dataset_id else self._majors_in(root).get(dataset_id, ())
+
+    def _majors_in(self, root: Path) -> dict[str, list[Path]]:
+        """``{dataset id: its folders in *root*, the highest major first}``,
+        from one look at *root* for every dataset of a listing."""
+        if root not in self._held:
+            found: dict[str, list[tuple[int, Path]]] = {}
+            for entry in root.iterdir() if root.is_dir() else ():
+                dataset_id, _, major = entry.name.rpartition("@")
+                if dataset_id and major.isdigit() and entry.is_dir():
+                    found.setdefault(dataset_id, []).append((int(major), entry))
+            self._held[root] = {
+                dataset_id: [entry for _, entry in sorted(majors, reverse=True)] for dataset_id, majors in found.items()
+            }
+        return self._held[root]
 
 
 class ManifestLookup:

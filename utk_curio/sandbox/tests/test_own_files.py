@@ -38,6 +38,8 @@ from .test_map_tiles import ZOOM, _placed, _write
 #: a mosaic, by their places in an account's media folder.
 WRITTEN, DOWNLOADED = "kept/0f3a.mask/tree.txt", "objects/imported.trees/ab12.txt"
 TILE = "objects/imported.scenes/a&b.tif"
+#: Where a hosted guest's run wrote WRITTEN, in the guests' media folder.
+BY_A_GUEST = f"visitors/v0a1b/{WRITTEN}"
 
 #: What a cell of the raster of each account holds.
 CELLS = {"7": 90, "8": 200}
@@ -113,12 +115,14 @@ def folder(request, monkeypatch):
 
 # -- a run --------------------------------------------------------------------------
 
-@pytest.mark.parametrize("place", [WRITTEN, DOWNLOADED], ids=["a-file-a-run-wrote", "a-photo-curio-downloaded"])
-def test_a_run_opens_its_own_file_where_an_input_names_another_accounts(folder, place):
+@pytest.mark.parametrize("place, own", [(WRITTEN, WRITTEN), (DOWNLOADED, DOWNLOADED), (BY_A_GUEST, WRITTEN)], ids=[
+    "a-file-a-run-wrote", "a-photo-curio-downloaded", "a-file-a-hosted-guests-run-wrote",
+])
+def test_a_run_opens_its_own_file_where_an_input_names_another_accounts(folder, place, own):
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
     theirs = _held(folder, "7", place)
-    _held(folder, "8", place)
+    _held(folder, "8", own)
     outputs = {kind: (save_to_duckdb(make(theirs), session_id="mine"), path) for kind, (make, path) in NAMING.items()}
 
     for key in ("8", "7"):
@@ -146,13 +150,14 @@ def test_a_run_opens_the_files_of_the_accounts_the_backend_names_with_its_own(fo
     }
 
 
-def test_a_javascript_run_opens_its_own_file_where_an_input_names_another_accounts(folder):
+@pytest.mark.parametrize("place", [WRITTEN, BY_A_GUEST], ids=["an-accounts", "a-hosted-guests"])
+def test_a_javascript_run_opens_its_own_file_where_an_input_names_another_accounts(folder, place):
     """Wherever its input names it, as a Python run does, and for an editor of
     the copy the copy's file. The rest of what it is given is as it was."""
     from utk_curio.sandbox.app import app
     from utk_curio.sandbox.util.parsers import save_to_duckdb
 
-    theirs, own = _held(folder, "7", WRITTEN), _held(folder, "8", WRITTEN)
+    theirs, own = _held(folder, "7", place), _held(folder, "8", WRITTEN)
     outputs = {kind: save_to_duckdb(make(theirs), session_id="mine") for kind, (make, _path) in NAMING.items()}
 
     def given(name, key, **body):
@@ -342,6 +347,50 @@ def test_a_path_moves_only_to_a_file_one_of_the_accounts_holds(tmp_path):
         str(_in(tmp_path, "7", "kept/run/a-folder")),
     ):
         assert own_path(stays, ["8"]) == stays
+
+
+def test_a_file_a_hosted_guests_run_wrote_is_at_its_place_in_an_accounts_own_folder(tmp_path):
+    """The guest's own folder in the guests' media folder is no part of it."""
+    from utk_curio.sandbox.util.own_files import own_path
+
+    theirs = _held(tmp_path, "guest", "visitors/v0a1b/kept/run/tree.png")
+    assert own_path(theirs, ["8"]) == theirs
+    own = _held(tmp_path, "8", "kept/run/tree.png")
+
+    assert own_path(theirs, ["8"]) == own
+    assert own_path(theirs, ["guest"]) == theirs
+
+
+def test_a_run_finds_the_file_of_a_result_that_is_gone_in_its_copy(tmp_path):
+    """One a run with isolation off wrote for its output, as a path in a dict
+    or a table names it: where it is while the original's result is there, then
+    in the result of the run's own account that holds the run's files."""
+    from utk_curio.sandbox.util.own_files import owned
+
+    def result(account, folder, run="1766622000000_ab12cd34"):
+        file = tmp_path / "users" / account / "results" / (folder * 32) / "outputs" / run / "trees" / "elm.txt"
+        file.parent.mkdir(parents=True)
+        file.write_text(f"{account} {folder}", encoding="utf-8")
+        return str(file)
+
+    original, copy, _anothers = result("7", "a"), result("8", "b"), result("9", "c")
+    _another_run = result("8", "d", run="1766622000000_ffffffff")
+
+    def reads(value) -> str:
+        with open(value, encoding="utf-8") as file:
+            return file.read()
+
+    def given() -> list:
+        named = {"file": original, "files": [original], "table": pd.DataFrame({"path": [original, None]})}
+        [value] = owned({"input_0": named}, ["8"]).values()
+        return [value["file"], *value["files"], value["table"]["path"][0]]
+
+    assert given() == [original] * 3
+    os.remove(original)
+    assert given() == [copy] * 3 and reads(copy) == "8 b"
+    assert owned([original], ["6"]) == [original], "a run was given the file of an account that is not its own"
+    os.remove(copy)
+    assert given() == [original] * 3
 
 
 def test_a_javascript_nodes_inputs_are_looked_into_only_where_they_name_a_file_of_another_account():

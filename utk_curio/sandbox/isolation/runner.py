@@ -426,27 +426,26 @@ def execute_isolated(
         # The id the output is stored as, chosen first: the file a text
         # output names leaves the scratch directory for the folder named
         # after it (util/output_files.py).
-        art_id = _make_id()
-        output_files.keep_named_file(
-            descriptor, scratch_dir, manifest["outputFiles"], art_id, exec_uid=run_uid,
-        )
+        art_id, made_in = _make_id(), output_session or session_id
         try:
+            output_files.keep_named_file(
+                descriptor, scratch_dir, manifest["outputFiles"], art_id, exec_uid=run_uid, session=made_in,
+            )
             art_id = _persist_output(
-                descriptor, node_type=node_type, session_id=output_session or session_id,
-                exec_uid=run_uid, art_id=art_id,
+                descriptor, node_type=node_type, session_id=made_in, exec_uid=run_uid, art_id=art_id,
             )
         except TableNotWritten as unwritten:
             # The store could not keep the output now (parsers.ArtifactKeep,
             # codec.NOT_KEPT_NOW): the run fails in its words, as in
             # process, with what the node printed.
-            output_files.forget_run_output(art_id)
+            output_files.forget_run_output(art_id, made_in)
             return {
                 "stdout": manifest["stdout"],
                 "stderr": str(unwritten),
                 "output": {"path": "", "dataType": "str"},
             }
         except BaseException:
-            output_files.forget_run_output(art_id)
+            output_files.forget_run_output(art_id, made_in)
             raise
         return {
             "stdout": manifest["stdout"],

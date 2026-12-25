@@ -56,6 +56,8 @@ from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import (  # noq
     _copy_of,
     _digests,
     _in_the_dataflow,
+    _key_of,
+    _node,
     _play,
     app,
     example,
@@ -165,8 +167,9 @@ def _with_a_loader(example: str, *dataset_ids: str) -> None:
     their copy of the example, so each copy starts from it."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
+    key = _key_of(example)
     code = "".join(f'd{i} = curio_load_data("{d}")\n' for i, d in enumerate(dataset_ids)) + "return d0\n"
-    with dataflow_docs.writing(GUEST_KEY, example, dataflow_docs.by_curio(GUEST_KEY, "test")) as spec:
+    with dataflow_docs.writing(key, example, dataflow_docs.by_curio(key, "test")) as spec:
         dataflow = spec["dataflow"]
         dataflow["nodes"] = [*dataflow["nodes"], _loader(code), {
             "id": "after", "type": COMPUTATION, "content": "return input_0\n",
@@ -405,8 +408,9 @@ FRAME_MS = 500
 
 def _a_video_every_guest_sees(client, monkeypatch, source: str) -> tuple[str, str, bytes]:
     """The collection of *source*'s survey row (:func:`_a_video`), added to
-    the guest account with sign-in off, as the ``example`` fixture saves the
-    example: no visitor added it, so every hosted guest reads it."""
+    the guest account with sign-in off, as a local user of this Curio added it
+    before its start with ``--deploy``: no visitor added it, so every hosted
+    guest reads it."""
     from utk_curio.backend.app.projects import visitor_copies
 
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
@@ -483,10 +487,13 @@ def _derives_in_a_job(app, token: str, example: str, collection: str, clip: str,
     return _written(handed, collection, clip, frame)
 
 
-def _original(client, token: str, collection: str, file_id: str, *, kept: str | None = None):
+def _original(client, token: str, collection: str, file_id: str, *, kept: str | None = None,
+              dataflow: str | None = None):
     """*file_id* of *collection*, the file itself, as the visitor signed in
-    as *token* reads it; *kept* is the folder of the run that derived it."""
-    query = {"variant": "original", **({"kept": kept} if kept else {})}
+    as *token* reads it, through the dataflow *dataflow* its canvas shows when
+    one is named; *kept* is the folder of the run that derived it."""
+    named = {"kept": kept, "dataflowId": dataflow}
+    query = {"variant": "original", **{name: value for name, value in named.items() if value}}
     return client.get(f"/api/datasets/{collection}/media/{file_id}", query_string=query,
                       headers=auth_headers(token))
 
@@ -659,20 +666,34 @@ def test_without_deploy_what_the_local_guests_nodes_derive_is_the_accounts(
     client, example, example_storage, sandbox, monkeypatch,
 ):
     """Without ``--deploy`` the shared guest is the one local user: what its
-    nodes derive is written in a run's folder of the account's media folder,
-    as an account's is, whatever sign-in plays them, and read by any."""
+    nodes derive, in a dataflow of its own, or in a node it changed of an
+    example, which Curio's account owns, is written in a run's folder of the
+    account's media folder, as an account's is, whatever sign-in plays them,
+    and read by any. What a node of an example derives as the example stores it
+    is Curio's, as its result is (``node_exec._as_curio``): it is in Curio's
+    media folder, and read by any through the example."""
     from pathlib import Path
 
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.tests._support.curio_account import curios_key
     from utk_curio.sandbox.util.collections import kept_of
 
     workers_finish_first(monkeypatch)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
     collection, clip = _a_video(client, VISITOR_A, example_storage)[:2]
-    frame = _a_frame((200, 30, 30))
-    row = _derives_in_a_play(client, sandbox, VISITOR_A, example, collection, clip, frame)
+    created = client.post("/api/projects", data=json.dumps({
+        "name": "Mine", "spec": {"dataflow": {"name": "Mine", "nodes": [_node("a")], "edges": []}}, "outputs": [],
+    }), headers=auth_headers(VISITOR_A))
+    assert created.status_code == 201, created.get_data(as_text=True)
+    frame, changed = _a_frame((200, 30, 30)), _content("a") + "\n# mine now"
+    for dataflow, content, key, through in (
+        (created.get_json()["id"], None, GUEST_KEY, None),
+        (example, changed, GUEST_KEY, None),
+        (example, None, curios_key(), example),
+    ):
+        row = _derives_in_a_play(client, sandbox, VISITOR_A, dataflow, collection, clip, frame, content=content)
 
-    sent = sandbox["runs"]["a"]["media_dir"]
-    assert kept_of(sent) and Path(sent).parent.parent == media_dirs.media_work_root(GUEST_KEY), sent
-    read = _original(client, VISITOR_B, collection, row["file_id"], kept=_run_of(row))
-    assert (read.status_code, read.data == frame) == (200, True), read.status_code
+        sent = sandbox["runs"]["a"]["media_dir"]
+        assert kept_of(sent) and Path(sent).parent.parent == media_dirs.media_work_root(key), sent
+        read = _original(client, VISITOR_B, collection, row["file_id"], kept=_run_of(row), dataflow=through)
+        assert (read.status_code, read.data == frame) == (200, True), read.status_code

@@ -1,6 +1,6 @@
 # Scenario Catalog
 
-The Scenario Catalog lists the **scenarios** saved in your projects, across every project you have. A scenario is a named selection of a dataflow's nodes, made on the canvas (see [Scenarios](USAGE.md#scenarios)). The catalog shows what each one reads, what it changes and what it produces, with the results its project saved.
+The Scenario Catalog lists the **scenarios** saved in your projects, across every project you have, and in the dataflows that ship with Curio. A scenario is a named selection of a dataflow's nodes, made on the canvas (see [Scenarios](USAGE.md#scenarios)). The catalog shows what each one reads, what it changes and what it produces, with the results its project saved.
 
 Curio has seven catalogs: the [Node Catalog](NODE-CATALOG.md) holds the nodes you drop on the canvas, the [Data Catalog](DATA-CATALOG.md) the datasets they read, the [Model Catalog](MODEL-CATALOG.md) the models they run, the [Agent Catalog](AGENT-CATALOG.md) the assistants you attach to them, the [Skill Catalog](SKILL-CATALOG.md) the skills those assistants read, the [Discovery Catalog](DISCOVERY-CATALOG.md) the portals, storage, services and models you take datasets and models from, and the Scenario Catalog the scenarios saved in your projects.
 
@@ -48,7 +48,7 @@ A set is renamed with the pencil beside its name in the **In project** tab. A na
 
 ### What ships with Curio
 
-No scenario ships with Curio. The catalog lists the scenarios in your own projects and in the examples seeded into your account.
+Some of the dataflows that ship with Curio hold scenarios, and the catalog lists them beside those of your projects. The dataflows are Curio's own: read their scenarios, and drag them into dataflows of yours. To change or run one, copy its dataflow to your account first.
 
 ### Storage layers
 
@@ -128,6 +128,7 @@ A drop is refused, and nothing is added, when:
 
 - the dataflow holds that scenario already; the message says so;
 - a node feeding it has no saved output and cannot run on the server: only the browser runs it (an Autark compute node, for one), you are a guest on a hosted Curio, or Curio runs with `--no-project`. Run the scenario in its project, then drag it again;
+- on a Curio with accounts, a node feeding it has no saved output in one of Curio's dataflows, which only Curio runs. Copy that dataflow to your account, run the scenario there, then drag it from there;
 - its nodes need a package, a dataset or a model your account does not have, or a package your account cannot add; the message names it.
 
 ---

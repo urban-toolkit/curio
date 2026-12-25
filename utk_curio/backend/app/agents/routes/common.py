@@ -48,7 +48,8 @@ class Dataflow:
     role: str
     #: Its owner by name, as what waits for the owner says.
     owner_name: str
-    #: Whether its owner is a guest, for the LLM configuration that answers.
+    #: Whether a guest drives them on their own, for the LLM configuration
+    #: that answers.
     guest: bool
     #: Whether the agents' work may write :attr:`project_id`. Not while it is
     #: the dataflow a hosted guest's own copy will copy, before the copy is
@@ -64,44 +65,52 @@ class Dataflow:
         return self.role == access.EDITOR
 
 
+#: What a hosted guest is told whose agents have no copy of the dataflow to
+#: work on, as when it cannot be written now.
+NOT_COPIED = "Your own copy of this dataflow could not be made; try again in a moment."
+
+
 def _dataflow(project_id: str, *, make: bool = True) -> Dataflow:
     """The dataflow *project_id* names, for the request's account to drive
-    its agents: its owner, a hosted guest on the examples the guest account
-    owns among them, or an editor the owner invited (``access.agents_role``).
-    Anyone else is refused with a 403, a hosted guest on another account's
-    dataflow among them, and a dataflow that does not exist is not found. A
-    hosted guest's agents work on its own copy of the dataflow, made when
-    *make* and there is none: a route that writes makes it, one that only
-    reads does not, and reads the dataflow itself, which it may not write
-    (:attr:`Dataflow.writable`). A hosted guest's own new dataflow, which has
-    no row, is its own (``visitor_copies.own_new``), and not found for anyone
-    else."""
+    its agents: its owner, or an editor the owner invited
+    (``access.agents_role``), and a hosted guest on a dataflow every guest
+    opens, one of Curio's (``visitor_copies.every_guest_opens``). Anyone else
+    is refused with a 403, a hosted guest on another account's dataflow among
+    them, and a dataflow that does not exist is not found. A hosted guest's
+    agents work on its own copy of the dataflow, the guests' account's, made
+    when *make* and there is none: a route that writes makes it, and is
+    refused where it cannot be made; one that only reads does not, and reads
+    the dataflow itself, which it may not write (:attr:`Dataflow.writable`). A
+    hosted guest's own new dataflow, which has no row, is its own
+    (``visitor_copies.own_new``), and not found for anyone else."""
     project = db.session.get(Project, project_id)
     if project is None:
-        own = visitor_copies.own_new(g.user, project_id)
-        if own is None:
+        project = visitor_copies.own_new(g.user, project_id)
+        if project is None:
             raise NotFoundError(f"Project {project_id} not found")
-        account = own.owner
-        return Dataflow(
-            project_id=own.id,
-            key=_owner_user_dir_key(own),
-            role=access.OWNER,
-            owner_name=(account.name or account.username) if account is not None else "the owner",
-            guest=True,
-        )
+        return _driven(project, access.OWNER, guest=True)
+    if visitor_copies.copies_for(g.user) and visitor_copies.every_guest_opens(project):
+        copy = visitor_copies.own_copy(g.user, project, make=make)
+        if copy is None and make:
+            raise AgentServiceError(NOT_COPIED, 409)
+        return _driven(copy or project, access.OWNER, guest=True, writable=copy is not None)
     role = access.agents_role(g.user, project)
     if role not in access.EDIT_ROLES:
-        raise AgentServiceError(access.AGENTS_WATCHER_REFUSAL, 403)
-    owner = project.owner
-    worked_on = visitor_copies.for_request(g.user, project_id, make=make)
-    own = visitor_copies.own_copy_id(g.user, project)
+        raise AgentServiceError(access.watcher_refusal(project, access.AGENTS_WATCHER_REFUSAL), 403)
+    return _driven(project, role, guest=bool(getattr(project.owner, "is_guest", False)))
+
+
+def _driven(row, role: str, *, guest: bool, writable: bool = True) -> Dataflow:
+    """*row*, a dataflow's or a hosted guest's copy read as one, as
+    :func:`_dataflow` answers it."""
+    owner = row.owner
     return Dataflow(
-        project_id=worked_on,
-        key=_owner_user_dir_key(project),
+        project_id=row.id,
+        key=_owner_user_dir_key(row),
         role=role,
         owner_name=(owner.name or owner.username) if owner is not None else "the owner",
-        guest=bool(getattr(owner, "is_guest", False)),
-        writable=own is None or worked_on == own,
+        guest=guest,
+        writable=writable,
     )
 
 

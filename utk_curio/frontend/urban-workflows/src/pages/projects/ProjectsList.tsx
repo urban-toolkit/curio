@@ -6,6 +6,7 @@ import { GUEST_KEPT_LABEL, GUEST_KEPT_TOOLTIP } from "../../components/apiSettin
 import { hostedGuestSignInNote, useHostedGuest } from "../../components/apiSettings/useHostedGuest";
 import { projectsApi, ProjectSummary } from "../../api/projectsApi";
 import { useToastContext } from "../../providers/ToastProvider";
+import { useUserContext } from "../../providers/UserProvider";
 import { projectActions, type ProjectActionId } from "./projectActions";
 import { notebookToTrill } from "../../NotebookConvertor";
 import DataflowThumbnail from "../../components/DataflowThumbnail";
@@ -36,7 +37,6 @@ import { mayPassAgain } from "../../utils/authApi";
 import { reportHandledError } from "../../utils/clientErrorReporter";
 import {
   FACET_SECTIONS,
-  OWNER_YOURS,
   allCategoryValues,
   facetEntries,
   facetValues,
@@ -84,6 +84,13 @@ function edgeCount(project: ProjectSummary): number {
   return project.graph_preview?.edges.length ?? 0;
 }
 
+/** Whether Curio's own account owns *project*, one of the dataflows it ships. */
+function isCurios(project: ProjectSummary): boolean {
+  return project.owner === "curio";
+}
+
+const HOW_TO_KEEP_A_CHANGE = "You can open and run it. To keep a change, copy it to your account.";
+
 /** The mark of a hosted guest's own new dataflow, which the server keeps
  *  until it starts again; its tooltip says only an account saves one. */
 function KeptForTheVisit({ className }: { className: string }) {
@@ -92,6 +99,14 @@ function KeptForTheVisit({ className }: { className: string }) {
       {GUEST_KEPT_LABEL}
     </span>
   );
+}
+
+/** A card's line under its title: what the dataflow is, and, of one's own, when
+ *  it was last opened. One of Curio's has no such date: everyone opens it. */
+function cardSub(project: ProjectSummary): string | null {
+  if (isCurios(project)) return project.description;
+  const opened = project.last_opened_at ? " · " + new Date(project.last_opened_at).toLocaleDateString() : "";
+  return (project.description || "Rev " + project.spec_revision) + opened;
 }
 
 /** What a card shows: where it came from and what it is about. */
@@ -108,7 +123,7 @@ function categoryInfoRows(project: ProjectSummary) {
   const source = facetValues(project.categories, "source");
   rows.push({ label: "Source", value: source[0] ?? "Your dataflow" });
   for (const { key, label } of FACET_SECTIONS) {
-    if (key === "source" || key === "tags") continue;
+    if (key === "owner" || key === "source" || key === "tags") continue;
     const values = facetValues(project.categories, key);
     if (values.length) rows.push({ label, value: values.join(", ") });
   }
@@ -118,6 +133,7 @@ function categoryInfoRows(project: ProjectSummary) {
 const ProjectsList: React.FC = () => {
   const navigate = useNavigate();
   const { showToast } = useToastContext();
+  const { user } = useUserContext();
   const hostedGuest = useHostedGuest();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [listState, setListState] = useState<ListState>({ status: "loading" });
@@ -214,19 +230,25 @@ const ProjectsList: React.FC = () => {
 
   // "All dataflows" clears every section, so its count is everything searched.
   const allCount = searched.length;
-  const yoursCount = useMemo(
-    () => facetEntries(searched, "owner", selection)[0]?.count ?? 0,
-    [searched, selection],
-  );
-  const railSections = useMemo(
-    () =>
-      FACET_SECTIONS.map((section) => ({
-        ...section,
-        entries: facetEntries(searched, section.key, selection),
-      })).filter((section) => section.entries.length > 0),
-    [searched, selection],
-  );
+  // Whose dataflows there are to see: Curio's, where it ships some, and the
+  // account's, which keep their rows with nothing in them.
+  const curioShips = useMemo(() => projects.some(isCurios), [projects]);
+  const account = user?.name || user?.username;
+  const railSections = useMemo(() => {
+    const users = [
+      ...(curioShips ? [{ value: "curio", label: "Curio" }] : []),
+      { value: "you", label: account ? `${account} (you)` : "You" },
+    ];
+    return FACET_SECTIONS.map(({ key, label }) => {
+      const entries = facetEntries(searched, key, selection);
+      if (key !== "owner") return { key, label, entries: entries.map((entry) => ({ ...entry, label: entry.value })) };
+      const count = (value: string) => entries.find((entry) => entry.value === value)?.count ?? 0;
+      return { key, label, keepsEmpty: true, entries: users.map((row) => ({ ...row, count: count(row.value) })) };
+    });
+  }, [searched, selection, curioShips, account]);
   const filtering = Object.keys(selection).length > 0;
+  // An account with no dataflow of its own yet, asking for its own.
+  const noneOfTheirOwn = selection.owner === "you" && curioShips && projects.every(isCurios);
 
   // Mirrors the catalog browse pages: the first item is selected so the detail
   // drawer arrives populated instead of empty.
@@ -280,9 +302,9 @@ const ProjectsList: React.FC = () => {
   };
 
   const handleDuplicate = async (project: ProjectSummary) => {
-    // A hosted guest saves no dataflow: its Duplicate, of an example or of
-    // its own dataflow kept for the visit, is refused here, before anything
-    // is sent, as its Save a copy is on the canvas.
+    // A hosted guest saves no dataflow: its Duplicate of one of its own, kept
+    // for the visit, is refused here, before anything is sent, as its Save a
+    // copy is on the canvas.
     if (hostedGuest) {
       showToast(hostedGuestSignInNote("duplicate dataflows"), "warning");
       return;
@@ -295,6 +317,32 @@ const ProjectsList: React.FC = () => {
       failed: "Duplicate failed",
     });
     if (copy) loadProjects();
+  };
+
+  // Whether the page still shows, for a copy that takes a while to be made.
+  const shown = useRef(false);
+  useEffect(() => {
+    shown.current = true;
+    return () => {
+      shown.current = false;
+    };
+  }, []);
+
+  /** Copy one of Curio's dataflows into the account, and open the copy. */
+  const handleCopy = async (project: ProjectSummary) => {
+    if (busyId === project.id) return;
+    if (hostedGuest) {
+      showToast(hostedGuestSignInNote("copy dataflows"), "warning");
+      return;
+    }
+    setBusyId(project.id);
+    const copy = await copyDataflow(() => projectsApi.duplicate(project.id), showToast, {
+      made: `Copied "${project.name}" to your account`,
+      failed: "Could not copy the dataflow to your account",
+    });
+    setBusyId(null);
+    // A page left meanwhile stays where it went: the gallery lists the copy.
+    if (copy && shown.current) openProject(copy.id);
   };
 
   const performDelete = async (project: ProjectSummary) => {
@@ -323,6 +371,9 @@ const ProjectsList: React.FC = () => {
     switch (id) {
       case "open":
         openProject(project.id);
+        return;
+      case "copy":
+        void handleCopy(project);
         return;
       case "rename":
         handleRename(project);
@@ -405,9 +456,9 @@ const ProjectsList: React.FC = () => {
       </GlobalPageHeader>
 
       <div className={joined(browseStyles.page, drawerSlotOpen && browseStyles.pageWithDrawer)}>
-        {/* The catalogs' rail, with the sections the owner chose. Its source,
-            tags and data types are computed by the server; city, topic and
-            complexity are what each dataflow says it is. */}
+        {/* The catalogs' rail, with the sections the owner chose. Whose each
+            dataflow is, its source, tags and data types come from the server;
+            city, topic and complexity are what each dataflow says it is. */}
         <CatalogRail
           ariaLabel="Filter dataflows"
           all={{
@@ -416,19 +467,10 @@ const ProjectsList: React.FC = () => {
             active: !filtering,
             onClick: () => setSelection({}),
           }}
-          scope={{
-            label: "Your dataflows",
-            count: yoursCount,
-            active: selection.owner === OWNER_YOURS,
-            onClick: () => toggleFacet("owner", OWNER_YOURS),
-          }}
           sections={railSections.map((section) => ({
-            key: section.key,
-            label: section.label,
+            ...section,
             entries: section.entries.map((entry) => ({
-              value: entry.value,
-              label: entry.value,
-              count: entry.count,
+              ...entry,
               active: selection[section.key] === entry.value,
               onClick: () => toggleFacet(section.key, entry.value),
             })),
@@ -441,7 +483,9 @@ const ProjectsList: React.FC = () => {
             iconTitle="Dataflows"
             title="Projects"
             count={filtered.length}
-            intro="Your projects. Open one to keep working on it, or start a new one."
+            intro={listState.status === "loading" || curioShips
+              ? "Your dataflows and Curio's. Open one to see its results, or start a new one."
+              : "Your dataflows. Open one to keep working on it, or start a new one."}
             viewTools={
               <>
                 <select
@@ -512,7 +556,24 @@ const ProjectsList: React.FC = () => {
             </div>
           ) : null}
 
-          {filtered.length === 0 ? (
+          {noneOfTheirOwn ? (
+            <div className={joined(browseStyles.empty, styles.noneOfYourOwn)}>
+              <h2>You have no dataflows of your own yet</h2>
+              <p>
+                Open one of Curio's to see how it works. Copy it to your account to change it and keep your changes.
+              </p>
+              <button
+                type="button"
+                className={browseStyles.primaryHeaderButton}
+                onClick={() => {
+                  setSelection({ owner: "curio" });
+                  setSearch("");
+                }}
+              >
+                See Curio's dataflows
+              </button>
+            </div>
+          ) : filtered.length === 0 ? (
             // Only a list that answered can say there is nothing: before then
             // the page is loading, and a failed one says so above.
             listState.status === "ready" || projects.length > 0 ? (
@@ -566,6 +627,8 @@ const ProjectsList: React.FC = () => {
                         badge={
                           p.kept_for_visit ? (
                             <KeptForTheVisit className={browseStyles.stripBadgePopular} />
+                          ) : isCurios(p) ? (
+                            <span className={joined(browseStyles.stripBadgePopular, styles.curiosBadge)}>By Curio</span>
                           ) : (
                             <span className={browseStyles.stripBadgePopular}>
                               Rev {p.spec_revision}
@@ -576,12 +639,7 @@ const ProjectsList: React.FC = () => {
                     </div>
                     <div className={styles.cardBody}>
                       <span className={styles.cardTitle}>{p.name}</span>
-                      <span className={styles.cardSub}>
-                        {p.description || "Rev " + p.spec_revision}
-                        {p.last_opened_at
-                          ? " · " + new Date(p.last_opened_at).toLocaleDateString()
-                          : ""}
-                      </span>
+                      <span className={styles.cardSub}>{cardSub(p)}</span>
                       {cardChips(p).length > 0 ? (
                         <span className={styles.cardTags}>
                           {cardChips(p).map((value) => (
@@ -617,9 +675,12 @@ const ProjectsList: React.FC = () => {
               badges={
                 <>
                   {selected.kept_for_visit ? <KeptForTheVisit className={browseStyles.drawerCategoryBadge} /> : null}
-                  <span className={browseStyles.drawerCategoryBadge}>
-                    Rev {selected.spec_revision}
-                  </span>
+                  <span className={browseStyles.drawerCategoryBadge}>{isCurios(selected) ? "By Curio" : "Yours"}</span>
+                  {isCurios(selected) ? null : (
+                    <span className={browseStyles.drawerCategoryBadge}>
+                      Rev {selected.spec_revision}
+                    </span>
+                  )}
                 </>
               }
               subtitle={selected.slug}
@@ -630,12 +691,20 @@ const ProjectsList: React.FC = () => {
               }
               metaRight={catalogRelativeTime(selected.updated_at)}
               fresh={catalogIsFresh(selected.updated_at)}
-              description={selected.description}
+              description={
+                isCurios(selected)
+                  ? joined(selected.description || undefined, HOW_TO_KEEP_A_CHANGE)
+                  : selected.description
+              }
               infoLabel="Dataflow info"
               infoRows={[
                 ...categoryInfoRows(selected),
-                { label: "Revision", value: selected.spec_revision },
-                { label: "Last opened", value: catalogRelativeTime(selected.last_opened_at) },
+                ...(isCurios(selected)
+                  ? []
+                  : [
+                      { label: "Revision", value: selected.spec_revision },
+                      { label: "Last opened", value: catalogRelativeTime(selected.last_opened_at) },
+                    ]),
                 { label: "Updated", value: formatDate(selected.updated_at) },
                 { label: "Created", value: formatDate(selected.created_at) },
               ]}
@@ -655,7 +724,7 @@ const ProjectsList: React.FC = () => {
                 // what may be done to a project again (#221). "Open" is the
                 // primary action above, so it is dropped here.
                 <div className={styles.detailButtonRow}>
-                  {projectActions({ isExample: selected.is_example, keptForVisit: selected.kept_for_visit })
+                  {projectActions({ ownedByCurio: isCurios(selected), keptForVisit: selected.kept_for_visit })
                     .filter((action) => action.id !== "open")
                     .map((action) => (
                       <button
@@ -689,7 +758,7 @@ const ProjectsList: React.FC = () => {
           y={contextMenu.y}
           ariaLabel="Dataflow actions"
           items={projectActions({
-            isExample: contextMenu.project.is_example,
+            ownedByCurio: isCurios(contextMenu.project),
             keptForVisit: contextMenu.project.kept_for_visit,
           })}
           onSelect={(id) =>

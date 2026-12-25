@@ -1,4 +1,5 @@
-"""Resolve node output names, which are artifact ids, to the store's files."""
+"""Resolve node output names, which are artifact ids, to the files that hold
+them: an account's own, in the folder of its result, or the store's."""
 
 from __future__ import annotations
 
@@ -22,14 +23,15 @@ def _launch_dir() -> Path:
     return Path(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd())).resolve()
 
 
-def _resolve_duckdb_artifact_path(art_id: str) -> Path | None:
-    """Map a bare DuckDB artifact id to a readable file (parquet path or raster source)."""
+def _resolve_duckdb_artifact_path(art_id: str, session_id: str | None) -> Path | None:
+    """Map a bare artifact id to a readable file (parquet path or raster
+    source), as the row *session_id* names says (``sandbox_artifacts.artifact_row``)."""
     # Through the sandbox, not by opening the DuckDB file: it has a single
     # writer, and this read used to lose to a node execution and report the
     # artifact as missing.
     from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
 
-    row = sandbox_artifacts.artifact_row(art_id)
+    row = sandbox_artifacts.artifact_row(art_id, session_id)
     if not row:
         return None
 
@@ -69,6 +71,7 @@ def _resolve_duckdb_artifact_path(art_id: str) -> Path | None:
 
 def resolve_shared_output_path(
     filename: str,
+    session_id: str | None,
     *,
     data_type: str | None = None,
 ) -> Path | None:
@@ -80,9 +83,10 @@ def resolve_shared_output_path(
     output dir and streamed back to the client. Containment is also asserted on
     the resolved path as a second line of defence.
 
-    Only an artifact id names an output: the store's file, or the file its
-    row names. Nothing at the top of the shared data directory is one. A run
-    writes no file there, and a saved output is the store's file linked into
+    Only an artifact id names an output: the file in the result *session_id*
+    names (``runs/kept.session_of``), the store's file, or the file its row
+    names. Nothing at the top of the shared data directory is one. A run
+    writes no file there, and a saved output is the output's file linked into
     the Data Catalog.
     """
     if not filename or not str(filename).strip():
@@ -94,20 +98,22 @@ def resolve_shared_output_path(
 
     # The store's database shares this directory, and its rows name every
     # session that ran a node: no output is ever called that.
+    from utk_curio.common.kept_sessions import account_of, results_folder
     from utk_curio.sandbox.util.db import is_store_file
 
     if is_store_file(name) or "." in name:
         return None
 
-    shared = _shared_data_dir()
-    artifact_parquet = shared / "artifacts" / f"{name}.parquet"
-    if artifact_parquet.is_file() and is_within(artifact_parquet, shared):
-        return artifact_parquet
+    folders = [_shared_data_dir(), _launch_dir()]
+    if account_of(session_id) is not None:
+        folders.append(results_folder(session_id))  # outside both under ``--state-dir``
+    else:
+        artifact_parquet = folders[0] / "artifacts" / f"{name}.parquet"
+        if artifact_parquet.is_file() and is_within(artifact_parquet, folders[0]):
+            return artifact_parquet
 
-    duckdb_path = _resolve_duckdb_artifact_path(name)
-    if duckdb_path is not None and (
-        is_within(duckdb_path, shared) or is_within(duckdb_path, _launch_dir())
-    ):
+    duckdb_path = _resolve_duckdb_artifact_path(name, session_id)
+    if duckdb_path is not None and any(is_within(duckdb_path, folder) for folder in folders):
         return duckdb_path
 
     return None

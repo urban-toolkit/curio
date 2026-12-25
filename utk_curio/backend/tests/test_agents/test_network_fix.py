@@ -34,6 +34,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from utk_curio.backend.tests._support.curio_account import curios_key, hosted_guests, signed_in_as_curio
 from utk_curio.backend.tests.test_agents._map_networks import editor_code
 from utk_curio.backend.tests.test_agents.test_editors_drive_agents import _account
 from utk_curio.backend.tests.test_agents.test_network_check import (  # noqa: F401 - sandbox and script are fixtures
@@ -166,24 +167,21 @@ def flow(client, db, user_and_token, tmp_curio, sandbox):  # noqa: F811 - the fi
 
 @pytest.fixture()
 def example(client, db, tmp_curio, sandbox, monkeypatch):  # noqa: F811 - the fixture
-    """The same dataflow as an example of the shared guest account's, saved
-    as the local guest saves one, with sign-in off, and two hosted guests
-    signed in to that account. ``guest`` has the agent on their copy of it."""
+    """The same dataflow as an example, which Curio's account owns, and two
+    hosted guests signed in to the shared guest account. ``guest`` has the
+    agent on their copy of it. *key* is the guests' store's, which holds the
+    copies, and *curio* Curio's, which holds the example."""
     from utk_curio.backend import config
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
-    from utk_curio.backend.app.users.models import User, UserSession
 
-    account = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(account)
-    db.session.flush()
     tokens = {who: f"network-fixes-{who}" for who in ("guest", "other")}
-    db.session.add_all(UserSession(user_id=account.id, token=token) for token in tokens.values())
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    pid = _dataflow(client, tokens["guest"], _nodes(), EDGES)
+    account = hosted_guests(*tokens.values())
+    _curio, curios_token = signed_in_as_curio()
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    pid = _dataflow(client, curios_token, _nodes(), EDGES)
     attached = _attached(client, account, tokens["guest"], pid)
-    return SimpleNamespace(pid=pid, key=GUEST_KEY, sandbox=sandbox, att=attached["attachmentId"], tokens=tokens)
+    return SimpleNamespace(pid=pid, key=GUEST_KEY, curio=curios_key(), sandbox=sandbox,
+                           att=attached["attachmentId"], tokens=tokens)
 
 
 def _asking(flow, who="alice") -> dict:
@@ -1471,7 +1469,7 @@ def test_a_hosted_guest_mends_the_network_of_their_own_copy_alone(client, db, ex
     [card] = [part for part in body["content"] if part["type"] == "change"]
     assert card["network"] == CASES["fixed"]["network"]
     assert "Network Fixer, snap end" in _opened(client, example, "guest")["content"]
-    shipped = next(node for node in storage.read_spec(example.key, example.pid)["dataflow"]["nodes"] if node["id"] == "edit-1")
+    shipped = next(node for node in storage.read_spec(example.curio, example.pid)["dataflow"]["nodes"] if node["id"] == "edit-1")
     assert _opened(client, example, "other")["content"] == shipped["content"] == editor_code(key="segment_id")
     assert _undo(client, example, card, who="other").status_code == 404
     assert _undo(client, example, card, who="guest").get_json()["status"] == "undone"

@@ -594,33 +594,32 @@ def test_a_loaded_file_and_a_duplicate_keep_the_history_and_a_watchers_copy_star
 
 
 def test_an_example_put_back_to_its_shipped_copy_keeps_no_history(app, db, tmp_curio):
-    """The shared guest's examples are put back to their shipped copies at
-    every start: one saved with a history comes back with none, whether its
+    """Curio's dataflows are put back to their shipped copies at
+    every start: one changed and saved with a history comes back with none,
+    whether its
     history is in its logs or still inside a spec file saved before them."""
     from utk_curio.backend.app.projects import seed
-    from utk_curio.backend.app.users.models import User
-    from utk_curio.backend.config import CURIO_SHARED_GUEST_USERNAME
+    from utk_curio.backend.tests._support.curio_account import curio_account
 
-    guest = User(username=CURIO_SHARED_GUEST_USERNAME, name="Guest", is_guest=True)
-    db.session.add(guest)
-    db.session.commit()
+    curio = curio_account()
     example = next(entry for entry in seed.shipped_dataflows() if entry.path.name == SMALL_EXAMPLE.name)
-    project_id = seed._example_id(example.key, guest)
-    user_key = _user_dir_key(guest)
-    assert seed.seed_example_projects(guest, only_keys=[example.key]) == 1
+    project_id = seed._example_id(example.key)
+    user_key = _user_dir_key(curio)
+    assert seed.seed_example_projects(curio, only_keys=[example.key]) == 1
     shipped = storage.read_spec(user_key, project_id)
 
     saved = _with_history(shipped)
+    saved["dataflow"] = {**saved["dataflow"], "nodes": saved["dataflow"]["nodes"][:1]}
     storage.write_spec(user_key, project_id, saved)
     _assert_split(storage.project_dir(user_key, project_id), saved)
-    assert seed.seed_example_projects(guest, only_keys=[example.key]) == 1
+    assert seed.seed_example_projects(curio, only_keys=[example.key]) == 1
     back = storage.read_spec(user_key, project_id)
     assert [key for key in HISTORY if key in back] == [], "the example came back with its old history"
     assert back == shipped
 
     folder = storage.project_dir(user_key, project_id)
     (folder / "spec.trill.json").write_text(json.dumps(saved, indent=2), encoding="utf-8")
-    assert seed.seed_example_projects(guest, only_keys=[example.key]) == 1
+    assert seed.seed_example_projects(curio, only_keys=[example.key]) == 1
     back = storage.read_spec(user_key, project_id)
     assert [key for key in HISTORY if key in back] == [], "the example came back with the history its file held"
     assert back == shipped

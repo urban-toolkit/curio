@@ -1,11 +1,14 @@
-"""The Scenario Catalog (#662): every scenario in the account's projects.
+"""The Scenario Catalog (#662): every scenario in the account's projects, and
+in those Curio ships, which its own account owns (``projects/seed.py``).
 
 Scenarios live in projects, so the catalog has no storage of its own. A
 listing reads the project summaries, which carry each project's scenarios
 and the set each is in; a scenario's details read its project's spec for
-its parts (``domain/parts.py``), and the Data Catalog for the outputs the
-project saved. Editing a project changes its scenarios here; deleting it
-takes them away.
+its parts (``domain/parts.py``), and the Data Catalog of the project's owner
+for the outputs the project saved. Editing a project changes its scenarios
+here; deleting it takes them away. A scenario of Curio's is dragged into one
+of the account's own projects as any is, with the outputs Curio saved, and
+none is dragged into one of Curio's.
 """
 from __future__ import annotations
 
@@ -22,6 +25,7 @@ from utk_curio.backend.app.scenario_catalog.domain.parts import (
 from utk_curio.backend.app.scenario_catalog.infrastructure import projects
 from utk_curio.backend.app.scenario_catalog.infrastructure import requirements as needs
 from utk_curio.backend.app.scenario_catalog.infrastructure import runs as server_runs
+from utk_curio.backend.app.users.capabilities import runs_as_curio
 
 #: A node id a drop may give a copy: what the canvas makes (a uuid), and the
 #: ids hand-written dataflows use.
@@ -102,7 +106,7 @@ class ScenarioCatalogService:
             project = {
                 "id": summary.id,
                 "name": summary.name,
-                "isExample": summary.is_example,
+                "isExample": projects.is_curios(summary),
                 "updatedAt": summary.updated_at,
             }
             for scenario in summary.scenarios:
@@ -115,9 +119,11 @@ class ScenarioCatalogService:
             ]
         return {"items": items}
 
-    def _project(self, project_id: str) -> tuple[Any, dict, bool]:
+    def _project(self, project_id: str, *, own: bool = False) -> tuple[Any, dict, bool]:
+        """A project the catalog lists, or, with *own*, one of the account's
+        own, which a scenario is dragged into."""
         try:
-            return projects.owned_project(self.user, project_id)
+            return (projects.owned_project if own else projects.listed_project)(self.user, project_id)
         except projects.ProjectNotFound:
             raise ScenarioCatalogError(f"Project {project_id} not found", 404) from None
 
@@ -136,12 +142,14 @@ class ScenarioCatalogService:
             raise ScenarioCatalogError(f"{row.name} has no scenario {scenario_id}", 404)
         return row, spec, is_example, scenario
 
-    def _entries(self, project_id: str, spec: dict):
+    def _entries(self, row, spec: dict):
         """A function from a node id to its entry: the node, with the outputs
-        its project saved for it, or with no output line (*saves* false)."""
+        its project, *row*, saved for it, or with no output line (*saves*
+        false)."""
+        project_id = row.id
         nodes, edges = spec_nodes_and_edges(spec)
         by_id = {n["id"]: n for n in nodes}
-        outputs = projects.saved_outputs(self.user, project_id)
+        outputs = projects.saved_outputs(row.owner, project_id)
         packages = self._packages()
 
         def entry(node_id: str, saves: bool = True) -> dict[str, Any]:
@@ -178,9 +186,9 @@ class ScenarioCatalogService:
         parts = scenario_parts(next(s for s in kept if s["id"] == scenario_id), nodes, edges, kept)
         boundary = set(parts["boundary"])
         last = set(parts["last"])
-        entry, _by_id = self._entries(project_id, spec)
+        entry, _by_id = self._entries(row, spec)
         return {
-            **scenario_row(scenario, self._project_of(row, is_example), projects.graph_preview(self.user, spec)),
+            **scenario_row(scenario, self._project_of(row, is_example), projects.graph_preview(row.owner, spec)),
             "context": [entry(i, saves=i in boundary) for i in parts["context"]],
             "levers": [entry(i, saves=i in last) for i in parts["nodes"]],
             "outcomes": [entry(i) for i in parts["outcomes"]],
@@ -193,7 +201,9 @@ class ScenarioCatalogService:
         of its set holds *present* already (ids of its project's scenarios of
         that set), the context nodes a run on the server makes first in its
         project (``toRun``), and why it cannot be, if it cannot (``problems``).
-        Changes nothing."""
+        On a Curio with accounts nobody but Curio runs one of its projects, so
+        a context node it saved no output of is a problem there. Changes
+        nothing."""
         return self._plan(project_id, scenario_id, target_id, present)[0]
 
     def _plan(
@@ -201,7 +211,7 @@ class ScenarioCatalogService:
     ) -> tuple[dict[str, Any], Any, dict, Any]:
         if not isinstance(present, (list, tuple)) or not all(isinstance(i, str) for i in present):
             raise ScenarioCatalogError("present must list the ids of scenarios")
-        row, spec, _is_example = self._project(project_id)
+        row, spec, is_example = self._project(project_id)
         kept, sets = kept_scenarios(spec)
         by_id = {s["id"]: s for s in kept}
         scenario = by_id.get(scenario_id)
@@ -215,15 +225,15 @@ class ScenarioCatalogService:
         # Those still in its set, each once: one deleted since, or moved to
         # another set, is no longer what the copy joins.
         held = [by_id[i] for i in dict.fromkeys(present) if i in by_id and by_id[i].get("set", "") == set_id]
-        target_row, target_spec, _ = self._project(target_id)
+        target_row, target_spec, _ = self._project(target_id, own=True)
         nodes, edges = spec_nodes_and_edges(spec)
         nodes_by_id = {n["id"]: n for n in nodes}
         # The nodes are named as their headers name them in their project.
-        labels = projects.template_labels(self.user, project_id)
+        labels = projects.template_labels(row.owner, project_id)
         plan = copy_plan(scenario, held, kept, nodes, edges, self._packages(), labels)
         # What the scenario's project saved, read at once under its spec lock,
         # before anything else, so a save of it is waited for (#941).
-        saved = projects.saved_outputs_of(self.user, project_id, spec, [
+        saved = projects.saved_outputs_of(row.owner, project_id, spec, [
             entry["source"]["nodeId"]
             for entry in plan["context"]
             if entry.get("source") is not None
@@ -251,10 +261,16 @@ class ScenarioCatalogService:
             # where the account's runs go to the server and the server can run
             # the node and every node it reads from.
             unsaved = f'"{name}" reads {entry["label"]}, which has no saved output in {row.name}'
+            if is_example and not runs_as_curio(self.user, row.owner):
+                problems.append(
+                    f"{unsaved}, one of Curio's dataflows: copy that dataflow to your account and run the "
+                    "scenario there, then drag it again."
+                )
+                continue
             if runs_refused is not None:
                 problems.append(f"{unsaved}: run the scenario there and save the project, then drag it again.")
                 continue
-            blocker = server_runs.browser_node(self.user, project_id, nodes, edges, source["nodeId"])
+            blocker = server_runs.browser_node(row.owner, project_id, nodes, edges, source["nodeId"])
             if blocker is not None:
                 problems.append(
                     f"{unsaved}, and {node_label(blocker, labels)} runs only in the browser: "
@@ -286,7 +302,8 @@ class ScenarioCatalogService:
             else:
                 packages.append(dir_name)
 
-        for node_type, dir_name in needs.package_dirs(ukey, project_id, needed["types"]).items():
+        source_key = projects.user_key(row.owner)
+        for node_type, dir_name in needs.package_dirs(source_key, project_id, needed["types"]).items():
             if dir_name is None:
                 problems.append(f'"{name}" needs the package of {node_type}, which is not in your Node Catalog.')
             else:
@@ -365,7 +382,7 @@ class ScenarioCatalogService:
 
         try:
             copied = projects.copy_outputs(
-                self.user, project_id, spec, copies, target_id=target_id, target_name=target_row.name,
+                self.user, row, spec, copies, target_id=target_id, target_name=target_row.name,
             )
         except projects.OutputGone as gone:
             raise ScenarioCatalogError(f"The saved output of {gone.node_id} in {row.name} is gone.", 409) from None

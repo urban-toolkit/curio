@@ -109,6 +109,13 @@ class TestTheGateNeedsBothFactors:
         monkeypatch.setattr(testing_routes, "_is_testing", lambda: False)
         assert _post(client, path, {"username": "alice"}).status_code == 404
 
+    @pytest.mark.parametrize("path", ["/api/testing/output-session", "/api/testing/output-file"])
+    def test_every_read_of_an_output_is_gated(self, client, monkeypatch, path):
+        """In the guard's words, not in those of an output that is not there."""
+        monkeypatch.setattr(testing_routes, "_is_testing", lambda: False)
+        refused = client.get(path, query_string={"name": "1793066425227_ce535399"})
+        assert (refused.status_code, refused.get_json()) == (404, {"error": "not found"})
+
 
 class TestOnlyATestRigRegistersTheRoutes:
     """``create_app`` registers ``testing_bp`` and ``every_process.internal_bp``

@@ -69,8 +69,9 @@ def media_dir_for(user_key: str | None, *, kept: str | None = None) -> str | Non
     their request or on a thread of its own (``visitor_copies.media_visitor``),
     has its folder in that guest's own, which the media route reads for that
     guest alone: a step of their own copy's or own new dataflow's dashboard
-    among them. An example's dashboard's step serves none: its folder is the
-    account's, and its kept output serves every visitor."""
+    among them. A step of any other dashboard serves none: its folder is that
+    of the dataflow's owner, Curio's account for an example, and its kept
+    output serves every visitor."""
     if not user_key:
         return None
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
@@ -95,10 +96,12 @@ def visitors_run(user_key: str | None, *, dataflow_id: str | None = None, viewer
     (``isolation/accounts.py``'s ``VISITORS``), apart from the shared guest
     account (:func:`visitor_field`): every run under that
     account on a Curio started with ``--deploy``, whoever it serves, but the
-    steps of an example's own dashboard (*viewers_step*, of a dataflow
-    *dataflow_id* that is neither a hosted guest's copy nor their own new
-    dataflow, ``visitor_copies.is_copy``), which run the example's code for
-    every visitor as the account. A run of any other account is its own."""
+    steps of the dashboard of a dataflow the account itself owns
+    (*viewers_step*, of a dataflow *dataflow_id* that is neither a hosted
+    guest's copy nor their own new dataflow, ``visitor_copies.is_copy``),
+    which run that dataflow's code for every visitor as the account. A run of
+    any other account is its own, a step of an example's dashboard among them,
+    which is Curio's."""
     from utk_curio.backend import config
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
 

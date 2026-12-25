@@ -90,13 +90,22 @@ def test_an_accounts_load_names_no_copy(client, db, user_and_token, monkeypatch)
 
 
 def test_the_local_guests_load_names_no_copy(client, example, monkeypatch):
-    """Without sign-in the shared guest is the one local user, whose example
-    is its own dataflow: no copy is made of it, so none is named."""
+    """Without sign-in the shared guest is the one local user, who works on
+    their own dataflows as any account does: no copy is made of one, so none
+    is named. An example they open by its link, as any account does, and
+    that answer names none either."""
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    created = client.post("/api/projects", data=json.dumps({
+        "name": "Mine", "spec": {"dataflow": {"name": "Mine", "nodes": [_node("a")], "edges": []}}, "outputs": [],
+    }), headers=auth_headers(VISITOR_A))
+    assert created.status_code == 201, created.get_data(as_text=True)
 
-    answer = _answer(client, VISITOR_A, example, results="last")
+    answer = _answer(client, VISITOR_A, created.get_json()["id"], results="last")
 
     assert "copy_id" in answer and answer["copy_id"] is None, answer.get("copy_id")
+    unowned = client.get(f"/api/projects/{example}", headers=auth_headers(VISITOR_A))
+    assert unowned.status_code == 404, unowned.get_data(as_text=True)
+    assert _answer(client, VISITOR_A, f"{example}/shared", results="last").get("copy_id") is None
 
 
 def test_a_hosted_guests_load_of_its_own_new_dataflow_names_no_copy(client, example):

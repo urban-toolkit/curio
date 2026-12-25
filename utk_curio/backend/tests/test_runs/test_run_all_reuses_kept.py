@@ -41,6 +41,8 @@ dataflow's link among them.
 - an editor's key holds the owner's packages: once she installs one, his
   next Run All runs every node, while his reopen still shows his results;
 - a reused step counts no node run and adds no runtime journal entry;
+- a run that computes a node looks each output it reads up once, and one that
+  reuses it, never;
 - the key a step looks up is the key its run kept, for a node that reads a
   dataset, a layer group or a collection, a JavaScript node and an Autark
   node that only loads data; a collection's loader runs again once files of it
@@ -88,6 +90,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, hold_own_package
+from utk_curio.backend.tests._support.result_copies import copied_by_name
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
@@ -128,8 +131,9 @@ class _Reply:
 class Sandbox:
     """Answers each ``/exec`` and ``/execJs`` with a new artifact named after
     the node and its turn, the store's name of that run's output, which is all
-    its session made. An Autark node's load answers a layer list. A node whose
-    code says ``# derive`` first writes a file in the run's folder
+    its session made, and a copy of a result holds the same, unless that
+    session was forgotten. An Autark node's load answers a layer list. A node
+    whose code says ``# derive`` first writes a file in the run's folder
     (``media_dir``). Every node run is kept, in order (:meth:`sent`)."""
 
     def __init__(self):
@@ -177,6 +181,9 @@ class Sandbox:
         return _Reply({"stdout": [f"ran {node}"], "stderr": "", "output": {"path": made, "dataType": data_type}})
 
     def sessions(self, method, path, **kwargs):
+        if path.endswith("/copy"):
+            with self.lock:
+                return _Reply(copied_by_name(kwargs["data"], gone=self.forgotten))
         named = json.loads(kwargs["data"])["sessionIds"]
         if path.endswith("/describe"):
             with self.lock:
@@ -918,6 +925,30 @@ def test_a_reused_step_counts_no_node_run_and_adds_no_journal_entry(client, user
     assert seqs() == before, "a reused step added a runtime journal entry"
 
 
+def test_a_node_that_computes_has_each_output_it_reads_looked_up_once(client, user_and_token, sandbox, monkeypatch):
+    """The one entry says where it is, whether it holds several outputs and
+    what made it: a Run All of many small nodes waits on the database no more
+    than that, and one that reuses them all looks none up."""
+    from utk_curio.backend.app.runs import kept
+
+    _user, token = user_and_token
+    project_id = _create(client, token, *_chain())
+    looked_up, entry_of = [], kept.dataflow_entry
+
+    def dataflow_entry(project_id, name, member=None):
+        looked_up.append((name, member))
+        return entry_of(project_id, name, member)
+
+    monkeypatch.setattr(kept, "dataflow_entry", dataflow_entry)
+    made = _outputs(_run(client, token, project_id))
+    assert looked_up == [(made["load"], kept.OWNER_ONLY), (made["draw"], kept.OWNER_ONLY)]
+    looked_up.clear()
+
+    _run(client, token, project_id)
+
+    assert sandbox.sent() == list(CHAIN) and looked_up == []
+
+
 # ---------------------------------------------------------------------------
 # The key a step looks up is the key its run kept
 # ---------------------------------------------------------------------------
@@ -1189,13 +1220,13 @@ def _each_account_runs_as_its_own(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize("derives", [True, False], ids=["it-names-one", "it-names-none"])
-def test_a_run_by_the_link_computes_a_node_whose_result_names_files_closed_to_it(
+def test_a_run_by_the_link_uses_a_result_whatever_files_its_rows_name(
     client, people, sandbox, monkeypatch, derives,
 ):
-    """guard: where each account's node code runs as a system account of its
-    own, dave's runs open no file that alice's derived. The nodes below would
-    read a result whose rows name one, so his run computes it. The same node
-    whose result names no such file is answered with it."""
+    """Also where each account's node code runs as a system account of its
+    own, whose runs open no file that alice's derived: a node dave changed
+    below it gets them in his own account
+    (``test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account``)."""
     _each_account_runs_as_its_own(monkeypatch)
     body = "# derive\nreturn 1" if derives else "return 1"
     project_id = _alices(client, people, [_node("a", body)])
@@ -1204,12 +1235,8 @@ def test_a_run_by_the_link_computes_a_node_whose_result_names_files_closed_to_it
 
     his = _post(client, people.tokens["dave"], project_id, reuse=True, code=posted)
 
-    if derives:
-        assert sandbox.sent() == ["a", "a"] and not his.get("reused"), his
-        assert his["output"]["path"] != made
-    else:
-        assert sandbox.sent() == ["a"] and his.get("reused"), his
-        assert his["output"]["path"] == made
+    assert sandbox.sent() == ["a"] and his.get("reused"), his
+    assert his["output"]["path"] == made
 
 
 def test_a_run_by_the_link_computes_a_node_whose_input_holds_its_value(client, people, sandbox):

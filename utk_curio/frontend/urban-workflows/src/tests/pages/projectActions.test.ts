@@ -7,9 +7,9 @@
  * offered both to everything. The same project was told two different things
  * about what could be done to it.
  *
- * Archive itself was then removed (#261), so there is no per-project state left
- * that could make the two surfaces disagree — but the single source is what
- * keeps them honest, and these cases guard it.
+ * Archive itself was then removed (#261). What is left is whose the project is,
+ * and whether it is kept for a guest's visit: the single source is what keeps
+ * the two surfaces honest about both, and these cases guard it.
  */
 import { projectActions } from "../../pages/projects/projectActions";
 
@@ -27,37 +27,25 @@ describe("projectActions", () => {
   });
 
   test("a project the user made offers five actions", () => {
-    // No Archive. The one piece of state left subtracts Delete from a seeded
-    // example; nothing adds an action, so the two surfaces still cannot show
-    // different sets for the same project.
+    // No Archive, and no copy to the account it is in already.
     expect(ids()).toEqual(["open", "rename", "categories", "duplicate", "delete"]);
   });
 
-  test("a seeded example offers no Delete", () => {
-    // What Curio put in the list is the user's to open, rename and edit, but
-    // not to remove - the rule the Data Catalog has applied to shared-catalog
-    // datasets all along. And there is no way back from it: since #270 a
-    // deleted example is never seeded again.
-    expect(projectActions({ isExample: true }).map((a) => a.id)).toEqual([
-      "open",
-      "rename",
-      "categories",
-      "duplicate",
+  test("one of Curio's offers Open dataflow and Copy to my account, and nothing that changes it", () => {
+    // Curio's own account owns it: everyone opens it, and keeps a change on a
+    // copy of theirs. The server refuses the rest, for the callers that never
+    // see this list.
+    expect(projectActions({ ownedByCurio: true })).toEqual([
+      { id: "open", label: "Open dataflow" },
+      { id: "copy", label: "Copy to my account" },
     ]);
   });
 
-  test("an example loses nothing else", () => {
-    // Only the way out is withheld. An example is still fully usable.
-    const example = projectActions({ isExample: true }).map((a) => a.id);
-    for (const id of ["open", "rename", "categories", "duplicate"]) {
-      expect(example).toContain(id);
-    }
-  });
-
   test("an unset flag reads as an ordinary project", () => {
-    // Older responses carry no `is_example`, and must not silently lose Delete.
+    // An answer that names no owner must not silently lose Delete.
     expect(projectActions({}).map((a) => a.id)).toEqual(ids());
-    expect(projectActions({ isExample: undefined }).map((a) => a.id)).toEqual(ids());
+    expect(projectActions({ ownedByCurio: undefined }).map((a) => a.id)).toEqual(ids());
+    expect(projectActions({ ownedByCurio: false }).map((a) => a.id)).toEqual(ids());
   });
 
   test("delete is marked destructive", () => {
@@ -85,7 +73,7 @@ describe("projectActions", () => {
   });
 
   test("every action has a label", () => {
-    for (const action of projectActions()) {
+    for (const action of [...projectActions(), ...projectActions({ ownedByCurio: true })]) {
       expect(action.label.trim()).not.toBe("");
     }
   });

@@ -338,14 +338,15 @@ def create_app(config_class=config_class, *, startup_work=None):
         from utk_curio.backend.app.datasets.install.media_grants import start_opening_saved_outputs
         start_opening_saved_outputs(app)
 
-    # A run an earlier start left going was cut off when it stopped.
-    with app.app_context():
-        try:
-            from utk_curio.backend.app.runs.service import interrupt_runs_of_other_processes
+        # A run an earlier start left going was cut off when it stopped. An app
+        # made beside a Curio that is up (``cli/examples.py``) leaves its runs.
+        with app.app_context():
+            try:
+                from utk_curio.backend.app.runs.service import interrupt_runs_of_other_processes
 
-            interrupt_runs_of_other_processes()
-        except Exception:  # noqa: BLE001 - before the migration that makes the tables
-            db.session.rollback()
+                interrupt_runs_of_other_processes()
+            except Exception:  # noqa: BLE001 - before the migration that makes the tables
+                db.session.rollback()
 
     # Every backend serves Socket.IO: the collaboration room and each open
     # dataflow's Yjs doc travel over it.

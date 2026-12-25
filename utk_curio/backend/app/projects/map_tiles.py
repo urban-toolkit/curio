@@ -228,11 +228,12 @@ class Reader:
     guest: Optional[str] = None
 
     @classmethod
-    def owner_of(cls, dataflow_id: str) -> "Reader":
-        """The owner of the dataflow *dataflow_id*, reading through it."""
+    def owner_of(cls, dataflow_id: str, guest: Optional[str] = None) -> "Reader":
+        """The owner of the dataflow *dataflow_id*, reading through it, for
+        the hosted guest *guest* names, if any."""
         from utk_curio.backend.app.projects.models import Project
 
-        return cls(db.session.get(Project, dataflow_id).user_id, dataflow_id)
+        return cls(db.session.get(Project, dataflow_id).user_id, dataflow_id, guest)
 
     def files(self, ids: list) -> Files:
         """The collections *ids* as this reader reads them. A photo of map
@@ -344,7 +345,10 @@ def on_a_canvas(user, project_id: str, asked: Asked, *, sign_in: Optional[str]) 
     any other table those the dataflow lists, put there by her, since an
     editor's run and their own may write any id in one. She is told as they
     are of an editor's collection that she does not read
-    (:class:`NotTheirs`). None while the source is prepared."""
+    (:class:`NotTheirs`). A hosted guest's own copy is the guests' account's:
+    its tables, and those of the guest's other runs, open what the guest reads
+    and nothing as the owner of the dataflow it copies, whose code did not make
+    them. None while the source is prepared."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
     from utk_curio.backend.app.projects import access
@@ -362,8 +366,9 @@ def on_a_canvas(user, project_id: str, asked: Asked, *, sign_in: Optional[str]) 
     reader = Reader(user.id, project_id if edits else None, guest)
     account = output_reads.reader_account(user, project_id, read)
     owner = services._owner_user_dir_key(project) if project is not None else None
-    owns_it = project is None or project.user_id == user.id
-    an_editors = read.made_by not in (None, owner)
+    a_guests = guest is not None and visitor_copies.every_guest_opens(project) and read.made_by in (None, GUEST_KEY)
+    owns_it = project is None or project.user_id == user.id or a_guests
+    an_editors = not a_guests and read.made_by not in (None, owner)
     try:
         return _an_accounts(opening, reader, page, account=account, whole=not owns_it or an_editors)
     except NotTheirs as named:
@@ -371,7 +376,10 @@ def on_a_canvas(user, project_id: str, asked: Asked, *, sign_in: Optional[str]) 
             owner, project_id, spec=dataflow_docs.read(owner, project_id),
         ):
             raise
-    return _an_accounts(opening, Reader.owner_of(project_id), page, account=account, whole=False)
+    # A link on the path of a guest's copy, which is no dataflow of hers, names
+    # the guest, so its tiles read her own store alone (:func:`_still_reads`).
+    owners = Reader.owner_of(project_id, guest if page.dataflow != project_id else None)
+    return _an_accounts(opening, owners, page, account=account, whole=False)
 
 
 def on_an_unsaved_canvas(user, asked: Asked, *, sign_in: Optional[str]) -> Optional[dict]:

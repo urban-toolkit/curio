@@ -146,6 +146,15 @@ _close_pending: bool = False
 # next write.
 _writer_process: bool = False
 
+
+def keeps_outputs() -> None:
+    """Note that this process is the sandbox, as its first open of the store to
+    write does: it kept a result of an account's, which opens no store
+    (``parsers.ArtifactKeep``)."""
+    global _writer_process
+    _writer_process = True
+
+
 # DuckDB's Python client is explicit that concurrent work needs a cursor per
 # thread: several threads sharing one connection object share its transaction
 # state, and a statement can then run inside a transaction another thread

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import distinct, func
+from sqlalchemy import distinct, func, true
 
 from utk_curio.backend.extensions import db
 
@@ -40,8 +40,12 @@ def _now_naive() -> datetime:
 
 def accounts() -> dict:
     from utk_curio.backend.app.users.models import AuthAttempt, User, UserSession
+    from utk_curio.backend.app.users.repositories import curio_account
 
-    total = db.session.query(func.count(User.id)).scalar() or 0
+    # Curio's own account is no person's (users/services.ensure_curio_account).
+    curio = curio_account()
+    a_persons = User.id != curio.id if curio is not None else true()
+    total = db.session.query(func.count(User.id)).filter(a_persons).scalar() or 0
     guest = (
         db.session.query(func.count(User.id))
         .filter(User.is_guest.is_(True))
@@ -49,7 +53,7 @@ def accounts() -> dict:
     ) or 0
     created_24h = (
         db.session.query(func.count(User.id))
-        .filter(User.created_at >= _cutoff(hours=24))
+        .filter(a_persons, User.created_at >= _cutoff(hours=24))
         .scalar()
     ) or 0
 

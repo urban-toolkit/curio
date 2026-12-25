@@ -20,8 +20,10 @@ the server's Yjs doc, which tabs sync with the ``yjs`` event
 
 A join takes the same ``room_role``, which the room's list shows, and a change
 to the editors reaches the room at once (``roles.py``). A join is refused for
-a dataflow that does not exist. A hosted guest's join to a dataflow the guest
-account owns (an example every hosted guest opens) is its join to the room of
+a dataflow that does not exist, and for one of Curio's to whoever only watches
+it (``access.joins_room``): everyone has those open, and nobody works on one
+with others. A hosted guest's join to a dataflow every hosted guest opens, one
+of Curio's among them, is its join to the room of
 its own copy of it (``visitor_copies.room_for``), which it owns: the join
 answers with the copy's id (``projectId``), which every later event of the
 socket names. In a start of several backend processes that room is kept by
@@ -69,6 +71,8 @@ READ_ONLY_REFUSAL = (
 #: What a hosted guest's join to a dataflow a guest owns that is not its own
 #: copy of it is answered with: another guest's copy.
 GUEST_OWNED_REFUSAL = "A guest edits only its own copy of this dataflow."
+#: What a join to one of Curio's dataflows is answered with, but Curio's own.
+CURIO_OWNED_REFUSAL = "This is Curio's dataflow. Copy it to your account to work on it with others."
 
 
 def _valid_project_id(value) -> bool:
@@ -77,7 +81,7 @@ def _valid_project_id(value) -> bool:
 
 def _sign_in(sess: dict) -> Optional[str]:
     """The token of a guest socket's sign-in, which names its own copy of a
-    dataflow its account owns (``visitor_copies.copy_id``): read from the
+    dataflow every guest opens (``visitor_copies.copy_id``): read from the
     session row its handshake signed in with, never kept beside the socket.
     ``None`` for an account's socket."""
     if not sess.get("is_guest") or sess.get("token_session_id") is None:
@@ -219,6 +223,7 @@ def register(sio):
     @sio.on("join_session", namespace=ns)
     def _join(payload):
         from utk_curio.backend.app.projects import access, visitor_copies
+        from utk_curio.backend.app.users.capabilities import is_curio
 
         sess, _room, err = _gated(payload, require_room=False)
         if err:
@@ -230,7 +235,7 @@ def register(sio):
         if project is None:
             return {"ok": False, "error": "unknown_project"}
         account = _account(sess)
-        # A hosted guest on a dataflow its account owns joins its own copy's room.
+        # A hosted guest on a dataflow every guest opens joins its own copy's room.
         project = visitor_copies.room_for(account, project, account.sign_in) or project
         # The room, its presence and its locks are kept by the process that
         # owns the dataflow whose room it is alone: a hosted guest's copy's
@@ -243,6 +248,8 @@ def register(sio):
             # A guest's new dataflow is its own: to anyone else, it is none.
             if isinstance(project, visitor_copies.Copy) and project.new:
                 return {"ok": False, "error": "unknown_project"}
+            if is_curio(project.owner):
+                return {"ok": False, "error": "curio_owned", "message": CURIO_OWNED_REFUSAL}
             return {"ok": False, "error": "guest_owned", "message": GUEST_OWNED_REFUSAL}
         role = access.room_role(account, project)
         project_id = project.id

@@ -21,7 +21,8 @@ session, so a play or a save installs it as a run's output is installed.
   of the canvas before that save; a play whose save cannot read its rows now
   saves nothing, and the saved output keeps its record and its files;
 - a play's files go with its kept output, and an invited editor's from his
-  own media folder, with his kept output and with the dataflow;
+  own media folder and from the owner's, where his result went too, with his
+  kept output and with the dataflow;
 - a kept output that hands on a saved output's rows keeps their files once
   the saved output goes, until it goes too; while the saved output's record
   cannot be read, a play that hands its rows on keeps no output, and its
@@ -31,11 +32,12 @@ session, so a play or a save installs it as a run's output is installed.
   the owner's and an invited editor's, by the media route and by the
   player's signed link, also while a saved output's record cannot be read,
   and its dashboard's page, with no sign-in, by the links it is given;
-  through no dataflow, each account reads its own alone;
+  through no dataflow, each account reads what it holds alone;
 - where each account's node code runs as a system account of its own, a run
-  of the owner's or of an editor's opens the files another's result names,
-  and one of someone who has only the link does not, so theirs makes such a
-  result anew;
+  of an editor's opens the files the owner's result names, a run of hers finds
+  those of an editor's result in her own account, and whoever has only the link,
+  and a hosted guest on a dataflow of Curio's, uses such a result too: the files
+  it names come into their account before a run of theirs on it;
 - Save a copy into another account brings the files its outputs name, those
   it saved and those its runs kept, an editor's copy and a copy by someone
   who has only the link alike; and the owner's save of an editor's result
@@ -58,13 +60,17 @@ from urllib.parse import parse_qs, urlparse
 
 import pytest
 
+from utk_curio.backend.tests._support.result_copies import copied_here
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
 
 CODE = "curio.builtin/python-computation"
 #: The committed street survey: three photos and a video, in a folder of the repo.
 SURVEY = "data.curio.storage-survey"
 COLOURS = {"red": (200, 30, 30), "blue": (30, 30, 200)}
-TOKENS = {"bob": "bob-token-for-derived-files", "carol": "carol-token-for-derived-files"}
+TOKENS = {
+    "bob": "bob-token-for-derived-files", "carol": "carol-token-for-derived-files",
+    "guest": "a-hosted-guests-token-for-derived-files",
+}
 REPO = Path(__file__).resolve().parents[4]
 
 
@@ -156,6 +162,8 @@ def sandbox(monkeypatch, survey):
         return _Reply({"stdout": [], "stderr": "", "output": {"path": made, "dataType": "dataframe"}})
 
     def sessions(method, path, **kwargs):
+        if path.endswith("/copy"):
+            return _Reply(copied_here(kwargs["data"]))
         named = json.loads(kwargs["data"])["sessionIds"]
         if path.endswith("/describe"):
             return _Reply({"sessions": {s: {"bytes": 10, "ids": [state.made.get(s, "")]} for s in named}})
@@ -419,7 +427,17 @@ def test_a_plays_files_go_with_its_kept_output(client, user_and_token, sandbox):
     assert _reads(client, token, last["image_url"], "blue"), "the node's last result lost its overlay"
 
 
+def _in_the_account_of(person, drawn: Path, by) -> Path:
+    """Where *person*'s account holds the file *drawn*, which a run of *by*'s
+    derived in his own."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    his, theirs = (media_dirs.media_work_root(str(each.id)) for each in (by, person))
+    return theirs / drawn.relative_to(his)
+
+
 def test_an_editors_files_go_from_his_media_folder_with_his_kept_output(client, people, sandbox):
+    """And from alice's, where they came with his result."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import KeptStepOutput
@@ -430,24 +448,28 @@ def test_an_editors_files_go_from_his_media_folder_with_his_kept_output(client, 
     assert entry.made_by == kept.account_private(people.bob.id), entry.made_by
     drawn = Path(row["path"])
     assert drawn.is_relative_to(media_dirs.media_work_root(str(people.bob.id))), drawn
+    hers = _in_the_account_of(people.alice, drawn, people.bob)
+    assert hers.read_bytes() == _png(COLOURS["red"]), "bob's overlay did not come into alice's account"
     made_at = entry.created_at
     last = Path(_play(client, sandbox, people.tokens["bob"], project_id, "blue").row["path"])
 
     assert kept.prune(now=made_at + timedelta(days=kept.KEPT_DAYS + 1)) == 1
 
-    assert not drawn.exists(), "bob's overlay outlived his kept output"
-    assert last.read_bytes() == _png(COLOURS["blue"]), "bob's last result lost its overlay"
+    assert not drawn.exists() and not hers.exists(), "bob's overlay outlived his kept output"
+    for held in (last, _in_the_account_of(people.alice, last, people.bob)):
+        assert held.read_bytes() == _png(COLOURS["blue"]), "bob's last result lost its overlay"
 
 
 def test_an_editors_files_go_from_his_media_folder_with_the_dataflow(client, people, sandbox):
     project_id = _alices(client, people)
     drawn = Path(_play(client, sandbox, people.tokens["bob"], project_id, "red").row["path"])
-    assert drawn.is_file()
+    hers = _in_the_account_of(people.alice, drawn, people.bob)
+    assert drawn.is_file() and hers.is_file()
 
     resp = client.delete(f"/api/projects/{project_id}", headers=auth_headers(people.tokens["alice"]))
     assert resp.status_code in (200, 204), resp.get_data(as_text=True)
 
-    assert not drawn.exists(), "bob's overlay outlived the dataflow"
+    assert not drawn.exists() and not hers.exists(), "bob's overlay outlived the dataflow"
 
 
 def _hand_on(client, token, project_id, artifact):
@@ -717,8 +739,8 @@ def test_whoever_opens_the_dataflow_reads_the_files_its_results_name_through_it(
     invited, draws the red overlay on her dataflow. alice, bob and carol, who
     has only the link, read it through the dataflow, as their canvases ask
     for it: by the media route, and by the signed link the player asks for.
-    Through no dataflow it is its runner's alone, and through another
-    dataflow too."""
+    Through no dataflow, and through another, only whose account holds it does:
+    its runner's, and hers, where bob's result went."""
     project_id = _alices(client, people)
     another = create_project(client, people.tokens["carol"], name="Another dataflow")
     row = _play(client, sandbox, people.tokens[ran], project_id, "red", save=ran == "alice").row
@@ -735,7 +757,7 @@ def test_whoever_opens_the_dataflow_reads_the_files_its_results_name_through_it(
         played = client.get(f"{link.get_json()['url']}?variant=original")
         assert (played.status_code, played.data == _png(COLOURS["red"])) == (200, True), (who, played.status_code)
         alone = _read(client, token, row["image_url"]).status_code
-        assert alone == (200 if who == ran else 404), (who, alone)
+        assert alone == (200 if who in ("alice", ran) else 404), (who, alone)
     assert _read(client, people.tokens["carol"], f"{row['image_url']}&dataflowId={another}").status_code == 404
 
 
@@ -776,7 +798,7 @@ def test_a_dashboards_card_shows_the_files_of_an_editors_result(client, people, 
 
 
 @pytest.mark.parametrize("drew, runs, named, opened", [
-    ("bob", "alice", ["bob"], ["bob"]),
+    ("bob", "alice", [], []),
     ("alice", "bob", ["alice"], ["alice"]),
     ("alice", "alice", [], []),
     ("bob", "bob", ["alice"], []),
@@ -788,13 +810,14 @@ def test_a_members_run_is_given_the_files_of_another_members_result(
     client, people, sandbox, monkeypatch, drew, runs, named, opened,
 ):
     """guard, the owner's rule: where each account's node code runs as a
-    system account of its own, a run of alice's or of bob's, whom she
-    invited, over a row the other's run derived has that run's folder opened
-    before it starts and names the other's account, as
-    ``test_isolation_accounts_grants.py`` reads the file. Over its runner's
-    own row it opens nothing, nor does a run of carol's, who has only the
-    link. bob's runs name alice's account whatever they read, for her
-    packages."""
+    system account of its own, a run of bob's, whom alice invited, over a row
+    her run derived has that run's folder opened before it starts and names
+    her account, as ``test_isolation_accounts_grants.py`` reads the file. Over
+    a row its runner's own account holds the file of it opens nothing: one it
+    derived itself, one bob's run derived for alice, or one carol, who has only
+    the link, reads. bob's runs name alice's account whatever they read, for
+    her packages."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.tests._support import folder_links
 
     keys = {who: str(getattr(people, who).id) for who in ("alice", "bob")}
@@ -804,19 +827,18 @@ def test_a_members_run_is_given_the_files_of_another_members_result(
         drawn = _play(client, sandbox, people.tokens[drew], project_id, "red")
         did.clear()
         _hand_on(client, people.tokens[runs], project_id, drawn.artifact)
+        folder = _kept_of(drawn.row["image_url"])
+        holds = media_dirs.holders([str(getattr(people, runs).id), *(keys[who] for who in opened)], [folder])
 
-    folder = _kept_of(drawn.row["image_url"])
     assert did == [*(("opened", keys[who], [folder]) for who in opened), ("ran for", [keys[who] for who in named])]
+    assert holds, "no account the run was given holds the file its input names"
 
 
 @pytest.mark.parametrize("apart", [True, False], ids=["each-account-apart", "all-accounts-as-one"])
-def test_a_run_by_the_link_draws_files_of_its_own_where_it_may_not_open_the_owners(
-    client, people, sandbox, monkeypatch, apart,
-):
+def test_a_run_by_the_link_uses_a_result_that_names_files(client, people, sandbox, monkeypatch, apart):
     """alice drew the red overlay, and carol, who has only the link, runs the
-    same node. Where each account's node code runs as a system account of its
-    own, the nodes below could not open alice's file in carol's runs: hers
-    draws it anew, in her own account. Elsewhere it uses alice's result."""
+    same node: she is shown alice's result, and nothing is drawn again, also
+    where each account's node code runs as a system account of its own."""
     from utk_curio.backend.tests._support import folder_links
 
     project_id = _alices(client, people)
@@ -824,10 +846,93 @@ def test_a_run_by_the_link_draws_files_of_its_own_where_it_may_not_open_the_owne
         hers = _play(client, sandbox, people.tokens["alice"], project_id, "red")
         shown = _play(client, sandbox, people.tokens["carol"], project_id, "red", reuse=True)
 
-    assert bool(shown.reply.get("reused")) is not apart, shown.reply
-    assert (shown.artifact == hers.artifact) is not apart
-    drawn_by = people.carol if apart else people.alice
-    assert f"/users/{drawn_by.id}/" in Path(shown.row["path"]).as_posix(), shown.row["path"]
+    assert (shown.artifact, bool(shown.reply.get("reused"))) == (hers.artifact, True), shown.reply
+    assert len(sandbox.rows) == 1, "carol's run drew the overlay again"
+
+
+def _hosted_guest(db, monkeypatch) -> str:
+    """The sign-in of a hosted guest, a guest of a Curio started with
+    ``--deploy``."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.users.models import User, UserSession
+
+    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
+    db.session.add(guest)
+    db.session.flush()
+    db.session.add(UserSession(user_id=guest.id, token=TOKENS["guest"]))
+    db.session.commit()
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    return TOKENS["guest"]
+
+
+@pytest.mark.parametrize("runs, whose", [("carol", "alices"), ("guest", "alices"), ("guest", "curios")], ids=[
+    "an-account", "a-hosted-guest", "a-hosted-guest-on-curios-dataflow",
+])
+def test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account(
+    client, db, people, sandbox, monkeypatch, runs, whose,
+):
+    """Where each account's node code runs as a system account of its own.
+    alice drew the red overlay, and carol and a hosted guest have only the
+    link. A Play of theirs is shown her result, and their run of a node below
+    it finds the file its row names in its own account, the guests' opened to
+    a hosted guest's run. Nothing of alice's is opened to it. So it is on a
+    dataflow of Curio's, whose result the guest's own copy shows."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.tests._support import curio_account, folder_links
+
+    key = "guest" if runs == "guest" else str(people.carol.id)
+    token = _hosted_guest(db, monkeypatch) if runs == "guest" else people.tokens["carol"]
+    did = _what_runs_are_given(monkeypatch)
+    if whose == "curios":
+        owner, owners = curio_account.signed_in_as_curio()
+        project_id = create_project(client, owners, name="Street overlays")
+    else:
+        owner, owners, project_id = people.alice, people.tokens["alice"], _alices(client, people)
+    with folder_links.confined(monkeypatch):
+        drawn = _play(client, sandbox, owners, project_id, "red")
+        shown = _play(client, sandbox, token, project_id, "red", reuse=True)
+        did.clear()
+        _hand_on(client, token, project_id, drawn.artifact)
+        place = Path(drawn.row["path"]).relative_to(media_dirs.media_work_root(str(owner.id)))
+        own = media_dirs.media_work_root(key) / place
+
+    assert (shown.artifact, bool(shown.reply.get("reused"))) == (drawn.artifact, True), shown.reply
+    folder = _kept_of(drawn.row["image_url"])
+    assert did == [*([("opened", "guest", [folder])] if runs == "guest" else []), ("ran for", [])]
+    assert own.read_bytes() == _png(COLOURS["red"])
+
+
+def test_an_agents_try_on_a_guests_copy_opens_the_files_of_curios_result(client, db, people, sandbox, monkeypatch):
+    """A hosted guest's agents name the guest's copy by its own id. A step of
+    their try (``dataflow_tries._Trial.execute``) below Curio's result finds
+    the file its row names in the guests' account, as a Play of the guest's
+    does."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.tests._support import curio_account, folder_links
+    from utk_curio.common.kept_sessions import new_session_id
+
+    token = _hosted_guest(db, monkeypatch)
+    did = _what_runs_are_given(monkeypatch)
+    curio, curios = curio_account.signed_in_as_curio()
+    project_id = create_project(client, curios, name="Street overlays")
+    with folder_links.confined(monkeypatch):
+        drawn = _play(client, sandbox, curios, project_id, "red")
+        own = curio_account.guest_writes(token, project_id)
+        did.clear()
+        with client.application.test_request_context(headers=auth_headers(token)):
+            step = node_exec.NodeRun(
+                code="    # node after\n    # hand on\n    return input_0\n", node_type=CODE, dataflow_id=own,
+                input={"path": drawn.artifact, "dataType": "dataframe"}, save_output_dataset=False,
+            )
+            reply, _status = node_exec.execute_python_node(visitor_copies.guest_account(), new_session_id(), step)
+        place = Path(drawn.row["path"]).relative_to(media_dirs.media_work_root(str(curio.id)))
+        theirs = media_dirs.media_work_root("guest") / place
+
+    assert reply["output"].get("path"), reply
+    assert did == [("opened", "guest", [_kept_of(drawn.row["image_url"])]), ("ran for", [])]
+    assert theirs.read_bytes() == _png(COLOURS["red"])
 
 
 def _what_runs_are_given(monkeypatch) -> list:

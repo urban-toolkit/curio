@@ -15,14 +15,15 @@ byte crossing the boundary passes through here. Two directions:
 The important property is that neither direction re-encodes a DataFrame.
 Frames are already persisted as parquet files under ``.curio/data/artifacts/``
 with the relative path in the row's ``value_str`` (see
-``parsers._stored_artifact_rel_path``), so staging an input is a hardlink and
+``parsers._stored_artifact_rel_path``), or in the folder of an account's result
+(``util/results.py``), so staging an input is a hardlink and
 persisting an output is a rename. The parent therefore never parses bytes a
 child produced, which matters: parsing hostile parquet in the privileged
 process would hand back much of what the isolation just removed.
 
 Session scoping stays here in the parent, where a compromised child cannot
 reach it: ``stage_input`` refuses an artifact belonging to another session, the
-same rule ``load_from_duckdb`` enforces.
+same rule ``load_from_duckdb`` enforces (``parsers.stored_row``).
 """
 
 import contextlib
@@ -35,14 +36,13 @@ from pathlib import Path
 
 from utk_curio.common import tile_files, tile_grid
 from utk_curio.sandbox.isolation import exec_folders
-from utk_curio.sandbox.util.db import get_read_connection
 from utk_curio.sandbox.util import codec, output_files, parsers
 from utk_curio.sandbox.util.collections import tile_refs
 from utk_curio.sandbox.util.parsers import (
-    session_may_read,
     _held_json,
     _make_id,
     _resolve_stored_artifact_path,
+    stored_row,
 )
 
 
@@ -107,32 +107,6 @@ def _copied_for_a_read(source: Path, destination: Path) -> None:
         shutil.copystat(source, destination)
     except OSError as exc:
         raise not_made(exc) from exc
-
-
-def _read_row(art_id, session_id):
-    """Fetch one artifact row, enforcing session ownership.
-
-    Mirrors ``load_from_duckdb``'s rule: a row tagged with a different session
-    is reported as missing rather than forbidden, so a caller cannot probe for
-    the existence of another session's artifacts.
-    """
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, value_int, value_float, value_str, value_json, blob, session_id "
-            "FROM artifacts WHERE id = ?",
-            [art_id],
-        ).fetchone()
-        if row is None:
-            raise KeyError(f"No artifact with id {art_id}")
-        if not session_may_read(row[6], session_id):
-            raise KeyError(f"No artifact with id {art_id}")
-        return row[:6]
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
 
 
 #: Saved outputs whose file a child reads as it reads the store's own.
@@ -309,10 +283,10 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
 
     *slot* prefixes the staged filenames so a node's several inputs do
     not collide. Recurses for container kinds, extending the prefix as it goes.
-    An artifact this session's store cannot serve that is a saved output of
-    the run's dataflow (*saved_paths*) is staged from its own file
-    (:func:`stage_saved_output`); one the dataflow's runs kept is staged from
-    the store under the kept session that made it, its parts too.
+    An artifact this session cannot read that the runs of the run's dataflow
+    kept (*saved_paths*) is staged under the kept session that made it, its
+    parts too; else a saved output is staged from its own file
+    (:func:`stage_saved_output`).
 
     *read_as* says how the child reads a stored list or dict, by the rule the
     in-process path follows (``stored_inputs.read_stored``): as a node's one
@@ -372,23 +346,21 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
     is staged as the JSON it holds, none of it parsed here: the run's own
     process parses it."""
     try:
-        kind, v_int, v_float, v_str, v_json, blob = _read_row(art_id, session_id)
+        kind, v_int, v_float, v_str, v_json, blob = stored_row(art_id, session_id)
     except Exception as store_error:
-        # The rule parsers.load_artifact applies in-process (#407): a saved
-        # output the store cannot serve to this session is read from its own
-        # file, staged as it is, with no store row added; a kept output, from
-        # the store under the session the backend names.
-        saved = (saved_paths or {}).get(art_id)
-        if saved:
-            try:
-                if saved.get("session"):
-                    return _stage_artifact(art_id, scratch_dir, session_id=saved["session"], slot=slot,
-                                           saved_paths=None, read_as=read_as, names=names)
+        # The rule parsers.load_artifact applies in-process (#407): an output
+        # this session cannot read is read under the kept session the backend
+        # names; one with no row there either, a saved output, from its own
+        # file, staged as it is, with no store row added.
+        saved = (saved_paths or {}).get(art_id) or {}
+        with contextlib.suppress(KeyError, OSError, ValueError):
+            if _has_a_row(art_id, saved.get("session")):
+                return _stage_artifact(art_id, scratch_dir, session_id=saved["session"], slot=slot,
+                                       saved_paths=None, read_as=read_as, names=names)
+            if saved.get("path"):
                 return stage_saved_output(
                     saved, scratch_dir, name=art_id, slot=slot, read_as=read_as, names=names,
                 ), None
-            except (KeyError, OSError, ValueError):
-                pass
         raise store_error
 
     if kind in ("list", "dict"):
@@ -399,6 +371,19 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
         return _json_spec(name, read_as), held
     return _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob,
                       session_id=session_id, slot=slot, names=names), None
+
+
+def _has_a_row(art_id, session_id) -> bool:
+    """Whether a read of *art_id* under *session_id*, None for none, finds a
+    row. It is asked before anything is staged of it: what one place staged is
+    never staged over from another."""
+    if not session_id:
+        return False
+    try:
+        stored_row(art_id, session_id)
+    except Exception:  # noqa: BLE001 - any failure of the store's read, as parsers.load_artifact takes it
+        return False
+    return True
 
 
 def _write_json(path, value, *, ensure_ascii=False):
@@ -628,7 +613,7 @@ def _stored_json(art_id, session_id):
     """The JSON of the list or dict the store keeps as *art_id*, read up to
     the limit (``parsers._held_json``), or None for any other kind. Raises
     ``KeyError`` when *session_id* may read no row of it."""
-    kind, _v_int, _v_float, v_str, v_json, _blob = _read_row(art_id, session_id)
+    kind, _v_int, _v_float, v_str, v_json, _blob = stored_row(art_id, session_id)
     if kind not in ("list", "dict"):
         return None
     try:

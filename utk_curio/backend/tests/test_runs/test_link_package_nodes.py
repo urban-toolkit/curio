@@ -656,10 +656,8 @@ def test_an_autark_node_of_her_package_above_that_ran_again_needs_nothing_of_it(
 
 def test_the_stored_result_shows_though_its_rows_name_files_alices_run_derived(client, flow, sandbox, monkeypatch):
     """Where each account's node code runs as a system account of its own, a
-    run of carol's opens no file alice's derived, so a node of Curio's own is
-    computed for her
-    (``test_a_run_by_the_link_computes_a_node_whose_result_names_files_closed_to_it``).
-    This one cannot be, and the dataflow opens with it for her."""
+    run of carol's opens no file alice's derived. The dataflow opens with the
+    result for her all the same."""
     _each_account_runs_as_its_own(monkeypatch)
     derives = CODES["depth"].replace("# node depth", "# node depth\n# derive")
     hers = _alices(client, flow, _nodes(depth=derives))

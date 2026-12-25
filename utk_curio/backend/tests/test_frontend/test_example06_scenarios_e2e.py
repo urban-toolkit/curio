@@ -47,9 +47,10 @@ The first test drives the example as it ships:
    and the saved outputs come back.
 
 The second test drags both scenarios from the Scenario Catalog into an empty
-project, once the seeded example has run: they arrive with their results, read
-one context, and each expands in place; a Vega-Lite chart reading ``inputs``,
-wired to the two dropped Roads nodes, names each one's rows by its dropped box.
+project, once the account's copy of the shipped example has run: they arrive
+with their results, read one context, and each expands in place; a Vega-Lite
+chart reading ``inputs``, wired to the two dropped Roads nodes, names each one's
+rows by its dropped box.
 
 They run Autark nodes, which need WebGPU: without an adapter they fail.
 
@@ -98,6 +99,7 @@ from .utils import (
     node_locator,
     open_in_project_tab,
     open_scenario_details,
+    own_copy_of_a_shipped_dataflow,
     play_node,
     read_node_error_text,
     REPO_ROOT,
@@ -774,10 +776,10 @@ def test_example_06_compares_its_three_scenarios_in_the_canvas(
 def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     app_frontend: "FrontendPage", current_server: str, page,
 ):
-    """The seeded example runs and is saved; then, in an empty project, two of
-    its scenarios are dragged in, one card after the other: the first makes
-    its set's copy, and the second joins it. They show their saved results
-    with no run, read one context, and expand in place. A
+    """The account's copy of the shipped example runs and is saved; then, in an
+    empty project, two of its scenarios are dragged in, one card after the
+    other: the first makes its set's copy, and the second joins it. They show
+    their saved results with no run, read one context, and expand in place. A
     Vega-Lite chart reading ``inputs``, wired to the two dropped Roads nodes,
     names each input's rows by the dropped box its node is in."""
     page.emulate_media(reduced_motion="reduce")
@@ -797,13 +799,9 @@ def test_both_scenarios_dragged_into_an_empty_project_read_one_context(
     )
     require_owner_view(page)
     token, target = session["token"], session["project"]["id"]
-    # The first listing seeds the account's copies of the shipped dataflows.
-    listed = api_json(f"{current_server}/api/projects", token, timeout=120)
-    seeded = [p for p in listed if p.get("name") == EXAMPLE_NAME]
-    assert seeded, f"the account has no seeded {EXAMPLE_NAME!r}: {sorted(p.get('name') for p in listed)}"
-    source = seeded[0]["id"]
+    source = own_copy_of_a_shipped_dataflow(current_server, token, EXAMPLE_NAME)
 
-    # The seeded example runs and is saved: its context and outcomes are saved.
+    # The copy runs and is saved: its context and outcomes are saved.
     page.goto(f"{app_frontend.base_url}/dataflow/{source}")
     for node_id in (DATA, B_MAP, T_MAP):
         node_locator(page, node_id).wait_for(state="visible", timeout=45000)

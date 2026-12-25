@@ -30,7 +30,7 @@ def test_resolve_shared_output_path_artifact_parquet(app, tmp_path, monkeypatch)
     monkeypatch.setenv("CURIO_SHARED_DATA", str(shared))
     monkeypatch.setenv("CURIO_LAUNCH_CWD", str(tmp_path))
 
-    resolved = resolve_shared_output_path("abc123", data_type="dataframe")
+    resolved = resolve_shared_output_path("abc123", None, data_type="dataframe")
     assert resolved == pq
 
 
@@ -68,11 +68,11 @@ def test_resolve_duckdb_artifact_path_survives_an_unreadable_artifact(monkeypatc
 
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.artifact_row",
-        lambda _art_id: None,
+        lambda _art_id, _session_id: None,
     )
 
     # Extensionless id with no artifacts/*.parquet on disk falls through to DuckDB.
-    assert resolve_shared_output_path("bare_artifact_id") is None
+    assert resolve_shared_output_path("bare_artifact_id", None) is None
 
 
 def test_str_artifact_value_is_not_treated_as_a_path(app, monkeypatch):
@@ -96,10 +96,10 @@ def test_str_artifact_value_is_not_treated_as_a_path(app, monkeypatch):
     # string. The tuple is the row shape the sandbox reports.
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.artifact_row",
-        lambda _art_id: ("str", None, None, "cities.csv", None),
+        lambda _art_id, _session_id: ("str", None, None, "cities.csv", None),
     )
 
-    assert output_paths._resolve_duckdb_artifact_path("1790000000000_cafebabe") is None
+    assert output_paths._resolve_duckdb_artifact_path("1790000000000_cafebabe", None) is None
 
 
 def test_dict_artifact_resolves_its_json_zlib_without_value_str(app, monkeypatch):
@@ -117,7 +117,7 @@ def test_dict_artifact_resolves_its_json_zlib_without_value_str(app, monkeypatch
 
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.artifact_row",
-        lambda _art_id: ("dict", None, None, None, None),  # no value_str, older sandbox
+        lambda _art_id, _session_id: ("dict", None, None, None, None),  # no value_str, older sandbox
     )
 
-    assert output_paths._resolve_duckdb_artifact_path(art) == blob.resolve()
+    assert output_paths._resolve_duckdb_artifact_path(art, None) == blob.resolve()

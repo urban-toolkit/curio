@@ -454,22 +454,32 @@ class TestAContextRunsOnTheServerFirst:
             else:
                 os.environ[key] = value
 
+    @pytest.mark.parametrize("curios", [False, True], ids=["the-accounts-own", "curios-on-a-curio-without-accounts"])
     def test_after_a_run_of_those_nodes_the_plan_is_clean_and_the_copy_brings_the_output(
-        self, client, user_and_token, monkeypatch,
+        self, client, user_and_token, monkeypatch, curios,
     ):
+        """The local user of a Curio without accounts runs Curio's dataflows as Curio does."""
+        from utk_curio.backend import config
         from utk_curio.backend.app.runs import jobs
         from utk_curio.backend.extensions import db
+        from utk_curio.backend.tests._support.curio_account import curios_dataflow, hosted_guests
 
         jobs.REGISTRY.reset()
         sandbox = _Sandbox()
         monkeypatch.setattr("utk_curio.backend.app.execution.node_exec.sandbox_request", sandbox)
         user, token = user_and_token
+        if curios:
+            monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+            token = "the-local-users-sign-in"
+            user = hosted_guests(token)
         nodes = [
             _node("load", "data-loading", "# node load\nreturn 1"),
             _node("a", content="# node a\nreturn input_0", x=300),
             _node("chart", "vis-vega", "{}", x=600),
         ]
         source, target = _source_and_target(client, token, _spec("Shadows", [BASELINE], nodes))
+        if curios:
+            source = curios_dataflow(client, {"name": "Shadows", "spec": _spec("Shadows", [BASELINE], nodes), "outputs": []})
         plan = _plan(client, token, source, target).get_json()
         targets = [entry["nodeId"] for entry in plan["toRun"]]
         assert targets == ["load"], plan

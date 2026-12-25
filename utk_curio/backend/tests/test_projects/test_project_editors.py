@@ -2,9 +2,9 @@
 menu (``/api/projects/<id>/editors``, ``projects/access.py``).
 
 Only the owner manages the list: anyone else is told the dataflow is not
-found, and no guest manages one, since the shared guest owns the examples
-every hosted guest opens as its own. An invite names an account by username,
-never a guest's or the owner's.
+found, and no guest manages one, since every hosted guest signs in to the
+shared guest's account. An invite names an account by username, never a
+guest's or the owner's.
 """
 import json
 
@@ -45,8 +45,9 @@ def _invite(client, project_id, token, username):
 
 def test_room_role_is_the_one_rule_of_who_edits(db, dataflow, monkeypatch):
     """``access.room_role``: the owner, an editor the owner invited, and anyone
-    else watching; a hosted guest watches even what its account owns, and the
-    shared guest of a clone without --deploy owns its dataflows."""
+    else watching; a hosted guest watches even what the shared guest's account
+    owns, and the shared guest of a clone without --deploy owns its
+    dataflows."""
     from utk_curio.backend import config
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.models import Project
@@ -118,9 +119,9 @@ def test_the_editor_routes_answer_the_owner_alone(client, db, dataflow):
 
 @pytest.mark.parametrize("no_auth", [False, True])
 def test_a_guest_manages_no_editors(client, db, tmp_curio, monkeypatch, no_auth):
-    """The shared guest owns the examples, so every hosted guest would manage
-    their editors; without --deploy it is the one local user, with nobody to
-    invite."""
+    """Every hosted guest signs in to the shared guest's account, so each
+    would manage the editors of what it owns; without --deploy it is the one
+    local user, with nobody to invite."""
     from utk_curio.backend import config
     from utk_curio.backend.app.projects.access import GUEST_INVITE_REFUSAL
 

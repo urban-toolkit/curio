@@ -195,3 +195,19 @@ export function nodesToRunUpTo(
     }
     return { ancestorIds, willRun };
 }
+
+/**
+ * The nodes whose output can be reused as it is, which a copy of the dataflow
+ * takes along: those that a play of a node fed by every one of them would not
+ * run again.
+ */
+export function upToDateNodes(
+    currentNodes: Node[], currentEdges: Edge[], emittedForInput: Map<string, Emitted>,
+): Set<string> {
+    const fed: Node = { id: "\u0000fed-by-all", position: { x: 0, y: 0 }, data: {} };
+    const feeding = currentNodes.map(n => ({ id: `${n.id}${fed.id}`, source: n.id, target: fed.id }));
+    const { willRun } = nodesToRunUpTo(
+        fed.id, [...currentNodes, fed], [...currentEdges, ...feeding], emittedForInput,
+    );
+    return new Set(currentNodes.map(n => n.id).filter(id => !willRun.has(id)));
+}

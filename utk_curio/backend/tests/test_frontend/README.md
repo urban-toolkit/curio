@@ -223,7 +223,7 @@ These tests boot the **real** backend through `curio.py start`, so they must nev
   1. creates a clean workspace directory (temp by default, or `CURIO_TEST_WORKSPACE` if set),
   2. sets `CURIO_LAUNCH_CWD`, `DATABASE_URL` (→ `sqlite:///…/urban_workflow_test.db`), and `CURIO_TESTING=1` in `os.environ` so the subprocess inherits them,
   3. **wipes** any pre-existing `urban_workflow_test.db` and re-creates the schema via `flask db upgrade`.
-- A function-scoped autouse `e2e_clean_db` fixture truncates the mutable tables (`user`, `user_session`, `auth_attempt`, `project`, `exec_cache_entry`) between tests so hardcoded usernames like `e2etestuser`, `ownera`, `ownerb`, `prjtester` can be re-created fresh in every test, and deletes the per-user stores under `.curio/test/` that those freed ids would otherwise be handed (#308).
+- A function-scoped autouse `e2e_clean_db` fixture truncates the mutable tables (`user`, `user_session`, `auth_attempt`, `project`, `exec_cache_entry`) between tests so hardcoded usernames like `e2etestuser`, `ownera`, `ownerb`, `prjtester` can be re-created fresh in every test, and deletes the per-user stores under `.curio/test/` that those freed ids would otherwise be handed (#308). Curio's own account stays, with the shipped dataflows and its store.
 
 In other words: **every pytest invocation starts against an empty database**, and tests are independent of each other - the same isolation Django's test runner aims to provide.
 
@@ -678,6 +678,8 @@ test_frontend/
   test_guest_flag.py          # ALLOW_GUEST_LOGIN toggle
   test_no_project_menu.py     # File-menu UI in --no-project mode (CURIO_E2E_STACK=no-project)
   test_share_link.py          # share URL: owner creates, second context visits read-only
+  test_curios_dataflows_e2e.py # the gallery by user, and a change to one of Curio's dataflows kept in a copy: an
+                              # account's, and a hosted guest's in the account it creates
   test_shared_guest_workspace.py  # guest workspace shared across browser contexts
   test_examples.py            # structural drift check on docs/examples (no browser)
   test_dataset_palette.py     # computed dataset shows in the dataset palette and persists
@@ -1046,12 +1048,16 @@ install, its run's reply must hold an output path and a `missingModule` of
 
 ## Cleaning up after a test
 
-`e2e_clean_db` truncates the mutable tables AND deletes `.curio/test/users/`
-plus `.curio/test/agents-catalog/` and `.curio/test/skills-catalog/` between tests, over
+`e2e_clean_db` truncates the mutable tables AND deletes the accounts' stores in
+`.curio/test/users/` plus `.curio/test/agents-catalog/` and
+`.curio/test/skills-catalog/` between tests, over
 `/api/testing/reset-db` when it is talking to a separately-started backend and
 on the files otherwise (#308). That matters because `user.id` is a bare sqlite
-rowid alias, so ids recycle from 1: a store left behind is handed to the next
-account a test creates. Before it deletes anything, the reset stops the agent
+rowid alias, so ids recycle: a store left behind is handed to the next
+account a test creates. Curio's own account stays, with the shipped dataflows
+and its store, as the stack's start made them; an example a test had made there
+(`/api/testing/stub-project`, asked for the shared guest) goes. Before it
+deletes anything, the reset stops the agent
 jobs still running, as the user's Stop does, and waits for them as it waits
 for the requests in flight: a Solve session keeps making passes until its
 deadline, and its calls to the scripted model would take the replies the next

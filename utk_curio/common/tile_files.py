@@ -10,11 +10,10 @@ is read for them, are here for the same reason.
 
 from __future__ import annotations
 
-import os
 import re
 from pathlib import Path
 
-from utk_curio.common import env_flags
+from utk_curio.common.state_folder import state_folder
 from utk_curio.common.tile_grid import Tile
 
 #: The folder of the state folder the tiles are in.
@@ -39,14 +38,9 @@ _DIGEST_RE = re.compile(r"[0-9a-f]{64}")
 
 
 def store_root() -> Path:
-    """The folder every tile is in, in Curio's state folder: ``CURIO_STATE_DIR``,
-    or ``.curio`` where Curio was started, and in it the test rig's own when
-    this process is one. ``user_storage.curio_root`` is the backend's word for
-    the same folder."""
-    state = os.environ.get("CURIO_STATE_DIR") or os.path.join(
-        os.environ.get("CURIO_LAUNCH_CWD") or os.getcwd(), ".curio",
-    )
-    return Path(state, "test", FOLDER) if env_flags.testing() else Path(state, FOLDER)
+    """The folder every tile is in, in Curio's state folder
+    (``state_folder.state_folder``)."""
+    return state_folder() / FOLDER
 
 
 def is_digest(text: object) -> bool:

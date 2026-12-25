@@ -3,6 +3,8 @@ import CSS from "csstype";
 import { useUserContext } from "../../providers/UserProvider";
 import { AuthFormHeading } from "./AuthFormHeading";
 import { AltAuthBox } from "./AltAuthBox";
+import { GuestCopyNote } from "./GuestCopyNote";
+import { useGuestCopy } from "../../hook/useGuestCopy";
 import { useNavigate, Link } from "react-router-dom";
 
 /** What a username may hold, as its pattern says. */
@@ -12,6 +14,8 @@ export const SignUpForm: React.FC = () => {
   const { signup, signinGuest, allowGuest, skipProjectPage } =
     useUserContext();
   const entryRoute = skipProjectPage ? "/dataflow" : "/projects";
+  // A guest's work on one of Curio's dataflows, which comes along.
+  const guest = useGuestCopy();
   const navigate = useNavigate();
   const [name, setName] = useState("");
   const [username, setUsername] = useState("");
@@ -31,6 +35,7 @@ export const SignUpForm: React.FC = () => {
     }
 
     setSubmitting(true);
+    const opens = guest.opensAfter(entryRoute);
     try {
       await signup({
         name,
@@ -38,7 +43,7 @@ export const SignUpForm: React.FC = () => {
         password,
         email: email.trim() || undefined,
       });
-      navigate(entryRoute);
+      navigate(await opens());
     } catch (err: any) {
       setError(err.body?.error || err.message || "Sign up failed.");
     } finally {
@@ -55,8 +60,10 @@ export const SignUpForm: React.FC = () => {
     <div style={formContainerStyle}>
       <AuthFormHeading
         title="Create an account"
-        subtitle="Fill in the details below to get started."
-      />
+        subtitle={guest.copy ? undefined : "Fill in the details below to get started."}
+      >
+        {guest.copy && <GuestCopyNote name={guest.copy.name} />}
+      </AuthFormHeading>
 
       <form onSubmit={handleSubmit} style={formStyle}>
         <div style={fieldGroupStyle}>
@@ -137,15 +144,16 @@ export const SignUpForm: React.FC = () => {
         {error && <p style={errorStyle}>{error}</p>}
 
         <button type="submit" style={submitBtnStyle} disabled={submitting}>
-          {submitting ? "Creating account..." : "Create account"}
+          {submitting ? "Creating account..." : guest.copy ? "Create an account" : "Create account"}
         </button>
       </form>
 
-      <AltAuthBox showGuest={allowGuest} onGuest={handleGuest} />
+      {/* Another guest sign-in would be another guest's, with no copy. */}
+      <AltAuthBox showGuest={allowGuest && !guest.copy} onGuest={handleGuest} />
 
       <p style={footerStyle}>
-        Already have an account?{" "}
-        <Link to="/auth/signin" style={linkStyle}>
+        {guest.copy ? "Already have one?" : "Already have an account?"}{" "}
+        <Link to="/auth/signin" state={guest.state} style={linkStyle}>
           Sign in
         </Link>
       </p>

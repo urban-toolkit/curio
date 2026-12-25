@@ -30,8 +30,8 @@ WHAT THIS DOES NOT DO
 It does not write the ``dataflow.datasets`` ref: that is committed in the
 example JSON, and ``projects/seed.py`` writes the spec verbatim. Calling the
 full ``mutations.install_dataset`` here would need an app plus DB context and a
-committed ``Project`` row, and its ref write would be clobbered by
-``seed_example_projects``'s unconditional ``write_spec`` on the next boot
+committed ``Project`` row, and its ref write would be put back as shipped by
+``seed_example_projects`` on the next boot
 anyway.
 """
 from __future__ import annotations
@@ -209,11 +209,14 @@ def ensure_dataflow_datasets_installed(user_key: str, spec: dict | None) -> list
     open's answer says (``files_not_copied``).
 
     Called from ``load_project``, which is where a real authenticated user first
-    touches the dataset system: the startup seeder only ever covers the shared
-    ``guest``, so without this an owner opening a seeded example finds an empty
-    store and the Data palette renders ``dirName``-titled placeholder rows with a
-    wrong ``csv`` chip and no counts. Same hook, and the same reason, as
-    ``packages/services.py::ensure_user_packages_initialized``.
+    touches the dataset system: the startup seeder only ever covers Curio's own
+    account, so without this an owner opening a copy of an example, or a hosted
+    guest opening one of Curio's, finds an empty store and the Data palette
+    renders ``dirName``-titled placeholder rows with a wrong ``csv`` chip and no
+    counts. Same hook, and the same reason, as
+    ``packages/services.py::ensure_user_packages_initialized``. A hosted guest's
+    copy made before they open the dataflow asks too
+    (``projects/visitor_copies.py``).
 
     Scoped to the opened dataflow rather than to every example-declared dataset,
     which matters on both counts:

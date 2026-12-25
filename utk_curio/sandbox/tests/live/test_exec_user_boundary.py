@@ -507,6 +507,7 @@ DENIED = (
     ("instance", "the user database: password hashes and session tokens"),
     (".curio/data", "the artifact store: every session's data"),
     (".curio/users", "every user's imported datasets, projects and packages"),
+    (".curio/users/guest/results", "what the runs of an account's dataflows made"),
     ("datasets", "the shared Data Catalog's published files"),
     (".curio/discovery", "the operator's source manifests: each names a folder or host the server reads"),
     (".curio/fetched", "the catalog files a pip install downloaded, which a node reads only as staged links"),

@@ -78,14 +78,17 @@ function valueText(value: unknown): string {
 
 /** What the toast says of a node added to the package *name*. On someone
  *  else's dataflow that package is in this account alone, but for one the
- *  dataflow has already, which is not *isNew*. */
-function addedText(nodeLabel: string, name: string, role: CanvasRole, isNew: boolean): string {
+ *  dataflow has already, which is not *isNew*. On one of Curio's, which
+ *  nobody adds a package to, the node is used in a copy. */
+function addedText(nodeLabel: string, name: string, role: CanvasRole, isNew: boolean, ownedByCurio: boolean): string {
   if (role === "owner") return `Added "${nodeLabel}" to ${name}. Drag it from the Node Catalog in the Tools panel.`;
   const added = `Added "${nodeLabel}" to ${name}, in your account.`;
   if (!isNew) return added;
-  return role === "editor"
-    ? `${added} To use it on this dataflow, press Add to project in the Node Catalog, which asks the owner.`
-    : `${added} This dataflow does not have ${name}.`;
+  if (role === "editor") {
+    return `${added} To use it on this dataflow, press Add to project in the Node Catalog, which asks the owner.`;
+  }
+  const lacksIt = `${added} This dataflow does not have ${name}.`;
+  return ownedByCurio ? `${lacksIt} Copy the dataflow to your account to use the node on it.` : lacksIt;
 }
 
 /**
@@ -110,7 +113,7 @@ export function NodeFromFunctionModal({
 }) {
   const { getStarters } = useStarterContext();
   const { showToast } = useToastContext();
-  const { ensureProjectId, viewerMode } = useFlowContext();
+  const { ensureProjectId, viewerMode, ownedByCurio } = useFlowContext();
   // The last role the room named: while the connection is down it names none.
   const named = useRef<RoomRole | null>(null);
   named.current = useCollab().role ?? named.current;
@@ -241,7 +244,7 @@ export function NodeFromFunctionModal({
       const depNotice = dependencyFailureNotice(`Saved ${nodeLabel}`, result);
       showToast(
         withRestartNotice(
-          depNotice ?? addedText(nodeLabel, result.package.name, role, target.kind === "new"),
+          depNotice ?? addedText(nodeLabel, result.package.name, role, target.kind === "new", ownedByCurio),
           result.restartRecommended,
         ),
         depNotice ? "error" : "success",
@@ -253,7 +256,7 @@ export function NodeFromFunctionModal({
     } finally {
       setBusy(false);
     }
-  }, [busy, choice, ensureProjectId, getStarters, hostedGuest, label, newPackageName, onClose, onSaved, params, role, showToast, targetKey]);
+  }, [busy, choice, ensureProjectId, getStarters, hostedGuest, label, newPackageName, onClose, onSaved, ownedByCurio, params, role, showToast, targetKey]);
 
   if (!show) return null;
 

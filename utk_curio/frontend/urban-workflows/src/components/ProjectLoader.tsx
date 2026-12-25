@@ -42,7 +42,7 @@ import { SHARE_UUID_RE as UUID_RE } from "../utils/shareLinks";
 import { dashboardRefusal, getEmbeddedDashboard } from "../standalone/dashboardPayload";
 import { mayEditServedDashboard } from "../standalone/servedDashboardAccess";
 import { setOpenDataflow } from "../services/dataflowReads";
-import { awaitDataflowName, nameDataflow, releaseDataflowName } from "../utils/requestHeaders";
+import { awaitDataflowName, mayBeCurios, nameDataflow, releaseDataflowName } from "../utils/requestHeaders";
 import { useHostedGuest } from "./apiSettings/useHostedGuest";
 import { ProjectLoadStateContext, type ProjectLoadState } from "./projectLoadState";
 
@@ -189,10 +189,11 @@ export const ProjectLoader: React.FC<{
     // at once from that data (`copy_id`), as a load's answer gives it.
     // Elsewhere a hosted guest's room's socket waits for the load's answer.
     // An account's answer names no copy, so its socket opens at once, apart
-    // from the load.
+    // from the load, but on a dataflow that may be one of Curio's: no account
+    // joins a room of Curio's, and the answer says whose it is.
     const served = getEmbeddedDashboard();
     if (served?.meta?.projectId === id) nameDataflow(id, served.copy_id ?? null);
-    else if (hostedGuestRef.current) awaitDataflowName(id);
+    else if (hostedGuestRef.current || mayBeCurios(id)) awaitDataflowName(id);
     // Pin the project id immediately with an empty lockfile so the palette
     // filter knows we're in a project; loadProject below will replace the
     // package set via setPackages → projectPackagesStore.

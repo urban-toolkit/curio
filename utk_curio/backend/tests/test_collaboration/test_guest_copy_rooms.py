@@ -2,12 +2,12 @@
 (``projects/visitor_copies.py``, ``collaboration/events.py``).
 
 On a Curio started with ``--deploy`` every visitor signs in to the one shared
-guest account, which owns the examples. Two visitors, A and B, sign in to it
-here, as two browsers do. Each one's tab of an example joins the room of its
-own copy of it, keyed by the copy's id, and syncs that copy's doc: served the
-example as it is until the visitor's first change makes the copy. Each test
-imports what main lacks inside itself, so a checkout without the copies'
-rooms fails here test by test.
+guest account and opens the examples, which Curio's own account owns. Two
+visitors, A and B, sign in to it here, as two browsers do. Each one's tab of an
+example joins the room of its own copy of it, keyed by the copy's id, and syncs
+that copy's doc: served the example as it is until the visitor's first change
+makes the copy. Each test imports what main lacks inside itself, so a checkout
+without the copies' rooms fails here test by test.
 """
 
 from __future__ import annotations
@@ -17,6 +17,8 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from pycrdt import Map
+
+from utk_curio.backend.tests._support.curio_account import curio_account, curios_key
 
 from ._support import NAMESPACE, connect, join, make_project, make_user
 
@@ -39,7 +41,7 @@ SPEC = {
 
 
 class _Guests:
-    """The shared guest's example, and a tab of it for visitor A or B."""
+    """An example Curio's account owns, and a tab of it for visitor A or B."""
 
     def __init__(self, application, socketio, tokens, example):
         self.application = application
@@ -74,31 +76,29 @@ class _Guests:
 
     def example_bytes(self) -> str:
         """The example's spec on disk, by the digest of its bytes."""
-        from utk_curio.backend.app.common.user_storage import GUEST_KEY
         from utk_curio.backend.app.projects import storage
 
-        path = storage.project_dir(GUEST_KEY, self.example) / storage.SPEC_FILE
+        path = storage.project_dir(curios_key(), self.example) / storage.SPEC_FILE
         return hashlib.sha256(path.read_bytes()).hexdigest()
 
     def live(self, project_id: str):
-        """The dataflow of *project_id* as it is now, or None when it has no
-        spec: ``dataflow_docs.read`` gives the whole spec, whose ``dataflow``
-        holds the nodes."""
+        """The dataflow of *project_id*, the example or a visitor's copy, as
+        it is now, or None when it has no spec: ``dataflow_docs.read`` gives
+        the whole spec, whose ``dataflow`` holds the nodes."""
         from utk_curio.backend.app.collaboration import dataflow_docs
         from utk_curio.backend.app.common.user_storage import GUEST_KEY
 
-        spec = dataflow_docs.read(GUEST_KEY, project_id)
+        spec = dataflow_docs.read(curios_key() if project_id == self.example else GUEST_KEY, project_id)
         return spec["dataflow"] if spec is not None else None
 
 
 @pytest.fixture()
 def guests(doc_app, monkeypatch):
-    """The shared guest's example, on a Curio started with ``--deploy``, and
-    two visitors signed in to the account."""
+    """An example Curio's account owns, on a Curio started with ``--deploy``,
+    and two visitors signed in to the shared guest account."""
     from utk_curio.backend import config
     from utk_curio.backend import extensions as _ext
     from utk_curio.backend.app.collaboration import dataflow_docs
-    from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.projects import storage
     from utk_curio.backend.app.users.models import UserSession
 
@@ -112,8 +112,8 @@ def guests(doc_app, monkeypatch):
     )
     _ext.db.session.add(session_b)
     _ext.db.session.commit()
-    example = make_project(guest)
-    storage.write_spec(GUEST_KEY, example, SPEC)
+    example = make_project(curio_account())
+    storage.write_spec(curios_key(), example, SPEC)
     return _Guests(application, socketio, {"A": session_a.token, "B": session_b.token}, example)
 
 

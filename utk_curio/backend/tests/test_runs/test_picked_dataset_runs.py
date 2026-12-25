@@ -156,7 +156,7 @@ def sandbox(monkeypatch):
     # Settings' dict is no stored bundle of outputs; asked of no sandbox.
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.wrapped_names",
-        lambda art_id, saved_path=None: [],
+        lambda *_given: [],
     )
     return fake
 

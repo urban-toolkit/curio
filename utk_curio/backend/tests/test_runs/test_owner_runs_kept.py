@@ -2,11 +2,12 @@
 
 A play or a run on the server by the dataflow's owner runs in a kept session
 (``execution/node_exec._kept_run``) and keeps its output under the key a
-viewer's run of the same step computes (``runs/kept.py``). The owner reads it
+viewer's run of the same step computes (``runs/kept.py``), in the account of
+the dataflow's owner, which its session names. The owner reads it
 through the dataflow's routes from any sign-in, and so does whoever opens the
 dataflow. A run whose input is not the dataflow's own, and the run of someone
 the owner did not invite, runs in the caller's session, as
-before, since a kept session reads any kept output; the dataflow's kept
+before; the dataflow's kept
 outputs among its inputs are read under the sessions that made them. What a
 wrapper among its inputs names counts as one of its inputs, and so does the
 output a raster held inline names it was read from. So are
@@ -24,7 +25,7 @@ import pytest
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
-from utk_curio.common.kept_sessions import is_kept_session, new_session_id
+from utk_curio.common.kept_sessions import account_of, is_kept_session, new_session_id
 
 
 class _Reply:
@@ -133,6 +134,7 @@ def test_a_play_is_read_after_a_new_sign_in(client, db, user_and_token, sandbox)
     assert sandbox["reads"][-1]["sessionId"] == session
     entry = KeptStepOutput.query.filter_by(project_id=project_id, node_id="a").one()
     assert (entry.made_by, entry.private_to, entry.output_path) == ("owner", None, "art-a")
+    assert account_of(session) == str(user.id), "the session names no folder of the owner's account"
 
 
 def test_another_account_reads_a_kept_output_through_the_dataflow_alone(client, db, user_and_token, sandbox):

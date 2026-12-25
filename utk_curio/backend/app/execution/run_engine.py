@@ -38,15 +38,22 @@ upstreams, input circles, references and roles from the same places.
 """
 from __future__ import annotations
 
+import contextlib
 import queue
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from itertools import islice, product
 from typing import Callable, Iterator, Optional
 
 from utk_curio.backend.app.common import record_clock, sink_keys
 from utk_curio.backend.app.execution.autk_spec_kind import is_autk_data_node, reads_input_tables
-from utk_curio.backend.app.execution.code_references import CodeReferenceError
+from utk_curio.backend.app.execution.code_references import (
+    CodeReferenceError,
+    is_picked,
+    picked_by,
+    picked_choices,
+)
 from utk_curio.backend.app.execution.run_plan import (
     ancestors,
     missing_type_message,
@@ -163,6 +170,36 @@ def picked_values(plan: "Plan", step: "Step", input_ref, read) -> dict:
     refs = plan.spec.input_refs(step.node_id, input_ref)
     reader = None if read is None else (lambda slot, _ref: read(step, input_ref, slot))
     return picked_inputs(node.widgets, refs, reader)
+
+
+#: The most choices told apart of a node whose data its inputs pick, a widget's
+#: with another's (:func:`codes_to_pick`).
+MAX_PICKS = 64
+
+
+def codes_to_pick(plan: "Plan", step: "Step") -> list[str]:
+    """*step*'s code (:func:`sent_code`) with each dataset its inputs can pick
+    for its widgets written in, in the order the widgets give them: what a run
+    of it sends is one of these, for whoever tells a result by its code and
+    reads no input. At most :data:`MAX_PICKS`, and none for a node whose
+    inputs pick nothing."""
+    node = next(n for n in plan.spec.nodes if n.id == step.node_id)
+    widgets = [w for w in node.widgets if w.get("type") == "dataset" and is_picked(w)]
+    addresses = [picked_by(widget) for widget in widgets]
+    if step.autk_data or not widgets or None in addresses:
+        return []
+    codes = []
+    for values in islice(product(*map(picked_choices, widgets)), MAX_PICKS):
+        picked: dict = {}
+        for (slot, key), value in zip(addresses, values):
+            on_it = {"dataType": "str", "value": value} if key is None else {"dataType": "dict", "value": {}}
+            held = picked.setdefault(slot, on_it)["value"]
+            if key is not None and isinstance(held, dict):
+                held[key] = value
+        # Two widgets one circle picks take no pair of choices it cannot hold.
+        with contextlib.suppress(CodeReferenceError):
+            codes.append(sent_code(plan, step, picked))
+    return codes
 
 
 def _is_ref(value) -> bool:

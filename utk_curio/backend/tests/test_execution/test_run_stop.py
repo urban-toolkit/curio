@@ -390,7 +390,7 @@ def test_a_run_stopped_before_its_request_goes_is_never_sent(node, monkeypatch, 
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
 
     session = kept_sessions.new_session_id()
-    monkeypatch.setattr(kept_sessions, "new_session_id", lambda: session)
+    monkeypatch.setattr(kept_sessions, "new_session_id", lambda *_account: session)
     told = _Told(monkeypatch)
     stop = run_stop.RunStop()
     resolved = []
@@ -444,7 +444,7 @@ def test_a_run_with_no_stop_sends_the_body_it_always_did(node, monkeypatch, lang
     """Byte for byte: a stop puts its key at the end of the body, and changes
     nothing before it."""
     session = kept_sessions.new_session_id()
-    monkeypatch.setattr(kept_sessions, "new_session_id", lambda: session)
+    monkeypatch.setattr(kept_sessions, "new_session_id", lambda *_account: session)
     stop = run_stop.RunStop()
     _sandbox(monkeypatch, node, "failed")
     node.run(language)

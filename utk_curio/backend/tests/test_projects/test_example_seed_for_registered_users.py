@@ -1,18 +1,22 @@
-"""Example dataflows reach registered accounts, not just the shared guest (#200).
+"""The shipped dataflows reach registered accounts, not just the shared guest (#200).
 
 Examples were seeded to exactly one user - the shared guest - and project
 listing is a plain owner filter, so under ``--deploy`` (which
-carries the identical defect) every account signed in to an empty gallery. The
-repo had already fixed the *dataset* half of this and never the project half.
+carries the identical defect) every account signed in to an empty gallery. For
+a while each account was then given a copy of every one, at sign-up and again
+as it listed its projects. Now Curio's own account has the one set of them, and
+every account's gallery lists it beside the account's own dataflows
+(``projects/seed.py``, ``services.list_projects``).
 
-Two landmines make the naive fix worse than the bug, and each has a test here:
+Each case below that was about an account's copies says what holds of the one
+set in their place, and of what an account does have: the copies it asks for,
+and the ones it was given before. Two landmines of the seeding keep a test each:
 
-1. ``Project.id`` is a **global** primary key while ``_example_id`` derived it
-   from the filename alone, so a second user's seed collides on insert. The
-   IntegrityError was swallowed by a broad ``except`` into a silent zero-seed.
-2. ``_prune_non_example_projects`` deletes every project of the seeded user
-   that is not an example, storage tree included. Running that for a registered
-   account destroys their work.
+1. ``Project.id`` is a **global** primary key, so one set has one id a
+   dataflow, the shared guest's of before, and a copy a fresh one.
+2. The seeding used to delete every project of the seeded user that is not an
+   example, storage tree included, for the shared guest, which without
+   ``--deploy`` is the one local user.
 """
 from __future__ import annotations
 
@@ -24,18 +28,22 @@ from utk_curio.backend.app.projects import services, storage
 from utk_curio.backend.app.projects.schemas import ProjectCreate
 from utk_curio.backend.app.projects.repositories import list_for_user
 from utk_curio.backend.app.projects.seed import (
-    _seeded_marker,
     _EXAMPLES_NAMESPACE,
     _example_id,
-    ensure_user_examples_seeded,
     seed_example_projects,
     shipped_dataflows,
 )
 from utk_curio.backend.app.users.models import User, UserSession
+from utk_curio.backend.app.users.repositories import curio_account as curio_if_any
+from utk_curio.backend.tests._support.curio_account import curio_account, curios_key, seeded
 
 
 def _shipped_keys() -> list[str]:
     return [s.key for s in shipped_dataflows()]
+
+
+def _shipped_ids() -> set[str]:
+    return {_example_id(key) for key in _shipped_keys()}
 
 
 def _make_user(db, username: str, token: str) -> tuple[User, str]:
@@ -47,14 +55,24 @@ def _make_user(db, username: str, token: str) -> tuple[User, str]:
     return u, token
 
 
+def _a_given_copy(db, user, key: str):
+    """The copy of the shipped dataflow *key* that sign-up gave an account
+    before Curio had an account of its own: its row, under an id made from the
+    account's and the key, and its files."""
+    from utk_curio.backend.app.projects.models import Project
+
+    given = str(uuid.uuid5(_EXAMPLES_NAMESPACE, f"{user.id}:{key}:a deployment's key"))
+    spec = storage.read_spec(curios_key(), _example_id(key))
+    row = Project(id=given, user_id=user.id, name=spec["dataflow"]["name"], slug=given, folder_path="")
+    db.session.add(row)
+    db.session.commit()
+    storage.write_spec(str(user.id), given, spec)
+    return row
+
+
 @pytest.fixture(autouse=True)
 def examples_enabled(monkeypatch):
-    """The back-fill is gated on the launcher's ``--with-examples`` flag.
-
-    Off by default, matching ``config.CURIO_SEED_EXAMPLES``, so a stack started
-    without the flag still seeds nobody. Every test here is about what happens
-    when it IS on; ``test_seeding_is_off_without_the_flag`` covers the other side.
-    """
+    """A stack started with ``--with-examples``."""
     monkeypatch.setenv("CURIO_SEED_EXAMPLES", "1")
 
 
@@ -70,41 +88,54 @@ def shared_guest(db):
 
 
 def test_registered_user_gets_examples(app, db, user_and_token):
-    """Fails before the fix: the refusal returned 0 for anyone but the guest."""
+    """Every one of them is in the account's gallery, and opens."""
     user, _ = user_and_token
 
-    seeded = seed_example_projects(user)
+    curios = curio_account()
+    written = seed_example_projects(curios)
 
     stems = _shipped_keys()
     assert stems, "no example dataflows on disk to seed"
-    assert seeded == len(stems)
+    assert written == len(stems)
 
-    rows = list_for_user(user.id)
+    rows = services.list_projects(user)
     assert len(rows) == len(stems)
     for row in rows:
-        assert storage.read_spec(str(user.id), row.id) is not None, (
+        assert storage.read_spec(str(curios.id), row.id) is not None, (
             f"{row.name} has a DB row but no spec on disk"
         )
+        assert services.load_shared_project(row.id, user=user)["spec"]["dataflow"]["nodes"] is not None
+    assert list_for_user(user.id) == [], "the listing gave the account copies"
 
 
-def test_two_users_each_get_their_own_copy(app, db, user_and_token):
+def test_two_accounts_open_the_same_dataflow_and_each_ones_copy_is_its_own(app, db, user_and_token):
     """Landmine 1: a global PK made the second user's seed collide silently."""
     alice, _ = user_and_token
     bob, _ = _make_user(db, "bob", "bob-token")
+    seeded()
 
-    assert seed_example_projects(alice) == len(_shipped_keys())
-    assert seed_example_projects(bob) == len(_shipped_keys())
+    opened = _shipped_ids()
+    for user in (alice, bob):
+        assert {row.id for row in services.list_projects(user)} == opened
 
-    alice_ids = {p.id for p in list_for_user(alice.id)}
-    bob_ids = {p.id for p in list_for_user(bob.id)}
+    key = _shipped_keys()[0]
+    example = _example_id(key)
+    copies = {user.id: services.duplicate_project(user, example).id for user in (alice, bob)}
 
-    assert len(alice_ids) == len(_shipped_keys())
-    assert len(bob_ids) == len(_shipped_keys())
-    assert alice_ids.isdisjoint(bob_ids), "both users share example project ids"
-
-    # Each user's own copy is on disk under their own key.
-    for pid in bob_ids:
-        assert storage.read_spec(str(bob.id), pid) is not None
+    assert len({example, *copies.values()}) == 3, "both users share example project ids"
+    assert {p.id for p in list_for_user(alice.id)} == {copies[alice.id]}
+    assert {p.id for p in list_for_user(bob.id)} == {copies[bob.id]}
+    # Each user's own copy is on disk under their own key, and only there.
+    for user, other in ((alice, bob), (bob, alice)):
+        assert storage.read_spec(str(user.id), copies[user.id]) is not None
+        assert storage.read_spec(str(other.id), copies[user.id]) is None
+    # One changed by its account changes neither the other's nor Curio's.
+    shipped = storage.read_spec(curios_key(), example)
+    changed = storage.read_spec(str(alice.id), copies[alice.id])
+    changed["dataflow"]["nodes"] = []
+    storage.write_spec(str(alice.id), copies[alice.id], changed)
+    assert storage.read_spec(curios_key(), example) == shipped
+    assert len(storage.read_spec(str(bob.id), copies[bob.id])["dataflow"]["nodes"]) == len(shipped["dataflow"]["nodes"])
 
 
 def test_seeding_does_not_delete_a_users_own_project(app, db, user_and_token):
@@ -116,7 +147,7 @@ def test_seeding_does_not_delete_a_users_own_project(app, db, user_and_token):
         ProjectCreate(name="My own work", spec={"dataflow": {"name": "Mine"}}),
     )
 
-    seed_example_projects(user)
+    seeded()
 
     surviving = {p.id for p in list_for_user(user.id)}
     assert mine.id in surviving, "seeding deleted the user's own project"
@@ -125,77 +156,62 @@ def test_seeding_does_not_delete_a_users_own_project(app, db, user_and_token):
     )
 
 
-def test_guest_prune_still_runs(app, db, shared_guest, monkeypatch):
-    """The guest's overwrite posture is unchanged: scratch projects are pruned."""
+def test_the_guests_own_project_survives_a_seeding(app, db, shared_guest, monkeypatch):
+    """Landmine 2, for the one local user: the seeding deleted every project of
+    the shared guest that is no example. Its own dataflows stay."""
     from utk_curio.backend import config
 
     # The shared guest saves where it is the one local user, without --deploy.
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    scratch = services.save_project(
+    mine = services.save_project(
         shared_guest,
-        ProjectCreate(name="Scratch", spec={"dataflow": {"name": "Scratch"}}),
+        ProjectCreate(name="Mine", spec={"dataflow": {"name": "Mine"}}),
     )
 
-    seed_example_projects(shared_guest)
+    seeded()
 
-    surviving = {p.id for p in list_for_user(shared_guest.id)}
-    assert scratch.id not in surviving, (
-        "the guest's non-example project survived; --with-examples must land on "
-        "exactly the curated set"
-    )
+    assert {p.id for p in list_for_user(shared_guest.id)} == {mine.id}
+    assert storage.read_spec("guest", mine.id) is not None
+    assert {row.id for row in services.list_projects(shared_guest)} == {mine.id, *_shipped_ids()}
 
 
-def test_guest_ids_are_unchanged(app, db, shared_guest):
-    """Installs seeded before this change must upsert, not duplicate."""
-    for stem in _shipped_keys():
-        assert _example_id(stem, shared_guest) == str(
-            uuid.uuid5(_EXAMPLES_NAMESPACE, stem)
-        )
-    # And a registered user's are genuinely different.
-    alice, _ = _make_user(db, "alice2", "alice2-token")
-    for stem in _shipped_keys():
-        assert _example_id(stem, alice) != _example_id(stem, shared_guest)
-
-
-def test_an_accounts_example_ids_are_its_deployments_own(app, db, user_and_token, shared_guest, monkeypatch):
-    """An account's copy takes its id from this deployment's key too
-    (``signed_links.link_secret``); the shared guest's is every
-    deployment's."""
-    from utk_curio.backend.app.projects import seed
-
+def test_the_ids_are_the_ones_the_shared_guests_had(app, db, user_and_token):
+    """Links to the examples seeded before this change must open them still."""
     user, _ = user_and_token
-    key = _shipped_keys()[0]
-    accounts, guests = [], []
+    for stem in _shipped_keys():
+        assert _example_id(stem) == str(uuid.uuid5(_EXAMPLES_NAMESPACE, stem))
+    # And a registered user's copy is genuinely different.
+    seeded(_shipped_keys()[0])
+    copy = services.duplicate_project(user, _example_id(_shipped_keys()[0]))
+    assert copy.id not in _shipped_ids() and uuid.UUID(copy.id).version == 4
+
+
+def test_the_ids_are_every_deployments(app, db, monkeypatch):
+    """An account's copy took its id from its deployment's key too
+    (``signed_links.link_secret``). Curio's are the same everywhere."""
+    from utk_curio.backend.app.common import signed_links
+
+    key, ids = _shipped_keys()[0], []
     for secret in (b"one deployment", b"another deployment"):
-        monkeypatch.setattr(seed, "link_secret", lambda secret=secret: secret)
-        accounts.append(_example_id(key, user))
-        guests.append(_example_id(key, shared_guest))
+        monkeypatch.setattr(signed_links, "link_secret", lambda secret=secret: secret)
+        ids.append(_example_id(key))
 
-    assert (len(set(accounts)), len(set(guests))) == (2, 1)
+    assert len(set(ids)) == 1
 
 
-def test_seed_is_idempotent(app, db, user_and_token):
-    user, _ = user_and_token
-
-    seed_example_projects(user)
-    first = {p.id for p in list_for_user(user.id)}
-    seed_example_projects(user)
-    second = {p.id for p in list_for_user(user.id)}
+def test_seed_is_idempotent(app, db):
+    curios = seeded()
+    first = {p.id for p in list_for_user(curios.id)}
+    seeded()
+    second = {p.id for p in list_for_user(curios.id)}
 
     assert first == second, "re-seeding duplicated the examples"
 
 
-def _lose_example_row(user, project_id: str) -> None:
-    """Remove a seeded example the way the product no longer lets a user.
-
-    ``services.delete_project`` refuses an example outright now - what Curio
-    seeded is not the account's to delete. These cases are about the SEEDER,
-    though: the marker still has to hold for the accounts that deleted their
-    examples before that guard existed, and for a row lost any other way (a
-    spec file gone from disk makes ``list_projects`` drop the row). So the row
-    is removed at the repository, under the service's policy rather than
-    through it.
-    """
+def _lose_row(user, project_id: str) -> None:
+    """Remove a dataflow's row and its files, as no page does it, for a row
+    lost any other way (a spec file gone from disk makes ``list_projects``
+    drop an account's row)."""
     from utk_curio.backend.app.projects import repositories as _repo
     from utk_curio.backend.extensions import db as _db
 
@@ -204,49 +220,48 @@ def _lose_example_row(user, project_id: str) -> None:
     _db.session.commit()
 
 
-def test_backfill_does_not_resurrect_a_deleted_example(app, db, user_and_token):
-    """The marker is what makes the listing back-fill safe to run every time."""
+def test_a_copy_an_account_deleted_stays_deleted(app, db, user_and_token):
+    """Neither a listing nor a start gives it back."""
     user, _ = user_and_token
+    seeded()
+    victim = _a_given_copy(db, user, _shipped_keys()[0]).id
+    services.delete_project(user, victim)
+    assert victim not in {p.id for p in list_for_user(user.id)}
 
-    assert ensure_user_examples_seeded(user) == len(_shipped_keys())
-
-    victim = list_for_user(user.id)[0]
-    _lose_example_row(user, victim.id)
-    assert victim.id not in {p.id for p in list_for_user(user.id)}
-
-    # A second call is a no-op, so the deliberate deletion stands.
-    assert ensure_user_examples_seeded(user) == 0
-    assert victim.id not in {p.id for p in list_for_user(user.id)}
+    assert victim not in {row.id for row in services.list_projects(user)}
+    seeded()
+    assert list_for_user(user.id) == []
+    assert victim not in {row.id for row in services.list_projects(user)}
 
 
-def test_listing_backfills_for_a_user_seeded_before_the_fix(app, db, user_and_token):
-    """`list_projects` is the self-heal path, mirroring packages and datasets."""
+def test_listing_shows_them_to_an_account_from_before_them(app, db, user_and_token):
+    """An account that registered before the examples were there."""
     user, _ = user_and_token
     assert list_for_user(user.id) == []
+    assert services.list_projects(user) == []
 
-    summaries = services.list_projects(user)
+    seeded()
 
-    assert len(summaries) == len(_shipped_keys())
+    assert len(services.list_projects(user)) == len(_shipped_keys())
 
 
-def test_a_reused_user_id_does_not_inherit_the_previous_occupant_marker(
-    app, db, user_and_token, tmp_curio
-):
-    """The marker names the account, not the id slot.
+@pytest.mark.parametrize("left", [None, "11", "user=alice\nkeys=\ncount=0\n", "user=successor\nkeys=01\n"],
+                         ids=["none", "a-count-alone", "the-previous-occupants", "its-own"])
+def test_an_account_sees_them_whatever_marker_its_folder_holds(app, db, user_and_token, left):
+    """Each account's folder held a marker of the examples it had been given.
 
     It lives on disk under ``.curio/users/<id>/`` while the id lives in the
     database, and the two come apart whenever the database is truncated or
     restored against an existing ``.curio`` directory - sqlite then hands the
-    next signup a rowid that has been used before. Keyed on the id alone, the
-    marker belonged to whoever came first and the new occupant silently got an
-    empty gallery. The e2e harness reproduces this on every run, because it
-    truncates ``user`` between tests.
+    next signup a rowid that has been used before. Whatever such a file says,
+    the new occupant of the id sees every example, and owns none.
     """
     first, _ = user_and_token
-    assert ensure_user_examples_seeded(first) == len(_shipped_keys())
+    seeded()
     marker = storage.user_dir(str(first.id)) / "examples.seeded"
-    assert marker.exists()
-    assert f"user={first.username}" in marker.read_text(encoding="utf-8")
+    if left is not None:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(left, encoding="utf-8")
 
     # The database goes away; the files do not. A different account then takes
     # the same id, exactly as it does after a truncation. Rows go in the order
@@ -268,166 +283,124 @@ def test_a_reused_user_id_does_not_inherit_the_previous_occupant_marker(
     assert successor.id == reused_id
     assert list_for_user(successor.id) == []
 
-    # THE POINT: the successor gets their own examples, not an empty gallery.
-    assert ensure_user_examples_seeded(successor) == len(_shipped_keys())
-    assert len(list_for_user(successor.id)) == len(_shipped_keys())
-    assert f"user={successor.username}" in marker.read_text(encoding="utf-8")
-
-
-def test_the_same_account_is_still_seeded_only_once(app, db, user_and_token):
-    """The marker must still stop a deliberate deletion being undone."""
-    user, _ = user_and_token
-    assert ensure_user_examples_seeded(user) == len(_shipped_keys())
-
-    victim = list_for_user(user.id)[0]
-    _lose_example_row(user, victim.id)
-
-    assert ensure_user_examples_seeded(user) == 0
-    assert victim.id not in {p.id for p in list_for_user(user.id)}
-
-
-def test_a_legacy_marker_without_an_owner_is_not_trusted(app, db, user_and_token):
-    """Markers written before this recorded an owner say nothing about who.
-
-    Treating them as valid would preserve the bug for exactly the installs that
-    already have one. They are re-seeded once and rewritten in the named form;
-    the cost is that a user who had deleted an example gets it back on that one
-    occasion, which is self-correcting from then on.
-    """
-    user, _ = user_and_token
-    marker = storage.user_dir(str(user.id)) / "examples.seeded"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text("11", encoding="utf-8")  # the old format: a bare count
-
-    assert ensure_user_examples_seeded(user) == len(_shipped_keys())
-    assert f"user={user.username}" in marker.read_text(encoding="utf-8")
-    # ...and now it is trusted, so it does not re-seed a second time.
-    assert ensure_user_examples_seeded(user) == 0
+    # THE POINT: the successor sees the examples, not an empty gallery.
+    assert {row.id for row in services.list_projects(successor)} == _shipped_ids()
+    assert list_for_user(successor.id) == []
 
 
 @pytest.mark.parametrize("flag", ["0", None])
 def test_seeding_is_off_without_the_flag(app, db, user_and_token, monkeypatch, flag):
-    """`--with-examples` is what turns this on; unset means off, as before."""
+    """`--with-examples` is what turns this on; unset means off, as before:
+    no listing makes Curio's account or gives anyone a dataflow."""
     user, _ = user_and_token
     if flag is None:
         monkeypatch.delenv("CURIO_SEED_EXAMPLES", raising=False)
     else:
         monkeypatch.setenv("CURIO_SEED_EXAMPLES", flag)
 
-    assert ensure_user_examples_seeded(user) == 0
-    assert list_for_user(user.id) == []
     assert services.list_projects(user) == []
+    assert list_for_user(user.id) == []
+    assert curio_if_any() is None
 
 
 # ---------------------------------------------------------------------------
-# The back-fill must not rewrite what the user has changed (#270)
+# A start must not rewrite what the user has changed (#270)
 # ---------------------------------------------------------------------------
 
-def _drop_marker(user):
-    from utk_curio.backend.app.projects.services import _user_dir_key
-    marker = _seeded_marker(_user_dir_key(user))
-    if marker.exists():
-        marker.unlink()
-
-
-def test_backfill_keeps_a_renamed_example(app, db, user_and_token):
+def test_a_start_keeps_a_renamed_copy(app, db, user_and_token):
     """A renamed example reverted to its shipped name on the next listing.
 
-    ``seed_example_projects`` rewrote name/description/spec for every existing
-    example whenever it ran, and ``ensure_user_examples_seeded`` re-runs it
-    whenever the marker is missing - a truncated DB, a legacy marker, a failed
-    write. The Projects list calls it on every visit. So visiting the list could
-    hand back the old name of a dataflow the user had just renamed and saved.
+    ``seed_example_projects`` rewrote name/description/spec of every example of
+    an account whenever it ran for it. An account's copy is the account's: one
+    it was given before, or asked for, keeps the name the user gave it.
     """
-    from utk_curio.backend.app.projects.services import _user_dir_key
-
     user, _ = user_and_token
-    ensure_user_examples_seeded(user)
-    victim = list_for_user(user.id)[0]
+    seeded()
+    victims = [
+        _a_given_copy(db, user, _shipped_keys()[0]).id,
+        services.duplicate_project(user, _example_id(_shipped_keys()[0])).id,
+    ]
+    for number, victim in enumerate(victims):
+        services.rename_project(user, victim, f"My renamed copy {number}")
 
-    services.rename_project(user, victim.id, "My renamed copy")
-    _drop_marker(user)
+    seeded()
 
-    assert ensure_user_examples_seeded(user) == 0
-    renamed = next(p for p in list_for_user(user.id) if p.id == victim.id)
-    assert renamed.name == "My renamed copy"
-    # And the spec file was left alone too (it was not rewritten from disk).
-    assert storage.read_spec(_user_dir_key(user), victim.id) is not None
+    assert {p.id: p.name for p in list_for_user(user.id)} == {
+        victims[0]: "My renamed copy 0", victims[1]: "My renamed copy 1",
+    }
+    # And the spec files were left alone too (they were not rewritten from disk).
+    assert all(storage.read_spec(str(user.id), victim) is not None for victim in victims)
 
 
-def test_backfill_keeps_an_edited_example_spec(app, db, user_and_token):
-    from utk_curio.backend.app.projects.services import _user_dir_key
-
+def test_a_start_keeps_an_edited_copys_spec(app, db, user_and_token):
     user, _ = user_and_token
-    ensure_user_examples_seeded(user)
-    victim = list_for_user(user.id)[0]
-    ukey = _user_dir_key(user)
+    seeded()
+    victim = _a_given_copy(db, user, _shipped_keys()[0]).id
+    ukey = str(user.id)
 
-    spec = storage.read_spec(ukey, victim.id)
+    spec = storage.read_spec(ukey, victim)
     spec["dataflow"]["nodes"].append({
         "id": "user-added", "type": "curio.builtin/data-loading",
         "x": 0, "y": 0, "content": "return 1",
     })
-    storage.write_spec(ukey, victim.id, spec)
-    _drop_marker(user)
+    storage.write_spec(ukey, victim, spec)
 
-    ensure_user_examples_seeded(user)
-    after = storage.read_spec(ukey, victim.id)
+    seeded()
+
+    after = storage.read_spec(ukey, victim)
     assert any(n["id"] == "user-added" for n in after["dataflow"]["nodes"])
 
 
-def test_backfill_still_creates_an_example_that_is_missing(app, db, user_and_token):
+def test_a_start_still_creates_an_example_that_is_missing(app, db, user_and_token):
     user, _ = user_and_token
-    ensure_user_examples_seeded(user)
-    victim = list_for_user(user.id)[0]
-    _lose_example_row(user, victim.id)
-    assert victim.id not in {p.id for p in list_for_user(user.id)}
-    _drop_marker(user)
+    curios = seeded()
+    victim = list_for_user(curios.id)[0].id
+    _lose_row(curios, victim)
+    assert victim not in {row.id for row in services.list_projects(user)}
 
-    assert ensure_user_examples_seeded(user) == 1
-    assert victim.id in {p.id for p in list_for_user(user.id)}
+    assert seed_example_projects(curios) == 1
+    assert victim in {row.id for row in services.list_projects(user)}
 
 
-def test_backfill_repairs_an_example_whose_spec_file_is_gone(app, db, user_and_token):
-    from utk_curio.backend.app.projects.services import _user_dir_key
-
-    user, _ = user_and_token
-    ensure_user_examples_seeded(user)
-    victim = list_for_user(user.id)[0]
-    ukey = _user_dir_key(user)
-    services.rename_project(user, victim.id, "Still mine")
+def test_a_start_repairs_an_example_whose_spec_file_is_gone(app, db):
+    curios = seeded()
+    ukey = str(curios.id)
+    victim = list_for_user(curios.id)[0]
+    made_at = victim.created_at
     # write_spec returns the file it wrote; that is the one to remove.
     storage.write_spec(ukey, victim.id, storage.read_spec(ukey, victim.id)).unlink()
-    _drop_marker(user)
 
-    ensure_user_examples_seeded(user)
+    assert seed_example_projects(curios) == 1
+
     assert storage.read_spec(ukey, victim.id) is not None
-    assert next(p for p in list_for_user(user.id) if p.id == victim.id).name == "Still mine"
+    assert next(p for p in list_for_user(curios.id) if p.id == victim.id).created_at == made_at
 
 
-def test_guest_boot_still_resets_its_examples(app, db, shared_guest):
-    """The guest's posture is unchanged: its examples are scratch, reset on boot."""
-    seed_example_projects(shared_guest)
-    victim = list_for_user(shared_guest.id)[0]
-    services.rename_project(shared_guest, victim.id, "Scribbled on")
+def test_a_start_still_resets_the_examples(app, db):
+    """The posture the shared guest's examples had is Curio's now: they are
+    as they ship after every start."""
+    curios = seeded()
+    victim = list_for_user(curios.id)[0]
+    shipped = victim.name
+    services.rename_project(curios, victim.id, "Scribbled on")
 
-    seed_example_projects(shared_guest)
-    assert next(p for p in list_for_user(shared_guest.id) if p.id == victim.id).name != "Scribbled on"
+    seeded()
+    assert next(p for p in list_for_user(curios.id) if p.id == victim.id).name == shipped != "Scribbled on"
 
 
 # ---------------------------------------------------------------------------
-# What ships later still reaches an account seeded earlier
+# What ships later still reaches an account from before it
 # ---------------------------------------------------------------------------
 
 def test_the_tests_are_seeded_beside_the_examples(app, db, user_and_token):
     """The e2e fixtures ship as tests, so the deploy lists them too."""
     user, _ = user_and_token
-    ensure_user_examples_seeded(user)
+    seeded()
 
     summaries = services.list_projects(user)
     by_name = {s.name: s for s in summaries}
     fixture = by_name["interaction-vega-autark"]
-    assert fixture.is_example is True
+    assert fixture.owner == "curio"
     assert fixture.categories["source"] == "test"
     assert by_name["Heterogeneous data + linked views"].categories["source"] == "use_case"
     assert by_name["Autark GeoDataFrame maps"].categories["source"] == "example"
@@ -436,46 +409,42 @@ def test_the_tests_are_seeded_beside_the_examples(app, db, user_and_token):
 def test_a_fresh_gallery_leads_with_the_examples(app, db, user_and_token):
     """Newest first: the tests are seeded before the examples, not after."""
     user, _ = user_and_token
-    ensure_user_examples_seeded(user)
+    seeded()
 
     first = services.list_projects(user)[0]
     assert first.categories["source"] in ("example", "use_case")
 
 
 def test_a_dataflow_that_ships_later_still_arrives(app, db, user_and_token):
-    """The marker lists what it seeded, so a key it does not list is new."""
+    """A start that ships more puts them in every account's gallery."""
     user, _ = user_and_token
     keys = _shipped_keys()
     first, later = keys[:-3], keys[-3:]
-    seed_example_projects(user, prune=False, overwrite=False, only_keys=first)
-    marker = storage.user_dir(str(user.id)) / "examples.seeded"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(
-        f"user={user.username}\nkeys={','.join(first)}\n", encoding="utf-8",
-    )
+    seeded(*first)
+    assert len(services.list_projects(user)) == len(first)
 
-    assert ensure_user_examples_seeded(user) == len(later)
-    assert len(list_for_user(user.id)) == len(keys)
-    assert ensure_user_examples_seeded(user) == 0
+    assert seed_example_projects(curio_account()) == len(later)
+    assert len(services.list_projects(user)) == len(keys)
+    assert seed_example_projects(curio_account()) == 0
 
 
-def test_a_marker_from_before_keys_gets_what_shipped_since(app, db, user_and_token):
-    """The dev accounts' case: seeded with 01-16, marker has no keys line.
+def test_an_account_given_some_before_keeps_them_beside_every_one_of_curios(app, db, user_and_token):
+    """The dev accounts' case: given 01-16 before, one of them renamed since.
 
-    The rows that exist count as seeded, so 17-23 and every test arrive and
-    nothing the account already holds is touched.
+    What the account holds is its own and is not touched, and it sees every
+    shipped dataflow.
     """
     user, _ = user_and_token
+    seeded()
     keys = _shipped_keys()
     early = [k for k in keys if k[:2].isdigit() and int(k[:2]) <= 16]
-    seed_example_projects(user, prune=False, overwrite=False, only_keys=early)
-    services.rename_project(user, _example_id(early[0], user), "Renamed by me")
-    marker = storage.user_dir(str(user.id)) / "examples.seeded"
-    marker.parent.mkdir(parents=True, exist_ok=True)
-    marker.write_text(f"user={user.username}\ncount={len(early)}\n", encoding="utf-8")
+    given = {key: _a_given_copy(db, user, key).id for key in early}
+    services.rename_project(user, given[early[0]], "Renamed by me")
 
-    assert ensure_user_examples_seeded(user) == len(keys) - len(early)
-    rows = {p.id: p for p in list_for_user(user.id)}
-    assert len(rows) == len(keys)
-    assert rows[_example_id(early[0], user)].name == "Renamed by me"
-    assert "keys=" in marker.read_text(encoding="utf-8")
+    seeded()
+
+    rows = {row.id: row for row in services.list_projects(user)}
+    assert {row.id for row in rows.values() if row.owner == "you"} == set(given.values())
+    assert {row.id for row in rows.values() if row.owner == "curio"} == _shipped_ids()
+    assert rows[given[early[0]]].name == "Renamed by me"
+    assert all(rows[copy].categories["source"] is None for copy in given.values())

@@ -272,6 +272,7 @@ from utk_curio.backend.app.projects import saved_joins
 from utk_curio.backend.app.projects import scenarios as project_scenarios
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.config import COLLAB_NAMESPACE
+from utk_curio.common.backend_processes import made_from_a_name
 from utk_curio.common.redaction import map_texts
 
 logger = logging.getLogger(__name__)
@@ -2071,14 +2072,16 @@ def read(user_key: str, project_id: str) -> Optional[dict]:
     does not own the dataflow (``owner_guard.py``), whose owner may hold the
     doc open, the file and its log are replayed into a doc this process does
     not keep (:func:`_replayed`), and so they are when the doc's log could not
-    take a spec written outside it (:class:`NotLogged`)."""
+    take a spec written outside it (:class:`NotLogged`). The canvas of one of
+    Curio's has any process read it, so no such read is a stray to note."""
     user_key = str(user_key)
     spec = storage.read_spec(user_key, project_id)
     if spec is None:
         return None
     owner = owner_guard.elsewhere(project_id)
     if owner is not None:
-        owner_guard.noted("read", project_id, owner)
+        if not made_from_a_name(project_id):
+            owner_guard.noted("read", project_id, owner)
         return _replayed(user_key, project_id, spec)
     if _open_entry(project_id, user_key) is None and not _behind(user_key, project_id):
         return spec
@@ -2519,8 +2522,8 @@ def create(user_key: str, project_id: str, spec: dict, actor: Actor) -> Live:
     (:attr:`_OpenDoc.unmade`) is made from that doc (:func:`_made_from_its_doc`),
     so the tabs that hold it sync on.
 
-    In a process that does not own the dataflow (``owner_guard.py``), as
-    signup's examples are made in one process for every process's dataflows,
+    In a process that does not own the dataflow (``owner_guard.py``), as when
+    a create's request reached another than the one its new dataflow is for,
     the files are written and no doc is kept: the owner builds the doc when it
     first opens it, or, holding one open, carries the file in as a write
     outside its doc (:func:`_catch_up`).
@@ -3666,13 +3669,16 @@ def _encoded_states(rows) -> bytes:
 def _copied(project, user_key: str) -> Optional[dict]:
     """For a hosted guest's copy with no spec and no open doc (``visitor_copies.Copy``):
     the dataflow it copies as it is now, without its history, which its doc
-    is built from in memory. Read before any doc's lock is held. ``None`` for
-    any other dataflow."""
+    is built from in memory, read in its owner's store
+    (``visitor_copies.copied_spec``), where the copy's own is *user_key*'s.
+    Read before any doc's lock is held. ``None`` for any other dataflow."""
+    from utk_curio.backend.app.projects import visitor_copies
+
     source = getattr(project, "copies", None)
     if not source or _has_spec(user_key, project.id) or _open_entry(project.id, user_key) is not None:
         return None
-    spec = read(user_key, source)
-    return _writable(spec) if isinstance(spec, dict) else None
+    spec = visitor_copies.copied_spec(source)
+    return _writable(spec) if spec is not None else None
 
 
 def _start(sid: str, me: dict, project_id: str, message: bytes, held_id) -> dict:
