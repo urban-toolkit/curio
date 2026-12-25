@@ -891,18 +891,23 @@ describe("the tiles picked on a map stay selected", () => {
         (window as any).__curio_mapDrawing("map", 0).layers.find(({ id }: { id: string }) => id === "input_1").highlighted;
     /** The numbers of the tiles that *map* itself lights. */
     const tilesOn = (map: any): number[] => map.layerManager.searchByLayerId("Photo").highlightedIds;
+    /** Each time the photo of the map on the page is given other tiles to light, from now on. */
+    const relit = (): jest.SpyInstance => jest.spyOn(onPage()[0].layerManager.searchByLayerId("Photo"), "setSelection");
 
     test("and lit, as a Map Editor node takes the map's click, and gives it back", async () => {
         editedBy();
         const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
         await node.play();
         await pick([NW]);
+        const photo = relit();
         act(() => publishMapSession("map", "edits", ALONE));
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("input_1");
         expect(lit()).toEqual([NW]);
         act(() => publishMapSession("map", "edits", null));
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("Photo");
         expect(lit()).toEqual([NW]);
+        // They never went out: nothing lit them again.
+        expect(photo).not.toHaveBeenCalled();
         expect(told(node)).toEqual([{ autk_selection: ofTiles([NW]) }]);
     });
 
@@ -912,8 +917,10 @@ describe("the tiles picked on a map stay selected", () => {
         await node.play();
         await node.receive(chart([{ tile_id: SE }]));
         expect(lit()).toEqual([SE]);
+        const photo = relit();
         act(() => publishMapSession("map", "edits", ACTION));
         expect(lit()).toEqual([SE]);
+        expect(photo).not.toHaveBeenCalled();
         await node.receive(chart([{ tile_id: NW }, { tile_id: NE }]));
         expect(lit()).toEqual([NW, NE]);
         act(() => publishMapSession("map", "edits", null));

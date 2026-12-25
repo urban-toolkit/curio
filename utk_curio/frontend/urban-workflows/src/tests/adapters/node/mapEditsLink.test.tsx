@@ -1215,7 +1215,7 @@ test("an action makes the layer it works on the layer the map picks on, with Sho
     const map = grammarRuns[grammarRuns.length - 1].maps[0];
 
     await openAction("remove");
-    await waitFor(() => expect(map.updateRenderInfo).toHaveBeenCalledWith("input_0", { isClick: true }));
+    await waitFor(() => expect(map.updateRenderInfo).toHaveBeenCalledWith("input_0", { isClick: true }, { keepSelection: true }));
   } finally {
     putBack();
   }
