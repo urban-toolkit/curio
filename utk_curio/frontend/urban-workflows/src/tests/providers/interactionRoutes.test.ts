@@ -20,6 +20,7 @@ const routes = () =>
     sameDelivery: (a: unknown, b: unknown) => boolean;
     staysNewest: (held: unknown, given: unknown) => boolean;
     received: (held: any[], given: any[], receiver: string) => any[];
+    receivedByMap: (held: any[], given: any[], receiver: string) => any[];
     byNewestHeld: (held: readonly any[]) => (a: any, b: any) => number;
     ownRoutes: (edges: readonly unknown[], isPool: (id: string) => boolean, takesItsOwn: (id: string) => boolean) => Map<string, Route>;
   };
@@ -278,5 +279,53 @@ describe("what a view tells by itself, and the selection a node holds", () => {
     expect(given.sort(order).map(({ nodeId }) => nodeId)).toEqual(["newest", "older", "clicked", "unheld"]);
     // A person's keeps its place, the newest's own too.
     expect([drawn(clicked, "older"), by("newest")].sort(order).map(({ nodeId }) => nodeId)).toEqual(["older", "newest"]);
+  });
+});
+
+// A Map Editor node's pick is on one table of the map it edits, and takes the place of what another view selected there alone.
+describe("what an Autark node holds beside a Map Editor node's pick", () => {
+  const edited = (layer: string, ids: number[], more: object = {}) => ({
+    nodeId: "editor", priority: 1, ...more,
+    details: { autk_selection: { ...autk([], 1, layer), data: ids.map((id) => ({ id })), source: NodeType.EDIT_FEATURES } },
+  });
+  const clicked = { nodeId: "chart", details: PICK, priority: 1 };
+  const again = { nodeId: "chart", details: { pick: { ...PICK.pick, data: [] } }, priority: 1, byItself: true };
+  /** What the map "map" holds once each of *told*, one view's deliveries, reached it in order. */
+  const after = (...told: any[]) => told.reduce((held: any[], given: any) => routes().receivedByMap(held, [given], "map"), []);
+
+  test("what a chart selected goes before the pick, with the tables such picks were on since, and stays as they end", () => {
+    const [first, next, ended] = [edited("walks", [4]), edited("findings", [9]), edited("findings", [], { byItself: true })];
+    expect(after(clicked, first)).toEqual([{ ...clicked, exceptOn: ["walks"] }, first]);
+    expect(after(clicked, first, edited("walks", [5]))).toEqual([{ ...clicked, exceptOn: ["walks"] }, edited("walks", [5])]);
+    expect(after(clicked, first, next)).toEqual([{ ...clicked, exceptOn: ["walks", "findings"] }, next]);
+    expect(after(clicked, first, next, ended)).toEqual([{ ...clicked, exceptOn: ["walks", "findings"] }, ended]);
+  });
+
+  test("a click on nothing with a tool is on no table", () => {
+    const none = edited("walks", []);
+    expect(after(clicked, none)).toEqual([{ ...clicked, exceptOn: [] }, none]);
+  });
+
+  test("it is what the chart selects now: what the chart tells by itself as it is drawn again takes the place of what it told", () => {
+    const picked = edited("walks", [4]);
+    expect(after(clicked, picked, again)).toEqual([{ ...again, exceptOn: ["walks"] }, picked]);
+    const back = { ...clicked, byItself: true };
+    expect(after(clicked, picked, again, back)).toEqual([{ ...back, exceptOn: ["walks"] }, picked]);
+    // Of a view that had selected nothing before the pick, it is held as before: not at all.
+    const held = after(clicked, picked);
+    expect(routes().receivedByMap(held, [{ ...back, nodeId: "another" }], "map")).toBe(held);
+  });
+
+  test("a person's next selection in any view is held alone, one that clears it too", () => {
+    const picked = edited("walks", [4]);
+    const cleared = { ...again, byItself: undefined };
+    expect(after(clicked, picked, cleared)).toEqual([cleared]);
+    expect(after(clicked, picked, { ...clicked, nodeId: "another" })).toEqual([{ ...clicked, nodeId: "another" }]);
+  });
+
+  test("guard: with nothing before it, a pick is held alone, and so is a second Map Editor node's", () => {
+    expect(after(edited("walks", [4]))).toEqual([edited("walks", [4])]);
+    const second = { ...edited("walks", [5]), nodeId: "second" };
+    expect(after(edited("walks", [4]), second)).toEqual([second]);
   });
 });

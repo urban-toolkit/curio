@@ -651,6 +651,18 @@ describe("a picture waits for the tiles its map needs", () => {
         expect(jest.getTimerCount()).toBe(0);
     });
 
+    test("no longer than asked, nor than its signal says", async () => {
+        const overtaken = new AbortController();
+        const [waited, dropped] = [tilesSettled(map(), 2_000), tilesSettled(map(), 2_000, overtaken.signal)];
+        await jest.advanceTimersByTimeAsync(500);
+        overtaken.abort();
+        await jest.advanceTimersByTimeAsync(100);
+        expect([await ended(waited), await ended(dropped)]).toEqual([false, true]);
+        await jest.advanceTimersByTimeAsync(1_400);
+        expect(await ended(waited)).toBe(true);
+        expect(jest.getTimerCount()).toBe(0);
+    });
+
     test("and not at all for a map that draws none: with no tiles, with hidden ones, or on a hidden page", async () => {
         expect(await ended(tilesSettled({ layerManager: { layers: [] } }))).toBe(true);
         expect(await ended(tilesSettled(undefined))).toBe(true);

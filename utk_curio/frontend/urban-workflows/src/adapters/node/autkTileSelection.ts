@@ -239,12 +239,13 @@ export function tileReadsKept(tags: readonly SelectionTag[], told: SelectsByKey)
 /**
  * The tiles *map* lights, by their numbers: those of the agent's selection it
  * shows (*agents*), else those that the selections it receives name
- * (*received*), else those that a Map Editor node's pick left lit (*before*,
- * utils/editFeatures/mapEditSelection `heardNow`), else those of its own select
- * (*own*), a pick or what a draw put back, else, until a person selects on it,
- * those its document picks. Only where a click selects tiles (`hasClick`), but
- * for the agent's. Null when its own select holds only how many tiles it
- * picks: autk-map lit them as they were picked, and Curio cannot name them.
+ * (*received*), else those that a Map Editor node's pick leaves lit (*before*,
+ * providers/flow/interactionRoutes `receivedByMap`), else those of its own
+ * select (*own*), a pick or what a draw put back, else, until a person selects
+ * on it, those its document picks. Only where a click selects tiles
+ * (`hasClick`), but for the agent's. Null when its own select holds only how
+ * many tiles it picks: autk-map lit them as they were picked, and Curio cannot
+ * name them.
  */
 export function tilesLit(
     map: TileMap,

@@ -38,33 +38,6 @@ export function editSelection(ids: readonly SelectionId[], key: string, table: s
   };
 }
 
-/**
- * What a map hears from the views linked to it: what the last of them told
- * (*newest*), and, while that is a Map Editor node's own pick, or its end, what
- * another told before it (*before*). The pick is on one table, so what came
- * before it stays lit on every other, and on a photo's tiles: *picked* names
- * the tables such picks were on since.
- */
-export interface HeardSelections<S> {
-  newest: readonly S[];
-  before: readonly S[];
-  picked: ReadonlySet<string | undefined>;
-}
-
-/** What a map that no view told anything hears. */
-export const NOTHING_HEARD: HeardSelections<never> = { newest: [], before: [], picked: new Set() };
-
-/** What a map hears once *newest* reaches it, after *last*. */
-export function heardNow<S extends { details?: unknown }>(last: HeardSelections<S>, newest: readonly S[]): HeardSelections<S> {
-  const picks = byAutkLayer(newest).filter(({ selection }) => newestAutkSelect(selection.details)?.source === NodeType.EDIT_FEATURES);
-  if (picks.length === 0) return { ...NOTHING_HEARD, newest };
-  return {
-    newest,
-    before: last.picked.size > 0 ? last.before : last.newest,
-    picked: new Set([...last.picked, ...picks.map(({ layer }) => layer)]),
-  };
-}
-
 /** What a feature of a layer is to a selection: its id, and its properties. */
 export interface SelectableFeature {
   id: SelectionId | null;

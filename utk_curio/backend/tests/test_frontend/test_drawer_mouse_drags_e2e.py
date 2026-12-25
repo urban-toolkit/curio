@@ -307,9 +307,9 @@ def test_a_saved_output_dragged_from_the_data_palette_becomes_a_data_loading_nod
     at = page.evaluate(_WHAT_IS_AT_JS, [point, None])
     assert at["onCanvas"], f"{point} is not on empty canvas but on {at['hit']}"
 
-    # By what the row says, beside its icon.
+    # By its name, which is its node's.
     node = drag_to_canvas_with_the_mouse(
-        page, row.locator('[role="button"]'), at=RIGHT_OF_THE_PALETTE
+        page, row.get_by_text("Python Computation", exact=True), at=RIGHT_OF_THE_PALETTE
     )
 
     assert (canvas_node_type(page, node) or "").split("@")[0] == LOADER_TYPE
@@ -342,20 +342,20 @@ def test_a_node_a_model_and_an_agent_are_dragged_from_their_lists_by_their_names
     # At half size the two nodes fit side by side, right of the open list.
     set_canvas_zoom(page, 0.5)
 
-    def its_name(kind: str, row: str, name: str):
-        """The name in *row* of the open list *kind*, which closes the others."""
-        listed = open_tools_palette(page, kind)
+    def its_name(kind: str, holder: str, name: str):
+        """The *name* of a row in what *holder* finds in the list *kind*,
+        opened, which closes the others."""
+        held = open_tools_palette(page, kind).locator(holder)
+        # An account without the packages a dataflow lists gets them as it opens it.
+        held.wait_for(state="visible", timeout=120000)
         if kind == "packages":
-            package = listed.locator(f'[data-pkg-palette-coords~="{MEDIA}"]')
-            # An account without the packages a dataflow lists gets them as it opens it.
-            package.wait_for(state="visible", timeout=120000)
-            _expand_package(package)
-        said = listed.locator(row).get_by_text(name, exact=True)
+            _expand_package(held)
+        said = held.get_by_text(name, exact=True)
         expect(said).to_be_visible(timeout=30000)
         return said
 
     def the_nodes():
-        return its_name("packages", f'[data-pkg-template-id^="{SPLIT_VIDEO}"]', "Split Video")
+        return its_name("packages", f'[data-pkg-palette-coords~="{MEDIA}"]', "Split Video")
 
     def the_models():
         return its_name("models", f'[data-model-id="{DDRNET}"]', DDRNET_NAME)

@@ -18,15 +18,12 @@ from playwright.sync_api import Page
 # frame is unchanged. Maps draw on demand, and Chrome can read back an idle
 # WebGPU canvas as transparent, so each canvas is read in the frame that renders
 # it, through the page's own function for that (renderMapsForReading in
-# adapters/node/autkMapDrawing.ts); a page without it has no Autark map. A map
-# held on the page while its node draws an edit has no id of its own
-# (adapters/node/autkViews `holdInPlace`), and shows all the same.
+# adapters/node/autkMapDrawing.ts); a page without it has no Autark map.
 _PAINT_MAP_CANVASES_JS = """async () => {
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     if (window.__curio_renderMapsForReading) await window.__curio_renderMapsForReading();
     let painted = 0;
-    for (const c of document.querySelectorAll(
-        'canvas[id^="autk-grammar-map-"], canvas[data-curio-autk-held], [data-curio-autk-held] canvas')) {
+    for (const c of document.querySelectorAll('canvas[id^="autk-grammar-map-"]')) {
         let url;
         try { url = c.toDataURL('image/png'); } catch (e) { continue; }
         c.dataset.curioCaptureBackground = JSON.stringify(

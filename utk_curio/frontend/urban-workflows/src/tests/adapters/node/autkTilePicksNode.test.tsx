@@ -35,9 +35,10 @@ jest.mock("@urban-toolkit/autk-db", () => require("../../_support/autkDbOfMaps")
 import { act, waitFor } from "@testing-library/react";
 import { MapEvent } from "@urban-toolkit/autk-map";
 import { NodeType, VisInteractionType } from "../../../constants";
+import { receivedByMap } from "../../../providers/flow/interactionRoutes";
 import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
 import { MAP_METRES } from "../../../utils/editFeatures/layerCoordinates";
-import { publishMapSession, type MapEditSession } from "../../../utils/editFeatures/mapEditBus";
+import { editMap, publishMapSession, type MapEditSession } from "../../../utils/editFeatures/mapEditBus";
 import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
 import {
     NODE_VIEW, agentSelectionStatus, awaitAgentSelection, resetAgentSelections, showAgentSelection,
@@ -110,12 +111,21 @@ const kept = jest.fn();
 const handedOn = jest.fn();
 let sessions = 0;
 
-/** The node holding *spec*, fed *input*, with *data* more of its own data, and its run, of the tags on it by then. */
+/**
+ * The node holding *spec*, fed *input*, with *data* more of its own data, and
+ * its run, of the tags on it by then. What reaches it from the views linked to
+ * it, one view's at a time, it holds as the flow has it (`receivedByMap`),
+ * which takes back what a view told as its edge goes (`unlink`).
+ */
 function mount(spec: object, input: unknown = "", data: Record<string, unknown> = {}) {
     data.outputCallback = handedOn;
     const node = mountAutkNode("map", undefined, { input, code: JSON.stringify(spec), data, options: { onTagsKept: kept } });
+    let held: any[] = [];
+    const holds = (now: any[]) => node.receive(held = now);
     return {
         ...node,
+        receive: (given: any[]) => holds(receivedByMap(held, given, "map")),
+        unlink: (view: string) => holds(held.filter(({ nodeId }) => nodeId !== view)),
         play: async (next: object = spec) => {
             node.rerender();
             await node.run(next);
@@ -938,15 +948,44 @@ describe("the tiles picked on a map stay selected", () => {
         expect(lit()).toEqual([SW, SE]);
     });
 
-    test("no longer than the chart that lit them is linked to the map, a Map Editor node's pick after them or not", async () => {
+    test("no longer than the chart that lit them selects them, or is linked to the map, though a Map Editor node picked since", async () => {
         const node = await linkedToAChart();
         await node.receive(chart([{ tile_id: SE }]));
         await node.receive(edits([1]));
         expect(lit()).toEqual([SE]);
-        flowEdges.current = flowEdges.current.filter(({ source }) => source !== "chart");
-        node.rerender();
-        await settled();
+        // Drawn again, the chart lost its brush, and puts one back from a tag.
+        await node.receive(chart([], { byItself: true }));
         expect(lit()).toEqual([]);
+        await node.receive(chart([{ tile_id: SW }], { byItself: true }));
+        expect(lit()).toEqual([SW]);
+        await waitFor(() => expect(walksLit()).toEqual([1]));
+        await node.unlink("chart");
+        expect(lit()).toEqual([]);
+    });
+
+    test("not again once a person picked a tile on the map itself, which no chart drawn again puts out", async () => {
+        const node = await linkedToAChart();
+        await node.receive(chart([{ tile_id: SE }]));
+        await node.receive(edits([1]));
+        await node.receive(edits([]));
+        await pick([NE]);
+        expect(lit()).toEqual([NE]);
+        await node.receive(chart([{ tile_id: SW }], { byItself: true }));
+        expect(lit()).toEqual([NE]);
+        // Taken off with a click on nothing, it leaves none, whatever a Map Editor node picks next.
+        await pick([]);
+        await node.receive(edits([0]));
+        expect(lit()).toEqual([]);
+    });
+
+    test("on the one map whose dot the chart is linked to, as a Map Editor node picks", async () => {
+        const node = mount(TWO_MAPS);
+        await node.play();
+        await node.receive(chart([{ tile_id: SE }], { toView: "port" }));
+        await node.receive(edits([1]));
+        expect([lit(0), lit(1)]).toEqual([[], [SE]]);
+        await node.receive(edits([]));
+        expect([lit(0), lit(1)]).toEqual([[], [SE]]);
     });
 
     test("and so do a layer's rows that a chart lit, as an action on another layer, and one on theirs, opens and ends", async () => {
@@ -978,11 +1017,14 @@ describe("the tiles picked on a map stay selected", () => {
         expect(tilesOn(before)).toEqual([numberOf(SE)]);
         expect(before.canvas).toBeVisible();
         expect(after.canvas).not.toBeVisible();
-        // Nothing reads the map from the start of the draw until it shows.
+        // Nothing reads the map from the start of the draw until it shows, and
+        // the Map Editor node's tools draw on the one the page shows.
         expect((window as any).__curio_mapDrawing("map", 0)).toBeNull();
+        expect(editMap("map") === before).toBe(true);
 
         await waitFor(() => expect(onPage()).toHaveLength(1), WHILE_IT_DRAWS);
         expect(onPage()[0] === after).toBe(true);
+        expect(editMap("map") === after).toBe(true);
         expect(after.canvas).toBeVisible();
         expect(before.canvas.isConnected).toBe(false);
         expect(lit()).toEqual([SE]);

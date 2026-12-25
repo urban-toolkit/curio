@@ -27,7 +27,7 @@
   max-width: 100%;
 }
 
-/* ── category-tinted avatars (the drag handle box) ───────────────────────── */
+/* ── category-tinted avatars (the box of the icon) ───────────────────────── */
 .avatar_node     { color: color-mix(in srgb, var(--curio-category-agent-node-fg) 55%, white); background: color-mix(in srgb, var(--curio-category-agent-node-fg) 16%, transparent); border-color: color-mix(in srgb, var(--curio-category-agent-node-fg) 40%, transparent); }
 .avatar_canvas   { color: color-mix(in srgb, var(--curio-category-agent-canvas-fg) 55%, white); background: color-mix(in srgb, var(--curio-category-agent-canvas-fg) 16%, transparent); border-color: color-mix(in srgb, var(--curio-category-agent-canvas-fg) 40%, transparent); }
 .avatar_data     { color: color-mix(in srgb, var(--curio-category-agent-data-fg) 55%, white); background: color-mix(in srgb, var(--curio-category-agent-data-fg) 16%, transparent); border-color: color-mix(in srgb, var(--curio-category-agent-data-fg) 40%, transparent); }

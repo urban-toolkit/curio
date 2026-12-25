@@ -39,7 +39,7 @@ import {
 import { type GrammarInput } from '../../utils/grammarInput';
 import { mapTiledFrames, readerForDraws } from '../../utils/mapTiledInputs';
 import { featureRows, matchSelections, type IncomingSelection } from '../../utils/selectionMatch';
-import { EDIT_SELECTION, NOTHING_HEARD, heardNow, type HeardSelections, type SentSelection } from '../../utils/editFeatures/mapEditSelection';
+import { EDIT_SELECTION, type SentSelection } from '../../utils/editFeatures/mapEditSelection';
 import {
     AGENT_CHANGE,
     NODE_VIEW,
@@ -139,7 +139,8 @@ const NO_REVISION = () => 0;
 const REDRAWN_TILES_WITHIN_MS = 2_000;
 
 /** A selection the node receives (`data.interactions`, providers/flow/flowTypes `IInteraction`). */
-type Received = IncomingSelection & { nodeId?: string; toView?: string; byItself?: boolean };
+type Received = IncomingSelection & { nodeId?: string; toView?: string; byItself?: boolean; exceptOn?: Array<string | undefined> };
+const NONE_RECEIVED: readonly Received[] = [];
 
 /**
  * What each Autark node's map draws and lights now, and where the camera of
@@ -479,16 +480,24 @@ export const useAutkGrammarBehavior = (
     // What the linked views had sent the node when a person last picked tiles
     // on each of its maps, by the key of the map's select: all of it is older
     // than that pick (`lightTiles`).
-    const receivedAtPickRef = useRef(new Map<string, unknown>());
-    // What the linked views told the node: the newest, and what a Map Editor
-    // node's own pick left lit (`heardNow`), of those still linked (*linked*).
-    const heardRef = useRef<HeardSelections<Received>>(NOTHING_HEARD);
-    const heard = () => {
+    const receivedAtPickRef = useRef(new Map<string, ReadonlySet<Received>>());
+    const receivedNow = (): readonly Received[] => {
         const told = (dataRef.current as any).interactions;
-        const newest: readonly Received[] = Array.isArray(told) ? told : NOTHING_HEARD.newest;
-        if (heardRef.current.newest !== newest) heardRef.current = heardNow(heardRef.current, newest);
-        const { before } = heardRef.current;
-        return { ...heardRef.current, linked: before.filter(({ nodeId }) => linkedToRef.current.includes(String(nodeId))) };
+        return Array.isArray(told) ? told : NONE_RECEIVED;
+    };
+    // What the linked views told the node: the newest, and what a Map Editor
+    // node's own pick leaves lit beside it (`exceptOn`, providers/flow/
+    // interactionRoutes `receivedByMap`), but none that a person's own pick in
+    // the node's views had taken the place of (*takenRef*, what the node held
+    // by then).
+    const takenRef = useRef<readonly Received[]>(NONE_RECEIVED);
+    const heard = () => {
+        const all = receivedNow();
+        const taken = new Set(takenRef.current.map(({ details }) => details));
+        return {
+            newest: all.filter(({ exceptOn }) => exceptOn === undefined),
+            before: all.filter(({ exceptOn, details }) => exceptOn !== undefined && !taken.has(details)),
+        };
     };
     // The empty selects a draw tells of the picks it lost, while it puts the
     // agents' selections back: the flow reads the last report of a moment, so
@@ -575,6 +584,8 @@ export const useAutkGrammarBehavior = (
             if (!destroy || !grammarRef.current) return null;
             stopHearingDrawing();
             destroyMapsRef.current = null;
+            // A redraw can end with nothing drawn: the draw after it keeps this view.
+            keptViewsRef.current = mapViews(grammarRef.current, panesRef.current);
             grammarMaps(grammarRef.current).forEach(leaveEditMap);
             heldDrawingRef.current = {
                 grammar: grammarRef.current, spec: specRef.current, panes: panesRef.current,
@@ -605,8 +616,10 @@ export const useAutkGrammarBehavior = (
             letRedrawGo(sheet);
             return;
         }
-        if (grammarDrawn()) showSheet(sheet);
-        else sheet.remove();
+        if (grammarDrawn()) {
+            registerRedrawn();
+            showSheet(sheet);
+        } else sheet.remove();
         letHeldDrawingGo();
     };
     // Whether the node is on the page. It turns false in the commit that takes
@@ -873,14 +886,6 @@ export const useAutkGrammarBehavior = (
     feedsRef.current = feeds;
     const editFedRef = useRef(editFed);
     editFedRef.current = editFed;
-    // The nodes this one is linked to: what one of them told before a Map
-    // Editor node's pick stays lit only while the two are linked.
-    const linkedTo = (flowEdges ?? []).flatMap((edge: any): string[] => {
-        if (!isInteractionEdge(edge)) return [];
-        return edge.source === data.nodeId ? [edge.target] : edge.target === data.nodeId ? [edge.source] : [];
-    });
-    const linkedToRef = useRef(linkedTo);
-    linkedToRef.current = linkedTo;
     // The view a Map Editor node feeding the map edits: the one its interaction
     // edge names at this node's end (`in/out@<id>`); none, the node's first map.
     const editView = editFed ? editedMapView(data.nodeId, flowNodes ?? [], flowEdges ?? []) : null;
@@ -1193,8 +1198,8 @@ export const useAutkGrammarBehavior = (
         const maps = tileMapsOf(grammar, specRef.current, panes).map((map) =>
             (map.index === editIndexOf(panes) && hadClick?.[map.title]?.isClick === true ? { ...map, hasClick: true } : map));
         if (maps.length === 0) return;
-        const { newest, before, linked } = heard();
-        const [now, then] = [receivedByView(newest, panes), receivedByView(linked, panes)];
+        const { newest, before } = heard();
+        const [now, then] = [receivedByView(newest, panes), receivedByView(before, panes)];
         if (litRef.current.grammar !== grammar) litRef.current = { grammar, lit: new Map() };
         const { lit } = litRef.current;
         lightViews(grammar, maps.flatMap((map): LitView[] => {
@@ -1203,13 +1208,13 @@ export const useAutkGrammarBehavior = (
             const own = heldSelectsRef.current.get(key);
             const [received, earlier] = [now, then].map(({ whole, byView }) => [...whole, ...(byView.get(`map:${map.index}`) ?? [])]);
             const atPick = receivedAtPickRef.current.get(key);
-            const older = atPick === newest
-                || (isTileSelect(own) && holdsSelection(own) && received.every(({ byItself }) => byItself));
+            const holdsTiles = isTileSelect(own) && holdsSelection(own);
+            const givesWay = (told: Received) => holdsTiles && !!told.byItself;
             const agents = agentTilesFor(map, panes);
             const positions = tilesLit(map, {
                 agents: agents && agentShownRef.current.get(agentKeyOfView(view) ?? '') === agents.change ? agents : null,
-                received: older ? [] : received,
-                before: older || atPick === before ? [] : earlier,
+                received: received.every((told) => atPick?.has(told) || givesWay(told)) ? [] : received,
+                before: earlier.filter((told) => !givesWay(told)),
                 own,
             });
             const tiles: LitView = { kind: 'tiles', index: map.index, title: map.title, positions: positions ?? [] };
@@ -1402,16 +1407,25 @@ export const useAutkGrammarBehavior = (
     // no map: the maps it drew go as it ends, as the next run's start would
     // let them go.
     const supersede = (drawing: Drawing | null) => drawing?.cancel.abort();
+    // Hands the map a redraw drew to the Map Editor node feeding it, as the
+    // page is to show it: until then its tools draw on the map the page shows.
+    const registerRedrawn = () => {
+        if (editFedRef.current) registerEditedMap(grammarRef.current, specRef.current, panesRef.current);
+    };
     // Shows the views of *grammar*, which the redraw *drawing* drew unseen, in
     // the place of the drawing held, which then goes: once they light what a
-    // selection names (*lit*), and once each map has the map tiles its view
-    // needs, or REDRAWN_TILES_WITHIN_MS after. They lie over the drawing held
-    // for the frame they show in, so no frame between is empty.
+    // selection names (*lit*), once each map has the map tiles its view needs,
+    // or REDRAWN_TILES_WITHIN_MS after, and once the Map Editor node's tools
+    // are on it. They lie over the drawing held for the frame they show in, so
+    // no frame between is empty.
     const showRedrawn = async (grammar: unknown, drawing: Drawing, lit: Promise<void>) => {
+        const { signal } = drawing.cancel;
         await lit;
-        await Promise.all(grammarMaps(grammar).map((map) => tilesSettled(map, REDRAWN_TILES_WITHIN_MS)));
-        if (!drawing.sheet || drawing.cancel.signal.aborted || leftPage()) return;
+        await Promise.all(grammarMaps(grammar).map((map) => tilesSettled(map, REDRAWN_TILES_WITHIN_MS, signal)));
+        if (!drawing.sheet || signal.aborted || leftPage()) return;
         drawing.shown = true;
+        registerRedrawn();
+        await mapsShown(grammar);
         showSheet(drawing.sheet);
         await mapsShown(grammar);
         letHeldDrawingGo();
@@ -2584,7 +2598,7 @@ export const useAutkGrammarBehavior = (
                     const held = heldDrawingRef.current;
                     restoreMapLayers(shownMap, held ? snapshotMapLayers(held.grammar, editIndexOf(held.panes)) : savedLayersRef.current);
                     if (soloRef.current) showAsEditsAsk(shownMap, { map: mapEntries(spec)[editIndex] }, null, soloRef.current.before);
-                    registerEditedMap(grammar, spec, panes);
+                    if (!drawing?.sheet) registerEditedMap(grammar, spec, panes);
                 }
                 savedLayersRef.current = null;
                 // autk-plot's SVG is inline, so it sits on a line of text whose
@@ -2687,12 +2701,15 @@ export const useAutkGrammarBehavior = (
                     // (autkMapState `tilesPickedOn`). One on any other layer
                     // the document does not list selects nothing (`pickOn`).
                     // A brush is the plot's its `plotId` names; one that
-                    // names none is the first plot's.
+                    // names none is the first plot's. Either takes the place
+                    // of what the node received, which no pick of a Map Editor
+                    // node's tools after it leaves lit (`heard`).
                     const off1 = grammar.interactions.on('map:picking', ({ mapId, layerId, selection }) => {
+                        takenRef.current = receivedNow();
                         const tiles = tilesPickedOn(grammar, spec, mapId, layerId, panes);
                         if (tiles) {
                             const view = { kind: 'map' as const, index: tiles.index };
-                            receivedAtPickRef.current.set(selectionKeyOf(panes, view), heard().newest);
+                            receivedAtPickRef.current.set(selectionKeyOf(panes, view), new Set(receivedNow()));
                             personPicked(view);
                             sendOwnSelection({ [EDIT_SELECTION]: tilesTold(selection, tiles.zoom) }, view);
                             return;
@@ -2701,6 +2718,7 @@ export const useAutkGrammarBehavior = (
                         if (picked) emitInteraction(selection, picked.table, { kind: 'map', index: picked.index, entry: picked.entry });
                     });
                     const off2 = grammar.interactions.on('plot:selection', ({ plotId, selection }) => {
+                        takenRef.current = receivedNow();
                         const brushed = plotId === undefined
                             ? (plotEntries(spec).length > 0 ? { index: 0, entry: plotEntries(spec)[0] } : null)
                             : plotEntryOf(spec, panes, plotId);
@@ -2733,6 +2751,7 @@ export const useAutkGrammarBehavior = (
                     for (const [key, select] of heldSelectsRef.current) {
                         if (holdsSelection(select) && !after.held.has(key)) receivedAtPickRef.current.delete(key);
                     }
+                    if (after.held.size === 0) takenRef.current = NONE_RECEIVED;
                     heldSelectsRef.current = after.held;
                     if (after.emptied.length > 0 || after.held.size > 0) tell(after.told);
                     // More tiles than a select names light here: from then on
@@ -3339,7 +3358,7 @@ export const useAutkGrammarBehavior = (
         const grammar = grammarDrawn();
         const spec    = specRef.current;
         const current = dataRef.current;
-        const { newest, linked, picked } = heard();
+        const { newest, before } = heard();
         if (!grammar || !spec || !current.input) return;
         // A later sync lights instead of this one: it reads newer selections.
         const turn = ++syncTurnRef.current;
@@ -3349,18 +3368,15 @@ export const useAutkGrammarBehavior = (
         const layers = drawnSourcesFrom(await readDrawnInput(current.input), spec).sources;
         if (layers.length === 0 || grammarDrawn() !== grammar) return;
 
-        // What came before a Map Editor node's pick lights every layer but
-        // those picked on (`heardNow`).
-        const [now, then] = [receivedByView(newest, panesRef.current), receivedByView(linked, panesRef.current)];
-        const pickedOn = new Set(layers.filter((l) => picked.has(l.outputTableName)).map(tableKeyOf));
-        const landing = (sent: readonly Received[], before: readonly Received[], where: (named: string | undefined) => string | undefined) => {
+        // Each selection by the key of the table it lands on: what came before
+        // a Map Editor node's pick, on none that such picks were on.
+        const { whole, byView } = receivedByView([...newest, ...before], panesRef.current);
+        const landing = (sent: readonly Received[], where: (named: string | undefined) => string | undefined) => {
             const lands = new Map<string, IncomingSelection[]>();
-            for (const selections of [sent, before]) {
-                for (const { layer: named, selection } of byAutkLayer(selections)) {
-                    const key = where(named);
-                    if (key === undefined || (selections === before && pickedOn.has(key))) continue;
-                    lands.set(key, [...(lands.get(key) ?? []), selection]);
-                }
+            for (const { layer: named, selection } of byAutkLayer(sent)) {
+                const key = where(named);
+                const pickedOn = layers.some((l) => tableKeyOf(l) === key && selection.exceptOn?.includes(l.outputTableName));
+                if (key !== undefined && !pickedOn) lands.set(key, [...(lands.get(key) ?? []), selection]);
             }
             return lands;
         };
@@ -3368,16 +3384,13 @@ export const useAutkGrammarBehavior = (
         // lands on the first layer of that name, and an Autark node of
         // several views sends a select per view, each on its own layer
         // (utils/autkSelects).
-        const direct = landing(now.whole, then.whole, (named) => tableKeyOf(layers.find((l) => l.outputTableName === named) ?? layers[0]));
+        const direct = landing(whole, (named) => tableKeyOf(layers.find((l) => l.outputTableName === named) ?? layers[0]));
         // The rows a view receives alone, by the key of the table they land
         // on, matched against the input table that holds that table's rows.
         const featuresOf = (key: string) =>
             layers.find((l) => tableKeyOf(l) === (writtenFromRef.current[key] ?? key))?.geojsonObject;
         const receivedRows = (pane: string, tables: Array<{ name: string; key: string }>, own: string | undefined) => {
-            const lands = landing(
-                now.byView.get(pane) ?? [], then.byView.get(pane) ?? [],
-                (named) => tables.find((table) => table.name === named)?.key ?? own,
-            );
+            const lands = landing(byView.get(pane) ?? [], (named) => tables.find((table) => table.name === named)?.key ?? own);
             const rows = new Map<string, number[]>();
             for (const [key, selections] of lands) {
                 const fc = featuresOf(key);
@@ -3495,7 +3508,7 @@ export const useAutkGrammarBehavior = (
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [data.input]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    useEffect(syncHighlightsNow, [(data as any).interactions, linkedTo.join('\n')]);
+    useEffect(syncHighlightsNow, [(data as any).interactions]);
 
     // What this node's map draws and lights, as autk-map and autk-db hold it,
     // for the e2e tests: nothing from the start of a draw until the page shows it.

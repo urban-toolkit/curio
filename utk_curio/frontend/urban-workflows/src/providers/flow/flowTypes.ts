@@ -51,6 +51,12 @@ export interface IInteraction {
      * ./interactionRoutes).
      */
     byItself?: boolean;
+    /**
+     * On a selection an Autark node received before a Map Editor node's own
+     * pick, whose place the pick takes only where it is made (`receivedByMap`,
+     * ./interactionRoutes): the tables such picks were on since.
+     */
+    exceptOn?: Array<string | undefined>;
 }
 
 // propagating interactions between pools at different resolutions

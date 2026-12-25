@@ -55,8 +55,8 @@
  * reshaped or moved, with its corners and midpoints, which a press takes where
  * the map shows them. The map draws the layers, with the edits made, again
  * after each one, and stays on the page as it was, with the tools, until the
- * new one takes its place. It takes no gesture of its own meanwhile; a tool
- * still hears a click, read through its camera.
+ * new one takes its place. It takes no gesture of its own meanwhile; where it
+ * is the node's only view, a tool still hears a click, read through its camera.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFlowContext } from "../../providers/FlowProvider";

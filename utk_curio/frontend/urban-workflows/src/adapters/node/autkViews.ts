@@ -191,8 +191,9 @@ export const HELD_DRAWING = 'data-curio-autk-held';
 /**
  * Leave what *wrapper* shows where it is while its node draws again, out of
  * reach of the pointer and the keyboard, and of every lookup by a view's
- * element id or pane, which finds the views drawn again from now on. Returns
- * the elements held.
+ * element id or pane, which finds the views drawn again from now on. A held
+ * view's id has an ending of its own, so a plot keeps the font Node.css gives
+ * it by the start of its id. Returns the elements held.
  */
 export function holdInPlace(wrapper: HTMLElement): HTMLElement[] {
     const held = Array.from(wrapper.children) as HTMLElement[];
@@ -201,7 +202,7 @@ export function holdInPlace(wrapper: HTMLElement): HTMLElement[] {
         element.setAttribute('inert', '');
     }
     // The elements the views draw in alone: an id inside a plot's SVG is the plot's own.
-    wrapper.querySelectorAll('canvas[id^="autk-grammar-"], div[id^="autk-grammar-"]').forEach((view) => view.removeAttribute('id'));
+    wrapper.querySelectorAll('canvas[id^="autk-grammar-"], div[id^="autk-grammar-"]').forEach((view) => { view.id += '--held'; });
     wrapper.querySelectorAll('[data-curio-autk-pane]').forEach((pane) => pane.removeAttribute('data-curio-autk-pane'));
     return held;
 }

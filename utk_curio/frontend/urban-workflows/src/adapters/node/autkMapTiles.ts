@@ -280,11 +280,11 @@ const SETTLE_LOOK_MS = 100;
  * after *within* milliseconds at the latest, 10 seconds when not said: an
  * image's or a tile service's. A map with no tiles, as one that was destroyed,
  * or whose person hid them, is not waited for, nor is one on a hidden page,
- * which draws nothing until it is shown.
+ * which draws nothing until it is shown, nor any once *signal* is aborted.
  */
-export async function tilesSettled(map: any, within = SETTLE_WITHIN_MS): Promise<void> {
+export async function tilesSettled(map: any, within = SETTLE_WITHIN_MS, signal?: AbortSignal): Promise<void> {
     const latest = Date.now() + within;
-    while (Date.now() < latest && document.visibilityState !== 'hidden') {
+    while (Date.now() < latest && document.visibilityState !== 'hidden' && !signal?.aborted) {
         const drawn = drawnTilesOf(map);
         if (!drawn?.shown || drawn.settled) return;
         await pause(SETTLE_LOOK_MS);

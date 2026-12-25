@@ -609,6 +609,30 @@ test("the map keeps the view it was zoomed to when an edit draws it again, a Rem
   expect(third.ownReset).not.toHaveBeenCalled();
 });
 
+test("guard: a play after an edit's draw that failed draws the map at the view it was zoomed to before that edit", async () => {
+  drawnMaps.make = () => fakeMap();
+  const canvas = mountCanvas();
+  await canvas.playMap();
+  const first = grammarRuns[0].maps[0];
+  first.camera.lookAt = [120, -40, 0];
+  first.camera.eye = [120, -40, 300];
+  await openAction("remove");
+  pickOnMap([1]);
+  await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 area"));
+  try {
+    failedDraws.error = new Error("the layer could not be drawn");
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.stringContaining("the layer could not be drawn"), "error"));
+  } finally {
+    failedDraws.error = null;
+  }
+  await canvas.playMap();
+  const last = grammarRuns[grammarRuns.length - 1].maps[0];
+  expect(last).not.toBe(first);
+  expect(last.camera.resetCamera).toHaveBeenLastCalledWith([0, 1, 0], [120, -40, 0], [120, -40, 300]);
+  expect(last.ownReset).not.toHaveBeenCalled();
+});
+
 /** How many pixels wide and tall each map canvas is while it is on the page. */
 const SIZE = 400;
 
@@ -965,7 +989,7 @@ describe("while the map draws an edit", () => {
     expect(onPage(first, second)).toEqual([0, 1]);
     expect([first, second].map(isShown)).toEqual([true, false]);
     for (const one of [first, second]) expect(one.closest("[inert]")).not.toBeNull();
-    expect(first.id).toBe("");
+    expect(first.id).toBe(`autk-grammar-map-${MAP}--held`);
     expect(before.destroy).not.toHaveBeenCalled();
 
     // The draw done: the new map alone, and the first gone with its grammar.
