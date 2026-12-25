@@ -1,11 +1,11 @@
 """``network.fix``: the Network Fixer mends the lines a map draws, as edits in the list of the Map Editor that feeds it.
 
 A call names lines by their ids and lengths in metres, or the kinds of problem
-to mend every place of, and nothing else. The
-sandbox works out the edits on the very lines the check reads
-(``networks.find``; ``fix`` in ``sandbox/reads/networks.py``), and they go
-after the node's own, labelled with the agent's name (:func:`_composed`). The
-call rewrites a node a person made, for everyone in the dataflow, so:
+to mend every place of, and nothing else. The sandbox works out the edits on
+the very lines the check reads (``networks.find``; ``fix`` in
+``sandbox/reads/networks.py``), and they go after the node's own, labelled with
+the agent's name (:func:`_composed`). The call rewrites a node a person made,
+for everyone in the dataflow, so:
 
 * the dataflow's owner and the editors the owner invited ask it, or a hosted
   guest in a copy of their own: read on the server before the call reads
