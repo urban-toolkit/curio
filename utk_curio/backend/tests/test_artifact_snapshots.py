@@ -11,7 +11,10 @@ pytest that way (#1154's runs), more than a 12 GB runner has free.
 
 These pin both halves: what is read for each kind of artifact (never the JSON
 envelope for a table, a list or a tuple), and that the comparison still tells
-apart what the envelope told apart, with NaN equal to NaN as it had it.
+apart what the envelope told apart, with NaN equal to NaN as it had it. The
+browser's run is of a saved dataflow, so its outputs are in an account's
+folder, read under the session that names it, and the direct run's in the
+sandbox's common store: the two match all the same.
 
 Browser-free, so it lives in the unit sweep, as test_sandbox_url_resolution.py
 does.
@@ -27,6 +30,7 @@ from requests.structures import CaseInsensitiveDict
 
 from utk_curio.backend.tests.test_frontend.utils import artifact_differences, snapshot_artifact
 from utk_curio.backend.tests.test_frontend.utils import sandbox as sandbox_utils
+from utk_curio.common.kept_sessions import SESSION_HEADER, new_session_id
 
 NAN = float("nan")
 ARROW = "application/vnd.apache.arrow.stream"
@@ -230,18 +234,39 @@ class _Response:
     def json(self):
         return self._body
 
+    def iter_content(self, size):
+        return (self.content[at:at + size] for at in range(0, len(self.content), size))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc):
+        return False
+
 
 class _Sandbox:
-    """The three routes snapshot_artifact uses, and a log of the JSON /get calls."""
+    """The three routes snapshot_artifact uses, and a log of the JSON /get
+    calls. The sandbox finds an output of *sessions* only under its session.
+    The backend's two testing routes tell a session, and send the file of an
+    output of *files*, which this process does not see."""
 
-    def __init__(self, rows, tables=None, envelopes=None):
+    def __init__(self, rows, tables=None, envelopes=None, sessions=None, files=None):
         self.rows = rows
         self.tables = tables or {}
         self.envelopes = envelopes or {}
+        self.sessions = sessions or {}
+        self.files = files or {}
         self.json_gets = []
 
-    def get(self, url, params=None, headers=None, timeout=None):
+    def get(self, url, params=None, headers=None, timeout=None, stream=False):
+        if url.endswith("/api/testing/output-session"):
+            return _Response(body={"session": self.sessions.get(params["name"])})
+        if url.endswith("/api/testing/output-file"):
+            sent = self.files.get(params["name"])
+            return _Response(content=sent) if sent is not None else _Response(404, body={"error": "no file keeps it"})
         name = (params or {}).get("fileName")
+        if (headers or {}).get(SESSION_HEADER) != self.sessions.get(name):
+            return _Response(404, body={"error": "not found"})
         if url.endswith("/artifact-meta"):
             row = self.rows.get(name)
             return _Response(body=row) if row else _Response(404, body={"error": "not found"})
@@ -323,6 +348,83 @@ def test_a_path_in_its_runs_folder_is_compared_without_the_folders_id(shared_dat
     assert artifact_differences(snapshot_artifact("slope-again"), snapshot_artifact("heights")) != []
     # Text that names no file in a run's folder is compared as it is.
     assert snapshot_artifact("text") == {"kind": "str", "value": f"outputs/{first} is a run"}
+
+
+#: A result in the folder of an account's, and the ids of a run's output there
+#: and of the same node's in the common store.
+RESULT = "/app/.curio/users/3/results/" + "a" * 32
+KEPT, STORED = "1793066425227_ce535399", "1793066427331_def49e0e"
+
+
+def test_a_result_in_an_account_matches_the_same_output_in_the_common_store(shared_data, monkeypatch):
+    """Each part is read under the session that names the account, and a list's
+    bytes come through the backend, since this process may not open the
+    folder."""
+    (shared_data / "artifacts" / "grid.json.zlib").write_bytes(zlib.compress(b'{"n": 1.5, "of": 2}'))
+    table = pa.table({"x": [1.0, NAN]})
+    parts = ["{}", "{}-frame", "{}-shape"]
+    rows, tables = {}, {}
+    for name, file in (("grid", "artifacts/grid.json.zlib"), ("hers", f"{RESULT}/hers.json.zlib"),
+                       ("other", f"{RESULT}/other.json.zlib")):
+        named = [part.format(name) for part in parts]
+        rows[f"{name}-all"] = {"kind": "outputs", "value_json": json.dumps(named)}
+        rows |= dict(zip(named, (
+            {"kind": "dict", "value_str": file}, {"kind": "dataframe"}, {"kind": "int", "value_int": 7})))
+        tables[named[1]] = (table, "dataframe")
+    kept = {name: new_session_id("3") for name in rows if not name.startswith("grid")}
+    sandbox = _Sandbox(rows, tables, sessions=kept, files={
+        # The same values in another order, and another value.
+        "hers": zlib.compress(b'{"of": 2, "n": 1.5}'), "other": zlib.compress(b'{"of": 2, "n": 4.5}'),
+    })
+    monkeypatch.setattr("requests.get", sandbox.get)
+
+    stored = snapshot_artifact("grid-all")
+
+    assert artifact_differences(snapshot_artifact("hers-all"), stored) == []
+    assert artifact_differences(snapshot_artifact("other-all"), stored) == [
+        "the output[0]: the dict differs from the expected one"
+    ]
+    assert sandbox.json_gets == []
+
+
+def test_a_file_in_an_accounts_result_is_compared_by_its_place_in_its_runs_folder(shared_data, monkeypatch):
+    """The run of a saved dataflow writes its files in the folder of its
+    result, and the direct run in the common store's."""
+    in_a_result, in_the_store = f"{RESULT}/outputs/{KEPT}", f"/app/.curio/data/outputs/{STORED}"
+    sandbox = _Sandbox(rows={
+        "hers": {"kind": "raster", "value_str": f"{in_a_result}/heights.tif"},
+        "stored": {"kind": "raster", "value_str": f"{in_the_store}/heights.tif"},
+        "slope": {"kind": "raster", "value_str": f"{in_the_store}/slope.tif"},
+        "elsewhere": {"kind": "raster", "value_str": "/app/datasets/heights.tif"},
+        "her-mosaic": {"kind": "str", "value_str": f"{in_a_result}/tiles/mosaic.vrt"},
+        "mosaic": {"kind": "str", "value_str": f"{in_the_store}/tiles/mosaic.vrt"},
+        "flat-mosaic": {"kind": "str", "value_str": f"{in_the_store}/mosaic.vrt"},
+    }, sessions={"hers": new_session_id("3"), "her-mosaic": new_session_id("3")})
+    monkeypatch.setattr("requests.get", sandbox.get)
+
+    assert artifact_differences(snapshot_artifact("hers"), snapshot_artifact("stored")) == []
+    assert artifact_differences(snapshot_artifact("her-mosaic"), snapshot_artifact("mosaic")) == []
+    for hers, other in (("hers", "slope"), ("hers", "elsewhere"), ("her-mosaic", "flat-mosaic")):
+        assert artifact_differences(snapshot_artifact(hers), snapshot_artifact(other)) != [], other
+
+
+def test_a_raster_a_result_gave_a_name_of_its_own_is_compared_by_its_bytes(shared_data, monkeypatch):
+    """A raster a node opened from another of Curio's folders is kept in the
+    result under its output's id, which says nothing of what it holds."""
+    opened = "/app/.curio/users/3/datasets/heights@1/data/heights.tif"
+    sandbox = _Sandbox(rows={
+        "hers": {"kind": "raster", "value_str": f"{RESULT}/{KEPT}.tif"},
+        "stored": {"kind": "raster", "value_str": opened},
+        "another": {"kind": "raster", "value_str": opened.replace("heights.tif", "slope.tif")},
+        "gone": {"kind": "raster", "value_str": opened.replace("heights.tif", "gone.tif")},
+    }, sessions={"hers": new_session_id("3")}, files={"hers": b"heights", "stored": b"heights", "another": b"slope"})
+    monkeypatch.setattr("requests.get", sandbox.get)
+
+    assert artifact_differences(snapshot_artifact("hers"), snapshot_artifact("stored")) == []
+    for other in ("another", "gone"):
+        assert artifact_differences(snapshot_artifact("hers"), snapshot_artifact(other)) != [], other
+    # Two that a result named nothing are told apart by their paths alone.
+    assert artifact_differences(snapshot_artifact("another"), snapshot_artifact("stored")) != []
 
 
 def test_a_kind_it_does_not_know_and_an_unseen_json_file_fall_back_to_the_envelope(shared_data, monkeypatch):

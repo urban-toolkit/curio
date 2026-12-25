@@ -110,13 +110,44 @@ def _explain_sandbox_auth_failure(resp, route: str) -> None:
     )
 
 
+def _ask_the_backend(route: str, artifact_id: str, **how):
+    """What the backend's testing route *route* answers of the output
+    *artifact_id*: ``output-session`` or ``output-file``."""
+    import requests as _req
+    return _req.get(
+        f'{_backend_base_url_for_config()}/api/testing/{route}',
+        params={'name': artifact_id},
+        timeout=(SANDBOX_CONNECT_TIMEOUT_S, SANDBOX_GET_TIMEOUT_S),
+        **how,
+    )
+
+
+def sandbox_read_headers(artifact_id: str) -> dict:
+    """The headers of a read of the output *artifact_id* that asks the sandbox
+    itself: its token's (:func:`sandbox_auth_header`), and the session the
+    output is read under, when one made it. What a run of a saved dataflow made
+    is in a folder of an account, which the sandbox finds only by that session
+    (``common/kept_sessions.py``), and the backend alone knows it."""
+    from utk_curio.common.kept_sessions import SESSION_HEADER
+
+    resp = _ask_the_backend('output-session', artifact_id)
+    if not resp.ok:
+        raise AssertionError(
+            f"/api/testing/output-session name={artifact_id} -> {resp.status_code}. The stack must "
+            "expose the testing stubs (CURIO_TESTING=1, and CURIO_ENV != 'prod'); the CI overlays "
+            "set it, see docker-compose.ci.yml."
+        )
+    session = resp.json()['session']
+    return {**sandbox_auth_header(), **({SESSION_HEADER: session} if session else {})}
+
+
 def load_artifact_as_dict(artifact_id: str) -> dict:
     """Fetch a stored artifact from the sandbox and return its parsed representation."""
     import requests as _req
     resp = _req.get(
         f'{sandbox_base_url()}/get',
         params={'fileName': artifact_id},
-        headers=sandbox_auth_header(),
+        headers=sandbox_read_headers(artifact_id),
         timeout=(SANDBOX_CONNECT_TIMEOUT_S, SANDBOX_GET_TIMEOUT_S),
     )
     _explain_sandbox_auth_failure(resp, f'/get fileName={artifact_id}')
@@ -168,6 +199,16 @@ _ROW_COLUMNS = {
 #: path. Such a path is compared with the folder's id left out.
 _RUN_FOLDER_ID = re.compile(r"(?<=/outputs/)[0-9]{1,20}_[0-9a-f]{8}(?=/)")
 _PATH_KINDS = ("str", "raster")
+#: The result of an account (``common/kept_sessions.results_folder``), up to
+#: the folder of its run's files. The runs of a saved dataflow write theirs
+#: there and a run the sandbox alone is asked for, in the common store's
+#: folder, so of two such paths only the file's place in its run's folder is
+#: compared (:func:`_same_file_of_a_run`).
+_IN_A_RESULT = re.compile(r"/users/(?:guest|[1-9][0-9]{0,15})/results/[0-9a-f]{32}(?=/)")
+#: What a raster is called in a result that gave it a second name, as one the
+#: node opened from another of Curio's folders gets
+#: (``sandbox/util/results.raster_of_curios``): it is compared by its bytes.
+_SECOND_NAME = re.compile(_IN_A_RESULT.pattern + r"/[0-9]{1,20}_[0-9a-f]{8}\.\w+$")
 #: A run's own folder of the files it derives: each run writes a frame, a
 #: clip or an overlay in ``<media>/kept/<name>/`` (``media_dirs.derived_root``),
 #: whose name a derived row's ``path`` holds and its URLs name
@@ -196,7 +237,7 @@ def artifact_meta(artifact_id: str) -> dict:
     resp = _req.get(
         f'{sandbox_base_url()}/artifact-meta',
         params={'fileName': artifact_id},
-        headers=sandbox_auth_header(),
+        headers=sandbox_read_headers(artifact_id),
         timeout=(SANDBOX_CONNECT_TIMEOUT_S, SANDBOX_GET_TIMEOUT_S),
     )
     _explain_sandbox_auth_failure(resp, f'/artifact-meta fileName={artifact_id}')
@@ -216,7 +257,7 @@ def _artifact_table(artifact_id: str):
         f'{sandbox_base_url()}/get',
         params={'fileName': artifact_id},
         headers={
-            **sandbox_auth_header(),
+            **sandbox_read_headers(artifact_id),
             'Accept': _ARROW_STREAM,
             # A GeoDataFrame's geometry comes as WKB, which is only sent on request.
             'X-Curio-Accept-Geometry': 'wkb',
@@ -249,11 +290,12 @@ def _stored_file(rel_path: str) -> Path | None:
     the repo, which CI's container bind-mounts for its first stack while this
     process's conftest points at ``.curio/test/data``. An artifact's file name
     is its id, so a file found in either is that artifact's. None when neither
-    has it, as for a stack on another machine.
+    has it, as for a stack on another machine, or for a file in an account's
+    result, whose folder no other system account opens.
     """
     for root in _store_folders():
         path = root / rel_path
-        if path.is_file():
+        if os.path.isfile(path):  # False, too, for one this process may not look for
             return path
     return None
 
@@ -274,17 +316,32 @@ def lose_from_the_common_store(*artifact_ids: str) -> None:
                 path.unlink()
 
 
-def _stored_json(meta: dict) -> dict | None:
+def _file_digest(artifact_id: str) -> str | None:
+    """The digest of the file that keeps an artifact, read through the
+    backend, which opens every folder of the stack's; None when none does."""
+    import hashlib
+    digest = hashlib.sha256()
+    with _ask_the_backend("output-file", artifact_id, stream=True) as resp:
+        if not resp.ok:
+            return None
+        for chunk in resp.iter_content(1 << 20):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _stored_json(artifact_id: str, meta: dict) -> dict | None:
     """A list or dict artifact's stored JSON, by the digest of its bytes.
 
     The file is the sandbox's own, which this process sees through the stack's
-    ``.curio`` (``_stored_file``). None when it is not there.
+    ``.curio`` (``_stored_file``), or, one it does not see there, as the
+    backend sends it (:func:`_file_digest`). None when it is in neither.
     """
     import hashlib
     if meta.get("value_str"):
         path = _stored_file(meta["value_str"])
         if path is None:
-            return None
+            sent = _file_digest(artifact_id)
+            return {"digest": sent, "sent": artifact_id} if sent is not None else None
         digest = hashlib.sha256()
         with path.open("rb") as fh:
             for chunk in iter(lambda: fh.read(1 << 20), b""):
@@ -309,10 +366,12 @@ def snapshot_artifact(artifact_id: str) -> dict:
     * a list or dict: the digest of its stored JSON;
     * a tuple, or a list or dict of frames: each value it names, the same way;
     * anything else in the row: the row's value, a path in a run's own folder
-      with that folder's id left out (``_RUN_FOLDER_ID``).
+      with that folder's id left out (``_RUN_FOLDER_ID``), and of a raster its
+      id too, by which its file's bytes are read when its name says nothing
+      (``_SECOND_NAME``).
 
-    A kind this does not know, or a JSON file this process cannot see, is read
-    as the envelope, as before.
+    A kind this does not know, or a JSON file neither this process nor the
+    backend can see, is read as the envelope, as before.
     """
     meta = artifact_meta(artifact_id)
     kind = meta.get("kind")
@@ -321,7 +380,7 @@ def snapshot_artifact(artifact_id: str) -> dict:
         value = meta.get(column) if column else None
         if kind in _PATH_KINDS and isinstance(value, str):
             value = _RUN_FOLDER_ID.sub("<run>", value)
-        return {"kind": kind, "value": value}
+        return {"kind": kind, "value": value, **({"raster": artifact_id} if kind == "raster" else {})}
     if kind in _TABLE_KINDS:
         table, headers = _artifact_table(artifact_id)
         return {"kind": kind, "table": table, "headers": headers}
@@ -331,7 +390,7 @@ def snapshot_artifact(artifact_id: str) -> dict:
             return {"kind": kind, "parts": {key: snapshot_artifact(part) for key, part in named.items()}}
         return {"kind": kind, "parts": [snapshot_artifact(part) for part in named]}
     if kind in _JSON_KINDS:
-        stored = _stored_json(meta)
+        stored = _stored_json(artifact_id, meta)
         if stored is not None:
             return {"kind": kind, **stored}
         # Said, not silent: the envelope of a large list is what this replaces
@@ -339,7 +398,7 @@ def snapshot_artifact(artifact_id: str) -> dict:
         import warnings
         warnings.warn(
             f"artifact {artifact_id}'s stored JSON ({meta.get('value_str')}) is in neither "
-            f"{get_shared_data_dir()} nor {Path(REPO_ROOT) / '.curio' / 'data'}; "
+            f"{get_shared_data_dir()} nor {Path(REPO_ROOT) / '.curio' / 'data'}, and the backend sends none; "
             "reading its JSON envelope instead"
         )
     return {"kind": kind, "envelope": load_artifact_as_dict(artifact_id)}
@@ -443,9 +502,31 @@ def _json_value(snapshot: dict):
     if "inline" in snapshot:
         return json.loads(snapshot["inline"] or "null")
     try:
-        return json.loads(zlib.decompress(Path(snapshot["path"]).read_bytes()).decode("utf-8"))
+        if "sent" in snapshot:
+            stored = _ask_the_backend("output-file", snapshot["sent"]).content
+        else:
+            stored = Path(snapshot["path"]).read_bytes()
+        return json.loads(zlib.decompress(stored).decode("utf-8"))
     except (OSError, zlib.error, ValueError):
         return _UNREADABLE
+
+
+def _same_file_of_a_run(a, b) -> bool:
+    """Whether two paths name one file, at the same place in its run's folder,
+    one of them in an account's result (``_IN_A_RESULT``)."""
+    if not (isinstance(a, str) and isinstance(b, str)) or not (_IN_A_RESULT.search(a) or _IN_A_RESULT.search(b)):
+        return False
+    (in_a_run, file), other = (path.partition("/outputs/<run>/")[1:] for path in (a, b))
+    return bool(in_a_run) and (in_a_run, file) == other
+
+
+def _same_raster(actual: dict, expected: dict) -> bool:
+    """Whether two rasters' files hold the same bytes, when a result gave one a
+    name of its own (``_SECOND_NAME``)."""
+    if not any(_SECOND_NAME.search(str(each["value"])) for each in (actual, expected)):
+        return False
+    digest = _file_digest(actual["raster"])
+    return digest is not None and digest == _file_digest(expected["raster"])
 
 
 def _short(value) -> str:
@@ -475,9 +556,10 @@ def artifact_differences(actual: dict, expected: dict, where: str = "the output"
         keys = sorted(k for k in set(a) | set(e) if a.get(k) != e.get(k))
         return [f"{where}: the JSON differs in its top-level keys {keys}"]
     if "value" in expected:
-        if _same_value(actual["value"], expected["value"]):
+        a, e = actual["value"], expected["value"]
+        if _same_value(a, e) or _same_file_of_a_run(a, e) or kind == "raster" and _same_raster(actual, expected):
             return []
-        return [f"{where} is {_short(actual['value'])}, expected {_short(expected['value'])}"]
+        return [f"{where} is {_short(a)}, expected {_short(e)}"]
     if "parts" in expected:
         a, e = actual["parts"], expected["parts"]
         if isinstance(e, dict):
@@ -514,7 +596,7 @@ def load_raster_cells(artifact_id: str):
     resp = _req.get(
         f'{sandbox_base_url()}/raster',
         params={'fileName': artifact_id},
-        headers=sandbox_auth_header(),
+        headers=sandbox_read_headers(artifact_id),
         timeout=(SANDBOX_CONNECT_TIMEOUT_S, SANDBOX_GET_TIMEOUT_S),
     )
     _explain_sandbox_auth_failure(resp, f'/raster fileName={artifact_id}')

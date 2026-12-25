@@ -146,14 +146,19 @@ def every_kind(survey):  # noqa: F811 - the fixture above
     return spec
 
 
-def _lose_the_common_store():
-    """Remove the folder every account's results used to share. The sandbox
-    opens an empty one the next time it needs it."""
-    from utk_curio.sandbox.util.db import release_connection
+def _the_common_store() -> Path:
+    """The folder every account's results used to share."""
     from utk_curio.sandbox.util.parsers import _shared_data_dir_named
 
+    return Path(_shared_data_dir_named())
+
+
+def _lose_the_common_store():
+    """Remove it. The sandbox opens an empty one the next time it needs it."""
+    from utk_curio.sandbox.util.db import release_connection
+
     release_connection()
-    shutil.rmtree(_shared_data_dir_named())
+    shutil.rmtree(_the_common_store())
 
 
 def _lose_the_account(person):
@@ -221,6 +226,33 @@ def test_each_result_is_in_a_folder_of_the_account_that_owns_the_dataflow(client
     assert get_connection().execute("SELECT count(*) FROM artifacts").fetchone() == (0,)
     left = [path for path in _shared_data_dir_named().rglob("*") if path.is_file() and "curio_data.duckdb" not in path.name]
     assert left == [], "a result left a file in the common store"
+
+
+def test_a_browser_test_finds_a_result_as_it_finds_an_output_of_the_common_store(
+    client, people, computed, every_kind, monkeypatch,
+):
+    """What ``utils/sandbox.py`` reads of alice's results is what it reads of
+    the outputs the same code makes in bob's tab, which has only the link."""
+    from utk_curio.backend.tests._support import sandbox_reads
+    from utk_curio.backend.tests.test_frontend.utils import artifact_differences, snapshot_artifact
+
+    nodes, edges = every_kind()
+    project_id, made = _ran(client, people, (nodes, edges))
+    code = {node["id"]: node["content"] for node in nodes if KINDS.get(node["id"]) not in (None, DERIVES, KINDS["script"])}
+    in_his_tab = {node: _play(client, people.tokens["bob"], project_id, node, content=code[node]) for node in code}
+    sandbox_reads.browser_reads_answered_here(monkeypatch, client)
+
+    for node, his in in_his_tab.items():
+        assert his != made[node]
+        assert artifact_differences(snapshot_artifact(made[node]), snapshot_artifact(his), node) == []
+    for name, [stored] in (
+        (made["listed"], [folder / f"{made['listed']}.json.zlib" for folder in _results_of(people.alice)
+                          if (folder / f"{made['listed']}.json.zlib").is_file()]),
+        (in_his_tab["listed"], list(_the_common_store().rglob(f"{in_his_tab['listed']}.json.zlib"))),
+    ):
+        sent = client.get("/api/testing/output-file", query_string={"name": name})
+        assert (sent.status_code, sent.get_data()) == (200, stored.read_bytes())
+    assert client.get("/api/testing/output-file", query_string={"name": "no-such-output"}).status_code == 404
 
 
 @pytest.mark.parametrize("who", ["alice", "bob"], ids=["its-owner", "someone-with-its-link"])

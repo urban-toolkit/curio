@@ -47,8 +47,8 @@ from .utils import (
     read_node_error_text,
     require_owner_view,
     run_node_and_wait,
-    sandbox_auth_header,
     sandbox_base_url,
+    sandbox_read_headers,
     save_dataflow,
     set_node_code,
     stub_login_and_enter_workflow,
@@ -115,7 +115,8 @@ def _shadow_raster(page, node_id: str) -> dict:
     artifact = page.evaluate(_OUTPUT_ARTIFACT_JS, node_id)
     assert artifact, "the shadow node shows no saved output"
     reply = requests.get(
-        f"{sandbox_base_url()}/raster", params={"fileName": artifact}, headers=sandbox_auth_header(), timeout=120,
+        f"{sandbox_base_url()}/raster", params={"fileName": artifact}, headers=sandbox_read_headers(artifact),
+        timeout=120,
     )
     assert reply.ok, f"/raster {artifact} -> {reply.status_code}: {reply.text[:500]}"
     # GDAL keeps a GeoTIFF's tags as XML in the file's GDAL_METADATA tag.

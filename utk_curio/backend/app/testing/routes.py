@@ -54,7 +54,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, jsonify, request, send_file
 
 from utk_curio.backend.app.common import record_clock
 from utk_curio.backend import config
@@ -1047,6 +1047,40 @@ def discovery_requests():
     except every_process.NotEveryProcess as exc:
         return _not_every_process(exc)
     return jsonify({"requests": [url for number in sorted(answers) for url in answers[number]["requests"]]}), 200
+
+
+@testing_bp.route("/output-session", methods=["GET"])
+def output_session():
+    """The kept session the output ``?name=<its id>`` is read under
+    (``runs/kept.session_of``), for a test that reads outputs from the sandbox
+    itself: what the runs of a saved dataflow keep is in a folder of its
+    account's, where the sandbox finds it only by the session that names it.
+
+    Response: ``{"session": <the session>}``, null for an output no kept run
+    made, which the sandbox reads from its common store with none.
+    """
+    from utk_curio.backend.app.runs import kept
+
+    return jsonify({"session": kept.session_of(request.args.get("name", ""))}), 200
+
+
+@testing_bp.route("/output-file", methods=["GET"])
+def output_file():
+    """The file that keeps the output ``?name=<its id>``, its bytes as they are
+    stored, for a test that compares two runs' outputs: a result's folder is
+    open to Curio's own servers alone, and a test may run on another side of
+    their container.
+
+    Response: the file; 404 for an output kept in none.
+    """
+    from utk_curio.backend.app.datasets.infrastructure.output_paths import resolve_shared_output_path
+    from utk_curio.backend.app.runs import kept
+
+    name = request.args.get("name", "")
+    path = resolve_shared_output_path(name, kept.session_of(name))
+    if path is None:
+        return jsonify({"error": f"no file keeps the output {name!r}"}), 404
+    return send_file(path, mimetype="application/octet-stream")
 
 
 @testing_bp.route("/monitor-status", methods=["POST"])

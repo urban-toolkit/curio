@@ -31,6 +31,7 @@ from .sandbox import (  # noqa: F401
     get_shared_data_dir,
     sandbox_auth_header,
     sandbox_base_url,
+    sandbox_read_headers,
     load_artifact_as_dict,
     load_raster_cells,
     execute_workflow_programmatically,
