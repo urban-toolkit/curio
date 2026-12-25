@@ -1398,6 +1398,9 @@ export const useAutkGrammarBehavior = (
         if (loadsData && ran) hasRunRef.current = true;
         nodeState.setOutput(output);
         if (!loadsData || !ran) return;
+        // The body goes by the document that ran, as after a run here: a node
+        // just dropped had none when it mounted.
+        setSpecKind('data');
         if (output.code !== 'success') {
             setRunSummary(null);
             return;
