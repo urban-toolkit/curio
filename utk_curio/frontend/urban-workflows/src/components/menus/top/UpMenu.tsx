@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { LibraryManagerWindow } from "components/menus";
 import {
     useFlowContext,
@@ -44,8 +44,10 @@ import {
 } from "../../../utils/dataflowImport";
 import { openDataflowFile } from "../../../utils/openedDataflowFile";
 import { copyDataflow } from "../../../utils/dataflowCopies";
+import { bringingGuestCopy } from "../../../utils/guestCopy";
 import { LEAVE_DATAFLOW, useLeaveGuard } from "../../../hook/useLeaveGuard";
 import { useSharedView } from "../../../hook/useSharedView";
+import { CuriosMessage } from "./CuriosMessage";
 import ShareMenu from "./ShareMenu";
 import { SaveStatus } from "./SaveStatus";
 import InviteEditorsDialog from "../../collab/InviteEditorsDialog";
@@ -78,6 +80,7 @@ export default function UpMenu() {
         scenarios,
         updateDataflowCategories,
         saveDataflow,
+        saveCopy,
         saveAsNewProject,
         discardProject,
         packages,
@@ -89,6 +92,7 @@ export default function UpMenu() {
         setAutoRun,
         autoRunAvailable,
         viewerMode,
+        ownedByCurio,
         boundDoc,
     } = useFlowContext();
 
@@ -109,8 +113,7 @@ export default function UpMenu() {
     // no save status of their own.
     const savesHere = viewerMode !== "shared";
     // Share > Invite editors, for the owner of a saved dataflow. A guest
-    // invites nobody: the shared guest owns the examples every hosted guest
-    // opens.
+    // invites nobody: what it edits is kept for its visit alone.
     const canInviteEditors = savesHere && Boolean(projectId) && !user?.is_guest;
     const {
         workflowName,
@@ -123,8 +126,12 @@ export default function UpMenu() {
     // The dataflow the link names is still on its way: the title says so,
     // since its name is not known yet, and the name and the categories cannot
     // be changed until it is in, which would put its own over them.
-    const opening = useProjectLoadState() === "loading";
+    const loadState = useProjectLoadState();
+    const opening = loadState === "loading";
     const title = opening ? OPENING_TITLE : workflowName;
+    // Whose the dataflow is comes with it too: until it is in, the flow state
+    // says whose the one before it was.
+    const saysItIsCurios = ownedByCurio && loadState === "loaded";
     const { showToast } = useToastContext();
     const ensureWorkflowDeps = useEnsureWorkflowDeps();
     // The id the Share links are built from. A shared viewer has no
@@ -133,6 +140,15 @@ export default function UpMenu() {
     // at either way.
     const { id: routeId } = useParams<{ id?: string }>();
     const shareId = projectId ?? (routeId && SHARE_UUID_RE.test(routeId) ? routeId : null);
+    // The dataflow the canvas is open on now, null once it closed: what a copy
+    // that took a while asks before it opens in its place.
+    const shownRef = useRef<string | null | undefined>(null);
+    useEffect(() => {
+        shownRef.current = routeId;
+        return () => {
+            shownRef.current = null;
+        };
+    }, [routeId]);
 
     const toggleMenu = (menu: string) => {
         setActiveMenu((prev) => (prev === menu ? null : menu));
@@ -270,12 +286,25 @@ export default function UpMenu() {
             // copied, the copy has none of them, and the toast says why, as
             // Duplicate's does (``copyDataflow``).
             const detail = await copyDataflow(
-                () => saveAsNewProject(`${sourceName} (copy)`, shareId),
+                () => (ownedByCurio ? saveCopy : saveAsNewProject)(`${sourceName} (copy)`, shareId),
                 showToast,
                 { made: "Saved a copy to your workspace", failed: "Save a copy failed" },
             );
             if (detail) {
                 if (!detail.files_not_copied) showToast("Saved a copy to your workspace", "info");
+                if (ownedByCurio) {
+                    // The copy of one of Curio's opens as any dataflow does,
+                    // by its load, on a canvas left as File > New leaves it:
+                    // nothing on the page still takes it for Curio's, which an
+                    // account neither runs on the server nor joins the room of.
+                    // A canvas that went on to another dataflow meanwhile
+                    // stays there: the projects list the copy.
+                    if (shownRef.current !== routeId) return;
+                    discardProject();
+                    cleanCanvas();
+                    navigate(`/dataflow/${detail.id}`);
+                    return;
+                }
                 navigate(`/dataflow/${detail.id}`);
                 // The canvas goes on as the copy's with no load, so what a
                 // load does for the packages the dataflow uses is done here:
@@ -288,6 +317,16 @@ export default function UpMenu() {
             setSaving(false);
             setActiveMenu(null);
         }
+    };
+
+    // A hosted guest saves no dataflow: what it changed on one of Curio's
+    // comes along to the account it creates (utils/guestCopy.ts), once the
+    // server has its last change.
+    const createAnAccount = () => {
+        if (!shareId) return;
+        leaveWithGuard(LEAVE_DATAFLOW.body, () =>
+            navigate("/auth/signup", { state: bringingGuestCopy({ id: shareId, name: workflowNameRef.current }) }),
+        );
     };
 
     const handleSaveAs = () => {
@@ -591,9 +630,11 @@ export default function UpMenu() {
 
             {/* Editable Workflow Name */}
             <div
-                className={canvasView === "notebook"
-                    ? `${styles.workflowNameContainer} ${styles.workflowNameContainerNotebook}`
-                    : styles.workflowNameContainer}
+                className={clsx(
+                    styles.workflowNameContainer,
+                    canvasView === "notebook" && styles.workflowNameContainerNotebook,
+                    saysItIsCurios && styles.workflowNameContainerBelowMessage,
+                )}
                 data-curio-canvas-title="true"
             >
                 {isEditing && !isSharedView && !opening ? (
@@ -630,9 +671,17 @@ export default function UpMenu() {
                 />
             </div>
 
+            {saysItIsCurios && (
+                <CuriosMessage
+                    copying={saving}
+                    onCopy={() => { void handleSaveCopy(); }}
+                    onCreateAccount={createAnAccount}
+                />
+            )}
+
             {/* "Save dataflow as" is not named here: it downloads a file, which
                 does not make the dataflow yours. */}
-            {isSharedView && (
+            {isSharedView && !ownedByCurio && (
                 <div className={styles.sharedBanner} data-testid="shared-view-banner">
                     Viewing a shared dataflow (read-only). Use File → Save dataflow to keep a copy in your projects.
                 </div>

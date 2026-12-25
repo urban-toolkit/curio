@@ -9,12 +9,13 @@ import "@testing-library/jest-dom";
  * account. The dataflow is another account's, for an editor its owner invited
  * as for someone who only has its link, so the dialog neither saves it nor
  * adds the package to it: an editor asks the owner for that in the Node
- * Catalog. The message says where the node is, and what is left to do.
+ * Catalog. The message says where the node is, and what is left to do: on one
+ * of Curio's dataflows, copy it to use the node on it.
  *
  * The harness is nodeFromFunctionModal.test.tsx's.
  */
-const mockRoom: { role: "editor" | "watcher" } = { role: "watcher" };
-const mockDataflow: { viewerMode: "owner" | "shared" } = { viewerMode: "shared" };
+const mockRoom: { role: "editor" | "watcher" | null } = { role: "watcher" };
+const mockDataflow: { viewerMode: "owner" | "shared"; ownedByCurio: boolean } = { viewerMode: "shared", ownedByCurio: false };
 const mockPalette: { types: unknown[] } = { types: [] };
 const mockListFunctions = jest.fn();
 const mockFunctionTemplate = jest.fn();
@@ -53,7 +54,7 @@ jest.mock("../../providers/ToastProvider", () => ({
   useToastContext: () => ({ showToast: mockShowToast }),
 }));
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ viewerMode: mockDataflow.viewerMode, ensureProjectId: mockEnsureProjectId }),
+  useFlowContext: () => ({ ...mockDataflow, ensureProjectId: mockEnsureProjectId }),
 }));
 jest.mock("../../providers/CollaborationProvider", () => ({
   useCollab: () => ({ ...mockRoom }),
@@ -67,6 +68,7 @@ const SOURCE_DIR = "ai.test.fnsrc@1";
 beforeEach(() => {
   jest.clearAllMocks();
   mockDataflow.viewerMode = "shared";
+  mockDataflow.ownedByCurio = false;
   mockPalette.types = [];
   mockListFunctions.mockResolvedValue({
     packages: [{
@@ -132,6 +134,22 @@ test.each([
   mockRoom.role = role;
   await createNode();
   expect(mockShowToast.mock.calls).toEqual([[message, "success"]]);
+});
+
+test("on one of Curio's dataflows the message goes on to how to use the node there: in a copy", async () => {
+  // An account joins no room of Curio's, so the page names it no role.
+  mockDataflow.ownedByCurio = true;
+  mockRoom.role = null;
+  await createNode();
+
+  expect(mockShowToast.mock.calls).toEqual([[
+    'Added "Depth" to My tools, in your account. This dataflow does not have My tools.'
+      + " Copy the dataflow to your account to use the node on it.",
+    "success",
+  ]]);
+  // Curio's dataflow stays as it is.
+  expect(mockEnsureProjectId).not.toHaveBeenCalled();
+  expect(mockInstallToProject).not.toHaveBeenCalled();
 });
 
 test("the message of a node made in a package the dataflow has says only where it is", async () => {

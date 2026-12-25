@@ -61,10 +61,16 @@ def test_list_projects_serves_a_registered_users_examples(
 ):
     """#200 end to end at the route: the gallery is not empty under --deploy.
 
-    Examples were seeded to the shared guest alone and listing is a plain owner
-    filter, so a signed-in account got `[]` here however the stack was started.
+    Examples were seeded to the shared guest alone and listing was a plain
+    owner filter, so a signed-in account got `[]` here however the stack was
+    started. Curio's own account owns them now, and every account's listing
+    has them, the account's own dataflows aside.
     """
-    monkeypatch.setenv("CURIO_SEED_EXAMPLES", "1")
+    from utk_curio.backend import config
+    from utk_curio.backend.tests._support.curio_account import seeded
+
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    seeded()
     _, token = user_and_token
 
     resp = client.get("/api/projects", headers=_auth(token))
@@ -75,6 +81,7 @@ def test_list_projects_serves_a_registered_users_examples(
     # Named, not just counted: the rows must be the curated examples rather
     # than any project that happens to exist.
     assert "Vega-Lite chained transforms" in names, sorted(names)
+    assert {p["owner"] for p in resp.get_json()} == {"curio"}
 
 
 def test_get_project(client, user_and_token, tmp_curio):

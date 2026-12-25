@@ -73,26 +73,58 @@ def _for_all_projects() -> bytes | None:
     return path.read_bytes() if path.is_file() else None
 
 
+def _spec_and_manifest(example_id: str) -> dict:
+    """The digests of the example's spec and manifest on disk, without those
+    of the dataset stores, which a dataset's own user changes."""
+    return {name: digest for name, digest in _digests(example_id).items() if not name.startswith("datasets/")}
+
+
+def _with_the_shipped_dataset(client, name: str) -> str:
+    """The id of a new dataflow of the local guest's, with sign-in off, which
+    lists the dataset the example of ``datasets`` ships with."""
+    made = client.post("/api/projects", data=json.dumps({
+        "name": name, "spec": {"dataflow": {"name": name, "nodes": [], "edges": []}}, "outputs": [],
+    }), headers=auth_headers(VISITOR_A))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    project_id = made.get_json()["id"]
+    added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=json.dumps({"datasetId": SHIPPED}),
+                        headers=auth_headers(VISITOR_A))
+    assert added.status_code == 200, added.get_data(as_text=True)
+    return project_id
+
+
 @pytest.fixture()
-def in_the_example(client, example, datasets, monkeypatch):
-    """The upload of ``datasets``, which the example lists too: the local
-    guest adds it, as it added the dataset the example ships with, and each
-    visitor opens the example again before anything is measured. Its id."""
+def left(client, datasets, monkeypatch):
+    """A dataflow a local user of this Curio made before its start with
+    ``--deploy``: the guests' own account owns it, every guest opens it as
+    they open an example, and it lists the dataset the example ships with.
+    Its id."""
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    added = client.post(f"/api/dataflows/{example}/datasets/install", data=json.dumps({"datasetId": datasets}),
+    project_id = _with_the_shipped_dataset(client, "Left")
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    return project_id
+
+
+@pytest.fixture()
+def in_a_dataflow(client, left, datasets, monkeypatch):
+    """The upload of ``datasets``, which the dataflow ``left`` lists too: the
+    local guest adds it, and each visitor opens that dataflow before anything
+    is measured. Its id."""
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    added = client.post(f"/api/dataflows/{left}/datasets/install", data=json.dumps({"datasetId": datasets}),
                         headers=auth_headers(VISITOR_A))
     assert added.status_code == 200, added.get_data(as_text=True)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     for token in (VISITOR_A, VISITOR_B):
-        _open(client, token, example)
+        _open(client, token, left)
     return datasets
 
 
 @pytest.fixture()
-def in_all_projects(client, example, datasets, monkeypatch):
+def in_all_projects(client, left, datasets, monkeypatch):
     """The upload of ``datasets``, which the local guest adds to all
-    projects: the account's list for all projects names it, and the example
-    lists it. Each visitor opens the example again before anything is
+    projects: the account's list for all projects names it, and the dataflow
+    ``left`` lists it. Each visitor opens that dataflow before anything is
     measured. Its id."""
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
     added = client.post("/api/datasets/defaults", data=json.dumps({"datasetId": datasets}),
@@ -101,24 +133,26 @@ def in_all_projects(client, example, datasets, monkeypatch):
     assert added.get_json()["datasets"] == [datasets]
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     for token in (VISITOR_A, VISITOR_B):
-        _open(client, token, example)
+        _open(client, token, left)
     return datasets
 
 
-def test_a_hosted_guests_delete_of_a_dataset_is_refused(client, example, in_the_example):
-    uploaded = in_the_example
-    before = _digests(example)
+def test_a_hosted_guests_delete_of_a_dataset_is_refused(client, example, left, in_a_dataflow):
+    uploaded = in_a_dataflow
+    before = _digests(example), _digests(left)
 
     resp = client.delete(f"/api/datasets/{uploaded}", headers=auth_headers(VISITOR_A))
 
     assert resp.status_code == 403, resp.get_data(as_text=True)
     assert resp.get_json()["error"] == REFUSAL.format(action="delete datasets")
-    # The upload stays in the store every guest reads, and in the example.
+    # The upload stays in the store every guest reads, and in the dataflow
+    # every guest opens.
     for token in (VISITOR_A, VISITOR_B):
-        assert _in_the_dataflow(client, token, example) == [SHIPPED, uploaded]
-        assert _listed_as_installed(client, token, example, uploaded)
-    assert not _copy_made(VISITOR_A, example)
-    assert _digests(example) == before
+        assert _in_the_dataflow(client, token, left) == [SHIPPED, uploaded]
+        assert _listed_as_installed(client, token, left, uploaded)
+        assert _in_the_dataflow(client, token, example) == [SHIPPED]
+    assert not _copy_made(VISITOR_A, left) and not _copy_made(VISITOR_A, example)
+    assert (_digests(example), _digests(left)) == before
 
 
 def test_a_hosted_guests_add_to_all_projects_is_refused(client, example, datasets):
@@ -139,19 +173,20 @@ def test_a_hosted_guests_add_to_all_projects_is_refused(client, example, dataset
     assert _digests(example) == before
 
 
-def test_a_hosted_guests_remove_from_all_projects_is_refused(client, example, in_all_projects):
+def test_a_hosted_guests_remove_from_all_projects_is_refused(client, example, left, in_all_projects):
     uploaded = in_all_projects
-    before, listed = _digests(example), _for_all_projects()
+    before, listed = (_digests(example), _digests(left)), _for_all_projects()
 
     resp = client.delete(f"/api/datasets/defaults/{uploaded}", headers=auth_headers(VISITOR_A))
 
     assert resp.status_code == 403, resp.get_data(as_text=True)
     assert resp.get_json()["error"] == REFUSAL.format(action="remove datasets from all projects")
     assert _for_all_projects() == listed
-    assert not _copy_made(VISITOR_A, example)
+    assert not _copy_made(VISITOR_A, left) and not _copy_made(VISITOR_A, example)
     for token in (VISITOR_A, VISITOR_B):
-        assert _in_the_dataflow(client, token, example) == [SHIPPED, uploaded]
-    assert _digests(example) == before
+        assert _in_the_dataflow(client, token, left) == [SHIPPED, uploaded]
+        assert _in_the_dataflow(client, token, example) == [SHIPPED]
+    assert (_digests(example), _digests(left)) == before
 
 
 def _live(node: str, made: str) -> str:
@@ -299,24 +334,28 @@ def test_without_deploy_the_local_guest_still_deletes_and_adds_to_all_projects(
     client, example, datasets, monkeypatch,
 ):
     """Without ``--deploy`` the shared guest is the one local user, whose Data
-    Catalog is its own."""
+    Catalog is its own: both reach every dataflow of its own, and no example,
+    which Curio's account owns."""
     from utk_curio.backend.app.datasets.infrastructure.storage import list_user_datasets
 
     uploaded = datasets
     monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    mine = _with_the_shipped_dataset(client, "Mine")
+    shipped = _spec_and_manifest(example)
 
     added = client.post("/api/datasets/defaults", data=json.dumps({"datasetId": uploaded}),
                         headers=auth_headers(VISITOR_A))
     assert added.status_code == 200, added.get_data(as_text=True)
     assert added.get_json()["datasets"] == [uploaded]
-    assert _in_the_dataflow(client, VISITOR_A, example) == [SHIPPED, uploaded]
+    assert _in_the_dataflow(client, VISITOR_A, mine) == [SHIPPED, uploaded]
 
     deleted = client.delete(f"/api/datasets/{uploaded}", headers=auth_headers(VISITOR_A))
     assert deleted.status_code == 200, deleted.get_data(as_text=True)
-    assert (deleted.get_json()["deleted"], deleted.get_json()["removedFrom"]) == (True, [example])
-    assert _in_the_dataflow(client, VISITOR_A, example) == [SHIPPED]
+    assert (deleted.get_json()["deleted"], deleted.get_json()["removedFrom"]) == (True, [mine])
+    assert _in_the_dataflow(client, VISITOR_A, mine) == [SHIPPED]
     assert [p.name for p in list_user_datasets(GUEST_KEY) if p.name.split("@")[0] == uploaded] == []
 
     removed = client.delete(f"/api/datasets/defaults/{uploaded}", headers=auth_headers(VISITOR_A))
     assert removed.status_code == 200, removed.get_data(as_text=True)
     assert removed.get_json()["datasets"] == []
+    assert _spec_and_manifest(example) == shipped

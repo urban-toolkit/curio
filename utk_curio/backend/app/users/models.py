@@ -3,6 +3,14 @@ from uuid import uuid4
 
 from utk_curio.backend.extensions import db
 
+#: The ``type`` of Curio's own account, which owns the dataflows Curio ships
+#: (``services.ensure_curio_account``). With no password, which every account a
+#: person signs up has, it is the marker that account is found by, never its
+#: name (``repositories.curio_account``, ``capabilities.is_curio``). An account
+#: that wrote itself this type before ``services.patch_me`` refused it has a
+#: password, and is a person's.
+CURIO_TYPE = "curio"
+
 
 class User(db.Model):
     id = db.Column(db.Integer, primary_key=True)

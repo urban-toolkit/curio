@@ -37,11 +37,13 @@ Kept outputs go after their time or past their budget, with their artifacts,
 and a folder goes once no kept output names it, by the sweep ``kept.py``
 describes; a run sweeps at its end, and at the first start after a restart.
 
-A hosted guest's dashboard of a dataflow their account owns, an example, is
+A hosted guest's dashboard of a dataflow every guest opens, one of Curio's, is
 their own copy's once they have one (``projects/visitor_copies.py``,
 ``dashboard_copy``): a run of it plans the copy, the dataflow's saved outputs
 standing in only for the nodes the copy makes as the dataflow does
-(:func:`made_as_saved`); its steps read the guest's own datasets, as the
+(:func:`made_as_saved`); its steps run in the store of the guests' account,
+which owns the copy, and never as the owner of the dataflow it copies, who
+wrote none of the guest's code; they read the guest's own datasets, as the
 guest's plays do, the request's sign-in served on their threads, and run as
 hosted guests' runs do (``exec_collections.visitors_run``); and what it
 keeps is kept on the copy, which no other visitor's dashboard reads. Its page
@@ -49,7 +51,9 @@ names the copy, made or not yet, as the guest's canvas does
 (``dashboard_copy_id``), and from the guest's first visit its runs are a
 dashboard of their own, the copy's (``dashboard:<copy id>``), which joins and
 waits on no other visitor's runs: while the guest has no copy they run the
-dataflow and keep on it, as anyone's run of it does.
+dataflow and keep on it, as anyone's run of it does. A step of the copy whose
+key there holds nothing uses what the dataflow holds under the key the step has
+there, where it is (``kept.copied_dataflow``).
 
 A step only a browser runs (an Autark compute node, or an Autark map or plot
 that also loads data or runs a pass) is the page's. The run ends asking for it
@@ -108,6 +112,7 @@ from utk_curio.backend.app.runs import jobs
 from utk_curio.backend.app.runs.kept import (
     call_key,
     canonical,
+    copied_dataflow,
     datasets_read,
     digest,
     folders_named_by,
@@ -416,7 +421,8 @@ def page_reader(project_id: str, kept_on: str) -> Optional[str]:
     made, kept on *kept_on*, is made for: the account its step ran as. A step
     of a hosted guest's own copy's dashboard, or of their own new dataflow's,
     which the shared guest account holds, ran as the hosted guests' account,
-    kept on that copy or new dataflow, and the read is made for it too
+    kept on that copy or new dataflow, whoever owns the dataflow it copies,
+    and the read is made for it too
     (``exec_collections.read_account``); any other ran as the dataflow's
     owner. The dashboard's output routes read so
     (``viewer_routes._reader_of``), and so does an agent's try."""
@@ -428,7 +434,9 @@ def page_reader(project_id: str, kept_on: str) -> Optional[str]:
 
     project = db.session.get(Project, project_id)
     owner = _owner_user_dir_key(project) if project is not None else None
-    if owner is None and visitor_copies.dashboard_new(project_id) is not None:
+    if visitor_copies.is_copy(kept_on) and (
+        kept_on != project_id or visitor_copies.dashboard_new(project_id) is not None
+    ):
         owner = GUEST_KEY
     return read_account(owner, dataflow_id=kept_on, viewers_step=True)
 
@@ -504,7 +512,9 @@ def start_viewer_run(
 
     A hosted guest who has their own copy of the dataflow runs the copy
     (``visitor_copies.dashboard_copy``), with the saved outputs that hold for
-    it (:func:`made_as_saved`), and keeps what the run makes on the copy. A
+    it (:func:`made_as_saved`), as the guests' account, which owns the copy,
+    and never as the dataflow's owner, and keeps what the run makes on the
+    copy. A
     hosted guest's runs are their own copy's dashboard's from their first
     visit, made or not yet (``visitor_copies.dashboard_copy_id``): a start of
     values another visitor's run runs does not join it, nor does it count
@@ -546,27 +556,30 @@ def start_viewer_run(
     new = visitor_copies.dashboard_new(project_id) if project is None else None
     if project is None and new is None:
         raise RunError("Dashboard not found.", 404)
-    project = project or new
-    user_key = _owner_user_dir_key(project)
+    # The dataflow the run plans, whose account its steps run as.
+    runs = project or new
     if new is not None:
         # A guest saves nothing: the dataflow as it is now, with no saved output.
         spec, saved = visitor_copies.spec_of(project_id), []
     else:
-        spec, saved = _saved_state(user_key, project_id)
+        spec, saved = _saved_state(_owner_user_dir_key(project), project_id)
     if spec is None:
         raise RunError("Dashboard not found.", 404)
-    # The dataflow the run plans and keeps on, and the visitor it serves on
-    # its threads: a hosted guest's own copy, or own new dataflow, and that
-    # guest.
+    # The dataflow the run keeps on, and the visitor it serves on its threads:
+    # a hosted guest's own copy, or own new dataflow, and that guest.
     kept_on, sign_in = project_id, None
     own = visitor_copies.dashboard_copy(project_id) if new is None else None
-    own_spec = visitor_copies.spec_of(own) if own is not None else None
+    own_row = visitor_copies.as_row(own) if own is not None else None
+    own_spec = visitor_copies.spec_of(own) if own_row is not None else None
     if new is not None:
         sign_in = visitor_copies.current_sign_in()
     elif own_spec is not None:
-        holding = made_as_saved(user_key, project_id, spec, own_spec)
+        # What the guest wrote runs as the guests' account, which owns the
+        # copy, never as the owner of the dataflow it copies: Curio.
+        holding = made_as_saved(_owner_user_dir_key(project), project_id, spec, own_spec)
         spec, saved = own_spec, [ref for ref in saved if ref.node_id in holding]
-        kept_on, sign_in = own, visitor_copies.current_sign_in()
+        runs, kept_on, sign_in = own_row, own, visitor_copies.current_sign_in()
+    user_key = _owner_user_dir_key(runs)
 
     controls = dashboard_controls(spec)
     problems = _check_values(controls, values if values is not None else {})
@@ -575,8 +588,8 @@ def start_viewer_run(
     overlaid = _with_values(spec, values or {})
     tab = _tab_outputs(kept_on, browser_outputs, token) if browser_outputs and trial is None else {}
 
-    templates = roster_templates(user_key, project_id)
-    labels = template_labels(user_key, project_id)
+    templates = roster_templates(user_key, kept_on)
+    labels = template_labels(user_key, kept_on)
     packages = TemplateGrammars.for_account(user_key)
     reached = _reached(
         parse_workflow_dict(spec, templates=templates, labels=labels),
@@ -654,7 +667,7 @@ def start_viewer_run(
     token = token if tab else secrets.token_urlsafe(32)
     app = current_app._get_current_object()
     events = _run_events(
-        app, project_id, project.user_id, plan, user_key,
+        app, project_id, runs.user_id, plan, user_key,
         kept_on=kept_on, sign_in=sign_in,
         private_to=digest(token) if tab else None, tainted=_below(plan, tab),
         trial=trial, reads=frozenset(targets) if trial is not None else frozenset(),
@@ -722,8 +735,10 @@ def _run_events(
 
     What the run keeps is kept on *kept_on*, a hosted guest's own copy of
     the dataflow on that guest's dashboard, else the dataflow. Each step runs
-    as the dataflow's own (its saved outputs, its owner's store) and is
-    served the guest signed in as *sign_in*, on its thread, so it reads that
+    as the account *owner_id*, in its store (*user_key*): the dataflow's
+    owner, or the guests' for such a copy, whose steps read the dataflow's
+    saved outputs from its owner's store and are
+    served the guest signed in as *sign_in*, on their threads, so they read that
     guest's datasets as the guest's plays do (``visitor_copies.serving``). It
     is started by *started_by*, the visitor at the dashboard, or the person
     who asked the agent for the try, never by the dashboard's owner.
@@ -739,11 +754,20 @@ def _run_events(
     from utk_curio.backend.app.execution.run_engine import run_events
     from utk_curio.backend.app.monitor import usage as monitor_usage
     from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
     from utk_curio.backend.app.users.connection_keys import secret_names
     from utk_curio.backend.app.users.models import User
 
     kept_on = kept_on or project_id
-    packages = packages_fingerprint(user_key)
+    # Where a step's kept output is looked for, each with the packages and the
+    # account its key is of, and whom a try reads it for: what the run keeps on,
+    # then, for a hosted guest's own copy, the dataflow it copies, whose results
+    # it uses where they are.
+    places = [(kept_on, packages_fingerprint(user_key), owner_id, reader)]
+    copied = copied_dataflow(kept_on)
+    if copied is not None:
+        places.append((copied.id, packages_fingerprint(_owner_user_dir_key(copied)), copied.user_id,
+                       page_reader(project_id, copied.id)))
     # The steps whose outputs are not kept, too big to keep (``kept.keep``) or
     # read from a saved input whose record cannot be read now, by their
     # output's name: ``(session, run's folder)``. The run's later steps still
@@ -752,7 +776,7 @@ def _run_events(
     unkept: dict = {}
     unkept_lock = threading.Lock()
 
-    def tried(node_id: str, output: dict, session: str) -> None:
+    def tried(node_id: str, output: dict, session: str, reader: Optional[str] = reader) -> None:
         # What an agent's try reads of a step a tile draws: a read that fails
         # is the try's to say, never the step's failure.
         try:
@@ -764,18 +788,22 @@ def _run_events(
         """The step's key, and the reply of the output kept under it, or None.
         A step whose key holds an output answers with it and runs nothing, as
         a step of the owner's run does (``service._run_thread``)."""
-        key = call_key(
-            call, packages=packages, node_type=step.node_type,
-            datasets=datasets_read(call.code, project_id, db.session.get(User, owner_id)),
-        )
-        reused = kept_reply(kept_on, key, private)
-        if reused is not None and trial is not None and step.node_id in reads:
+        keys = []
+        for dataflow, packages, account, theirs in places:
+            keys.append(call_key(
+                call, packages=packages, node_type=step.node_type,
+                datasets=datasets_read(call.code, dataflow, db.session.get(User, account)),
+            ))
+            reused = kept_reply(dataflow, keys[-1], private)
+            if reused is None:
+                continue
             # Read in the session of the viewer's run that kept it, which
             # the try never forgets.
-            held_in = kept_session(kept_on, key)
+            held_in = kept_session(dataflow, keys[-1]) if trial is not None and step.node_id in reads else None
             if held_in:
-                tried(step.node_id, reused.get("output") or {}, held_in)
-        return key, reused
+                tried(step.node_id, reused.get("output") or {}, held_in, theirs)
+            return keys[0], reused
+        return keys[0], None
 
     def stored(step, code, input_ref):
         """The answer of a node no installed package provides, which nothing
@@ -955,8 +983,8 @@ def _tab_result_problem(value, handed_on: Callable[[str], bool]) -> Optional[str
     """What is wrong with a page's result of a browser step, or None: it is
     one layer or several, as an Autark node hands its layers on, each the
     layer itself. A layer named by an output's id is refused: the steps below
-    read the result in a kept session, which reads what any kept run made,
-    and the sandbox reads each output such a result names
+    read the result in a kept session, which reads what any dashboard's run
+    made, and the sandbox reads each output such a result names
     (``worker._expand_outputs_wrapper``). So is a Python node's raster, which
     a layer holds by its name (``stored_inputs.python_rasters``), but one that
     is the layer itself (``stored_inputs.raster_place``) and that *handed_on*

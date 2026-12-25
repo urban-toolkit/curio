@@ -91,7 +91,8 @@ async function runContext(
  * one joins it (`planScenarioDrop`), and one the copy holds already is refused.
  *
  * The server says what the drop copies and whether it can (a package that
- * cannot be added, a context only the browser can make); a context node with
+ * cannot be added, a context only the browser can make, one of Curio's
+ * dataflows with no saved output, which no account runs); a context node with
  * no saved output runs first on the server, in the scenario's project, and
  * the server is asked again; the canvas picks the copies' ids; the server then
  * adds the packages and copies the saved outputs to those ids; and the canvas

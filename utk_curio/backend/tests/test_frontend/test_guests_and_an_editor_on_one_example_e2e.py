@@ -11,8 +11,8 @@ example spread over the processes: once the canvas's load of the example
 answers with the copy's id (``copy_id``), the tab names the copy. Only reads
 name the example, those its loads sent before their answers.
 
-Two hosted guests open one example, which the shared guest account owns, and
-each changes its node: each sees its own change, after a reload too, and never
+Two hosted guests open one example, which Curio's own account owns, and each
+changes its node: each sees its own change, after a reload too, and never
 the other's. An account holds the same example as a dataflow of its own, and
 its owner invites an editor: each sees what the other writes there, and
 neither guest does. Each guest's tab names its own copy on every write and on
@@ -27,8 +27,9 @@ status (saving is the owner's), so the owner's canvas showing the editor's
 change is the wait for the server to have it.
 
 On a stack without sign-in (CI's test-isolated job) every tab is the shared
-guest, the one local user, which owns the example: no copy is made, two tabs
-of it share its edits, each names it, and its play is a run on the server.
+guest, the one local user, and the dataflow is one of its own: no copy is made,
+two tabs of it share its edits, each names it, and its play is a run on the
+server.
 
 A hosted guest's dashboard of the example names the guest's own copy as its
 canvas does, from its load's answer or from the data its page was served
@@ -256,8 +257,9 @@ def _spec_code(backend: str, token: str, dataflow: str) -> str:
 
 
 def _example(backend: str, hosted: bool, spec: dict | None = None) -> str:
-    """The example: a dataflow the shared guest account owns, as every
-    shipped example is, holding *spec*, by default :func:`_spec`'s."""
+    """The example, holding *spec*, by default :func:`_spec`'s: with sign-in a
+    dataflow of Curio's, as every shipped example is, and without it one of
+    the local guest's own."""
     route = "signin/guest" if hosted else "signin/auto-guest"
     signed_in = api_json(f"{backend}/api/auth/{route}", "", method="POST", payload={})
     return api_json(
@@ -271,9 +273,9 @@ def _kept_for_the_visit(tab: _Tab) -> None:
 
 
 def _two_tabs_of_the_local_guest(browser, contexts, base: str, example: str) -> None:
-    """Without sign-in the shared guest is the one local user and owns the
-    example: two tabs of it share its edits live, as the dataflow's own, and
-    each names it."""
+    """Without sign-in the shared guest is the one local user, and *example* is
+    a dataflow of its own: two tabs of it share its edits live, as the
+    dataflow's own, and each names it."""
     first, second = _Tab(browser, contexts, "the first tab"), _Tab(browser, contexts, "the second tab")
     first.open(base, example, "owner")
     first.names_only(example)
@@ -284,7 +286,7 @@ def _two_tabs_of_the_local_guest(browser, contexts, base: str, example: str) -> 
     set_node_code(second.page, NODE, SECOND_GUESTS)
     wait_for_changes_kept(second.page)
     wait_for_node_code(first.page, NODE, SECOND_GUESTS)
-    # The local guest owns the example, so its play is a run on the server.
+    # The local guest owns the dataflow, so its play is a run on the server.
     run_node_and_wait(first.page, NODE)
     assert first.followed_a_run(), "the first tab's play followed no run at /api/runs/<run>"
     first.names_only(example)
@@ -298,7 +300,7 @@ def test_two_hosted_guests_keep_their_own_edits_and_an_editor_shares_the_owners_
     own copy and the invited editor shares the owner's dataflow, while every
     tab names the dataflow it works on: a guest's its own copy, the owner's
     and the editor's her dataflow. Without sign-in, two tabs of the local
-    guest share the example (:func:`_two_tabs_of_the_local_guest`)."""
+    guest share one of its own (:func:`_two_tabs_of_the_local_guest`)."""
     hosted = auth_enabled_env()
     guests = allow_guest_login_env()
     if hosted:
@@ -634,8 +636,8 @@ def _refused_on_the_examples_process(backend: str, token: str, example: str, cop
 
 
 def _the_local_guests_dashboard(browser, contexts: list, base: str, example: str) -> None:
-    """Without sign-in the shared guest is the one local user and owns the
-    example, which no copy is made of: its dashboard names the example on
+    """Without sign-in the shared guest is the one local user, and *example* is
+    a dataflow of its own, which no copy is made of: its dashboard names it on
     every request, its viewer's run among them."""
     tab = _Tab(browser, contexts, "the local guest")
     dashboard = _Dashboard(tab, f"{base}/dashboard/{example}")
@@ -662,8 +664,8 @@ def test_each_hosted_guests_dashboard_of_one_example_names_its_copy_and_runs_on_
     example, and the example's process refuses a start that names the
     example, naming the copy's process. The example is as it shipped.
 
-    Without sign-in the local guest owns the example, and its dashboard names
-    the example (:func:`_the_local_guests_dashboard`)."""
+    Without sign-in the dataflow is the local guest's own, and its dashboard
+    names it (:func:`_the_local_guests_dashboard`)."""
     hosted = auth_enabled_env()
     base, backend = app_frontend.base_url, current_server
     example = _example(backend, hosted, _dashboard_spec())
@@ -825,10 +827,10 @@ def _the_owners_dataflow(backend: str) -> tuple[str, str]:
 def _the_local_guests_canvas_from_its_served_dashboard(
     browser, contexts: list, base: str, backend: str, hosted_pages: str, example: str,
 ) -> None:
-    """Without sign-in the shared guest is the one local user and owns the
-    example, which no copy is made of: the canvas its served dashboard's Open
-    dataflow goes on to names the example, and its socket joins the
-    example's room as its owner."""
+    """Without sign-in the shared guest is the one local user, and *example* is
+    a dataflow of its own, which no copy is made of: the canvas its served
+    dashboard's Open dataflow goes on to names it, and its socket joins its
+    room as its owner."""
     tab = _Tab(browser, contexts, "the local guest")
     token = api_json(f"{backend}/api/auth/signin/auto-guest", "", method="POST", payload={})["token"]
     install_session_cookie(tab.page, base, _authenticated(backend, token))
@@ -848,8 +850,9 @@ def test_a_hosted_guests_canvas_opened_from_its_served_dashboard_names_its_copy_
     copy's room as the guest's, on the process the copy's own id names, here
     not the example's. The guest has only looked, so the copy is not made.
 
-    Without sign-in the local guest's canvas names the example and joins its
-    room (:func:`_the_local_guests_canvas_from_its_served_dashboard`)."""
+    Without sign-in the dataflow is the local guest's own, whose canvas names
+    it and joins its room
+    (:func:`_the_local_guests_canvas_from_its_served_dashboard`)."""
     hosted = auth_enabled_env()
     base, backend = app_frontend.base_url, current_server
     example = _example(backend, hosted, _dashboard_spec())

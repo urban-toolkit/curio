@@ -139,9 +139,9 @@ const __isFile = (path) => {
 };
 const __ofAnAccount = new RegExp(__ownFiles.path);
 const __ownPath = (path) => {
-  const [, users, key, place] = __ofAnAccount.exec(path) ?? [];
+  const [, users, key, media, place] = __ofAnAccount.exec(path) ?? [];
   if (!place || __ownFiles.accounts.includes(key)) return path;
-  return __ownFiles.accounts.map((account) => users + account + place).find(__isFile) ?? path;
+  return __ownFiles.accounts.map((account) => users + account + media + place).find(__isFile) ?? path;
 };
 const __unread = __ownFiles.accounts.length > 0 ? [__inputs] : [];
 while (__unread.length > 0) {

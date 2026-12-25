@@ -141,6 +141,13 @@
   background: var(--curio-kind-dataflow-fg);
 }
 
+/* By Curio, where one's own card shows its revision: the badge of the shared
+   strip, filled, so whose a dataflow is reads at a glance. */
+.cardStrip .curiosBadge {
+  background: var(--curio-card-bg);
+  color: var(--curio-text-primary);
+}
+
 .cardBody {
   display: flex;
   flex-direction: column;
@@ -232,6 +239,27 @@
   min-height: 0;
 }
 
+/* The filter on one's own dataflows, before there is one: where to start, in
+   the shared empty box. */
+.noneOfYourOwn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.noneOfYourOwn h2,
+.noneOfYourOwn p {
+  margin: 0;
+  max-width: 420px;
+}
+
+.noneOfYourOwn h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--curio-text-primary);
+}
+
 /* Detail drawer: only the projects-specific action buttons live here. The rest
    of the drawer is ../catalog/CatalogBrowseDrawerBody, shared with both
    catalogs, so a layout change there necessarily lands on this page too. */
@@ -256,6 +284,12 @@
   font-size: var(--curio-font-size-sm);
   font-weight: 600;
   cursor: pointer;
+}
+
+/* The one action of its row, as Copy to my account is for one of Curio's, is as
+   wide as the primary above it: half the row cut its label. */
+.secondaryButton:only-child {
+  grid-column: 1 / -1;
 }
 
 .secondaryButton:hover {

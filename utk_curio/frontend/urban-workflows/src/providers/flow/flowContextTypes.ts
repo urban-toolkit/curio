@@ -138,6 +138,9 @@ export interface FlowContextProps {
     whenChangesKept: () => Promise<boolean>;
     nodeExecStatus: Record<string, "stale" | "executed" | "errored">;
     viewerMode: "owner" | "shared";
+    /** One of Curio's dataflows: `shared` for an account, which copies it to
+     *  keep a change, and a hosted guest's to edit, on the guest's own copy. */
+    ownedByCurio: boolean;
     /** True from a load that brought nodes until its fit of them has been set
      *  (and while a later load's or merge's fit is pending). */
     loadFitPending: boolean;
@@ -170,6 +173,10 @@ export interface FlowContextProps {
     saveDataflow: () => Promise<{ id: string; created: boolean }>;
     /** The dashboard's Save layout: each tile's place and size, and nothing else. */
     saveDashboardLayout: () => Promise<void>;
+    /** Copy the dataflow into the account as this tab holds it, and leave the
+     *  canvas on the one it copied: the caller opens the copy. */
+    saveCopy: (name: string, copyOf?: string | null) => Promise<any>;
+    /** The same copy, which the canvas is from then on. */
     saveAsNewProject: (name: string, copyOf?: string | null) => Promise<any>;
     /** The dataflow's id for an action on the server's copy of it, once the
      * server holds every change; a dataflow not saved yet is made first. */

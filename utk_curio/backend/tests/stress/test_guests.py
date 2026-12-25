@@ -6,7 +6,7 @@
 * A tab's events after its join name the id the join answered, a hosted
   guest's own copy's, while its joins name the dataflow it opened.
 * A guest's whole visit on stand-ins for the server, its socket and its
-  agent's calls, as its page makes it: its load names the example, and every
+  agent's calls, as its page makes it: its load names an id of its own, and every
   call after it names, in its header, the copy the load answered with, as its
   socket's handshake does, while paths and the join name the example and the
   socket's events after the join name the copy; its copy read back holds its
@@ -33,6 +33,7 @@ import threading
 import time
 import unittest
 import unittest.mock as mock
+import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -381,7 +382,7 @@ class AGuestsVisitTest(unittest.TestCase):
         """Sign in, the gallery, the example loaded; its tab on its copy's
         room, its lines typed; its agent attached, scripted, asked and
         followed, writing its copy; its copy read back. As the page does, the
-        load names the example, and every call after it names the copy the
+        load names an id of its own, and every call after it names the copy the
         load answered with in its header, as the socket's handshake does,
         while every path and the join name the example; the socket's events
         after its join name the copy."""
@@ -397,7 +398,8 @@ class AGuestsVisitTest(unittest.TestCase):
         self.assertFalse([path for path in paths if COPY in path], paths)
         self.assertEqual({header for _method, _path, header, _params in server.http[:2]}, {None},
                          "no dataflow is named before the guest opens one")
-        self.assertEqual(server.http[2][2], EXAMPLE, "the load names the example, as the page's does")
+        self.assertNotIn(server.http[2][2], (EXAMPLE, COPY), "the load names no dataflow, as the page's does")
+        self.assertEqual(uuid.UUID(server.http[2][2]).version, 4)
         self.assertEqual({header for _method, _path, header, _params in server.http[3:]}, {COPY},
                          "every call after the load names the copy it answered with")
         self.assertGreaterEqual(len(server.http[3:]), 5, "the agent's four calls and the read back")
@@ -477,9 +479,11 @@ class TheExampleReaderTest(unittest.TestCase):
 
         self.assertEqual(job, {"example": "e.json", "name": FLOW["name"], "id": EXAMPLE, "node_id": NODE,
                                "codes": CODES})
-        self.assertEqual([(path, header) for _method, path, header, _params in server.http], [
-            ("/api/auth/signin/guest", None), ("/api/projects", None), (f"/api/projects/{EXAMPLE}", EXAMPLE),
-        ])
+        asked = [(path, header) for _method, path, header, _params in server.http]
+        self.assertEqual(asked[:2], [("/api/auth/signin/guest", None), ("/api/projects", None)])
+        [(path, header)] = asked[2:]
+        self.assertEqual(path, f"/api/projects/{EXAMPLE}")
+        self.assertNotIn(header, (None, EXAMPLE), "its load names an id of its own, as a guest's does")
 
     def test_an_example_the_gallery_does_not_list_stops_the_stage(self):
         from utk_curio.backend.tests.stress.guests import GuestsError

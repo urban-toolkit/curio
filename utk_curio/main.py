@@ -10,7 +10,7 @@ import signal
 import sys
 import threading
 
-from utk_curio.cli import backend_group, dataflow, lifecycle, logs
+from utk_curio.cli import backend_group, dataflow, examples, lifecycle, logs
 from utk_curio.cli.arguments import backend_url_arg, base_path_arg, get_command_prefix
 from utk_curio.cli.dependencies import (
     _skip_dep_install,
@@ -54,8 +54,9 @@ def _start_backends(args) -> list:
 
 def main():
     # Before the launcher's signal handlers: Ctrl+C is the command's own.
-    if sys.argv[1:2] == ["dataflow"]:
-        sys.exit(dataflow.main(sys.argv[2:], get_command_prefix()))
+    for name, command in (("dataflow", dataflow), ("examples", examples)):
+        if sys.argv[1:2] == [name]:
+            sys.exit(command.main(sys.argv[2:], get_command_prefix()))
 
     # Local, like every backend and sandbox import in the launcher: it must
     # stay importable without the sandbox stack. Needed here so --help can
@@ -82,6 +83,7 @@ def main():
         {command_prefix} start sandbox               # Start only the sandbox (localhost:2000)
         {command_prefix} test                        # Run the test suite ('test --help' for suites)
         {command_prefix} dataflow                    # Build and run dataflows ('dataflow --help' for commands)
+        {command_prefix} examples                    # Run the dataflows Curio ships ('examples --help' for commands)
         {command_prefix} --verbose                   # Verbosity level (e.g., 0=silent, 1=normal, 2=debug)
         {command_prefix} --force-rebuild             # Rebuild the frontend, then exit
         {command_prefix} --force-db-init             # Apply the backend database's pending migrations, then exit
@@ -91,14 +93,15 @@ def main():
     parser.add_argument(
         "command",
         nargs="?",
-        choices=["start", "setup", "test", "dataflow"],
+        choices=["start", "setup", "test", "dataflow", "examples"],
         help=(
             "Command to execute "
             "(start: launch the servers, automatically running setup first; "
             "setup: install framework + manifest python deps for this "
             "interpreter and exit, no servers; "
             "test: run the test suite, see 'test --help'; "
-            "dataflow: build and run dataflows, see 'dataflow --help')"
+            "dataflow: build and run dataflows, see 'dataflow --help'; "
+            "examples: run the dataflows Curio ships, see 'examples --help')"
         ),
     )
     parser.add_argument(
@@ -206,7 +209,8 @@ def main():
     parser.add_argument(
         "--with-examples", action="store_true", default=False,
         help=(
-            "Seed example projects from docs/examples/ on startup (sets "
+            "Give Curio's own account the dataflows of docs/examples/ on startup, "
+            "which everyone opens and copies (sets "
             "CURIO_SEED_EXAMPLES=1), and download what they need that is not on this "
             "machine, their models' weights included, several GB, while Curio runs."
         ),

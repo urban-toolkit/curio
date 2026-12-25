@@ -1,20 +1,27 @@
 """The files a node's run writes for its output, and the one a download reads.
 
 Every Python run has a folder of its own for the files it returns, named after
-the artifact its output is stored as: ``<shared data>/outputs/<artifact id>/``.
-``curio_output_file`` gives paths in it, and ``curio_export`` writes there.
+the artifact its output is stored as: ``<shared data>/outputs/<artifact id>/``,
+or, for a run whose output goes in an account, ``outputs/<artifact id>/`` in the
+folder of its result (``util/results.py``), from the start, so a path the output
+holds is right for good. ``curio_output_file`` gives paths in it, and
+``curio_export`` writes there.
 
 - In process the run writes into that folder directly (``worker.execute_code``).
 - An isolated child writes into its scratch directory, which goes when the run
   ends. The parent moves the one file a run's text output names, among those
   ``curio_output_file`` gave the child, into the folder (:func:`keep_named_file`).
 
+A file another run wrote, or a raster of a dataset, that a run in process hands
+on gets a second name in the folder of the output that names it
+(``parsers.ArtifactKeep.handed_on``).
+
 A run's output that is text naming such a file (a Data Export node's) is
 downloaded by its artifact id (:func:`named_file`, behind the sandbox's
 ``/output-file``): a plain name is a file in the output's folder, a path must
 lie inside it, whatever links it passes through. The store's sweeps remove a
 folder with its artifact (``parsers.forget_made_before``,
-``parsers.forget_session_artifacts``).
+``parsers.forget_session_artifacts``), and one in a result goes with it.
 
 A file an isolated child leaves is kept, stored or read only when it is a
 regular file itself (:func:`regular_file`, :func:`open_regular_file`).
@@ -28,7 +35,9 @@ import re
 import shutil
 from pathlib import Path
 
+from utk_curio.common.kept_sessions import account_of, results_folder
 from utk_curio.sandbox.isolation import exec_folders
+from utk_curio.sandbox.util import results
 
 # One definition each, in the module that reaches the folders node code
 # writes; the store's readers and the supervisor take them from here.
@@ -62,20 +71,25 @@ def is_artifact_id(value) -> bool:
     return isinstance(value, str) and bool(_ARTIFACT_ID_RE.match(value))
 
 
-def run_output_dir(art_id: str) -> Path:
-    """The folder of the run whose output is stored as *art_id*; not made
-    here: ``curio_output_file`` makes it when a run first writes there."""
+def run_output_dir(art_id: str, session=None) -> Path:
+    """The folder of the run whose output is stored as *art_id*, in the
+    account's result *session* names when it names one; not made here:
+    ``curio_output_file`` makes it when a run first writes there."""
     if not is_artifact_id(art_id):
         raise ValueError(f"not an artifact id: {art_id!r}")
-    return outputs_root() / art_id
+    root = outputs_root() if account_of(session) is None else results_folder(session) / OUTPUTS_DIRNAME
+    return root / art_id
 
 
-def forget_run_output(art_id: str) -> None:
-    """Remove the folder of *art_id*'s run, if there is one."""
+def forget_run_output(art_id: str, session=None) -> None:
+    """Remove the folder of *art_id*'s run, if there is one, and the folder of
+    the account's result *session* names when nothing else was kept in it."""
     if is_artifact_id(art_id):
-        folder = run_output_dir(art_id)
+        folder = run_output_dir(art_id, session)
         if folder.is_dir() and not folder.is_symlink():
             shutil.rmtree(folder, ignore_errors=True)
+    if account_of(session) is not None:
+        results.forget_unfinished(session)
 
 
 def folder_bytes(art_id: str) -> int:
@@ -108,7 +122,8 @@ def folder_of(path_text) -> str | None:
 def folders_named_by(rows) -> set:
     """The run folders (their artifact ids) that store rows, ``(kind,
     value_str)``, name a file in: a raster's file, or a text output's path.
-    A raster one run returned can be what a later run returns too."""
+    A row kept before an output had a name of its own for what it handed on
+    names the folder of another."""
     named = set()
     for kind, value in rows:
         if kind in ("raster", "str"):
@@ -132,9 +147,10 @@ def _scratch_entry(value, scratch_dir) -> str | None:
     return os.path.basename(value)
 
 
-def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) -> Path | None:
+def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None, session=None) -> Path | None:
     """Move the file an isolated run's text output names out of its scratch
-    directory into the folder of *art_id*, the id the output is stored as.
+    directory into the folder of *art_id*, the id the output is stored as under
+    *session* (:func:`run_output_dir`).
 
     Only a file ``curio_output_file`` gave the child (*names*), and only a
     plain file: not a link, and not a second name of another file. The file
@@ -160,7 +176,9 @@ def keep_named_file(descriptor, scratch_dir, names, art_id, *, exec_uid=None) ->
     if status is None or status.st_nlink != 1:
         return None
     above, scratch_name = os.path.split(os.path.abspath(scratch_dir))
-    folder = run_output_dir(art_id)
+    if account_of(session) is not None:
+        results.make(session)
+    folder = run_output_dir(art_id, session)
     target = folder / name
     taken = False
     try:
@@ -196,24 +214,18 @@ def named_file(art_id, session_id=None) -> Path:
     followed. Anything else is refused (:class:`OutputFileRefused`): an output
     the session may not read is not found, as ``/get`` answers it.
     """
-    from utk_curio.sandbox.util.db import get_read_connection
-    from utk_curio.sandbox.util.parsers import session_may_read
+    from utk_curio.sandbox.util.parsers import stored_row
 
     if not is_artifact_id(art_id):
         raise OutputFileRefused(404, "not-found", f"no output {art_id}")
-    con = get_read_connection()
     try:
-        row = con.execute(
-            "SELECT kind, value_str, session_id FROM artifacts WHERE id = ?", [art_id],
-        ).fetchone()
-    finally:
-        con.close()
-    if row is None or not session_may_read(row[2], session_id):
-        raise OutputFileRefused(404, "not-found", f"no output {art_id}")
-    kind, value = row[0], row[1]
+        kind, _int, _float, value, *_rest = stored_row(art_id, session_id)
+    except KeyError:
+        raise OutputFileRefused(404, "not-found", f"no output {art_id}") from None
     if kind != "str" or not value:
         raise OutputFileRefused(404, "no-file", "This node's output names no file.")
-    root = os.path.realpath(run_output_dir(art_id))
+    in_a_result = results.row(art_id, session_id) is not None
+    root = os.path.realpath(run_output_dir(art_id, session_id if in_a_result else None))
     candidate = os.path.realpath(value if os.path.isabs(value) else os.path.join(root, value))
     if not candidate.startswith(root + os.sep):
         raise OutputFileRefused(

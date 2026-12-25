@@ -268,6 +268,9 @@ ALLOWED = {
         "a saved output's Parquet file, read in the backend's process only where it writes the sandbox's "
         "store (db._writer_process): elsewhere sandbox_artifacts.wrapped_names asks the sandbox",
     ),
+    ("sandbox/util/results.py", "_rows_in"): Parse(
+        1, (CURIO,), "the record of an account's result, which the sandbox's keep writes",
+    ),
     ("sandbox/util/saved_rows.py", "_encoded_columns"): Parse(
         1, (CURIO,), "a Parquet file's decode sidecar, which Curio writes beside it", caps=("MAX_SIDECAR_BYTES",),
     ),

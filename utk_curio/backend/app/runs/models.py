@@ -154,9 +154,10 @@ class KeptStepOutput(db.Model):
     *step_key* hashes what made it: the step's code with the values written
     in, its inputs, the owner's packages and the datasets the code reads, and
     Curio's version. Its artifacts carry a session of their own
-    (``common/kept_sessions.py``), which the sandbox forgets when the entry
-    goes, unless another names it: a copy of a dataflow has an entry of its
-    own for each result the original shows, of the same artifacts
+    (``common/kept_sessions.py``), which names the account whose folder holds
+    them, and which the sandbox forgets when the entry goes. A copy of a
+    dataflow has an entry of its own for each result the original shows, and a
+    copy of its artifacts under a session of its own
     (``kept.keep_copies``). *made_by* says whose run made it, the dataflow's
     owner's, an editor's or a viewer's, or that it came with a copy;
     whoever opens the dataflow reads it all the same.

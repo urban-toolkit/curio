@@ -70,7 +70,8 @@ class PathResolver:
     def _resolve_computed_output_path(self, item: dict[str, Any]) -> str | None:
         """Resolve a ``curio://outputs/{filename}`` URI to an absolute filesystem path.
 
-        A live output is named by its artifact id, and its file is the store's
+        A live output is named by its artifact id, and its file is the one of
+        the result that holds it, an account's, or the store's
         (``resolve_shared_output_path``). This helper maps the virtual URI to
         that file so that preview and install can both work without any
         special-casing at call sites. One the caller may not read
@@ -83,8 +84,9 @@ class PathResolver:
         if not filename or filename not in self.readable_outputs([filename]):
             return None
         from utk_curio.backend.app.datasets.infrastructure.output_paths import resolve_shared_output_path
+        from utk_curio.backend.app.runs import kept
 
-        resolved = resolve_shared_output_path(filename)
+        resolved = resolve_shared_output_path(filename, kept.session_of(filename))
         return resolved.as_posix() if resolved is not None else None
 
     def _allowed_read_roots(self) -> list[Path]:

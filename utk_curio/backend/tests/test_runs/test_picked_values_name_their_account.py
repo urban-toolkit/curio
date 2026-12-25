@@ -21,6 +21,7 @@ import types
 
 import pytest
 
+from utk_curio.backend.tests._support.curio_account import curios_key, hosted_guests, signed_in_as_curio
 from utk_curio.backend.tests.test_runs import test_picked_dataset_dashboard as dashboard_case
 from utk_curio.backend.tests.test_runs import test_picked_dataset_runs as runs_case
 
@@ -84,7 +85,7 @@ def run_all(monkeypatch):
     monkeypatch.setattr("utk_curio.backend.app.execution.node_exec.sandbox_request", heard)
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.wrapped_names",
-        lambda art_id, saved_path=None: [],
+        lambda *_given: [],
     )
     return heard
 
@@ -107,7 +108,7 @@ def dashboard(monkeypatch):
     monkeypatch.setattr("utk_curio.backend.app.runs.kept.sandbox_request", fake)
     monkeypatch.setattr(
         "utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts.wrapped_names",
-        lambda art_id, saved_path=None: [],
+        lambda *_given: [],
     )
     monkeypatch.setattr(
         viewer, "_saved_state", lambda user_key, project_id: (storage.read_spec(user_key, project_id), []),
@@ -258,24 +259,14 @@ def test_a_hosted_guests_run_through_a_node_reads_its_picked_value_for_the_hoste
     assert ran == [("settings", True), ("load", True)]
 
 
-def _an_example(client, db, monkeypatch):
-    """``test_picked_dataset_dashboard``'s dataflow as an example the shared
-    guest account owns, saved as the local guest saves one, with sign-in
-    off, and a hosted guest's sign-in to that account (:data:`VISITOR`), on
-    the instance with sign-in that serves it: the account and the example's
-    id."""
-    from utk_curio.backend import config
-    from utk_curio.backend.app.users.models import User, UserSession
-
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR))
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example = dashboard_case._create(client, VISITOR)
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    return guest, example
+def _an_example(client):
+    """``test_picked_dataset_dashboard``'s dataflow as an example, which
+    Curio's account owns, and a hosted guest's sign-in to the shared guest
+    account (:data:`VISITOR`), on the instance with sign-in that serves it:
+    that account and the example's id."""
+    guest = hosted_guests(VISITOR)
+    _curio, curios_token = signed_in_as_curio()
+    return guest, dashboard_case._create(client, curios_token)
 
 
 def _ran_for(client, token, project_id, values):
@@ -302,15 +293,34 @@ def _the_load(dashboard) -> dict:
     return loads[0]
 
 
-def test_an_examples_own_dashboard_reads_its_picked_value_for_the_shared_guest_account(
-    client, db, dashboard, monkeypatch,
-):
+def test_an_examples_own_dashboard_reads_its_picked_value_for_curios_account(client, db, dashboard):
     """A visitor with no copy of the example changes the camera: the
-    example's own dashboard runs its steps as the shared guest account for
-    every visitor, and the camera they made is read for that account."""
-    _guest, example = _an_example(client, db, monkeypatch)
+    example's own dashboard runs its steps as Curio's account, which owns it,
+    for every visitor, and the camera they made is read for that account."""
+    _guest, example = _an_example(client)
 
     dashboard_case._run(client, example, {"settings": {"camera": "W065"}})
+
+    load = _the_load(dashboard)
+    assert dashboard.accounts == [curios_key()] and curios_key() != GUEST
+    assert load["user_key"] == curios_key() and "visitor" not in load
+
+
+def test_the_dashboard_of_a_dataflow_a_local_user_left_reads_its_picked_value_for_the_shared_guest_account(
+    client, db, dashboard, monkeypatch,
+):
+    """A dataflow the shared guest account owns, which a local user of this
+    Curio made with sign-in off, before its start with ``--deploy``: its own
+    dashboard runs its steps as that account for every visitor, and the
+    camera they made is read for that account."""
+    from utk_curio.backend import config
+
+    hosted_guests(VISITOR)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    left = dashboard_case._create(client, VISITOR)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+
+    dashboard_case._run(client, left, {"settings": {"camera": "W065"}})
 
     load = _the_load(dashboard)
     assert dashboard.accounts == [GUEST]
@@ -318,14 +328,14 @@ def test_an_examples_own_dashboard_reads_its_picked_value_for_the_shared_guest_a
 
 
 def test_a_hosted_guests_copys_dashboard_reads_its_picked_value_for_the_hosted_guests_account(
-    client, db, dashboard, monkeypatch,
+    client, db, dashboard,
 ):
     """A hosted guest with their own copy of the example changes the camera:
     their dashboard runs the copy's steps as the hosted guests' account, and
     the camera those steps made is read for that account too."""
     from utk_curio.backend.app.projects import visitor_copies
 
-    guest, example = _an_example(client, db, monkeypatch)
+    guest, example = _an_example(client)
     assert visitor_copies.for_request(guest, example, make=True, sign_in=VISITOR) is not None
 
     _ran_for(client, VISITOR, example, {"settings": {"camera": "W065"}})

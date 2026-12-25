@@ -42,6 +42,7 @@ import pytest
 
 from utk_curio.backend import config
 from utk_curio.backend.app.runs.models import KeptStepOutput
+from utk_curio.backend.tests._support.curio_account import curios_dataflow, hosted_guests
 from utk_curio.backend.tests.test_collaboration._processes import (
     as_process,
     assert_names_the_owner,
@@ -75,29 +76,18 @@ YEAR = {"shade": {"period": "Year"}}
 
 @pytest.fixture()
 def unsaved(client, db, monkeypatch):
-    """The example of ``test_guest_dashboard_copy.py``'s ``dashboard`` with no
-    output saved, so each value of Shade's Period, the saved one too, runs
-    Shade: three runs of three values can go at once. Visitors A and B are
-    signed in to the shared guest account, with sign-in on, as there. Its
-    id."""
-    from utk_curio.backend.app.users.models import User, UserSession
-
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest",
-                 email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    for token in (VISITOR_A, VISITOR_B):
-        db.session.add(UserSession(user_id=guest.id, token=token))
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    created = client.post("/api/projects", data=json.dumps({
+    """The example of ``test_guest_dashboard_copy.py``'s ``dashboard``, which
+    Curio's account owns, with no output saved, so each value of Shade's
+    Period, the saved one too, runs Shade: three runs of three values can go
+    at once. Visitors A and B are signed in to the shared guest account, with
+    sign-in on, as there. Its id."""
+    hosted_guests(VISITOR_A, VISITOR_B)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    return curios_dataflow(client, {
         "name": "Example",
         "spec": {"dataflow": {"name": "Example", "nodes": _nodes(), "edges": EDGES}},
         "outputs": [],
-    }), headers=auth_headers(VISITOR_A))
-    assert created.status_code == 201, created.get_data(as_text=True)
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    return created.get_json()["id"]
+    })
 
 
 def _visitor_whose_copy_belongs_to(example: str, process: int) -> str:
@@ -186,9 +176,9 @@ def test_the_copy_a_dashboard_page_names_is_the_copy_it_carries(client, dashboar
 
 def test_a_dashboard_page_names_no_copy_for_anyone_else(client, dashboard, embedded, monkeypatch):
     """A visitor who sends no sign-in, an account, and the local guest, the
-    one user of a Curio started without ``--deploy``, whose example is its own
-    dataflow: each one's page names the example itself (``copy_id`` null), as
-    each one's load does."""
+    one user of a Curio started without ``--deploy``, who opens the example as
+    any account does: each one's page names the example itself (``copy_id``
+    null)."""
     example = dashboard[0]
     account = _an_accounts_sign_in()
 
@@ -240,9 +230,10 @@ def test_a_dashboard_page_says_whether_it_is_a_hosted_guests_own(client, dashboa
     has, goes on sending the guest's sign-in, and loads again once that is
     over: it knows by this (``src/utils/authApi.ts``,
     ``src/standalone/signInElsewhere.ts``). Nobody else's page names a copy,
-    the local guest's among them, whose example is its own dataflow. Nor does
-    a guest's page of a dataflow an account shares by its link: anyone runs
-    that one, so it stays open with the controls as they were set."""
+    the local guest's among them, who opens the example as any account does.
+    Nor does a guest's page of a dataflow an account shares by its link:
+    anyone runs that one, so it stays open with the controls as they were
+    set."""
     example = dashboard[0]
     account = _an_accounts_sign_in()
     shared = client.post("/api/projects", data=json.dumps({

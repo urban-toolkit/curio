@@ -240,6 +240,10 @@ ALLOWED = {
     ("sandbox/reads/__init__.py", "_read_in_a_child"): (
         1, "has a read's folder made, and names it for the read",
     ),
+    ("sandbox/util/results.py", "_curios_folders"): (
+        1, "names exec-scratch, beside the shared data folder, through the module, among the folders of Curio's whose "
+           "rasters a result keeps under a name of its own",
+    ),
     ("sandbox/util/saved_rows.py", "path_in"): (
         1, "names a run's file in an account's media folder for its node, in the rows of that account's copy",
     ),

@@ -309,9 +309,10 @@ def _reads_of(who: dict, held: node_outputs.Held) -> tuple:
     if len(held.reads) != 1 or held.ref.get("dataType") in ONE_FRAME_TYPES:
         return held.reads
     one = held.reads[0]
+    named = wrapped_names(one.file_name, one.session if one.last else None, one.saved_path)
     return held.reads + tuple(
         output_reads.output_read(who["asker"], held.dataflow, name, sign_in=None)
-        for name in wrapped_names(one.file_name, one.saved_path) or () if name != one.file_name
+        for name in named or () if name != one.file_name
     )
 
 

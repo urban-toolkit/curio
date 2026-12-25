@@ -8,7 +8,9 @@
  * guest's socket opens naming the example. However the load ends, answered,
  * failed, from the link, a served dashboard's or left, the socket waits no
  * more. An account's load names no copy: its socket opens at once, apart
- * from the load.
+ * from the load, but on a dataflow that may be one of Curio's, which its id
+ * says. An account joins no room of Curio's, and the load's answer says whose
+ * the dataflow is.
  *
  * A dashboard served with its data loads nothing: the page server built it
  * for the visitor's sign-in (`cli/static_server.py`), and a hosted guest's
@@ -170,6 +172,28 @@ test("an account's socket waits for nothing: it opens at once, apart from the lo
   expect(mockKnownWhenPinned).toEqual([true]);
   await waitFor(() => expect(mockLoadProject).toHaveBeenCalled());
   expect(names().dataflowNameKnown(ROUTE_ID)).toBe(true);
+});
+
+test("an account's socket waits for the load of a dataflow that may be one of Curio's", async () => {
+  // Curio's dataflows have ids made from their names, version 5 of a UUID; an
+  // account's new ones have random ones, version 4.
+  mockHostedGuest = false;
+  mockRouteId = "3f2c9d10-6b1e-5c4a-9d2e-7a8b9c0d1e2f";
+  mockLoadProject.mockRejectedValue(notFound());
+  let answer!: (value: unknown) => void;
+  mockLoadSharedProject.mockImplementation(() => new Promise((resolve) => {
+    answer = resolve;
+  }));
+
+  renderLoader();
+
+  expect(mockKnownWhenPinned).toEqual([false]);
+  await waitFor(() => expect(mockLoadSharedProject).toHaveBeenCalled());
+  expect(names().dataflowNameKnown(mockRouteId)).toBe(false);
+
+  answer({ spec: SPEC, outputs: [] });
+
+  await waitFor(() => expect(names().dataflowNameKnown(mockRouteId)).toBe(true));
 });
 
 test("a new dataflow, which no load names, waits for nothing", () => {

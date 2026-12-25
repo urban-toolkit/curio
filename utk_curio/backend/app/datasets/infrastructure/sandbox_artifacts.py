@@ -9,6 +9,10 @@ if the artifact did not exist (a silently skipped auto-install).
 Asking the process that owns the file removes both problems: the sandbox
 keeps one connection for its lifetime, and a collision is no longer possible
 because there is nothing to collide with.
+
+What the runs of an account's dataflows made is in no database but in the
+account's folder, a file for each result (``sandbox/util/results.py``), which
+the backend reads for itself.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import os
 import requests
 
 from utk_curio.common.kept_sessions import SESSION_HEADER
+from utk_curio.sandbox.util import results
 
 log = logging.getLogger(__name__)
 
@@ -67,14 +72,22 @@ def _local_row(art_id: str) -> tuple | None:
         return None
 
 
-def artifact_row(art_id: str) -> tuple | None:
+def artifact_row(art_id: str, session_id: str | None) -> tuple | None:
     """``(kind, value_int, value_float, value_str, value_json)`` or None.
 
     The tuple shape is the one the previous ``SELECT`` returned, so callers
-    read the same way they always did.
+    read the same way they always did. An output is in the result of an
+    account's when *session_id*, the kept session that made it
+    (``runs/kept.session_of``), names one: read here, in its folder, with its
+    file's path in *value_str* (``sandbox/util/results.py``). Any other is the
+    store's, whoever made it: a caller asks for one its reader may read.
     """
     if not art_id:
         return None
+
+    kept = results.row(art_id, session_id)
+    if kept is not None:
+        return kept[:5]
 
     local = _local_row(art_id)
     if local is not None:
@@ -120,6 +133,7 @@ def _local_session(art_id: str) -> tuple[bool, str | None]:
 
         if not sandbox_db._writer_process:
             return False, None
+        sandbox_db.init_db()
         row = sandbox_db.get_read_connection().execute(
             "SELECT session_id FROM artifacts WHERE id = ?", [art_id],
         ).fetchone()
@@ -179,8 +193,8 @@ def readable(reads: dict, sessions=()) -> set[str]:
     is not among them, though a read under none reads any row. One read under
     a list reads a row that carries no session, so an empty list reads only
     such a row. Nor is an id with no row, nor any the sandbox does not answer
-    for. A kept run's session goes only in a read's own list: it reads what
-    every kept run made."""
+    for. A kept run's session goes only in a read's own list: one that names no
+    account reads what every kept run made that is in the store."""
     asked: dict = {}
     for art_id, own in reads.items():
         if isinstance(own, str):
@@ -190,12 +204,16 @@ def readable(reads: dict, sessions=()) -> set[str]:
         if art_id and own is not None:
             asked[str(art_id)] = own
     shared = [str(session) for session in dict.fromkeys(sessions or ()) if session]
+    found = {
+        art_id for art_id, own in asked.items()
+        if any(results.row(art_id, session) is not None for session in ([own] if isinstance(own, str) else own))
+    }
+    asked = {art_id: own for art_id, own in asked.items() if art_id not in found}
     if not asked:
-        return set()
+        return found
     local = _local_readable(asked, shared)
     if local is not None:
-        return local
-    found: set[str] = set()
+        return found | local
     for call in _calls(asked, shared):
         try:
             response = _session.post(
@@ -205,22 +223,24 @@ def readable(reads: dict, sessions=()) -> set[str]:
                 timeout=_TIMEOUT_S,
             )
             response.raise_for_status()
-            found.update(str(art_id) for art_id in (response.json() or {}).get("readable") or [])
+            found.update(set(call) & {str(art_id) for art_id in (response.json() or {}).get("readable") or []})
         except (requests.RequestException, ValueError) as exc:
             log.warning("could not ask the sandbox which of %d outputs are readable: %s", len(call), exc)
-    return found & set(asked)
+    return found
 
 
-def wrapped_names(art_id: str, saved_path: str | None = None) -> list[str] | None:
+def wrapped_names(art_id: str, session_id: str | None, saved_path: str | None = None) -> list[str] | None:
     """The outputs *art_id* names when it holds a persisted ``outputs``
     wrapper, which the sandbox reads for a run whose input it is
     (``sandbox/util/staging.outputs_it_names``); [] for any other
     artifact, or none; None when the sandbox does not answer, or cannot
-    describe it: a wrapper whose JSON it refuses. With no row, the saved
-    output's file *saved_path*, which a run reads in its place."""
+    describe it: a wrapper whose JSON it refuses. Read under *session_id*, the
+    kept session that made it, or under none for one no kept run did; with no
+    row, from the saved output's file *saved_path*, which a run reads in its
+    place."""
     if not art_id:
         return []
-    wraps = _outputs_it_names(art_id, saved_path).get("wraps")
+    wraps = _outputs_it_names(art_id, saved_path, session_id).get("wraps")
     return [str(name) for name in wraps if name] if isinstance(wraps, list) else None
 
 
@@ -279,8 +299,8 @@ def made_by_a_kept_run(art_id: str) -> bool:
     """Whether the store's artifact *art_id* was made by a kept run, any
     dataflow's and any maker's (``common/kept_sessions.py``). True as well
     when the sandbox cannot say: a caller deciding whether a name may reach
-    a kept session, which reads every kept run's artifacts, takes an unknown
-    for one."""
+    a kept session takes an unknown for one. What is in an account's result is
+    none of the store's."""
     if not art_id:
         return False
     from utk_curio.common.kept_sessions import is_kept_session

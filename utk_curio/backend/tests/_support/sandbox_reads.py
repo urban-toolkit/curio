@@ -16,6 +16,7 @@ each other."""
 from __future__ import annotations
 
 import threading
+from json import loads
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -24,12 +25,12 @@ import requests
 _answering = threading.local()
 
 
-def _the_routes_answer(path, **asked) -> requests.models.Response:
-    """What the sandbox's own route answers a request of *path*, as
-    ``requests`` hands it on."""
+def _the_routes_answer(path, *, client=None, **asked) -> requests.models.Response:
+    """What the sandbox's own route answers a request of *path*, or the route
+    of the app *client* calls, as ``requests`` hands it on."""
     from utk_curio.sandbox.app import api
 
-    response = api.app.test_client().open(path, **asked)
+    response = (client or api.app.test_client()).open(path, **asked)
     try:
         answered = requests.models.Response()
         answered.status_code = response.status_code
@@ -81,11 +82,16 @@ def answered_here(monkeypatch) -> list:
 class _SessionHere:
     """The backend's HTTP session of the sandbox, whose requests the sandbox's
     own routes answer in this process. *asked* holds each one: its *path*, the
-    *session* and the *account* its headers name, and what its URL asks,
-    *params*."""
+    *session* and the *account* its headers name, what its URL asks, *params*,
+    and what it sends, *body*, read as JSON."""
 
     def __init__(self):
         self.asked = []
+
+    @staticmethod
+    def _sent(sent, data):
+        """What a request sends, *sent* as ``json`` or *data* as text."""
+        return loads(data) if sent is None and data else sent
 
     def get(self, url, **asked):
         return self._answer("GET", url, **asked)
@@ -100,7 +106,7 @@ class _SessionHere:
         path, headers = urlsplit(url).path, dict(headers or {})
         self.asked.append(SimpleNamespace(
             path=path, session=headers.get(SESSION_HEADER), account=headers.get(ACCOUNT_HEADER),
-            params=dict(params or {}),
+            params=dict(params or {}), body=self._sent(json, data),
         ))
         return _the_routes_answer(
             path, method=method, query_string=params, headers=headers, json=json, data=data,
@@ -122,6 +128,19 @@ def every_call_answered_here(monkeypatch) -> list:
     monkeypatch.setattr(sandbox_client, "_sandbox_session", here)
     monkeypatch.setattr(sandbox_artifacts, "_session", here)
     return here.asked
+
+
+def browser_reads_answered_here(monkeypatch, client) -> None:
+    """Answer the reads a browser test makes by itself
+    (``test_frontend/utils/sandbox.py``) in this process: the backend's
+    testing routes with *client*, and the sandbox's with its own."""
+    def get(url, *, params=None, headers=None, timeout=None, stream=False):
+        path = urlsplit(url).path
+        return _the_routes_answer(
+            path, client=client if path.startswith("/api/") else None, query_string=params, headers=headers,
+        )
+
+    monkeypatch.setattr(requests, "get", get)
 
 
 def answering_a_read() -> bool:

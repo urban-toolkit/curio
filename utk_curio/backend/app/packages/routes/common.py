@@ -15,9 +15,8 @@ import functools
 
 from flask import Blueprint, Response, g, jsonify
 
-from utk_curio.backend.app.projects import repositories as projects_repo
 from utk_curio.backend.app.projects.repositories import NotFoundError
-from utk_curio.backend.app.projects.services import _opened_by_link, _user_dir_key
+from utk_curio.backend.app.projects.services import _opened_as_own, _opened_by_link, _user_dir_key
 from utk_curio.backend.config import CURIO_ALLOW_FACTORY_CATALOG_PUBLISH  # noqa: F401 — read through this module
 
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
@@ -86,15 +85,21 @@ def user_key() -> str:
 def require_project(project_id: str) -> None:
     """Ownership: the project must exist and belong to the caller; otherwise
     ``{"error": "project not found"}`` 404, which is what the handlers said.
-    A hosted guest's own new dataflow, which has no row, is its own
-    (``projects/visitor_copies.py``)."""
-    from utk_curio.backend.app.projects import visitor_copies
+    A hosted guest opens a dataflow every guest opens, one of Curio's, as its
+    own, whose changes go to its copy (``projects.services._opened_as_own``),
+    and a hosted guest's own new dataflow, which has no row, is its own
+    (``projects/visitor_copies.py``). Anyone else is told to copy one of
+    Curio's first (``access.watcher_refusal``)."""
+    from utk_curio.backend.app.projects import access, visitor_copies
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.extensions import db
 
     try:
-        projects_repo.get_for_user(project_id, g.user.id)
+        _opened_as_own(g.user, project_id)
     except NotFoundError:
         if visitor_copies.own_new(g.user, project_id) is None:
-            raise PackageServiceError("project not found", 404) from None
+            words = access.watcher_refusal(db.session.get(Project, project_id), "project not found")
+            raise PackageServiceError(words, 404) from None
 
 
 def opened_dataflow_packages(project_id: str):
@@ -102,21 +107,27 @@ def opened_dataflow_packages(project_id: str):
     them (``project_packages.OwnersPackages``), for anyone who may open the
     dataflow by its link (``projects.services._opened_by_link``, the rule of
     its shared read): its owner, an editor the owner invited, a watcher. A
-    hosted guest reads those of its own copy, once it has one
-    (``projects/visitor_copies.py``). A dataflow that is gone is "project not
-    found" (404)."""
+    hosted guest reads those of its own copy, once it has one, from the
+    guests' store (``visitor_copies.worked_on``). A dataflow that is gone is
+    "project not found" (404)."""
     from utk_curio.backend.app.projects import visitor_copies
 
-    project, store_key = _opened_by_link(project_id)
-    return OwnersPackages(store_key, visitor_copies.for_request(g.user, project.id, make=False))
+    project, _store_key = _opened_by_link(project_id)
+    return OwnersPackages(*visitor_copies.worked_on(g.user, project))
 
 
-def project_read(project_id: str) -> str:
-    """The dataflow a read of *project_id*'s lockfile reads: itself, or a
-    hosted guest's own copy of it, once it has one (``projects/visitor_copies.py``)."""
+def project_read(project_id: str) -> tuple[str, str]:
+    """``(key, id)``: the dataflow a read of *project_id*'s lockfile reads,
+    and the key of the store that holds it: itself, in its owner's, or a
+    hosted guest's own copy of it, once it has one, in the guests'
+    (``visitor_copies.worked_on``), and that guest's own new dataflow, which
+    has no row, there too."""
     from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.extensions import db
 
-    return visitor_copies.for_request(g.user, project_id, make=False)
+    project = db.session.get(Project, project_id)
+    return visitor_copies.worked_on(g.user, project) if project is not None else (user_key(), project_id)
 
 
 #: Why a hosted guest's change to a dataflow's packages changes nothing.
@@ -127,8 +138,7 @@ def project_write(project_id: str) -> str:
     """The dataflow a change to *project_id*'s lockfile writes: itself, or a
     hosted guest's own copy of it, made now when it has none
     (``projects/visitor_copies.py``). A hosted guest never writes a dataflow
-    its account owns, which every guest opens: when its copy cannot be made,
-    the change is refused."""
+    every guest opens: when its copy cannot be made, the change is refused."""
     from utk_curio.backend.app.projects import visitor_copies
 
     own = visitor_copies.for_request(g.user, project_id, make=True)

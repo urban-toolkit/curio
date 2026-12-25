@@ -38,24 +38,27 @@ def test_resolve_shared_output_path_rejects_traversal(app):
         _shared_data_dir,
         resolve_shared_output_path,
     )
+    from utk_curio.common.kept_sessions import new_session_id
 
     shared = _shared_data_dir()
     (shared / "ok.csv").write_text("a,b\n1,2\n", encoding="utf-8")
     # A flat filename at the top of the shared dir names no output: nothing
     # there is one.
-    assert resolve_shared_output_path("ok.csv") is None
+    assert resolve_shared_output_path("ok.csv", None) is None
     # An artifact id does, and resolves to the store's file of it.
     ok = store_sandbox_artifact(pd.DataFrame({"a": [1], "b": [2]}))
-    assert resolve_shared_output_path(ok) == stored_artifact_file(ok)
+    assert resolve_shared_output_path(ok, None) == stored_artifact_file(ok)
 
     # A real file outside the shared dir must NOT be reachable via traversal.
     secret = Path(os.environ["CURIO_LAUNCH_CWD"]) / "secret.txt"
     secret.write_text("top secret", encoding="utf-8")
     rel = os.path.relpath(secret, shared)  # e.g. ../../secret.txt
     assert ".." in rel
-    assert resolve_shared_output_path(rel) is None
-    assert resolve_shared_output_path("../../../../etc/hosts") is None
-    assert resolve_shared_output_path("a/b/c") is None
+    # Nor through an account's result, whose folder a session names.
+    for session in (None, new_session_id("7")):
+        assert resolve_shared_output_path(rel, session) is None
+        assert resolve_shared_output_path("../../../../etc/hosts", session) is None
+        assert resolve_shared_output_path("a/b/c", session) is None
 
 
 # ── (a) arbitrary file OVERWRITE via output-ref filename ────────────────────
@@ -340,10 +343,12 @@ def _copies_of_the_secret(planted: list[Path]) -> list[str]:
 
 def test_resolve_shared_output_path_never_answers_the_store_database(app):
     from utk_curio.backend.app.datasets.infrastructure.output_paths import resolve_shared_output_path
+    from utk_curio.common.kept_sessions import new_session_id
 
     _plant_store_files()
     for name in _STORE_NAMES:
-        assert resolve_shared_output_path(name) is None, name
+        assert resolve_shared_output_path(name, None) is None, name
+        assert resolve_shared_output_path(name, new_session_id("7")) is None, name
 
 
 @pytest.mark.parametrize("name", [*_STORE_NAMES, "notes.txt", "absolute path to the store"])

@@ -434,14 +434,28 @@ class Account:
 
     def open_run_folder(self, name: str):
         """The account's run folder *name* (``media_dirs.derived_root``),
-        open by descriptor (``media_dirs.media_folder``)."""
+        open by descriptor (``media_dirs.media_folder``): of the hosted guests'
+        account, first that of the guest served now
+        (``visitor_copies.media_visitor``)."""
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
+        from utk_curio.backend.app.projects import visitor_copies
         from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
+        visitor = visitor_copies.media_visitor(self.key)
+        if visitor is not None:
+            with contextlib.suppress(FileNotFoundError):
+                return media_dirs.media_folder(self.key, *media_dirs.derived_names(visitor, kept=name))
         return media_dirs.media_folder(self.key, KEPT_MEDIA, name)
 
     def collection(self, dataset_id: str) -> Path | None:
-        return held(self.key, dataset_id)
+        """The folder of the collection *dataset_id* in the account's store;
+        None when it holds none, and, in the hosted guests' store, for another
+        guest's own, which a guest's rows may name all the same
+        (``user_store.UserDatasetRepository.lists_folder``)."""
+        from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+
+        folder = held(self.key, dataset_id)
+        return folder if folder is not None and UserDatasetRepository(None).lists_folder(self.key, folder) else None
 
 
 @dataclass(frozen=True)

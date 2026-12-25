@@ -15,7 +15,8 @@ A source's folder holds:
   numbers. It never changes;
 - ``source.json``: its description, which the reads are handed;
 - ``overviews.tif``: the levels made for it, when it needs some: without them
-  it is not ready (:meth:`MapTileStore.is_ready`);
+  it is not ready (:meth:`MapTileStore.is_ready`). Those of a copied raster are
+  a second name of the ones made for the raster it was copied from;
 - ``tiles/``: a file for each block of its tiles that was read, those with
   nothing in them too;
 - ``failed/``: why the source, or a block of it, cannot be read;
@@ -123,10 +124,13 @@ class MapTileStore:
         """The description of the source *key*, or None when there is none."""
         return _json_in(self.at(key, SOURCE))
 
-    def keep(self, key, record, source) -> dict:
+    def keep(self, key, record, source, *, levels=None) -> dict:
         """Make the folder of the source *key*, whole at once, with its *record*
         and its description *source*, unless there is one. Returns the record
-        of the one there."""
+        of the one there. *levels* is the file of the levels made for another
+        source of the same cells: this one is ready with a second name of it."""
+        from utk_curio.sandbox.util.staging import _link_or_copy
+
         kept = self.record(key)
         if kept is not None:
             return kept
@@ -136,6 +140,8 @@ class MapTileStore:
         try:
             _write(made / SOURCE, source)
             _write(made / RECORD, {**record, "format": sources.FORMAT})
+            if levels is not None:
+                _link_or_copy(levels, made / OVERVIEWS)
             (made / USED).touch()
             with self._lock:
                 kept = self.record(key)
@@ -143,6 +149,8 @@ class MapTileStore:
                     # One whose record does not read, as a full disk leaves it.
                     broken = self._take_away(key)
                     os.rename(made, self.folder / key)
+                    if levels is not None:
+                        self._held().setdefault(key, {})[OVERVIEWS] = _size(self.at(key, OVERVIEWS))
                     kept = record
             return kept
         finally:
@@ -298,9 +306,13 @@ class MapTileStore:
         if self._sizes is None:
             self._sizes = {
                 key: {TILES: _size_within(self.at(key, TILES)), OVERVIEWS: _size(self.at(key, OVERVIEWS))}
-                for key in self._names() if _KEY.match(key)
+                for key in self.keys()
             }
         return self._sizes
+
+    def keys(self) -> list:
+        """The key of each source there is."""
+        return [name for name in self._names() if _KEY.match(name)]
 
     def sweep(self, gone, now=None) -> int:
         """Remove each source that nobody asked for in :data:`UNUSED_DAYS`, or

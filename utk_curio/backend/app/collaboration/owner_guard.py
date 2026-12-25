@@ -37,6 +37,13 @@ an ``[owner-guard]`` line naming its caller, so a deployment shows which
 callers reach across processes. With one process every check is one
 comparison, and nothing is refused, looked up or counted.
 
+One of the dataflows Curio ships has no room but its guests' copies', and
+everyone opens the same one. So the canvas of one names an id of its own
+until its load names a guest's copy, and an account's from then on too: its
+requests go to the process that id names, which reads the dataflow as above,
+counted nowhere (``dataflow_docs.read``). Its dashboard names the dataflow,
+whose owner keeps its runs.
+
 The home process does the startup work before the launcher starts the others
 (``cli/backend_group.py``), so while it does, no other process listens and a
 change sent to a dataflow's owner would reach no one. So home owns every

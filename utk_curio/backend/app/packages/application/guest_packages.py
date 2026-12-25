@@ -181,9 +181,9 @@ def _take_back_its_libraries(user_key: str, dir_name: str, libraries: set[str]) 
 def _kept_for_another_reason(user_key: str, dir_name: str, examples_need: set[str]) -> bool:
     """Whether the store of *user_key* keeps *dir_name* whatever the flag
     says: the built-in, a package the shipped examples need (*examples_need*,
-    by package id), or one a dataflow of the account uses
-    (``prune.dataflow_packages``: its lockfile, its nodes and its models), an
-    example among them."""
+    by package id), which every guest opens, or one a dataflow of the account
+    uses (``prune.dataflow_packages``: its lockfile, its nodes and its
+    models)."""
     package_id = dir_name.rsplit("@", 1)[0]
     if package_id == BUILTIN_PACKAGE_ID or package_id in examples_need:
         return True

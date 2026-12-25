@@ -16,6 +16,7 @@ import re
 
 import duckdb
 import sys
+import types
 import unittest.mock
 
 import geopandas as gpd
@@ -64,6 +65,17 @@ class TestDetectKind(unittest.TestCase):
         """The raster branch is guarded on 'rasterio' in sys.modules."""
         if "rasterio" not in sys.modules:
             self.assertEqual(codec.detect_kind(object()), "unknown")
+
+    def test_a_value_is_told_while_another_thread_imports_rasterio(self):
+        """An import puts the module in ``sys.modules`` before what it holds,
+        and a JavaScript node that ended meanwhile failed on it."""
+        from utk_curio.sandbox.util import parsers, rasters
+
+        with unittest.mock.patch.dict(sys.modules, {"rasterio": types.ModuleType("rasterio")}):
+            self.assertEqual(codec.detect_kind((1, 2)), "outputs")
+            self.assertEqual(parsers.parseOutput((1, 2))["dataType"], "outputs")
+            self.assertFalse(parsers._holds_frames({"n": [1]}))
+            rasters.close_datasets({"n": [1]})
 
 
 class TestJsonSafeValue(unittest.TestCase):

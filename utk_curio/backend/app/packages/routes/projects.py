@@ -47,7 +47,7 @@ def get_project_packages(project_id: str):
     """``{"packages": [...dirNames]}`` for the project's lockfile: a hosted
     guest's own copy's, once it has one."""
     require_project(project_id)
-    dirs = packages_project_packages.get_project_lockfile(user_key(), project_read(project_id))
+    dirs = packages_project_packages.get_project_lockfile(*project_read(project_id))
     return jsonify({"packages": sorted(dirs)}), 200
 
 
@@ -77,5 +77,6 @@ def uninstall_from_project_route(project_id: str, dir_name: str):
     store every guest reads (``prunes_the_store``)."""
     require_project(project_id)
     return jsonify(packages_project_packages.uninstall_from_project(
-        user_key(), project_read(project_id), dir_name, lands_on=project_write, prunes=prunes_the_store(),
+        user_key(), project_id, dir_name, reads=project_read(project_id), lands_on=project_write,
+        prunes=prunes_the_store(),
     )), 200

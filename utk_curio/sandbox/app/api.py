@@ -971,25 +971,32 @@ def artifact_meta():
     artifact is a 404 rather than an error, because "not there" is an ordinary
     answer for a caller resolving an id it merely hopes is an artifact. Also
     ``keptRun``: whether a kept run made it (``common/kept_sessions.py``),
-    never the session itself.
+    never the session itself. An output of the account's result that the
+    session the request names tells (:func:`_read_session`,
+    ``util/results.py``) is answered as a row is, its file by its whole path;
+    any other comes from the store, whoever made it.
     """
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
 
     from utk_curio.common.kept_sessions import is_kept_session
+    from utk_curio.sandbox.util import results
     from utk_curio.sandbox.util.db import get_read_connection
 
-    con = get_read_connection()
-    row = con.execute(
-        "SELECT kind, value_int, value_float, value_str, value_json, session_id "
-        "FROM artifacts WHERE id = ?",
-        [art_id],
-    ).fetchone()
+    session_id = _read_session()
+    row = results.row(art_id, session_id)
     if row is None:
-        return jsonify({'error': 'not found', 'fileName': art_id}), 404
+        row = get_read_connection().execute(
+            "SELECT kind, value_int, value_float, value_str, value_json, session_id "
+            "FROM artifacts WHERE id = ?",
+            [art_id],
+        ).fetchone()
+        if row is None:
+            return jsonify({'error': 'not found', 'fileName': art_id}), 404
+        session_id = row[5]
 
-    kind, value_int, value_float, value_str, value_json, session_id = row
+    kind, value_int, value_float, value_str, value_json = row[:5]
     return jsonify({
         'kind': kind,
         'value_int': value_int,
@@ -1058,6 +1065,47 @@ def artifact_sessions_forget():
     return jsonify({'forgotten': forget_session_artifacts(_kept_sessions_from_body())})
 
 
+@app.route('/artifact-sessions/copy', methods=['POST'])
+@require_sandbox_token
+@holds_duckdb
+def artifact_sessions_copy():
+    """Copy outputs into accounts, as a copy of a dataflow gets its results:
+    each of ``copies``, ``{"ids", "session", "to"}``, keeps the outputs ``ids``
+    names, as a read under ``session`` finds them, as the result ``to`` names,
+    a kept session of an account's (``util/results.copy``). Answers ``copied``,
+    what was kept of each by its ``to``, ``{"ids", "bytes"}``, and ``failed``,
+    why nothing was of any other: one copy that cannot be made is in no
+    other's way. A raster ready for a map has its copy ready too
+    (``map_tiles.prepare_copies``)."""
+    from utk_curio.common.kept_sessions import account_of
+    from utk_curio.sandbox.app import map_tiles
+    from utk_curio.sandbox.util import results
+
+    body = request.get_json(silent=True)
+    copies = body.get('copies') if isinstance(body, dict) else None
+    if not isinstance(copies, list) or len(copies) > MAX_SESSIONS_PER_CALL or not all(
+        isinstance(copy, dict) and isinstance(copy.get('ids'), list) and copy['ids']
+        and all(isinstance(art_id, str) and art_id for art_id in copy['ids'])
+        and isinstance(copy.get('session'), str) and copy['session']
+        and account_of(copy.get('to')) is not None for copy in copies
+    ):
+        abort(400, "copies must list outputs, the session they are read under and the account's session they go to")
+    copied, failed, rasters = {}, {}, []
+    for copy in copies:
+        try:
+            copied[copy['to']], held = results.copy(copy['ids'], copy['session'], copy['to'])
+            rasters += held
+        except KeyError:
+            failed[copy['to']] = 'it is gone'
+        except OSError as unwritten:
+            failed[copy['to']] = unwritten.strerror or str(unwritten)
+        except Exception as error:  # noqa: BLE001 - the others are copied all the same
+            print(f"[sandbox /artifact-sessions/copy] {type(error).__name__}: {error}", file=sys.__stderr__, flush=True)
+            failed[copy['to']] = 'it could not be read'
+    map_tiles.prepare_copies(rasters)
+    return jsonify({'copied': copied, 'failed': failed})
+
+
 @app.route('/artifact-sessions/store', methods=['POST'])
 @require_sandbox_token
 @holds_duckdb
@@ -1070,8 +1118,9 @@ def artifact_sessions_store():
     deeper than the store writes it, a list or dict past its walk or a geo
     table's ``metadata`` (``codec.NESTED_TOO_DEEP_TO_WRITE``,
     ``codec.METADATA_NESTED_TOO_DEEP``), is refused with 400, in JSON that
-    says so, and nothing of it is kept."""
-    from utk_curio.common.kept_sessions import is_kept_session
+    says so, and nothing of it is kept. A page's value goes in no account, so
+    neither does a session that names one."""
+    from utk_curio.common.kept_sessions import account_of, is_kept_session
     from utk_curio.sandbox.util.codec import (
         METADATA_NESTED_TOO_DEEP, NESTED_TOO_DEEP_TO_WRITE, TableNotWritten, detect_kind,
     )
@@ -1079,7 +1128,7 @@ def artifact_sessions_store():
 
     body = request.get_json(silent=True) or {}
     session_id = body.get('sessionId')
-    if not is_kept_session(session_id):
+    if not is_kept_session(session_id) or account_of(session_id) is not None:
         abort(400, "only a kept run's sessions can be named")
     value = body.get('value')
     if not isinstance(value, dict):
@@ -1207,8 +1256,8 @@ def artifacts_readable():
     under; the answer lists the ids one of them may read
     (``parsers.readable_artifacts``). The backend asks before it reads or
     installs an output a request names, and, for a reader with no sign-in,
-    an output its account vouches for. A kept run's session reads what every
-    kept run made, so it reads only the ids it is named for."""
+    an output its account vouches for. A kept run's session could read what
+    every kept run made in the store, so it reads only the ids it is named for."""
     from utk_curio.common.kept_sessions import is_kept_session
     from utk_curio.sandbox.util.parsers import readable_artifacts
 

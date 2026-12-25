@@ -50,9 +50,11 @@ class RasterRefused(Exception):
 
 
 def is_dataset(value) -> bool:
-    """Whether *value* is an open rasterio dataset, without importing rasterio."""
-    module = sys.modules.get("rasterio")
-    return module is not None and isinstance(value, module.io.DatasetReader)
+    """Whether *value* is an open rasterio dataset, without importing rasterio.
+    While another thread imports it, its module is there before what it holds
+    is, and no value is one yet."""
+    opened = getattr(sys.modules.get("rasterio"), "io", None)
+    return opened is not None and isinstance(value, opened.DatasetReader)
 
 
 def epsg_name(crs) -> str | None:

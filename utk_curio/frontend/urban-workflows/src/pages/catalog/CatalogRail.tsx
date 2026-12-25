@@ -9,12 +9,12 @@
  *
  * The shape is the Projects rail's:
  * - an unlabelled top group: "All <items>" with the total, which clears every
- *   filter, then the page's scope row ("In all projects", "Your dataflows")
- *   where it has one;
+ *   filter, then the page's scope row ("In all projects") where it has one;
  * - one labelled section per facet, each after a divider. A row toggles: click
  *   it to filter, click it again to clear it. A row with nothing in it is
  *   hidden unless it is the selected one, so a search cannot strand the
- *   selection out of sight.
+ *   selection out of sight, or its section keeps every row (`keepsEmpty`), as
+ *   the Projects rail's By user does: whose dataflows there are to see stays.
  *
  * A row carries a dot only where the cards are coloured by that facet (a
  * dataset's format, a package's or an agent's category), so the dot is the key
@@ -42,6 +42,8 @@ export interface CatalogRailSection {
   key: string;
   label: string;
   entries: CatalogRailEntry[];
+  /** Whether a row with nothing in it stays. */
+  keepsEmpty?: boolean;
 }
 
 export interface CatalogRailProps {
@@ -56,7 +58,7 @@ export function visibleRailSections(sections: CatalogRailSection[]): CatalogRail
   return sections
     .map((section) => ({
       ...section,
-      entries: section.entries.filter((entry) => entry.count > 0 || entry.active),
+      entries: section.entries.filter((entry) => section.keepsEmpty || entry.count > 0 || entry.active),
     }))
     .filter((section) => section.entries.length > 0);
 }

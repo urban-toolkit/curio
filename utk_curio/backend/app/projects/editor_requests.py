@@ -127,10 +127,12 @@ def kind_of(name: str):
 class Dataflow:
     """The dataflow a request names, its owner's store and the asker's role.
     Anyone but its owner and an editor she invited is refused, in the words
-    of the kind (*items*)."""
+    of the kind (*items*). A hosted guest works on a copy of its own of a
+    dataflow every guest opens (``visitor_copies.py``), which nobody else
+    edits: it reads that dataflow's requests as an owner nobody asks."""
 
     def __init__(self, user, project_id: str, items: str):
-        from utk_curio.backend.app.projects import access
+        from utk_curio.backend.app.projects import access, visitor_copies
         from utk_curio.backend.app.projects.models import Project
         from utk_curio.backend.app.projects.repositories import NotFoundError
         from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
@@ -141,7 +143,8 @@ class Dataflow:
         project = db.session.get(Project, project_id)
         if project is None:
             raise NotFoundError(f"Project {project_id} not found")
-        self.role = access.agents_role(user, project)
+        its_own = visitor_copies.copies_for(user) and visitor_copies.every_guest_opens(project)
+        self.role = access.OWNER if its_own else access.agents_role(user, project)
         if self.role not in access.EDIT_ROLES:
             raise RequestError(
                 f"Only the owner and the editors the owner invited add {items} to this dataflow.", 403,
@@ -149,8 +152,8 @@ class Dataflow:
         self.user = user
         self.project = project
         self.project_id = project.id
-        self.owner_key = _owner_user_dir_key(project)
         self.asker_key = _user_dir_key(user)
+        self.owner_key = self.asker_key if its_own else _owner_user_dir_key(project)
         owner = project.owner
         self.owner_name = (owner.name or owner.username) if owner is not None else "the owner"
 

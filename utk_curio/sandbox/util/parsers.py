@@ -18,7 +18,8 @@ from pathlib import Path
 #DuckDB imports:
 import io
 from utk_curio.common import json_zlib
-from utk_curio.common.kept_sessions import is_kept_session
+from utk_curio.common.kept_sessions import account_of, is_kept_session
+from utk_curio.sandbox.util import results
 from utk_curio.sandbox.util.db import (
     SPILL_SUFFIX as STORE_SPILL_SUFFIX,
     connection_in_use,
@@ -27,6 +28,7 @@ from utk_curio.sandbox.util.db import (
     get_read_connection,
     held_by_another_thread,
     init_db,
+    keeps_outputs,
 )
 # Value <-> bytes conversion lives in codec.py, which deliberately has no access
 # to the artifact store. Re-exported here so existing imports of these names
@@ -77,6 +79,7 @@ from utk_curio.sandbox.util.codec import (
     stored_index_levels,
     text_of_each_value,
 )
+from utk_curio.sandbox.util.rasters import is_dataset
 
 
 # Utility Functions
@@ -479,9 +482,7 @@ def _frame_columns(frame):
 def _is_frame_or_raster(value):
     """Whether *value* is a DataFrame, a GeoDataFrame or a rasterio dataset:
     what JSON cannot carry, and ``parseOutput`` sends as an envelope."""
-    return isinstance(value, pd.DataFrame) or (
-        'rasterio' in sys.modules and isinstance(value, sys.modules['rasterio'].io.DatasetReader)
-    )
+    return isinstance(value, pd.DataFrame) or is_dataset(value)
 
 
 def _holds_frames(mapping):
@@ -602,9 +603,7 @@ def parseOutput(output, stored_levels=None):
         kept = {key: sent[key] for key in ('name', 'layerType', 'workspace', PART_LABEL, MAP_EDITOR) if key in sent}
         if kept:
             json_output['data']['metadata'] = kept
-    # A DatasetReader can only exist if user code already imported rasterio,
-    # so the sys.modules guard is exact without importing the optional lib.
-    elif 'rasterio' in sys.modules and isinstance(output, sys.modules['rasterio'].io.DatasetReader):
+    elif is_dataset(output):
         json_output['data'] = output.name
         json_output['dataType'] = 'raster'
         # What it is, beside its file, for a chip's preview: its size, its
@@ -652,11 +651,11 @@ def _stored_artifact_rel_path(art_id, suffix=".parquet"):
 
 
 def _resolve_stored_artifact_path(rel_path, *, create_parent=False) -> Path:
+    """The file a row names, which must be the store's, or in the folder of an
+    account's result (``util/results.py``)."""
     data_dir = _shared_data_dir()
     full_path = (data_dir / rel_path).resolve()
-    try:
-        full_path.relative_to(data_dir)
-    except ValueError:
+    if not full_path.is_relative_to(data_dir) and results.session_of(full_path) is None:
         raise PermissionError(f"Access to artifact path '{full_path}' is not allowed.")
     if create_parent:
         full_path.parent.mkdir(parents=True, exist_ok=True)
@@ -793,7 +792,8 @@ class ArtifactKeep:
     ``with ArtifactKeep(tag) as keep:`` begins a keep whose rows carry the
     reader tag *tag*, or none. Within it, :meth:`file` names a file its
     caller writes or moves in, :meth:`json_file` writes a dict or list
-    output's JSON, and :meth:`row` adds a row. A keep begun within another on
+    output's JSON, :meth:`handed_on` gives a file of another output's a second
+    name, and :meth:`row` adds a row. A keep begun within another on
     the same thread joins it: its files and rows are the outermost keep's,
     and when it fails, what it added goes. The rows are written as the
     outermost keep ends, in one transaction. When anything within the keep
@@ -808,6 +808,13 @@ class ArtifactKeep:
     it is. The outermost keep holds the store's connection while it lasts
     (``db.connection_in_use``), so the store's sweep leaves the folders
     DuckDB spills in.
+
+    A keep whose tag is a session that names an account
+    (``kept_sessions.account_of``) keeps the output in the folder of that
+    account's result instead, and never opens the store: its files are made
+    there, and its rows go in the folder's record as it ends
+    (``results.add``). One that fails takes the folder with it, but for a
+    result an earlier keep left there, which stays as it was.
     """
 
     #: The one statement that adds a row, its reader tag among its values.
@@ -818,6 +825,7 @@ class ArtifactKeep:
 
     def __init__(self, tag=None):
         self._tag = tag
+        self._in_an_account = account_of(tag) is not None
         self._outer = None
         self._hold = None
         self._files = []
@@ -830,10 +838,13 @@ class ArtifactKeep:
             self._outer, self._files, self._rows = outer, outer._files, outer._rows
             self._mark = (len(self._files), len(self._rows))
             return self
-        self._hold = connection_in_use()
+        self._hold = contextlib.nullcontext() if self._in_an_account else connection_in_use()
         self._hold.__enter__()
         try:
-            init_db()
+            if self._in_an_account:
+                keeps_outputs()
+            else:
+                init_db()
         except BaseException as error:
             # Whatever stopped the open, the store's connection is held no
             # longer; a stop that is no error is raised again as it is.
@@ -871,11 +882,38 @@ class ArtifactKeep:
         """The file in the store's artifacts folder that keeps *art_id*,
         named after it with *suffix*, its folder made: ``(name, path)``, the
         name its row keeps and its path. The keep's caller writes it there,
-        or moves it in; it goes if the keep fails."""
-        name = _stored_artifact_rel_path(art_id, suffix)
-        path = _resolve_stored_artifact_path(name, create_parent=True)
+        or moves it in; it goes if the keep fails. In an account's result, a
+        file of its folder, which its row names by its path."""
+        if self._in_an_account:
+            path = results.make(self._tag) / f"{art_id}{suffix}"
+            name = str(path)
+        else:
+            name = _stored_artifact_rel_path(art_id, suffix)
+            path = _resolve_stored_artifact_path(name, create_parent=True)
         self._files.append(path)
         return name, path
+
+    def handed_on(self, art_id, name, *, raster=False):
+        """What the row of *art_id* names, *name* being the file a run in this
+        process opened a *raster* from, or a text it returned: that itself, but
+        for a file of Curio's that can go before the output does, with another
+        output or a dataset (``results.of_curios``). That one gets a second name
+        in the folder of this output's own files
+        (``output_files.run_output_dir``), as do those read with it
+        (``results.read_with``), and the row names it there."""
+        from utk_curio.sandbox.util.output_files import run_output_dir
+
+        source = results.of_curios(name, raster=raster)
+        if source is None:
+            return name
+        folder = run_output_dir(art_id, self._tag)
+        own = folder.parents[1] if self._in_an_account else folder  # a whole result is its run's own
+        if source.resolve().is_relative_to(own.resolve()):
+            return str(own / source.resolve().relative_to(own.resolve()))
+        for path in results.read_with(source, raster=raster):
+            self._files.append(folder / path.relative_to(source.parent))
+            results.second_name(path, self._files[-1])
+        return str(folder / source.name)
 
     def json_file(self, art_id, handle):
         """Write the JSON *handle* reads into the file that keeps the dict or
@@ -909,6 +947,9 @@ class ArtifactKeep:
         """Write the keep's rows in one transaction, or none of them."""
         if not self._rows:
             return
+        if self._in_an_account:
+            results.add(self._tag, self._rows, self._files)
+            return
         con = get_connection()
         con.execute("BEGIN TRANSACTION")
         try:
@@ -935,6 +976,8 @@ class ArtifactKeep:
             taken += [str(path), spill_folder_beside(path)]
         del self._files[files:]
         del self._rows[rows:]
+        if self._in_an_account and self._outer is None:
+            results.forget_unfinished(self._tag)
         return taken
 
 
@@ -1027,7 +1070,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             keep.row(art_id, 'float', node_id=node_id, value_float=value)
 
         elif isinstance(value, str):
-            keep.row(art_id, 'str', node_id=node_id, value_str=value)
+            keep.row(art_id, 'str', node_id=node_id, value_str=keep.handed_on(art_id, value))
 
         elif isinstance(value, (list, dict)):
             kind = 'list' if isinstance(value, list) else 'dict'
@@ -1082,14 +1125,14 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             )
             keep.row(art_id, 'dataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
-        elif 'rasterio' in sys.modules and isinstance(value, sys.modules['rasterio'].io.DatasetReader):
+        elif is_dataset(value):
             # Kept by its file's path, once a GeoTIFF on disk is found whole,
             # the file only read: one cut short raises codec.RasterNotWhole,
             # and nothing of it is kept.
             from utk_curio.sandbox.reads import geo_open
 
             geo_open.refuse_cut_geotiff(value)
-            keep.row(art_id, 'raster', node_id=node_id, value_str=value.name)
+            keep.row(art_id, 'raster', node_id=node_id, value_str=keep.handed_on(art_id, value.name, raster=True))
 
         else:
             raise cannot_hand_on(value)
@@ -1111,34 +1154,39 @@ def session_may_read(stored_session, session_id) -> bool:
     backend runs each step in a session of its own and hands it only outputs
     of that dataflow: its run's earlier steps and the outputs kept from
     earlier runs. No session of another shape reads theirs, and they read no
-    other session's.
+    other session's. One that names an account's result reads that result
+    (:func:`stored_row`), and here only a row with no tag.
     """
     if session_id is None or stored_session is None or stored_session == session_id:
         return True
-    return is_kept_session(session_id) and is_kept_session(stored_session)
+    return account_of(session_id) is None and is_kept_session(session_id) and is_kept_session(stored_session)
 
 
 def readable_artifacts(reads, sessions=()) -> list:
     """The artifact ids among *reads*, ``{id: the session it is read under,
     or a list of sessions}``, whose rows one of its sessions or of *sessions*,
-    which every id is read under, may read (:func:`session_may_read`).
+    which every id is read under, may read (:func:`stored_row`).
 
     An id read under no session (None) is not among them, though a read under
     none reads any row. One read under a list reads a row that carries no
     session whatever the list holds, so an empty list reads only such a row.
     An id with no row is never among them. A kept run's session among
-    *sessions* reads nothing: it would read what every kept run made, so it
-    reads only the ids it is named for."""
+    *sessions* reads nothing: it could read what every kept run made in the
+    store, so it reads only the ids it is named for."""
     shared = [session for session in sessions or () if session and not is_kept_session(session)]
-    asked = {}
+    asked, found = {}, []
     for art_id, own in reads.items():
         if isinstance(own, str):
             own = [own] if own else None
         if not art_id or own is None:
             continue
-        asked[art_id] = [session for session in own if session] + shared
+        own = [session for session in own if session]
+        if any(results.row(art_id, session) is not None for session in own):
+            found.append(art_id)
+        else:
+            asked[art_id] = own + shared
     if not asked:
-        return []
+        return found
     placeholders = ",".join("?" for _ in asked)
     con = get_read_connection()
     try:
@@ -1147,10 +1195,40 @@ def readable_artifacts(reads, sessions=()) -> list:
         ).fetchall()
     finally:
         con.close()
-    return [
+    return found + [
         art_id for art_id, stored in rows
         if stored is None or any(session_may_read(stored, session) for session in asked[art_id])
     ]
+
+
+def stored_row(art_id, session_id=None):
+    """The row of the artifact *art_id*, ``(kind, value_int, value_float,
+    value_str, value_json, blob)``, as a read under *session_id* finds it: the
+    one way every read of an output finds it. It is in the result of an
+    account's that the session names (``util/results.py``), else in the store,
+    when the session may read it there (:func:`session_may_read`).
+
+    Raises ``KeyError`` for one that is in neither, or that the session may not
+    read: reported as missing rather than forbidden, so a caller cannot probe
+    for another session's artifacts."""
+    kept = results.row(art_id, session_id)
+    if kept is not None:
+        return kept
+    # Reuse the persistent R/W connection (sandbox) or open a fresh R/O connection
+    # (backend), so one file is never open in two modes.
+    con = get_read_connection()
+    try:
+        row = con.execute(
+            "SELECT kind, value_int, value_float, value_str, value_json, blob, session_id "
+            "FROM artifacts WHERE id = ?",
+            [art_id]
+        ).fetchone()
+    finally:
+        with contextlib.suppress(Exception):
+            con.close()
+    if row is None or not session_may_read(row[6], session_id):
+        raise KeyError(f"No artifact with id {art_id}")
+    return row[:6]
 
 
 def load_from_duckdb(art_id, session_id=None):
@@ -1158,94 +1236,59 @@ def load_from_duckdb(art_id, session_id=None):
     Load an artifact by id.
 
     If session_id is provided, the artifact must belong to that session (or have
-    no session_id, for backward compatibility with pre-isolation artifacts).
+    no session_id, for backward compatibility with pre-isolation artifacts):
+    :func:`stored_row`.
 
     Returns the reconstructed Python value (DataFrame, GeoDataFrame, tuple, int, etc.).
     """
-    # Reuse the persistent R/W connection (sandbox) or open a fresh R/O connection
-    # (backend) — avoids conflicting connection modes on the same file.
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, value_int, value_float, value_str, value_json, blob "
-            "FROM artifacts WHERE id = ?",
-            [art_id]
-        ).fetchone()
+    kind, v_int, v_float, v_str, v_json, blob = stored_row(art_id, session_id)
 
-        if row is None:
-            raise KeyError(f"No artifact with id {art_id}")
+    if kind == 'null':
+        result = None
+    elif kind == 'bool':
+        result = bool(v_int)
+    elif kind == 'int':
+        result = v_int
+    elif kind == 'float':
+        result = v_float
+    elif kind == 'str':
+        result = v_str
+    elif kind == 'list':
+        result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
+    elif kind == 'dict':
+        result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
+    elif kind == 'dataframe':
+        source = _parquet_source(v_str, blob)
+        result = pd.read_parquet(source)
+        frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
+        result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
+        result = restore_table_metadata(result, frame_meta)
+    elif kind == 'geodataframe':
+        from utk_curio.sandbox.reads import geo_open
 
-        # Enforce session isolation: reject artifacts owned by a different session.
-        # Artifacts with session_id=NULL are pre-isolation rows; allow them through.
-        if session_id is not None:
-            sid_row = con.execute(
-                "SELECT session_id FROM artifacts WHERE id = ?", [art_id]
-            ).fetchone()
-            stored_sid = sid_row[0] if sid_row else None
-            if not session_may_read(stored_sid, session_id):
-                raise KeyError(f"No artifact with id {art_id}")
+        result = geo_open.geoframe(_parquet_source(v_str, blob))
+        frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
+        result = _restore_frame_from_parquet(
+            result,
+            encoded_object_columns,
+            geometry_col=active_geometry_name(result),
+        )
+        # Restore the .metadata attribute stashed at save time (see save_to_duckdb).
+        restore_geo_table_metadata(result, frame_meta)
+    elif kind == 'raster':
+        from utk_curio.sandbox.reads import geo_open
 
-        kind, v_int, v_float, v_str, v_json, blob = row
+        result = geo_open.raster(v_str)
+    elif kind == 'list_of_ids':
+        result = [load_from_duckdb(cid, session_id=session_id) for cid in json.loads(v_json)]
+    elif kind == 'dict_of_ids':
+        result = {k: load_from_duckdb(cid, session_id=session_id) for k, cid in json.loads(v_json).items()}
+    elif kind == 'outputs':
+        result = tuple(load_from_duckdb(cid, session_id=session_id) for cid in json.loads(v_json))
+    else:
+        raise ValueError(f"Unknown kind: {kind}")
 
-        if kind == 'null':
-            result = None
-        elif kind == 'bool':
-            result = bool(v_int)
-        elif kind == 'int':
-            result = v_int
-        elif kind == 'float':
-            result = v_float
-        elif kind == 'str':
-            result = v_str
-        elif kind == 'list':
-            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
-        elif kind == 'dict':
-            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
-        elif kind == 'dataframe':
-            source = _parquet_source(v_str, blob)
-            result = pd.read_parquet(source)
-            frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-            result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
-            result = restore_table_metadata(result, frame_meta)
-        elif kind == 'geodataframe':
-            from utk_curio.sandbox.reads import geo_open
-
-            result = geo_open.geoframe(_parquet_source(v_str, blob))
-            frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-            result = _restore_frame_from_parquet(
-                result,
-                encoded_object_columns,
-                geometry_col=active_geometry_name(result),
-            )
-            # Restore the .metadata attribute stashed at save time (see save_to_duckdb).
-            restore_geo_table_metadata(result, frame_meta)
-        elif kind == 'raster':
-            from utk_curio.sandbox.reads import geo_open
-
-            result = geo_open.raster(v_str)
-        elif kind == 'list_of_ids':
-            child_ids = json.loads(v_json)
-            con.close()                       # close before recursing — one conn per call
-            return [load_from_duckdb(cid, session_id=session_id) for cid in child_ids]
-        elif kind == 'dict_of_ids':
-            child_id_map = json.loads(v_json)
-            con.close()
-            return {k: load_from_duckdb(cid, session_id=session_id) for k, cid in child_id_map.items()}
-        elif kind == 'outputs':
-            child_ids = json.loads(v_json)
-            # Close this connection before recursing (one connection per call)
-            con.close()
-            return tuple(load_from_duckdb(cid, session_id=session_id) for cid in child_ids)
-        else:
-            raise ValueError(f"Unknown kind: {kind}")
-
-        return result
-
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+    return result
 
 
 # Arrow type -> the dtype string the JSON path sends, for the cases the two
@@ -1421,48 +1464,33 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
             and the page reads the table from the JSON route instead.
     """
     import pyarrow.parquet as pq
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, value_json, blob, value_str, session_id "
-            "FROM artifacts WHERE id = ?",
-            [art_id],
-        ).fetchone()
-        if row is None:
-            raise KeyError(f"No artifact with id {art_id}")
-        kind, v_json, blob, v_str, stored_sid = row
-        if not session_may_read(stored_sid, session_id):
-            raise KeyError(f"No artifact with id {art_id}")
-        if kind not in ('dataframe', 'geodataframe'):
-            raise ValueError(
-                f"Arrow IPC only supports tabular kinds; got {kind!r}"
-            )
-        if kind == 'geodataframe' and not allow_geometry:
-            # Geometry rides as binary WKB here, where the JSON path sends
-            # GeoJSON. A client that cannot decode WKB would render nothing
-            # and say nothing, so it has to ask for it explicitly
-            # (X-Curio-Accept-Geometry: wkb) and gets a 415 otherwise. The
-            # check comes before the file is opened, so the refusal costs nothing.
-            raise ValueError(
-                "Arrow IPC serves geodataframe geometry as WKB; send "
-                "X-Curio-Accept-Geometry: wkb to accept it"
-            )
-        # pre_buffer off: it reads a whole row group's column chunks ahead,
-        # which is most of what a streamed fetch would otherwise hold.
-        parquet_file = pq.ParquetFile(_parquet_source(v_str, blob), pre_buffer=False)
-        if holds_only_row_numbers(parquet_file.schema_arrow):
-            # A table with no columns: the stream would carry the row
-            # numbers no reader shows, and the page takes a stream with no
-            # columns for a broken one.
-            parquet_file.close()
-            raise ValueError("Arrow IPC sends no table with no columns")
-        frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
-        return parquet_file, kind, frame_metadata, encoded_object_columns, stored_crs_name(v_json)
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+
+    kind, _v_int, _v_float, v_str, v_json, blob = stored_row(art_id, session_id)
+    if kind not in ('dataframe', 'geodataframe'):
+        raise ValueError(
+            f"Arrow IPC only supports tabular kinds; got {kind!r}"
+        )
+    if kind == 'geodataframe' and not allow_geometry:
+        # Geometry rides as binary WKB here, where the JSON path sends
+        # GeoJSON. A client that cannot decode WKB would render nothing
+        # and say nothing, so it has to ask for it explicitly
+        # (X-Curio-Accept-Geometry: wkb) and gets a 415 otherwise. The
+        # check comes before the file is opened, so the refusal costs nothing.
+        raise ValueError(
+            "Arrow IPC serves geodataframe geometry as WKB; send "
+            "X-Curio-Accept-Geometry: wkb to accept it"
+        )
+    # pre_buffer off: it reads a whole row group's column chunks ahead,
+    # which is most of what a streamed fetch would otherwise hold.
+    parquet_file = pq.ParquetFile(_parquet_source(v_str, blob), pre_buffer=False)
+    if holds_only_row_numbers(parquet_file.schema_arrow):
+        # A table with no columns: the stream would carry the row
+        # numbers no reader shows, and the page takes a stream with no
+        # columns for a broken one.
+        parquet_file.close()
+        raise ValueError("Arrow IPC sends no table with no columns")
+    frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
+    return parquet_file, kind, frame_metadata, encoded_object_columns, stored_crs_name(v_json)
 
 
 def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
@@ -1480,40 +1508,24 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, value_json, blob, value_str, session_id "
-            "FROM artifacts WHERE id = ?",
-            [art_id],
-        ).fetchone()
-        if row is None:
-            raise KeyError(f"No artifact with id {art_id}")
-        kind, v_json, blob, v_str, stored_sid = row
-        if not session_may_read(stored_sid, session_id):
-            raise KeyError(f"No artifact with id {art_id}")
-        if kind != 'dataframe':
-            return None
+    kind, _v_int, _v_float, v_str, v_json, blob = stored_row(art_id, session_id)
+    if kind != 'dataframe':
+        return None
 
-        parquet_file = pq.ParquetFile(_parquet_source(v_str, blob))
-        total_rows = parquet_file.metadata.num_rows
-        batches = []
-        if max_rows > 0 and total_rows > 0:
-            for batch in parquet_file.iter_batches(batch_size=max_rows):
-                batches.append(batch)
-                break
-        table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
-        preview = table.to_pandas()
-        _, encoded_object_columns = _parse_parquet_meta(v_json)
-        preview = _restore_frame_from_parquet(
-            preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
-        )
-        return preview, total_rows
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+    parquet_file = pq.ParquetFile(_parquet_source(v_str, blob))
+    total_rows = parquet_file.metadata.num_rows
+    batches = []
+    if max_rows > 0 and total_rows > 0:
+        for batch in parquet_file.iter_batches(batch_size=max_rows):
+            batches.append(batch)
+            break
+    table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
+    preview = table.to_pandas()
+    _, encoded_object_columns = _parse_parquet_meta(v_json)
+    preview = _restore_frame_from_parquet(
+        preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
+    )
+    return preview, total_rows
 
 
 #: The first four bytes of a TIFF, little- and big-endian, then of a BigTIFF.
@@ -1731,18 +1743,19 @@ def _load_bundle(bundle, data_dir, missing):
         raise missing
 
 
-#: The most saved outputs one request names (``shape_saved_paths``).
-MAX_SAVED_PATHS = 64
+#: The most outputs one request names (``shape_saved_paths``): each input of a
+#: kept run is named, so a run of more is a run that cannot read them all.
+MAX_SAVED_PATHS = 1000
 
 
 def shape_saved_paths(raw):
-    """``{name: {"path" or "session", "dataType"}}`` from a request: the
+    """``{name: {"session", "path", "dataType"}}`` from a request: the
     inputs of the run's dataflow that the backend resolved for it
-    (``execution/node_exec``). A saved output names the file its owner's store
-    holds (``path``). An output the dataflow's runs kept, named as the input of
-    a run that is not kept, names the kept session that made it (``session``),
-    which the run's own session cannot read (``common/kept_sessions.py``).
-    Anything else is dropped, a session that is not a kept one among them."""
+    (``execution/node_exec``). An output the dataflow's runs kept names the
+    kept session that made it (``session``), which the run's own session
+    cannot read (``common/kept_sessions.py``), and a saved output the file its
+    owner's store holds (``path``); one that is both names both. Anything
+    else is dropped, a session that is not a kept one among them."""
     if not isinstance(raw, dict):
         return {}
     shaped = {}
@@ -1751,19 +1764,22 @@ def shape_saved_paths(raw):
             continue
         data_type = saved.get("dataType")
         data_type = data_type if isinstance(data_type, str) else ""
-        path, session = saved.get("path"), saved.get("session")
-        if isinstance(path, str) and path:
-            shaped[name] = {"path": path, "dataType": data_type}
-        elif isinstance(session, str) and is_kept_session(session):
-            shaped[name] = {"session": session, "dataType": data_type}
+        found = {}
+        if is_kept_session(saved.get("session")):
+            found["session"] = saved["session"]
+        if isinstance(saved.get("path"), str) and saved["path"]:
+            found["path"] = saved["path"]
+        if found:
+            shaped[name] = {**found, "dataType": data_type}
     return shaped
 
 
 def load_artifact(art_id, session_id=None, saved_paths=None):
-    """An artifact by id: the store first, then, for a saved output of the
-    run's dataflow, the file its owner's store holds, or, for an output its
-    runs kept, the store under the kept session that made it (*saved_paths*,
-    see :func:`shape_saved_paths`).
+    """An artifact by id: under the session of the read first, then, for an
+    output the runs of the run's dataflow kept, under the kept session that
+    made it, and last, for a saved output, from the file its owner's store
+    holds (*saved_paths*, see :func:`shape_saved_paths`), which does not say
+    all that the row does, such as the name of a coordinate system.
 
     The one rule every reader of a saved output follows, ``/get`` and node
     inputs alike (#407, #408). The store is session-tagged, so after a reopen
@@ -1779,14 +1795,16 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
     try:
         return load_from_duckdb(art_id, session_id=session_id)
     except Exception as store_error:
-        saved = (saved_paths or {}).get(art_id)
-        if saved:
+        saved = (saved_paths or {}).get(art_id) or {}
+        if saved.get("session"):
             try:
-                if saved.get("session"):
-                    return load_from_duckdb(art_id, session_id=saved["session"])
+                return load_from_duckdb(art_id, session_id=saved["session"])
+            except Exception as unread:
+                if not saved.get("path") and not isinstance(unread, KeyError):
+                    raise
+        if saved.get("path"):
+            with contextlib.suppress(KeyError):
                 return load_saved_output(saved["path"], art_id)
-            except KeyError:
-                pass
         raise store_error
 
 
@@ -1809,7 +1827,7 @@ def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     value read: a row of such a kind (:data:`_ROW_READS`), or one that a
     tuple, list or dict of outputs holds, at any depth
     (:func:`load_from_duckdb`); else the rows of an output the dataflow's runs
-    kept, under the tag the kept run gave them, or a saved output whose file
+    kept, under the tag the kept run gave them; else a saved output whose file
     is a bundle's ``bundle.json`` or holds such a kind
     (:func:`saved_output_kind`). An output neither has holds none: reading
     it fails as it always does."""
@@ -1818,20 +1836,14 @@ def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     if not isinstance(art_id, str):
         return False
     kinds = frozenset(row for row, read in _ROW_READS.items() if geo_open.in_a_child_only(read))
-    try:
-        return _rows_read_in_a_child(art_id, session_id, kinds)
-    except Exception:  # noqa: BLE001 - any failure of the store's read, as load_artifact takes it
-        pass  # load_artifact reads a saved output next
-    saved = (saved_paths or {}).get(art_id)
-    if not saved:
+    saved = (saved_paths or {}).get(art_id) or {}
+    for session in (session_id, *([saved["session"]] if saved.get("session") else [])):
+        with contextlib.suppress(Exception):  # any failure of the store's read, as load_artifact takes it
+            return _rows_read_in_a_child(art_id, session, kinds)
+    if not saved.get("path"):
         return False
-    if saved.get("session"):
-        try:
-            return _rows_read_in_a_child(art_id, saved["session"], kinds)
-        except Exception:  # noqa: BLE001 - no row there either: reading it fails as it does
-            return False
     try:
-        path = Path(saved.get("path")).resolve()
+        path = Path(saved["path"]).resolve()
     except (OSError, TypeError, ValueError):
         return False
     if not path.is_file():
@@ -1847,32 +1859,20 @@ def _rows_read_in_a_child(art_id, session_id, kinds) -> bool:
     at any depth, read from its kind and the ids it holds alone. Raises
     ``KeyError`` for a row that is not there, or that the session may not
     read."""
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, session_id, CASE WHEN kind IN (?, ?, ?) THEN value_json END FROM artifacts WHERE id = ?",
-            [*_HOLDING_KINDS, art_id],
-        ).fetchone()
-    finally:
-        con.close()
-    if row is None or (session_id is not None and not session_may_read(row[1], session_id)):
-        raise KeyError(f"No artifact with id {art_id}")
-    kind, held = row[0], row[2]
+    kind, *_values, held, _blob = stored_row(art_id, session_id)
     if kind in kinds:
         return True
-    if kind not in _HOLDING_KINDS:
-        return False
-    held = json.loads(held)
-    parts = held.values() if kind == "dict_of_ids" else held
-    return any(_rows_read_in_a_child(part, session_id, kinds) for part in parts)
+    return kind in _HOLDING_KINDS and any(
+        _rows_read_in_a_child(part, session_id, kinds) for part in _parts_of(held)
+    )
 
 
 def stored_table_levels(art_id, session_id=None, saved_paths=None):
     """``(levels, resettable)`` of the plain table *art_id* as its file
     stores them (``codec.stored_index_levels``), read from the file's
     ``pandas`` key alone, the file found as :func:`load_artifact` finds the
-    table: the store's, else a saved output's own file, or the store's
-    under the kept session that made the output (*saved_paths*). The Arrow
+    table: the store's, else the one of the kept session that made the
+    output, else a saved output's own file (*saved_paths*). The Arrow
     route opens the store's file so (:func:`open_tabular_arrow_from_duckdb`).
     None when neither holds the file of a plain table with columns: the
     JSON route then judges the table it read (``codec.index_levels``)."""
@@ -1885,19 +1885,16 @@ def stored_table_levels(art_id, session_id=None, saved_paths=None):
         finally:
             parquet_file.close()
 
+    saved = (saved_paths or {}).get(art_id) or {}
+    for session in (session_id, *([saved["session"]] if saved.get("session") else [])):
+        try:
+            return from_store(session)
+        except ValueError:
+            # The store's row holds another kind, or a table with no columns.
+            return None
+        except Exception:  # noqa: BLE001 - no row this session may read, or no readable store
+            continue  # as load_artifact does, the next place it may be in
     try:
-        return from_store(session_id)
-    except ValueError:
-        # The store's row holds another kind, or a table with no columns.
-        return None
-    except Exception:  # noqa: BLE001 - no row this session may read, or no readable store
-        pass  # as load_artifact does, the saved output comes next
-    saved = (saved_paths or {}).get(art_id)
-    if not saved:
-        return None
-    try:
-        if saved.get("session"):
-            return from_store(saved["session"])
         return stored_index_levels(pq.read_schema(saved["path"]))
     except Exception:  # noqa: BLE001 - no table's file there either
         return None
@@ -1945,11 +1942,15 @@ def describe_session_artifacts(session_ids) -> dict:
     """``{session id: {"bytes", "ids"}}``: the artifacts each session made, by
     id, and how many bytes they hold, the files they were written to, the file
     the store keeps a raster in among them, the files their runs wrote
-    (``output_files``) and the values their rows keep."""
+    (``output_files``) and the values their rows keep; those of an account's
+    result as its folder tells them (``results.describe``)."""
     from utk_curio.sandbox.util.output_files import folder_bytes
 
     session_ids = list(session_ids)
-    described = {session_id: {"bytes": 0, "ids": []} for session_id in session_ids}
+    described = {
+        session_id: {"bytes": 0, "ids": []} if account_of(session_id) is None else results.describe(session_id)
+        for session_id in session_ids
+    }
     if not session_ids:
         return described
     init_db()
@@ -1984,8 +1985,9 @@ def _rows_naming_run_files(con) -> list:
 
 def _rasters_still_named(con, files) -> set:
     """Those of *files*, by the name a raster's row gave each, that a raster's
-    row names now: a run in this process that hands a raster on keeps the name
-    it was opened by."""
+    row names now: a run in this process that handed a raster on kept the name
+    it was opened by, before an output had one of its own
+    (:meth:`ArtifactKeep.handed_on`)."""
     if not files:
         return set()
     placeholders = ",".join("?" for _ in files)
@@ -1997,14 +1999,16 @@ def _rasters_still_named(con, files) -> set:
 def forget_session_artifacts(session_ids) -> int:
     """Delete every artifact the sessions made: its row, the file the store
     wrote its value to or keeps its raster in, and the folder of the files its
-    run wrote, unless a remaining row names that raster or a file there. A
-    raster's map tiles go with its file (``app/map_tiles.py``). Returns how
-    many rows went."""
+    run wrote, unless a remaining row names that raster or a file there; an
+    account's result with its folder (``results.forget``). A raster's map
+    tiles go with its file (``app/map_tiles.py``). Returns how many outputs
+    went."""
     from utk_curio.sandbox.util.output_files import folders_named_by, forget_run_output
 
     session_ids = list(session_ids)
     if not session_ids:
         return 0
+    forgotten = sum(results.forget(session) for session in session_ids if account_of(session) is not None)
     init_db()
     con = get_connection()
     try:
@@ -2025,7 +2029,7 @@ def forget_session_artifacts(session_ids) -> int:
                 path.unlink()
         if str(art_id) not in named:
             forget_run_output(str(art_id))
-    return len(rows)
+    return forgotten + len(rows)
 
 
 #: An artifact id: the millisecond it was made, then a random part (``_make_id``).
@@ -2100,7 +2104,7 @@ def forget_made_before(cutoff_ms, keep=()) -> int:
     run's artifacts (``common/kept_sessions.py``) go with their entries, so
     they are left a day longer (:data:`_KEPT_MARGIN_MS`), and then go too, but
     those of the sessions *keep*, whose entries outlive that. Returns how many
-    rows went.
+    outputs went.
 
     - An artifact goes with its row: by the time in its id, and a part of a
       tuple, list or dict output by its whole output's, so a bundle goes whole.
@@ -2128,6 +2132,8 @@ def forget_made_before(cutoff_ms, keep=()) -> int:
       reads there (:data:`_UNREAD_TOP_FILE`, :data:`_LEFTOVER_BUNDLES`), a
       table :func:`save_dataset_parquet` writes among them, once their time
       is past the cutoff.
+    - A result in an account's folder goes whole, by its folder's own time and
+      as late as a kept run's rows (``results.forget_older``).
     """
     init_db()
     con = get_connection()
@@ -2245,7 +2251,7 @@ def forget_made_before(cutoff_ms, keep=()) -> int:
                 shutil.rmtree(folder, ignore_errors=True)
         with contextlib.suppress(OSError):
             bundles.rmdir()
-    return len(going)
+    return len(going) + results.forget_older(cutoff_ms - _KEPT_MARGIN_MS, keep)
 
 
 def save_dataset_parquet(output, kind):

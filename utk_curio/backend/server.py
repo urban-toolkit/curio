@@ -33,11 +33,32 @@ from utk_curio.backend.reloader import (  # noqa: E402,F401  (re-exported)
 )
 
 
+def _put_curios_dataflows_in_place():
+    """With ``--with-examples``, Curio's own account and the dataflows it
+    ships, with the packages and the datasets they use, put in place as they
+    ship (``projects/seed.py``). Startup work (``DOES_STARTUP_WORK``), before
+    the shared guest's: the folders of the shipped dataflows it had before are
+    gone when its own are read back. A failure here leaves the rest of the
+    start as it is."""
+    if not CURIO_SEED_EXAMPLES:
+        return
+    with app.app_context():
+        try:
+            from utk_curio.backend.app.projects import seed
+
+            seeded = seed.seed_curio()
+            app.logger.info("Seeded %d of Curio's dataflows", seeded.dataflows)
+            if seeded.datasets:
+                app.logger.info("Provisioned %d dataset(s) they use: %s", len(seeded.datasets),
+                                ", ".join(seeded.datasets))
+        except Exception:
+            app.logger.warning("Could not put Curio's dataflows in place on startup", exc_info=True)
+
+
 def _seed_the_shared_guest():
     """The shared guest at a start: its row, its hosted guests' copies
     dropped, its projects read back from the files, the agents every account
-    has, the packages ``--guest-packages`` names, and with ``--with-examples``
-    the examples and their datasets put back. Startup work
+    has, and the packages ``--guest-packages`` names. Startup work
     (``DOES_STARTUP_WORK``)."""
     with app.app_context():
         try:
@@ -48,7 +69,7 @@ def _seed_the_shared_guest():
                 seed_default_agents,
             )
             guest = _shared_guest_user()
-            # The hosted guests' copies go, as their examples are put back.
+            # The hosted guests' copies go, once Curio's dataflows are as they ship.
             from utk_curio.backend.app.projects import visitor_copies
             dropped = visitor_copies.drop_all()
             if dropped:
@@ -56,12 +77,10 @@ def _seed_the_shared_guest():
             n = reconcile_guest_projects(guest)
             if n:
                 app.logger.info("Reconciled %d guest project(s) from filesystem", n)
-            # The agents every account has by default, before the examples are put
-            # back, so each example gets them, and every guest's copy of one too.
+            # The agents every account has by default.
             seed_default_agents(guest)
             # The catalog packages every hosted guest has, put in the account as
             # an add puts them there; what the flag no longer names is taken off.
-            # A failure here leaves the examples to be put back all the same.
             try:
                 from utk_curio.backend.app.packages.service import add_guest_packages
 
@@ -70,22 +89,6 @@ def _seed_the_shared_guest():
                     app.logger.info("Hosted guests have the package(s) %s", ", ".join(given))
             except Exception:
                 app.logger.warning("Could not give hosted guests the --guest-packages packages", exc_info=True)
-            if CURIO_SEED_EXAMPLES:
-                from utk_curio.backend.app.projects.seed import seed_example_projects
-                s = seed_example_projects(guest)
-                app.logger.info("Seeded %d example project(s)", s)
-                # After the projects exist, provision the datasets their
-                # ``dataflow.datasets`` refs declare - the dataset counterpart to
-                # the node-package seeding in ``app/__init__.py``. Without the
-                # store copy the refs still resolve for execution (the hub row wins
-                # the catalog dedupe) but the Data palette has no title, format or
-                # count to show.
-                from utk_curio.backend.app.datasets.seed import seed_example_datasets
-                d = seed_example_datasets(_user_dir_key(guest))
-                if d:
-                    app.logger.info(
-                        "Provisioned %d example dataset(s): %s", len(d), ", ".join(d)
-                    )
         except Exception:
             app.logger.warning("Could not ensure guest user on startup", exc_info=True)
 
@@ -112,6 +115,7 @@ def _keep_published_files_fixed():
 with owner_guard.before_the_others_serve(DOES_STARTUP_WORK):
     app = create_app(startup_work=DOES_STARTUP_WORK)
     if DOES_STARTUP_WORK:
+        _put_curios_dataflows_in_place()
         _seed_the_shared_guest()
         _keep_published_files_fixed()
 

@@ -3,14 +3,15 @@ reads the table, as ``test_run_tables_migration.py`` holds the run tables to
 theirs: the suite builds its schema with ``db.create_all()``, so a column
 forgotten in a migration would fail only on a real deployment.
 
-Six revisions build the table: ``d2e3f4a5b6c7`` created the one a dashboard
-viewer's runs kept their outputs in, ``e3f4a5b6c7d8`` turns it into the one
-every kept run keeps them in, with ``made_by``, starting empty,
+Seven revisions make the table what it is: ``d2e3f4a5b6c7`` created the one a
+dashboard viewer's runs kept their outputs in, ``e3f4a5b6c7d8`` turns it into
+the one every kept run keeps them in, with ``made_by``, starting empty,
 ``a5b6c7d8e9f0`` adds ``media_folders``, the folders of the viewers' steps
 whose files an output's rows may name, ``b6c7d8e9f0a1`` adds ``replaced_at``,
 when a later run of the same step replaced an output, ``e9f0a1b2c3d4`` adds
-``made_from``, what made it, and ``f0a1b2c3d4e5`` adds ``reads``, what the run
-that made it had read.
+``made_from``, what made it, ``f0a1b2c3d4e5`` adds ``reads``, what the run
+that made it had read, and ``a2b3c4d5e6f7`` empties it, as what was kept
+before is in no account's folder.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ MEDIA = "a5b6c7d8e9f0"
 REPLACED = "b6c7d8e9f0a1"
 MADE_FROM = "e9f0a1b2c3d4"
 READS = "f0a1b2c3d4e5"
+EMPTIED = "a2b3c4d5e6f7"
 OLD_TABLE = "dashboard_step_output"
 TABLE = "kept_step_output"
 VERSIONS = Path(__file__).resolve().parents[2] / "migrations" / "versions"
@@ -56,6 +58,7 @@ def _migrated():
     _run(REPLACED, "upgrade", engine)
     _run(MADE_FROM, "upgrade", engine)
     _run(READS, "upgrade", engine)
+    _run(EMPTIED, "upgrade", engine)
     return engine
 
 
@@ -78,6 +81,7 @@ def test_each_follows_the_head_it_was_written_on():
     # The run steps' reads' revision was the head.
     assert _module(MADE_FROM).down_revision == "d8e9f0a1b2c3"
     assert _module(READS).down_revision == MADE_FROM
+    assert _module(EMPTIED).down_revision == READS
 
 
 def test_the_migrations_create_the_models_columns_types_and_nullability():
@@ -191,3 +195,25 @@ def test_the_reads_revision_keeps_every_entry_and_knows_what_none_had_read():
     assert _columns(engine, TABLE)["reads"] == ("TEXT", True)
     with engine.connect() as conn:
         assert conn.execute(sa.text(f"SELECT id, made_from, reads FROM {TABLE}")).all() == [("e1", "m", None)]
+
+
+def test_no_entry_kept_before_the_accounts_folders_stays():
+    """The table is as it was, with no row: a dataflow's owner's, an editor's
+    and a viewer's go alike."""
+    engine = sa.create_engine("sqlite://")
+    for revision in (VIEWERS, KEPT, MEDIA, REPLACED, MADE_FROM, READS):
+        _run(revision, "upgrade", engine)
+    before = _columns(engine, TABLE)
+    with engine.begin() as conn:
+        for n, made_by in enumerate(("owner", "account:2", "viewer")):
+            conn.execute(sa.text(
+                f"INSERT INTO {TABLE} (id, project_id, node_id, step_key, session_id, output, output_path, "
+                f"artifact_ids, size_bytes, made_by, created_at, used_at) VALUES ('e{n}', 'p1', 'n{n}', 'k', "
+                f"'kept-0123', '{{}}', 'a{n}', '[]', 0, '{made_by}', '2026-12-24 00:00:00', '2026-12-24 00:00:00')"
+            ))
+
+    _run(EMPTIED, "upgrade", engine)
+
+    assert _columns(engine, TABLE) == before
+    with engine.connect() as conn:
+        assert conn.execute(sa.text(f"SELECT COUNT(*) FROM {TABLE}")).scalar() == 0

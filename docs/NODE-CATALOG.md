@@ -200,7 +200,7 @@ The function's parameters are read from the module's source; the module is not i
 On a dataflow you were invited to edit, or that you opened with only its link, **Save as package node** and **New node from a Python function** put the package in your own account and leave the dataflow as it is. A message says so:
 
 - For a saved node: *Saved "Depth" to My tools, in your account. The node on this dataflow stays as it is.*
-- For a new node from a function, when you edit the dataflow: *Added "Depth" to My tools, in your account. To use it on this dataflow, press Add to project in the Node Catalog, which asks the owner.* With only the link, it says that the dataflow does not have the package.
+- For a new node from a function, when you edit the dataflow: *Added "Depth" to My tools, in your account. To use it on this dataflow, press Add to project in the Node Catalog, which asks the owner.* With only the link, it says that the dataflow does not have the package, and on one that ships with Curio, to copy the dataflow to your account to use the node on it.
 
 A node there can call functions of a package, or load a model, that the dataflow's owner has and you do not. Its copy needs that package, and holds none of its functions and no weights of the model:
 

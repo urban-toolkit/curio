@@ -114,4 +114,10 @@ describe("the dock's left edge, for the canvas title beside it", () => {
     expect(screen.getByRole("toolbar", { name: "Canvas agents" })).toBeInTheDocument();
     expect(edge()).toBe("");
   });
+
+  it("is not on the page while the dock sits under the message of one of Curio's dataflows, above the title", () => {
+    render(<AgentDock attachments={AGENTS} belowMessage />);
+    expect(screen.getByRole("toolbar", { name: "Canvas agents" })).toHaveClass("dock", "dockBelowMessage");
+    expect(edge()).toBe("");
+  });
 });

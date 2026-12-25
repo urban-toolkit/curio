@@ -58,6 +58,9 @@ class BundlePart:
     meta_json: str | None = None
     # A dict's part: the key it had in the dict, as the store gives it.
     key: str | None = None
+    # The kept session the output it is a part of is read under
+    # (``runs/kept.session_of``).
+    session_id: str | None = None
 
 
 FRAME_KINDS = frozenset({"dataframe", "geodataframe"})
@@ -83,24 +86,28 @@ def _decode_sidecar_text(meta_json: Any) -> str | None:
     return _serialize_parquet_meta(frame_metadata=frame_metadata, encoded_object_columns=encoded)
 
 
-def decode_sidecar_of(path_ref: str) -> str | None:
-    """The ``.decode.json`` the file of the frame artifact *path_ref* carries
-    once saved, from its row (:func:`_decode_sidecar_text`). None for any
-    other name, or a frame with nothing to decode."""
+def decode_sidecar_of(path_ref: str, session_id: str | None) -> str | None:
+    """The ``.decode.json`` the file of the frame artifact *path_ref*, read
+    under *session_id*, carries once saved, from its row
+    (:func:`_decode_sidecar_text`). None for any other name, or a frame with
+    nothing to decode."""
     art_id = _bare_artifact_id(path_ref)
-    row = _artifact_value_row(art_id) if art_id else None
+    row = _artifact_value_row(art_id, session_id) if art_id else None
     if row is None or row[0] not in FRAME_KINDS:
         return None
     return _decode_sidecar_text(row[4])
 
 
 def output_decode_sidecar(source: Path) -> str | None:
-    """The ``.decode.json`` a copy of a live output's file *source*, the
-    store's, carries: for a parquet the one its artifact's row keeps
-    (:func:`decode_sidecar_of`), else the one beside it, if any. Its Install
-    and its publish write it beside their copy."""
+    """The ``.decode.json`` a copy of a live output's file *source*, an
+    account's result's or the store's, carries: for a parquet the one its
+    artifact's row keeps (:func:`decode_sidecar_of`), else the one beside it,
+    if any. Its Install and its publish write it beside their copy."""
+    from utk_curio.sandbox.util import results
+
     return (
-        decode_sidecar_of(source.stem) if source.suffix.lower() == ".parquet" else None
+        decode_sidecar_of(source.stem, results.session_of(source.resolve()))
+        if source.suffix.lower() == ".parquet" else None
     ) or decode_sidecar_beside(source)
 
 
@@ -151,11 +158,11 @@ ID_CONTAINER_KINDS = frozenset({"list_of_ids", "dict_of_ids"})
 BUNDLE_CONTAINERS = {"outputs": "tuple", "list_of_ids": "list", "dict_of_ids": "dict"}
 
 
-def _resolve_artifact_source(art_id: str, kind: str, value_str: str | None) -> Path | None:
+def _resolve_artifact_source(art_id: str, kind: str, value_str: str | None, session_id: str | None) -> Path | None:
     from utk_curio.backend.app.datasets.infrastructure.output_paths import resolve_shared_output_path
 
     mapped = SANDBOX_DATATYPE_TO_FORMAT.get(kind)
-    resolved = resolve_shared_output_path(art_id, data_type=kind if mapped else None)
+    resolved = resolve_shared_output_path(art_id, session_id, data_type=kind if mapped else None)
     if resolved is not None and resolved.is_file():
         return resolved
 
@@ -201,9 +208,9 @@ def _bare_artifact_id(path_ref: str) -> str | None:
     return None if "." in name else name
 
 
-def _artifact_value_row(art_id: str) -> tuple | None:
-    """``(kind, value_int, value_float, value_str, value_json)`` for *art_id*, or
-    ``None`` when the artifact has no row.
+def _artifact_value_row(art_id: str, session_id: str | None) -> tuple | None:
+    """``(kind, value_int, value_float, value_str, value_json)`` for *art_id*,
+    read under *session_id*, or ``None`` when the artifact has no row.
 
     ``None`` is load-bearing. It is the only signal the single-output install
     path has for "this artifact genuinely does not exist" - pruned, or the
@@ -216,7 +223,7 @@ def _artifact_value_row(art_id: str) -> tuple | None:
     has one writer, and this used to be a read-only open that lost to a node
     execution often enough to skip installs silently.
     """
-    return sandbox_artifacts.artifact_row(art_id)
+    return sandbox_artifacts.artifact_row(art_id, session_id)
 
 
 def _row_value(kind: str, row: tuple) -> Any:
@@ -258,14 +265,14 @@ def _row_value_bytes(kind: str, row: tuple) -> bytes:
     return json.dumps(_row_value(kind, row), indent=2, default=str).encode("utf-8")
 
 
-def _serialize_scalar_part(dest: Path, kind: str, art_id: str) -> None:
+def _serialize_scalar_part(dest: Path, kind: str, art_id: str, session_id: str | None) -> None:
     """Write a bundle part's scalar as ``{"value": <scalar>}``.
 
     The envelope stays here: ``bundle.json`` records the part's kind and
     ``_BUNDLE_LOADER_CODE`` unwraps by it, so the shape round-trips. Only the
     single-file path (``_row_value_bytes``) stores the value bare.
     """
-    row = _artifact_value_row(art_id)
+    row = _artifact_value_row(art_id, session_id)
     if row is None:
         dest.write_text(json.dumps({"artifactId": art_id, "kind": kind}), encoding="utf-8")
         return
@@ -273,8 +280,9 @@ def _serialize_scalar_part(dest: Path, kind: str, art_id: str) -> None:
     dest.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")
 
 
-def resolve_output_bundle_parts(parent_art_id: str) -> list[BundlePart]:
-    """Load child artifacts for a multi-part parent id.
+def resolve_output_bundle_parts(parent_art_id: str, session_id: str | None) -> list[BundlePart]:
+    """Load child artifacts for a multi-part parent id, read under
+    *session_id* (``runs/kept.session_of``).
 
     Covers ``outputs`` (a tuple) and the two ``save_to_duckdb`` fallbacks for a
     list/dict that CONTAINS DataFrames: ``list_of_ids`` stores the identical
@@ -282,7 +290,7 @@ def resolve_output_bundle_parts(parent_art_id: str) -> list[BundlePart]:
     All three are multi-part outputs, so all three install as a bundle rather
     than as a scalar JSON stub of opaque artifact ids (#180).
     """
-    parent = sandbox_artifacts.artifact_row(parent_art_id)
+    parent = sandbox_artifacts.artifact_row(parent_art_id, session_id)
     if not parent:
         return []
     parent_kind, parent_json = parent[0], parent[4]
@@ -318,12 +326,12 @@ def resolve_output_bundle_parts(parent_art_id: str) -> list[BundlePart]:
     for index, (child_name, child_id) in enumerate(named_children):
         if not child_id:
             continue
-        child = sandbox_artifacts.artifact_row(str(child_id))
+        child = sandbox_artifacts.artifact_row(str(child_id), session_id)
         if not child:
             continue
         kind = child[0] or "unknown"
         fmt = SANDBOX_DATATYPE_TO_FORMAT.get(kind, "json")
-        src = _resolve_artifact_source(str(child_id), kind, child[3])
+        src = _resolve_artifact_source(str(child_id), kind, child[3], session_id)
         meta_json = child[4] if kind in FRAME_KINDS else None
         parts.append(
             BundlePart(
@@ -335,15 +343,16 @@ def resolve_output_bundle_parts(parent_art_id: str) -> list[BundlePart]:
                 source_path=src,
                 meta_json=meta_json,
                 key=child_name,
+                session_id=session_id,
             )
         )
     return parts
 
 
-def _bundle_container(parent_art_id: str) -> str:
+def _bundle_container(parent_art_id: str, session_id: str | None) -> str:
     """The container the multi-part output *parent_art_id* holds its parts in,
     by its row's kind (``BUNDLE_CONTAINERS``)."""
-    parent = sandbox_artifacts.artifact_row(parent_art_id)
+    parent = sandbox_artifacts.artifact_row(parent_art_id, session_id)
     return BUNDLE_CONTAINERS.get(parent[0] if parent else None, "tuple")
 
 
@@ -579,7 +588,9 @@ def install_computed_bundle_for_node(
                             written.note(_decode_sidecar_path(dest_file))
                             _write_frame_sidecar(dest_file, part.meta_json)
                 elif part.kind in {"int", "float", "bool", "str", "null"}:
-                    write_whole(dest_file, lambda f: _serialize_scalar_part(f, part.kind, part.artifact_id))
+                    write_whole(
+                        dest_file, lambda f: _serialize_scalar_part(f, part.kind, part.artifact_id, part.session_id),
+                    )
                 else:
                     # Best-effort: write placeholder pointing at artifact id.
                     placeholder = json.dumps(
@@ -620,7 +631,8 @@ def install_computed_bundle_for_node(
 
 
 def install_node_output(
-    user_key: str, *, dataflow_id: str | None = None, made_on: str | None = None, **output,
+    user_key: str, *, path_ref: str, session_id: str | None = None, dataflow_id: str | None = None,
+    made_on: str | None = None, **output,
 ) -> Any:
     """Install an output of a node of *dataflow_id* into the store of the
     account *user_key* (:func:`_install_node_output`, which *output* is for),
@@ -629,12 +641,17 @@ def install_node_output(
     the one a Save a copy copies, else *dataflow_id*) are copied into the
     account's, with the collections they came from (``carry.bring``). Files
     that cannot be copied raise ``carry.FilesNotCopied``, the output
-    installed."""
+    installed. *session_id* is the one the output *path_ref* was made in, as
+    the end of its run knows it; without it, the kept session it is found
+    under (``kept.session_of``)."""
     from utk_curio.backend.app.datasets.install import carry, media_records
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.backend.app.runs import kept
 
-    result = _install_node_output(user_key, dataflow_id=dataflow_id, **output)
+    result = _install_node_output(
+        user_key, path_ref=path_ref, session_id=session_id or kept.session_of(path_ref), dataflow_id=dataflow_id,
+        **output,
+    )
     if result is None or not (made_on or dataflow_id):
         return result
     folders = media_records.folders_of_data_file(result.dest / result.manifest.data_file)
@@ -652,6 +669,7 @@ def _install_node_output(
     node_id: str,
     path_ref: str,
     data_type: str | None,
+    session_id: str | None,
     node_name: str | None = None,
     dataflow_id: str | None = None,
     node_type: str | None = None,
@@ -659,7 +677,8 @@ def _install_node_output(
     upstream_inputs: list[dict] | None = None,
     owe_count: bool = False,
 ) -> Any:
-    """Install a single file or multi-part ``outputs`` bundle from shared storage.
+    """Install a single file or multi-part ``outputs`` bundle from where the
+    output *path_ref* is kept, read under *session_id*.
 
     *node_name* (the producing node's canvas display name) becomes the dataset
     title when provided; otherwise the installer derives a title from the
@@ -674,7 +693,7 @@ def _install_node_output(
 
     dtype = (data_type or "").strip().lower()
     if dtype == "outputs":
-        parts = resolve_output_bundle_parts(path_ref)
+        parts = resolve_output_bundle_parts(path_ref, session_id)
         if not parts:
             return None
         return install_computed_bundle_for_node(
@@ -688,10 +707,10 @@ def _install_node_output(
             upstream_inputs=upstream_inputs,
             title=node_name,
             # By the row's kind: *data_type* is client-supplied.
-            container=_bundle_container(path_ref),
+            container=_bundle_container(path_ref, session_id),
         )
 
-    src = resolve_shared_output_path(path_ref, data_type=data_type)
+    src = resolve_shared_output_path(path_ref, session_id, data_type=data_type)
 
     file_bytes: bytes | None = None
     source_path: Path | None = None
@@ -711,7 +730,7 @@ def _install_node_output(
         # reports ``list``/``dict`` for the ``*_of_ids`` fallbacks (detect_kind
         # has no such kinds) and *data_type* is client-supplied anyway.
         art_id = _bare_artifact_id(path_ref)
-        row = _artifact_value_row(art_id) if art_id else None
+        row = _artifact_value_row(art_id, session_id) if art_id else None
         if row is None:
             # No row at all: the artifact really is gone (pruned, sandbox
             # restarted, or the ref was never an artifact id). Keep returning
@@ -721,7 +740,7 @@ def _install_node_output(
         if kind in BUNDLE_CONTAINERS:
             # A tuple too, by its row's kind, for a caller that names no
             # data type (a live output installed from the Data Catalog).
-            parts = resolve_output_bundle_parts(art_id)
+            parts = resolve_output_bundle_parts(art_id, session_id)
             if not parts:
                 return None  # children pruned - a genuine failure
             return install_computed_bundle_for_node(
@@ -763,7 +782,7 @@ def _install_node_output(
         store_name = src.name if src.suffix else path_ref
         art_id = _bare_artifact_id(path_ref)
         if src.suffix == ".parquet" and art_id:
-            row = _artifact_value_row(art_id)
+            row = _artifact_value_row(art_id, session_id)
             if row is None:
                 return None  # the row is gone with what decodes the file
             if row[0] in FRAME_KINDS:

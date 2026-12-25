@@ -9,7 +9,9 @@
  * - a run already going in the source is waited out, then the context runs
  *   itself, as the canvas's play starts again (`runStarts.ts`), in at most
  *   three starts;
- * - a run that ends with the output still unsaved adds nothing.
+ * - a run that ends with the output still unsaved adds nothing;
+ * - one of Curio's dataflows gets no run: its plan says what is missing and
+ *   lists nothing to run.
  */
 import { act, renderHook } from "@testing-library/react";
 
@@ -293,6 +295,22 @@ it("a run that ends with the context still unsaved adds nothing", async () => {
   expect(runs.start).toHaveBeenCalledTimes(1);
   expect(catalog.copyInto).not.toHaveBeenCalled();
   expect(errors()).toEqual([expect.stringContaining("Buildings")]);
+});
+
+it("a scenario of one of Curio's dataflows starts no run there: the drop shows the server's reason and copies nothing", async () => {
+  // No account runs Curio's dataflows on the server, so the plan lists
+  // nothing to run and says what to do instead (scenario_catalog/service.py).
+  const reason = '"Shadow" reads Buildings, which has no saved output in Chicago Loop shadow with towers removed or edited, '
+    + "one of Curio's dataflows: copy that dataflow to your account and run the scenario there, then drag it again.";
+  catalog.getCopyPlan.mockResolvedValue({ ...READY, problems: [reason] });
+
+  const dropped = await drop();
+
+  expect(dropped).toBeNull();
+  expect(runs.start).not.toHaveBeenCalled();
+  expect(catalog.getCopyPlan).toHaveBeenCalledTimes(1);
+  expect(catalog.copyInto).not.toHaveBeenCalled();
+  expect(errors()).toEqual([reason]);
 });
 
 it("a plan with nothing to run copies at once, as before", async () => {

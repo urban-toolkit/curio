@@ -77,8 +77,10 @@ def auto_install_node_output(
     dataflow_id: str | None = None,
     node_name: str | None = None,
     node_type: str | None = None,
+    session_id: str | None = None,
 ) -> dict[str, Any]:
     """Copy a node execution artifact into ``computed.<node_id>@1/`` when possible.
+    *session_id* is the one its run made it in (``bundle.install_node_output``).
 
     Persists the node's output as a computed dataset in the per-project/user
     store (not the public Data Catalog), matching the project-save installer
@@ -186,6 +188,7 @@ def auto_install_node_output(
             user_key,
             node_id=node_id,
             path_ref=str(path_ref),
+            session_id=session_id,
             data_type=data_type,
             node_name=clean_node_name,
             dataflow_id=dataflow_id,

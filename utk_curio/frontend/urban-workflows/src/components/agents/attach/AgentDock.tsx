@@ -75,17 +75,21 @@ export const AgentDock: React.FC<{
   onDetach?: (attachmentId: string) => void;
   /** A read-only canvas: the dock sits under its banner. */
   belowBanner?: boolean;
+  /** One of Curio's dataflows: the dock sits under its message, above the title. */
+  belowMessage?: boolean;
 }> = ({
   attachments = NO_AGENTS,
   selectedId = null,
   onSelect = noop,
   onDetach = noop,
   belowBanner = false,
+  belowMessage = false,
 }) => {
   const here = usePeopleHere();
   const [dock, setDock] = useState<HTMLDivElement | null>(null);
-  // Under a read-only canvas's banner the dock is below the title's row.
-  usePublishedLeftEdge(dock, !belowBanner);
+  // Under a read-only canvas's banner the dock is below the title's row, and
+  // under the message of one of Curio's dataflows it is above it.
+  usePublishedLeftEdge(dock, !belowBanner && !belowMessage);
   if (attachments.length === 0 && here.people.length === 0) return null;
   // A canvas agent at work is its chip among the canvas agents, shown at
   // work, never a second one in the row.
@@ -100,7 +104,7 @@ export const AgentDock: React.FC<{
   return (
     <div
       ref={setDock}
-      className={clsx(styles.dock, belowBanner && styles.dockBelowBanner)}
+      className={clsx(styles.dock, belowBanner && styles.dockBelowBanner, belowMessage && styles.dockBelowMessage)}
       role="toolbar"
       aria-label="Canvas agents"
     >

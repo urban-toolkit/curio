@@ -105,7 +105,7 @@ def test_an_install_of_compressed_json_that_cannot_be_read_is_refused_in_words(a
         damage(stored_artifact_file(art_id))
     else:
         art_id = store_sandbox_artifact((VALUE, 1), node_id="py-1")
-        damage(resolve_output_bundle_parts(art_id)[0].source_path)
+        damage(resolve_output_bundle_parts(art_id, None)[0].source_path)
 
     raised = _raised(lambda: _install(art_id, "dict" if shape == "an_output" else "outputs"))
 
@@ -235,7 +235,7 @@ def test_a_zip_of_an_outputs_part_whose_compressed_json_cannot_be_read_is_refuse
     monkeypatch.setenv("CURIO_ISOLATION", "off")
     token = user_and_token[1]
     art_id = save_to_duckdb((VALUE, 1), node_id="n", session_id=token)
-    damage(resolve_output_bundle_parts(art_id)[0].source_path)
+    damage(resolve_output_bundle_parts(art_id, token)[0].source_path)
 
     resp = client.get(
         "/api/datasets/computed.n/download", headers=auth_headers(token),

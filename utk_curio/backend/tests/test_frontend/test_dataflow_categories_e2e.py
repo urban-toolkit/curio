@@ -17,6 +17,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .utils import (
+    own_copy_of_a_shipped_dataflow,
     project_card,
     save_dataflow,
     signup_e2e_user,
@@ -79,8 +80,10 @@ def test_the_rail_lists_the_tests(app_frontend: "FrontendPage", frontend_server:
 
 
 def test_a_category_set_on_the_canvas_reaches_the_rail(
-    app_frontend: "FrontendPage", frontend_server: str, page
+    app_frontend: "FrontendPage", frontend_server: str, current_server: str, page
 ):
+    """The shipped dataflow, Curio's, shows its categories on the canvas. The
+    account sets one of its own on its copy, and the rail lists the copy."""
     _sign_up(page, frontend_server)
 
     project_card(page, FIXTURE).first.dblclick()
@@ -93,6 +96,15 @@ def test_a_category_set_on_the_canvas_reaches_the_rail(
     expect(chips.get_by_role("button", name="Remove Autark")).to_have_count(0)
     # Set in the shipped file.
     expect(chips.get_by_text("Seattle", exact=True)).to_be_visible()
+
+    token = next(c["value"] for c in page.context.cookies() if c["name"] == "session_token")
+    copy = own_copy_of_a_shipped_dataflow(current_server, token, FIXTURE)
+    page.goto(f"{frontend_server}/dataflow/{copy}")
+    # The copy has what its nodes and its file say, and is none of the shipped tests.
+    expect(chips.get_by_text("Autark", exact=True)).to_be_visible(timeout=30000)
+    expect(chips.get_by_role("button", name="Remove Autark")).to_have_count(0)
+    expect(chips.get_by_role("button", name="Remove Seattle")).to_be_visible()
+    expect(chips.get_by_text("Tests", exact=True)).to_have_count(0)
 
     topic = f"Topic {uuid.uuid4().hex[:6]}"
     chips.get_by_role("button", name="+ Category").click()

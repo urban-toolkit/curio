@@ -21,6 +21,12 @@
   top: calc(var(--curio-top-bar-height) + 48px);
 }
 
+/* The dock under the message of one of Curio's dataflows, taller by its button
+   (`.curiosMessage`), and above the dataflow's title. */
+.dockBelowMessage {
+  top: calc(var(--curio-top-bar-height) + 58px);
+}
+
 /* Avatar chips are the shared AgentAvatarBadge; the chat panel's styles live
    in AgentChatPanel.module.css (concept-aligned visual system). */
 

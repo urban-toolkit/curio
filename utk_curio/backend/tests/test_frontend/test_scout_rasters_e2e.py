@@ -40,8 +40,8 @@ from .utils import (
     assert_autark_map_drawn,
     play_node,
     require_owner_view,
-    sandbox_auth_header,
     sandbox_base_url,
+    sandbox_read_headers,
     stub_login_and_enter_workflow,
     wait_for_node_done,
 )
@@ -106,7 +106,8 @@ def _height_raster(page, node_id: str):
     artifact = page.evaluate(_OUTPUT_ARTIFACT_JS, node_id)
     assert artifact, "Rasterize Buildings shows no saved output"
     reply = requests.get(
-        f"{sandbox_base_url()}/raster", params={"fileName": artifact}, headers=sandbox_auth_header(), timeout=120,
+        f"{sandbox_base_url()}/raster", params={"fileName": artifact}, headers=sandbox_read_headers(artifact),
+        timeout=120,
     )
     assert reply.ok, f"/raster {artifact} -> {reply.status_code}: {reply.text[:500]}"
     meta = json.loads(reply.headers["X-Curio-Raster"])

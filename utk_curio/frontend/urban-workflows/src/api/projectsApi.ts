@@ -1,5 +1,5 @@
 import { apiFetch } from "../utils/authApi";
-import type { DataflowCategories, HandCategories } from "../utils/dataflowCategories";
+import type { DataflowCategories, DataflowOwner, HandCategories } from "../utils/dataflowCategories";
 import type { Scenario } from "../utils/scenarios/scenarioModel";
 
 export interface OutputRef {
@@ -53,10 +53,9 @@ export interface ProjectSummary {
   created_at: string;
   updated_at: string;
   graph_preview?: GraphPreview | null;
-  /** Seeded from ``docs/examples/``. Curio put it there, so Delete is not
-   *  offered for it - see `projectActions`. Absent on older responses, which
-   *  read as "not an example" and leave the actions as they were. */
-  is_example?: boolean;
+  /** Whose the dataflow is, in the listing: Curio's, which every account
+   *  opens and copies, or the account's own (`projectActions`). */
+  owner?: DataflowOwner;
   /** Source, automatic and hand-set categories - see `utils/dataflowCategories`. */
   categories?: DataflowCategories;
   /** The dataflow's scenarios (#662), as `projects/scenarios.py` lists them.
@@ -97,6 +96,9 @@ export interface SaveBody {
    *  one that dataflow saved gets that saved output, whichever account owns
    *  it, copied from its owner's Data Catalog. */
   copy_of?: string;
+  /** With `copy_of`, the results this page shows as up to date, whatever
+   *  their nodes save: the copy gets those the page computed itself too. */
+  results?: OutputRef[];
 }
 
 export interface UpdateBody {
@@ -172,6 +174,10 @@ export interface LoadResponse {
    *  from then on (`utils/requestHeaders.ts`). Null or absent for anyone
    *  else, and on the link's read (`getShared`). */
   copy_id?: string | null;
+  /** `curio` for one of Curio's dataflows, which a hosted guest opens as its
+   *  own (`get`) and an account from its link (`getShared`); absent for any
+   *  other. */
+  owner?: DataflowOwner;
 }
 
 export interface ListParams {
@@ -269,9 +275,19 @@ export const projectsApi = {
     });
   },
 
+  /** A copy of the dataflow in the account: of its own, or of one of Curio's. */
   duplicate(id: string): Promise<ProjectDetail> {
     return apiFetch<ProjectDetail>(`/api/projects/${id}/duplicate`, {
       method: "POST",
+    });
+  },
+
+  /** Copy into the account the own copy a hosted guest worked on of *id*, one
+   *  of Curio's, with its results: the guest's whose sign-in *guestToken* is. */
+  keepGuestCopy(id: string, guestToken: string): Promise<ProjectDetail> {
+    return apiFetch<ProjectDetail>(`/api/projects/${id}/keep-guest-copy`, {
+      method: "POST",
+      body: JSON.stringify({ guest_token: guestToken }),
     });
   },
 };

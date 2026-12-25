@@ -1551,12 +1551,12 @@ def _scenario_sources(sources: list[dict]) -> dict[tuple[str, str], dict]:
     and that scenario's names as they are now, ``{"project", "scenario"}``;
     ``{"project", "status": "scenario-gone"}`` when the project no longer holds
     the scenario; ``{"status": "project-gone"}`` when the project is gone or is
-    none of the account's.
+    neither the account's nor Curio's.
 
     Reads only the projects *sources* name, each once, as the signed-in
-    account owns them (``owned_project``). dataflow.read runs on every turn, so
-    with no source nothing is read, not even the request's account; with no
-    signed-in account no source is named."""
+    account's catalog lists them (``listed_project``). dataflow.read runs on
+    every turn, so with no source nothing is read, not even the request's
+    account; with no signed-in account no source is named."""
     if not sources:
         return {}
     user = _request_user()
@@ -1571,7 +1571,7 @@ def _scenario_sources(sources: list[dict]) -> dict[tuple[str, str], dict]:
         project_id, scenario_id = source["project"], source["scenario"]
         if project_id not in held:
             try:
-                row, spec, _is_example = scenario_projects.owned_project(user, project_id)
+                row, spec, _is_example = scenario_projects.listed_project(user, project_id)
             except scenario_projects.ProjectNotFound:
                 held[project_id] = None
             else:

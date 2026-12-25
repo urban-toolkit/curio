@@ -1,4 +1,4 @@
-"""Seeding an account's examples waits for the database instead of failing.
+"""Putting Curio's dataflows in place waits for the database instead of failing.
 
 Each example was seeded in its own SAVEPOINT. With the driver's legacy
 transaction control the SAVEPOINT opened the transaction, and the reads in it
@@ -6,11 +6,13 @@ fixed the connection's snapshot before its ``INSERT``. SQLite refuses such a
 write at once, without calling the busy handler, while another connection
 holds the write lock or has committed since that snapshot. ``ROLLBACK TO
 SAVEPOINT`` kept the snapshot, so every later example failed too ("Failed to
-seed example"). Nothing kept two requests for one account from seeding at
-once either.
+seed example").
 
-The interleavings are forced with events, every connection's busy timeout is
-squeezed to 2 s, and the database is a file, as on a server (``file_db_app``).
+Curio's own account has the one set of them (``projects/seed.py``), which a
+start puts in place, where each account was given its own at sign-up and in a
+listing. The interleavings are forced with events, every connection's busy
+timeout is squeezed to 2 s, and the database is a file, as on a server
+(``file_db_app``).
 """
 from __future__ import annotations
 
@@ -25,9 +27,9 @@ from collections import Counter
 import pytest
 from sqlalchemy import event
 
-from utk_curio.backend.app.common import file_locks
 from utk_curio.backend.app.projects import seed, storage
 from utk_curio.backend.extensions import db
+from utk_curio.backend.tests._support.curio_account import curio_account
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 from utk_curio.backend.tests.test_datasets.test_save_lock_order import (  # noqa: F401
     HOLD_SECONDS,
@@ -40,8 +42,7 @@ from utk_curio.backend.tests.test_datasets.test_save_lock_order import (  # noqa
 
 TOKEN = "seed-waits-token"
 SEED_LOGGER = "utk_curio.backend.app.projects.seed"
-# How long the second caller waits, at the seeding lock or on the database,
-# before the held one goes on.
+# How long the second caller waits on the database before the held one goes on.
 WAIT_SECONDS = 0.2
 # What asks SQLite for its write lock: a ``BEGIN IMMEDIATE``, or a project row's
 # ``INSERT`` in a transaction that has not taken the lock yet.
@@ -57,8 +58,14 @@ def examples_enabled(monkeypatch):
 
 
 @pytest.fixture()
-def user_id(file_db_app):
-    """Erin, a new account with no examples yet, and her session token."""
+def curios_id(file_db_app):
+    """Curio's account, with no dataflows yet."""
+    return curio_account().id
+
+
+@pytest.fixture()
+def erin(file_db_app):
+    """Erin, an account, and her session token."""
     from utk_curio.backend.app.users.models import User, UserSession
 
     user = User(username="erin", name="Erin", email="erin@test.com")
@@ -94,26 +101,23 @@ def _save(application, project_id: str):
     )
 
 
-def _example_ids(user_id: int) -> list:
-    """The ids of every example the account should have, sorted."""
-    from utk_curio.backend.app.users.models import User
-
-    user = db.session.get(User, user_id)
-    ids = sorted(seed._example_id(entry.key, user) for entry in seed.shipped_dataflows())
+def _example_ids() -> list:
+    """The ids of every example Curio's account should have, sorted."""
+    ids = sorted(seed._example_id(entry.key) for entry in seed.shipped_dataflows())
     assert ids, "no shipped dataflows to seed"
     return ids
 
 
-def _seed_and_list(application, user_id: int) -> tuple:
-    """A first listing: seed the account's examples, then list its projects.
-    Returns how many examples it seeded and the example ids it lists."""
+def _seed_and_list(application, curios_id: int) -> tuple:
+    """Put Curio's dataflows in place, then list them as Curio's gallery does.
+    Returns how many it wrote and the example ids it lists."""
     from utk_curio.backend.app.projects import services
     from utk_curio.backend.app.users.models import User
 
     with application.app_context():
-        user = db.session.get(User, user_id)
-        seeded = seed.ensure_user_examples_seeded(user)
-        listed = sorted(s.id for s in services.list_projects(user) if s.is_example)
+        curio = db.session.get(User, curios_id)
+        seeded = seed.seed_example_projects(curio)
+        listed = sorted(s.id for s in services.list_projects(curio) if s.owner == "curio")
         return seeded, listed
 
 
@@ -150,21 +154,6 @@ def _signal_at_write_lock(signal: threading.Event, thread_name: str):
         event.remove(engine, "before_cursor_execute", observe)
 
 
-def _signal_at_seed_lock(monkeypatch, signal: threading.Event, thread_name: str) -> None:
-    """Set *signal* when *thread_name* asks for the account's seeding lock."""
-    real = file_locks.exclusive_lock
-
-    @contextlib.contextmanager
-    def observed(*args, **kwargs):
-        if threading.current_thread().name == thread_name:
-            signal.set()
-        with real(*args, **kwargs):
-            yield
-
-    # ``raising=False``: before the fix the seeder took no lock to observe.
-    monkeypatch.setattr(seed, "exclusive_lock", observed, raising=False)
-
-
 def _seed_errors(caplog) -> list:
     return [
         f"{record.getMessage()}: {record.exc_info[1] if record.exc_info else ''}"
@@ -173,19 +162,19 @@ def _seed_errors(caplog) -> list:
     ]
 
 
-def _not_seeded_once(user_id: int, example_ids: list) -> dict:
+def _not_seeded_once(curios_id: int, example_ids: list) -> dict:
     """Each example whose row count or spec write count is not 1, with both."""
     from utk_curio.backend.app.projects.models import Project
 
-    rows = Counter(row.id for row in Project.query.filter_by(user_id=user_id).all())
+    rows = Counter(row.id for row in Project.query.filter_by(user_id=curios_id).all())
     counts = {
-        project_id: (rows[project_id], storage.spec_revision(str(user_id), project_id))
+        project_id: (rows[project_id], storage.spec_revision(str(curios_id), project_id))
         for project_id in example_ids
     }
     return {project_id: count for project_id, count in counts.items() if count != (1, 1)}
 
 
-def _without_the_default_agents(user_id: int, example_ids: list) -> dict:
+def _without_the_default_agents(curios_id: int, example_ids: list) -> dict:
     """Each example whose agents are not the ones every account has by
     default, with the agents it has."""
     from utk_curio.backend.app.agents.repositories import project_agents
@@ -193,80 +182,77 @@ def _without_the_default_agents(user_id: int, example_ids: list) -> dict:
 
     wanted = sorted(default_agent_coords())
     held = {
-        project_id: project_agents.project_agents(storage.read_spec(str(user_id), project_id))
+        project_id: project_agents.project_agents(storage.read_spec(str(curios_id), project_id))
         for project_id in example_ids
     }
     return {project_id: agents for project_id, agents in held.items() if agents != wanted}
 
 
-def test_two_first_listings_seed_the_examples_once(
-    file_db_app, user_id, squeezed_busy_timeout, monkeypatch, caplog,
+def test_two_walks_at_once_write_the_examples_once(
+    file_db_app, curios_id, squeezed_busy_timeout, monkeypatch, caplog,
 ):
-    """Two requests list a new account's projects at once, as the Scenario
-    Catalog's two requests do when it opens. The first is held while it writes
-    its first example. The second must wait for it, then list every example,
-    rather than fail every write at once and list none."""
+    """Two walks put Curio's dataflows in place at once. The first is held
+    while it writes its first example. The second must wait for it, then find
+    every example in place and list it, rather than fail every write at once
+    and list none."""
     caplog.set_level(logging.WARNING, logger=SEED_LOGGER)
-    examples = _example_ids(user_id)
-    reached, release = _hold_at_first_spec_write(monkeypatch, "first listing")
+    examples = _example_ids()
+    reached, release = _hold_at_first_spec_write(monkeypatch, "first walk")
     in_position = threading.Event()
-    _signal_at_seed_lock(monkeypatch, in_position, "second listing")
 
     threads: list = []
-    with _signal_at_write_lock(in_position, "second listing"):
+    with _signal_at_write_lock(in_position, "second walk"):
         try:
-            first = _start(threads, "first listing", lambda: _seed_and_list(file_db_app, user_id))
-            assert reached.wait(STEP_SECONDS), "the first listing never wrote its first example"
-            second = _start(threads, "second listing", lambda: _seed_and_list(file_db_app, user_id))
-            assert in_position.wait(STEP_SECONDS), (
-                "the second listing asked for neither the seeding lock nor the write lock"
-            )
+            first = _start(threads, "first walk", lambda: _seed_and_list(file_db_app, curios_id))
+            assert reached.wait(STEP_SECONDS), "the first walk never wrote its first example"
+            second = _start(threads, "second walk", lambda: _seed_and_list(file_db_app, curios_id))
+            assert in_position.wait(STEP_SECONDS), "the second walk never asked for the write lock"
             time.sleep(WAIT_SECONDS)
         finally:
             released_at = _release_and_join(threads, release)
 
     errors = _seed_errors(caplog)
     assert not errors, f"{len(errors)} seeding errors, the first: {errors[:3]}"
-    _assert_finished_in_time({"first listing": first, "second listing": second}, released_at)
-    for name, outcome in (("first listing", first), ("second listing", second)):
+    _assert_finished_in_time({"first walk": first, "second walk": second}, released_at)
+    for name, outcome in (("first walk", first), ("second walk", second)):
         listed = outcome["value"][1]
         assert listed == examples, f"the {name} listed {len(listed)} of {len(examples)} examples"
     assert sorted([first["value"][0], second["value"][0]]) == [0, len(examples)]
-    assert second["done_at"] > released_at, "the second listing did not wait for the first"
-    assert _not_seeded_once(user_id, examples) == {}
-    assert _without_the_default_agents(user_id, examples) == {}
+    assert second["done_at"] > released_at, "the second walk did not wait for the first"
+    assert _not_seeded_once(curios_id, examples) == {}
+    assert _without_the_default_agents(curios_id, examples) == {}
 
 
-def test_a_first_listing_during_a_save_waits_for_the_database(
-    file_db_app, user_id, squeezed_busy_timeout, monkeypatch, caplog,
+def test_a_walk_during_a_save_waits_for_the_database(
+    file_db_app, curios_id, erin, squeezed_busy_timeout, monkeypatch, caplog,
 ):
-    """A new account's first listing seeds its examples while a save of one of
-    its projects holds SQLite's write lock. The seeding must wait for the save
-    rather than fail every example at once: the marker then still listed every
-    example, so the account never got them."""
+    """Curio's dataflows are put in place while a save of an account's project
+    holds SQLite's write lock. The walk must wait for the save rather than
+    fail every example at once: no account's gallery would list any until the
+    next start."""
     caplog.set_level(logging.WARNING, logger=SEED_LOGGER)
-    examples = _example_ids(user_id)
+    examples = _example_ids()
     project_id = _create_project(file_db_app)
     reached, release = _hold_at_first_spec_write(monkeypatch, "save")
     asked = threading.Event()
 
     threads: list = []
-    with _signal_at_write_lock(asked, "listing"):
+    with _signal_at_write_lock(asked, "walk"):
         try:
             save = _start(threads, "save", lambda: _save(file_db_app, project_id))
             assert reached.wait(STEP_SECONDS), "the save never wrote its project's row"
-            listing = _start(threads, "listing", lambda: _seed_and_list(file_db_app, user_id))
-            assert asked.wait(STEP_SECONDS), "the listing never asked for the write lock"
+            walk = _start(threads, "walk", lambda: _seed_and_list(file_db_app, curios_id))
+            assert asked.wait(STEP_SECONDS), "the walk never asked for the write lock"
             time.sleep(WAIT_SECONDS)
         finally:
             released_at = _release_and_join(threads, release)
 
     errors = _seed_errors(caplog)
     assert not errors, f"{len(errors)} seeding errors, the first: {errors[:3]}"
-    _assert_finished_in_time({"save": save, "listing": listing}, released_at)
+    _assert_finished_in_time({"save": save, "walk": walk}, released_at)
     assert save["value"].status_code == 200, save["value"].get_data(as_text=True)
-    assert listing["value"] == (len(examples), examples)
-    # A later listing seeds nothing more and still shows every example.
-    assert _seed_and_list(file_db_app, user_id) == (0, examples)
-    assert _not_seeded_once(user_id, examples) == {}
-    assert _without_the_default_agents(user_id, examples) == {}
+    assert walk["value"] == (len(examples), examples)
+    # A later walk writes nothing more and still shows every example.
+    assert _seed_and_list(file_db_app, curios_id) == (0, examples)
+    assert _not_seeded_once(curios_id, examples) == {}
+    assert _without_the_default_agents(curios_id, examples) == {}

@@ -2,7 +2,8 @@
  * What a dataflow is about: the categories the Projects rail filters by and
  * the canvas title chips show. The backend computes them
  * (`backend/app/projects/categories.py`); this module only labels, merges and
- * counts them.
+ * counts them. The rail filters by whose a dataflow is too, which the listing
+ * says beside its categories (`owner`).
  *
  * - `source` says where it came from - a use case, an example or a test Curio
  *   ships - and is absent for the account's own dataflows.
@@ -12,6 +13,9 @@
  */
 
 export type CategorySource = "use_case" | "example" | "test";
+
+/** Whose a listed dataflow is: Curio's, which ships it, or the account's that asks. */
+export type DataflowOwner = "curio" | "you";
 
 export type HandSection = "tags" | "city" | "topic" | "complexity";
 
@@ -45,11 +49,13 @@ export const SOURCE_LABELS: Record<CategorySource, string> = {
 };
 
 const SOURCE_ORDER: CategorySource[] = ["use_case", "example", "test"];
+const OWNER_ORDER: DataflowOwner[] = ["curio", "you"];
 
 export const COMPLEXITY_LEVELS = ["Beginner", "Intermediate", "Advanced"];
 
-/** The rail's labelled sections, after the unlabelled All / Yours pair. */
-export const FACET_SECTIONS: { key: Exclude<FacetKey, "owner">; label: string }[] = [
+/** The rail's labelled sections, after All dataflows. */
+export const FACET_SECTIONS: { key: FacetKey; label: string }[] = [
+  { key: "owner", label: "By user" },
   { key: "source", label: "By source" },
   { key: "tags", label: "Tags" },
   { key: "data_type", label: "Data type" },
@@ -70,8 +76,6 @@ export const HAND_SECTIONS: { key: HandSection; label: string }[] = [
 export const SINGLE_VALUE_SECTIONS: ReadonlySet<HandSection> = new Set(["complexity"]);
 
 export const MAX_CATEGORY_LENGTH = 40;
-
-export const OWNER_YOURS = "yours";
 
 function unique(values: string[]): string[] {
   const seen = new Set<string>();
@@ -116,12 +120,13 @@ export function removeHandCategory(
   return copy;
 }
 
+/** The sections a dataflow's categories fill: all but whose it is. */
+type CategoryKey = Exclude<FacetKey, "owner">;
+
 /** The values one dataflow has in `key`, labelled for display. */
-export function facetValues(categories: DataflowCategories | undefined, key: FacetKey): string[] {
+export function facetValues(categories: DataflowCategories | undefined, key: CategoryKey): string[] {
   const c = categories ?? {};
   switch (key) {
-    case "owner":
-      return c.source ? [] : [OWNER_YOURS];
     case "source":
       return c.source ? [SOURCE_LABELS[c.source]] : [];
     case "tags":
@@ -135,7 +140,7 @@ export function facetValues(categories: DataflowCategories | undefined, key: Fac
 
 /** Every category label a dataflow carries, for search. */
 export function allCategoryValues(categories: DataflowCategories | undefined): string[] {
-  const keys: FacetKey[] = ["source", "tags", "data_type", "city", "topic", "complexity"];
+  const keys: CategoryKey[] = ["source", "tags", "data_type", "city", "topic", "complexity"];
   return keys.flatMap((key) => facetValues(categories, key));
 }
 
@@ -145,15 +150,24 @@ interface HasCategories {
   categories?: DataflowCategories;
 }
 
+interface Listed extends HasCategories {
+  /** Whose it is, the account's when the answer does not say. */
+  owner?: DataflowOwner;
+}
+
+/** What `item` has in `key`, a section of the rail. */
+function valuesIn(item: Listed, key: FacetKey): string[] {
+  return key === "owner" ? [item.owner ?? "you"] : facetValues(item.categories, key);
+}
+
 /** Whether `item` has the selected value in every section that has one. */
 export function matchesSelection(
-  item: HasCategories,
+  item: Listed,
   selection: FacetSelection,
   except?: FacetKey,
 ): boolean {
   return (Object.entries(selection) as [FacetKey, string | undefined][]).every(
-    ([key, wanted]) =>
-      key === except || !wanted || facetValues(item.categories, key).includes(wanted),
+    ([key, wanted]) => key === except || !wanted || valuesIn(item, key).includes(wanted),
   );
 }
 
@@ -163,6 +177,7 @@ export interface FacetEntry {
 }
 
 function orderFor(key: FacetKey): string[] | null {
+  if (key === "owner") return OWNER_ORDER;
   if (key === "source") return SOURCE_ORDER.map((s) => SOURCE_LABELS[s]);
   if (key === "complexity") return COMPLEXITY_LEVELS;
   return null;
@@ -174,9 +189,10 @@ function orderFor(key: FacetKey): string[] | null {
  * Counts follow the OTHER sections' selections, so a number always says how
  * many cards clicking it would leave - the same way the Node Catalog's
  * category counts follow its status filter. Entries with no dataflow are left
- * out. Source and complexity keep their natural order; the rest sort by count.
+ * out. Owner, source and complexity keep their natural order; the rest sort by
+ * count.
  */
-export function facetEntries<T extends HasCategories>(
+export function facetEntries<T extends Listed>(
   items: T[],
   key: FacetKey,
   selection: FacetSelection,
@@ -184,7 +200,7 @@ export function facetEntries<T extends HasCategories>(
   const counts = new Map<string, number>();
   for (const item of items) {
     if (!matchesSelection(item, selection, key)) continue;
-    for (const value of facetValues(item.categories, key)) {
+    for (const value of valuesIn(item, key)) {
       counts.set(value, (counts.get(value) ?? 0) + 1);
     }
   }

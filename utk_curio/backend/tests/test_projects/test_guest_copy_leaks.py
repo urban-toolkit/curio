@@ -2,13 +2,13 @@
 (``projects/visitor_copies.py``).
 
 Every hosted guest (a guest on a Curio started with ``--deploy``) signs in to
-the one shared guest account, which owns the shipped examples. Its agents
-already work on a copy of the example of its own; so do its plays, its Data
-Catalog Add and Remove, and its rename of the dataflow. These tests sign two
-visitors, A and B, in to that account, as two browsers do, and have A act on
-an example. A sees what A did; B opens the example as it ships; and the
-example's spec and manifest on disk, and the account's dataset store, are
-byte for byte what they were.
+the one shared guest account and opens the shipped examples, which Curio's own
+account owns. Its agents already work on a copy of the example of its own; so
+do its plays, its Data Catalog Add and Remove, and its rename of the dataflow.
+These tests sign two visitors, A and B, in to that account, as two browsers
+do, and have A act on an example. A sees what A did; B opens the example as it
+ships; and the example's spec and manifest on disk, and the dataset stores of
+the guests' account and of Curio's, are byte for byte what they were.
 
 The sandbox is a fake: each node's run answers an artifact the store holds for
 that node, written beforehand as a run writes it, so a run's output can be
@@ -28,6 +28,7 @@ from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.app.runs.models import KeptStepOutput
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN, curios_dataflow, hosted_guests
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
     auth_headers,
     store_sandbox_artifact,
@@ -132,31 +133,19 @@ def _node(node: str) -> dict:
 
 @pytest.fixture()
 def example(client, db, monkeypatch):
-    """An example the shared guest owns, a to b, saved as the local guest
-    saves one, with sign-in off. The visitors come with it on, as on a Curio
-    started with ``--deploy``, and each opens it once, as their canvases do,
-    before anything is measured."""
-    from utk_curio.backend.app.users.models import User, UserSession
-
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest",
-                 email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR_A))
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR_B))
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    created = client.post("/api/projects", data=json.dumps({
+    """An example Curio's account owns, a to b. The visitors come with sign-in
+    on, as on a Curio started with ``--deploy``, and each opens it once, as
+    their canvases do, before anything is measured."""
+    hosted_guests(VISITOR_A, VISITOR_B)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    example_id = curios_dataflow(client, {
         "name": "Example",
         "spec": {"dataflow": {
             "name": "Example", "nodes": [_node("a"), _node("b")],
             "edges": [{"id": "a-b", "source": "a", "target": "b", "targetHandle": "in"}],
         }},
         "outputs": [],
-    }), headers=auth_headers(VISITOR_A))
-    assert created.status_code == 201, created.get_data(as_text=True)
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    example_id = created.get_json()["id"]
+    })
     for token in (VISITOR_A, VISITOR_B):
         _open(client, token, example_id)
     return example_id
@@ -206,19 +195,30 @@ def _computed_in_the_store() -> list[str]:
     return sorted(p.name for p in list_user_datasets(GUEST_KEY) if p.name.startswith("computed."))
 
 
+def _key_of(example_id: str) -> str:
+    """The key of the store that holds the example: its owner's, Curio's."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+    from utk_curio.backend.extensions import db
+
+    return _owner_user_dir_key(db.session.get(Project, example_id))
+
+
 def _digests(example_id: str) -> dict:
     """The example's spec and manifest on disk, and every file of the guest
-    account's dataset store, each by the digest of its bytes."""
+    account's dataset store and of the example's owner's, each by the digest
+    of its bytes."""
     from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
 
-    folder = storage.project_dir(GUEST_KEY, example_id)
+    folder = storage.project_dir(_key_of(example_id), example_id)
     files = {name: folder / name for name in (storage.SPEC_FILE, "manifest.json")}
-    store = user_datasets_dir(GUEST_KEY)
-    if store.is_dir():
-        files.update({
-            f"datasets/{path.relative_to(store).as_posix()}": path
-            for path in store.rglob("*") if path.is_file() and not path.name.endswith(".lock")
-        })
+    for key in dict.fromkeys((GUEST_KEY, _key_of(example_id))):
+        store = user_datasets_dir(key)
+        if store.is_dir():
+            files.update({
+                f"datasets/{key}/{path.relative_to(store).as_posix()}": path
+                for path in store.rglob("*") if path.is_file() and not path.name.endswith(".lock")
+            })
     return {
         name: hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
         for name, path in sorted(files.items())
@@ -283,6 +283,7 @@ def test_a_hosted_guests_run_outcomes_are_recorded_on_their_copy(client, example
 
     # The runtime journal agents and node bodies read is A's copy's.
     assert runtime_journal.read_record(GUEST_KEY, example, "a") is None
+    assert runtime_journal.read_record(_key_of(example), example, "a") is None
     assert runtime_journal.read_record(GUEST_KEY, _copy_of(VISITOR_A, example), "a")["status"] == "ok"
 
     def recorded(token, node):
@@ -302,6 +303,7 @@ def test_a_hosted_guests_run_outcomes_are_recorded_on_their_copy(client, example
         }), headers=auth_headers(token))
         assert resp.status_code == 204, resp.get_data(as_text=True)
     assert runtime_journal.read_render_record(GUEST_KEY, example, "b") is None
+    assert runtime_journal.read_render_record(_key_of(example), example, "b") is None
     assert recorded(VISITOR_A, "b")["render"]["stderrTail"] == "A's chart failed"
     assert recorded(VISITOR_B, "b")["render"] is None
     assert _digests(example) == before
@@ -310,9 +312,10 @@ def test_a_hosted_guests_run_outcomes_are_recorded_on_their_copy(client, example
 @pytest.fixture()
 def datasets(client, example, tmp_path, monkeypatch):
     """The example ships with a Data Catalog dataset, which the guest
-    account's store holds, and the store holds a file someone uploaded too.
-    Both are in place, and each visitor has opened the example again, before
-    anything is measured. The upload's id."""
+    account's store holds once a visitor opened it, and the store holds a file
+    someone uploaded too. Both are in place, and each visitor has opened the
+    example again, with its Data Catalog, whose first listing marks the store,
+    before anything is measured. The upload's id."""
     catalog = tmp_path / "catalog"
     folder = catalog / SHIPPED_DIR
     (folder / "data").mkdir(parents=True)
@@ -325,10 +328,10 @@ def datasets(client, example, tmp_path, monkeypatch):
         "createdAt": "2026-10-17T00:00:00Z", "updatedAt": "2026-10-17T00:00:00Z",
     }), encoding="utf-8")
     monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
     shipped = client.post(f"/api/dataflows/{example}/datasets/install", data=json.dumps({"datasetId": SHIPPED}),
-                          headers=auth_headers(VISITOR_A))
+                          headers=auth_headers(CURIO_TOKEN))
     assert shipped.status_code == 200, shipped.get_data(as_text=True)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
     uploaded = client.post(
         "/api/datasets/import", headers={"Authorization": f"Bearer {VISITOR_A}"},
         data={"file": (io.BytesIO(b"tree,height\noak,12\n"), "trees.csv")}, content_type="multipart/form-data",
@@ -337,6 +340,7 @@ def datasets(client, example, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     for token in (VISITOR_A, VISITOR_B):
         _open(client, token, example)
+        assert _listed_as_installed(client, token, example, SHIPPED)
     return uploaded.get_json()["id"]
 
 
