@@ -18,7 +18,8 @@ from pathlib import Path
 #DuckDB imports:
 import io
 from utk_curio.common import json_zlib
-from utk_curio.common.kept_sessions import is_kept_session
+from utk_curio.common.kept_sessions import account_of, is_kept_session
+from utk_curio.sandbox.util import results
 from utk_curio.sandbox.util.db import (
     SPILL_SUFFIX as STORE_SPILL_SUFFIX,
     connection_in_use,
@@ -652,11 +653,11 @@ def _stored_artifact_rel_path(art_id, suffix=".parquet"):
 
 
 def _resolve_stored_artifact_path(rel_path, *, create_parent=False) -> Path:
+    """The file a row names, which must be the store's, or in the folder of an
+    account's result (``util/results.py``)."""
     data_dir = _shared_data_dir()
     full_path = (data_dir / rel_path).resolve()
-    try:
-        full_path.relative_to(data_dir)
-    except ValueError:
+    if not full_path.is_relative_to(data_dir) and not results.holds(full_path):
         raise PermissionError(f"Access to artifact path '{full_path}' is not allowed.")
     if create_parent:
         full_path.parent.mkdir(parents=True, exist_ok=True)
@@ -1111,17 +1112,18 @@ def session_may_read(stored_session, session_id) -> bool:
     backend runs each step in a session of its own and hands it only outputs
     of that dataflow: its run's earlier steps and the outputs kept from
     earlier runs. No session of another shape reads theirs, and they read no
-    other session's.
+    other session's. One that names an account's result reads that result
+    (:func:`stored_row`), and here only a row with no tag.
     """
     if session_id is None or stored_session is None or stored_session == session_id:
         return True
-    return is_kept_session(session_id) and is_kept_session(stored_session)
+    return account_of(session_id) is None and is_kept_session(session_id) and is_kept_session(stored_session)
 
 
 def readable_artifacts(reads, sessions=()) -> list:
     """The artifact ids among *reads*, ``{id: the session it is read under,
     or a list of sessions}``, whose rows one of its sessions or of *sessions*,
-    which every id is read under, may read (:func:`session_may_read`).
+    which every id is read under, may read (:func:`stored_row`).
 
     An id read under no session (None) is not among them, though a read under
     none reads any row. One read under a list reads a row that carries no
@@ -1130,15 +1132,19 @@ def readable_artifacts(reads, sessions=()) -> list:
     *sessions* reads nothing: it would read what every kept run made, so it
     reads only the ids it is named for."""
     shared = [session for session in sessions or () if session and not is_kept_session(session)]
-    asked = {}
+    asked, found = {}, []
     for art_id, own in reads.items():
         if isinstance(own, str):
             own = [own] if own else None
         if not art_id or own is None:
             continue
-        asked[art_id] = [session for session in own if session] + shared
+        own = [session for session in own if session]
+        if any(results.row(art_id, session) is not None for session in own):
+            found.append(art_id)
+        else:
+            asked[art_id] = own + shared
     if not asked:
-        return []
+        return found
     placeholders = ",".join("?" for _ in asked)
     con = get_read_connection()
     try:
@@ -1147,10 +1153,40 @@ def readable_artifacts(reads, sessions=()) -> list:
         ).fetchall()
     finally:
         con.close()
-    return [
+    return found + [
         art_id for art_id, stored in rows
         if stored is None or any(session_may_read(stored, session) for session in asked[art_id])
     ]
+
+
+def stored_row(art_id, session_id=None):
+    """The row of the artifact *art_id*, ``(kind, value_int, value_float,
+    value_str, value_json, blob)``, as a read under *session_id* finds it: the
+    one way every read of an output finds it. It is in the result of an
+    account's that the session names (``util/results.py``), else in the store,
+    when the session may read it there (:func:`session_may_read`).
+
+    Raises ``KeyError`` for one that is in neither, or that the session may not
+    read: reported as missing rather than forbidden, so a caller cannot probe
+    for another session's artifacts."""
+    kept = results.row(art_id, session_id)
+    if kept is not None:
+        return kept
+    # Reuse the persistent R/W connection (sandbox) or open a fresh R/O connection
+    # (backend), so one file is never open in two modes.
+    con = get_read_connection()
+    try:
+        row = con.execute(
+            "SELECT kind, value_int, value_float, value_str, value_json, blob, session_id "
+            "FROM artifacts WHERE id = ?",
+            [art_id]
+        ).fetchone()
+    finally:
+        with contextlib.suppress(Exception):
+            con.close()
+    if row is None or not session_may_read(row[6], session_id):
+        raise KeyError(f"No artifact with id {art_id}")
+    return row[:6]
 
 
 def load_from_duckdb(art_id, session_id=None):
@@ -1158,94 +1194,59 @@ def load_from_duckdb(art_id, session_id=None):
     Load an artifact by id.
 
     If session_id is provided, the artifact must belong to that session (or have
-    no session_id, for backward compatibility with pre-isolation artifacts).
+    no session_id, for backward compatibility with pre-isolation artifacts):
+    :func:`stored_row`.
 
     Returns the reconstructed Python value (DataFrame, GeoDataFrame, tuple, int, etc.).
     """
-    # Reuse the persistent R/W connection (sandbox) or open a fresh R/O connection
-    # (backend) — avoids conflicting connection modes on the same file.
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, value_int, value_float, value_str, value_json, blob "
-            "FROM artifacts WHERE id = ?",
-            [art_id]
-        ).fetchone()
+    kind, v_int, v_float, v_str, v_json, blob = stored_row(art_id, session_id)
 
-        if row is None:
-            raise KeyError(f"No artifact with id {art_id}")
+    if kind == 'null':
+        result = None
+    elif kind == 'bool':
+        result = bool(v_int)
+    elif kind == 'int':
+        result = v_int
+    elif kind == 'float':
+        result = v_float
+    elif kind == 'str':
+        result = v_str
+    elif kind == 'list':
+        result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
+    elif kind == 'dict':
+        result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
+    elif kind == 'dataframe':
+        source = _parquet_source(v_str, blob)
+        result = pd.read_parquet(source)
+        frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
+        result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
+        result = restore_table_metadata(result, frame_meta)
+    elif kind == 'geodataframe':
+        from utk_curio.sandbox.reads import geo_open
 
-        # Enforce session isolation: reject artifacts owned by a different session.
-        # Artifacts with session_id=NULL are pre-isolation rows; allow them through.
-        if session_id is not None:
-            sid_row = con.execute(
-                "SELECT session_id FROM artifacts WHERE id = ?", [art_id]
-            ).fetchone()
-            stored_sid = sid_row[0] if sid_row else None
-            if not session_may_read(stored_sid, session_id):
-                raise KeyError(f"No artifact with id {art_id}")
+        result = geo_open.geoframe(_parquet_source(v_str, blob))
+        frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
+        result = _restore_frame_from_parquet(
+            result,
+            encoded_object_columns,
+            geometry_col=active_geometry_name(result),
+        )
+        # Restore the .metadata attribute stashed at save time (see save_to_duckdb).
+        restore_geo_table_metadata(result, frame_meta)
+    elif kind == 'raster':
+        from utk_curio.sandbox.reads import geo_open
 
-        kind, v_int, v_float, v_str, v_json, blob = row
+        result = geo_open.raster(v_str)
+    elif kind == 'list_of_ids':
+        result = [load_from_duckdb(cid, session_id=session_id) for cid in json.loads(v_json)]
+    elif kind == 'dict_of_ids':
+        result = {k: load_from_duckdb(cid, session_id=session_id) for k, cid in json.loads(v_json).items()}
+    elif kind == 'outputs':
+        result = tuple(load_from_duckdb(cid, session_id=session_id) for cid in json.loads(v_json))
+    else:
+        raise ValueError(f"Unknown kind: {kind}")
 
-        if kind == 'null':
-            result = None
-        elif kind == 'bool':
-            result = bool(v_int)
-        elif kind == 'int':
-            result = v_int
-        elif kind == 'float':
-            result = v_float
-        elif kind == 'str':
-            result = v_str
-        elif kind == 'list':
-            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
-        elif kind == 'dict':
-            result = _read_json_artifact(v_str) if v_str else _inline_json(v_json)
-        elif kind == 'dataframe':
-            source = _parquet_source(v_str, blob)
-            result = pd.read_parquet(source)
-            frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-            result = _restore_frame_from_parquet(result, encoded_object_columns, source=source)
-            result = restore_table_metadata(result, frame_meta)
-        elif kind == 'geodataframe':
-            from utk_curio.sandbox.reads import geo_open
-
-            result = geo_open.geoframe(_parquet_source(v_str, blob))
-            frame_meta, encoded_object_columns = _parse_parquet_meta(v_json)
-            result = _restore_frame_from_parquet(
-                result,
-                encoded_object_columns,
-                geometry_col=active_geometry_name(result),
-            )
-            # Restore the .metadata attribute stashed at save time (see save_to_duckdb).
-            restore_geo_table_metadata(result, frame_meta)
-        elif kind == 'raster':
-            from utk_curio.sandbox.reads import geo_open
-
-            result = geo_open.raster(v_str)
-        elif kind == 'list_of_ids':
-            child_ids = json.loads(v_json)
-            con.close()                       # close before recursing — one conn per call
-            return [load_from_duckdb(cid, session_id=session_id) for cid in child_ids]
-        elif kind == 'dict_of_ids':
-            child_id_map = json.loads(v_json)
-            con.close()
-            return {k: load_from_duckdb(cid, session_id=session_id) for k, cid in child_id_map.items()}
-        elif kind == 'outputs':
-            child_ids = json.loads(v_json)
-            # Close this connection before recursing (one connection per call)
-            con.close()
-            return tuple(load_from_duckdb(cid, session_id=session_id) for cid in child_ids)
-        else:
-            raise ValueError(f"Unknown kind: {kind}")
-
-        return result
-
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+    return result
 
 
 # Arrow type -> the dtype string the JSON path sends, for the cases the two
@@ -1421,48 +1422,33 @@ def open_tabular_arrow_from_duckdb(art_id, session_id=None, *, allow_geometry=Fa
             and the page reads the table from the JSON route instead.
     """
     import pyarrow.parquet as pq
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, value_json, blob, value_str, session_id "
-            "FROM artifacts WHERE id = ?",
-            [art_id],
-        ).fetchone()
-        if row is None:
-            raise KeyError(f"No artifact with id {art_id}")
-        kind, v_json, blob, v_str, stored_sid = row
-        if not session_may_read(stored_sid, session_id):
-            raise KeyError(f"No artifact with id {art_id}")
-        if kind not in ('dataframe', 'geodataframe'):
-            raise ValueError(
-                f"Arrow IPC only supports tabular kinds; got {kind!r}"
-            )
-        if kind == 'geodataframe' and not allow_geometry:
-            # Geometry rides as binary WKB here, where the JSON path sends
-            # GeoJSON. A client that cannot decode WKB would render nothing
-            # and say nothing, so it has to ask for it explicitly
-            # (X-Curio-Accept-Geometry: wkb) and gets a 415 otherwise. The
-            # check comes before the file is opened, so the refusal costs nothing.
-            raise ValueError(
-                "Arrow IPC serves geodataframe geometry as WKB; send "
-                "X-Curio-Accept-Geometry: wkb to accept it"
-            )
-        # pre_buffer off: it reads a whole row group's column chunks ahead,
-        # which is most of what a streamed fetch would otherwise hold.
-        parquet_file = pq.ParquetFile(_parquet_source(v_str, blob), pre_buffer=False)
-        if holds_only_row_numbers(parquet_file.schema_arrow):
-            # A table with no columns: the stream would carry the row
-            # numbers no reader shows, and the page takes a stream with no
-            # columns for a broken one.
-            parquet_file.close()
-            raise ValueError("Arrow IPC sends no table with no columns")
-        frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
-        return parquet_file, kind, frame_metadata, encoded_object_columns, stored_crs_name(v_json)
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+
+    kind, _v_int, _v_float, v_str, v_json, blob = stored_row(art_id, session_id)
+    if kind not in ('dataframe', 'geodataframe'):
+        raise ValueError(
+            f"Arrow IPC only supports tabular kinds; got {kind!r}"
+        )
+    if kind == 'geodataframe' and not allow_geometry:
+        # Geometry rides as binary WKB here, where the JSON path sends
+        # GeoJSON. A client that cannot decode WKB would render nothing
+        # and say nothing, so it has to ask for it explicitly
+        # (X-Curio-Accept-Geometry: wkb) and gets a 415 otherwise. The
+        # check comes before the file is opened, so the refusal costs nothing.
+        raise ValueError(
+            "Arrow IPC serves geodataframe geometry as WKB; send "
+            "X-Curio-Accept-Geometry: wkb to accept it"
+        )
+    # pre_buffer off: it reads a whole row group's column chunks ahead,
+    # which is most of what a streamed fetch would otherwise hold.
+    parquet_file = pq.ParquetFile(_parquet_source(v_str, blob), pre_buffer=False)
+    if holds_only_row_numbers(parquet_file.schema_arrow):
+        # A table with no columns: the stream would carry the row
+        # numbers no reader shows, and the page takes a stream with no
+        # columns for a broken one.
+        parquet_file.close()
+        raise ValueError("Arrow IPC sends no table with no columns")
+    frame_metadata, encoded_object_columns = _parse_parquet_meta(v_json)
+    return parquet_file, kind, frame_metadata, encoded_object_columns, stored_crs_name(v_json)
 
 
 def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
@@ -1480,40 +1466,24 @@ def load_tabular_preview_from_duckdb(art_id, max_rows, session_id=None):
     import pyarrow as pa
     import pyarrow.parquet as pq
 
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, value_json, blob, value_str, session_id "
-            "FROM artifacts WHERE id = ?",
-            [art_id],
-        ).fetchone()
-        if row is None:
-            raise KeyError(f"No artifact with id {art_id}")
-        kind, v_json, blob, v_str, stored_sid = row
-        if not session_may_read(stored_sid, session_id):
-            raise KeyError(f"No artifact with id {art_id}")
-        if kind != 'dataframe':
-            return None
+    kind, _v_int, _v_float, v_str, v_json, blob = stored_row(art_id, session_id)
+    if kind != 'dataframe':
+        return None
 
-        parquet_file = pq.ParquetFile(_parquet_source(v_str, blob))
-        total_rows = parquet_file.metadata.num_rows
-        batches = []
-        if max_rows > 0 and total_rows > 0:
-            for batch in parquet_file.iter_batches(batch_size=max_rows):
-                batches.append(batch)
-                break
-        table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
-        preview = table.to_pandas()
-        _, encoded_object_columns = _parse_parquet_meta(v_json)
-        preview = _restore_frame_from_parquet(
-            preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
-        )
-        return preview, total_rows
-    finally:
-        try:
-            con.close()
-        except Exception:
-            pass
+    parquet_file = pq.ParquetFile(_parquet_source(v_str, blob))
+    total_rows = parquet_file.metadata.num_rows
+    batches = []
+    if max_rows > 0 and total_rows > 0:
+        for batch in parquet_file.iter_batches(batch_size=max_rows):
+            batches.append(batch)
+            break
+    table = pa.Table.from_batches(batches, schema=parquet_file.schema_arrow)
+    preview = table.to_pandas()
+    _, encoded_object_columns = _parse_parquet_meta(v_json)
+    preview = _restore_frame_from_parquet(
+        preview, encoded_object_columns, source=parquet_file.schema_arrow, whole=parquet_file,
+    )
+    return preview, total_rows
 
 
 #: The first four bytes of a TIFF, little- and big-endian, then of a BigTIFF.
@@ -1847,24 +1817,12 @@ def _rows_read_in_a_child(art_id, session_id, kinds) -> bool:
     at any depth, read from its kind and the ids it holds alone. Raises
     ``KeyError`` for a row that is not there, or that the session may not
     read."""
-    con = get_read_connection()
-    try:
-        row = con.execute(
-            "SELECT kind, session_id, CASE WHEN kind IN (?, ?, ?) THEN value_json END FROM artifacts WHERE id = ?",
-            [*_HOLDING_KINDS, art_id],
-        ).fetchone()
-    finally:
-        con.close()
-    if row is None or (session_id is not None and not session_may_read(row[1], session_id)):
-        raise KeyError(f"No artifact with id {art_id}")
-    kind, held = row[0], row[2]
+    kind, *_values, held, _blob = stored_row(art_id, session_id)
     if kind in kinds:
         return True
-    if kind not in _HOLDING_KINDS:
-        return False
-    held = json.loads(held)
-    parts = held.values() if kind == "dict_of_ids" else held
-    return any(_rows_read_in_a_child(part, session_id, kinds) for part in parts)
+    return kind in _HOLDING_KINDS and any(
+        _rows_read_in_a_child(part, session_id, kinds) for part in _parts_of(held)
+    )
 
 
 def stored_table_levels(art_id, session_id=None, saved_paths=None):

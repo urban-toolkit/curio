@@ -971,25 +971,32 @@ def artifact_meta():
     artifact is a 404 rather than an error, because "not there" is an ordinary
     answer for a caller resolving an id it merely hopes is an artifact. Also
     ``keptRun``: whether a kept run made it (``common/kept_sessions.py``),
-    never the session itself.
+    never the session itself. An output of the account's result that the
+    session the request names tells (:func:`_read_session`,
+    ``util/results.py``) is answered as a row is, its file by its whole path;
+    any other comes from the store, whoever made it.
     """
     art_id = request.args.get('fileName')
     if not art_id:
         abort(400, "fileName is required")
 
     from utk_curio.common.kept_sessions import is_kept_session
+    from utk_curio.sandbox.util import results
     from utk_curio.sandbox.util.db import get_read_connection
 
-    con = get_read_connection()
-    row = con.execute(
-        "SELECT kind, value_int, value_float, value_str, value_json, session_id "
-        "FROM artifacts WHERE id = ?",
-        [art_id],
-    ).fetchone()
+    session_id = _read_session()
+    row = results.row(art_id, session_id)
     if row is None:
-        return jsonify({'error': 'not found', 'fileName': art_id}), 404
+        row = get_read_connection().execute(
+            "SELECT kind, value_int, value_float, value_str, value_json, session_id "
+            "FROM artifacts WHERE id = ?",
+            [art_id],
+        ).fetchone()
+        if row is None:
+            return jsonify({'error': 'not found', 'fileName': art_id}), 404
+        session_id = row[5]
 
-    kind, value_int, value_float, value_str, value_json, session_id = row
+    kind, value_int, value_float, value_str, value_json = row[:5]
     return jsonify({
         'kind': kind,
         'value_int': value_int,

@@ -277,9 +277,9 @@ def _handed_back(folder, value):
 
 def _kept(art_id):
     """Whether the store holds a row for *art_id*."""
-    from utk_curio.sandbox.util import staging
+    from utk_curio.sandbox.util import parsers
 
-    return _raised(lambda: staging._read_row(art_id, READER)) is None
+    return _raised(lambda: parsers.stored_row(art_id, READER)) is None
 
 
 def test_a_list_output_handed_back_holding_more_json_than_the_limit_is_refused_naming_it_and_not_kept(

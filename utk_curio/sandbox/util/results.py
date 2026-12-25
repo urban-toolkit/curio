@@ -63,9 +63,9 @@ _held: OrderedDict = OrderedDict()
 def make(session) -> Path:
     """The folder of the result *session* names, made when it is not there."""
     folder = results_folder(session)
-    folder.parent.parent.mkdir(parents=True, exist_ok=True)
-    for made in (folder.parent, folder):
-        made.mkdir(mode=FOLDER_MODE, exist_ok=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    for closed in (folder.parent, folder):  # one a run's own file made is as open as its other folders
+        os.chmod(closed, FOLDER_MODE)
     return folder
 
 
@@ -82,6 +82,15 @@ def row(art_id, session):
         return None
     text = str(folder / held["file"]) if "file" in held else held.get("str")
     return held["kind"], held.get("int"), held.get("float"), text, held.get("json"), None
+
+
+def holds(path) -> bool:
+    """Whether the resolved *path* is in the folder of a result, any account's."""
+    try:
+        account, results, folder, *inside = Path(path).relative_to(accounts_folder().resolve()).parts
+    except ValueError:  # it is elsewhere, or not that deep
+        return False
+    return bool(inside) and results == RESULTS and is_kept_session(f"{PREFIX}{folder}.{account}")
 
 
 def add(session, rows, files=()) -> None:
