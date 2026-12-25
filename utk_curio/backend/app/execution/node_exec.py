@@ -969,8 +969,21 @@ def _forget_run_folder(run: NodeRun, user_key: str | None, media_dir: str | None
         media_dirs.forget_kept(user_key, [name])
 
 
+def what_made(run: NodeRun, *, language: str) -> tuple[NodeRun, object]:
+    """The step that made *run*'s output, and its call (``kept.StepCall``):
+    *run* itself, in *language*, or, when it stores what a browser made
+    (``NodeRun.result_of``), the step the browser ran."""
+    from utk_curio.backend.app.runs import kept
+
+    if run.result_of is not None:
+        step = run.result_of
+        return step, kept.browser_call(step.code, step.input, step.input_slots)
+    return run, kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
+
+
 def _step_key_of(
     user, run: NodeRun, *, language: str, owners=None, dataset_paths: dict | None = None, made: dict | None = None,
+    stores=(),
 ) -> tuple[str, str]:
     """The key *run*'s output is kept under, built as a dashboard viewer's
     step builds it (``runs/viewer.py``, ``kept.call_key``): the call it makes
@@ -981,20 +994,19 @@ def _step_key_of(
     resolved them. So the owner's run and an editor's of one step share a key.
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
     request that may reuse looks up (:func:`_reused`). With it, what makes
-    that output (``kept.made_from``), *made* what made its inputs. A run that
-    stores what a browser made (``NodeRun.result_of``) is keyed by that alone,
-    its own code, whatever the packages and datasets there are, so it is
-    stored once in a copy of the dataflow too, and told by the step that made
-    it."""
+    that output (``kept.made_from``), *made* what made its inputs, and the
+    packages it names those of *stores*, else the owner's and *user*'s. A run
+    that stores what a browser made (``NodeRun.result_of``) is keyed by that
+    alone, its own code, whatever the packages and datasets there are, so it
+    is stored once in a copy of the dataflow too, and told by the step that
+    made it (:func:`what_made`)."""
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.runs import kept
 
     runner = _user_dir_key(user)
     owner = owners.store_key if owners is not None else runner
-    made_by = call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
-    step = run.result_of or run
-    if step is not run:
-        made_by = kept.browser_call(step.code, step.input, step.input_slots)
+    call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
+    step, made_by = what_made(run, language=language)
     datasets = kept.datasets_read(made_by.code, run.dataflow_id, user, paths=dataset_paths)
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))
@@ -1002,7 +1014,7 @@ def _step_key_of(
     return (
         kept.call_key(call, node_type=step.node_type, **reads),
         kept.made_from(
-            made_by, packages=kept.packages_named(text, owner, runner),
+            made_by, packages=kept.packages_named(text, *(stores or (owner, runner))),
             node_type=step.node_type, datasets=datasets, made=made,
         ),
     )

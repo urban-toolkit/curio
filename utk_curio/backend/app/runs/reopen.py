@@ -247,6 +247,25 @@ def last_results(
     return restored + [ref for node_id, ref in shown.items() if node_id not in listed]
 
 
+def opened(
+    owner, user_key: str, project_id: str, spec: dict, saved: list, entries: list,
+) -> tuple[_Steps, dict]:
+    """The dataflow as a canvas opens it (:func:`last_results` with *stale*,
+    from its kept outputs *entries*), for whoever tells a run by it
+    (``execution/link_package_nodes.py``): its steps, and ``{node id: (the
+    result it shows, its names, whether it is out of date)}``, the result a
+    kept output or the ``OutputRef`` of a saved one. Raises
+    ``run_engine.PlanError`` for a dataflow that cannot be planned."""
+    steps = _Steps(owner, user_key, project_id, spec, browser=True)
+    found, left_out = _results(steps, entries, saved, stale=True)
+    shown = {ref.node_id: (ref, [ref.filename], False) for ref in saved if ref.node_id not in left_out}
+    shown.update({
+        node_id: (entry, _names_of(entry.output_path, entry.artifact_ids), how == LAST)
+        for node_id, (entry, how) in found.items()
+    })
+    return steps, shown
+
+
 def copy_results(user, project, copy_id: str, spec: dict, saved: list, *, sent=frozenset(), bring) -> None:
     """Give *copy_id*, the dataflow *user* just made as a copy of *project*'s,
     a record of its own of each result *project* shows them
