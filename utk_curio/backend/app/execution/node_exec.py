@@ -1705,10 +1705,11 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     owners = owners_packages_for(user, run.dataflow_id)
     # One whose key holds what the dataflow's runs kept is answered with it, as
     # a dashboard viewer's step is (:func:`_reused`): a hosted guest's with what
-    # their own copy holds, else with what the dataflow it copies does.
+    # their own copy holds, else with what the dataflow it copies does, asked
+    # above for a guest whose copy was made just now.
     if asks and kept_run is not None:
         reused = _reused(user, run, access, language=language, owners=owners)
-        if reused is None and kept.copied_dataflow(access.kept_on) is not None:
+        if reused is None and not by_link and kept.copied_dataflow(access.kept_on) is not None:
             reused = _shown_by_link(user, run, language=language, made=kept_run.made)
         if reused is not None:
             return reused, 200

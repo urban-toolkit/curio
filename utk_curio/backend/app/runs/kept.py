@@ -1129,9 +1129,9 @@ def _named_folders(query) -> set:
 
 def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
     """The runs' folders that the rows of the outputs *names*, kept on
-    *project_id*, or on the dataflow it copies (:func:`copied_dataflow`), may
-    name: what the rows of a step that reads them may name
-    too, since a step hands on rows it read (a filter, a join). A saved
+    *project_id*, or on the dataflow it copies for everyone to read
+    (:func:`copied_dataflow`), may name: what the rows of a step that reads
+    them may name too, since a step hands on rows it read (a filter, a join). A saved
     output among them (*saved*, ``{name: {"path"}}`` as a run's saved inputs
     hold them, ``node_exec.resolve_saved_inputs``) names those its data
     file's record names (``media_records.folders_of_data_file``), and the
@@ -1157,11 +1157,10 @@ def folders_named_by(project_id: str, names, saved=None) -> Optional[set]:
         KeptStepOutput.output_path.in_(names),
         *[KeptStepOutput.artifact_ids.contains(json.dumps(name)) for name in names],
     )
-    copied = copied_dataflow(project_id)
-    dataflows = [project_id, *([copied.id] if copied is not None else ())]
-    return found | _named_folders(
-        KeptStepOutput.query.filter(KeptStepOutput.project_id.in_(dataflows)).filter(holding)
-    )
+    on_it, copied = KeptStepOutput.project_id == project_id, copied_dataflow(project_id)
+    if copied is not None:
+        on_it = db.or_(on_it, db.and_(KeptStepOutput.project_id == copied.id, KeptStepOutput.private_to.is_(None)))
+    return found | _named_folders(KeptStepOutput.query.filter(on_it).filter(holding))
 
 
 def editors_key(made_by: Optional[str], private_to: Optional[str]) -> Optional[str]:
