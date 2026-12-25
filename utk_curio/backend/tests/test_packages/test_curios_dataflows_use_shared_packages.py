@@ -42,3 +42,22 @@ def test_every_package_and_model_curios_dataflows_use_is_in_the_shared_catalog()
 
     assert missing == {}, "a dataflow of Curio's uses a package only its owner has"
     assert len({name.partition("@")[0] for name in used}) >= 10, sorted(used)
+
+
+def test_an_account_has_every_package_curios_dataflows_declare(client, user_and_token, tmp_curio, monkeypatch):
+    """What an account runs on one of Curio's dataflows takes the packages of
+    the account's own store, and no copy brings them there first. A Curio
+    started with ``--with-examples`` puts them there as the account's canvas
+    lists its packages (``packages/application/seeding.py``)."""
+    from utk_curio.backend.app.packages.application import seeding
+
+    monkeypatch.setattr(seeding, "CURIO_SEED_EXAMPLES", True)
+    _user, token = user_and_token
+
+    listed = client.get("/api/packages", headers={"Authorization": f"Bearer {token}"})
+
+    assert listed.status_code == 200, listed.get_data(as_text=True)
+    held = {each["packageId"] for each in listed.get_json()["packages"]}
+    declared = {name.partition("@")[0] for each in shipped_dataflows()
+                for name in json.loads(each.path.read_text(encoding="utf-8"))["dataflow"].get("packages") or []}
+    assert len(declared) >= 5 and declared <= held, sorted(declared - held)
