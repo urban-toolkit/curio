@@ -97,16 +97,14 @@ def _ran_since(last, saved, by_name: dict) -> bool:
 
 def _planned(user_key: str, project_id: str, spec: dict):
     """The plan of a run of the whole dataflow *project_id*, *spec*, from the
-    store *user_key* (``run_engine.plan_run``)."""
-    from utk_curio.backend.app.execution.node_names import template_labels
+    store *user_key* (``run_engine.plan_run``). Nothing here says a node's
+    name, so its steps have none of the templates' labels."""
     from utk_curio.backend.app.execution.run_engine import plan_run
     from utk_curio.backend.app.packages.service import roster_templates
     from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
 
     return plan_run(
-        spec, templates=roster_templates(user_key, project_id),
-        labels=template_labels(user_key, project_id),
-        packages=TemplateGrammars.for_account(user_key),
+        spec, templates=roster_templates(user_key, project_id), packages=TemplateGrammars.for_account(user_key),
     )
 
 

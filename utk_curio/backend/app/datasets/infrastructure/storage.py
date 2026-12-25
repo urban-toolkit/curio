@@ -109,30 +109,25 @@ def dataset_dir(user_key: str, dataset_dir_name: str) -> Path:
     return target
 
 
-def list_user_datasets(user_key: str) -> list[Path]:
-    base = user_datasets_dir(user_key)
+def _folders_in(base: Path) -> list[Path]:
+    """The real path of each dataset folder in *base*, by name; none when it is
+    not there. An open of a dataflow lists its owner's store several times, and
+    Curio's own holds every dataset it ships: only a link is resolved by itself."""
     if not base.is_dir():
         return []
-    out: list[Path] = []
-    for entry in sorted(base.iterdir()):
-        if not entry.is_dir():
-            continue
-        if not DATASET_DIR_RE.match(entry.name):
-            continue
-        out.append(entry.resolve())
-    return out
+    real = base.resolve()
+    with os.scandir(base) as entries:
+        found = sorted((e.name, e.is_symlink()) for e in entries if DATASET_DIR_RE.match(e.name) and e.is_dir())
+    return [(real / name).resolve() if linked else real / name for name, linked in found]
+
+
+def list_user_datasets(user_key: str) -> list[Path]:
+    return _folders_in(user_datasets_dir(user_key))
 
 
 def list_catalog_datasets() -> list[Path]:
-    root = catalog_root()
-    if not root.is_dir():
-        return []
     out: list[Path] = []
-    for entry in sorted(root.iterdir()):
-        if not entry.is_dir():
-            continue
-        if not DATASET_DIR_RE.match(entry.name):
-            continue
+    for entry in _folders_in(catalog_root()):
         try:
             has_manifest = (entry / "manifest.json").is_file()
         except OSError:
@@ -140,7 +135,6 @@ def list_catalog_datasets() -> list[Path]:
             # say), where Python 3.12's is_file() raises: left out alone, as
             # a manifest it cannot read is (repositories/registry.py).
             continue
-        if not has_manifest:
-            continue
-        out.append(entry.resolve())
+        if has_manifest:
+            out.append(entry)
     return out
