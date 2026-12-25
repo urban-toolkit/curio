@@ -1521,10 +1521,12 @@ def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = Non
             return kept.dataflow_entry(project.id, name)
 
         if made is None:
-            made = {name: its(name).made_from for name in input_names(parse_input_ref(step.input)) if its(name)}
+            read = {name: its(name) for name in input_names(parse_input_ref(step.input))}
+            made = {name: entry.made_from for name, entry in read.items() if entry is not None}
         key, made_from = _step_key_of(project.owner, run, language=language, made=made)
         if run.stored_as:
-            key = its(run.stored_as).step_key if its(run.stored_as) else None
+            held = its(run.stored_as)
+            key = held.step_key if held is not None else None
         reply = kept.kept_reply(project.id, key, node_id=run.node_id, touch=False)
         if reply is None:
             return None
