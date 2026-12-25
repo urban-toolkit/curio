@@ -188,10 +188,6 @@ _RESETTABLE_TABLES: tuple[str, ...] = (
     "user",
 )
 
-#: Of these, the tables that hold Curio's own account and its dataflows, each
-#: with the column that names the account (:func:`_emptied`).
-_WHOSE = {"project": "user_id", "user": "id"}
-
 
 def _empty_spec() -> dict:
     """Default workflow spec used when a stub request omits ``spec``.
@@ -394,28 +390,29 @@ def dataset_paths():
     }), 200
 
 
-def _curios_as_a_start_left_it(curio) -> bool:
-    """Whether *curio*, Curio's own account, has what a start of the rig gave
-    it and nothing else, for a reset to leave in place: its dataflows are the
-    shipped ones (``projects/seed.py``), and no test signed in as it, which
-    alone changes one of them."""
-    from utk_curio.backend.app.projects import repositories as project_repo
-    from utk_curio.backend.app.projects.seed import shipped_sources
+def _signed_in_as(account) -> bool:
+    """Whether a test signed in as *account*."""
     from utk_curio.backend.app.users.models import UserSession
 
-    if UserSession.query.filter_by(user_id=curio.id).first() is not None:
-        return False
-    return {row.id for row in project_repo.list_for_user(curio.id)} == set(shipped_sources())
+    return UserSession.query.filter_by(user_id=account.id).first() is not None
 
 
 def _emptied(tables: list, kept: int | None) -> list[str]:
     """Empty each of *tables*, but for the account *kept*, Curio's own, and
-    its dataflows, when it is not None; the tables emptied."""
+    the dataflows it ships, when it is not None; the tables emptied."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.seed import shipped_sources
+    from utk_curio.backend.app.users.models import User
+
+    going = {} if kept is None else {
+        "user": User.query.filter(User.id != kept),
+        "project": Project.query.filter(db.or_(Project.user_id != kept, Project.id.notin_(list(shipped_sources())))),
+    }
     truncated = []
     for table in tables:
         with contextlib.suppress(Exception):
-            if kept is not None and table in _WHOSE:
-                db.session.execute(db.text(f'DELETE FROM "{table}" WHERE "{_WHOSE[table]}" != :kept'), {"kept": kept})
+            if table in going:
+                going[table].delete(synchronize_session=False)
             else:
                 db.session.execute(db.text(f'DELETE FROM "{table}"'))
             truncated.append(table)
@@ -424,7 +421,8 @@ def _emptied(tables: list, kept: int | None) -> list[str]:
 
 def _clear_test_user_stores(kept: int | None) -> list[str]:
     """Delete the on-disk trees that :func:`reset_db`'s truncate would orphan,
-    but that of the account *kept*, whose row stays.
+    but that of the account *kept*, whose row stays, with the dataflows it
+    ships.
 
     The work lives in ``common.user_storage.clear_test_stores`` so the e2e
     harness's own truncate path can call it without going through HTTP (#308);
@@ -435,10 +433,11 @@ def _clear_test_user_stores(kept: int | None) -> list[str]:
     routed correctly.
     """
     from utk_curio.backend.app.common.user_storage import clear_test_stores
+    from utk_curio.backend.app.projects.seed import shipped_sources
 
     if not _is_testing():  # pragma: no cover - the blueprint guard precedes us
         return []
-    return clear_test_stores(keep=str(kept) if kept is not None else None)
+    return clear_test_stores() if kept is None else clear_test_stores(str(kept), shipped_sources())
 
 
 def _job_name(job) -> str:
@@ -697,10 +696,11 @@ def reset_db():
 
     Curio's own account stays, with the dataflows it ships and their files,
     which a start of the rig made and every account's gallery lists: making
-    them again takes seconds. A test that signed in as Curio, or gave it a
-    dataflow of the test's own, leaves it otherwise than a start did
-    (:func:`_curios_as_a_start_left_it`): it goes with the rest, and on a rig
-    started with the examples is made again as a start makes it.
+    them again takes seconds. A dataflow a test gave it (:func:`stub_project`)
+    goes. A test that signed in as Curio, which alone changes one it ships,
+    may have left none of them as a start did: the account goes with the
+    rest, and on a rig started with the examples is made again as a start
+    makes it.
 
     Before it deletes anything, it refuses new requests but the liveness probe
     (503) and waits, up to ``RESET_WAIT_SECONDS``, for the ones already
@@ -797,7 +797,7 @@ def reset_db():
                               **waited}, 409
         else:
             curio = user_repo.curio_account()
-            again = curio is not None and _WHOSE.keys() <= set(tables) and not _curios_as_a_start_left_it(curio)
+            again = curio is not None and {"user", "project"} <= set(tables) and _signed_in_as(curio)
             kept = curio.id if curio is not None and not again else None
             truncated = _emptied(tables, kept)
             db.session.commit()

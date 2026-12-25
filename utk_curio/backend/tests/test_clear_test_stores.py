@@ -55,18 +55,22 @@ def test_removes_the_stores_a_freed_id_would_inherit(curio_tree):
 
 def test_keeps_the_store_of_the_account_a_reset_leaves_in_place(curio_tree):
     """Curio's own account stays, its row and its store, with the dataflows a
-    start put there; every other account's store goes, and so does what the
-    accounts share."""
+    start put there; one a test gave it goes, and so do every other account's
+    store and what the accounts share."""
     users = curio_tree / ".curio" / "test" / "users"
-    curios = users / "12" / "projects" / "an-example"
-    curios.mkdir(parents=True)
-    (curios / "spec.json").write_text("{}")
+    projects = users / "12" / "projects"
+    for dataflow in ("an-example", "a-tests"):
+        (projects / dataflow).mkdir(parents=True)
+        (projects / dataflow / "spec.json").write_text("{}")
+    (users / "12" / "packages").mkdir()
 
-    cleared = clear_test_stores("12")
+    cleared = clear_test_stores("12", {"an-example"})
 
     assert sorted(cleared) == ["agents-catalog", "skills-catalog", "source-tiles", "users"]
     assert [tree.name for tree in users.iterdir()] == ["12"]
-    assert (curios / "spec.json").is_file()
+    assert [each.name for each in projects.iterdir()] == ["an-example"]
+    assert (projects / "an-example" / "spec.json").is_file()
+    assert (users / "12" / "packages").is_dir()
     assert not (curio_tree / ".curio" / "test" / "agents-catalog").exists()
 
 

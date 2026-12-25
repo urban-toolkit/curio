@@ -203,7 +203,7 @@ def _curios_id(conn) -> int | None:
             'SELECT id FROM "user" WHERE type = ? AND password_hash IS NULL AND NOT is_guest ORDER BY id', (CURIO_TYPE,),
         ).fetchone()
     except sqlite3.OperationalError:
-        # Table doesn't exist yet, or holds no account.
+        # No such table yet, or not with an account's columns.
         return None
     return found[0] if found else None
 
@@ -248,16 +248,19 @@ def _truncate_sqlite(db_path: str, tables: tuple) -> int | None:
 
 def _clear_test_stores(keep: int | None) -> None:
     """Delete the per-user files the truncate above would otherwise orphan,
-    but those of the account *keep*, whose row it left.
+    but those of the account *keep* and of the dataflows it ships, whose rows
+    it left.
 
     The same call ``/api/testing/reset-db`` makes; it refuses any root that is
     not ``.curio/test/``. Best-effort: a store that cannot be removed must not
     fail the test that was about to run, and the next boot rewrites it anyway.
     """
+    from utk_curio.backend.app.projects.seed import shipped_sources
+
     try:
         from utk_curio.backend.app.common.user_storage import clear_test_stores
 
-        clear_test_stores(keep=str(keep) if keep is not None else None)
+        clear_test_stores(*(() if keep is None else (str(keep), shipped_sources())))
     except Exception as exc:  # pragma: no cover - diagnostics only
         print(f"[fixtures] could not clear test user stores: {exc}")
 

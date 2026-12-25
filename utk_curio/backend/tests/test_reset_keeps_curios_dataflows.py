@@ -5,8 +5,9 @@ The e2e harness resets the database between tests (``POST
 dataflows once, with their datasets and packages, and nothing gives them to an
 account as it signs up any more: a reset that took them would leave every later
 test an empty gallery. Making them again takes seconds, before and after each
-test, so a reset keeps them, unless a test signed in as Curio or gave its
-account a dataflow of the test's own: then it makes them again.
+test, so a reset keeps them, and takes the dataflow a test gave Curio's
+account. After a test that signed in as Curio, which alone changes one it
+ships, it makes them again.
 
 On a rig with no Curio account a reset leaves no account at all, as
 ``test_reset_db_waits.py`` holds."""
@@ -21,7 +22,12 @@ import pytest
 from utk_curio.backend.app.projects import seed, storage
 from utk_curio.backend.app.projects.models import Project
 from utk_curio.backend.extensions import db as _db
-from utk_curio.backend.tests._support.curio_account import curios_dataflow, seeded, signed_in_as_curio
+from utk_curio.backend.tests._support.curio_account import (
+    curios_dataflow,
+    hosted_guests,
+    seeded,
+    signed_in_as_curio,
+)
 from utk_curio.backend.tests._unit_fixtures import app_on_a_file, tmp_curio  # noqa: F401 - a fixture
 
 
@@ -98,6 +104,30 @@ def test_after_a_reset_curios_dataflows_are_in_place_and_every_other_account_is_
     # The next test's first account finds them, and nothing of the last one's.
     ada = _signs_up(client, "ada")
     assert _gallery(client, ada["token"]) == dict.fromkeys(_shipped(), "curio")
+
+
+def test_a_reset_takes_the_example_a_test_had_made_and_leaves_the_shipped_ones_as_they_were(client, monkeypatch):
+    """A test of the hosted guests asks for an example of its own, a dataflow
+    of Curio's (``stub-project`` for the guests' account). The reset after it
+    takes that one, its row and its folder, and makes none of the shipped
+    ones again, which takes longer than a test waits for a reset."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.common.user_storage import users_base
+
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    curios_id = seeded().id
+    rows = {row.id: row.created_at for row in Project.query.filter_by(user_id=curios_id)}
+    guest = hosted_guests("a-visit")
+    made = client.post("/api/testing/stub-project", json={"username": guest.username, "name": "A test's"})
+    assert made.status_code == 201, made.get_data(as_text=True)
+    stand_in = made.get_json()["id"]
+    assert _gallery(client, "a-visit") == dict.fromkeys({stand_in, *_shipped()}, "curio")
+
+    _reset(client)
+
+    assert {row.id: row.created_at for row in Project.query.all()} == rows
+    assert {folder.name for folder in (users_base() / str(curios_id) / "projects").iterdir()} == _shipped()
+    assert _as_shipped(str(curios_id))
 
 
 def test_a_reset_makes_curios_dataflows_again_after_a_test_signed_in_as_curio(client):
