@@ -872,7 +872,7 @@ Before a deploy stops the running stack, it also checks that Docker Engine is 28
 
 Both stacks start with `--backend-processes 16` when the deployed release has the flag, so each serves on 16 backend processes behind nginx ([Build and run](#3-build-and-run)). Once the new stack is up, the deploy fails unless all 16 answer `/api/monitor`.
 
-Once a stack is up, the deploy runs [Curio's dataflows](#curios-dataflows) on it, those steps only a browser runs included, in a job of its own (`examples-dev`, `examples-stable`) on the self-hosted GPU runner of the stacks' host, which runs as the `deploy` user and needs Google Chrome. A dataflow that fails turns the deploy red, and the job's page names it, its node and what the node said. The new version stays up either way.
+Once a stack is up, the deploy runs [Curio's dataflows](#curios-dataflows) on it, those steps only a browser runs included, in a job of its own (`examples-dev`, `examples-stable`) on the self-hosted GPU runner of the stacks' host, which runs as the `deploy` user and needs Google Chrome. A dataflow that fails turns the deploy red, and the job's page names it, its node and what the node said. The new version stays up either way. When a later deploy has replaced the stack, that deploy's own job runs them, and the earlier job ends with a notice.
 
 A merge to `main` deploys the dev stack once: Bump version bumps the patch version and dispatches the dev deploy of that commit. Stable runs manually via Actions → Deploy → Run workflow.
 

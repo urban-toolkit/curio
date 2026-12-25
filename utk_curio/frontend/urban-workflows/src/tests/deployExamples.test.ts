@@ -2,8 +2,9 @@
  * After each deploy, Curio runs the dataflows it ships on the new stack:
  * `curio examples run` in its container, then scripts/examples_in_browser.py
  * in Chrome on the stacks' own host. Each job waits for its stack's deploy
- * job, names that stack as its docker-compose.site.yml does, and fails when a
- * dataflow does, unless a later deploy replaced the stack meanwhile. The files
+ * job, which hands it that stack's id, names it as its docker-compose.site.yml
+ * does, and fails when a dataflow does, unless a later deploy replaced the
+ * stack, before the job ran or meanwhile. The files
  * are read as text, as deployBackendProcesses.test.ts reads deploy.yml.
  */
 import { read } from "./_support/workflowPaths";
@@ -38,7 +39,13 @@ describe.each([
         expect(examples).not.toMatch(/secrets\.|^ {4}environment:/m);
     });
 
-    test("on the stack that job started, by its name, its ports and its checkout", () => {
+    test("on the stack that job started, by its container's id, its name, its ports and its checkout", () => {
+        expect(key(examples, "STACK")).toBe(`\${{ needs.deploy-${stack}.outputs.stack }}`);
+        expect(deploy).toContain("\n    outputs:\n      stack: ${{ steps.started.outputs.stack }}\n");
+        const named = /\n {8}id: started\n {8}run: \|\n {10}stack="\$\(ssh [^\n]* "docker inspect -f '\{\{\.Id\}\}' ([a-z-]+)"\)"\n {10}echo "stack=\$stack" >> "\$GITHUB_OUTPUT"\n/.exec(deploy);
+        expect(named?.[1]).toBe(key(examples, "CONTAINER"));
+        // Only once the new stack passed the deploy's checks.
+        expect(deploy.indexOf("id: started")).toBeGreaterThan(deploy.lastIndexOf("\n          EOF\n"));
         expect(deploy).toContain(`\n          cd ${checkout}\n`);
         expect(key(examples, "CHECKOUT")).toBe(checkout);
         const name = /^ +container_name: (?:\$\{[A-Z_]+:-)?([a-z-]+)\}?$/m.exec(deploy);
@@ -63,9 +70,9 @@ describe("what each of those jobs runs", () => {
 
     test("is the command, then the script, both of the release that was deployed", () => {
         expect(read("utk_curio/main.py")).toMatch(/\("examples", examples\)/);
-        const server = steps.indexOf('docker exec "$stack" python curio.py examples run');
+        const server = steps.indexOf('docker exec "$STACK" python curio.py examples run');
         const chrome = steps.search(
-            /docker exec "\$stack" python curio\.py examples sign-in \\\n +\| "[^"]+" "\$CHECKOUT\/scripts\/examples_in_browser\.py" \\\n/,
+            /docker exec "\$STACK" python curio\.py examples sign-in \\\n +\| "[^"]+" "\$CHECKOUT\/scripts\/examples_in_browser\.py" \\\n/,
         );
         expect(server).toBeGreaterThan(-1);
         expect(chrome).toBeGreaterThan(server);
@@ -78,8 +85,14 @@ describe("what each of those jobs runs", () => {
     test("fails the job when a dataflow failed, unless a later deploy replaced the stack", () => {
         expect(steps).toContain("          set -euo pipefail\n");
         expect(steps.match(/\| tee -a "\$GITHUB_STEP_SUMMARY" \|\| failed=1$/gm)).toHaveLength(2);
+        expect(steps).toContain(
+            `replaced() { [ "$(docker inspect -f '{{.Id}}' "$CONTAINER" 2>/dev/null || true)" != "$STACK" ]; }\n`,
+        );
+        const before = steps.search(/\n +if replaced; then\n[^\n]*::notice::[^\n]*\n +exit 0\n +fi\n/);
+        expect(before).toBeGreaterThan(-1);
+        expect(before).toBeLessThan(steps.indexOf('docker exec "$STACK"'));
         expect(steps).toMatch(
-            /if \[ "\$failed" = 1 \] && \[ "\$\(docker inspect -f '\{\{\.Id\}\}' "\$CONTAINER" 2>\/dev\/null \|\| true\)" != "\$stack" \]; then\n[^\n]*::notice::[^\n]*\n +exit 0\n +fi\n +exit "\$failed"\n/,
+            /if \[ "\$failed" = 1 \] && replaced; then\n[^\n]*::notice::[^\n]*\n +exit 0\n +fi\n +exit "\$failed"\n/,
         );
     });
 });
