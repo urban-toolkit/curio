@@ -268,8 +268,10 @@ def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list) ->
             whys=agent_text.message("view-select.and-more", values=whys, more=f"{more:,}") if more else whys),
         told["waiting"] and told["full"] and agent_text.message(
             "network-fix.no-room", places=_many(told["waiting"], "place"), editor=editor),
-        told["waiting"] and not told["full"] and agent_text.message(
+        told["waiting"] and not told["full"] and fixes and agent_text.message(
             "network-fix.waiting", places=_many(told["waiting"], "place"), count=f"{len(fixes):,}"),
+        told["waiting"] and not told["full"] and not fixes and agent_text.message(
+            "network-fix.stopped", places=_many(told["waiting"], "place")),
         any(others.values()) and agent_text.message("network-fix.other-kinds", kinds=networks.by_kind(others)),
         after["counts"]["part"] and parts == were and agent_text.message("network-fix.parts-as-before", parts=parts),
         parts != were and agent_text.message("network-fix.parts-joined", parts=parts, before=were),

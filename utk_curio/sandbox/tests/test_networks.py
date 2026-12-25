@@ -2135,6 +2135,23 @@ def test_the_one_fix_that_would_cut_lines_off_is_left_out(tmp_path):
     assert _parts(out) == 1
 
 
+def test_a_call_that_stops_at_places_it_cannot_mend_goes_on_once_those_are_left(tmp_path):
+    """Twelve such rings: each ends a round, and a call makes ten. The same
+    call again stops at the same ten, and one that leaves those its answer
+    names mends the others."""
+    street = [(-2000, -37), *((100 * k, -37) for k in range(12))]
+    table = _lines(street, *([(x + 100 * k, y) for x, y in line] for k in range(12) for line in RING))
+
+    answer, settings, _out = _every(tmp_path, table, "duplicate")
+    assert _numbers(answer) == [36, 0, 18, 0, 10, 8]
+
+    held = {"settings": settings, "circles": 1}
+    answer = _ask(tmp_path, table, _fix_ask([], kinds=["duplicate"]), editor=held)
+    assert (answer["fixes"], _numbers(answer)) == ([], [18, 0, 0, 0, 10, 8])
+    left = [[one["line"], one["to"]] for one in answer["byKinds"]["why"]]
+    assert _numbers(_every(tmp_path, table, "duplicate", left=left, editor=held)[0]) == [18, 0, 6, 8, 4, 0]
+
+
 def _comb(teeth):
     """A street of short lines, each with a sidewalk that ends 1.8 m short of it."""
     return _lines(*([(k * 10, 0), ((k + 1) * 10, 0)] for k in range(teeth)), *([(k * 10 + 5, 1.8), (k * 10 + 5, 40)] for k in range(teeth)))

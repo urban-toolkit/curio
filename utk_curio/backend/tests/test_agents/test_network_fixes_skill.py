@@ -299,7 +299,8 @@ def test_an_agent_can_tell_its_user_the_answer_of_a_call_by_kinds_as_it_stands()
     from utk_curio.backend.app.agents.evaluation import checks
     from utk_curio.backend.tests.test_agents.test_network_fix import ANSWERS, LANDED
 
-    its_own = ("Ask the user whether to go on", "Tell the user to run the node", "so leave them out of your answer")
+    its_own = ("Ask the user whether to go on", "Tell the user to run the node", "so leave them out of your answer",
+               "so name these in left")
     words = [check for check in _case(4)[1].checks if check.kind == "reply"]
     sentences = {LANDED, *(sentence for case in ANSWERS for sentence in case.values[-1])}
     fail = [sentence for sentence in sentences

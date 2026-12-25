@@ -1564,6 +1564,10 @@ ANSWERS = [
     pytest.param(KINDS, _by_kinds([4, 0, 0, 3, 1, 0], why=[WHYS[1][0]]), 0, [], [
         "nothing changed. The check finds 4 places of these kinds.", "Left as they are, as asked: 3 places.",
         f"Not mended, 1 place: {WHYS[1][1]}."], id="none-mended"),
+    pytest.param(KINDS, _by_kinds([19, 0, 0, 0, 1, 18], why=[WHYS[5][0]]), 0, [], [
+        "nothing changed. The check finds 19 places of these kinds.", f"Not mended, 1 place: {WHYS[5][1]}.",
+        "Still to mend: 18 places. The mending stopped at those not mended, so name these in left, then make the same call "
+        "again."], id="stopped-at-those-not-mended"),
     pytest.param(KINDS, _by_kinds([0] * 6, parts=(1, 1)), 0, [], [
         "nothing changed: the check finds no place of these kinds.", "Cut off from the rest, as before: 1 part."], id="no-place"),
 ]

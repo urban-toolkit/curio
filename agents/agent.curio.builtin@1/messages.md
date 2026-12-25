@@ -3327,6 +3327,10 @@ Not mended, {places}: {whys}.
 
 Still to mend: {places}, since the mending stopped after {count} fixes. Ask the user whether to go on: the same call then takes the next ones.
 
+## network-fix.stopped
+
+Still to mend: {places}. The mending stopped at those not mended, so name these in left, then make the same call again.
+
 ## network-fix.no-room
 
 Still to mend: {places}, and the list of {editor} is full. Tell the user to run the node, then to put a second {{template.label:curio.builtin/edit-features}} between it and the map, where you can go on.
