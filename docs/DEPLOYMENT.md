@@ -474,6 +474,33 @@ change.
 - An account that got copies of the examples when it signed up keeps them, as
   dataflows of its own that it can change and delete.
 
+Curio's dataflows show results once they have run. After a start, and after each
+update, run them in Curio's container:
+
+```bash
+docker compose exec curio python curio.py examples run
+```
+
+The command runs every one of them as Curio's account, two at a time, and says
+how each ended, with the node that failed and what it said. A node that nothing
+changed uses its stored result, so a second run computes only what is missing.
+An update computes them all again, and people see the earlier results until the
+new ones are in. `examples run "<name>"` runs the dataflows you name. The
+command ends with exit code 1 when a dataflow failed.
+
+What only a browser runs, such as an Autark node that computes on the GPU, is
+left and named. On a server with a GPU, Google Chrome and Playwright (`pip
+install playwright`), run it from the checkout with the address people open
+Curio at:
+
+```bash
+docker compose exec -T curio python curio.py examples sign-in \
+  | python3 scripts/examples_in_browser.py --page https://lab-name.your-uni.edu/curio
+```
+
+`examples sign-in` prints a sign-in of Curio's account, good for 6 hours, which
+the script ends when it is done. Pass it on as above rather than print it.
+
 ### Bucket mounts
 
 `docker-compose.bucket-mounts.yml` runs a mount service for buckets beside
@@ -839,6 +866,8 @@ Each stack runs its own [web search service](#web-search) when the deployed rele
 Before a deploy stops the running stack, it also checks that Docker Engine is 28 or newer, and once the new stack is up, it fails unless `/version` says `"memory_limit": "cgroup"`. When the deployed release's sandbox reads the host's `fs.protected_hardlinks`, the deploy also fails before it stops the running stack while that setting is 0, with the command to run on the host, `sysctl -w fs.protected_hardlinks=1`, and a file in `/etc/sysctl.d` to keep it.
 
 Both stacks start with `--backend-processes 16` when the deployed release has the flag, so each serves on 16 backend processes behind nginx ([Build and run](#3-build-and-run)). Once the new stack is up, the deploy fails unless all 16 answer `/api/monitor`.
+
+Once a stack is up, the deploy runs [Curio's dataflows](#curios-dataflows) on it, those steps only a browser runs included, in a job of its own (`examples-dev`, `examples-stable`) on the self-hosted GPU runner of the stacks' host, which runs as the `deploy` user and needs Google Chrome. A dataflow that fails turns the deploy red, and the job's page names it, its node and what the node said. The new version stays up either way.
 
 A merge to `main` deploys the dev stack once: Bump version bumps the patch version and dispatches the dev deploy of that commit. Stable runs manually via Actions → Deploy → Run workflow.
 

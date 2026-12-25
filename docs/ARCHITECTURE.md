@@ -4848,3 +4848,4 @@ such a widget.
 | `cli/example_downloads.py` | `start_example_downloads`: with `--with-examples`, what the examples need downloads on a thread of its own once the servers answer ([Files the pip package leaves out](#files-the-pip-package-leaves-out)) |
 | `cli/test_runner.py` | `curio test` and its translation to `scripts/test.sh` flags |
 | `cli/dataflow.py` | `curio dataflow` ([CLI.md](CLI.md)): a dataflow as a folder, over the calls of [API.md](API.md), with nothing of the backend imported |
+| `cli/examples.py` | `curio examples` ([DEPLOYMENT.md](DEPLOYMENT.md#curios-dataflows)): the dataflows Curio ships run as Curio's own account, over the same calls, with a sign-in the command makes in the database. What only a browser runs is left to `scripts/examples_in_browser.py`. `deploy.yml` runs both after each deploy, in the jobs `examples-dev` and `examples-stable` |

@@ -29,23 +29,25 @@ OUTCOMES = {"ok": "done", "forwarded": "done", "error": "failed", "browser": "re
 _OPENER = build_opener(ProxyHandler({}))
 
 
-def _signed_in(args):
-    """``ask(method, path, body)``: a call to the Curio on this computer, with an account signed in."""
-    token = ""
-
+def asking(backend_port, token=""):
+    """``ask(method, path, body)``: a call to the Curio on this computer, made with the sign-in *token*."""
     def ask(method, path, body=None):
-        request = Request(f"http://127.0.0.1:{args.backend_port}{path}", method=method,
+        request = Request(f"http://127.0.0.1:{backend_port}{path}", method=method,
                           data=None if body is None else json.dumps(body).encode(),
                           headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
         with _OPENER.open(request) as answer:
             return json.load(answer)
 
-    way, account = ("", _load(Path(args.sign_in))) if args.sign_in else ("/auto-guest", {})
-    token = ask("POST", f"/api/auth/signin{way}", account)["token"]
     return ask
 
 
-def _said(error):
+def _signed_in(args):
+    """:func:`asking`, with an account signed in."""
+    way, account = ("", _load(Path(args.sign_in))) if args.sign_in else ("/auto-guest", {})
+    return asking(args.backend_port, asking(args.backend_port)("POST", f"/api/auth/signin{way}", account)["token"])
+
+
+def refusal(error):
     """Why the server refused a call."""
     text = error.read().decode()
     return json.loads(text).get("error", text) if text.startswith("{") else text
@@ -286,7 +288,7 @@ def _push(args):
     except HTTPError as error:
         names = _names(was, now)
         raise SystemExit(re.sub(r"(?:nodes|edges)/([^/,;:]+)", lambda part: names.get(part[1], part[0]),
-                                _said(error))) from error
+                                refusal(error))) from error
     _save(folder / PULLED, {"id": dataflow, "dataflow": now})
     print("Pushed:\n  " + "\n  ".join(changed))
 
@@ -393,11 +395,15 @@ def _parser(prefix):
 def main(argv, prefix):
     # Whatever a node printed, also where a pipe takes fewer characters, as on Windows.
     sys.stdout.reconfigure(encoding="utf-8")
-    args = _parser(prefix).parse_args(argv)
+    return ended(_parser(prefix).parse_args(argv), prefix)
+
+
+def ended(args, prefix):
+    """What the command *args* names (``args.run``) ends with: its exit code, or why it could not go on."""
     try:
         return args.run(args)
     except HTTPError as error:
-        raise SystemExit(_said(error)) from error
+        raise SystemExit(refusal(error)) from error
     except URLError as error:
         raise SystemExit(f"No Curio answers on port {args.backend_port}. Start it with: {prefix} start") from error
     except OSError as error:
