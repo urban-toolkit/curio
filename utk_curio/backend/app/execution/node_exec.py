@@ -214,8 +214,9 @@ def parse_input_ref(req_input: dict | None) -> dict:
     return result
 
 
-#: The most of a run's inputs whose saved outputs are resolved for it.
-MAX_SAVED_INPUTS = 64
+#: The most of a run's inputs that are found for it (the sandbox's
+#: ``parsers.MAX_SAVED_PATHS``).
+MAX_SAVED_INPUTS = 1000
 
 
 def input_names(input_ref: dict) -> list[str]:
@@ -287,26 +288,28 @@ def wrapped_input_names(
 ) -> list[str] | None:
     """The outputs a run's one input names when that input is a persisted
     ``outputs`` wrapper, which the sandbox reads for the run as well
-    (``worker._expand_outputs_wrapper``): from its row, or from its saved file
-    once the row is gone, as the run reads it. [] for any other input; None
-    when the sandbox cannot say. Asked of the sandbox only for an input that
-    can be one: one the request calls a wrapper's kind, a saved output, whose
-    kind a save names, or one the dataflow's runs kept as such a kind on
-    *kept_on*, the dataflow the caller's runs keep on
+    (``worker._expand_outputs_wrapper``): from its row, under the session that
+    kept it when a run of the dataflow did, or from its saved file once the row
+    is gone, as the run reads it (*saved_inputs*, :func:`_found_inputs`). []
+    for any other input; None when the sandbox cannot say. Asked of the sandbox
+    only for an input that can be one: one the request calls a wrapper's kind,
+    a saved output, whose kind a save names, or one the dataflow's runs kept as
+    such a kind on *kept_on*, the dataflow the caller's runs keep on
     (:func:`_hosted_guests_play`)."""
     path = (input_ref or {}).get('path')
     if user is None or not run.dataflow_id or not isinstance(path, str) or not path:
         return []
     declared = str((run.input or {}).get('dataType') or '') if isinstance(run.input, dict) else ''
+    found = saved_inputs.get(path) or {}
     try:
-        if (declared not in WRAPPER_KINDS and path not in saved_inputs
+        if (declared not in WRAPPER_KINDS and not found.get("path")
                 and not _kept_as_a_wrapper(kept_on, path, _reader_on(user, run.dataflow_id))):
             return []
     except Exception:  # noqa: BLE001 - asked of the sandbox instead
         pass
     from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import wrapped_names
 
-    return wrapped_names(path, (saved_inputs.get(path) or {}).get("path"))
+    return wrapped_names(path, found.get("session"), found.get("path"))
 
 
 #: What a run in a kept session that is not the owner's, a dashboard viewer's
@@ -389,8 +392,8 @@ def resolve_saved_inputs(names: list[str], dataflow_id: str | None) -> dict:
     """``{name: {"path", "dataType"}}`` for each of *names*, the outputs a
     run reads, that is a saved output of its dataflow: the file its owner's
     store holds (``projects/services.saved_output_of``). The sandbox reads it
-    in place when its store has no row of that name for the run's session,
-    as after a reopen under a new sign-in.
+    in place when it finds no row of that name for the run, as once the result
+    it was saved from is gone.
 
     Fail-open like dataset paths: a name that does not resolve reads as the
     store answers it. Nothing else holds a saved output, so a resolution that
@@ -405,7 +408,7 @@ def resolve_saved_inputs(names: list[str], dataflow_id: str | None) -> dict:
         if len(names) > MAX_SAVED_INPUTS:
             print(
                 f"[node_exec] a run names {len(names)} inputs; only the first "
-                f"{MAX_SAVED_INPUTS} are read from their saved files",
+                f"{MAX_SAVED_INPUTS} are found for it",
                 flush=True,
             )
         resolved = {}
@@ -458,20 +461,13 @@ def _only_by_its_link(user, dataflow_id: str | None) -> bool:
         return False
 
 
-def resolve_kept_inputs(
-    user, names: list[str], dataflow_id: str | None, saved_inputs: dict, *, kept_on: str | None,
-) -> dict:
-    """``{name: {"session"}}`` for each of *names*, the outputs read by a run
-    in the caller's own session (:func:`_kept_run`), that its dataflow's runs
-    kept for the caller to read (``kept.dataflow_entry``), whoever ran them
-    and whoever the caller is: the kept session
-    that made it, which the caller's own session cannot read. They are kept on *kept_on*:
-    the dataflow, or a hosted guest's own copy of it (:func:`_hosted_guests_play`).
-    A tab's run below a step only the browser makes is such a run, its input
-    from that step being the tab's own, and it may read what a run
-    on the server kept, an output a wrapper among its inputs names too; so is
-    every run of someone the owner did not invite. A name
-    *saved_inputs* resolves is left to its saved file. Fail-open, as saved
+def resolve_kept_inputs(user, names: list[str], dataflow_id: str | None, *, kept_on: str | None) -> dict:
+    """``{name: {"session"}}`` for each of *names*, the outputs a run reads,
+    that its dataflow's runs kept for the caller to read
+    (``kept.dataflow_entry``), whoever ran them and whoever the caller is: the
+    kept session that made it, which is where it is, and which no other
+    session reads. They are kept on *kept_on*: the dataflow, or a hosted
+    guest's own copy of it (:func:`_hosted_guests_play`). Fail-open, as saved
     inputs are."""
     from utk_curio.backend.app.runs import kept
 
@@ -479,15 +475,23 @@ def resolve_kept_inputs(
         member = _reader_on(user, dataflow_id)
         if member is None or not kept_on:
             return {}
-        granted = {}
-        for name in names[:MAX_SAVED_INPUTS]:
-            entry = None if name in saved_inputs else kept.dataflow_entry(kept_on, name, member)
-            if entry is not None:
-                granted[name] = {"session": entry.session_id}
-        return granted
+        entries = {name: kept.dataflow_entry(kept_on, name, member) for name in names[:MAX_SAVED_INPUTS]}
+        return {name: {"session": entry.session_id} for name, entry in entries.items() if entry is not None}
     except Exception as e:  # noqa: BLE001 - resolution must never fail the execution
         print(f"[node_exec] kept input resolution failed: {e.__class__.__name__}", flush=True)
         return {}
+
+
+def _found_inputs(user, names: list[str], dataflow_id: str | None, *, kept_on: str | None) -> dict:
+    """``{name: {"session", "path", "dataType"}}``: where the sandbox finds
+    each of *names*, the outputs a run on *dataflow_id* reads: under the
+    session that kept it (:func:`resolve_kept_inputs`), and in the file a save
+    keeps it in (:func:`resolve_saved_inputs`), when there is one or the other.
+    It reads the first that answers."""
+    saved = resolve_saved_inputs(names, dataflow_id)
+    for name, kept_input in resolve_kept_inputs(user, names, dataflow_id, kept_on=kept_on).items():
+        saved[name] = {**saved.get(name, {}), **kept_input}
+    return saved
 
 
 def resolve_dataset_paths(code: str, dataflow_id: str | None, user, formats: dict | None = None) -> dict:
@@ -1106,7 +1110,7 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     # resolved and checked as they are.
     names = input_names(input_ref)
     names += [name for name in inline_raster_names(input_ref) if name not in names]
-    saved_inputs = resolve_saved_inputs(names, run.dataflow_id)
+    saved_inputs = _found_inputs(user, names, run.dataflow_id, kept_on=kept_on)
     # What a wrapper among the inputs names is read for the run too, so it is
     # resolved and checked as the inputs are. A run whose wrapper the sandbox
     # cannot describe is not kept, nor is one whose input holds a value of its
@@ -1117,16 +1121,11 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
     names += [name for name in wrapped or [] if name not in names]
     if wrapped:
-        saved_inputs = {**resolve_saved_inputs(wrapped, run.dataflow_id), **saved_inputs}
+        saved_inputs = {**_found_inputs(user, wrapped, run.dataflow_id, kept_on=kept_on), **saved_inputs}
     kept_run = (
         None if wrapped is None or kept.holds_inline(run.input)
         else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
     )
-    if kept_run is None or kept_run.reads_as_caller:
-        saved_inputs = {
-            **saved_inputs,
-            **resolve_kept_inputs(user, names, run.dataflow_id, saved_inputs, kept_on=kept_on),
-        }
     access = _InputAccess(visitor, kept_on, names, saved_inputs, wrapped, kept_run)
     if _reads_what_a_copy_came_with(session_token, access):
         # Each saved output from the copy's own file, as its page shows it,

@@ -283,10 +283,10 @@ def stage_input(art_id, scratch_dir, *, session_id=None, slot="in", saved_paths=
 
     *slot* prefixes the staged filenames so a node's several inputs do
     not collide. Recurses for container kinds, extending the prefix as it goes.
-    An artifact this session's store cannot serve that is a saved output of
-    the run's dataflow (*saved_paths*) is staged from its own file
-    (:func:`stage_saved_output`); one the dataflow's runs kept is staged from
-    the store under the kept session that made it, its parts too.
+    An artifact this session cannot read that the runs of the run's dataflow
+    kept (*saved_paths*) is staged under the kept session that made it, its
+    parts too; else a saved output is staged from its own file
+    (:func:`stage_saved_output`).
 
     *read_as* says how the child reads a stored list or dict, by the rule the
     in-process path follows (``stored_inputs.read_stored``): as a node's one
@@ -348,21 +348,19 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
     try:
         kind, v_int, v_float, v_str, v_json, blob = stored_row(art_id, session_id)
     except Exception as store_error:
-        # The rule parsers.load_artifact applies in-process (#407): a saved
-        # output the store cannot serve to this session is read from its own
-        # file, staged as it is, with no store row added; a kept output, from
-        # the store under the session the backend names.
-        saved = (saved_paths or {}).get(art_id)
-        if saved:
-            try:
-                if saved.get("session"):
-                    return _stage_artifact(art_id, scratch_dir, session_id=saved["session"], slot=slot,
-                                           saved_paths=None, read_as=read_as, names=names)
+        # The rule parsers.load_artifact applies in-process (#407): an output
+        # this session cannot read is read under the kept session the backend
+        # names; one with no row there either, a saved output, from its own
+        # file, staged as it is, with no store row added.
+        saved = (saved_paths or {}).get(art_id) or {}
+        with contextlib.suppress(KeyError, OSError, ValueError):
+            if _has_a_row(art_id, saved.get("session")):
+                return _stage_artifact(art_id, scratch_dir, session_id=saved["session"], slot=slot,
+                                       saved_paths=None, read_as=read_as, names=names)
+            if saved.get("path"):
                 return stage_saved_output(
                     saved, scratch_dir, name=art_id, slot=slot, read_as=read_as, names=names,
                 ), None
-            except (KeyError, OSError, ValueError):
-                pass
         raise store_error
 
     if kind in ("list", "dict"):
@@ -373,6 +371,19 @@ def _stage_artifact(art_id, scratch_dir, *, session_id, slot, saved_paths, read_
         return _json_spec(name, read_as), held
     return _stage_row(art_id, scratch_dir, kind, v_int, v_float, v_str, v_json, blob,
                       session_id=session_id, slot=slot, names=names), None
+
+
+def _has_a_row(art_id, session_id) -> bool:
+    """Whether a read of *art_id* under *session_id*, None for none, finds a
+    row. It is asked before anything is staged of it: what one place staged is
+    never staged over from another."""
+    if not session_id:
+        return False
+    try:
+        stored_row(art_id, session_id)
+    except Exception:  # noqa: BLE001 - any failure of the store's read, as parsers.load_artifact takes it
+        return False
+    return True
 
 
 def _write_json(path, value, *, ensure_ascii=False):

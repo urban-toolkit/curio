@@ -1737,18 +1737,19 @@ def _load_bundle(bundle, data_dir, missing):
         raise missing
 
 
-#: The most saved outputs one request names (``shape_saved_paths``).
-MAX_SAVED_PATHS = 64
+#: The most outputs one request names (``shape_saved_paths``): each input of a
+#: kept run is named, so a run of more is a run that cannot read them all.
+MAX_SAVED_PATHS = 1000
 
 
 def shape_saved_paths(raw):
-    """``{name: {"path" or "session", "dataType"}}`` from a request: the
+    """``{name: {"session", "path", "dataType"}}`` from a request: the
     inputs of the run's dataflow that the backend resolved for it
-    (``execution/node_exec``). A saved output names the file its owner's store
-    holds (``path``). An output the dataflow's runs kept, named as the input of
-    a run that is not kept, names the kept session that made it (``session``),
-    which the run's own session cannot read (``common/kept_sessions.py``).
-    Anything else is dropped, a session that is not a kept one among them."""
+    (``execution/node_exec``). An output the dataflow's runs kept names the
+    kept session that made it (``session``), which the run's own session
+    cannot read (``common/kept_sessions.py``), and a saved output the file its
+    owner's store holds (``path``); one that is both names both. Anything
+    else is dropped, a session that is not a kept one among them."""
     if not isinstance(raw, dict):
         return {}
     shaped = {}
@@ -1757,19 +1758,22 @@ def shape_saved_paths(raw):
             continue
         data_type = saved.get("dataType")
         data_type = data_type if isinstance(data_type, str) else ""
-        path, session = saved.get("path"), saved.get("session")
-        if isinstance(path, str) and path:
-            shaped[name] = {"path": path, "dataType": data_type}
-        elif isinstance(session, str) and is_kept_session(session):
-            shaped[name] = {"session": session, "dataType": data_type}
+        found = {}
+        if is_kept_session(saved.get("session")):
+            found["session"] = saved["session"]
+        if isinstance(saved.get("path"), str) and saved["path"]:
+            found["path"] = saved["path"]
+        if found:
+            shaped[name] = {**found, "dataType": data_type}
     return shaped
 
 
 def load_artifact(art_id, session_id=None, saved_paths=None):
-    """An artifact by id: the store first, then, for a saved output of the
-    run's dataflow, the file its owner's store holds, or, for an output its
-    runs kept, the store under the kept session that made it (*saved_paths*,
-    see :func:`shape_saved_paths`).
+    """An artifact by id: under the session of the read first, then, for an
+    output the runs of the run's dataflow kept, under the kept session that
+    made it, and last, for a saved output, from the file its owner's store
+    holds (*saved_paths*, see :func:`shape_saved_paths`), which does not say
+    all that the row does, such as the name of a coordinate system.
 
     The one rule every reader of a saved output follows, ``/get`` and node
     inputs alike (#407, #408). The store is session-tagged, so after a reopen
@@ -1785,14 +1789,16 @@ def load_artifact(art_id, session_id=None, saved_paths=None):
     try:
         return load_from_duckdb(art_id, session_id=session_id)
     except Exception as store_error:
-        saved = (saved_paths or {}).get(art_id)
-        if saved:
+        saved = (saved_paths or {}).get(art_id) or {}
+        if saved.get("session"):
             try:
-                if saved.get("session"):
-                    return load_from_duckdb(art_id, session_id=saved["session"])
+                return load_from_duckdb(art_id, session_id=saved["session"])
+            except Exception as unread:
+                if not saved.get("path") and not isinstance(unread, KeyError):
+                    raise
+        if saved.get("path"):
+            with contextlib.suppress(KeyError):
                 return load_saved_output(saved["path"], art_id)
-            except KeyError:
-                pass
         raise store_error
 
 
@@ -1815,7 +1821,7 @@ def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     value read: a row of such a kind (:data:`_ROW_READS`), or one that a
     tuple, list or dict of outputs holds, at any depth
     (:func:`load_from_duckdb`); else the rows of an output the dataflow's runs
-    kept, under the tag the kept run gave them, or a saved output whose file
+    kept, under the tag the kept run gave them; else a saved output whose file
     is a bundle's ``bundle.json`` or holds such a kind
     (:func:`saved_output_kind`). An output neither has holds none: reading
     it fails as it always does."""
@@ -1824,20 +1830,14 @@ def artifact_read_in_a_child(art_id, session_id=None, saved_paths=None) -> bool:
     if not isinstance(art_id, str):
         return False
     kinds = frozenset(row for row, read in _ROW_READS.items() if geo_open.in_a_child_only(read))
-    try:
-        return _rows_read_in_a_child(art_id, session_id, kinds)
-    except Exception:  # noqa: BLE001 - any failure of the store's read, as load_artifact takes it
-        pass  # load_artifact reads a saved output next
-    saved = (saved_paths or {}).get(art_id)
-    if not saved:
+    saved = (saved_paths or {}).get(art_id) or {}
+    for session in (session_id, *([saved["session"]] if saved.get("session") else [])):
+        with contextlib.suppress(Exception):  # any failure of the store's read, as load_artifact takes it
+            return _rows_read_in_a_child(art_id, session, kinds)
+    if not saved.get("path"):
         return False
-    if saved.get("session"):
-        try:
-            return _rows_read_in_a_child(art_id, saved["session"], kinds)
-        except Exception:  # noqa: BLE001 - no row there either: reading it fails as it does
-            return False
     try:
-        path = Path(saved.get("path")).resolve()
+        path = Path(saved["path"]).resolve()
     except (OSError, TypeError, ValueError):
         return False
     if not path.is_file():
@@ -1865,8 +1865,8 @@ def stored_table_levels(art_id, session_id=None, saved_paths=None):
     """``(levels, resettable)`` of the plain table *art_id* as its file
     stores them (``codec.stored_index_levels``), read from the file's
     ``pandas`` key alone, the file found as :func:`load_artifact` finds the
-    table: the store's, else a saved output's own file, or the store's
-    under the kept session that made the output (*saved_paths*). The Arrow
+    table: the store's, else the one of the kept session that made the
+    output, else a saved output's own file (*saved_paths*). The Arrow
     route opens the store's file so (:func:`open_tabular_arrow_from_duckdb`).
     None when neither holds the file of a plain table with columns: the
     JSON route then judges the table it read (``codec.index_levels``)."""
@@ -1879,19 +1879,16 @@ def stored_table_levels(art_id, session_id=None, saved_paths=None):
         finally:
             parquet_file.close()
 
+    saved = (saved_paths or {}).get(art_id) or {}
+    for session in (session_id, *([saved["session"]] if saved.get("session") else [])):
+        try:
+            return from_store(session)
+        except ValueError:
+            # The store's row holds another kind, or a table with no columns.
+            return None
+        except Exception:  # noqa: BLE001 - no row this session may read, or no readable store
+            continue  # as load_artifact does, the next place it may be in
     try:
-        return from_store(session_id)
-    except ValueError:
-        # The store's row holds another kind, or a table with no columns.
-        return None
-    except Exception:  # noqa: BLE001 - no row this session may read, or no readable store
-        pass  # as load_artifact does, the saved output comes next
-    saved = (saved_paths or {}).get(art_id)
-    if not saved:
-        return None
-    try:
-        if saved.get("session"):
-            return from_store(saved["session"])
         return stored_index_levels(pq.read_schema(saved["path"]))
     except Exception:  # noqa: BLE001 - no table's file there either
         return None

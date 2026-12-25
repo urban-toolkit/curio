@@ -211,16 +211,18 @@ def readable(reads: dict, sessions=()) -> set[str]:
     return found & set(asked)
 
 
-def wrapped_names(art_id: str, saved_path: str | None = None) -> list[str] | None:
+def wrapped_names(art_id: str, session_id: str | None, saved_path: str | None = None) -> list[str] | None:
     """The outputs *art_id* names when it holds a persisted ``outputs``
     wrapper, which the sandbox reads for a run whose input it is
     (``sandbox/util/staging.outputs_it_names``); [] for any other
     artifact, or none; None when the sandbox does not answer, or cannot
-    describe it: a wrapper whose JSON it refuses. With no row, the saved
-    output's file *saved_path*, which a run reads in its place."""
+    describe it: a wrapper whose JSON it refuses. Read under *session_id*, the
+    kept session that made it, or under none for one no kept run did; with no
+    row, from the saved output's file *saved_path*, which a run reads in its
+    place."""
     if not art_id:
         return []
-    wraps = _outputs_it_names(art_id, saved_path).get("wraps")
+    wraps = _outputs_it_names(art_id, saved_path, session_id).get("wraps")
     return [str(name) for name in wraps if name] if isinstance(wraps, list) else None
 
 
