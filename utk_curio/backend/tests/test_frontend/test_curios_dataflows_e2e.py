@@ -15,6 +15,8 @@ The dataflow whose code the tests change is a stand-in for a shipped one: with
 sign-in, ``/api/testing/stub-project`` asked for the shared guest gives it to
 Curio's own account. Its node computes bars, and a chart draws them, so what
 the chart draws says which code its result is of (test_run_all_reuse_e2e.py).
+A frame of the canvas shows each message: an account's over its change, and a
+guest's with an agent on the canvas, the dock and the title in rows below it.
 
 Run::
 
@@ -43,6 +45,7 @@ from .utils import (
     read_node_code,
     require_owner_view,
     run_all_and_wait,
+    save_workflow_test_screenshot,
     set_node_code,
     signup_e2e_user,
     stub_db_login,
@@ -64,6 +67,7 @@ SHIPPED = "Vega-Lite chained transforms"
 BARS = "Bars of Curio's"
 AGENT = "agent.curio.dataflow-builder@1"
 DOCK = '[role="toolbar"][aria-label="Canvas agents"]'
+FRAMES = "curios-dataflow"
 
 # How many lines an element's text takes.
 _LINES_JS = """(el) => {
@@ -266,6 +270,7 @@ def test_an_account_finds_its_change_and_its_result_in_the_copy_it_makes(
     _changes_and_runs_it(page)
     [own] = asked.names("/processPythonCode")
     assert own not in (curios, None) and asked.refused == [], (own, asked.refused)
+    save_workflow_test_screenshot(page, FRAMES, test_name="an-account", sweep_toasts=True)
     _message(page).get_by_role("button", name=COPY).click()
 
     _has_the_change_and_its_result(page, app_frontend, _opened_copy(page, curios))
@@ -307,6 +312,8 @@ def test_a_hosted_guests_change_and_its_result_are_in_the_account_it_creates(
     )
     assert rows["tools"]["right"] <= rows["title"]["left"], f"the rail of tools covers the title: {rows}"
     assert rows["message"]["left"] >= 0 and rows["message"]["right"] <= rows["window"]["right"], rows
+    _wait_for_bars(page, BENS, "The guest's copy, loaded again")
+    save_workflow_test_screenshot(page, FRAMES, test_name="a-guest-with-an-agent", sweep_toasts=True)
 
     # The guest creates an account, and the copy comes along.
     _message(page).get_by_role("button", name=CREATE).click()
