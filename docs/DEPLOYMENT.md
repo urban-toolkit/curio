@@ -474,8 +474,8 @@ change.
 - An account that got copies of the examples when it signed up keeps them, as
   dataflows of its own that it can change and delete.
 
-Curio's dataflows show results once they have run. After a start, and after each
-update, run them in Curio's container:
+Curio's dataflows show results once they have run. After the first start, and
+after each update, run them in Curio's container:
 
 ```bash
 docker compose exec curio python curio.py examples run
@@ -489,9 +489,9 @@ new ones are in. `examples run "<name>"` runs the dataflows you name. The
 command ends with exit code 1 when a dataflow failed.
 
 What only a browser runs, such as an Autark node that computes on the GPU, is
-left and named. On a server with a GPU, Google Chrome and Playwright (`pip
-install playwright`), run it from the checkout with the address people open
-Curio at:
+left, and the command says how many nodes of each dataflow are. On a server with
+a GPU, Google Chrome and Playwright (`pip install playwright`), run them from
+the checkout, with the address people open Curio at:
 
 ```bash
 docker compose exec -T curio python curio.py examples sign-in \

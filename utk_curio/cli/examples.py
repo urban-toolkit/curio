@@ -8,6 +8,7 @@ calls ``curio dataflow`` makes.
 """
 
 import argparse
+import logging
 import sys
 import textwrap
 import time
@@ -31,7 +32,12 @@ def _database():
     """This Curio's database, as the backend reads it: an app whose context opens it."""
     from utk_curio.backend.app import create_app
 
-    return create_app(startup_work=False)
+    # The app logs that a backend starts, which none does here.
+    logging.disable(logging.INFO)
+    try:
+        return create_app(startup_work=False)
+    finally:
+        logging.disable(logging.NOTSET)
 
 
 def _new_sign_in(database):
@@ -73,13 +79,13 @@ def problems(run):
 
 
 def left_in(run):
-    """The nodes of *run* no page has run yet, by their labels."""
-    return [step["label"] for step in run["steps"] if step["status"] in LEFT]
+    """How many nodes of *run* no page has run yet."""
+    return sum(step["status"] in LEFT for step in run["steps"])
 
 
-def tell(row, seconds, wrong, left=()):
-    """Print how the run of *row* ended: what went *wrong*, and the nodes *left* for a browser."""
-    rest = f". Left for a browser: {', '.join(left)}" if left else ""
+def tell(row, seconds, wrong, left=0):
+    """Print how the run of *row* ended: what went *wrong*, and how many nodes are *left* for a browser."""
+    rest = f", {left} {'nodes' if left > 1 else 'node'} left for a browser" if left else ""
     print(f"{row['name']}: {'failed' if wrong else 'done'} in {seconds:.0f} s{rest}")
     for text in wrong:
         print(textwrap.indent(text, "  "))
@@ -88,7 +94,9 @@ def tell(row, seconds, wrong, left=()):
 
 def sum_up(rows, failed):
     """Print how the runs of *rows* ended, those of the names *failed* among them; the command's exit code."""
-    print(f"{len(rows) - len(failed)} of {len(rows)} dataflows done." + (f" Failed: {', '.join(failed)}." if failed else ""))
+    print(f"{len(rows) - len(failed)} of {len(rows)} dataflows done." + (" Failed:" if failed else ""))
+    for name in failed:
+        print(f"  {name}")
     return 1 if failed else 0
 
 
@@ -124,7 +132,7 @@ def _run(args):
             rows = [dataflow._one(called, [(row, (row["name"], row["id"])) for row in rows], "dataflows")
                     for called in args.dataflow]
         for row, run, seconds, wrong in _ended(ask, rows):
-            tell(row, seconds, wrong, left_in(run) if run else ())
+            tell(row, seconds, wrong, left_in(run) if run else 0)
             if wrong:
                 failed.append(row["name"])
     return sum_up(rows, failed)

@@ -81,7 +81,7 @@ def test_it_stores_the_results_as_curios_and_names_the_node_that_failed(client, 
     assert code == 1 and "Trees: done in N s" in lines and "Roofs: failed in N s" in lines, said
     failure = said.partition("  Halve: ")[2]
     assert "no such roof" in failure and "Count" not in failure, said
-    assert lines[-1] == "1 of 2 dataflows done. Failed: Roofs."
+    assert lines[-2:] == ["1 of 2 dataflows done. Failed:", "  Roofs"]
 
     made = {**_anyone_sees(client, trees), **_anyone_sees(client, roofs)}
     assert set(made) == {"Trees-Load", "Trees-Double", "Roofs-Count"}
@@ -95,12 +95,12 @@ def test_it_stores_the_results_as_curios_and_names_the_node_that_failed(client, 
     assert sandbox == []
 
 
-def test_what_only_a_browser_runs_is_left_and_named(client, db, typed, sandbox):  # noqa: F811
+def test_what_only_a_browser_runs_is_left_and_counted(client, db, typed, sandbox):  # noqa: F811
     _curios(client, "Shade", ("Trees", CODE, "return 3"), ("Shadows", "curio.builtin/autk-grammar", COMPUTES),
             ("Sum", CODE, "return input_0"))
 
     assert typed("run") == (
-        0, "Shade: done in N s. Left for a browser: Shadows, Sum\n1 of 1 dataflows done.\n")
+        0, "Shade: done in N s, 2 nodes left for a browser\n1 of 1 dataflows done.\n")
 
 
 def test_the_sign_in_it_prints_is_curios_and_ends_within_hours(client, db, typed):
