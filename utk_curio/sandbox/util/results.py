@@ -7,12 +7,13 @@ nothing of it in the store every other output is in. The folder holds:
 - the file of each output that has one, named after its id as the store names
   its own: ``<id>.parquet``, ``<id>.json.zlib``, ``<id>.tif``;
 - ``outputs/<id>/``: the files the run wrote for its output
-  (``util/output_files.py``);
+  (``util/output_files.py``), and second names of those of another output or a
+  dataset it handed on (``parsers.ArtifactKeep.handed_on``);
 - ``record.json``: what the store keeps in rows, each output by its id with its
   kind and its value, or its file by its name in the folder. It is written last,
   whole at once and synced to the disk: a folder without one holds no result.
 
-Nothing in the folder says where the folder is, so a copy of a result is another
+The record does not say where the folder is, so a copy of a result is another
 folder with the same files, each a second name of one (:func:`copy`), and either
 goes without the other. Only this server writes there, and only it and the
 backend read there: node code's accounts reach none of it
@@ -30,9 +31,11 @@ import contextlib
 import json
 import os
 import shutil
+import sys
 import threading
 from collections import OrderedDict
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from utk_curio.common.kept_sessions import (
     PREFIX,
@@ -57,6 +60,8 @@ HELD_BYTES = 32 * 1024 ** 2
 _lock = threading.Lock()
 #: The records held, by their path: what tells that one changed, and its rows.
 _held: OrderedDict = OrderedDict()
+#: What their files take.
+_held_bytes = 0
 
 
 # -- a result -------------------------------------------------------------------
@@ -131,6 +136,7 @@ def _name_in(folder, text):
 def _rows_in(folder) -> dict:
     """The rows of the record in *folder*, by their output's id; none when it
     has no record. They are shared: a caller changes a copy."""
+    global _held_bytes
     path = str(folder / RECORD)
     try:
         with open(path, "rb") as handle:
@@ -149,11 +155,11 @@ def _rows_in(folder) -> dict:
     except (ValueError, KeyError, TypeError):
         return {}
     with _lock:
+        before = _held.pop(path, None)
+        _held_bytes += mark[2] - (before[0][2] if before is not None else 0)
         _held[path] = mark, rows
-        _held.move_to_end(path)
-        over = sum(held[0][2] for held in _held.values()) - HELD_BYTES
-        while over > 0:
-            over -= _held.popitem(last=False)[1][0][2]
+        while _held_bytes > HELD_BYTES:
+            _held_bytes -= _held.popitem(last=False)[1][0][2]
     return rows
 
 
@@ -199,11 +205,18 @@ def _files_in(folder):
 
 
 def forget(session) -> int:
-    """Remove the result *session* names, and return how many outputs it had."""
+    """Remove the result *session* names, and return how many outputs it had.
+    One that cannot be removed is said in the log and left to a later sweep: it
+    is in the way of no other."""
     folder = results_folder(session)
-    rows = _rows_in(folder)
-    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
-        (folder / RECORD).unlink()  # what a removal that stops leaves is no result
+    try:
+        rows = _rows_in(folder)
+        with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+            (folder / RECORD).unlink()  # what a removal that stops leaves is no result
+    except OSError as error:
+        print(f"[results] a result of the account {account_of(session)} could not be removed yet: {error.strerror}",
+              file=sys.__stderr__, flush=True)
+        return 0
     shutil.rmtree(folder, ignore_errors=True)
     return len(rows)
 
@@ -250,12 +263,11 @@ def copy(art_ids, session, to) -> tuple:
     it the paths ``(from, to)``.
 
     Each file is a second name of the one copied, or a copy of its bytes where
-    no link can be made. The folder is there whole or not at all. Raises
-    ``KeyError`` for an output that is not there for *session*,
-    ``FileExistsError`` where *to* names a result already, and the error that
-    stopped it."""
-    from utk_curio.sandbox.util.parsers import _CONTAINER_KINDS, _parts_of
-    from utk_curio.sandbox.util.staging import _link_or_copy
+    no link can be made (:func:`second_name`). The folder is there whole or not
+    at all. Raises ``KeyError`` for an output that is not there for *session*,
+    or goes as it is copied, ``FileExistsError`` where *to* names a result
+    already, and the error that stopped it."""
+    from utk_curio.sandbox.util.parsers import _CONTAINER_KINDS, _parts_of, stored_row
 
     rows, files, waiting = {}, {}, [str(art_id) for art_id in art_ids]
     while waiting:
@@ -271,8 +283,9 @@ def copy(art_ids, session, to) -> tuple:
     folder = make(to)
     try:
         for name, source in files.items():
-            (folder / name).parent.mkdir(parents=True, exist_ok=True)
-            _link_or_copy(source, folder / name)
+            second_name(source, folder / name)
+        for art_id in rows:  # an output goes before its files do: with it here still, none was missed
+            stored_row(art_id, session)
         _write(folder, rows)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
@@ -307,15 +320,11 @@ def _from_the_store(art_id, session) -> tuple:
     if blob is not None:
         raise KeyError(f"No file with the table {art_id}")
     files = _run_files(output_files.run_output_dir(art_id), art_id)
-    # A file its run wrote, or, of a raster handed on, one another run did.
     of_a_run = _name_in(output_files.outputs_root(), v_str)
     if of_a_run is not None:
         source, name = Path(v_str), os.path.join(output_files.OUTPUTS_DIRNAME, of_a_run)
-    elif kind == "raster":
-        source = parsers._kept_raster_file(art_id, v_str) or raster_of_curios(v_str)
-        name = f"{art_id}{source.suffix or '.tif'}" if source is not None else None
     else:
-        source = parsers._stored_file(kind, v_str)
+        source = parsers._kept_raster_file(art_id, v_str) if kind == "raster" else parsers._stored_file(kind, v_str)
         name = source.name if source is not None else None
     if source is not None and kind != "str":
         files[name] = source
@@ -330,7 +339,46 @@ def _run_files(folder, art_id) -> dict:
     return {os.path.join(OUTPUTS_DIRNAME, art_id, path.relative_to(folder)): path for path in _files_in(folder)}
 
 
-# -- a raster of another place ------------------------------------------------------
+# -- a file of another place --------------------------------------------------------
+
+def second_name(source, target) -> None:
+    """Give the file *source* the second name *target*, its folder made, in
+    place of any file of that name (``staging._link_or_copy``). A virtual raster
+    that names files beside it by their whole paths is written there anew,
+    naming those beside *target*: the first ones go with *source*. With
+    isolation on none does, as no node code learns the path of its result, and
+    this server reads no file of theirs whole."""
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.own_files import _is_virtual
+    from utk_curio.sandbox.util.staging import _link_or_copy
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.unlink(missing_ok=True)
+    if not geo_open.in_a_child_only("raster") and _is_virtual(source):
+        first, second = (os.fsencode(escape(f"{path.parent}{os.sep}")) for path in (source, target))
+        if first in (held := source.read_bytes()):
+            target.write_bytes(held.replace(first, second))
+            return
+    _link_or_copy(source, target)
+
+
+def read_with(path, *, raster) -> list:
+    """The file *path*, then those beside it or below that are read with it: the
+    ones GDAL lists of a *raster*, and of each virtual one, which can read
+    another, and those named after each
+    (``catalog_helpers.files_read_beside``)."""
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.catalog_helpers import files_read_beside
+    from utk_curio.sandbox.util.own_files import _is_virtual
+
+    found = [path]
+    for each in found:
+        if (raster and each == path) or _is_virtual(each):
+            with contextlib.suppress(Exception), geo_open.raster(each) as layer:
+                files = {Path(os.path.normpath(file)) for file in geo_open.files_of(layer)}.difference(found)
+                found += [file for file in files if file.is_relative_to(path.parent) and file.is_file()]
+    return list(dict.fromkeys([*found, *(named for each in found for named in files_read_beside(each))]))
+
 
 def _curios_folders() -> tuple:
     """Curio's own folders a raster can be in: the state folder, the accounts'
@@ -342,24 +390,28 @@ def _curios_folders() -> tuple:
     return state_folder(), data, exec_folders.scratch_base(data)
 
 
-def raster_of_curios(name):
-    """The file at *name*, from which a run in this process opened a raster,
-    when the result that keeps the raster needs a name of its own for it: one in
-    a folder of Curio's, an account's, the store's or node code's, whose dataset,
-    result or run may go before the result does, and that holds the raster by
-    itself (``child._one_file_of``). None for a file of a person's own, which is
-    never copied, whatever its size, and for a raster of several files, which
-    reads where they are together."""
-    from utk_curio.sandbox.isolation import child
+def of_curios(name, *, raster):
+    """The file at *name*, from which a run in this process opened a *raster*,
+    or whose path is a text it returned, when the output that keeps it needs a
+    name of its own for it: a raster's in a folder of Curio's, an account's, the
+    store's or node code's, whose dataset, result or run may go before the
+    output does, or a text's that a run wrote or a result holds. None for any
+    other: a file of a person's own is never linked or copied, whatever its
+    size. None with isolation on, where a text is the word of code that may not
+    open the file it names."""
     from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.output_files import folder_of
 
-    path = os.path.realpath(os.path.join(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd()), name))
-    if not os.path.isfile(path) or not any(
-        Path(path).is_relative_to(os.path.realpath(each)) for each in _curios_folders()
-    ):
+    if geo_open.in_a_child_only("raster") or not (raster or os.path.isabs(name)):
         return None
-    try:
-        with geo_open.raster(path) as dataset:
-            return Path(path) if child._one_file_of(dataset) is not None else None
-    except Exception:  # noqa: BLE001 - one that does not open again is kept as it was named
+    path = os.path.join(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd()), name)
+    if not os.path.isfile(path):
         return None
+    there = Path(path).resolve()
+    if raster:
+        held = any(there.is_relative_to(os.path.realpath(each)) for each in _curios_folders())
+    else:
+        held = folder_of(path) is not None or session_of(there) is not None
+    if not held:
+        return None
+    return there if os.path.islink(path) else Path(os.path.abspath(path))  # a link is kept as the file it leads to

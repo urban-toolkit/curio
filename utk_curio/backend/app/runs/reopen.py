@@ -38,6 +38,7 @@ one they have shows it out of date, as the canvas they left did.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from dataclasses import replace
@@ -144,10 +145,11 @@ class _Steps:
     """The nodes of *project_id*'s dataflow, *spec*, that show a result, each
     told as a run of it now would be from *owner*'s store (*user_key*), those
     only a browser runs among them with *browser*. A node whose data an input
-    picks (``options.pickedBy``) is told by *entries*, the outputs kept there:
-    which of its choices a run takes, only the input's value says, which is not
-    read here (:meth:`keyed`). Raises ``run_engine.PlanError`` for a dataflow
-    that cannot be planned."""
+    picks (``options.pickedBy``) is told by *entries*, the outputs kept there,
+    the last made or reused first: which of its choices a run takes, only the
+    input's value says, which an open does not read (:meth:`keyed`), and a copy
+    reads for a result a page made (:meth:`pick`). Raises
+    ``run_engine.PlanError`` for a dataflow that cannot be planned."""
 
     def __init__(self, owner, user_key: str, project_id: str, spec: dict, *, browser: bool, entries: list = ()):
         from utk_curio.backend.app.execution.run_engine import codes_to_pick, sent_code
@@ -158,7 +160,11 @@ class _Steps:
         # makes, on no input yet: of a node whose data an input picks, the
         # call of each choice, and the place of the one it picks once told.
         self.sent, self.calls, self.picks, self.picked = {}, {}, {}, {}
-        self.known = {told for entry in entries for told in (entry.step_key, entry.made_from)}
+        # What tells the outputs kept, with the place of the last one it does.
+        self.known = {
+            told: place for place, entry in reversed(list(enumerate(entries)))
+            for told in (entry.step_key, entry.made_from)
+        }
         for node_id, step in self.plan.steps.items():
             if step.role not in self.kinds:
                 continue
@@ -203,9 +209,11 @@ class _Steps:
     def keyed(self, node_id: str, outputs: dict, made: dict) -> tuple[Optional[str], Optional[str]]:
         """The key and what makes the output of *node_id*, whose turn it is
         (:meth:`told`). One whose data an input picks is told by the choice a
-        kept output was made with: an output made from what this input is, as
-        its key or what made it says, was made with the choice this input
-        picks. Both None when none was."""
+        kept output was made with: one with the key of a choice on this very
+        input was made with the choice it picks. With none, as after an update
+        of Curio, the last one made from what makes this input tells: the
+        input can have been made again since, and hold another value. Both None
+        when no output does."""
         from utk_curio.backend.app.execution.run_engine import node_input, reads_no_input
 
         step = self.plan.steps[node_id]
@@ -214,22 +222,49 @@ class _Steps:
         if input_ref is None and not reads_no_input(step) and self.plan.spec.upstream_nodes(node_id):
             return None, None
 
-        def tell(call, read) -> tuple[str, str]:
-            call = replace(call, input=input_ref)
-            return kept.call_key(call, packages=self.packages, node_type=step.node_type, datasets=read), kept.made_from(
-                call, packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
-                node_type=step.node_type, datasets=read, made=made,
+        def key(call, read) -> str:
+            return kept.call_key(
+                replace(call, input=input_ref), packages=self.packages, node_type=step.node_type, datasets=read,
+            )
+
+        def now(call, read) -> str:
+            return kept.made_from(
+                replace(call, input=input_ref), node_type=step.node_type, datasets=read, made=made,
+                packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
             )
 
         if node_id in self.sent:
-            return tell(self.calls[node_id], self.datasets[node_id])
-        for place, call in enumerate(self.picks.get(node_id, ())):
-            if self.picked.get(node_id, place) == place:
-                told = tell(call, self.datasets[node_id, place])
-                if node_id in self.picked or not self.known.isdisjoint(told):
-                    self.picked[node_id] = place
-                    return told
-        return None, None
+            chosen = self.calls[node_id], self.datasets[node_id]
+        else:
+            choices = [(call, self.datasets[node_id, place]) for place, call in enumerate(self.picks.get(node_id, ()))]
+            for tell in (key, now):
+                if node_id not in self.picked:
+                    told = {self.known.get(tell(*choice)): place for place, choice in enumerate(choices)}
+                    told.pop(None, None)
+                    if told:
+                        self.picked[node_id] = told[min(told)]
+            if node_id not in self.picked:
+                return None, None
+            chosen = choices[self.picked[node_id]]
+        return key(*chosen), now(*chosen)
+
+    def pick(self, nodes, shown: dict, read) -> None:
+        """Tell the choice each of *nodes* whose data an input picks was made
+        with (:attr:`picked`) by the value on its circle, as its run did, what
+        each node shows being in *shown*, ``{node id: output}``, and ``read(step,
+        input, circle)`` reading one (``run_engine.picked_values``). One whose
+        value cannot be read, or picks no choice, is left untold."""
+        from utk_curio.backend.app.execution.run_engine import node_input, picked_values, sent_code
+
+        for level in self.plan.levels:
+            for node_id in level:
+                step, input_ref = self.plan.steps[node_id], node_input(self.plan.spec, node_id, shown)
+                if step.role == "forward" and input_ref is not None:
+                    shown[node_id] = input_ref
+                elif node_id in nodes and node_id in self.picks:
+                    with contextlib.suppress(Exception):
+                        code = sent_code(self.plan, step, picked_values(self.plan, step, input_ref, read))
+                        self.picked[node_id] = [call.code for call in self.picks[node_id]].index(code)
 
     def on_a_key(self, private: set) -> set:
         """The nodes whose result may rest on a person's saved key: those
@@ -473,12 +508,16 @@ def copy_results(
     that *project*'s own run would make again keeps the key it has there, and
     one out of date there keeps what made it too: the copy's run makes them
     again as well."""
+    from utk_curio.backend.app.execution import node_exec
     from utk_curio.backend.app.execution.run_engine import PlanError, passed_on
     from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
     from utk_curio.common.kept_sessions import new_session_id
 
     copier, account = copier or kept.reader_of(user, project), _user_dir_key(user)
     entries = kept.dataflow_outputs(project.id, copier)
+    # What each node shows in the page: what the page names, else its last result on *project*.
+    on_page = {entry.node_id: passed_on(json.loads(entry.output or "{}")) for entry in reversed(entries)}
+    on_page.update({ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""} for ref in tab})
     try:
         under = _Under.of(project.id, spec, browser=True)
         names = {
@@ -494,8 +533,17 @@ def copy_results(
         copy = _Steps(user, account, copy_id, spec, browser=True)
     except PlanError:
         return True
-    taken, every_one = _tabs_results(user, account, {
-        node_id: ref for node_id, ref in tab.items() if node_id in copy.sent
+
+    def read(step, input_ref, slot):
+        # The value on one of its circles, as its run from the page read it.
+        return node_exec.input_value(user, sign_in, node_exec.NodeRun(
+            code="", node_type=step.node_type, node_id=step.node_id, input=input_ref, dataflow_id=project.id,
+            input_slots=tuple(copy.plan.spec.input_slots(step.node_id)),
+        ), slot)
+
+    copy.pick(tab, on_page, read)
+    taken, every_one = _tabs_results(user, account, copy, {
+        node_id: ref for node_id, ref in tab.items() if node_id in copy.sent or node_id in copy.picks
     }, sign_in, bring)
     tab = {node_id: tab[node_id] for node_id in taken}
     copied = [record["session_id"] for _how, _folders, record in taken.values()]
@@ -512,7 +560,7 @@ def copy_results(
                 original, entries, saved, stale=True, own=own, tab=tab, under=under,
             )[0].items()
         }
-        copy.picked.update({**(under.steps.picked if under and under.steps else {}), **original.picked})
+        copy.picked = {**(under.steps.picked if under and under.steps else {}), **original.picked, **copy.picked}
         private = {node_id for node_id, (_how, _folders, record, _from) in shown.items() if record["private_to"]}
         for node_id in copy.on_a_key(private).intersection(tab):
             taken[node_id][2]["private_to"] = kept.OWNER_ONLY
@@ -558,14 +606,17 @@ def copy_results(
     return every_one
 
 
-def _tabs_results(user, account: str, tab: dict, sign_in, bring) -> tuple[dict, bool]:
+def _tabs_results(user, account: str, copy: _Steps, tab: dict, sign_in, bring) -> tuple[dict, bool]:
     """``({node id: (how it was found, the runs' folders its rows name, its
-    record)}, whether each could be copied)`` of *tab*, ``{node id: output}``
-    as *user*'s page shows them (:func:`copy_results`), copied from the store
-    into their *account*. No record tells which folders the rows of such an
-    output name, so its rows are read for them. One that *user*, signed in as
-    *sign_in*, may not read is in neither (``kept.readable_by``). The walk of
-    the copy gives each its key: one it has none for shows out of date."""
+    record)}, whether every one they may read came)`` of *tab*, ``{node id:
+    output}`` as *user*'s page shows them (:func:`copy_results`), copied from
+    the store into their *account*. No record tells which folders the rows of
+    such an output name, so its rows are read for them. One that *user*, signed
+    in as *sign_in*, may not read does not come (``kept.readable_by``), nor does
+    one whose choice of data *copy* could not tell (:meth:`_Steps.pick`), nor
+    any below one that did not: its node would show it as made from what the
+    copy shows above it. The walk of the copy gives each its key: one it has
+    none for shows out of date."""
     from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import artifact_row
     from utk_curio.backend.app.datasets.install import media_records
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
@@ -573,7 +624,10 @@ def _tabs_results(user, account: str, tab: dict, sign_in, bring) -> tuple[dict, 
     from utk_curio.common.kept_sessions import new_session_id
 
     readable = kept.readable_by(user.id, sign_in, [ref.filename for ref in tab.values()])
-    going = {new_session_id(account): ref for ref in tab.values() if ref.filename in readable}
+    going = {
+        new_session_id(account): ref for node_id, ref in tab.items()
+        if ref.filename in readable and (node_id in copy.sent or node_id in copy.picked)
+    }
     came = kept.copy_sessions([
         ([ref.filename], kept.read_session(user.id, ref.filename, sign_in), to) for to, ref in going.items()
     ])
@@ -600,7 +654,13 @@ def _tabs_results(user, account: str, tab: dict, sign_in, bring) -> tuple[dict, 
             "media_folders": json.dumps(sorted(folders)), "private_to": None, "made_by": kept.MADE_BY_COPIER,
             "reads": None, "created_at": now, "used_at": now,
         }
-    return found, len(found) == len(going)
+    lost = set(tab).difference(found)
+    for level in copy.plan.levels:
+        lost.update([node_id for node_id in level if lost.intersection(copy.plan.spec.upstream_nodes(node_id))])
+    kept.forget_sessions([found.pop(node_id)[2]["session_id"] for node_id in lost.intersection(found)])
+    for node_id in lost:
+        copy.picked.pop(node_id, None)
+    return found, all(node_id in found or ref.filename not in readable for node_id, ref in tab.items())
 
 
 def shown_outputs(

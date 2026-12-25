@@ -12,6 +12,10 @@ holds is right for good. ``curio_output_file`` gives paths in it, and
   ends. The parent moves the one file a run's text output names, among those
   ``curio_output_file`` gave the child, into the folder (:func:`keep_named_file`).
 
+A file another run wrote, or a raster of a dataset, that a run in process hands
+on gets a second name in the folder of the output that names it
+(``parsers.ArtifactKeep.handed_on``).
+
 A run's output that is text naming such a file (a Data Export node's) is
 downloaded by its artifact id (:func:`named_file`, behind the sandbox's
 ``/output-file``): a plain name is a file in the output's folder, a path must
@@ -118,7 +122,8 @@ def folder_of(path_text) -> str | None:
 def folders_named_by(rows) -> set:
     """The run folders (their artifact ids) that store rows, ``(kind,
     value_str)``, name a file in: a raster's file, or a text output's path.
-    A raster one run returned can be what a later run returns too."""
+    A row kept before an output had a name of its own for what it handed on
+    names the folder of another."""
     named = set()
     for kind, value in rows:
         if kind in ("raster", "str"):

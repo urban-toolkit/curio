@@ -12,10 +12,13 @@ under its own session alone.
   bytes, and reads once the original is forgotten.
 - A keep that fails leaves no folder, and one that adds to a result leaves
   that as it was.
-- The sweep takes old folders no kept run holds, by the folder's own time.
+- The sweep takes old folders no kept run holds, by the folder's own time. One
+  it cannot remove is in no other's way, and goes later.
 - A run's own files, a Data Export's among them, are in the folder from the
   start.
-- A raster in a folder of Curio's gets a second name in the result's; one of a
+- A raster in a folder of Curio's gets a second name in the folder of the run
+  that hands it on, with the files read beside it, and so does a file another
+  run wrote whose path it returns, wherever its output is kept; one of a
   person's own stays where it is.
 - What was prepared of a raster for a map is ready for its copy too.
 
@@ -363,6 +366,39 @@ def test_a_copy_that_does_not_fit_leaves_no_folder(state, monkeypatch):
     assert answer["copied"] == {} and not _folder(copy).exists()
 
 
+def test_a_result_forgotten_as_it_is_copied_is_not_copied(state, monkeypatch):
+    """A Data Export's file goes after the record that says it: a copy that
+    finds no file finds no record either."""
+    from utk_curio.sandbox.util import results
+
+    session, copy = _session(), _session(BEN)
+    art_id = _made(_exec("return curio_export(pd.DataFrame({'tree': ['elm']}), 'trees')", session))
+    listed = results._run_files
+
+    def once_it_is_gone(folder, art_id):
+        results.forget(session)
+        return listed(folder, art_id)
+
+    monkeypatch.setattr(results, "_run_files", once_it_is_gone)
+    answer = _asked("/artifact-sessions/copy", copies=[{"ids": [art_id], "session": session, "to": copy}])
+
+    assert answer == {"copied": {}, "failed": {copy: "it is gone"}} and not _folder(copy).exists()
+
+
+def test_the_records_read_last_are_held_within_their_bytes(state, monkeypatch):
+    from utk_curio.sandbox.util import results
+
+    kept = [(_keep([n], session), session) for n, session in enumerate(_session() for _ in range(4))]
+    monkeypatch.setattr(results, "HELD_BYTES", (_folder(kept[0][1]) / "record.json").stat().st_size * 5 // 2)
+
+    for art_id, session in [*kept, kept[-1]]:
+        assert results.row(art_id, session) is not None
+
+    held = {path: mark[2] for path, (mark, _rows) in results._held.items()}
+    assert list(held) == [str(_folder(session) / "record.json") for _art_id, session in kept[2:]]
+    assert results._held_bytes == sum(held.values())
+
+
 # ---------------------------------------------------------------------------
 # A keep that fails
 # ---------------------------------------------------------------------------
@@ -455,6 +491,28 @@ def test_the_sweep_takes_old_results_no_kept_run_holds(state, monkeypatch):
     assert _read(ids[held], held) == [1]
 
 
+def test_a_result_that_cannot_be_removed_keeps_no_other_from_going_and_goes_later(state, monkeypatch):
+    """As its dataflow is deleted with others, and at the next sweep."""
+    from utk_curio.sandbox.util import parsers
+
+    stuck, *others = _session(), _session(), _session()
+    ids = {session: _keep([1], session) for session in (stuck, *others)}
+    unlink = Path.unlink
+
+    def refused(path, *args, **kwargs):
+        if path.parent == _folder(stuck):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        return unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as held:
+        held.setattr(Path, "unlink", refused)
+        assert _forget(stuck, others[0]) == 1 and parsers.forget_made_before(LATER) == 1
+        assert [_folder(session).exists() for session in (stuck, *others)] == [True, False, False]
+        assert _read(ids[stuck], stuck) == [1]
+
+    assert parsers.forget_made_before(LATER) == 1 and not _folder(stuck).exists()
+
+
 # ---------------------------------------------------------------------------
 # The files a run writes for its output, and rasters
 # ---------------------------------------------------------------------------
@@ -544,6 +602,125 @@ def test_a_raster_of_a_persons_own_stays_where_it_is(state):
     with _read(art_id, copy) as raster:
         assert Path(raster.name) == source
     assert source.stat().st_nlink == 1
+
+
+MOSAIC = (
+    '<VRTDataset rasterXSize="4" rasterYSize="3"><SRS>EPSG:32616</SRS>'
+    "<GeoTransform>440000, 30, 0, 4640000, 0, -30</GeoTransform>"
+    '<VRTRasterBand dataType="Float32" band="1"><SimpleSource>'
+    '<SourceFilename relativeToVRT="{relative}">{source}</SourceFilename><SourceBand>1</SourceBand>'
+    "</SimpleSource></VRTRasterBand></VRTDataset>"
+)
+#: A run that writes a tile, a raster of two files, and texts, in the folder of its output.
+WRITES = (
+    "import rasterio.shutil\ntile, grid = curio_output_file('tile.tif'), curio_output_file('grid.ers')\n"
+    "rasterio.shutil.copyfiles({made!r}, tile)\nrasterio.shutil.copy(tile, grid, driver='ERS')\n"
+    "for name, text in {texts!r}.items():\n    beside = curio_output_file(name)\n"
+    "    with open(beside, 'w') as held:\n        held.write(text.replace('TILE', tile))\n"
+    "return {returned}"
+)
+#: What such a run returns: its texts, by their names, and the code that returns it.
+HANDED_ON = {
+    "a-mosaic-of-a-tile-beside-it": (
+        {"mosaic.vrt": MOSAIC.format(relative=1, source="tile.tif")}, "rasterio.open(beside)"),
+    "a-mosaic-that-names-it-by-its-whole-path": (
+        {"mosaic.vrt": MOSAIC.format(relative=0, source="TILE")}, "rasterio.open(beside)"),
+    "a-mosaic-of-a-mosaic": (
+        {"west.vrt": MOSAIC.format(relative=1, source="tile.tif"),
+         "mosaic.vrt": MOSAIC.format(relative=1, source="west.vrt")}, "rasterio.open(beside)"),
+    "a-raster-with-a-file-beside-it": (
+        {"tile.tif.aux.xml": '<PAMDataset><Metadata><MDI key="tree">elm</MDI></Metadata></PAMDataset>'},
+        "rasterio.open(tile)"),
+    "a-raster-of-two-files": ({}, "rasterio.open(grid)"),
+    "the-path-of-a-file": ({"notes.txt": "elm"}, "beside"),
+}
+#: The session of an account's result, of a dashboard visitor's, and of a tab.
+KEEPS = {"in-an-account": _session, "a-visitors": lambda: _session(None), "a-tabs": lambda: "bens-sign-in"}
+EVERY_KEEP = pytest.mark.parametrize("keep", list(KEEPS))
+
+
+def _seen(value):
+    """What a raster, or the file whose path a text is, holds: the first value
+    of a tuple."""
+    value = value[0] if isinstance(value, tuple) else value
+    if isinstance(value, str):
+        return Path(value).read_text("utf-8")
+    with value as raster:
+        return float(raster.read(1).sum()), raster.tags().get("tree")
+
+
+@EVERY_KEEP
+@pytest.mark.parametrize("returns", ["input_0", "input_0, 5"], ids=["alone", "in-a-tuple"])
+@pytest.mark.parametrize("what", list(HANDED_ON))
+def test_a_file_a_run_hands_on_outlives_the_result_that_wrote_it(state, what, returns, keep):
+    """The run below keeps it as its own, wherever that is, and so does a copy
+    of either."""
+    from utk_curio.sandbox.util.parsers import forget_session_artifacts
+
+    texts, returned = HANDED_ON[what]
+    made = str(_geotiff(state.parent / "made.tif"))
+    wrote, hands_on = _session(), KEEPS[keep]()
+    first = _made(_exec(WRITES.format(made=made, texts=texts, returned=returned), wrote))
+    seen = _seen(_read(first, wrote))
+    assert seen == ("elm" if returned == "beside" else (12.0, "elm" if returned == "rasterio.open(tile)" else None))
+    copied = _copied(wrote, first)
+
+    second = _made(_exec(f"return {returns}", hands_on, inputs=first, reads={first: {"session": wrote}}))
+    _forget(wrote)
+
+    assert (_seen(_read(first, copied)), _seen(_read(second, hands_on))) == (seen, seen)
+    copy = _copied(hands_on, second)
+    forget_session_artifacts([hands_on])
+    assert _seen(_read(second, copy)) == seen
+
+
+def test_a_link_a_run_makes_to_a_file_it_was_given_is_kept_as_that_file(state):
+    """One in its own folder, made to write no copy there."""
+    wrote, links = _session(), _session()
+    writes = "path = curio_output_file('notes.txt')\nwith open(path, 'w') as held:\n    held.write('elm')\nreturn path"
+    first = _made(_exec(writes, wrote))
+
+    second = _made(_exec(
+        "import os\npath = curio_output_file('notes.txt')\nos.symlink(input_0, path)\nreturn path", links,
+        inputs=first, reads={first: {"session": wrote}},
+    ))
+    _forget(wrote)
+
+    assert _seen(_read(second, links)) == "elm"
+
+
+@EVERY_KEEP
+def test_a_persons_own_file_a_run_hands_on_stays_where_it_is(state, keep):
+    """A virtual raster with the tile beside it, and a text that names one: no
+    copy is made of either, and none is linked."""
+    tile = _geotiff(state.parent / "my-data" / "tile.tif")
+    mosaic = tile.with_name("mosaic.vrt")
+    mosaic.write_text(MOSAIC.format(relative=1, source="tile.tif"), encoding="utf-8")
+    session = KEEPS[keep]()
+
+    laid = _made(_exec(f"import rasterio\nreturn rasterio.open({str(mosaic)!r})", session))
+    named = _made(_exec(f"return {str(tile)!r}", session))
+
+    with _read(laid, session) as raster:
+        assert (Path(raster.name), raster.read(1).sum()) == (mosaic, 12)
+    assert _read(named, session) == str(tile)
+    assert {path.stat().st_nlink for path in tile.parent.iterdir()} == {1}
+
+
+def test_with_isolation_on_a_text_that_names_a_file_gives_it_no_second_name(state, monkeypatch):
+    """It is the word of code that may not open another account's file: this
+    server, which may, would hand it over."""
+    from utk_curio.sandbox.app import api
+
+    hers = _made(_exec("path = curio_output_file('notes.txt')\nopen(path, 'w').close()\nreturn path", _session()))
+    monkeypatch.setattr(api, "_isolation_state", ("isolation", "on"))
+    [notes] = state.glob(f"users/{ANA}/results/*/outputs/{hers}/notes.txt")
+    session = _session(BEN)
+
+    art_id = _keep(str(notes), session)
+
+    assert _read(art_id, session) == str(notes)
+    assert notes.stat().st_nlink == 1 and [path.name for path in _folder(session).iterdir()] == ["record.json"]
 
 
 def test_a_raster_a_run_of_its_own_made_is_moved_into_the_result(state, scratch):

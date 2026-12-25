@@ -645,11 +645,19 @@ def session_of(name: str) -> Optional[str]:
     knows its reader may read it, as an install of an output a save sent does:
     that of the newest live output any dataflow's runs kept that holds it, a
     copy's among them, whose files are the same. None for one no kept run
-    made, which the sandbox's store has, and when that lookup fails."""
+    made, which the sandbox's store has, and when that lookup fails. An entry
+    is kept once what it holds is made, and an artifact's name begins with that
+    time: only those kept since are looked through, by the index on it."""
+    from utk_curio.backend.app.datasets.domain.output_names import is_output_name
+
     if not name:
         return None
     try:
-        entry = _newest_holding(KeptStepOutput.query, str(name))
+        entries = KeptStepOutput.query
+        if is_output_name(name):
+            made = datetime(1970, 1, 1) + timedelta(milliseconds=int(name[:13]))
+            entries = entries.filter(KeptStepOutput.created_at >= made - timedelta(hours=1))  # for two clocks apart
+        entry = _newest_holding(entries, str(name))
     except Exception:  # noqa: BLE001 - it is then looked for in the store alone
         log.warning("could not look up the kept output %s", name)
         with contextlib.suppress(Exception):  # no database to roll back

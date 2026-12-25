@@ -15,9 +15,11 @@ result used to share, the common store, is removed.
   alice's account.
 - What an editor runs is in the owner's account, its picture too, but what
   his own saved key made, which is in his.
-- Deleting a dataflow takes its own folders and no others.
+- Deleting a dataflow takes its own folders and no others, and so does a sweep
+  of what was computed again since: a file a node handed on stays.
 - What bob computed in his own tab comes with his copy, when the page names
-  it as up to date and he may read it.
+  it as up to date and he may read it, and all his page computed above it
+  comes too.
 
 The sandbox is its own routes in this process, for every call the backend
 makes of it (``_support/sandbox_reads.py``). The folders' own rules are in the
@@ -25,8 +27,10 @@ sandbox's ``test_results_folders.py``.
 """
 from __future__ import annotations
 
+import errno
 import json
 import shutil
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -49,6 +53,7 @@ from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa
     _chain,
     _create,
     _edge,
+    _kept,
     _node,
     _open,
     _outputs,
@@ -366,6 +371,101 @@ def test_a_result_of_data_an_input_picks_is_up_to_date_and_so_is_its_copy(client
     assert _opens(client, alice, project_id) == ({**made, "tree": picks}, ["load"])
 
 
+@pytest.mark.parametrize("updated", [False, True], ids=["as-it-was", "after-an-update-of-curio"])
+def test_a_node_shows_the_data_its_input_picks_now(client, people, computed, tmp_path, monkeypatch, updated):
+    """tree reads its text from a file, so nothing in the dataflow changed when
+    it picks other data. What load made of the first is kept for its days."""
+    alice, text = people.tokens["alice"], tmp_path / "tree.txt"
+    nodes, edges = _picked("elm")
+    nodes[0] = _node("tree", f"return open({str(text)!r}).read()")
+    text.write_text("elm")
+    project_id, before = _ran(client, people, (nodes, edges))
+
+    text.write_text("oak")
+    now = _outputs(_run(client, alice, project_id, fresh=True))
+    if updated:
+        monkeypatch.setattr("utk_curio.__version__", "99.0.0")
+
+    assert not set(now.values()) & set(before.values())
+    assert _opens(client, alice, project_id) == (now, [])
+
+
+def _handing_on() -> tuple[list, list]:
+    """mosaic lays a raster it writes in a virtual one beside it, and notes
+    writes a text; on hands on the first, and both the two."""
+    mosaic = f"""{KINDS["heights"].replace("return rasterio.open(path)", "")}
+mosaic = curio_output_file('mosaic.vrt')
+with open(mosaic, 'w') as layer:
+    layer.write('<VRTDataset rasterXSize="4" rasterYSize="3"><SRS>EPSG:32616</SRS>'
+                '<GeoTransform>440000, 30, 0, 4640000, 0, -30</GeoTransform>'
+                '<VRTRasterBand dataType="Float32" band="1"><SimpleSource>'
+                '<SourceFilename relativeToVRT="1">heights.tif</SourceFilename><SourceBand>1</SourceBand>'
+                '</SimpleSource></VRTRasterBand></VRTDataset>')
+return rasterio.open(mosaic)"""
+    return [
+        _node("mosaic", mosaic), _node("notes", KINDS["notes"]), _node("on"), _node("both", "return input_0, input_1"),
+    ], [_edge("mosaic", "on"), _edge("mosaic", "both"), _edge("notes", "both", "in_1")]
+
+
+def _files_of(client, token, project_id, made) -> list:
+    """What the files on and both hand on hold, each where the page of *token* is told it is."""
+    import rasterio
+
+    laid, (again, notes) = (_value(client, token, project_id, made[node]) for node in ("on", "both"))
+    with rasterio.open(laid) as on, rasterio.open(again) as both:
+        return [float(on.read(1).sum()), float(both.read(1).sum()), Path(notes).read_text("utf-8")]
+
+
+@pytest.mark.parametrize("by", ["alice", "bob"], ids=["duplicate", "another-accounts-copy"])
+def test_a_file_a_node_hands_on_stays_once_the_result_that_wrote_it_is_gone(client, people, computed, by):
+    """alice computes mosaic and notes again (Shift+click), and a sweep takes
+    what they made before: on and both are up to date, and show their files.
+    So does a copy, once she deletes her dataflow."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import naive_utc_now
+
+    alice, token = people.tokens["alice"], people.tokens[by]
+    project_id, made = _ran(client, people, _handing_on())
+    seen, hers = _files_of(client, alice, project_id, made), _results_of(people.alice)
+    assert seen == [66.0, 66.0, NOTES]
+    copy_id = _copy(client, people, project_id, by)
+
+    again = _outputs(_run(client, alice, project_id, targets=["mosaic", "notes"], fresh=True))
+    assert kept.prune(naive_utc_now() + timedelta(hours=2)) == 2 and len(hers - _results_of(people.alice)) == 2
+
+    assert _opens(client, alice, project_id) == ({**made, **again}, [])
+    assert _files_of(client, alice, project_id, made) == seen
+    _delete(client, alice, project_id)
+    if by == "bob":
+        _lose_the_account(people.alice)
+    assert _opens(client, token, copy_id) == (made, []) and _files_of(client, token, copy_id, made) == seen
+
+
+def test_the_session_of_an_output_is_looked_up_among_what_was_kept_since_it_was_made(client, people, computed):
+    """By the index on their time, and not through every account's entries."""
+    from sqlalchemy import event
+
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.extensions import db
+    from utk_curio.common.kept_sessions import account_of
+
+    _project_id, made = _ran(client, people, _chain())
+    plan = []
+
+    def explained(_connection, cursor, statement, parameters, _context, _many):
+        cursor.execute(f"EXPLAIN QUERY PLAN {statement}", parameters)
+        plan.extend(step[-1] for step in cursor.fetchall())
+
+    event.listen(db.engine, "before_cursor_execute", explained)
+    try:
+        sessions = [kept.session_of(name) for name in (made["draw"], "1700000000000_0123abcd")]
+    finally:
+        event.remove(db.engine, "before_cursor_execute", explained)
+
+    assert (account_of(sessions[0]), sessions[1]) == (str(people.alice.id), None)
+    assert any("kept_step_output USING INDEX ix_kept_step_output_created (created_at>" in step for step in plan), plan
+
+
 def test_a_copys_results_share_their_bytes_with_the_originals(client, people, computed):
     """Two names of one file on the disk, each in its own account."""
     project_id, _made = _ran(client, people, ([_node("load", KINDS["table"])], []))
@@ -430,9 +530,10 @@ def test_deleting_a_dataflow_takes_its_own_results_and_no_others(client, people,
 # What the copier's own tab computed
 # ---------------------------------------------------------------------------
 
-def _copies_his_tab(client, people, project_id, spec, *results) -> str:
+def _copies_his_tab(client, people, project_id, spec, *results, told=None) -> str:
     """The copy bob saves of the dataflow *spec* his tab holds, whose page
-    names *results*, ``(node, output)`` each, as up to date."""
+    names *results*, ``(node, output)`` each, as up to date. *told*, a list,
+    takes what the answer says did not come."""
     nodes, edges = spec
     made = client.post("/api/projects", headers=auth_headers(people.tokens["bob"]), data=json.dumps({
         "name": "Reuse (copy)", "outputs": [], "copy_of": project_id,
@@ -440,6 +541,8 @@ def _copies_his_tab(client, people, project_id, spec, *results) -> str:
         "results": [{"node_id": node, "filename": name, "data_type": "int"} for node, name in results],
     }))
     assert made.status_code == 201, made.get_data(as_text=True)
+    if told is not None:
+        told.append(made.get_json()["files_not_copied"])
     return made.get_json()["id"]
 
 
@@ -517,3 +620,83 @@ def test_a_picture_bob_drew_in_his_tab_comes_with_his_copy(client, people, compu
 
     assert _opens(client, bob, copy_id) == ({"draw": his}, [])
     assert Path(_value(client, bob, copy_id, his)["path"][0]).read_bytes() == PICTURE
+
+
+def _oak_in_his_tab(client, people, project_id) -> dict:
+    """What bob's tab made of the nodes of :func:`_picked` once he changed the
+    text to oak and ran all three: ``{node: its output}``."""
+    bob, his = people.tokens["bob"], {}
+    his["tree"] = _play(client, bob, project_id, "tree", content="# node tree\nreturn 'oak'")
+    his["load"] = _play(client, bob, project_id, "load", inputs=[his["tree"]], node_type="curio.builtin/data-loading",
+                        content='# node load\nreturn curio_load_data("data.curio.example-park-shade")')
+    his["rows"] = _play(
+        client, bob, project_id, "rows", inputs=[his["load"]], content="# node rows\nreturn len(input_0)",
+    )
+    assert all(his.values()), his
+    return his
+
+
+def test_the_data_an_input_picked_in_bobs_tab_comes_with_his_copy(client, people, computed):
+    """And what he made of it, as made from it: his Run All computes nothing."""
+    bob = people.tokens["bob"]
+    project_id, _made = _ran(client, people, _picked("elm"))
+    his, told = _oak_in_his_tab(client, people, project_id), []
+    ran = computed()
+
+    copy_id = _copies_his_tab(client, people, project_id, _picked("oak"), *his.items(), told=told)
+
+    assert _opens(client, bob, copy_id) == (his, []) and told == [None]
+    assert _outputs(_run(client, bob, copy_id)) == his and computed() == ran, "the copy's Run All computed a node"
+
+
+@pytest.mark.parametrize("why", ["it-cannot-be-read", "what-it-picks-cannot-be-told"])
+def test_what_bob_made_of_a_result_that_does_not_come_stays_out_of_his_copy(client, people, computed, monkeypatch, why):
+    """tree's does not come, or load's: the nodes from there on show alice's
+    results, as if his page had named none. The copy says that not all came,
+    and leaves no file of his that it does not show."""
+    from utk_curio.backend.app.execution import node_exec
+
+    project_id, made = _ran(client, people, _picked("elm"))
+    his, told = _oak_in_his_tab(client, people, project_id), []
+
+    def refused(*_args):
+        raise node_exec.InputReadError("the sandbox answered 500")
+
+    if why == "it-cannot-be-read":
+        his["tree"], shown = "no-such-output", (made, ["tree"])
+    else:
+        monkeypatch.setattr(node_exec, "input_value", refused)
+        shown = {**made, "tree": his["tree"]}, ["load"]
+    copy_id = _copies_his_tab(client, people, project_id, _picked("oak"), *his.items(), told=told)
+
+    assert _opens(client, people.tokens["bob"], copy_id) == shown
+    assert told == ["The files of Reuse could not be copied."]
+    assert len(_results_of(people.bob)) == len(_kept(copy_id)) == 3
+
+
+def test_what_bob_made_of_a_picture_that_does_not_fit_stays_out_of_his_copy(
+    client, people, computed, survey, monkeypatch,  # noqa: F811
+):
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.runs import kept
+
+    bob, told = people.tokens["bob"], []
+    draws = DERIVES.format(survey=SURVEY, photo=survey, ext="png", kind="image", held=PICTURE)
+    nodes, edges = [_node("draw", draws), _node("count", "return len(input_0)")], [_edge("draw", "count")]
+    project_id, made = _ran(client, people, (nodes, edges))
+    nodes[0] = _node("draw", f"# drawn again\n{draws}")
+    his = {"draw": _play(client, bob, project_id, "draw", content=nodes[0]["content"])}
+    his["count"] = _play(client, bob, project_id, "count", inputs=[his["draw"]], content=nodes[1]["content"])
+    hers, bring = set().union(*(kept.folders_of(entry) for entry in _kept(project_id))), carry.bring
+
+    def with_no_room_for_his(*args, runs=(), name, **kwargs):
+        if not hers.issuperset(runs):
+            raise carry.FilesNotCopied(name, OSError(errno.ENOSPC, "full"))
+        bring(*args, runs=runs, name=name, **kwargs)
+
+    monkeypatch.setattr(carry, "bring", with_no_room_for_his)
+    copy_id = _copies_his_tab(client, people, project_id, (nodes, edges), *his.items(), told=told)
+
+    assert _opens(client, bob, copy_id) == (made, ["draw"])
+    assert told[0].startswith("The files of Reuse could not be copied: No space left on device.")
+    assert len(_results_of(people.bob)) == len(_kept(copy_id)) == 2

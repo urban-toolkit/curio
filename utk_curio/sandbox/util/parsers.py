@@ -792,7 +792,8 @@ class ArtifactKeep:
     ``with ArtifactKeep(tag) as keep:`` begins a keep whose rows carry the
     reader tag *tag*, or none. Within it, :meth:`file` names a file its
     caller writes or moves in, :meth:`json_file` writes a dict or list
-    output's JSON, and :meth:`row` adds a row. A keep begun within another on
+    output's JSON, :meth:`handed_on` gives a file of another output's a second
+    name, and :meth:`row` adds a row. A keep begun within another on
     the same thread joins it: its files and rows are the outermost keep's,
     and when it fails, what it added goes. The rows are written as the
     outermost keep ends, in one transaction. When anything within the keep
@@ -892,22 +893,27 @@ class ArtifactKeep:
         self._files.append(path)
         return name, path
 
-    def raster(self, art_id, name):
-        """The file the row of the raster *art_id* names, which this process
-        opened from *name*: that one. In an account's result, one of Curio's
-        own that may go before the result does gets a second name in its
-        folder (``results.raster_of_curios``)."""
-        source = results.raster_of_curios(name) if self._in_an_account else None
+    def handed_on(self, art_id, name, *, raster=False):
+        """What the row of *art_id* names, *name* being the file a run in this
+        process opened a *raster* from, or a text it returned: that itself, but
+        for a file of Curio's that can go before the output does, with another
+        output or a dataset (``results.of_curios``). That one gets a second name
+        in the folder of this output's own files
+        (``output_files.run_output_dir``), as do those read with it
+        (``results.read_with``), and the row names it there."""
+        from utk_curio.sandbox.util.output_files import run_output_dir
+
+        source = results.of_curios(name, raster=raster)
         if source is None:
             return name
-        folder = results.make(self._tag).resolve()
-        if source.is_relative_to(folder):
-            return str(results.make(self._tag) / source.relative_to(folder))
-        from utk_curio.sandbox.util.staging import _link_or_copy
-
-        second_name, path = self.file(art_id, source.suffix or ".tif")
-        _link_or_copy(source, path)
-        return second_name
+        folder = run_output_dir(art_id, self._tag)
+        own = folder.parents[1] if self._in_an_account else folder  # a whole result is its run's own
+        if source.resolve().is_relative_to(own.resolve()):
+            return str(own / source.resolve().relative_to(own.resolve()))
+        for path in results.read_with(source, raster=raster):
+            self._files.append(folder / path.relative_to(source.parent))
+            results.second_name(path, self._files[-1])
+        return str(folder / source.name)
 
     def json_file(self, art_id, handle):
         """Write the JSON *handle* reads into the file that keeps the dict or
@@ -1064,7 +1070,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             keep.row(art_id, 'float', node_id=node_id, value_float=value)
 
         elif isinstance(value, str):
-            keep.row(art_id, 'str', node_id=node_id, value_str=value)
+            keep.row(art_id, 'str', node_id=node_id, value_str=keep.handed_on(art_id, value))
 
         elif isinstance(value, (list, dict)):
             kind = 'list' if isinstance(value, list) else 'dict'
@@ -1126,7 +1132,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             from utk_curio.sandbox.reads import geo_open
 
             geo_open.refuse_cut_geotiff(value)
-            keep.row(art_id, 'raster', node_id=node_id, value_str=keep.raster(art_id, value.name))
+            keep.row(art_id, 'raster', node_id=node_id, value_str=keep.handed_on(art_id, value.name, raster=True))
 
         else:
             raise cannot_hand_on(value)
@@ -1979,8 +1985,9 @@ def _rows_naming_run_files(con) -> list:
 
 def _rasters_still_named(con, files) -> set:
     """Those of *files*, by the name a raster's row gave each, that a raster's
-    row names now: a run in this process that hands a raster on keeps the name
-    it was opened by."""
+    row names now: a run in this process that handed a raster on kept the name
+    it was opened by, before an output had one of its own
+    (:meth:`ArtifactKeep.handed_on`)."""
     if not files:
         return set()
     placeholders = ",".join("?" for _ in files)
