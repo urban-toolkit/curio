@@ -111,14 +111,19 @@ def only_draws_its_input_string(spec_text) -> bool:
     return only_draws_its_input(_parsed(spec_text))
 
 
-def is_autk_data_node(node: dict) -> bool:
-    """An Autark node of a saved dataflow whose document only loads data."""
+def is_autk_data_node(node: dict, packages=None) -> bool:
+    """An Autark node of a saved dataflow whose document only loads data: one
+    of a package Curio ships and, with *packages* (a ``TemplateGrammars``, the
+    account's), one of the account's own packages too, by the behavior its
+    template declares."""
     from utk_curio.backend.app.execution.workflow_spec import normalize_type
+    from utk_curio.backend.app.projects.dashboard_payload import _is_autark_node
 
     node_type = (node or {}).get("type")
     return (
         isinstance(node_type, str)
-        and normalize_type(node_type) == AUTK_GRAMMAR
+        and (normalize_type(node_type) == AUTK_GRAMMAR
+             or (packages is not None and _is_autark_node(node, packages)))
         and classify_autk_spec_string(node.get("content")) == "data"
     )
 

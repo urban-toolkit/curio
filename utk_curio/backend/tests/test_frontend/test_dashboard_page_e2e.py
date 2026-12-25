@@ -23,6 +23,9 @@ What replaced it, and what each test below pins:
 * a step only a browser runs (a GPU step) is run by each visitor's page, and
   what a page sends, and what is made from it, is kept for that page alone
   (#1117);
+* so is the step of an Autark node that computes, saved into a package of the
+  owner's own, when a visitor moves the slider on its tile: the table below it
+  follows;
 * a map that nobody has written only draws its input, so a run on the server goes
   through it and leaves the page nothing to run;
 * a dataflow's scenarios each get a column of tiles under a header in their
@@ -54,6 +57,10 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect
 
+from .test_package_roundtrip_e2e import (
+    _save_into_package,
+    uninstall_packages,  # noqa: F401 - a fixture of these tests
+)
 from .utils import (
     VIEWPORT_SETTLE_WAIT_MS,
     _wait_for_no_node_running,
@@ -1777,6 +1784,87 @@ def test_a_step_only_a_browser_runs_is_run_by_each_visitors_page_for_it_alone(
     assert _catalog_ids(current_server, session["token"], project_id) == catalog_before, (
         "a visitor's run added to the Data Catalog"
     )
+
+
+#: Each point's count times the step's own Factor.
+GPU_FACTOR_SPEC = GPU_COMPUTE_SPEC.replace("doubled", "scaled").replace("2.0", "[!! factor !!]")
+
+
+def _own_factor_spec() -> dict:
+    """The three points in Python, then an Autark compute with a Factor slider
+    of its own, then the table; the last two pinned."""
+    def edge(source: str, target: str) -> dict:
+        return {"id": f"reactflow__edge-{source}out-{target}in", "source": source, "target": target}
+
+    step = {
+        **_node(GPU_STEP, "curio.builtin/autk-grammar", 700, GPU_FACTOR_SPEC),
+        "title": "Scaled counts", "dashboardPinned": True,
+    }
+    step["metadata"]["widgets"] = [{
+        "name": "factor", "type": "slider", "label": "Factor", "default": 2,
+        "options": {"min": 1, "max": 5, "step": 1},
+    }]
+    return {
+        "dataflow": {
+            "name": "Dashboard compute slider e2e",
+            "task": "",
+            "description": "",
+            "packages": [],
+            "datasets": [],
+            "nodes": [
+                _node(GPU_LOAD, "curio.builtin/data-loading", 0, GPU_LOAD_CODE.replace("[!! rows !!]", "'three'")),
+                step,
+                {**_node(POOL, "curio.builtin/data-pool", 1400), "dashboardPinned": True},
+            ],
+            "edges": [edge(GPU_LOAD, GPU_STEP), edge(GPU_STEP, POOL)],
+        },
+    }
+
+
+@pytest.mark.accounts
+def test_the_table_follows_the_slider_of_a_compute_node_of_the_owners_own_package(
+    app_frontend: "FrontendPage", current_server, page, browser, monkeypatch, uninstall_packages,  # noqa: F811
+):
+    """An Autark compute the owner saved into a package runs in the visitor's
+    page as Curio's own does.
+
+    Its Factor is a slider on its tile. A visitor with no account moves it from
+    2 to 3: the run leaves the step to the page, which multiplies the counts by
+    3 on its own GPU, and the table shows what it made.
+    """
+    session = _enter(page, app_frontend, current_server, prefix="dash_own_gpu", spec=_own_factor_spec())
+    require_webgpu(page)
+    package = _save_into_package(page, GPU_STEP, new_package="E2E Factors")
+    uninstall_packages(session["token"], package)
+    run_all_and_wait(page, timeout_ms=300000)
+    # 7 times 2, a cell only the saved Factor makes.
+    _a_cell_reads(page, "14")
+    _save(page)
+    project_id = session["project"]["id"]
+    # Off the canvas first: it can still save on its way out.
+    page.goto("about:blank")
+    saved = _project(current_server, session["token"], project_id)
+    step_type = _node_in_spec(saved, GPU_STEP)["type"]
+    assert step_type.startswith(f"{package.rsplit('@', 1)[0]}/"), (
+        f"the step was saved into {package} and is still a {step_type}"
+    )
+    recorded = [o["node_id"] for o in saved["outputs"]]
+    assert GPU_STEP in recorded, f"the save recorded {recorded!r}, not the output the pinned table reads"
+    hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
+
+    visitor = _Visitor(browser, current_server)
+    try:
+        visitor.opens(hosted, project_id)
+        visitor.waits_for("the saved table", lambda: _a_cell_reads(visitor.page, "14"))
+        factor = node_locator(visitor.page, GPU_STEP).get_by_role("slider", name="Factor")
+        visitor.waits_for("the step's Factor on its tile", lambda: expect(factor).to_be_enabled(timeout=10000))
+        factor.press("ArrowRight")
+        # 7 times 3, a cell only the moved Factor makes.
+        visitor.waits_for("the counts times 3", lambda: _a_cell_reads(visitor.page, "21"))
+        visitor.waits_for_runs(2)
+        assert len(_steps_sent(visitor.asked)) == 1, "the page did not send what it made of the step" + visitor.story()
+    finally:
+        visitor.close()
 
 
 #: The counts of the points a node is given, as a table.

@@ -713,6 +713,7 @@ test_frontend/
   test_saved_package_nodes_e2e.py  # a saved copy of each kind of node works as the node, for an
                                    # agent and a shared dataflow's reader too; a node its package is
                                    # too old for says to update it
+  test_saved_map_e2e.py           # a saved copy of an Autark map works as the map, for the same two
   test_owners_package_nodes_e2e.py # an invited editor drags a node of the owner's package, which opens
                                    # with its code, the owner's tab open or closed, and saves one of
                                    # hers into a package of his own: hers stays as it is
