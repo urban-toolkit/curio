@@ -387,7 +387,7 @@ On a Curio started with `--deploy`, guests cannot add LLM configurations or pick
 
 The guest configuration is Curio's default: the first model of the first endpoint in the file `--llm-endpoint-file` names (see the [deployment guide](DEPLOYMENT.md#llm-configurations)). Without that file, guests get no AI, and agents refuse guest runs and say so.
 
-A guest on a Curio started with `--deploy` can change the examples and make dataflows of its own. What a guest changes on an example, by hand or through its agents, is kept in that guest's own copy of it, which its agents read and no other guest sees. A dataflow it starts with **File > New** is its own the same way: the first action that needs it, such as dropping an agent on the canvas or adding an agent or a dataset, makes it, and the gallery lists it first, marked **Kept for this visit**. Its dashboard (**Share** > **Open dashboard**) shows it and runs its code, for that guest alone. The top bar reads **Kept for this visit**. What a guest keeps lasts for that browser's sign-in, until a sign-out, an expired session or a restart of the server; **File > Save**, **Save a copy** and the gallery's **Duplicate** ask the guest to sign in. A guest's own runs stay in the browser, and its agents' **Solve** and node runs run its own dataflow on the server.
+A guest on a Curio started with `--deploy` can change the examples and make dataflows of its own. What a guest changes on an example, by hand or through its agents, is kept in that guest's own copy of it, which its agents read and no other guest sees. A dataflow it starts with **File > New** is its own the same way: the first action that needs it, such as dropping an agent on the canvas or adding an agent or a dataset, makes it, and the gallery lists it first, marked **Kept for this visit**. Its dashboard (**Share** > **Open dashboard**) shows it and runs its code, for that guest alone. The top bar reads **Kept for this visit**. What a guest keeps lasts for that browser's sign-in, until a sign-out, an expired session or a restart of the server; **File > Save**, **Save a copy** and the gallery's **Duplicate** and **Copy to my account** ask the guest to sign in. To keep what it changed on an example, a guest presses **Create an account** in the message at the top of its canvas: once it has signed up, or signed in from there, Curio copies the dataflow to the account, with the changes and their results, and opens it. A guest's own runs stay in the browser, and its agents' **Solve** and node runs run its own dataflow on the server.
 
 **Example:** a file with an OpenAI-compatible gateway, a local Ollama server (it takes any key, so give it a placeholder) and Anthropic, here `llm-endpoints`, readable by its owner only (`chmod 600 llm-endpoints`):
 
@@ -3082,11 +3082,19 @@ combine, and **All dataflows** clears them.
 
 | Section | What it holds |
 |---|---|
-| **Your dataflows** | the ones you created, imported or duplicated |
+| **By user** | **Curio**: the dataflows that ship with Curio. Your name: the ones you created, imported or copied |
 | **By source** | Use cases, Examples and Tests that ship with Curio |
 | **Tags** | the tools a dataflow uses, such as Autark, Vega-Lite, GeoPandas, Pandas, GPU compute, Computer vision and SCOUT, plus tags you add |
 | **Data type** | the data it works on, such as Tables, Geometries, Imagery, OpenStreetMap, Rasters, Video and Audio |
 | **City**, **Topic**, **Complexity** | what you or Curio set for the dataflow |
+
+A card of Curio's says **By Curio**. Its right-click menu and its details offer **Open
+dataflow** and **Copy to my account**, which copies the dataflow and opens the copy. One
+of yours shows its revision, and can also be renamed, duplicated and deleted there.
+
+A message at the top of the canvas says when the open dataflow is Curio's. Its **Copy to
+my account** does what **File → Save dataflow** does there: the copy has the changes you
+made in your tab and their results, and opens in place of Curio's.
 
 A dataflow file opened with **File → Load dataflow** is a new dataflow: saving it adds it to
 your dataflows under its own name, and the dataflow that was open stays as it was.

@@ -302,9 +302,9 @@ const ProjectsList: React.FC = () => {
   };
 
   const handleDuplicate = async (project: ProjectSummary) => {
-    // A hosted guest saves no dataflow: its Duplicate, of an example or of
-    // its own dataflow kept for the visit, is refused here, before anything
-    // is sent, as its Save a copy is on the canvas.
+    // A hosted guest saves no dataflow: its Duplicate of one of its own, kept
+    // for the visit, is refused here, before anything is sent, as its Save a
+    // copy is on the canvas.
     if (hostedGuest) {
       showToast(hostedGuestSignInNote("duplicate dataflows"), "warning");
       return;
