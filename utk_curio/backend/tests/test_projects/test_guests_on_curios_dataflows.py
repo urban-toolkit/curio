@@ -125,6 +125,32 @@ def test_a_guest_opens_one_of_curios_as_its_own_and_is_told_whose_it_is(client, 
     assert _shade(theirs["spec"])["content"] == SHIPPED_CODE
 
 
+def test_a_guests_canvas_of_one_of_curios_is_refused_none_of_its_reads(client, guest, example):
+    """What the canvas reads of its dataflow as it opens, before the guest
+    has a copy and after: as its owner's canvas is, it is refused nothing. No
+    editor asks a guest for anything, whose copy is nobody else's."""
+    asks = [f"/api/dataflows/{example}/{kind}/requests" for kind in ("datasets", "packages")]
+    reads = [
+        f"/api/projects/{example}?results=last",
+        f"/api/projects/{example}/categories",
+        f"/api/projects/{example}/history",
+        f"/api/packages/projects/{example}",
+        f"/api/packages/dataflows/{example}",
+        f"/api/agents/projects/{example}",
+        f"/api/agents/projects/{example}/attachments",
+        f"/api/datasets/catalog?dataflowId={example}",
+        f"/nodeRuntime?dataflowId={example}&nodeId=shade",
+        f"/starters?dataflowId={example}",
+        *asks,
+    ]
+    for own in (False, True):
+        if own:
+            _copy_with(guest, VISITOR_A, example, COPY_CODE)
+        answers = {read: client.get(read, headers=_headers(VISITOR_A)) for read in reads}
+        assert {read: answer.status_code for read, answer in answers.items()} == dict.fromkeys(reads, 200)
+        assert [answers[read].get_json() for read in asks] == [{"requests": []}] * 2
+
+
 def test_a_guests_copy_is_their_accounts_and_curios_stays_as_it_was(client, guest, example):
     from utk_curio.backend.app.projects import visitor_copies
 
