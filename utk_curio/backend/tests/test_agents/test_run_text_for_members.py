@@ -31,6 +31,11 @@ is for is not known to have run it or to read what it read. A build is told when
 run's text was withheld from it (``textWithheld``), and a failure withheld
 from a Solve does not take the place of the error its own last attempt left.
 
+A run on a result an editor's earlier run kept read what that run had read,
+which the result itself says (``KeptStepOutput.reads``): no journal records an
+editor's run. On main it was not known, so when alice's run on a result of
+bob's failed, bob and his agents read that it failed and not why.
+
 The sandbox is a fake behind ``node_exec.sandbox_request`` (Play) and the
 runner's ``exec_fn`` (validation), answering each node by the line its code
 starts with. Names main lacks are imported inside the tests, so the module
@@ -73,6 +78,11 @@ PRINTED = {
     "keyed": "KEYED-ROWS tract,people",
     "fromkey": "FROM-KEY tract,people",
     "fromkey2": "FROM-KEY-AGAIN tract,people",
+    "fromtrees": "FROM-TREES elm,oak",
+    "fromtrees2": "FROM-TREES-AGAIN elm,oak",
+    "failedtrees": "FAILED-ON-TREES elm,oak",
+    "gpu": "GPU-ROWS elm,oak",
+    "fromgpu": "FROM-GPU elm,oak",
 }
 
 #: The saved Node code key alice's ``keyed`` node reads its rows with; a
@@ -104,8 +114,9 @@ def _node_of(code: str) -> str:
 
 def _reply(node_id: str) -> dict:
     """What the sandbox answers a run of *node_id*: its rows printed, and an
-    output named after it, or, for ``failed``, a traceback that quotes them."""
-    if node_id == "failed":
+    output named after it, or, for ``failed`` and ``failedtrees``, a traceback
+    that quotes them."""
+    if node_id.startswith("failed"):
         return {"stdout": [], "output": {"path": "", "dataType": "str"},
                 "stderr": f"Traceback (most recent call last):\nKeyError: '{PRINTED[node_id]}'"}
     return {"stdout": [PRINTED[node_id]], "stderr": "",
@@ -815,6 +826,157 @@ def test_the_owners_chat_turn_reads_what_her_own_run_printed(client, flow, monke
     handed = calls[1][-1]["content"]
     assert handed.startswith("[tool result] node.runtime.read: ok"), handed
     assert PRINTED["salaries"] in handed, f"alice's own chat turn was not handed what her own run printed: {handed}"
+
+
+# ---------------------------------------------------------------------------
+# Runs on a result an editor's earlier run kept
+# ---------------------------------------------------------------------------
+
+def _on_the_trees(client, flow) -> SimpleNamespace:
+    """A second dataflow of alice's, bob invited, that lists her street trees:
+    ``trees`` loads them, ``fromtrees`` prints what it returns and
+    ``failedtrees`` fails on it, ``fromtrees2`` prints what ``fromtrees``
+    returns, and ``fromgpu`` what the browser made of ``gpu``."""
+    other = _another_dataflow(client, flow, [
+        _node("trees", flow.datasets["trees"]), *(
+            _node(node_id, None) for node_id in ("fromtrees", "fromtrees2", "failedtrees", "gpu", "fromgpu")
+        ),
+    ])
+    _install(client, flow.tokens["alice"], other.pid, flow.datasets["trees"])
+    return other
+
+
+def _output_of(node_id: str) -> dict:
+    """The input a node reads what a run of *node_id* returned by."""
+    return {"path": f"art-{node_id}", "dataType": "dataframe"}
+
+
+def test_an_editor_reads_what_the_owners_plays_on_his_earlier_result_printed(app, client, flow):
+    """bob plays ``trees``, and alice plays two nodes on his result: one
+    prints its rows, one fails with a traceback that quotes them. They are of
+    the street trees, which bob may read, so his agent, his node and his build
+    read both. alice's page is told nothing of what her runs read."""
+    other = _on_the_trees(client, flow)
+    _play(client, other, "bob", "trees")
+
+    for node_id in ("fromtrees", "failedtrees"):
+        reply = _play(client, other, "alice", node_id, _output_of("trees"))
+        assert "reads" not in reply, reply
+        read = _agent_reads(app, other, "bob", node_id)
+        assert PRINTED[node_id] in read, f"bob's agent did not read what alice's {node_id} printed: {read}"
+        shown = _node_runtime(client, other, "bob", node_id)["run"]
+        assert PRINTED[node_id] in json.dumps(shown), f"bob's node did not read what alice's {node_id} printed: {shown}"
+        assert "textWithheld" not in shown and "reads" not in shown and "ranBy" not in shown, shown
+        runtime = _build_context(other, "bob", node_id)["runtime"]
+        assert PRINTED[node_id] in str(runtime.get("message") or ""), runtime
+
+
+def test_an_editor_reads_what_a_run_on_two_earlier_results_in_a_row_printed(app, client, flow):
+    """bob plays ``trees``, then ``fromtrees`` on it, and alice plays
+    ``fromtrees2`` on that: it read what bob's first run had."""
+    other = _on_the_trees(client, flow)
+    _play(client, other, "bob", "trees")
+    _play(client, other, "bob", "fromtrees", _output_of("trees"))
+
+    _play(client, other, "alice", "fromtrees2", _output_of("fromtrees"))
+
+    read = _agent_reads(app, other, "bob", "fromtrees2")
+    assert PRINTED["fromtrees2"] in read, f"bob's agent did not read what alice's fromtrees2 printed: {read}"
+
+
+def test_an_editor_reads_what_a_run_on_one_value_of_an_earlier_result_printed(app, client, flow, monkeypatch):
+    """bob's run of ``trees`` hands on several values, each stored under a
+    name of its own, and alice plays ``fromtrees`` on one of them."""
+    from utk_curio.backend.app.runs import kept
+
+    other = _on_the_trees(client, flow)
+    with monkeypatch.context() as stored:
+        stored.setattr(kept, "describe_session", lambda _session: {"bytes": 10, "ids": ["art-trees", "art-trees-2"]})
+        _play(client, other, "bob", "trees")
+
+    _play(client, other, "alice", "fromtrees", _output_of("trees-2"))
+
+    read = _agent_reads(app, other, "bob", "fromtrees")
+    assert PRINTED["fromtrees"] in read, f"bob's agent did not read what alice's fromtrees printed: {read}"
+
+
+def _reads_only_how_it_went(app, client, other, node_id: str) -> None:
+    """bob reads how alice's last run of *node_id* went, and none of its text."""
+    read = _agent_reads(app, other, "bob", node_id)
+    shown = _node_runtime(client, other, "bob", node_id)["run"]
+    for text in (read, json.dumps(shown)):
+        assert PRINTED[node_id] not in text, f"bob read what alice's {node_id} printed: {text}"
+    assert shown["status"] == "ok" and shown.get("startedAt") and shown.get("textWithheld") is True, shown
+
+
+def test_an_editor_reads_none_of_what_a_run_on_what_a_browser_made_printed(app, client, flow):
+    """guard: a browser ran ``gpu`` on what ``trees`` returned, and bob's
+    canvas stored what it made. What the document of ``gpu`` loads itself is
+    not known here, only what its input had read, so what alice's play on it
+    printed is hers alone."""
+    other = _on_the_trees(client, flow)
+    _play(client, other, "bob", "trees")
+    drew = client.post("/processJavaScriptCode", data=json.dumps({
+        "code": "// # node gpu\nconst __wrapper = [1, 2];\nreturn __wrapper;", "nodeType": "AUTK_GRAMMAR",
+        "nodeId": "gpu", "dataflowId": other.pid, "input": "", "inputTypes": [], "saveOutputDataset": False,
+        "resultOf": {"nodeType": "curio.builtin/autk-grammar@1", "inputSlots": [0], "input": _output_of("trees"),
+                     "code": json.dumps({"compute": [{"type": "gpgpu", "shader": "x"}]})},
+    }), headers=auth_headers(flow.tokens["bob"]))
+    assert drew.status_code == 200 and drew.get_json()["output"]["path"] == "art-gpu", drew.get_data(as_text=True)
+
+    _play(client, other, "alice", "fromgpu", _output_of("gpu"))
+
+    _reads_only_how_it_went(app, client, other, "fromgpu")
+
+
+def test_an_editor_reads_none_of_what_a_run_on_a_result_that_does_not_say_what_it_read_printed(app, client, flow):
+    """guard: a result kept before results said what their runs had read."""
+    from utk_curio.backend.app.runs import kept
+
+    other = _on_the_trees(client, flow)
+    kept.keep(other.pid, "trees", "a-key", "kept-before", _output_of("trees"),
+              made_by=kept.account_private(flow.people["bob"].id))
+
+    _play(client, other, "alice", "fromtrees", _output_of("trees"))
+
+    _reads_only_how_it_went(app, client, other, "fromtrees")
+
+
+def test_an_editor_reads_none_of_what_the_owners_runs_on_a_result_her_saved_key_made_printed(app, client, flow):
+    """guard: alice plays ``keyed`` with her key, ``fromkey`` on it and
+    ``fromkey2`` on that: every one read what only she may."""
+    resp = client.put("/api/users/me/connection-keys/census",
+                      json={"host": "api.census.gov", "value": KEY_VALUE}, headers=auth_headers(flow.tokens["alice"]))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    other = _keyed_flow(client, flow)
+
+    _play(client, other, "alice", "keyed")
+    _play(client, other, "alice", "fromkey", _output_of("keyed"))
+    _play(client, other, "alice", "fromkey2", _output_of("fromkey"))
+
+    for node_id in ("keyed", "fromkey", "fromkey2"):
+        _reads_only_how_it_went(app, client, other, node_id)
+
+
+def test_what_a_run_read_is_not_found_on_a_visitors_result_or_on_one_a_saved_key_made(client, flow):
+    """The one lookup asks the kept results as no member, so it finds what
+    bob's run had read, and nothing on a dashboard visitor's result or on one
+    his key or alice's made, though each says what its run had read."""
+    from utk_curio.backend.app.execution import runtime_journal
+    from utk_curio.backend.app.runs import kept
+
+    read = {"datasets": [flow.datasets["trees"]], "collections": []}
+    bob = kept.account_private(flow.people["bob"].id)
+    results = {"art-bobs": (bob, None), "art-visitors": (kept.MADE_BY_VIEWER, None),
+               "art-his-key": (bob, bob), "art-her-key": (kept.MADE_BY_OWNER, kept.OWNER_ONLY)}
+    for name, (made_by, private_to) in results.items():
+        kept.keep(flow.pid, "trees", f"key-{name}", f"kept-{name}", {"path": name, "dataType": "dataframe"},
+                  made_by=made_by, private_to=private_to, reads=read)
+
+    found = runtime_journal.reads_of_outputs(flow.key, flow.pid, list(results))
+    assert dict(zip(results, found)) == {
+        "art-bobs": read, "art-visitors": None, "art-his-key": None, "art-her-key": None,
+    }
 
 
 # ---------------------------------------------------------------------------

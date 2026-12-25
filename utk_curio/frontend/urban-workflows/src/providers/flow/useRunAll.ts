@@ -21,11 +21,12 @@ export interface RunAllState {
     /** Nodes this run did not run, because a node feeding them failed or was not run. */
     skipped: Set<string>;
     /**
-     * The nodes the run was asked for, which always run: a Play's node, a
-     * run of several's. Every other node's request may reuse what its
-     * maker's runs kept (`reuseKept`), as a dashboard visitor's step does.
+     * The nodes the run was asked to compute again though nothing changed
+     * (Shift+click on Run this node). Every other node's request may reuse
+     * what the dataflow's runs kept (`reuseKept`), as a dashboard visitor's
+     * step does.
      */
-    mustRun: Set<string>;
+    fresh: Set<string>;
     /**
      * Told how each node ended: run, failed (with the node's own *message*
      * when it gave one), or not run because of the node above it.
@@ -167,8 +168,8 @@ export function useRunAll({
         const toRun = levelNodeIds.filter(id => !skipped.has(id));
         state.pending = new Set(toRun);
         // Each node's request may reuse what was kept, but a node the run was
-        // asked for, which runs.
-        markReusable(toRun.filter(id => !state.mustRun.has(id)));
+        // asked to compute again.
+        markReusable(toRun.filter(id => !state.fresh.has(id)));
         for (const [id, reason] of skipped) {
             state.skipped.add(id);
             // Errored, so the nodes it feeds read "upstream-errored" by the rule
@@ -249,7 +250,7 @@ export function useRunAll({
         triggerLevel(0);
     }
 
-    function newRunState(levels: string[][], edges: Edge[], mustRun: readonly string[] = []): RunAllState {
+    function newRunState(levels: string[][], edges: Edge[], fresh: readonly string[] = []): RunAllState {
         return {
             levels,
             currentLevel: 0,
@@ -257,13 +258,14 @@ export function useRunAll({
             edges: directedEdgesOf(edges).map(e => ({ source: e.source, target: e.target })),
             failed: new Set(),
             skipped: new Set(),
-            mustRun: new Set(mustRun),
+            fresh: new Set(fresh),
         };
     }
 
     // *target* is one node, or a list that all run: a scenario's levers
-    // (#662), with only those of its context that cannot be reused.
-    function playNodesUpTo(target: string | readonly string[]) {
+    // (#662), with only those of its context that cannot be reused. With
+    // *fresh*, they compute again though nothing changed.
+    function playNodesUpTo(target: string | readonly string[], { fresh = false }: { fresh?: boolean } = {}) {
         // Same guard runAllNodes has. Without it a second play click - which
         // the e2e helper issues on its own, retrying up to three times when a
         // node has not visibly acknowledged - overwrites runAllStateRef and
@@ -281,21 +283,20 @@ export function useRunAll({
         const { willRun } = nodesToRunUpTo(
             target, currentNodes, currentEdges, emittedForInputRef.current,
         );
-        // The played node runs; the nodes above it the play runs may reuse.
-        playNodes([...willRun], {}, typeof target === "string" ? [target] : [...target]);
+        playNodes([...willRun], {}, !fresh ? [] : typeof target === "string" ? [target] : target);
     }
 
     /**
      * Run the given nodes in the order Run All would, each level once the one
      * above it has reported. The browser half of a run on the server goes
      * through here, with *hooks* reporting each node to that run. The nodes
-     * of *mustRun*, those the run was asked for, always run; the others'
-     * requests may reuse what their maker's runs kept.
+     * of *fresh* compute again; the others' requests may reuse what the
+     * dataflow's runs kept.
      */
     function playNodes(
         nodeIds: string[],
         hooks: Pick<RunAllState, "onNodeDone" | "onFinish"> = {},
-        mustRun: readonly string[] = [],
+        fresh: readonly string[] = [],
     ): boolean {
         if (runAllStateRef.current != null) {
             showToast(
@@ -315,7 +316,7 @@ export function useRunAll({
 
         // A run marks only its own nodes: none of a run that ended unseen.
         unmarkReusable();
-        runAllStateRef.current = { ...newRunState(levels, subgraphEdges, mustRun), ...hooks };
+        runAllStateRef.current = { ...newRunState(levels, subgraphEdges, fresh), ...hooks };
         setIsRunActive(true);
         triggerLevel(0);
         return true;

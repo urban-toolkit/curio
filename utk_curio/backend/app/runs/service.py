@@ -428,13 +428,16 @@ def start_run(
     target_node_id: Optional[str] = None,
     target_node_ids: Optional[list] = None,
     reuse: Optional[dict] = None,
+    fresh: bool = False,
     trigger: Optional[str] = None,
     rerun_of: Optional[str] = None,
 ) -> DataflowRun:
     """Run *project_id*'s dataflow as its doc holds it, one node of it, or
     several nodes (*target_node_ids*: an automatic run, #845), on a thread of
     its own, for its owner or an editor the owner invited
-    (:func:`_dataflow_for_runs`). Refused for a guest, for anyone else, while
+    (:func:`_dataflow_for_runs`). A node nothing changed of uses its kept
+    result; with *fresh*, those the run is asked for compute it again, every
+    node when it names none. Refused for a guest, for anyone else, while
     *user* runs the dataflow already, and past *user*'s cap, and first of all
     in a process that does not own the dataflow
     (``collaboration/owner_guard.py``): nothing of the run is kept there."""
@@ -501,7 +504,7 @@ def start_run(
     app = current_app._get_current_object()
     events = _run_thread(
         app, run_id, user.id, token, project_id, plan, spec, ukey,
-        records_outputs=role == access.OWNER, started_by=run_starter.of(user),
+        records_outputs=role == access.OWNER, started_by=run_starter.of(user), fresh=fresh,
     )
     # Made before the run's job starts, so a Stop right after the start finds
     # it: the run's thread takes this flag, and drops it as it ends.
@@ -539,7 +542,7 @@ def _token_taken_out(token: Optional[str]) -> Optional[dict]:
 
 def _run_thread(
     app, run_id, user_id, token, project_id, plan, spec, user_key=None, *, records_outputs=True,
-    started_by=None,
+    started_by=None, fresh=False,
 ) -> Iterator[tuple[str, dict]]:
     """The run's thread: drive the engine, record each event, pass it on.
     Each step runs as *user_id*, with *token*, and is started by *started_by*,
@@ -547,7 +550,7 @@ def _run_thread(
     *user_key* is the store key of the dataflow's owner, whose packages say
     what each node's template declares. With *records_outputs*, the owner's run, an output is recorded
     in the dataflow as ``save_policy`` says; an invited editor's run records
-    none, as their Play does not.
+    none, as their Play does not. *fresh* is :func:`start_run`'s.
 
     The run counts once in the monitor's Usage tab (``monitor/usage.py``'s
     ``run``), from its start to its end: as it finishes, failed when it ends
@@ -576,11 +579,14 @@ def _run_thread(
     default_save = bool(config.CURIO_DEFAULT_SAVE_NODE_OUTPUT)
     # The flag a Stop sets, which :func:`start_run` made as the run started.
     cancelled = jobs.cancel_flag(run_id)
-    # The nodes the run was asked for (a Play's node, an automatic run's)
-    # always run. Every other step asks what a dashboard viewer's step asks
+    # Every step asks what a dashboard viewer's step asks
     # (``viewer._run_events``): whether a run of the dataflow, the owner's or
-    # an editor's, kept an output of its node under its key.
+    # an editor's, kept an output of its node under its key. The nodes a run is
+    # asked to compute again do not.
     maker = kept.MADE_BY_OWNER if records_outputs else kept.account_private(user_id)
+    computes: set = set()
+    if fresh:
+        computes = ({plan.target_node_id, *plan.target_node_ids} - {None}) or set(plan.steps)
     reuse_packages: dict = {}
     # What each step's run read, by the output it made (step 5.11): a step
     # reads what the steps before it made, which an editor's run journals
@@ -591,7 +597,7 @@ def _run_thread(
     def kept_answer(user, step, code, input_ref, node_run):
         """The step's answer from what the dataflow's runs kept under its key,
         built as a dashboard viewer's step builds it, or None when it runs."""
-        if step.node_id in (plan.target_node_id, *plan.target_node_ids):
+        if step.node_id in computes:
             return None
         try:
             # An input that holds a value of its own keys none of it.
@@ -618,6 +624,30 @@ def _run_thread(
             log.warning("run %s reused no kept output of %s", run_id, step.node_id, exc_info=True)
             return None
 
+    def run_of(step, code, input_ref):
+        """The step's run, as its node's own button runs it."""
+        return node_exec.NodeRun(
+            code=code,
+            node_type=step.node_type,
+            node_id=step.node_id,
+            input=input_ref,
+            dataflow_id=project_id,
+            node_name=step.label,
+            save_output_dataset=should_save_output_on_run(
+                step.node, default_save, step.node_id in sources,
+            ),
+            # Which input_k each value of the input is, as Play sends it.
+            input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
+            input_reads=dict(reads_by_output),
+            started_by=started_by,
+        )
+
+    def stored(step, code, input_ref):
+        """The answer of a node no installed package provides, which nothing
+        here can run: what the dataflow's runs kept of it, or None."""
+        user = db.session.get(User, user_id)
+        return kept_answer(user, step, code, input_ref, run_of(step, code, input_ref))
+
     def execute(step, code, input_ref):
         jobs.hold_point()
         # The request that started the run is gone: load the account here.
@@ -641,21 +671,7 @@ def _run_thread(
             )
             run_node = node_exec.execute_js_node
         else:
-            node_run = node_exec.NodeRun(
-                code=code,
-                node_type=step.node_type,
-                node_id=step.node_id,
-                input=input_ref,
-                dataflow_id=project_id,
-                node_name=step.label,
-                save_output_dataset=should_save_output_on_run(
-                    step.node, default_save, step.node_id in sources,
-                ),
-                # Which input_k each value of the input is, as Play sends it.
-                input_slots=tuple(plan.spec.input_slots(step.node_id)) or None,
-                input_reads=dict(reads_by_output),
-                started_by=started_by,
-            )
+            node_run = run_of(step, code, input_ref)
             run_node = (
                 node_exec.execute_js_node if step.engine == "javascript"
                 else node_exec.execute_python_node
@@ -700,7 +716,9 @@ def _run_thread(
         # run, so a run that cannot read them ends failed, saying why.
         packages = TemplateGrammars.for_account(user_key)
         sources = saved_source_node_ids(spec, packages)
-        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read, keys=keys):
+        for kind, payload in run_events(
+            plan, execute, cancelled=cancelled, wrap=wrap, read=read, keys=keys, stored=stored,
+        ):
             if kind == "step_started":
                 runs_repo.update_step(
                     run_id, payload["nodeId"], status="running", started_at=_at(payload["startedAt"]),
@@ -797,7 +815,9 @@ def _record_step(run_id, step, payload, runtime_journal) -> None:
         fields["started_at"] = _at(payload["startedAt"])
     if payload.get("durationMs") is not None:
         fields["duration_ms"] = payload["durationMs"]
-    if step.role == "run" and payload["status"] in ("ok", "error", "cancelled"):
+    # A node no installed package provides ends "ok" only with a kept output.
+    answered = step.role == "run" or (step.role == "missing" and payload["status"] == "ok")
+    if answered and payload["status"] in ("ok", "error", "cancelled"):
         fields.update(
             output_path=output.get("path") or None,
             output_type=output.get("dataType") or None,

@@ -57,8 +57,8 @@ function replyHasOutput(reply: any): boolean {
 
 /**
  * When the result a run reused was made (`reused.madeAt`), for a node whose
- * key held what its maker's last run kept, so it ran nothing, as a dashboard
- * visitor's step does; null for a result its run made.
+ * key held what the dataflow's runs kept, so its code did not run, as a
+ * dashboard visitor's step does; null for a result its run made.
  */
 function reusedMadeAt(reply: any): string | null {
     const madeAt = reply?.reused?.madeAt;
@@ -68,8 +68,8 @@ function reusedMadeAt(reply: any): string | null {
 /** What a node whose run reused a kept result shows in place of its logs. */
 export function reusedLine(madeAt: string): string {
     const when = new Date(madeAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    return `Reused the result of ${when}: same code, inputs and datasets, so the node did not run. ` +
-        "Click Run this node to run it again.";
+    return `Reused the result of ${when}: same code, inputs and datasets. ` +
+        "Shift+click Run this node to run its code again.";
 }
 
 /**

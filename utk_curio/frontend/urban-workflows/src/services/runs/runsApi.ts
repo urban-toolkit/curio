@@ -120,7 +120,8 @@ export type RunEvent =
 export const runsApi = {
   /**
    * Run the dataflow as its doc holds it, one node of it (`target`), or
-   * several (`targets`). A 409 carries `runId` when the dataflow already runs.
+   * several (`targets`), which compute again though nothing changed with
+   * `fresh`. A 409 carries `runId` when the dataflow already runs.
    * The request names that dataflow, which may not be the page's: a scenario
    * drop runs its context in the scenario's own project.
    */
@@ -130,6 +131,7 @@ export const runsApi = {
       target?: string;
       targets?: string[];
       reuse?: Record<string, unknown>;
+      fresh?: boolean;
     },
   ): Promise<Run> {
     return apiFetch<Run>(`/api/projects/${projectId}/runs`, {

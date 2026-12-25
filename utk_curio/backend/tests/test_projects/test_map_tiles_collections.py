@@ -267,6 +267,34 @@ def test_a_result_of_the_owners_draws_a_collection_the_dataflow_does_not_list(
             assert _drawn(client, template) == tiles.picture(drawn), (name, signed_in)
 
 
+def test_a_copy_draws_for_others_what_its_owner_ran_and_not_what_anyone_else_named(
+    client, alice, bob, carol, flow, sandbox, tmp_path, monkeypatch,
+):
+    """bob may write in a table of his the id of a collection alice never
+    listed. In her copy of his dataflow she draws it, as it is hers, and
+    whoever else opens the copy does not. In a duplicate of her own dataflow
+    they do, as in the original."""
+    owner, token = alice
+    private = (tiles.raster_collection(owner, tmp_path, monkeypatch)["id"],)
+    his = tiles.dataflow(client, bob[1])
+    tiles.keep(sandbox, his, tiles.Output("his", collections=private), made_by=kept.MADE_BY_OWNER)
+    tiles.keep(sandbox, flow, tiles.Output("hers", collections=private), made_by=kept.MADE_BY_OWNER)
+
+    shown = client.get(f"/api/projects/{his}/shared", headers=tiles.auth(token)).get_json()
+    copied = client.post("/api/projects", headers=tiles.auth(token), data=json.dumps({
+        "name": "Imagery (copy)", "spec": shown["spec"], "outputs": [], "copy_of": his,
+    }))
+    duplicated = client.post(f"/api/projects/{flow}/duplicate", headers=tiles.auth(token))
+    assert (copied.status_code, duplicated.status_code) == (201, 201), copied.get_data(as_text=True)
+    copy_of_his, copy_of_hers = copied.get_json()["id"], duplicated.get_json()["id"]
+
+    assert _drawn(client, tiles.link(client, _canvas(copy_of_his), "his", token=token)["urlTemplate"]) == tiles.picture("his")
+    assert _refusal(tiles.ask(client, _canvas(copy_of_his), "his", token=carol[1])) == NOT_READABLE
+    for signed_in in (token, carol[1]):
+        template = tiles.link(client, _canvas(copy_of_hers), "hers", token=signed_in)["urlTemplate"]
+        assert _drawn(client, template) == tiles.picture("hers")
+
+
 def test_an_account_that_holds_the_collection_itself_draws_it(client, alice, carol, flow, sandbox):
     user, _token = alice
     reader, carols = carol

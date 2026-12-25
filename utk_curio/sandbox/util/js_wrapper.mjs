@@ -2,12 +2,13 @@
 //
 // Python nodes need no template: app/worker.py::execute_code and
 // isolation/child.py exec their code directly.
-// Python reads this file, substitutes six placeholders in one pass over this
+// Python reads this file, substitutes seven placeholders in one pass over this
 // text alone, then pipes the result to `node --input-type=commonjs` via stdin.
 // Placeholders (replaced by Python before execution, never present in the
 // running script):
 //   DYNAMIC_IMPORTS      : user import statements rewritten as await import() calls
 //   INPUTS_JSON          : the inputs, {input_0: ..., input_1: ...}, as a JS literal
+//   OWN_FILES            : whose files the run opens, and what a path to one is (util/own_files.py's for_node)
 //   INPUT_PARAMS         : the user function's parameters, one per input_k
 //   INPUT_ARGS           : what each parameter is called with, its INPUTS_JSON entry
 //   USER_CODE            : user code indented 4 spaces (body of an async function)
@@ -125,6 +126,31 @@ const curio_layer = (value, layer, slot = 0) => {
 // code's input_k (util/input_names.py). An Autark node's data load reads the
 // tables of its input here by name (autkDataCompile.ts inputTablesFrom).
 const __inputs = __INPUTS_JSON__;
+// A path in them to a file of an account that is none of the run's is the same
+// place in the first of its own that holds it, as in a Python node's inputs
+// (util/own_files.py), asked here, as the account Node runs as.
+const __ownFiles = __OWN_FILES__;
+const __isFile = (path) => {
+  try {
+    return require('fs').statSync(path).isFile();
+  } catch {
+    return false;
+  }
+};
+const __ofAnAccount = new RegExp(__ownFiles.path);
+const __ownPath = (path) => {
+  const [, users, key, place] = __ofAnAccount.exec(path) ?? [];
+  if (!place || __ownFiles.accounts.includes(key)) return path;
+  return __ownFiles.accounts.map((account) => users + account + place).find(__isFile) ?? path;
+};
+const __unread = __ownFiles.accounts.length > 0 ? [__inputs] : [];
+while (__unread.length > 0) {
+  const value = __unread.pop();
+  for (const key of Object.keys(value)) {
+    if (typeof value[key] === 'string') value[key] = __ownPath(value[key]);
+    else if (value[key] !== null && typeof value[key] === 'object') __unread.push(value[key]);
+  }
+}
 const __RESULT_PREFIX = '__CURIO_JSON_RESULT__';
 // The result line: {"success":...,"logs":[...],"value":...} or, for a run
 // that failed, its "error" in the value's place. Each log is text, whatever

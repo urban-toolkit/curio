@@ -19,10 +19,11 @@ one copy of what their runs made, files and all.
 
 A step whose key holds an output it may read answers with it and runs
 nothing (:func:`kept_reply`): a dashboard viewer's step, whoever made the
-output, and a step of the owner's or an editor's runs that its run was not
-asked for (a Run All's, and the nodes above a Play's node), with what the
+output, and a step of the runs of the owner, of an editor or of whoever only
+has the dataflow's link, the node a Play is of among them, with what the
 owner's or any editor's runs kept of its node (:func:`kept_output`'s
-``node_id``). A reused output keeps its artifact names, so
+``node_id``), unless its run is asked to compute it again (Shift+click). A
+reused output keeps its artifact names, so
 the step below it keys the same and is reused too: a Run All repeated with
 nothing changed runs nothing and keeps nothing new. A step whose inputs ran
 again reads new artifacts, so its key is new and its output kept beside the
@@ -48,6 +49,12 @@ One a person's saved keys made, or one made from it, is that person's alone,
 the owner's (:data:`OWNER_ONLY`) or an editor's (:func:`account_private`), for
 its full days.
 
+A copy of a dataflow starts with an entry of its own for each result the
+original shows whoever copies it (``reopen.copy_results``, :func:`keep_copies`),
+under the key its own runs look up. The two name the same artifacts, which go
+once neither does (:func:`_forget_unnamed`), and each account's own copy of the
+files their rows name.
+
 The same sweep empties the sandbox's store of what it made more than
 :data:`KEPT_DAYS` ago that no kept output holds (:func:`sweep_store`), so the
 shared data directory holds at most that many days of results, and each node's
@@ -56,6 +63,7 @@ last, and removes the map tiles the runs fetched that long ago
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -95,6 +103,10 @@ MAX_KEPT_BYTES = 2 * 1024 ** 3
 #: One an editor the owner invited made names his account (:func:`account_private`).
 MADE_BY_OWNER = "owner"
 MADE_BY_VIEWER = "viewer"
+#: Who made one that came with the dataflow, itself a copy of another
+#: (:func:`keep_copies`): whoever copied it, its owner, or anyone else.
+MADE_BY_COPIER = "copier"
+MADE_BY_COPY = "copy"
 #: The ``private_to`` of an output the owner's keys made, or one made from
 #: such an output: never a digest, so no run token, and so no viewer, reads
 #: or reuses it.
@@ -244,10 +256,12 @@ def _file_identity(path: str) -> list:
 
 def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = None) -> dict:
     """``{dataset id: identity}`` of the datasets *code* reads: re-importing a
-    dataset under the same id changes its identity. *paths* are those a run
-    resolved (``node_exec.resolve_dataset_paths``), which its output is kept
-    by. Without them, as a lookup asks, each is *user*'s, or that of the member
-    of the dataflow who has it (``node_exec.resolve_members_datasets``)."""
+    dataset under the same id changes its identity, and so does a download of
+    a collection's files (:func:`_downloaded`), whose rows then name them.
+    *paths* are those a run resolved (``node_exec.resolve_dataset_paths``),
+    which its output is kept by. Without them, as a lookup asks, each is
+    *user*'s, or that of the member of the dataflow who has it
+    (``node_exec.resolve_members_datasets``)."""
     from utk_curio.backend.app.datasets.domain.code_refs import dataset_ids_in_code
     from utk_curio.backend.app.datasets.infrastructure import left_out_files
     from utk_curio.backend.app.execution import node_exec
@@ -259,7 +273,25 @@ def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = N
         # progress is told when that is over (``left_out_files.downloading``).
         with left_out_files.downloading():
             paths = node_exec.resolve_members_datasets(ids, project_id, user, {})
-    return {dataset_id: _file_identity(str(path)) for dataset_id, path in sorted(paths.items())}
+    owner = _media_owner(project_id) if project_id and paths else None
+    return {
+        dataset_id: [*_file_identity(str(path)), *_downloaded(dataset_id, owner)]
+        for dataset_id, path in sorted(paths.items())
+    }
+
+
+def _downloaded(dataset_id: str, user_key: Optional[str]) -> list:
+    """How many files of the collection *dataset_id* the media folder of
+    *user_key* holds, and their bytes: the dataflow's owner's, as the rest of
+    a step's key, so whoever runs it looks up one key. Empty for none, as for
+    any other dataset."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    count = 0
+    if user_key:
+        with contextlib.suppress(cache_collection.FolderBeingHandedOver):
+            count, size = cache_collection.cached_count(user_key, dataset_id)
+    return [count, size] if count else []
 
 
 def input_identity(raw) -> dict:
@@ -443,6 +475,22 @@ def forget_sessions(session_ids) -> None:
         _sandbox_sessions("forget", session_ids)
     except Exception:  # noqa: BLE001 - the rows go either way
         log.warning("could not forget %d kept sessions in the sandbox", len(session_ids))
+
+
+def _forget_unnamed(session_ids) -> None:
+    """:func:`forget_sessions` for kept outputs that went, once their delete is
+    committed: those no output left names. A copy of a dataflow names the
+    sessions of the original's (:data:`MADE_BY_COPY`), so what one of the two
+    drops, the other still reads. Asked on a connection of its own, as the
+    session sends nothing while its commit ends (:func:`_forget_after_commit`)."""
+    named = db.select(KeptStepOutput.session_id).where(KeptStepOutput.session_id.in_(list(session_ids)))
+    try:
+        with db.engine.connect() as connection:
+            still = set(connection.scalars(named))
+    except Exception:  # noqa: BLE001 - the store's sweep takes them once their days are up
+        log.warning("could not tell which kept sessions are still named: the sandbox keeps them for now")
+        return
+    forget_sessions(sorted(set(session_ids) - still))
 
 
 # ---------------------------------------------------------------------------
@@ -707,8 +755,8 @@ def readable_by_account(user_id, names) -> set:
     return sandbox_artifacts.readable(reads, sessions=sign_ins)
 
 
-def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
-                node_id: Optional[str] = None, made_from: Optional[str] = None) -> Optional[KeptStepOutput]:
+def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *, node_id: Optional[str] = None,
+                made_from: Optional[str] = None, touch: bool = True) -> Optional[KeptStepOutput]:
     """The newest output kept under *key* that this run may read, a shared one
     or one private to *private_to*, not replaced and not to go yet
     (:func:`_lasting`), or None. A step of the owner's or an editor's runs
@@ -716,7 +764,8 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
     dashboard viewer's step names none and reads whoever's. Touches it, so it
     is the last to go, and with *made_from* it is what that made from then on;
     a viewer's read makes none of the owner's or an editor's its node's last
-    result."""
+    result, nor does one with no *touch*, by whoever only has the dataflow's
+    link (``node_exec._shown_by_link``)."""
     now = naive_utc_now()
     readable = KeptStepOutput.private_to.is_(None)
     if private_to is not None:
@@ -729,7 +778,7 @@ def _kept_entry(project_id: str, key: str, private_to: Optional[str] = None, *,
         .order_by(KeptStepOutput.created_at.desc())
         .first()
     )
-    if entry is None or (node_id is None and entry.made_by != MADE_BY_VIEWER):
+    if entry is None or not touch or (node_id is None and entry.made_by != MADE_BY_VIEWER):
         return entry
     entry_id = entry.id
     touched = {"used_at": now, **({"made_from": made_from} if made_from else {})}
@@ -753,18 +802,18 @@ def kept_output(project_id: str, key: str, private_to: Optional[str] = None, *,
     return json.loads(entry.output), json.loads(entry.artifact_ids or "[]")
 
 
-def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *,
-               node_id: Optional[str] = None, made_from: Optional[str] = None) -> Optional[dict]:
+def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *, node_id: Optional[str] = None,
+               made_from: Optional[str] = None, touch: bool = True) -> Optional[dict]:
     """The reply of a step whose key holds an output it may read
     (:func:`kept_output`), which runs nothing: no logs, the kept output, its
     artifact ids, and when it was made (``reused``). A dashboard viewer's
-    step answers with it, and so does a step of the owner's or an editor's
-    runs that its run was not asked for (``runs/service.py``,
-    ``execution/node_exec.py``). *made_from* is :func:`_kept_entry`'s. None
-    when no such output is kept."""
+    step answers with it, and so does a step of the owner's, of an editor's or
+    of a link reader's runs, unless it is asked to run again
+    (``runs/service.py``, ``execution/node_exec.py``). *made_from* and *touch*
+    are :func:`_kept_entry`'s. None when no such output is kept."""
     from utk_curio.backend.app.runs.service import _iso
 
-    entry = _kept_entry(project_id, key, private_to, node_id=node_id, made_from=made_from)
+    entry = _kept_entry(project_id, key, private_to, node_id=node_id, made_from=made_from, touch=touch)
     if entry is None:
         return None
     return {
@@ -794,11 +843,12 @@ def serves_its_save(output: dict, *, engine: str, saves: bool) -> bool:
 def keep(
     project_id: str, node_id: str, key: str, session_id: str, output: dict,
     private_to: Optional[str] = None, made_by: str = MADE_BY_VIEWER,
-    media_folders=None, media_bytes: int | None = 0, made_from: Optional[str] = None,
+    media_folders=None, media_bytes: int | None = 0, made_from: Optional[str] = None, reads: Optional[dict] = None,
 ) -> Optional[list]:
     """Keep a step's output under *key*, with what its session made, as one
     *made_by* made, from *made_from* (:func:`made_from`, None for a viewer's,
-    which no canvas opens with); its artifact ids. *media_folders* are the folders of the
+    which no canvas opens with), its run having read *reads*
+    (``run_text.reads``, None when not known); its artifact ids. *media_folders* are the folders of the
     runs before it whose files its rows may name, which stay while it does
     (:func:`forget_kept_media`), as its own run's folder does. *media_bytes*,
     the bytes of the files its run derived, count in its size, with its
@@ -838,7 +888,8 @@ def keep(
             project_id=project_id, node_id=node_id, step_key=key, session_id=session_id,
             output=json.dumps(output), output_path=path, artifact_ids=json.dumps(ids),
             size_bytes=size, private_to=private_to, made_by=made_by, made_from=made_from,
-            media_folders=folders, created_at=now, used_at=now,
+            media_folders=folders, reads=json.dumps(reads) if reads is not None else None,
+            created_at=now, used_at=now,
         )
         db.session.add(entry)
         db.session.flush()
@@ -855,6 +906,45 @@ def keep(
             # No database to roll back: the older ones go with their days.
             pass
     return ids
+
+
+#: What the record a copy of a dataflow has of an output takes over as it is.
+_TAKEN_OVER = ("session_id", "output", "output_path", "artifact_ids", "size_bytes", "media_folders", "reads",
+               "created_at", "used_at")
+
+
+def taken_over(entry, copier: str) -> dict:
+    """What a copy of a dataflow records of *entry*, an output kept on the
+    original that whoever copied it, *copier* (:func:`reader_of`), reads
+    there: the same artifacts under the same session, the same runs' folders
+    and what its run had read, with its dates. It is the copier's alone where
+    it was, and :data:`MADE_BY_COPIER` or :data:`MADE_BY_COPY`."""
+    copiers = (copier, MADE_BY_COPIER) if copier == OWNER_ONLY else (copier,)
+    return {
+        **{name: getattr(entry, name) for name in _TAKEN_OVER},
+        "private_to": OWNER_ONLY if entry.private_to is not None else None,
+        "made_by": MADE_BY_COPIER if entry.made_by in copiers else MADE_BY_COPY,
+    }
+
+
+def keep_copies(project_id: str, copies: list) -> None:
+    """Keep on *project_id*, a dataflow just made as a copy of another, the
+    outputs *copies*, each ``(the id of the original's, fields)``
+    (:func:`taken_over`), in one commit. One whose original went before that
+    commit goes too: the sandbox may have forgotten its artifacts by then, as
+    no other output named them yet (:func:`_forget_unnamed`)."""
+    if not copies:
+        return
+    commit_with_retry(lambda: db.session.add_all(
+        [KeptStepOutput(project_id=project_id, **fields) for _original, fields in copies]
+    ))
+    originals = KeptStepOutput.query.with_entities(KeptStepOutput.id).filter(
+        KeptStepOutput.id.in_([original for original, _fields in copies]),
+    )
+    there = {original for (original,) in originals}
+    gone = sorted({fields["node_id"] for original, fields in copies if original not in there})
+    if gone:
+        _drop(KeptStepOutput.query.filter_by(project_id=project_id).filter(KeptStepOutput.node_id.in_(gone)).all())
 
 
 def _not_replaced():
@@ -902,9 +992,9 @@ def _mark_replaced(entries, when) -> int:
 
 def _drop(entries) -> int:
     """Delete the kept outputs *entries*: the sandbox forgets the sessions
-    that made their artifacts, and the runs' folders only they named go,
-    with the files the runs derived (:func:`forget_kept_media`). How many
-    went."""
+    that made their artifacts (:func:`_forget_unnamed`), and the runs' folders
+    only they named go, with the files the runs derived
+    (:func:`forget_kept_media`). How many went."""
     entries = list(entries)
     if not entries:
         return 0
@@ -917,7 +1007,7 @@ def _drop(entries) -> int:
             KeptStepOutput.id.in_(ids)).delete(synchronize_session=False)
 
     commit_with_retry(_apply)
-    forget_sessions(sessions)
+    _forget_unnamed(sessions)
     forget_kept_media(media)
     return len(ids)
 
@@ -958,6 +1048,12 @@ def _media_of(session_id: str, media_folders: Optional[str]) -> set:
     except (TypeError, ValueError):
         log.warning("a kept output's folders could not be read: %r", media_folders)
     return named
+
+
+def folders_of(entry) -> set:
+    """The runs' folders whose files the rows of the kept output *entry* may
+    name (:func:`_media_of`)."""
+    return _media_of(entry.session_id, entry.media_folders)
 
 
 def _named_folders(query) -> set:
@@ -1043,11 +1139,45 @@ def _entries_media(entries) -> list:
     return found
 
 
+def _still_named(sweep):
+    """``still(account, folder)``: whether a kept output left, on any
+    dataflow, names the run's folder *folder* that is in the media folder of
+    *account*. The rows of an output open the files of the accounts its
+    dataflow's runs run for (:func:`members_keys`), where one of them holds
+    the folder, and those of the account they name where none does
+    (``own_files.owned``). So the outputs of a copy, whose files came into
+    its owner's account (``carry.bring``), keep that account's folder and not
+    the original's, and those of a hosted guest's copy, whose files stay
+    where they are, keep the original's. An account *sweep* cannot tell of
+    holds none here, and the folder stays."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    naming: dict = {}
+    for project_id, session_id, media_folders in KeptStepOutput.query.with_entities(
+        KeptStepOutput.project_id, KeptStepOutput.session_id, KeptStepOutput.media_folders,
+    ).all():
+        for folder in _media_of(session_id, media_folders):
+            naming.setdefault(folder, set()).add(project_id)
+    members: dict = {}
+
+    def still(account: str, folder: str) -> bool:
+        for project_id in naming.get(folder, ()):
+            if project_id not in members:
+                members[project_id] = members_keys(project_id)
+            keys = members[project_id]
+            if account in keys or not any(media_dirs.runs_there(sweep, key, {folder}) for key in keys):
+                return True
+        return False
+
+    return still
+
+
 def forget_kept_media(gone) -> None:
     """Remove the runs' folders that the kept outputs that went named,
     *gone* being their ``(project_id, media key, folders)``
     (:func:`_entries_media`), with the files the runs derived, each in its
-    run's own media folder: but a folder any kept output left names, on
+    run's own media folder: but a folder of that account any kept output left
+    names (:func:`_still_named`), on
     whichever dataflow it was kept, as the sweep of old runs' folders keeps
     one (:func:`sweep_kept_media`), since a step's output can go before the
     output of a later step that handed on its rows, whose rows still read
@@ -1080,12 +1210,13 @@ def forget_kept_media(gone) -> None:
     for (project_id, key), folders in by_dataflow.items():
         try:
             if still is None:
-                still = _named_folders(KeptStepOutput.query)  # every dataflow's kept outputs
+                still = _still_named(sweep)  # every dataflow's kept outputs
             if key not in saved:
                 saved[key] = _saved_folders(key, sweep)
             if saved[key] is None:
                 continue  # which folders its saved outputs keep is not known: every one stays
-            media_dirs.forget_kept(key, sorted(folders - still - saved[key]), sweep=sweep)
+            going = sorted(name for name in folders - saved[key] if not still(key, name))
+            media_dirs.forget_kept(key, going, sweep=sweep)
         except Exception:  # noqa: BLE001 - the files stay, and nothing fails
             log.warning("could not remove what the runs of %s derived", project_id)
             try:
@@ -1141,7 +1272,8 @@ def _say_what_was_not_read(sweep) -> None:
 
 def forget_unnamed_media(user_key: str, names) -> list:
     """Remove the runs' folders *names* in *user_key*'s media folder that no
-    kept output and no saved output of the account names any more, as a
+    kept output (:func:`_still_named`) and no saved output of the account
+    names any more, as a
     Data Catalog delete of a saved output that recorded them asks
     (``datasets/application/mutations.py``): a play of a canvas not saved
     yet keeps no output, so only its saved output named its files. Opened,
@@ -1159,7 +1291,10 @@ def forget_unnamed_media(user_key: str, names) -> list:
 
     sweep = Sweep()
     recorded = _saved_folders(user_key, sweep)
-    going = [] if recorded is None else sorted(set(names or ()) - _named_folders(KeptStepOutput.query) - recorded)
+    going: list = []
+    if recorded is not None:
+        still = _still_named(sweep)
+        going = sorted(name for name in set(names or ()) - recorded if not still(user_key, name))
     media_dirs.forget_kept(user_key, going, sweep=sweep)
     _say_what_was_not_read(sweep)
     return going
@@ -1167,7 +1302,8 @@ def forget_unnamed_media(user_key: str, names) -> list:
 
 def sweep_kept_media(now: Optional[float] = None) -> int:
     """Remove every run's folder, in every account's media folder and in
-    each hosted guest's folder in it, that no kept output names, no saved
+    each hosted guest's folder in it, that no kept output names
+    (:func:`_still_named`), no saved
     output of the account records, and nothing has been written in for
     :data:`KEPT_MEDIA_GRACE_SECONDS`, with what the run derived: the folder
     of a run that kept no output (a play of a canvas not saved yet, Solve's
@@ -1210,13 +1346,13 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation.exec_folders import Sweep
 
-    named = _named_folders(KeptStepOutput.query)
     cutoff = (time.time() if now is None else now) - KEPT_MEDIA_GRACE_SECONDS
     saved: dict = {}
     gone = 0
     sweep = Sweep()
+    still = _still_named(sweep)
     for account, names in media_dirs.run_folders(sweep=sweep):
-        if names[-1] in named:
+        if still(account, names[-1]):
             continue
         if account not in saved:
             saved[account] = _saved_folders(account, sweep)
@@ -1534,7 +1670,7 @@ def _note_deleted_entry(_mapper, _connection, entry) -> None:
 def _forget_after_commit(session) -> None:
     sessions = session.info.pop(_FORGET_ON_COMMIT, None)
     if sessions:
-        forget_sessions(sorted(sessions))
+        _forget_unnamed(sessions)
 
 
 def _keep_after_rollback(session, *_args) -> None:

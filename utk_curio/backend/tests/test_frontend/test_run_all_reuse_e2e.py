@@ -1,5 +1,6 @@
-"""Playwright E2E: a second Run All with nothing changed reuses what the first
-kept (dataflow audit step 6, step 9).
+"""Playwright E2E: a run with nothing changed uses the results the last one
+kept, whoever made them, in the dataflow and in a copy of it (dataflow audit
+step 6, step 9).
 
 A signed-in owner's Run All runs on the server, and each step asks what a
 dashboard visitor's step asks: whether an output is kept under its key. The
@@ -7,17 +8,25 @@ first Run All of a loader and a node that prints runs both, and the printing
 node shows its print. The second, with nothing changed, sends the sandbox
 nothing: each node shows Done with the first run's result, and its output
 panel says the result was reused, and when it was made, in place of its
-logs. A Play of the printing node runs it again, and its print comes back.
+logs. So does Run this node. A Shift+click on it computes the node again, and
+its print comes back.
 
-A Play runs its node, and the nodes above it only once something that made
-their results changed: the loader played again as it was leaves the printing
-node's result in use for a Play of the node below, after a reopen too, and
-the loader played with other code has that Play make it again.
+Run this node computes a node, and the nodes above it, only once something
+that made their results changed: the loader computed again as it was leaves
+the printing node's result in use for a run of the node below, after a reopen
+too, and the loader run with other code has that run make it again.
 
 A dataflow opened again shows each node the result it was left with, and runs
 nothing: one whose loader ran again as it was, and one whose code changed
 since, whose result is not marked as run. So does one opened by someone who
 has only its link, and by an invited editor, whose Run All then runs nothing.
+
+Ana draws bars from what a node computes, and saves nothing to the Data
+Catalog. Ben has only her link: his page opens with her bars, and his Run All
+and Run this node compute nothing until he changes the code, which changes
+nothing of hers. The copy he saves opens with her bars too and computes
+nothing, and once either of them changes the code, each dataflow shows its
+own bars.
 
 Run::
 
@@ -27,6 +36,7 @@ Run::
 from __future__ import annotations
 
 import json
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -34,13 +44,14 @@ from playwright.sync_api import expect
 
 from .utils import (
     _OUTPUT_ARTIFACT_JS,
+    KEEP_VEGA_VIEWS_INIT,
     SandboxRuns,
     api_json,
     assert_vega_canvas_rendered,
+    frame_nodes,
     node_execution_timeout_ms,
     node_locator,
     play_node,
-    play_node_and_wait_for_its_run,
     read_node_output_text,
     require_owner_view,
     run_all_and_wait,
@@ -137,6 +148,20 @@ def _reopen(page, app_frontend, project_id: str) -> None:
     page.goto(f"{app_frontend.base_url}/dataflow/{project_id}")
 
 
+def _run_this_node(page, node_id: str, *, again: bool = False) -> None:
+    """Press Run this node on *node_id*, with Shift held when *again*, wait
+    for the run it started, on the server or in the page, to end, and check the
+    node ended Done. A node that uses its stored result may show no run."""
+    with page.expect_response(
+        lambda reply: reply.request.method == "POST" and reply.url.endswith(("/runs", "/processPythonCode")),
+        timeout=node_execution_timeout_ms(NODE_TYPE),
+    ) as started:
+        play_node(page, node_id, again=again)
+    assert started.value.ok, f"the run of {node_id} was refused: {started.value.status}"
+    wait_for_run_guard_released(page, timeout_ms=node_execution_timeout_ms(NODE_TYPE))
+    wait_for_node_done(page, node_id, node_type=NODE_TYPE, timeout_ms=60000)
+
+
 def _wait_for_output(page, node_id: str, needle: str, what: str) -> None:
     try:
         page.wait_for_function(
@@ -188,14 +213,22 @@ def test_a_second_run_all_with_nothing_changed_reuses_what_the_first_kept(
         shown = read_node_output_text(page, node_id)
         assert REUSED in shown and SAID not in shown, f"{node_id} shows {shown!r}"
 
-    # A Play runs its node, whatever was kept: its print comes back.
+    runs = SandboxRuns(page, session["token"], project_id)
+    _run_this_node(page, SAYER_ID)
+    assert runs.stop() == [], "Run this node with nothing changed computed the node"
+    shown = read_node_output_text(page, SAYER_ID)
+    assert REUSED in shown and SAID not in shown, f"after Run this node the printing node shows {shown!r}"
+
+    # With Shift held, the same click computes the node again: its print comes back.
+    frame_nodes(page, [SAYER_ID])
+    wait_for_run_guard_released(page, timeout_ms=60000)
     watch_node_run(page, SAYER_ID)
-    play_node(page, SAYER_ID)
+    node_locator(page, SAYER_ID).locator("svg.fa-circle-play").click(modifiers=["Shift"])
     status = wait_for_node_run_to_end(
         page, SAYER_ID, node_type=NODE_TYPE, timeout_ms=node_execution_timeout_ms(NODE_TYPE),
     )
-    assert status == "done", f"the played node ended {status!r}"
-    _wait_for_output(page, SAYER_ID, SAID, "After a Play of the printing node")
+    assert status == "done", f"the node computed again ended {status!r}"
+    _wait_for_output(page, SAYER_ID, SAID, "After a Shift+click on the printing node's Run this node")
 
 
 def test_a_play_reuses_the_results_above_its_node_until_what_made_them_changes(
@@ -209,16 +242,16 @@ def test_a_play_reuses_the_results_above_its_node_until_what_made_them_changes(
     )
     project_id = session["project"]["id"]
 
-    def ran_by_playing(*node_ids: str) -> list[str]:
-        """The nodes that ran as each of *node_ids* was played, in order."""
+    def ran_by_playing(*node_ids: str, again: bool = False) -> list[str]:
+        """The nodes that ran as each of *node_ids* was played, in order, with
+        *again* each by a Shift+click, which computes it though nothing changed."""
         runs = SandboxRuns(page, session["token"], project_id)
         for node_id in node_ids:
-            status = play_node_and_wait_for_its_run(page, node_id, node_type=NODE_TYPE)
-            assert status == "done", f"{node_id}, played, ended {status!r}"
-            wait_for_run_guard_released(page, timeout_ms=60000)
+            _run_this_node(page, node_id, again=again)
         return runs.stop()
 
-    assert ran_by_playing(LOADER_ID, READER_ID) == [LOADER_ID, READER_ID], (
+    assert ran_by_playing(LOADER_ID, READER_ID) == [], "with nothing changed, a Play computed its node"
+    assert ran_by_playing(LOADER_ID, READER_ID, again=True) == [LOADER_ID, READER_ID], (
         "with nothing changed, the reader's Play ran a node above it again"
     )
 
@@ -229,7 +262,8 @@ def test_a_play_reuses_the_results_above_its_node_until_what_made_them_changes(
 
     _reopen(page, app_frontend, project_id)
     wait_for_node_done(page, READER_ID, node_type=NODE_TYPE, timeout_ms=60000)
-    assert ran_by_playing(LOADER_ID, READER_ID) == [LOADER_ID, READER_ID], (
+    assert ran_by_playing(LOADER_ID, READER_ID) == [], "reopened, with nothing changed, a Play computed its node"
+    assert ran_by_playing(LOADER_ID, READER_ID, again=True) == [LOADER_ID, READER_ID], (
         "reopened, with nothing changed, the reader's Play ran a node above it again"
     )
 
@@ -245,9 +279,8 @@ def test_a_reopened_dataflow_shows_each_node_its_last_result_and_runs_nothing(
     )
     project_id = session["project"]["id"]
 
-    # Played again as it was, the loader names its result anew. The reader's code changes and does not run.
-    assert play_node_and_wait_for_its_run(page, LOADER_ID, node_type=NODE_TYPE) == "done"
-    wait_for_run_guard_released(page, timeout_ms=60000)
+    # Computed again as it was, the loader names its result anew. The reader's code changes and does not run.
+    _run_this_node(page, LOADER_ID, again=True)
     set_node_code(page, READER_ID, "return input_0.head(1)\n")
     wait_for_changes_kept(page)
     left = {node_id: page.evaluate(_OUTPUT_ARTIFACT_JS, node_id) for node_id in (LOADER_ID, SAYER_ID, READER_ID)}
@@ -303,3 +336,153 @@ def test_whoever_opens_the_dataflow_sees_its_results_and_an_editors_run_all_runs
             assert runs.stop() == [], f"{username} ran a node that the owner ran and nothing changed since"
         finally:
             context.close()
+
+
+# -- Ana's bars, on her dataflow, from its link and in Ben's copy ----------------
+
+BARS_ID = "reuse-bars"
+SQUARES = "v ** 2"
+BARS_CODE = f"import pandas as pd\n\nn = [1, 2, 3]\nreturn pd.DataFrame({{'n': n, 'bar': [{SQUARES} for v in n]}})\n"
+#: What each version of the node's code has the chart draw.
+ANAS, BENS, ANAS_NEXT = [1, 4, 9], [1, 8, 27], [2, 3, 4]
+BENS_CODE, ANAS_NEXT_CODE = BARS_CODE.replace(SQUARES, "v ** 3"), BARS_CODE.replace(SQUARES, "v + 1")
+#: The bars the chart draws now: null while it has drawn none.
+_BARS_JS = """(chart) => {
+    const view = (window.__curioVegaViews || {})["vega" + chart];
+    try { return view.data("input_0").map((row) => row.bar); } catch { return null; }
+}"""
+
+
+def _spec_of_bars() -> dict:
+    chart = json.loads(CHART_SPEC)
+    chart["encoding"]["y"]["field"] = "bar"
+    spec = _spec()
+    spec["dataflow"]["nodes"] = [
+        {**_node(BARS_ID, 0, BARS_CODE), "saveOutputDataset": False},
+        {**_node(CHART_ID, 650, json.dumps(chart, indent=2)), "type": "curio.builtin/vis-vega"},
+    ]
+    spec["dataflow"]["edges"] = [_edge(BARS_ID, CHART_ID)]
+    return spec
+
+
+def _wait_for_bars(page, bars: list, what: str) -> None:
+    try:
+        page.wait_for_function(
+            f"([chart, bars]) => JSON.stringify(({_BARS_JS})(chart)) === JSON.stringify(bars)",
+            arg=[CHART_ID, bars], timeout=90000, polling=200,
+        )
+    except Exception:
+        drawn = page.evaluate(_BARS_JS, CHART_ID)
+        raise AssertionError(f"{what}: the chart draws the bars {drawn}, not {bars}") from None
+
+
+def _anas_bars(page, app_frontend, current_server, *, username: str) -> tuple[str, str]:
+    """Ana's dataflow, which she ran with Run All: its id and her sign-in."""
+    page.add_init_script(KEEP_VEGA_VIEWS_INIT)
+    page.emulate_media(reduced_motion="reduce")
+    session = stub_login_and_enter_workflow(
+        page, frontend_url=app_frontend.base_url, backend_url=current_server, name="Ana", username=username,
+        project_name="Ana's bars", project_spec=_spec_of_bars(),
+    )
+    require_owner_view(page)
+    node_locator(page, BARS_ID).wait_for(state="visible", timeout=45000)
+    run_all_and_wait(page, timeout_ms=180000)
+    _wait_for_bars(page, ANAS, "After Ana's Run All")
+    return session["project"]["id"], session["token"]
+
+
+def _ben_opens(theirs, app_frontend, current_server, project_id: str, *, username: str) -> str:
+    """Ben, who has only its link, opens Ana's dataflow: his sign-in."""
+    theirs.add_init_script(KEEP_VEGA_VIEWS_INIT)
+    token = stub_db_login(
+        theirs, frontend_url=app_frontend.base_url, backend_url=current_server, username=username, name="Ben",
+    )["token"]
+    _reopen(theirs, app_frontend, project_id)
+    theirs.get_by_test_id("shared-view-banner").wait_for(timeout=30000)
+    _wait_for_bars(theirs, ANAS, "Ana's dataflow, opened from its link")
+    return token
+
+
+def _saves_a_copy(theirs, project_id: str) -> str:
+    """File > Save dataflow on someone else's dataflow: the id of the copy."""
+    theirs.get_by_role("button", name=re.compile("File")).click(force=True)
+    theirs.get_by_role("button", name="Save dataflow", exact=True).click()
+    theirs.wait_for_url(re.compile(rf".*/dataflow/(?!{re.escape(project_id)}$)[0-9a-f-]{{36}}$"), timeout=20000)
+    return theirs.url.rsplit("/", 1)[1]
+
+
+def test_someone_with_only_the_link_uses_the_owners_results_until_they_change_the_code(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+    browser,
+):
+    project_id, _anas_token = _anas_bars(page, app_frontend, current_server, username="linked_bars_ana_e2e")
+    context = browser.new_context(reduced_motion="reduce")
+    try:
+        theirs = context.new_page()
+        _ben_opens(theirs, app_frontend, current_server, project_id, username="linked_bars_ben_e2e")
+
+        runs = SandboxRuns(theirs)
+        run_all_and_wait(theirs, timeout_ms=180000)
+        _run_this_node(theirs, BARS_ID)
+        _wait_for_bars(theirs, ANAS, "After Ben's Run All and Run this node")
+        assert runs.stop() == [], "Ben's runs computed a node that Ana ran and nothing changed since"
+
+        set_node_code(theirs, BARS_ID, BENS_CODE)
+        runs = SandboxRuns(theirs)
+        run_all_and_wait(theirs, timeout_ms=180000)
+        _wait_for_bars(theirs, BENS, "After Ben changed the code in his page")
+        assert runs.stop() == [BARS_ID]
+
+        _reopen(page, app_frontend, project_id)
+        _wait_for_bars(page, ANAS, "Ana's dataflow, opened again after Ben's run")
+    finally:
+        context.close()
+
+
+def test_a_copy_opens_with_the_results_and_each_dataflow_keeps_its_own(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+    browser,
+):
+    project_id, anas_token = _anas_bars(page, app_frontend, current_server, username="copied_bars_ana_e2e")
+    context = browser.new_context(reduced_motion="reduce")
+    try:
+        theirs = context.new_page()
+        token = _ben_opens(theirs, app_frontend, current_server, project_id, username="copied_bars_ben_e2e")
+        copy_id = _saves_a_copy(theirs, project_id)
+
+        _reopen(theirs, app_frontend, copy_id)
+        _wait_for_bars(theirs, ANAS, "Ben's copy, opened")
+        require_owner_view(theirs)
+        runs = SandboxRuns(theirs, token, copy_id)
+        run_all_and_wait(theirs, timeout_ms=180000)
+        _run_this_node(theirs, BARS_ID)
+        _wait_for_bars(theirs, ANAS, "After Ben's Run All and Run this node on his copy")
+        assert runs.stop() == [], "a run on the copy computed a node that Ana ran and nothing changed since"
+
+        set_node_code(theirs, BARS_ID, BENS_CODE)
+        runs = SandboxRuns(theirs, token, copy_id)
+        for what in ("After Ben changed the code of his copy", "After his next Run All"):
+            run_all_and_wait(theirs, timeout_ms=180000)
+            _wait_for_bars(theirs, BENS, what)
+        assert runs.stop() == [BARS_ID], "Ben's changed node did not compute once, and its result serve his next run"
+
+        runs = SandboxRuns(page, anas_token, project_id)
+        _wait_for_bars(page, ANAS, "Ana's open page after Ben's run")
+        _reopen(page, app_frontend, project_id)
+        _wait_for_bars(page, ANAS, "Ana's dataflow, opened again after Ben's run")
+        spec = api_json(f"{current_server}/api/projects/{project_id}", anas_token)["spec"]
+        assert [n["content"] for n in spec["dataflow"]["nodes"] if n["id"] == BARS_ID] == [BARS_CODE]
+        assert runs.stop() == []
+
+        require_owner_view(page)
+        set_node_code(page, BARS_ID, ANAS_NEXT_CODE)
+        run_all_and_wait(page, timeout_ms=180000)
+        _wait_for_bars(page, ANAS_NEXT, "After Ana changed the code of hers")
+        _reopen(theirs, app_frontend, copy_id)
+        _wait_for_bars(theirs, BENS, "Ben's copy, opened again after Ana's run")
+    finally:
+        context.close()

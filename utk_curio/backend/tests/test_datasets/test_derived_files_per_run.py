@@ -34,7 +34,8 @@ session, so a play or a save installs it as a run's output is installed.
   through no dataflow, each account reads its own alone;
 - where each account's node code runs as a system account of its own, a run
   of the owner's or of an editor's opens the files another's result names,
-  and one of someone who has only the link does not;
+  and one of someone who has only the link does not, so theirs makes such a
+  result anew;
 - Save a copy into another account brings the files its outputs name, those
   it saved and those its runs kept, an editor's copy and a copy by someone
   who has only the link alike; and the owner's save of an editor's result
@@ -45,6 +46,7 @@ and each test fails on its own.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import logging
@@ -165,16 +167,19 @@ def sandbox(monkeypatch, survey):
     return state
 
 
-def _play(client, sandbox, token, project_id, colour, *, save=False, node="draw"):
+def _play(client, sandbox, token, project_id, colour, *, save=False, node="draw", reuse=False):
     """A Play of Draw in *colour*, as the canvas posts one, on the dataflow
     *project_id*, or on a canvas not saved yet with none: the row it derived,
     the artifact its output is and its reply. *node* is another node with
-    Draw's code."""
+    Draw's code. With *reuse* it may use a stored result, whose row is the
+    last derived."""
     body = {
         "code": f"    # node draw\n    # colour {colour}\n    return input_0\n",
         "nodeType": CODE, "nodeId": node,
         "input": {"path": "", "dataType": "str"}, "saveOutputDataset": save,
     }
+    if reuse:
+        body["reuseKept"] = True
     if project_id:
         body["dataflowId"] = project_id
     resp = client.post("/processPythonCode", data=json.dumps(body), headers=auth_headers(token))
@@ -790,11 +795,50 @@ def test_a_members_run_is_given_the_files_of_another_members_result(
     own row it opens nothing, nor does a run of carol's, who has only the
     link. bob's runs name alice's account whatever they read, for her
     packages."""
-    from utk_curio.backend.app.datasets.install import media_grants
-    from utk_curio.backend.app.execution import node_exec
-    from utk_curio.backend.tests._support import folder_links, sandbox_reads
+    from utk_curio.backend.tests._support import folder_links
 
     keys = {who: str(getattr(people, who).id) for who in ("alice", "bob")}
+    did = _what_runs_are_given(monkeypatch)
+    project_id = _alices(client, people)
+    with folder_links.confined(monkeypatch):
+        drawn = _play(client, sandbox, people.tokens[drew], project_id, "red")
+        did.clear()
+        _hand_on(client, people.tokens[runs], project_id, drawn.artifact)
+
+    folder = _kept_of(drawn.row["image_url"])
+    assert did == [*(("opened", keys[who], [folder]) for who in opened), ("ran for", [keys[who] for who in named])]
+
+
+@pytest.mark.parametrize("apart", [True, False], ids=["each-account-apart", "all-accounts-as-one"])
+def test_a_run_by_the_link_draws_files_of_its_own_where_it_may_not_open_the_owners(
+    client, people, sandbox, monkeypatch, apart,
+):
+    """alice drew the red overlay, and carol, who has only the link, runs the
+    same node. Where each account's node code runs as a system account of its
+    own, the nodes below could not open alice's file in carol's runs: hers
+    draws it anew, in her own account. Elsewhere it uses alice's result."""
+    from utk_curio.backend.tests._support import folder_links
+
+    project_id = _alices(client, people)
+    with folder_links.confined(monkeypatch) if apart else contextlib.nullcontext():
+        hers = _play(client, sandbox, people.tokens["alice"], project_id, "red")
+        shown = _play(client, sandbox, people.tokens["carol"], project_id, "red", reuse=True)
+
+    assert bool(shown.reply.get("reused")) is not apart, shown.reply
+    assert (shown.artifact == hers.artifact) is not apart
+    drawn_by = people.carol if apart else people.alice
+    assert f"/users/{drawn_by.id}/" in Path(shown.row["path"]).as_posix(), shown.row["path"]
+
+
+def _what_runs_are_given(monkeypatch) -> list:
+    """What the runs are given from now on, in order: ``("opened", account,
+    folders)`` for the runs' folders of an account opened before one starts,
+    and ``("ran for", accounts)`` for one sent to the sandbox, with the
+    accounts it names beside its runner's."""
+    from utk_curio.backend.app.datasets.install import media_grants
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.tests._support import sandbox_reads
+
     run, open_folders, did = node_exec.sandbox_request, media_grants._open, []
 
     def ran(method, path, **kwargs):
@@ -808,14 +852,7 @@ def test_a_members_run_is_given_the_files_of_another_members_result(
     monkeypatch.setattr(node_exec, "sandbox_request", ran)
     monkeypatch.setattr(media_grants, "_open", opens)
     sandbox_reads.answered_here(monkeypatch)
-    project_id = _alices(client, people)
-    with folder_links.confined(monkeypatch):
-        drawn = _play(client, sandbox, people.tokens[drew], project_id, "red")
-        did.clear()
-        _hand_on(client, people.tokens[runs], project_id, drawn.artifact)
-
-    folder = _kept_of(drawn.row["image_url"])
-    assert did == [*(("opened", keys[who], [folder]) for who in opened), ("ran for", [keys[who] for who in named])]
+    return did
 
 
 @pytest.mark.parametrize("record_is", ["refused", "a-link"])
@@ -924,3 +961,96 @@ def test_save_a_copy_into_another_account_brings_the_files_its_outputs_name(clie
     assert _reads(client, people.tokens["alice"], row["image_url"], "red"), (
         "the copy's file went with bob's saved output"
     )
+
+
+# -- A copy's results, which its original did not save ---------------------------
+
+def _drawing(client, people) -> str:
+    """alice's dataflow of Draw, whose rows After hands on, with bob invited
+    to edit it. Neither node saves its output to the Data Catalog."""
+    from utk_curio.backend.app.projects import access
+
+    resp = client.post("/api/projects", data=json.dumps({"name": "Overlays", "outputs": [], "spec": {"dataflow": {
+        "name": "Overlays",
+        "nodes": [
+            {"id": "draw", "type": CODE, "content": "# node draw\n# colour red\nreturn input_0"},
+            {"id": "after", "type": CODE, "content": "# node after\n# hand on\nreturn input_0"},
+        ],
+        "edges": [{"id": "draw-after", "source": "draw", "target": "after", "targetHandle": "in"}],
+    }}}), headers=auth_headers(people.tokens["alice"]))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    access.add_editor(people.alice, resp.get_json()["id"], "bob")
+    return resp.get_json()["id"]
+
+
+def _copied(client, people, project_id, who) -> str:
+    """The copy *who* makes of alice's dataflow: her Duplicate, or the Save a
+    copy of someone who opened it."""
+    headers = auth_headers(people.tokens[who])
+    if who == "alice":
+        made = client.post(f"/api/projects/{project_id}/duplicate", headers=headers)
+    else:
+        shown = client.get(f"/api/projects/{project_id}/shared", headers=headers).get_json()
+        made = client.post("/api/projects", headers=headers, data=json.dumps({
+            "name": "Overlays (copy)", "spec": shown["spec"], "outputs": [], "copy_of": project_id,
+        }))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    return made.get_json()["id"]
+
+
+def _opened(client, token, project_id) -> list:
+    """The outputs the canvas of *token*, its owner's, opens *project_id*
+    with: each node's, and whether it is marked out of date."""
+    opened = client.get(f"/api/projects/{project_id}?results=last", headers=auth_headers(token))
+    assert opened.status_code == 200, opened.get_data(as_text=True)
+    return sorted((o["node_id"], o["filename"], bool(o.get("stale"))) for o in opened.get_json()["outputs"])
+
+
+@pytest.mark.parametrize("ran, copies", [("alice", "carol"), ("bob", "carol"), ("bob", "alice")], ids=[
+    "another-accounts-copy", "another-accounts-copy-of-an-editors-run", "her-duplicate-of-an-editors-run",
+])
+def test_a_copy_shows_the_files_of_its_results_from_its_owners_account(client, people, sandbox, ran, copies):
+    """alice, or bob, whom she invited, ran both nodes. The copy opens with
+    both outputs, and whoever opens it reads the overlay their rows name, once
+    the original and its files are gone too."""
+    project_id = _drawing(client, people)
+    drawn = _play(client, sandbox, people.tokens[ran], project_id, "red")
+    _hand_on(client, people.tokens[ran], project_id, drawn.artifact)
+    shows = _opened(client, people.tokens["alice"], project_id)
+    assert [node for node, _name, _stale in shows] == ["after", "draw"]
+
+    copy_id = _copied(client, people, project_id, copies)
+    gone = client.delete(f"/api/projects/{project_id}", headers=auth_headers(people.tokens["alice"]))
+    assert gone.status_code in (200, 204), gone.get_data(as_text=True)
+
+    assert not Path(drawn.row["path"]).exists(), "the original's file stayed in its runner's account"
+    assert _opened(client, people.tokens[copies], copy_id) == shows
+    for who in ("alice", "bob", "carol"):
+        shown = f"{drawn.row['image_url']}&dataflowId={copy_id}"
+        assert _reads(client, people.tokens[who], shown, "red"), (who, _read(client, people.tokens[who], shown).status_code)
+
+
+@pytest.mark.parametrize("runs, named, opened", [("carol", [], []), ("bob", ["carol"], ["carol"])],
+                         ids=["its-owners", "an-editors"])
+def test_a_run_on_a_copy_is_given_the_files_of_the_copys_accounts_alone(
+    client, people, sandbox, monkeypatch, runs, named, opened,
+):
+    """Where each account's node code runs as a system account of its own.
+    carol saved a copy of alice's dataflow and invited bob to edit it: over
+    the row alice's run derived, her runs open what came into her own account
+    and his have that folder of hers opened, and neither is given alice's."""
+    from utk_curio.backend.app.projects import access
+    from utk_curio.backend.tests._support import folder_links
+
+    keys = {who: str(getattr(people, who).id) for who in ("alice", "carol")}
+    did = _what_runs_are_given(monkeypatch)
+    project_id = _drawing(client, people)
+    with folder_links.confined(monkeypatch):
+        drawn = _play(client, sandbox, people.tokens["alice"], project_id, "red")
+        copy_id = _copied(client, people, project_id, "carol")
+        access.add_editor(people.carol, copy_id, "bob")
+        did.clear()
+        _hand_on(client, people.tokens[runs], copy_id, drawn.artifact)
+
+    folder = _kept_of(drawn.row["image_url"])
+    assert did == [*(("opened", keys[who], [folder]) for who in opened), ("ran for", [keys[who] for who in named])]

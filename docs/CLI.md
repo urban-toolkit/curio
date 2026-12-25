@@ -68,11 +68,13 @@ A push sends only what you changed, so what others changed meanwhile stays. When
 | `push <folder>` | Sends what changed in the folder |
 | `run <folder>` | Runs the dataflow and prints each step as it ends. Ctrl+C stops it |
 | `run <folder> "<node>"` | Runs one node and those it reads from |
+| `run <folder> "<node>" --fresh` | Runs the node's code though nothing changed. Without a node, the code of every node |
 | `output <folder> "<node>"` | Prints the first rows a node returned |
 
 - Run one command at a time in a folder. Two at once can lose a node or a connection.
 - A node goes by its title, its file or its id.
 - `add` with a type Curio does not have lists those it has. For a node of another package, add the package in the [Node Catalog](NODE-CATALOG.md) first.
+- `run` uses the stored result of a node that nothing changed since its last run, as [the canvas does](USAGE.md#running-a-dataflow), and says when that result was made. Add `--fresh` for a node that reads what Curio cannot see change, such as a web API.
 - `run` ends with exit code 0 when it is done, 1 when it failed or was stopped, and 3 when nodes are left that only a browser runs: open the canvas at the address it prints.
 - The addresses printed start with `http://localhost:8080`. For a Curio on a server, put the address you open it at in its place.
 - When Curio's backend is on another port than 5002, add `--backend-port <port>`.

@@ -163,7 +163,7 @@ def auto_install_node_output(
                 # Same rule as the save-time installer: a node reading an
                 # installed dataset needs no computed copy of it.
                 if project_storage.installed_dataset_file_for_node(
-                    user_key, spec, node_id,
+                    user_key, spec, node_id, dataflow_id,
                 ) is not None:
                     return _diagnostic(
                         "skipped", node_id=node_id, data_type=data_type,
