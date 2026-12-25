@@ -633,7 +633,8 @@ describe("a picture waits for the tiles its map needs", () => {
         await jest.advanceTimersByTimeAsync(16);
         // The last two come. Nothing more is asked for, and two of the six in view still draw a coarser one.
         expect(await tilesCome()).toBe(2);
-        expect(photo.getTileStats("Photo")).toMatchObject({ selectedTiles: 6, readyTiles: 4, fallbackTiles: 2, idle: true });
+        expect(photo.getTileStats("Photo")).toMatchObject({ selectedTiles: 6, readyTiles: 4, fallbackTiles: 2, idle: false });
+        expect(drawnTilesOf(photo)).toMatchObject({ selected: 6, ready: 4, settled: false });
         const waited = tilesSettled(photo);
         expect(await ended(waited)).toBe(false);
         await jest.advanceTimersByTimeAsync(100);
