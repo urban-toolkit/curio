@@ -137,13 +137,14 @@ class Level(NamedTuple):
     def of(cls, layer, level, bridge, tunnel) -> "Level":
         """The level the four tags say, each a text, empty for none. A *layer*
         that is no number is 0. *level* names several floors as ``0;1`` and
-        ``1-2``, and the ground when none, or over :data:`_MOST_FLOORS`."""
+        ``1-2``, a range's two ends and each whole floor between them, and the
+        ground when none, or over :data:`_MOST_FLOORS`."""
         number, floors = re.fullmatch(_NUMBER, layer), set()
         for some in level.split(";"):
             ends = re.fullmatch(f"{_NUMBER}(?:-{_NUMBER})?", some)
             first, last = sorted(map(float, ends.groups(ends[1]))) if ends else (0, math.inf)
             if last - first < _MOST_FLOORS:
-                floors.update((first, last), range(math.ceil(first), math.floor(last)))
+                floors.update((first, last), range(math.ceil(first), math.floor(last) + 1))
         return cls(float(number[1]) if number else 0.0, frozenset(floors if 0 < len(floors) <= _MOST_FLOORS else {0.0}),
                    *(not re.fullmatch(_IS_NONE, tag, re.IGNORECASE) for tag in (bridge, tunnel)))
 

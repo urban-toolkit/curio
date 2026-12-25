@@ -492,7 +492,8 @@ def test_lines_on_one_level_cross_whatever_their_columns_hold(tmp_path, columns)
     assert _counted(_checked(tmp_path, _lines(ALONG, PAST, **columns))) == ({"crossing": 1}, None)
 
 
-@pytest.mark.parametrize("levels", [["0", "1", "0;1"], ["-1", "1", "-1-1"]], ids=["a-list", "a-range"])
+@pytest.mark.parametrize("levels", [["0", "1", "0;1"], ["-1", "1", "-1-1"], ["1", "2", "0.5-2.5"]],
+                         ids=["a-list", "a-range", "a-range-between-half-floors"])
 def test_stairs_meet_the_corridor_of_each_floor_they_name(tmp_path, levels):
     table = _lines(ALONG, [(0, 10), (100, 10)], [(50, 0), (50, 10)], osm_id=[1, 2, 3], level=levels)
 
