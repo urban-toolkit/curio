@@ -18,7 +18,7 @@ import {
     useReactFlow,
 } from "reactflow";
 import { useProvenanceContext } from "../providers/ProvenanceProvider";
-import { madeFrom, type Emitted } from "../providers/flow/runLevels";
+import { madeFrom, upToDateNodes, type Emitted } from "../providers/flow/runLevels";
 import { noteSaved, setServerHistory } from "../providers/history/serverHistory";
 import { CHANGE_REFUSED_MESSAGE } from "../providers/collab/docProvider";
 import { useToastContext } from "../providers/ToastProvider";
@@ -33,6 +33,7 @@ import { projectsApi, OutputRef, DatasetInstallWarning, type LoadOptions, type P
 import type { DataflowCategories, HandCategories } from "../utils/dataflowCategories";
 import { normalizeScenarios, type Scenario, type ScenarioSet } from "../utils/scenarios/scenarioModel";
 import { normalizeScenarioSets } from "../utils/scenarios/scenarioSets";
+import { sandboxArtifactId } from "../utils/flowOutputRef";
 import { buildSaveableLiveOutputs } from "../utils/saveOutputDataset";
 import { prepareDashboardNodes } from "../utils/dashboardLayout";
 import { savedSourceNodeIds } from "../utils/scenarios/scenarioParts";
@@ -1591,12 +1592,19 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         const sent = deps.docBridgeRef?.current?.canvasNow();
 
         const outputRefs: OutputRef[] = buildOutputRefs();
+        // The copy gets what this page computed for itself too, whatever its
+        // node saves, unless something changed since.
+        const upToDate = upToDateNodes(currentNodes, currentEdges, deps.emittedForInputRef?.current ?? new Map());
+        const results: OutputRef[] = deps.outputsRef.current.flatMap(({ nodeId, output }) => {
+            const filename = upToDate.has(nodeId) ? sandboxArtifactId(output) : null;
+            return filename ? [{ node_id: nodeId, filename, data_type: (output as { dataType?: string }).dataType }] : [];
+        });
 
         const detail = await projectsApi.create({
             name,
             spec,
             outputs: outputRefs,
-            ...(copyOf ? { copy_of: copyOf } : {}),
+            ...(copyOf ? { copy_of: copyOf, results } : {}),
         });
         syncDatasetsFromSavedSpec(detail.spec);
         setServerCategories(detail.categories ?? {});
@@ -1620,7 +1628,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
             ?.packages;
         setCurrentProject(detail.id, Array.isArray(copiedPackages) ? copiedPackages : []);
         return detail;
-    }, [workflowNameRef, setWorkflowName, reactFlow, deps.outputsRef, blockGuestSaves, syncDatasetsFromSavedSpec, defaultSaveOutputDataset]);
+    }, [workflowNameRef, setWorkflowName, reactFlow, deps.outputsRef, deps.emittedForInputRef, blockGuestSaves, syncDatasetsFromSavedSpec, defaultSaveOutputDataset]);
 
     const loadProject = useCallback(async (id: string, options?: LoadOptions) => {
         const result = await projectsApi.get(id, options);

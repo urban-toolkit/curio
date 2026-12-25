@@ -52,6 +52,10 @@ class ProjectCreate:
     #: one that dataflow saved gets that saved output, whichever account owns
     #: it (``services._saved_outputs_to_copy``).
     copy_of: Optional[str] = None
+    #: With it, the outputs the page that copies shows as up to date, whatever
+    #: their nodes save: each its own runs computed comes too
+    #: (``runs/reopen.copy_results``).
+    results: List[OutputRef] = field(default_factory=list)
 
     def __post_init__(self):
         if not self.name or not self.name.strip():
@@ -61,6 +65,9 @@ class ProjectCreate:
             self.thumbnail_accent = "peach"
         self.outputs = [
             OutputRef(**o) if isinstance(o, dict) else o for o in self.outputs
+        ]
+        self.results = [
+            OutputRef(**o) if isinstance(o, dict) else o for o in self.results
         ]
         if not isinstance(self.copy_of, str) or not self.copy_of:
             self.copy_of = None

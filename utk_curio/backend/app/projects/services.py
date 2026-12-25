@@ -1200,7 +1200,8 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     installed as a save installs one. Before the saved outputs come the
     packages and the datasets the copied one lists
     (:func:`_bring_what_it_lists`), and after them a record of each result it
-    shows *user* (:func:`_bring_results`).
+    shows *user*, and of each *data* names that their own page computed
+    (:func:`_bring_results`).
 
     The new dataflow keeps the history it carries, imported when its doc
     first opens, or, copying a dataflow whose history *user* may read
@@ -1330,6 +1331,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     if data.copy_of:
         not_copied += _bring_results(
             user, data.copy_of, project_id, persisted_refs + copied, sent={ref.node_id for ref in persisted_refs},
+            tab=data.results, sign_in=sign_in,
         )
     return _to_detail(project, spec=effective_spec, outputs=persisted_refs + copied,
                       dataset_install_warnings=install_warnings,
@@ -2907,15 +2909,17 @@ def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
     return refused
 
 
-def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *, sent=frozenset()) -> List[str]:
+def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *, sent=frozenset(),
+                   tab=(), sign_in: Optional[str] = None) -> List[str]:
     """Give *copy_id*, the copy *user* just made of the dataflow *source_id*,
     a record of its own of each result that one shows them
     (``reopen.copy_results``), once its saved outputs *saved* are recorded,
-    those of the nodes *sent* named by its request. What each result holds is
-    copied into *user*'s account, and the files its rows name, in the runs'
-    folders of the members whose runs made it, come there first
-    (``carry.bring``). Best effort, as the copy is
-    made by then: the words of each result left out as its files could not be
+    those of the nodes *sent* named by its request; and one of each of *tab*,
+    the results the page that asked, signed in as *sign_in*, computed for
+    itself. What each result holds is copied into *user*'s account, and the
+    files its rows name, in the runs' folders of the members whose runs made
+    it, come there too (``carry.bring``). Best effort, as the copy is made by
+    then: the words of each result left out as its files could not be
     copied."""
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.projects.models import Project
@@ -2943,7 +2947,8 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
             return True
 
         if not reopen.copy_results(
-            user, source, copy_id, storage.read_spec(ukey, copy_id) or {}, saved, sent=sent, bring=bring,
+            user, source, copy_id, storage.read_spec(ukey, copy_id) or {}, saved,
+            sent=sent, tab=tab if sign_in else (), sign_in=sign_in, bring=bring,
         ):
             refused.append(carry.files_not_copied(name))
     except Exception:  # noqa: BLE001 - the copy then makes them again

@@ -97,6 +97,9 @@ export interface SaveBody {
    *  one that dataflow saved gets that saved output, whichever account owns
    *  it, copied from its owner's Data Catalog. */
   copy_of?: string;
+  /** With `copy_of`, the results this page shows as up to date, whatever
+   *  their nodes save: the copy gets those the page computed itself too. */
+  results?: OutputRef[];
 }
 
 export interface UpdateBody {

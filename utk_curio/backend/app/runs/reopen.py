@@ -27,14 +27,18 @@ or its saved output. Nothing runs and nothing is written.
 
 A copy of a dataflow is given a record of its own of each result the original
 shows whoever copies it (:func:`copy_results`), told by the same walk, so it
-opens with them and its runs use them. What each holds is copied into the
-copier's account, so the two go apart.
+opens with them and its runs use them; and of each their own page computed
+since, that nothing changed. What each holds is copied into the copier's
+account, so the two go apart.
 """
 from __future__ import annotations
 
 import json
+import logging
 
 from utk_curio.backend.app.runs import kept
+
+log = logging.getLogger(__name__)
 
 #: How a node's result was found (:func:`_results`): under the key a run of
 #: the node now looks up, so that run uses it; by what made it, so nothing in
@@ -149,6 +153,20 @@ class _Steps:
                     )
                 yield node_id, step, key, now
 
+    def on_a_key(self, private: set) -> set:
+        """The nodes whose result may rest on a person's saved key: those
+        *private*, those whose code reads one, whether or not it is still
+        saved, and every node below one."""
+        from utk_curio.backend.app.users.connection_keys import secret_names
+
+        found = set(private)
+        for level in self.plan.levels:
+            found |= {
+                node_id for node_id in level
+                if secret_names(self.sent.get(node_id)) or found.intersection(self.plan.spec.upstream_nodes(node_id))
+            }
+        return found
+
 
 def _names_of(output_path: str, artifact_ids: str) -> list:
     """Every name its run gave a kept output, since a JavaScript node's saved
@@ -156,13 +174,16 @@ def _names_of(output_path: str, artifact_ids: str) -> list:
     return [output_path, *json.loads(artifact_ids or "[]")]
 
 
-def _results(steps: _Steps, entries: list, saved: list, *, stale: bool, own=frozenset()) -> tuple[dict, set]:
+def _results(
+    steps: _Steps, entries: list, saved: list, *, stale: bool, own=frozenset(), tab=(),
+) -> tuple[dict, set]:
     """``({node id: (kept output, how it was found)}, the nodes that show
     nothing)``: which of *entries*, the outputs kept on a dataflow, the last
     made or reused first, each of *steps* shows (:func:`last_results`). A
     node in neither shows its output in *saved*. For the nodes *own*, that
     one shows over their last result: another person's run made it
-    (:func:`copy_results`)."""
+    (:func:`copy_results`). One of *tab*, ``{node id: output}``, shows that one
+    over any other, and is in neither."""
     from utk_curio.backend.app.execution.run_engine import passed_on
 
     # The last made or reused of each, the entries being so ordered.
@@ -179,6 +200,10 @@ def _results(steps: _Steps, entries: list, saved: list, *, stale: bool, own=froz
     found: dict = {}
     left_out: set = set()
     for node_id, step, key, now in steps.told(outputs, made):
+        if node_id in tab:
+            ref = tab[node_id]
+            outputs[node_id], made[ref.filename] = {"path": ref.filename, "dataType": ref.data_type or ""}, now
+            continue
         ref = saved_by_node.get(node_id)
         entry, how = by_key.get(key), BY_KEY
         if entry is None and now is not None:
@@ -248,17 +273,22 @@ def last_results(
     return restored + [ref for node_id, ref in shown.items() if node_id not in listed]
 
 
-def copy_results(user, project, copy_id: str, spec: dict, saved: list, *, sent=frozenset(), bring) -> bool:
+def copy_results(
+    user, project, copy_id: str, spec: dict, saved: list, *, sent=frozenset(), tab=(), sign_in=None, bring,
+) -> bool:
     """Give *copy_id*, the dataflow *user* just made as a copy of *project*'s,
     a record of its own of each result *project* shows them
     (``kept.keep_copies``), and in *user*'s account a copy of its own of what
     each holds (``kept.copy_sessions``). *spec* is the copy's dataflow and
     *saved* its saved outputs. The nodes *sent* had theirs named by whoever
     copies: one *project* keeps no such result of shows *user*'s own run's,
-    over its last result there. ``bring(<runs' folders>)`` puts the files the
-    rows of a result name in *user*'s account, and says whether it could: a
-    result whose files do not come is not recorded. Whether every other one
-    could be copied.
+    over its last result there. *tab* are the outputs *user*'s page, signed in
+    as *sign_in*, shows as up to date: one that no run of *project*'s kept, but
+    a run of theirs made for that page alone, comes in place of what *project*
+    shows of its node (:func:`_tabs_results`). ``bring(<runs' folders>)`` puts
+    the files the rows of a result name in *user*'s account, and says whether
+    it could: a result whose files do not come is not recorded. Whether every
+    other one could be copied.
 
     Each is recorded as a run of the copy's would have made it, from *user*'s
     store: under the key that run looks up, and with what it would be made
@@ -272,38 +302,51 @@ def copy_results(user, project, copy_id: str, spec: dict, saved: list, *, sent=f
 
     copier, account = kept.reader_of(user, project), _user_dir_key(user)
     entries = kept.dataflow_outputs(project.id, copier)
-    if not entries:
+    names = {name for entry in entries for name in _names_of(entry.output_path, entry.artifact_ids)}
+    tab = {ref.node_id: ref for ref in tab if ref.filename and ref.filename not in names}
+    if not entries and not tab:
         return True
     try:
         original = _Steps(project.owner, _owner_user_dir_key(project), project.id, spec, browser=True)
         copy = _Steps(user, account, copy_id, spec, browser=True)
     except PlanError:
         return True
-    names = {name for entry in entries for name in _names_of(entry.output_path, entry.artifact_ids)}
-    own = {ref.node_id for ref in saved if ref.node_id in sent and ref.filename not in names}
-    # Read whole now: what is written while the files come expires the rows.
-    taken = {
-        node_id: (how, entry.session_id, kept.folders_of(entry), {
-            **kept.taken_over(entry, copier),
-            "node_id": node_id, "step_key": entry.step_key, "made_from": entry.made_from,
-            "session_id": new_session_id(account),
-        })
-        for node_id, (entry, how) in _results(original, entries, saved, stale=True, own=own)[0].items()
-    }
-    taken = {node_id: each for node_id, each in taken.items() if bring(each[2])}
-    came = kept.copy_sessions([
-        (json.loads(record["artifact_ids"]), session, record["session_id"])
-        for _how, session, _folders, record in taken.values()
-    ])
-    every_one = len(came) == len(taken)
-    taken = {node_id: each for node_id, each in taken.items() if each[3]["session_id"] in came}
+    taken, every_one = _tabs_results(user, account, {
+        node_id: ref for node_id, ref in tab.items() if node_id in copy.sent
+    }, sign_in, bring)
+    tab = {node_id: tab[node_id] for node_id in taken}
+    copied = [record["session_id"] for _how, _folders, record in taken.values()]
     try:
+        own = {ref.node_id for ref in saved if ref.node_id in sent and ref.filename not in names}
+        # Read whole now: what is written while the files come expires the rows.
+        shown = {
+            node_id: (how, kept.folders_of(entry), {
+                **kept.taken_over(entry, copier),
+                "node_id": node_id, "step_key": entry.step_key, "made_from": entry.made_from,
+                "session_id": new_session_id(account),
+            }, entry.session_id)
+            for node_id, (entry, how) in _results(original, entries, saved, stale=True, own=own, tab=tab)[0].items()
+        }
+        private = {node_id for node_id, (_how, _folders, record, _from) in shown.items() if record["private_to"]}
+        for node_id in copy.on_a_key(private).intersection(tab):
+            taken[node_id][2]["private_to"] = kept.OWNER_ONLY
+        shown = {node_id: each for node_id, each in shown.items() if bring(each[1])}
+        came = kept.copy_sessions([
+            (json.loads(record["artifact_ids"]), read_under, record["session_id"])
+            for _how, _folders, record, read_under in shown.values()
+        ])
+        copied += came
+        every_one = every_one and len(came) == len(shown)
+        taken.update({
+            node_id: (how, folders, record) for node_id, (how, folders, record, _from) in shown.items()
+            if record["session_id"] in came
+        })
         saved_by_node = {ref.node_id: ref for ref in saved}
         outputs: dict = {}
         made: dict = {}
         for node_id, _step, key, now in copy.told(outputs, made):
             if node_id in taken:
-                how, _session, _folders, record = taken[node_id]
+                how, _folders, record = taken[node_id]
                 if how == BY_KEY and key:
                     record["step_key"] = key
                 if how != LAST and now:
@@ -319,14 +362,59 @@ def copy_results(user, project, copy_id: str, spec: dict, saved: list, *, sent=f
                 # The nodes below one that shows nothing, as :func:`_results` tells them.
                 outputs[node_id] = {"path": now}
                 made[now] = now
-        kept.keep_copies(copy_id, [record for _how, _session, _folders, record in taken.values()])
+        kept.keep_copies(copy_id, [record for _how, _folders, record in taken.values()])
     except Exception:
-        kept.forget_sessions(list(came))
+        kept.forget_sessions(copied)
         raise
     # Once more: a folder *user* held for another copy alone may have gone
     # with that one before these records named it.
-    bring(set().union(*(folders for _how, _session, folders, _record in taken.values())))
+    bring(set().union(*(folders for _how, folders, _record in taken.values())))
     return every_one
+
+
+def _tabs_results(user, account: str, tab: dict, sign_in, bring) -> tuple[dict, bool]:
+    """``({node id: (how it was found, the runs' folders its rows name, its
+    record)}, whether each could be copied)`` of *tab*, ``{node id: output}``
+    as *user*'s page shows them (:func:`copy_results`), copied from the store
+    into their *account*. No record tells which folders the rows of such an
+    output name, so its rows are read for them. One that *user*, signed in as
+    *sign_in*, may not read is in neither (``kept.readable_by``). The walk of
+    the copy gives each its key: one it has none for shows out of date."""
+    from utk_curio.backend.app.datasets.infrastructure.sandbox_artifacts import artifact_row
+    from utk_curio.backend.app.datasets.install import media_records
+    from utk_curio.backend.app.discovery.application.exec_collections import read_account
+    from utk_curio.backend.app.runs.models import naive_utc_now
+    from utk_curio.common.kept_sessions import new_session_id
+
+    readable = kept.readable_by(user.id, sign_in, [ref.filename for ref in tab.values()])
+    going = {new_session_id(account): ref for ref in tab.values() if ref.filename in readable}
+    came = kept.copy_sessions([
+        ([ref.filename], kept.read_session(user.id, ref.filename, sign_in), to) for to, ref in going.items()
+    ])
+    found: dict = {}
+    for to, held in came.items():
+        ref, now = going[to], naive_utc_now()
+        try:
+            rows = [artifact_row(name, to) for name in held["ids"]]
+            folders = set().union(*(
+                media_records.folders_in_file(text, account=read_account(account))
+                for kind, _int, _float, text, _json in rows if text and kind != "str"
+            ))
+            brought = bring(folders)
+        except Exception:  # noqa: BLE001 - the others come all the same
+            log.warning("the files the rows of a result name could not be told", exc_info=True)
+            brought = False
+        if not brought:
+            kept.forget_sessions([to])
+            continue
+        found[ref.node_id] = BY_KEY, folders, {
+            "node_id": ref.node_id, "step_key": "", "made_from": None, "session_id": to,
+            "output": json.dumps({"path": ref.filename, "dataType": ref.data_type or ""}),
+            "output_path": ref.filename, "artifact_ids": json.dumps(held["ids"]), "size_bytes": held["bytes"],
+            "media_folders": json.dumps(sorted(folders)), "private_to": None, "made_by": kept.MADE_BY_COPIER,
+            "reads": None, "created_at": now, "used_at": now,
+        }
+    return found, len(found) == len(going)
 
 
 def shown_outputs(
