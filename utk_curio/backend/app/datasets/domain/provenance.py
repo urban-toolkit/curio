@@ -46,8 +46,9 @@ def computed_output_format(filename: str, data_type: str | None = None) -> str:
             return mapped
 
     from utk_curio.backend.app.datasets.infrastructure.output_paths import resolve_shared_output_path
+    from utk_curio.backend.app.runs import kept
 
-    resolved = resolve_shared_output_path(filename, data_type=data_type)
+    resolved = resolve_shared_output_path(filename, kept.session_of(filename), data_type=data_type)
     if resolved is not None:
         suffix_fmt = SUPPORTED_SUFFIXES.get(resolved.suffix.lower())
         if suffix_fmt:

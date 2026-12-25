@@ -28,6 +28,7 @@ from utk_curio.sandbox.util.db import (
     get_read_connection,
     held_by_another_thread,
     init_db,
+    keeps_outputs,
 )
 # Value <-> bytes conversion lives in codec.py, which deliberately has no access
 # to the artifact store. Re-exported here so existing imports of these names
@@ -657,7 +658,7 @@ def _resolve_stored_artifact_path(rel_path, *, create_parent=False) -> Path:
     account's result (``util/results.py``)."""
     data_dir = _shared_data_dir()
     full_path = (data_dir / rel_path).resolve()
-    if not full_path.is_relative_to(data_dir) and not results.holds(full_path):
+    if not full_path.is_relative_to(data_dir) and results.session_of(full_path) is None:
         raise PermissionError(f"Access to artifact path '{full_path}' is not allowed.")
     if create_parent:
         full_path.parent.mkdir(parents=True, exist_ok=True)
@@ -842,7 +843,9 @@ class ArtifactKeep:
         self._hold = contextlib.nullcontext() if self._in_an_account else connection_in_use()
         self._hold.__enter__()
         try:
-            if not self._in_an_account:
+            if self._in_an_account:
+                keeps_outputs()
+            else:
                 init_db()
         except BaseException as error:
             # Whatever stopped the open, the store's connection is held no

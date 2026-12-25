@@ -1346,8 +1346,9 @@ def with_its_tiles(user, session_token: str | None, run: NodeRun) -> NodeRun:
         return replace(run, map_tiles=look_at_tiles(user, session_token, run).bring(lambda: _stopped(run)))
 
 
-def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str):
-    """``(installed dataset, diagnostic)`` of *output*, *run*'s: installed in
+def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag: str, made_in: str | None = None):
+    """``(installed dataset, diagnostic)`` of *output*, *run*'s, made in the
+    session *made_in*: installed in
     the account's Data Catalog when the run saves its output (not the public
     Data Catalog), as a computed dataset of the dataflow its writes are of
     (:func:`_writes_dataflow_id`); a hosted guest's skipped, since the guests'
@@ -1372,6 +1373,7 @@ def _install_output(user, run: NodeRun, visitor: _Visitor | None, output, *, tag
             dataflow_id=_writes_dataflow_id(user, run),
             node_name=run.node_name,
             node_type=run.node_type,
+            session_id=made_in,
         )
         if dataset_diagnostic.get("status") == "installed":
             installed_dataset = dataset_diagnostic.get("dataset")
@@ -1789,7 +1791,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         flush=True,
     )
 
-    installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag)
+    installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag, made_in=made_in)
 
     if not sandbox_refused:
         record_runtime_outcome(

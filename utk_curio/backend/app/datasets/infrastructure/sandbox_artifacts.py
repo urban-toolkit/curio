@@ -9,6 +9,10 @@ if the artifact did not exist (a silently skipped auto-install).
 Asking the process that owns the file removes both problems: the sandbox
 keeps one connection for its lifetime, and a collision is no longer possible
 because there is nothing to collide with.
+
+What the runs of an account's dataflows made is in no database but in the
+account's folder, a file for each result (``sandbox/util/results.py``), which
+the backend reads for itself.
 """
 
 from __future__ import annotations
@@ -19,6 +23,7 @@ import os
 import requests
 
 from utk_curio.common.kept_sessions import SESSION_HEADER
+from utk_curio.sandbox.util import results
 
 log = logging.getLogger(__name__)
 
@@ -67,14 +72,22 @@ def _local_row(art_id: str) -> tuple | None:
         return None
 
 
-def artifact_row(art_id: str) -> tuple | None:
+def artifact_row(art_id: str, session_id: str | None) -> tuple | None:
     """``(kind, value_int, value_float, value_str, value_json)`` or None.
 
     The tuple shape is the one the previous ``SELECT`` returned, so callers
-    read the same way they always did.
+    read the same way they always did. An output is in the result of an
+    account's when *session_id*, the kept session that made it
+    (``runs/kept.session_of``), names one: read here, in its folder, with its
+    file's path in *value_str* (``sandbox/util/results.py``). Any other is the
+    store's, whoever made it: a caller asks for one its reader may read.
     """
     if not art_id:
         return None
+
+    kept = results.row(art_id, session_id)
+    if kept is not None:
+        return kept[:5]
 
     local = _local_row(art_id)
     if local is not None:
@@ -120,6 +133,7 @@ def _local_session(art_id: str) -> tuple[bool, str | None]:
 
         if not sandbox_db._writer_process:
             return False, None
+        sandbox_db.init_db()
         row = sandbox_db.get_read_connection().execute(
             "SELECT session_id FROM artifacts WHERE id = ?", [art_id],
         ).fetchone()
@@ -190,12 +204,16 @@ def readable(reads: dict, sessions=()) -> set[str]:
         if art_id and own is not None:
             asked[str(art_id)] = own
     shared = [str(session) for session in dict.fromkeys(sessions or ()) if session]
+    found = {
+        art_id for art_id, own in asked.items()
+        if any(results.row(art_id, session) is not None for session in ([own] if isinstance(own, str) else own))
+    }
+    asked = {art_id: own for art_id, own in asked.items() if art_id not in found}
     if not asked:
-        return set()
+        return found
     local = _local_readable(asked, shared)
     if local is not None:
-        return local
-    found: set[str] = set()
+        return found | local
     for call in _calls(asked, shared):
         try:
             response = _session.post(
@@ -205,10 +223,10 @@ def readable(reads: dict, sessions=()) -> set[str]:
                 timeout=_TIMEOUT_S,
             )
             response.raise_for_status()
-            found.update(str(art_id) for art_id in (response.json() or {}).get("readable") or [])
+            found.update(set(call) & {str(art_id) for art_id in (response.json() or {}).get("readable") or []})
         except (requests.RequestException, ValueError) as exc:
             log.warning("could not ask the sandbox which of %d outputs are readable: %s", len(call), exc)
-    return found & set(asked)
+    return found
 
 
 def wrapped_names(art_id: str, session_id: str | None, saved_path: str | None = None) -> list[str] | None:

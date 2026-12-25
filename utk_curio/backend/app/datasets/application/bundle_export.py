@@ -103,7 +103,7 @@ def _stored_part(part, container: str, files: list[str]) -> dict[str, Any]:
 
     entry = {"label": part.label, "key": part.key if container == "dict" else None}
     if part.kind in ROW_ONLY_KINDS:
-        row = _artifact_value_row(part.artifact_id)
+        row = _artifact_value_row(part.artifact_id, part.session_id)
         if row is None:
             raise _gone()
         return {**entry, "value_json": json.dumps(_row_value(part.kind, row))}
@@ -133,8 +133,10 @@ def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
         BUNDLE_CONTAINERS,
         resolve_output_bundle_parts,
     )
+    from utk_curio.backend.app.runs import kept
 
-    row = sandbox_artifacts.artifact_row(art_id)
+    session_id = kept.session_of(art_id)
+    row = sandbox_artifacts.artifact_row(art_id, session_id)
     container = BUNDLE_CONTAINERS.get(row[0]) if row else None
     if container is None:
         return None
@@ -142,7 +144,7 @@ def live_bundle_zip(title: str, art_id: str) -> dict[str, Any] | None:
         children = json.loads(row[4]) if isinstance(row[4], str) else row[4]
     except (TypeError, ValueError):
         children = None
-    parts = resolve_output_bundle_parts(art_id)
+    parts = resolve_output_bundle_parts(art_id, session_id)
     if not isinstance(children, (list, dict)) or not parts or len(parts) != len(children):
         raise _gone()
     files: list[str] = []

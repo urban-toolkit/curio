@@ -84,13 +84,15 @@ def row(art_id, session):
     return held["kind"], held.get("int"), held.get("float"), text, held.get("json"), None
 
 
-def holds(path) -> bool:
-    """Whether the resolved *path* is in the folder of a result, any account's."""
+def session_of(path):
+    """The session of the result whose folder holds the resolved *path*, any
+    account's; None for a path in none."""
     try:
         account, results, folder, *inside = Path(path).relative_to(accounts_folder().resolve()).parts
     except ValueError:  # it is elsewhere, or not that deep
-        return False
-    return bool(inside) and results == RESULTS and is_kept_session(f"{PREFIX}{folder}.{account}")
+        return None
+    session = f"{PREFIX}{folder}.{account}"
+    return session if inside and results == RESULTS and is_kept_session(session) else None
 
 
 def add(session, rows, files=()) -> None:

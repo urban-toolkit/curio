@@ -597,6 +597,24 @@ def held_entry(project_ids, name: str) -> Optional[KeptStepOutput]:
     return _newest_holding(KeptStepOutput.query.filter(KeptStepOutput.project_id.in_(project_ids)), name)
 
 
+def session_of(name: str) -> Optional[str]:
+    """The kept session the artifact *name* is read under where its caller
+    knows its reader may read it, as an install of an output a save sent does:
+    that of the newest live output any dataflow's runs kept that holds it, a
+    copy's among them, whose files are the same. None for one no kept run
+    made, which the sandbox's store has, and when that lookup fails."""
+    if not name:
+        return None
+    try:
+        entry = _newest_holding(KeptStepOutput.query, str(name))
+    except Exception:  # noqa: BLE001 - it is then looked for in the store alone
+        log.warning("could not look up the kept output %s", name)
+        with contextlib.suppress(Exception):  # no database to roll back
+            db.session.rollback()
+        return None
+    return entry.session_id if entry is not None else None
+
+
 def made_with_a_key(entry) -> bool:
     """Whether a person's saved keys made the kept output *entry*, or one it
     was made from, so it is that person's alone (:data:`OWNER_ONLY`,
