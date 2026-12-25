@@ -715,8 +715,9 @@ test_frontend/
                                    # too old for says to update it
   test_saved_map_e2e.py           # a saved copy of an Autark map works as the map, for the same two
   test_owners_package_nodes_e2e.py # an invited editor drags a node of the owner's package, which opens
-                                   # with its code, the owner's tab open or closed, and saves one of
-                                   # hers into a package of his own: hers stays as it is
+                                   # with its code, the owner's tab open or closed, or her package
+                                   # saved again since, and saves one of hers into a package of his
+                                   # own: hers stays as it is
   test_workflow_deps_e2e.py   # loading a dataflow auto-installs its declared packages
   test_package_libraries_offline_e2e.py  # a package's library installs on every path that adds
                                    # it: a drawer card drop (and its menu of a package's

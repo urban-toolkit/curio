@@ -7,6 +7,8 @@ package:
 1. He drags its node from the Packages palette, once with Ana's tab open and
    once with it closed: the new node opens with the code and the widget it
    opens with on Ana's canvas. With her tab open, both tabs hold the code once.
+   When she saved the package again after his tab opened, the node opens with
+   what she saved.
 2. He saves Ana's node into a package of his own. The package is in his account
    alone, and the node stays hers: it is of her package in his tab, in hers and
    on the server, with the settings and the widget's value it had, and her
@@ -58,6 +60,10 @@ CODE = "return [!! limit !!] * 2\n"
 LIMIT = {"name": "limit", "type": "number", "label": "Limit", "default": 2}
 HERS = "owners-depth"
 
+#: What Ana's package holds once she saves it again.
+NEW_CODE = "return [!! limit !!] * 3\n"
+NEW_LIMIT = {**LIMIT, "default": 7}
+
 #: The widgets of a node on the canvas: each one's name and value.
 _WIDGETS_JS = """(id) => {
     const node = window.__curio_reactFlow.getNodes().find((n) => n.id === id);
@@ -65,8 +71,8 @@ _WIDGETS_JS = """(id) => {
 }"""
 
 
-def _flood_tools() -> dict:
-    """The draft Ana's package is built from."""
+def _flood_tools(code: str = CODE, limit: dict = LIMIT) -> dict:
+    """The draft Ana's package is built from: its node's *code* and widget."""
     return {
         "manifest": {
             "id": FLOOD_TOOLS, "version": "1.0.0", "name": "Flood tools", "publisher": "Ana",
@@ -75,12 +81,12 @@ def _flood_tools() -> dict:
             "dependencies": {"packages": {}, "python": {}, "js": {}},
             "templates": [{
                 "id": "depth", "label": LABEL, "category": "computation", "engine": "python", "editor": "code",
-                "behavior": "code", "hasCode": True, "hasWidgets": True, "hasGrammar": False, "widgets": [LIMIT],
+                "behavior": "code", "hasCode": True, "hasWidgets": True, "hasGrammar": False, "widgets": [limit],
                 "inputPorts": [], "outputPorts": [{"types": ["JSON"], "cardinality": "1"}],
                 "source": "sources/depth.py",
             }],
         },
-        "sources": {"depth": {"filename": "depth.py", "code": CODE}},
+        "sources": {"depth": {"filename": "depth.py", "code": code}},
     }
 
 
@@ -132,19 +138,26 @@ def _held(flow, username: str) -> set[str]:
     return {row["dirName"] for row in rows}
 
 
-@pytest.mark.parametrize("anas_tab", ["open", "closed"])
+@pytest.mark.parametrize("anas_tab", ["open", "closed", "saved-again"])
 def test_a_new_node_of_the_owners_package_opens_with_its_code_and_widget_for_her_editor(shared, anas_tab):
     flow, ana, bob = shared
     assert FLOOD_DIR not in _held(flow, flow.editor), "Bob's account has Ana's package"
-    if anas_tab == "closed":
+    if anas_tab != "open":
         ana.close()
     open_tools_palette(bob, "packages")
     tiles = _package_anchor(bob, FLOOD_DIR)
     _expand_package(tiles)
+    code, limit = CODE, LIMIT
+    if anas_tab == "saved-again":
+        # Bob's palette lists the package as it was: nothing tells his tab that
+        # Ana saved it again, with her own tab closed.
+        code, limit = NEW_CODE, NEW_LIMIT
+        api_json(f"{flow.backend}/api/packages/factory/install", flow.tokens[flow.owner], method="POST",
+                 payload={**_flood_tools(code, limit), "replace": True})
     node = drag_to_canvas(bob, _template_row(tiles, LABEL), at=(680, 60))
     assert canvas_node_type(bob, node).startswith(DEPTH)
-    wait_for_node_code(bob, node, CODE)
-    assert bob.evaluate(_WIDGETS_JS, node) == [["limit", 2]]
+    wait_for_node_code(bob, node, code)
+    assert bob.evaluate(_WIDGETS_JS, node) == [["limit", limit["default"]]]
 
     if anas_tab == "open":
         # An open tab whose account has the package writes a new node's code
