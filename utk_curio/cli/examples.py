@@ -147,9 +147,8 @@ def _parser(prefix):
         "Run the dataflows Curio ships as Curio's own account, so that whoever opens one finds its results. "
         "Type it where Curio runs, in the folder it was started in."))
     commands = parser.add_subparsers(metavar="command", required=True)
-    what = ("Run every dataflow Curio ships, or those named, two at a time, and say how each ended. A node that "
-            "nothing changed uses its stored result. Exits with 1 when one failed. What only a browser runs is left: "
-            "scripts/examples_in_browser.py runs it.")
+    what = ("Run every dataflow Curio ships, or those named, two at a time, and say how each ended. Exits with 1 "
+            "when one failed. scripts/examples_in_browser.py runs what only a browser runs.")
     run = commands.add_parser("run", help=what, description=what)
     run.add_argument("dataflow", nargs="*", help="a dataflow, by its name or id (default: every one)")
     run.add_argument("--backend-port", default="5002", help="the port of Curio's backend (default: 5002)")
