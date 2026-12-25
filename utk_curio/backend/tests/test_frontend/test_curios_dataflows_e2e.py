@@ -63,7 +63,15 @@ BARS = "Bars of Curio's"
 AGENT = "agent.curio.dataflow-builder@1"
 DOCK = '[role="toolbar"][aria-label="Canvas agents"]'
 
-# The boxes of the three rows at the top of the canvas, as the page lays them out now.
+# How many lines an element's text takes.
+_LINES_JS = """(el) => {
+    const text = document.createRange();
+    text.selectNodeContents(el);
+    return new Set([...text.getClientRects()].map((r) => Math.round(r.top))).size;
+}"""
+
+# The boxes of the three rows at the top of the canvas, and of the rail of
+# tools beside the last one, as the page lays them out now.
 _ROWS_JS = """() => {
     const box = (selector) => {
         const el = document.querySelector(selector);
@@ -75,6 +83,7 @@ _ROWS_JS = """() => {
         message: box('[data-testid="curios-message"]'),
         dock: box('[role="toolbar"][aria-label="Canvas agents"]'),
         title: box('[data-curio-canvas-title] h1'),
+        tools: box('#tools-palette-dock'),
         window: {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight},
     };
 }"""
@@ -174,6 +183,8 @@ def test_the_gallery_lists_curios_dataflows_beside_the_accounts_own(
     card.click(button="right")
     menu = page.get_by_role("menu", name="Dataflow actions")
     expect(menu.get_by_role("menuitem")).to_have_text(["Open dataflow", COPY])
+    # Its details offer the same, the copy's label whole on one line.
+    assert page.get_by_role("button", name=COPY, exact=True).evaluate(_LINES_JS) == 1
     curios = card.get_attribute("data-project-id")
     menu.get_by_role("menuitem", name=COPY).click()
 
@@ -267,6 +278,7 @@ def test_a_hosted_guests_change_and_its_result_are_in_the_account_it_creates(
     assert rows["message"]["bottom"] <= rows["dock"]["top"] and rows["dock"]["bottom"] <= rows["title"]["top"], (
         f"the message, the dock and the title run into each other: {rows}"
     )
+    assert rows["tools"]["right"] <= rows["title"]["left"], f"the rail of tools covers the title: {rows}"
     assert rows["message"]["left"] >= 0 and rows["message"]["right"] <= rows["window"]["right"], rows
 
     # The guest creates an account, and the copy comes along.

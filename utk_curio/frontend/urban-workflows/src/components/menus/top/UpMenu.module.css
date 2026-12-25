@@ -99,10 +99,22 @@
 
 /* On one of Curio's dataflows the title is a row of its own, below the message
    and the dock (AgentDock.module.css `.dockBelowMessage`): beside the message,
-   a long name ran under it. The notebook view's band starts at the top bar all
-   the same. */
+   a long name ran under it. The rail of tools starts on that row, so the title
+   starts past it: the rail's 50px and 112px (nodes/ToolsMenu.module.css), and
+   16px between them. */
 .workflowNameContainerBelowMessage {
   margin-top: 96px;
+  left: 178px;
+}
+
+.workflowNameContainerBelowMessage .workflowNameStyle {
+  max-width: max(6em, calc(100vw - 178px - 16px));
+}
+
+/* The notebook view has no rail, and its band starts at the top bar all the
+   same. */
+.workflowNameContainerBelowMessage.workflowNameContainerNotebook {
+  left: 50px;
 }
 
 .workflowNameContainerBelowMessage.workflowNameContainerNotebook::before {

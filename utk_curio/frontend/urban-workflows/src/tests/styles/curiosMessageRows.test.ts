@@ -5,14 +5,16 @@ import path from "path";
  * On one of Curio's dataflows the top of the canvas has three rows under the
  * bar: the message that says how to keep a change, the agents' dock (a hosted
  * guest's), and the dataflow's title. A title is as long as its dataflow's
- * name, so on the message's row it would run under it.
+ * name, so on the message's row it would run under it. The rail of tools, at
+ * the left, starts on the title's row, and the title past it.
  *
  * Source-read, as canvasTitleBesideTheDock.test.ts is: jsdom lays nothing out.
- * test_curios_dataflows_e2e.py measures the three in a browser.
+ * test_curios_dataflows_e2e.py measures the three and the rail in a browser.
  */
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, "../../components", file), "utf8");
 const TOP = read("menus/top/UpMenu.module.css");
 const DOCK = read("agents/attach/AgentDock.module.css");
+const TOOLS = read("menus/nodes/ToolsMenu.module.css");
 
 const TITLE = ".workflowNameContainer";
 /** The title below the message. */
@@ -50,6 +52,15 @@ test("the message, the dock and the title are a row each", () => {
   expect(messageBottom()).toBe(50);
   expect(dock).toBeGreaterThan(messageBottom());
   expect(px(rule(TOP, LOWERED)["margin-top"])).toBeGreaterThan(dock + CHIP);
+});
+
+test("the title starts past the rail of tools, which starts on its row, and in the notebook view, which has none, where it was", () => {
+  const railEnds = px(rule(TOOLS, ".paletteDock").left) + px(rule(TOOLS, ".builtinStack")["min-width"]);
+  const left = px(rule(TOP, LOWERED).left);
+  expect(railEnds).toBe(162);
+  expect(left).toBeGreaterThan(railEnds);
+  expect(rule(TOP, `${LOWERED} .workflowNameStyle`)["max-width"]).toContain(`100vw - ${left}px`);
+  expect(rule(TOP, `${LOWERED}.workflowNameContainerNotebook`).left).toBe(rule(TOP, TITLE).left);
 });
 
 test("the notebook view's white band starts at the bar wherever the title is, so no cell shows above it", () => {

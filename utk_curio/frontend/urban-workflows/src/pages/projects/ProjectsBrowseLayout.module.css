@@ -286,6 +286,12 @@
   cursor: pointer;
 }
 
+/* The one action of its row, as Copy to my account is for one of Curio's, is as
+   wide as the primary above it: half the row cut its label. */
+.secondaryButton:only-child {
+  grid-column: 1 / -1;
+}
+
 .secondaryButton:hover {
   background: #fafafa;
   border-color: var(--curio-border-strong);
