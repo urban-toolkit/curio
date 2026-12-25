@@ -204,6 +204,33 @@ def test_an_account_opens_one_of_curios_as_anyones_and_is_told_whose_it_is(clien
     assert "owner" not in own and own["project"]["owner"] == "you"
 
 
+def test_any_backend_process_opens_one_of_curios_as_its_owner_does_and_counts_no_stray(client, db, monkeypatch):
+    """An account's canvas names an id of its own there, so any process answers
+    it (``src/utils/requestHeaders.ts``). Another account's dataflow, whose
+    pages name it, is read elsewhere only by a stray request, which is counted."""
+    from utk_curio.backend.app.collaboration import owner_guard
+    from utk_curio.backend.tests.test_collaboration._processes import as_process, owner_of
+
+    seeded()
+    _bob, bobs_token = _sign_up(client, "bobby")
+    bobs = _create(client, bobs_token, "Bob's")
+    _user_id, token = _sign_up(client, "dana")
+
+    def opened(dataflow: str, process: int) -> dict:
+        as_process(monkeypatch, process)
+        answer = client.get(f"/api/projects/{dataflow}/shared", query_string={"results": "last"}, headers=_auth(token))
+        assert answer.status_code == 200, answer.get_data(as_text=True)
+        return answer.get_json()
+
+    owner_guard.reset_for_tests()
+    for row in _gallery(client, token)[:2]:
+        owner = owner_of(row["id"])
+        assert opened(row["id"], 1 - owner) == opened(row["id"], owner), row["name"]
+    assert owner_guard.counts() == {}
+    opened(bobs, 1 - owner_of(bobs))
+    assert set(owner_guard.counts()) == {"read"}
+
+
 def test_no_account_changes_or_deletes_one_of_curios(client, db):
     curios = curios_dataflow(client, {"name": "Shade", "spec": _spec("Shade"), "outputs": []})
     key = curios_key()

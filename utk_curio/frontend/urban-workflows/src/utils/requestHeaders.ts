@@ -17,14 +17,19 @@
  * (`services/dataflowReads.ts`). Any other page names none: the projects, a
  * catalog, the monitor.
  *
+ * Everyone opens the same dataflows of Curio's, so an account's canvas of one
+ * names an id of its own instead (`PAGE`): it joins no room there, the server
+ * keeps nothing live for it, and any process answers its requests, so many
+ * canvases at once are answered side by side.
+ *
  * A hosted guest's canvas of one of Curio's dataflows, an example, works on
  * the guest's own copy of it, which the server keeps on the process the
  * copy's own id names (`collaboration/owner_guard.py`). The canvas's load of
  * the dataflow answers with that id (`copy_id`, `nameDataflow`), and from then
  * on the canvas names the copy wherever it would name the dataflow: in every
  * request's header, a request that names the dataflow itself included, and in
- * its room's socket's query. Until that answer the canvas names the dataflow,
- * on the reads of its load, which any process answers, and its room's socket
+ * its room's socket's query. Until that answer the canvas names an id of its
+ * own, as an account's does, on the reads of its load, and its room's socket
  * waits for it: `ProjectLoader` marks a hosted guest's load
  * (`awaitDataflowName`), and the socket opens once the name is known
  * (`dataflowNameKnown`). An account's load is not marked, as its answer names
@@ -43,6 +48,7 @@
  * (`tests/utils/authorizationHeaderByHand.test.ts`), so none sends the
  * session's token without the dataflow.
  */
+import { v4 as uuid } from "uuid";
 import route from "../contracts/dataflowRoute.json";
 import { openDataflowId } from "../services/dataflowReads";
 import { basePath } from "./basePath";
@@ -91,8 +97,12 @@ export function pageDashboard(): string | null {
 /** Each dataflow a canvas or a dashboard loaded whose load, or whose page's
  *  data, answered with a hosted guest's own copy of it, and that copy's id. */
 const copies = new Map<string, string>();
-/** Each dataflow whose load answered that this page joins no room of it. */
+/** Each dataflow whose load answered that this page joins no room of it: one
+ *  of Curio's, for an account. */
 const roomless = new Set<string>();
+/** What this page's canvas names one of Curio's dataflows by, while it has no
+ *  copy of it to name. */
+const PAGE = uuid();
 /** The dataflow whose load the canvas waits on for the id it names it by. */
 let awaited: string | null = null;
 const listeners = new Set<() => void>();
@@ -183,14 +193,23 @@ export function resetDataflowNames(): void {
   awaited = null;
 }
 
+/** Whether *dataflow*, which the page's canvas shows, is one of Curio's that
+ *  has no room for it, or may be, until its load answers. */
+function hasNoOwner(dataflow: string): boolean {
+  if (dataflow !== pageDataflow() || !CANVAS_ROUTE.test(pageRoute())) return false;
+  return roomless.has(dataflow) || (awaited === dataflow && mayBeCurios(dataflow));
+}
+
 /**
  * The id a request or a socket about *dataflow* names it by: on a canvas or a
  * dashboard, a hosted guest's own copy of it once the page's load of it, or
- * the data its page was served with, answered with one, else *dataflow*
- * itself.
+ * the data its page was served with, answered with one; on the canvas of one
+ * of Curio's, with no copy to name, an id of the page's own (`PAGE`); else
+ * *dataflow* itself.
  */
 export function dataflowName(dataflow: string): string {
-  return (showsADataflow() && copies.get(dataflow)) || dataflow;
+  const copy = showsADataflow() ? copies.get(dataflow) : undefined;
+  return copy ?? (hasNoOwner(dataflow) ? PAGE : dataflow);
 }
 
 /**

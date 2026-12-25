@@ -2859,8 +2859,8 @@ def reconcile_guest_projects(user) -> int:
     """
     from utk_curio.backend import config
     from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.app.projects.seed import _an_examples_id
     from utk_curio.backend.app.users.models import User as UserModel
+    from utk_curio.common.backend_processes import made_from_a_name
 
     ukey = _user_dir_key(user)
     users_base = storage._users_base()
@@ -2884,7 +2884,7 @@ def reconcile_guest_projects(user) -> int:
             guest_projects_dir.mkdir(parents=True, exist_ok=True)
             for proj_entry in old_projects.iterdir():
                 dest = guest_projects_dir / proj_entry.name
-                if not dest.exists() and not _an_examples_id(proj_entry.name):
+                if not dest.exists() and not made_from_a_name(proj_entry.name):
                     try:
                         shutil.move(str(proj_entry), str(dest))
                     except Exception:

@@ -5,7 +5,8 @@ lists them beside its own, filtered by user, and the canvas of one of them says
 how to keep a change:
 
 * an account copies it, and the copy opens with the change and its result. It
-  joins no room there: the canvas is that tab's alone;
+  joins no room there: the canvas is that tab's alone, and names an id of its
+  own, so any backend process answers it (e2e-desktop's stack runs two);
 * a hosted guest works on a copy of its own, kept for the visit, and creates an
   account to keep it. Once signed up, the account has the change and its
   result, and the guest's sign-in is over.
@@ -25,6 +26,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 
 import pytest
 from playwright.sync_api import expect
@@ -87,6 +89,23 @@ _ROWS_JS = """() => {
         window: {left: 0, right: window.innerWidth, top: 0, bottom: window.innerHeight},
     };
 }"""
+
+
+class _Asked:
+    """What *page* asks the backend with its sign-in from now on: the dataflow
+    each request names, by its path, and what a process refused as another's."""
+
+    def __init__(self, page):
+        self.named, self.refused = [], []
+        page.on("request", self._sent)
+        page.on("response", lambda answer: self.refused.append(answer.url) if answer.status == 421 else None)
+
+    def _sent(self, request) -> None:
+        if "authorization" in request.headers:
+            self.named.append((urlsplit(request.url).path, request.headers.get("x-curio-dataflow")))
+
+    def names(self, *paths: str) -> set:
+        return {name for path, name in self.named if path in paths}
 
 
 def _token(page) -> str:
@@ -206,6 +225,7 @@ def test_an_account_joins_no_room_of_curios_and_its_copys_own(
 ):
     sockets: list[str] = []
     page.on("websocket", lambda socket: sockets.append(socket.url))
+    asked = _Asked(page)
     signup_e2e_user(page, frontend_server, name="Ana Costa", username=f"no_room_{uuid.uuid4().hex[:10]}")
     wait_for_projects_page(page, timeout=30000)
 
@@ -216,6 +236,8 @@ def test_an_account_joins_no_room_of_curios_and_its_copys_own(
     page.wait_for_url(f"**/dataflow/{curios}", timeout=15000)
     _says(page, FOR_AN_ACCOUNT, COPY)
     expect(page.locator(DOCK)).to_have_count(0)
+    [own] = asked.names(f"/api/projects/{curios}", f"/api/projects/{curios}/shared")
+    assert own not in (curios, None), f"the page's load of {curios} named {own}, so one process answers everyone's"
 
     _message(page).get_by_role("button", name=COPY).click()
     copy = _opened_copy(page, curios)
@@ -225,6 +247,8 @@ def test_an_account_joins_no_room_of_curios_and_its_copys_own(
     page.locator('[data-curio-room-role="owner"]').wait_for(state="attached", timeout=30000)
     assert [url for url in sockets if curios in url] == [], "the account's page opened a socket for a room of Curio's"
     assert [url for url in sockets if copy in url], f"no socket names the copy {copy}: {sockets}"
+    assert asked.names(f"/api/projects/{copy}") == {copy}
+    assert asked.refused == []
 
 
 def test_an_account_finds_its_change_and_its_result_in_the_copy_it_makes(
@@ -235,10 +259,13 @@ def test_an_account_finds_its_change_and_its_result_in_the_copy_it_makes(
     page.add_init_script(KEEP_VEGA_VIEWS_INIT)
     page.emulate_media(reduced_motion="reduce")
     token = stub_db_login(page, frontend_url=base, backend_url=backend, username="curios_bars_ana", name="Ana Costa")["token"]
+    asked = _Asked(page)
     page.goto(f"{base}/dataflow/{curios}")
     _says(page, FOR_AN_ACCOUNT, COPY)
 
     _changes_and_runs_it(page)
+    [own] = asked.names("/processPythonCode")
+    assert own not in (curios, None) and asked.refused == [], (own, asked.refused)
     _message(page).get_by_role("button", name=COPY).click()
 
     _has_the_change_and_its_result(page, app_frontend, _opened_copy(page, curios))

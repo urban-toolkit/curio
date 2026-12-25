@@ -272,6 +272,7 @@ from utk_curio.backend.app.projects import saved_joins
 from utk_curio.backend.app.projects import scenarios as project_scenarios
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.config import COLLAB_NAMESPACE
+from utk_curio.common.backend_processes import made_from_a_name
 from utk_curio.common.redaction import map_texts
 
 logger = logging.getLogger(__name__)
@@ -2071,14 +2072,16 @@ def read(user_key: str, project_id: str) -> Optional[dict]:
     does not own the dataflow (``owner_guard.py``), whose owner may hold the
     doc open, the file and its log are replayed into a doc this process does
     not keep (:func:`_replayed`), and so they are when the doc's log could not
-    take a spec written outside it (:class:`NotLogged`)."""
+    take a spec written outside it (:class:`NotLogged`). The canvas of one of
+    Curio's has any process read it, so no such read is a stray to note."""
     user_key = str(user_key)
     spec = storage.read_spec(user_key, project_id)
     if spec is None:
         return None
     owner = owner_guard.elsewhere(project_id)
     if owner is not None:
-        owner_guard.noted("read", project_id, owner)
+        if not made_from_a_name(project_id):
+            owner_guard.noted("read", project_id, owner)
         return _replayed(user_key, project_id, spec)
     if _open_entry(project_id, user_key) is None and not _behind(user_key, project_id):
         return spec

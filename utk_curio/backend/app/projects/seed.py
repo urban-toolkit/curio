@@ -33,6 +33,7 @@ from utk_curio.backend.app.projects.shipped import (  # noqa: F401 - re-exported
     examples_dir,
     shipped_dataflows,
 )
+from utk_curio.common.backend_processes import made_from_a_name
 
 logger = logging.getLogger(__name__)
 
@@ -94,16 +95,6 @@ def _example_id(key: str) -> str:
     opening it. The shared guest's had it before Curio's account owned them
     (:func:`_give_way`)."""
     return str(uuid.uuid5(_EXAMPLES_NAMESPACE, key))
-
-
-def _an_examples_id(project_id: str) -> bool:
-    """Whether *project_id* was made from a shipped dataflow's key, one Curio
-    ships no more among them: a version 5 uuid, where every dataflow an
-    account makes gets a version 4 one (``backend_processes.dataflow_id_on``)."""
-    try:
-        return uuid.UUID(project_id).version == 5
-    except ValueError:
-        return False
 
 
 def shipped_sources() -> dict[str, str]:
@@ -329,7 +320,7 @@ def _give_way(curio, ids: set[str], *, whole: bool) -> None:
     going = Project.query.filter(Project.id.in_(ids), Project.user_id != curio.id).all()
     if whole:
         shipped_once = repo.list_for_user(guest.id) if guest is not None else []
-        going += [row for row in shipped_once if row.id not in ids and _an_examples_id(row.id)]
+        going += [row for row in shipped_once if row.id not in ids and made_from_a_name(row.id)]
         going += [row for row in repo.list_for_user(curio.id) if row.id not in ids]
     media: list = []
     for row in going:
@@ -345,6 +336,6 @@ def _give_way(curio, ids: set[str], *, whole: bool) -> None:
     # copy, whose id is made so too, says what it copies.
     projects = users_base() / user_key_segment(GUEST_KEY) / "projects"
     for folder in list(projects.iterdir()) if projects.is_dir() else ():
-        shipped = folder.name in ids or (whole and _an_examples_id(folder.name))
+        shipped = folder.name in ids or (whole and made_from_a_name(folder.name))
         if shipped and not (folder / visitor_copies.VISITOR_FILE).is_file():
             storage.delete_tree(GUEST_KEY, folder.name)

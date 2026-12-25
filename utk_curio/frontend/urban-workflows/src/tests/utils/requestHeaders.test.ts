@@ -20,8 +20,14 @@
  * `nameDataflow`): every request, one that names the example itself among
  * them, and its room's socket's query. The server keeps each copy on the
  * backend process its own id names, so the guests of one example spread over
- * the processes. Until the answer the canvas names the example, on its load's
- * reads; its socket waits (`providers/collabSocketNamesDataflow.test.tsx`).
+ * the processes. Its socket waits for the answer
+ * (`providers/collabSocketNamesDataflow.test.tsx`).
+ *
+ * Everyone opens the same dataflows of Curio's, and the server keeps nothing
+ * live for an account on one. So the canvas of one names an id of the page's
+ * own, which any process answers: an account's for as long as it shows it, a
+ * hosted guest's until its load names the guest's copy.
+ *
  * The guest's dashboard of the example names the copy the same way, once its
  * load, or the data its page was served with, names it: its viewer's runs,
  * their streams and what the page sends them are the copy's process's. Paths
@@ -270,6 +276,80 @@ describe("a hosted guest's canvas names its own copy", () => {
     at("/projects");
 
     expect(helper().requestHeaders("tok")).toEqual({ Authorization: "Bearer tok" });
+  });
+});
+
+describe("the canvas of one of Curio's dataflows names an id of the page's own", () => {
+  /** A dataflow Curio ships: its id is made from its file's name. */
+  const CURIOS = "0b1c2d3e-4f50-5a6b-8c7d-9e0f1a2b3c4d";
+  const named = (dataflow?: string) => helper().requestHeaders("tok", {}, dataflow)[HEADER];
+
+  test("an account's, from its load on", () => {
+    at(`/dataflow/${CURIOS}`);
+    helper().awaitDataflowName(CURIOS);
+    const own = named();
+    expect(own).toMatch(/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/);
+    expect(own).not.toBe(CURIOS);
+
+    // The load's answer: one of Curio's, which has no room for an account.
+    helper().nameDataflow(CURIOS, null, false);
+
+    expect(named()).toBe(own);
+    // A request that names the dataflow itself too, and one of another names that one.
+    expect(named(CURIOS)).toBe(own);
+    expect(named(B)).toBe(B);
+  });
+
+  test("a hosted guest's, until its load names the guest's copy", () => {
+    at(`/dataflow/${CURIOS}`);
+    helper().awaitDataflowName(CURIOS);
+    expect(named()).not.toBe(CURIOS);
+
+    helper().nameDataflow(CURIOS, COPY);
+
+    expect(named()).toBe(COPY);
+  });
+
+  test("one of the account's own with such an id, as the examples it got at sign-up have, names itself once it is told", () => {
+    at(`/dataflow/${CURIOS}`);
+    helper().awaitDataflowName(CURIOS);
+    expect(named()).not.toBe(CURIOS);
+
+    helper().nameDataflow(CURIOS, null);
+
+    expect(named()).toBe(CURIOS);
+  });
+
+  test("each page's is another, so many that open one at once spread over the processes", () => {
+    at(`/dataflow/${CURIOS}`);
+    const own = [1, 2].map(() => {
+      let name = "";
+      jest.isolateModules(() => {
+        const page = helper();
+        page.nameDataflow(CURIOS, null, false);
+        name = page.requestHeaders("tok")[HEADER];
+      });
+      return name;
+    });
+    expect(new Set([CURIOS, ...own]).size).toBe(3);
+  });
+
+  test("its dashboard names the dataflow, whose process keeps its viewer's runs", () => {
+    at(`/dashboard/${CURIOS}`);
+    helper().awaitDataflowName(CURIOS);
+    expect(named()).toBe(CURIOS);
+
+    helper().nameDataflow(CURIOS, null, false);
+
+    expect(named()).toBe(CURIOS);
+  });
+
+  test("the canvas of another dataflow that asks for something of it names it", () => {
+    // A scenario of Curio's dragged into the account's own dataflow.
+    helper().nameDataflow(CURIOS, null, false);
+    at(`/dataflow/${B}`);
+
+    expect(named(CURIOS)).toBe(CURIOS);
   });
 });
 
