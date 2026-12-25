@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, write_own_package
+
 CASES_FILE = (
     Path(__file__).resolve().parents[3]
     / "frontend" / "urban-workflows" / "src" / "utils" / "autkSpecKind.cases.json"
@@ -51,6 +53,27 @@ def test_a_run_runs_only_the_autark_nodes_that_only_load_data(case, node_type):
     node = {"id": "n", "type": node_type, "content": case["spec"]}
     waits_for_its_own = node_type == "curio.media/mosaic-map@1" and case["spec"].strip() in ("", "{}")
     assert node_role(node) == ("browser" if waits_for_its_own else case["role"])
+
+
+@pytest.mark.parametrize("ships", [None, '{"data": [{"type": "osm"}]}'], ids=["ships-none", "ships-its-document"])
+def test_a_run_gives_a_node_of_an_accounts_own_package_the_same_roles(ships, tmp_path):
+    """An Autark node saved into a package of the account's own is known by
+    what its template declares in the account's store. It has the role each
+    case says; one that holds no document yet waits for its template's when
+    that ships one, as Mosaic Map's does."""
+    from utk_curio.backend.app.execution.run_plan import node_role
+    from utk_curio.backend.app.projects.template_grammars import TemplateGrammars
+
+    write_own_package(tmp_path, ships)
+    packages = TemplateGrammars(None, roots=[tmp_path])
+    cases = json.loads(CASES_FILE.read_text(encoding="utf-8"))["cases"]
+    assert {
+        case["name"]: node_role({"id": "n", "type": OWN_AUTARK, "content": case["spec"]}, packages=packages)
+        for case in cases
+    } == {
+        case["name"]: "browser" if ships and case["spec"].strip() in ("", "{}") else case["role"]
+        for case in cases
+    }
 
 
 def test_a_data_section_in_another_kind_of_node_is_not_an_autark_load():
