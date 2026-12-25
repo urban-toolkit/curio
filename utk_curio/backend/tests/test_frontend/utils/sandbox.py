@@ -251,11 +251,27 @@ def _stored_file(rel_path: str) -> Path | None:
     is its id, so a file found in either is that artifact's. None when neither
     has it, as for a stack on another machine.
     """
-    for root in (Path(get_shared_data_dir()), Path(REPO_ROOT) / ".curio" / "data"):
+    for root in _store_folders():
         path = root / rel_path
         if path.is_file():
             return path
     return None
+
+
+def _store_folders() -> tuple[Path, Path]:
+    """The folders the sandbox's common store can be in, seen from here
+    (:func:`_stored_file`)."""
+    return Path(get_shared_data_dir()), Path(REPO_ROOT) / ".curio" / "data"
+
+
+def lose_from_the_common_store(*artifact_ids: str) -> None:
+    """Remove each file the sandbox's common store keeps the outputs
+    *artifact_ids* in, as if that store were gone. The result of a run of a
+    dataflow is in its owner's account, and has none there."""
+    for artifact_id in artifact_ids:
+        for root in _store_folders():
+            for path in sorted((root / "artifacts").glob(f"{artifact_id}.*")):
+                path.unlink()
 
 
 def _stored_json(meta: dict) -> dict | None:

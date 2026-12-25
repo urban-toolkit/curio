@@ -35,6 +35,7 @@ from .sandbox import (  # noqa: F401
     load_raster_cells,
     execute_workflow_programmatically,
     artifact_meta,
+    lose_from_the_common_store,
     snapshot_artifact,
     artifact_differences,
 )

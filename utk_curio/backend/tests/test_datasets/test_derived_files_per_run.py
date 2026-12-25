@@ -64,7 +64,10 @@ CODE = "curio.builtin/python-computation"
 #: The committed street survey: three photos and a video, in a folder of the repo.
 SURVEY = "data.curio.storage-survey"
 COLOURS = {"red": (200, 30, 30), "blue": (30, 30, 200)}
-TOKENS = {"bob": "bob-token-for-derived-files", "carol": "carol-token-for-derived-files"}
+TOKENS = {
+    "bob": "bob-token-for-derived-files", "carol": "carol-token-for-derived-files",
+    "guest": "a-hosted-guests-token-for-derived-files",
+}
 REPO = Path(__file__).resolve().parents[4]
 
 
@@ -828,6 +831,51 @@ def test_a_run_by_the_link_draws_files_of_its_own_where_it_may_not_open_the_owne
     assert (shown.artifact == hers.artifact) is not apart
     drawn_by = people.carol if apart else people.alice
     assert f"/users/{drawn_by.id}/" in Path(shown.row["path"]).as_posix(), shown.row["path"]
+
+
+def _hosted_guest(db, monkeypatch) -> str:
+    """The sign-in of a hosted guest, a guest of a Curio started with
+    ``--deploy``."""
+    from utk_curio.backend import config
+    from utk_curio.backend.app.users.models import User, UserSession
+
+    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
+    db.session.add(guest)
+    db.session.flush()
+    db.session.add(UserSession(user_id=guest.id, token=TOKENS["guest"]))
+    db.session.commit()
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    return TOKENS["guest"]
+
+
+@pytest.mark.parametrize("runs", ["carol", "guest"], ids=["an-account", "a-hosted-guest"])
+def test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account(
+    client, db, people, sandbox, monkeypatch, runs,
+):
+    """Where each account's node code runs as a system account of its own.
+    alice drew the red overlay, and carol and a hosted guest have only the
+    link. A Play of theirs is shown her result, and their run of a node below
+    it finds the file its row names in its own account, the guests' opened to
+    a hosted guest's run. Nothing of alice's is opened to it."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.tests._support import folder_links
+
+    key = "guest" if runs == "guest" else str(people.carol.id)
+    token = _hosted_guest(db, monkeypatch) if runs == "guest" else people.tokens["carol"]
+    did = _what_runs_are_given(monkeypatch)
+    project_id = _alices(client, people)
+    with folder_links.confined(monkeypatch):
+        drawn = _play(client, sandbox, people.tokens["alice"], project_id, "red")
+        shown = _play(client, sandbox, token, project_id, "red", reuse=True)
+        did.clear()
+        _hand_on(client, token, project_id, drawn.artifact)
+        place = Path(drawn.row["path"]).relative_to(media_dirs.media_work_root(str(people.alice.id)))
+        own = media_dirs.media_work_root(key) / place
+
+    assert (shown.artifact, bool(shown.reply.get("reused"))) == (drawn.artifact, True), shown.reply
+    folder = _kept_of(drawn.row["image_url"])
+    assert did == [*([("opened", "guest", [folder])] if runs == "guest" else []), ("ran for", [])]
+    assert own.read_bytes() == _png(COLOURS["red"])
 
 
 def _what_runs_are_given(monkeypatch) -> list:

@@ -28,6 +28,12 @@ nothing of hers. The copy he saves opens with her bars too and computes
 nothing, and once either of them changes the code, each dataflow shows its
 own bars.
 
+Each result is in the account that owns the dataflow, so Ben's copy goes on
+showing her bars once she deleted hers, with no file of theirs in the
+sandbox's common store. What Ben computed in his own page, with Save output
+dataset off, comes with the copy he saves, unless he changed the code again
+since.
+
 Run::
 
     CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_run_all_reuse_e2e.py -v
@@ -49,6 +55,7 @@ from .utils import (
     api_json,
     assert_vega_canvas_rendered,
     frame_nodes,
+    lose_from_the_common_store,
     node_execution_timeout_ms,
     node_locator,
     play_node,
@@ -484,5 +491,71 @@ def test_a_copy_opens_with_the_results_and_each_dataflow_keeps_its_own(
         _wait_for_bars(page, ANAS_NEXT, "After Ana changed the code of hers")
         _reopen(theirs, app_frontend, copy_id)
         _wait_for_bars(theirs, BENS, "Ben's copy, opened again after Ana's run")
+    finally:
+        context.close()
+
+
+def test_a_copy_works_once_its_original_is_deleted_and_the_common_store_has_none_of_it(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+    browser,
+):
+    project_id, anas_token = _anas_bars(page, app_frontend, current_server, username="gone_bars_ana_e2e")
+    made = page.evaluate(_OUTPUT_ARTIFACT_JS, BARS_ID)
+    assert made, "Ana's node shows no output"
+    context = browser.new_context(reduced_motion="reduce")
+    try:
+        theirs = context.new_page()
+        token = _ben_opens(theirs, app_frontend, current_server, project_id, username="gone_bars_ben_e2e")
+        copy_id = _saves_a_copy(theirs, project_id)
+
+        page.goto(f"{app_frontend.base_url}/projects")
+        api_json(f"{current_server}/api/projects/{project_id}", anas_token, method="DELETE")
+        lose_from_the_common_store(made)
+
+        _reopen(theirs, app_frontend, copy_id)
+        _wait_for_bars(theirs, ANAS, "Ben's copy, opened once Ana's dataflow is gone")
+        require_owner_view(theirs)
+        runs = SandboxRuns(theirs, token, copy_id)
+        run_all_and_wait(theirs, timeout_ms=180000)
+        _run_this_node(theirs, BARS_ID)
+        _wait_for_bars(theirs, ANAS, "After Ben's Run All and Run this node")
+        assert runs.stop() == [], "a run on the copy computed a node nothing changed"
+    finally:
+        context.close()
+
+
+@pytest.mark.parametrize("changed_since", [False, True], ids=["up-to-date", "out-of-date"])
+def test_what_ben_computed_in_his_page_comes_with_the_copy_he_saves_when_it_is_up_to_date(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+    browser,
+    changed_since,
+):
+    """Ben runs his own code on Ana's dataflow, with Save output dataset off.
+    Once he changes the code again, that result is not of what his copy holds:
+    the copy opens with Ana's, marked out of date, and its Run All computes."""
+    project_id, _anas_token = _anas_bars(page, app_frontend, current_server, username=f"tab_bars_ana_{changed_since}_e2e")
+    context = browser.new_context(reduced_motion="reduce")
+    try:
+        theirs = context.new_page()
+        token = _ben_opens(theirs, app_frontend, current_server, project_id, username=f"tab_bars_ben_{changed_since}_e2e")
+        set_node_code(theirs, BARS_ID, BENS_CODE)
+        run_all_and_wait(theirs, timeout_ms=180000)
+        _wait_for_bars(theirs, BENS, "After Ben ran his own code")
+        if changed_since:
+            set_node_code(theirs, BARS_ID, ANAS_NEXT_CODE)
+
+        copy_id = _saves_a_copy(theirs, project_id)
+
+        _reopen(theirs, app_frontend, copy_id)
+        _wait_for_bars(theirs, ANAS if changed_since else BENS, "Ben's copy, opened")
+        require_owner_view(theirs)
+        runs = SandboxRuns(theirs, token, copy_id)
+        run_all_and_wait(theirs, timeout_ms=180000)
+        _wait_for_bars(theirs, ANAS_NEXT if changed_since else BENS, "After the copy's Run All")
+        assert runs.stop() == ([BARS_ID] if changed_since else [])
     finally:
         context.close()

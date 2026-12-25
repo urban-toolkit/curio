@@ -16,6 +16,7 @@ each other."""
 from __future__ import annotations
 
 import threading
+from json import loads
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
@@ -81,11 +82,16 @@ def answered_here(monkeypatch) -> list:
 class _SessionHere:
     """The backend's HTTP session of the sandbox, whose requests the sandbox's
     own routes answer in this process. *asked* holds each one: its *path*, the
-    *session* and the *account* its headers name, and what its URL asks,
-    *params*."""
+    *session* and the *account* its headers name, what its URL asks, *params*,
+    and what it sends, *body*, read as JSON."""
 
     def __init__(self):
         self.asked = []
+
+    @staticmethod
+    def _sent(sent, data):
+        """What a request sends, *sent* as ``json`` or *data* as text."""
+        return loads(data) if sent is None and data else sent
 
     def get(self, url, **asked):
         return self._answer("GET", url, **asked)
@@ -100,7 +106,7 @@ class _SessionHere:
         path, headers = urlsplit(url).path, dict(headers or {})
         self.asked.append(SimpleNamespace(
             path=path, session=headers.get(SESSION_HEADER), account=headers.get(ACCOUNT_HEADER),
-            params=dict(params or {}),
+            params=dict(params or {}), body=self._sent(json, data),
         ))
         return _the_routes_answer(
             path, method=method, query_string=params, headers=headers, json=json, data=data,
