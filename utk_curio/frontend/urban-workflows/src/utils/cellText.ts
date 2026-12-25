@@ -148,5 +148,5 @@ export function cellShown(value: unknown): CellShown {
   if (text.length <= CELL_LINE) return { text, wraps: false };
   const wraps = isSentence(value, text);
   const shown = startOf(text, wraps ? CELL_WORDS : CELL_START, wraps);
-  return { text: shown, wraps, ...(shown === text ? {} : { tooltip: cellTooltip(value) }) };
+  return { text: shown, wraps, ...(shown === text ? {} : { tooltip: startOf(text, CELL_TOOLTIP, wraps) }) };
 }

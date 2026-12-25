@@ -62,7 +62,7 @@ JUDGMENTS_CODE = (
     "import pandas as pd\n\n"
     "return pd.DataFrame({\n"
     "    'verdict': ['Unclear', 'Unclear', 'Mapping issue'],\n"
-    f"    'observation': [{FITS!r}, {LONGER!r}, None],\n"
+    f"    'observation': [{LONGER!r}, {FITS!r}, None],\n"
     f"    'tile_id': {TILES!r},\n"
     f"    'seen_at': {TIMES!r},\n"
     f"    'longitude': {LONGITUDES!r},\n"
@@ -130,7 +130,7 @@ def test_a_sentence_wraps_in_its_cell_and_ids_times_and_numbers_stay_whole_on_on
     columns = page.evaluate(_COLUMNS_JS, pool)
 
     observation = columns["observation"]
-    fits, longer, none = observation["cells"]
+    longer, fits, none = observation["cells"]
     assert (fits["text"], fits["tooltip"]) == (FITS, None), f"the sentence is not whole in its cell: {fits}"
     assert longer["text"].endswith("…") and LONGER.startswith(longer["text"][:-1]), (
         f"the longer text does not show its start: {longer}"
@@ -160,6 +160,7 @@ def test_a_sentence_wraps_in_its_cell_and_ids_times_and_numbers_stay_whole_on_on
 
     save_node_closeup(page, "long-cells", pool, test_name="judgments", sweep_toasts=True, still=True)
 
-    cell = f'.react-flow__node[data-id="{pool}"] tbody tr:nth-child(2) td:nth-child(2)'
+    # In the first row, which the pool shows whole.
+    cell = f'.react-flow__node[data-id="{pool}"] tbody tr:nth-child(1) td:nth-child(2)'
     tip = hover_until_tooltip_says(page, cell, "the judgment its cell cuts", [LONGER])
     assert tip["text"] == LONGER, tip

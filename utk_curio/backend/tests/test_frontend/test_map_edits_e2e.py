@@ -490,12 +490,24 @@ def _wait_for_redraw(page, map_id: str, what: str) -> None:
     _wait_for_map_drawn(page, map_id, what)
 
 
-# Looks at the map of node *id* from now on, about twenty times a second: when,
-# in ms, and how much of it is drawn, from 0 to 1, by the canvas that shows the
-# most. ``window.__curioMapLooks()`` ends the looks and returns them.
+# Looks at the map of node *id* from now on, several times a second: when, in
+# ms, and how much of it is drawn, from 0 to 1, by the canvas that shows the
+# most, each read in the frame that renders it, as the captures read it
+# (``images.py``). ``window.__curioMapLooks()`` ends the looks and returns them.
 _LOOK_AT_THE_MAP_JS = """(id) => {
     const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
     const small = new OffscreenCanvas(24, 24).getContext('2d', { willReadFrequently: true });
+    const drawnShare = async (url) => {
+        const picture = new Image();
+        picture.src = url;
+        await picture.decode();
+        small.clearRect(0, 0, 24, 24);
+        small.drawImage(picture, 0, 0, 24, 24);
+        const { data } = small.getImageData(0, 0, 24, 24);
+        let opaque = 0;
+        for (let at = 3; at < data.length; at += 4) opaque += data[at] >= 250 ? 1 : 0;
+        return opaque / (24 * 24);
+    };
     const shows = (canvas) => {
         for (let up = canvas; up && up !== node; up = up.parentElement) {
             const { visibility, opacity } = getComputedStyle(up);
@@ -508,15 +520,11 @@ _LOOK_AT_THE_MAP_JS = """(id) => {
     let looking = true;
     const look = async () => {
         await window.__curio_renderMapsForReading();
-        const drawn = [...node.querySelectorAll('canvas')].filter(shows).map((canvas) => {
-            small.clearRect(0, 0, 24, 24);
-            small.drawImage(canvas, 0, 0, 24, 24);
-            const { data } = small.getImageData(0, 0, 24, 24);
-            let opaque = 0;
-            for (let at = 3; at < data.length; at += 4) opaque += data[at] >= 250 ? 1 : 0;
-            return opaque / (24 * 24);
-        });
-        looks.push([Math.round(performance.now() - from), Math.max(0, ...drawn)]);
+        const at = Math.round(performance.now() - from);
+        const pictures = [...node.querySelectorAll('canvas')].filter(shows).map((canvas) => canvas.toDataURL('image/png'));
+        let most = 0;
+        for (const url of pictures) most = Math.max(most, await drawnShare(url));
+        looks.push([at, most]);
         if (looking) setTimeout(() => void look(), 30);
     };
     void look();
