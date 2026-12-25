@@ -23,6 +23,7 @@ from utk_curio.backend.app.projects.models import Project
 from utk_curio.backend.app.projects.schemas import VALID_ACCENTS, _slugify
 from utk_curio.backend.app.projects.services import (
     _kept_when_unsent,
+    _owner_user_dir_key,
     _user_dir_key,
     agents_for_new_dataflows,
     seed_spec_with_agents,
@@ -264,8 +265,9 @@ def _as_it_ships(stored: dict, spec: dict) -> bool:
 def _put_in_place(
     curio, ukey: str, project_id: str, spec: dict, *, name: str, description: Optional[str], accent: str,
 ) -> bool:
-    """Write the shipped dataflow *project_id* as it ships, *spec*, unless it
-    is there so already; whether it was written.
+    """Write the shipped dataflow *project_id* as it ships, *spec*, and its row
+    under *name*, *description* and *accent*, unless they are there so
+    already; whether either was written.
 
     Written over one that is there, it keeps that one's row, so its place in a
     gallery, the results its runs kept, which are told by what made them, and
@@ -274,28 +276,25 @@ def _put_in_place(
     none of the history of what it replaces."""
     project = db.session.get(Project, project_id)
     stored = dataflow_docs.read(ukey, project_id) if project is not None else None
-    if stored is not None and _as_it_ships(stored, spec):
-        return False
-    folder = str(storage.project_dir(ukey, project_id))
-    if project is not None:
-        project.name = name
-        project.description = description
-        project.thumbnail_accent = accent
-        project.folder_path = folder
-        project.spec_revision = (project.spec_revision or 0) + 1
-        project.slug = repo._unique_slug(curio.id, _slugify(name), exclude_id=project_id)
-    else:
-        project = Project(
-            id=project_id,
-            user_id=curio.id,
-            name=name,
-            slug=repo._unique_slug(curio.id, _slugify(name)),
-            description=description,
-            folder_path=folder,
-            thumbnail_accent=accent,
-        )
+    in_place = stored is not None and _as_it_ships(stored, spec)
+    shown = {
+        "name": name, "description": description, "thumbnail_accent": accent,
+        "folder_path": str(storage.project_dir(ukey, project_id)),
+    }
+    if project is None:
+        project = Project(id=project_id, user_id=curio.id, slug=repo._unique_slug(curio.id, _slugify(name)), **shown)
         db.session.add(project)
-        db.session.flush()
+    elif in_place and all(getattr(project, field) == value for field, value in shown.items()):
+        return False
+    else:
+        for field, value in shown.items():
+            setattr(project, field, value)
+        project.slug = repo._unique_slug(curio.id, _slugify(name), exclude_id=project_id)
+        if not in_place:
+            project.spec_revision = (project.spec_revision or 0) + 1
+    db.session.flush()
+    if in_place:
+        return True
 
     stays = _kept_when_unsent(stored, spec, ukey) if stored is not None else (lambda node_id: False)
     outputs = [
@@ -318,25 +317,24 @@ def _give_way(curio, ids: set[str], *, whole: bool) -> None:
     and the results its runs kept.
 
     The shared guest's account owned the shipped dataflows before Curio's did,
-    under the same ids, which are every account's in one table: those go,
-    with the ones Curio shipped once and ships no more, and nothing else of
-    the guest's, whose own dataflows are a local user's. With *whole*, so does
-    what Curio's account holds that Curio does not ship. Committed before the
-    walk, which takes those ids."""
+    under the same ids, which are every account's in one table: those go. With
+    *whole*, so do the ones the guest has that Curio shipped once and ships no
+    more, and what Curio's account holds that Curio does not ship. Nothing else
+    of the guest's goes: its own dataflows are a local user's. Committed before
+    the walk, which takes those ids."""
     from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
     from utk_curio.backend.app.runs import kept
 
     guest = visitor_copies.guest_account()
-    going = [
-        (row, GUEST_KEY) for row in (repo.list_for_user(guest.id) if guest is not None else ())
-        if row.id in ids or _an_examples_id(row.id)
-    ]
+    going = Project.query.filter(Project.id.in_(ids), Project.user_id != curio.id).all()
     if whole:
-        going += [(row, _user_dir_key(curio)) for row in repo.list_for_user(curio.id) if row.id not in ids]
+        shipped_once = repo.list_for_user(guest.id) if guest is not None else []
+        going += [row for row in shipped_once if row.id not in ids and _an_examples_id(row.id)]
+        going += [row for row in repo.list_for_user(curio.id) if row.id not in ids]
     media: list = []
-    for row, owner_key in going:
+    for row in going:
         media += kept.dataflow_media(row.id)
-        storage.delete_tree(owner_key, row.id)
+        storage.delete_tree(_owner_user_dir_key(row), row.id)
         db.session.delete(row)
     if going:
         logger.info("Removed %d dataflow(s) from where Curio's go", len(going))
@@ -347,5 +345,6 @@ def _give_way(curio, ids: set[str], *, whole: bool) -> None:
     # copy, whose id is made so too, says what it copies.
     projects = users_base() / user_key_segment(GUEST_KEY) / "projects"
     for folder in list(projects.iterdir()) if projects.is_dir() else ():
-        if (folder.name in ids or _an_examples_id(folder.name)) and not (folder / visitor_copies.VISITOR_FILE).is_file():
+        shipped = folder.name in ids or (whole and _an_examples_id(folder.name))
+        if shipped and not (folder / visitor_copies.VISITOR_FILE).is_file():
             storage.delete_tree(GUEST_KEY, folder.name)

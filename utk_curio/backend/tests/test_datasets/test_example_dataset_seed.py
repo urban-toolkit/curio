@@ -277,9 +277,9 @@ def test_opening_a_project_provisions_the_datasets_it_declares(
     """The wiring, not just the function: ``GET /api/projects/<id>`` provisions.
 
     ``load_project`` is where a real signed-in user first touches the dataset
-    system, and the startup seeder only ever covers ``guest``. Without this hook
-    an owner could open a seeded example and get a palette of ``dirName``-titled
-    placeholders. Asserted through the route so that removing the call from
+    system, and the startup seeder only ever covers Curio's own account. Without
+    this hook an owner could open a copy of an example and get a palette of
+    ``dirName``-titled placeholders. Asserted through the route so that removing the call from
     ``projects/services.py`` fails a test rather than just degrading the UI.
 
     Scoped, too: only what *this* spec declares is copied, so opening a project

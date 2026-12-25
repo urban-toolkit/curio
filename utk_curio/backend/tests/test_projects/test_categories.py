@@ -361,7 +361,7 @@ def test_a_user_dataflow_gets_automatic_tags_from_its_nodes(app, db, user_and_to
     assert detail.categories["auto"]["tags"] == ["Vega-Lite"]
     summary = next(s for s in services.list_projects(user) if s.id == detail.id)
     assert summary.categories["auto"]["tags"] == ["Vega-Lite"]
-    assert summary.is_example is False
+    assert summary.owner == "you"
 
 
 def test_a_categories_only_update_writes_the_spec(app, db, user_and_token):

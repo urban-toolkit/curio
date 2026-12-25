@@ -1,7 +1,7 @@
 """Several people signing up at the same moment all get an account.
 
 A request reads before it writes -- sign-up checks the username, creates the
-user, seeds the examples, then inserts the session -- and SQLite refuses that
+user, gives it its agents, then inserts the session -- and SQLite refuses that
 last write outright when another connection committed in between. Not after a
 wait: ``busy_timeout`` covers a connection queuing for the write lock, not one
 whose snapshot went stale, so the failure is immediate and arrives at the

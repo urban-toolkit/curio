@@ -28,7 +28,7 @@ from sqlalchemy import event, text
 from utk_curio.backend.app import create_app
 from utk_curio.backend.app.agents.application.solve import session as solve_session
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
-from utk_curio.backend.app.projects import seed
+from utk_curio.backend.app.projects import repositories as project_repo
 from utk_curio.backend.app.projects import services as project_services
 from utk_curio.backend.app.testing import routes as testing_routes
 from utk_curio.backend.app.testing.in_flight import REFUSAL
@@ -122,22 +122,24 @@ def _reset(application, found: _ResetSignals | None = None):
 
 def _hold_the_listing(monkeypatch, thread_name: str):
     """Hold *thread_name*'s listing inside ``list_projects``: it has loaded its
-    user and read nothing for it yet. Returns the (reached, release) events and
-    the names of the threads whose listing got that far."""
+    user and read nothing for it yet. It then commits, as a listing that wrote
+    does, which expires the user it loaded. Returns the (reached, release)
+    events and the names of the threads whose listing got that far."""
     reached, release = threading.Event(), threading.Event()
     entered: list = []
-    real = seed.ensure_user_examples_seeded
+    real = project_repo.list_for_user
 
-    def held(user):
+    def held(user_id, *args, **kwargs):
         name = threading.current_thread().name
         entered.append(name)
         if name == thread_name and not reached.is_set():
             reached.set()
             release.wait(timeout=HOLD_SECONDS)
-        return real(user)
+        _db.session.commit()
+        return real(user_id, *args, **kwargs)
 
-    # list_projects imports it at call time, so the module attribute is what it gets.
-    monkeypatch.setattr(seed, "ensure_user_examples_seeded", held)
+    # What list_projects reads an account's rows by.
+    monkeypatch.setattr(project_repo, "list_for_user", held)
     return reached, release, entered
 
 
@@ -161,14 +163,19 @@ def _users() -> int:
 
 
 def test_a_reset_waits_for_a_request_in_flight(app, user_id, signals, monkeypatch):
-    """Rita's first listing is held after it has loaded her, and a reset
+    """Rita's listing is held after it has loaded her, and a reset
     arrives. The reset must wait for the listing and delete nothing until it is
     done.
 
-    The first listing seeds her examples, which commits and so expires the user
+    A listing that commits expires the user
     it loaded. Reading her back is where a reset that ran under the listing
     failed it with ``ObjectDeletedError``."""
     monkeypatch.setenv("CURIO_SEED_EXAMPLES", "1")
+    made = app.test_client().post(
+        "/api/projects", json={"name": "Rita's", "spec": {"dataflow": {"name": "Rita's", "nodes": [], "edges": []}}},
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    )
+    assert made.status_code == 201, made.get_data(as_text=True)
     reached, release, _entered = _hold_the_listing(monkeypatch, "listing")
     deleted = threading.Event()
 
@@ -188,7 +195,7 @@ def test_a_reset_waits_for_a_request_in_flight(app, user_id, signals, monkeypatc
     assert response.status_code == 200, (
         f"the listing answered {response.status_code}: {response.get_data(as_text=True)[:300]}"
     )
-    assert response.get_json(), "the listing found none of Rita's examples"
+    assert [row["name"] for row in response.get_json()] == ["Rita's"], "the listing found none of Rita's dataflows"
     assert not deleted_while_held, f"the reset deleted users while {HELD} was still running"
     assert signals.waits.is_set(), f"the reset never said it waits for {HELD}"
     assert "error" not in reset, repr(reset.get("error"))
