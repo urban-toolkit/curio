@@ -35,7 +35,7 @@ export type TileMap = {
     zoom: number;
     /** Whether the document has people select tiles on it. */
     selects: boolean;
-    /** Whether a click on it selects tiles now: its menu, or a Map Editor node, can give Click to another layer. */
+    /** Whether a click on it selects tiles, as its menu has it. A Map Editor node's tool only borrows the click. */
     hasClick: boolean;
     /** The tiles its document picks (the basemap's `pickedComps`), by their numbers. */
     picked: number[];
@@ -239,20 +239,25 @@ export function tileReadsKept(tags: readonly SelectionTag[], told: SelectsByKey)
 /**
  * The tiles *map* lights, by their numbers: those of the agent's selection it
  * shows (*agents*), else those that the selections it receives name
- * (*received*), else those of its own select (*own*), a pick or what a draw
- * put back, else, until a person selects on it, those its document picks. Only
- * where a click selects tiles, as a map lights rows on the layer that picks,
- * but for the agent's. Null when its own select holds only how many tiles it
+ * (*received*), else those that a Map Editor node's pick left lit (*before*,
+ * utils/editFeatures/mapEditSelection `heardNow`), else those of its own select
+ * (*own*), a pick or what a draw put back, else, until a person selects on it,
+ * those its document picks. Only where a click selects tiles (`hasClick`), but
+ * for the agent's. Null when its own select holds only how many tiles it
  * picks: autk-map lit them as they were picked, and Curio cannot name them.
  */
 export function tilesLit(
     map: TileMap,
-    { agents, received, own }: { agents: AgentTiles | null; received: readonly IncomingSelection[]; own: AutkSelect | undefined },
+    { agents, received, before = [], own }: {
+        agents: AgentTiles | null; received: readonly IncomingSelection[]; before?: readonly IncomingSelection[]; own: AutkSelect | undefined;
+    },
 ): number[] | null {
     if (agents) return agents.numbers;
     if (!map.hasClick) return [];
-    const named = tilesAt(tileIdsPicked(received), map.zoom).numbers ?? [];
-    if (named.length > 0) return named;
+    for (const selections of [received, before]) {
+        const named = tilesAt(tileIdsPicked(selections), map.zoom).numbers ?? [];
+        if (named.length > 0) return named;
+    }
     // An agent's selection taken off a view leaves an empty select that no person made.
     const untouched = own === undefined || (AGENT_CHANGE in own && !isActiveSelect(own));
     return untouched ? map.picked : numbersHeld(own, map);

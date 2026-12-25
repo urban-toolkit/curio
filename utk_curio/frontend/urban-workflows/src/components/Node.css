@@ -53,7 +53,9 @@
    outline around the pane, while the pointer stays there. It is outside the
    pane, so nothing lies over a view: in the gap between the panes, under the
    next pane where there is no gap, and in the node's own margin, where the two
-   boxes that cut the views at the edge of the node's body let it show. */
+   boxes that cut the views at the edge of the node's body let it show. The
+   views drawn again for a Map Editor node's edit are in a sheet in the second
+   one (adapters/node/autkViews `unseenSheet`). */
 [data-curio-autk-pane][data-curio-ringed="true"] {
   outline: 2px solid var(--curio-focus-ring);
 }
@@ -63,7 +65,8 @@
 }
 
 .tab-pane:has([data-curio-ringed="true"]),
-div:has(> [data-curio-autk-views] > [data-curio-ringed="true"]) {
+div:has(> [data-curio-autk-views] > [data-curio-ringed="true"]),
+div:has(> [data-curio-autk-sheet] > [data-curio-autk-views] > [data-curio-ringed="true"]) {
   overflow: clip !important;
   overflow-clip-margin: 2px;
 }

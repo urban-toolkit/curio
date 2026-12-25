@@ -14,11 +14,12 @@
  *
  * The node keeps the maps its grammar made (`trackMaps`) and destroys them
  * (autk-map's `destroy()`: the GPU textures, the window listeners and the
- * map's controls) when its next run replaces them and when it leaves the
- * page, a deleted node or a closed dataflow (`autkGrammarBehavior`). Then it
- * lets the grammar go, with autk-grammar's own `destroy()`: each plot of
- * width `'auto'` stops following its element's width, and the handlers that
- * link its plots to its maps are taken off.
+ * map's controls) when its next run replaces them, once a redraw for a Map
+ * Editor node's edit has drawn the maps in their place (`mapsShown`), and when
+ * it leaves the page, a deleted node or a closed dataflow
+ * (`autkGrammarBehavior`). Then it lets the grammar go, with autk-grammar's
+ * own `destroy()`: each plot of width `'auto'` stops following its element's
+ * width, and the handlers that link its plots to its maps are taken off.
  *
  * Every reader of the maps a grammar made takes them from `grammarMaps`.
  *
@@ -159,6 +160,16 @@ function renderForReading(maps: Iterable<Pick<AutkMap, 'requestRender'>>): Promi
     }
     // Asked after the maps' own frames, so it runs after them in the same frame.
     return new Promise((resolve) => requestAnimationFrame(() => resolve()));
+}
+
+/**
+ * Ask each map of *grammar* for a frame, and resolve in the frame after the
+ * one that renders them, once the page shows what they drew: at once on a
+ * hidden page, which runs no frames.
+ */
+export async function mapsShown(grammar: unknown): Promise<void> {
+    await renderForReading(grammarMaps(grammar));
+    await renderForReading([]);
 }
 
 /**

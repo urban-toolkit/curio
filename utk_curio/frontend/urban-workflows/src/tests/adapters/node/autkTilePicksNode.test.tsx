@@ -38,6 +38,7 @@ import { NodeType, VisInteractionType } from "../../../constants";
 import { editFeaturesCode, type FeatureEdit } from "../../../utils/editFeatures/editFeatures";
 import { MAP_METRES } from "../../../utils/editFeatures/layerCoordinates";
 import { publishMapSession, type MapEditSession } from "../../../utils/editFeatures/mapEditBus";
+import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
 import {
     NODE_VIEW, agentSelectionStatus, awaitAgentSelection, resetAgentSelections, showAgentSelection,
 } from "../../../utils/references/agentSelections";
@@ -855,37 +856,143 @@ describe("the tiles picked on a map stay selected", () => {
         ...ALONE, solo: null,
         active: { table: "input_1", label: "Walks", kind: "areas", noun: "walk", mode: "draw", features: [], coordinates: MAP_METRES },
     };
+    /** The canvas of `editedBy`, with a chart and the Map Editor node linked to the map. */
+    const linkedAndEditedBy = (...made: FeatureEdit[]) => {
+        editedBy(...made);
+        const links = ["chart", "edits"].map((source) => ({ source, target: "map", sourceHandle: "in/out", targetHandle: "in/out" }));
+        flowEdges.current = [...flowEdges.current, ...links];
+    };
+    /** The photo under the walks on that canvas, played. */
+    const linkedToAChart = async (): Promise<Node> => {
+        linkedAndEditedBy();
+        const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
+        await node.play();
+        return node;
+    };
+    /** What reaches the map as the Map Editor node picks on the walks: those it names, or none as it lets its pick go. */
+    const edits = (picked: Array<string | number>, key = "id") => [{
+        nodeId: "edits", priority: 1, details: editSelection(picked, key, "input_1", NodeType.EDIT_FEATURES),
+        ...(picked.length > 0 ? {} : { byItself: true }),
+    }];
+    /** The walks the map lights, by their places among those it draws. */
+    const walksLit = (): number[] =>
+        (window as any).__curio_mapDrawing("map", 0).layers.find(({ id }: { id: string }) => id === "input_1").highlighted;
+    /** The numbers of the tiles that *map* itself lights. */
+    const tilesOn = (map: any): number[] => map.layerManager.searchByLayerId("Photo").highlightedIds;
+    /** A map drawn again for an edit waits up to 2 seconds for its tiles, which this one never asks for. */
+    const WHILE_IT_DRAWS = { timeout: 5_000 };
 
-    test("as a Map Editor node takes the map's click, and gives it back", async () => {
+    test("and lit, as a Map Editor node takes the map's click, and gives it back", async () => {
         editedBy();
         const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
         await node.play();
         await pick([NW]);
         act(() => publishMapSession("map", "edits", ALONE));
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("input_1");
-        expect(lit()).toEqual([]);
+        expect(lit()).toEqual([NW]);
         act(() => publishMapSession("map", "edits", null));
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("Photo");
         expect(lit()).toEqual([NW]);
         expect(told(node)).toEqual([{ autk_selection: ofTiles([NW]) }]);
     });
 
-    test("as do those a linked chart lit, which go out while a Map Editor node has an action open", async () => {
+    test("and lit, as do those a linked chart lights before a Map Editor node has an action open and while it has", async () => {
         editedBy();
         const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
         await node.play();
         await node.receive(chart([{ tile_id: SE }]));
         expect(lit()).toEqual([SE]);
         act(() => publishMapSession("map", "edits", ACTION));
+        expect(lit()).toEqual([SE]);
+        await node.receive(chart([{ tile_id: NW }, { tile_id: NE }]));
+        expect(lit()).toEqual([NW, NE]);
+        act(() => publishMapSession("map", "edits", null));
+        expect(lit()).toEqual([NW, NE]);
+        await node.receive(chart([]));
         expect(lit()).toEqual([]);
+    });
+
+    test("and lit, as a Map Editor node picks on a layer, whose picks light beside them, and lets its pick go", async () => {
+        const node = await linkedToAChart();
+        await node.receive(chart([{ tile_id: SE }]));
+        act(() => publishMapSession("map", "edits", ACTION));
+        await node.receive(edits([1]));
+        await waitFor(() => expect([lit(), walksLit()]).toEqual([[SE], [1]]));
+        await node.receive(edits([0]));
+        await waitFor(() => expect([lit(), walksLit()]).toEqual([[SE], [0]]));
+        await node.receive(edits([]));
+        await waitFor(() => expect([lit(), walksLit()]).toEqual([[SE], []]));
         act(() => publishMapSession("map", "edits", null));
         expect(lit()).toEqual([SE]);
+        // What the chart says next counts, its brush taken off too.
+        await node.receive(chart([]));
+        expect(lit()).toEqual([]);
     });
+
+    test("until a Map Editor node picks a tile itself, and light again once it lets it go", async () => {
+        const node = await linkedToAChart();
+        await node.receive(chart([{ tile_id: SW }, { tile_id: SE }]));
+        await node.receive(edits([NE], "tile_id"));
+        expect(lit()).toEqual([NE]);
+        await node.receive(edits([], "tile_id"));
+        expect(lit()).toEqual([SW, SE]);
+    });
+
+    test("no longer than the chart that lit them is linked to the map, a Map Editor node's pick after them or not", async () => {
+        const node = await linkedToAChart();
+        await node.receive(chart([{ tile_id: SE }]));
+        await node.receive(edits([1]));
+        expect(lit()).toEqual([SE]);
+        flowEdges.current = flowEdges.current.filter(({ source }) => source !== "chart");
+        node.rerender();
+        await settled();
+        expect(lit()).toEqual([]);
+    });
+
+    test("and so do a layer's rows that a chart lit, as an action on another layer, and one on theirs, opens and ends", async () => {
+        const node = await linkedToAChart();
+        await node.receive(chart([{ id: 1 }]));
+        await waitFor(() => expect(walksLit()).toEqual([1]));
+        // On the walks themselves: autk-map clears them as the action's click goes.
+        for (const session of [ACTION, null, ALONE, null]) {
+            act(() => publishMapSession("map", "edits", session));
+            await settled();
+            await waitFor(() => expect(walksLit()).toEqual([1]));
+        }
+        // What the action picks on them takes their place, for good.
+        await node.receive(edits([0]));
+        await waitFor(() => expect(walksLit()).toEqual([0]));
+        await node.receive(edits([]));
+        await waitFor(() => expect(walksLit()).toEqual([]));
+    });
+
+    test("on the map before an edit until the one that draws it shows, and on that one from then", async () => {
+        const node = await linkedToAChart();
+        await node.receive(chart([{ tile_id: SE }]));
+        act(() => publishMapSession("map", "edits", ACTION));
+        const [before] = onPage();
+        linkedAndEditedBy({ op: "remove", ids: [1] });
+        node.rerender();
+        await waitFor(() => expect(onPage()).toHaveLength(2), WHILE_IT_DRAWS);
+        const after = onPage()[1];
+        expect(tilesOn(before)).toEqual([numberOf(SE)]);
+        expect(before.canvas).toBeVisible();
+        expect(after.canvas).not.toBeVisible();
+        // Nothing reads the map from the start of the draw until it shows.
+        expect((window as any).__curio_mapDrawing("map", 0)).toBeNull();
+
+        await waitFor(() => expect(onPage()).toHaveLength(1), WHILE_IT_DRAWS);
+        expect(onPage()[0] === after).toBe(true);
+        expect(after.canvas).toBeVisible();
+        expect(before.canvas.isConnected).toBe(false);
+        expect(lit()).toEqual([SE]);
+        expect(after.activeClickLayer.layerInfo.id).toBe("input_1");
+    }, 15_000);
 
     test.each([
         ["shows a layer alone", ALONE],
         ["has an action open", ACTION],
-    ])("as the map is run again while a Map Editor node %s, and light once the node gives the click back", async (_what, session) => {
+    ])("and lit, as the map is run again while a Map Editor node %s, and once the node gives the click back", async (_what, session) => {
         editedBy();
         const node = mount(IMAGE_UNDER_WALKS, PHOTO_AND_WALKS);
         await node.play();
@@ -897,7 +1004,7 @@ describe("the tiles picked on a map stay selected", () => {
         expect(told(node)).toEqual([{ autk_selection: ofTiles([NW], { drawnAgain: true }) }]);
         expect(kept.mock.calls).toEqual([[[READ], lastTold(node)]]);
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("input_1");
-        expect(lit()).toEqual([]);
+        expect(lit()).toEqual([NW]);
         act(() => publishMapSession("map", "edits", null));
         expect(onPage()[0].activeClickLayer.layerInfo.id).toBe("Photo");
         expect(lit()).toEqual([NW]);

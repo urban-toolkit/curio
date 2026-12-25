@@ -521,8 +521,11 @@ MAP_TILES_TIMEOUT_MS = 60000
 # False while a map on the page still waits for a map tile its view needs, then
 # 'drawn' once every one of them draws its own image, or 'refused' when one
 # never will (autkMapState's ``drawnTilesOf``). A map with no tiles, or whose
-# tiles are hidden in its layer menu, has none to wait for.
+# tiles are hidden in its layer menu, has none to wait for. A map that draws a
+# Map Editor node's edit is waited for too: until it shows, the page has the
+# one before it (autkViews' ``holdInPlace``).
 _MAP_TILES_JS = """() => {
+    if (document.querySelector('[data-curio-autk-held]')) return false;
     const tiles = [...document.querySelectorAll('.react-flow__node')].flatMap((node) => {
         const id = node.getAttribute('data-id');
         return (window.__curio_mapViews?.(id) ?? []).map((_, map) => window.__curio_mapDrawing(id, map)?.tiles);
@@ -535,7 +538,8 @@ _MAP_TILES_JS = """() => {
 def _wait_for_map_tiles(page) -> bool:
     """Wait until every Autark map on the page has the map tiles its view needs,
     which come after its node says Done, so a frame shows its whole image, not
-    the part that came first. Returns whether each tile came.
+    the part that came first, and until the edits made in a Map Editor node are
+    on it. Returns whether each tile came.
 
     Never raises: a tile that never comes shows up as a diff, and the shipped
     dataflows' test asks for the answer (``test_node_execution``).

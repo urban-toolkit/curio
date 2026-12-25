@@ -7,7 +7,8 @@ a person finds and mends. Here are:
 
 - a brush in the plot, which lights its tiles on the map, and a double-click on
   the map, which lights the lines of the tiles it takes in the plot;
-- a finding drawn on the map, its form filled in, and what Commit edits hands on;
+- a finding drawn on the map, its form filled in, and what Commit edits hands on:
+  the tiles that a brush lights stay lit meanwhile, and the map stays on the page;
 - a line taken out of the network and put back, in the file that the Data Export
   downloads;
 - the dashboard, for a visitor with no sign-in;
@@ -55,11 +56,13 @@ from .test_map_edits_e2e import (
     _DRAWN_PARTS_JS,
     _MAP_STATE_JS,
     _SHOWN_JS,
+    _back_to_layers,
     _commit,
     _edited_map,
     _edits_of,
     _handed_layers,
     _map,
+    _shown_throughout,
     _wait_for_count_of_edits,
     _wait_for_selection,
 )
@@ -257,6 +260,13 @@ def _brush_the_high_end(page, rows: list[dict]) -> list[str]:
     page.mouse.move(*assert_in_view(page, middle, strip["y"] - 14, "a place above the axis"), steps=12)
     page.mouse.up()
     return held
+
+
+def _take_the_brush_off(page) -> None:
+    """Click AXIS outside the brush that ``_brush_the_high_end`` left on it."""
+    frame_nodes(page, [PLOT])
+    strip = _axis(page, AXIS)
+    page.mouse.click(strip["x"] + strip["width"] / 2, strip["y"] + strip["height"] - 3)
 
 
 def _are_lit(page, tiles: list[str], rows: list[dict], when: str) -> None:
@@ -457,10 +467,7 @@ class TestTheSidewalkReview:
         _are_lit(page, _brush_the_high_end(page, rows), rows, "once the high end of an axis is brushed")
         save_node_closeup(page, STEM, MAP, test_name="brush", still=True, sweep_toasts=True)
 
-        # A click on the axis outside its brush takes the brush off.
-        frame_nodes(page, [PLOT])
-        strip = _axis(page, AXIS)
-        page.mouse.click(strip["x"] + strip["width"] / 2, strip["y"] + strip["height"] - 3)
+        _take_the_brush_off(page)
         _are_lit(page, [], rows, "once the brush is off")
 
         view = _from_close(page)
@@ -477,16 +484,21 @@ class TestTheSidewalkReview:
         page = workflow_page
         _open_as_it_ships(page, workflow_frontend.base_url, reviewed)
         lines, shown, runs = _exported(page, tmp_path), _handed_to_the_map(reviewed), reviewed.runs()
+        # The tiles that a brush lights, which say where to look, stay lit while the finding is drawn and after it.
+        rows = _measured(reviewed)
+        frame_nodes(page, [PLOT, MAP])
+        brushed = _brush_the_high_end(page, rows)
         view = _from_close(page)
         words = {"verdict": "Mapping issue", "discrepancy": "Missing or broken", "condition": "Shadows",
                  "observation": "A shadow hides the sidewalk here, and no line follows it.",
-                 "tile_id": _tile_to_pick(_measured(reviewed), view)[1][0]}
+                 "tile_id": _tile_to_pick(rows, view)[1][0]}
 
         frame_nodes(page, [EDITOR, MAP])
         dismiss_toasts(page)
         edit = node_locator(page, EDITOR)
         _open_layer(page, EDITOR, "add", FINDINGS)
         expect(_edited_map(page, MAP)).to_have_attribute("data-edit-mode", "draw", timeout=SHOWN_MS)
+        _are_lit(page, brushed, rows, "while Add areas is open")
         canvas = page.locator(_map(MAP)).bounding_box()
         assert canvas, "the map is not on the page"
         for points, corner in enumerate(((0.4, 0.42), (0.6, 0.42), (0.6, 0.58), (0.4, 0.58)), 1):
@@ -499,9 +511,15 @@ class TestTheSidewalkReview:
             form.get_by_test_id(f"interaction-field-{name}").select_option(words[name])
         for name in ("observation", "tile_id"):
             form.get_by_test_id(f"interaction-field-{name}").fill(words[name])
-        form.get_by_test_id("interaction-form-submit").click()
-        _wait_for_drawn(page, {MAP: {**shown, FINDINGS: shown[FINDINGS] + 1}}, "with a finding drawn")
+        with _shown_throughout(page, MAP, "the finding's add"):
+            form.get_by_test_id("interaction-form-submit").click()
+            _wait_for_drawn(page, {MAP: {**shown, FINDINGS: shown[FINDINGS] + 1}}, "with a finding drawn")
         assert reviewed.runs() == runs, "the finding ran something before Commit edits"
+        _are_lit(page, brushed, rows, "with the finding drawn")
+        _back_to_layers(page, EDITOR)
+        _are_lit(page, brushed, rows, "once Add areas is closed")
+        _take_the_brush_off(page)
+        _are_lit(page, [], rows, "once the brush is off")
 
         _commit_the_edits(page)
         findings = _handed_layers(reviewed.output(EDITOR))[FINDINGS]["features"]

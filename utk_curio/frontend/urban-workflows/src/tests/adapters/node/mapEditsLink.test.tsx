@@ -90,7 +90,7 @@ import { editSelection } from "../../../utils/editFeatures/mapEditSelection";
 import { mapSession, toMercator } from "../../../utils/editFeatures/mapEditBus";
 import systems from "../../../utils/editFeatures/layerCoordinates.cases.json";
 import {
-  drawnExports, drawnMaps, grammarRuns, heldDraws, inputsByPath, nodeInput, resetAutkNodeMocks,
+  drawnExports, drawnMaps, failedDraws, grammarRuns, heldDraws, inputsByPath, nodeInput, resetAutkNodeMocks, showToast,
 } from "../../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../../_support/autkNode";
 import { withFitBounds } from "../../_support/autkMapFit";
@@ -848,14 +848,14 @@ test("a building picked in Edit, clicked again in Remove while the map draws the
     expect(height.value).toBe("20");
 
     // An Apply: the map draws the edit again, on a canvas of its own, and the
-    // first one leaves the page. The test holds that draw under way.
+    // first one stays on the page meanwhile. The test holds that draw under way.
     heldDraws.until = new Promise<void>((resolve) => {
       release = () => resolve();
     });
     fireEvent.change(height, { target: { value: "99" } });
     fireEvent.click(screen.getByTestId("interaction-form-submit"));
     await waitFor(() => expect(grammarRuns).toHaveLength(2));
-    expect(drawnFirst?.isConnected).toBe(false);
+    expect(drawnFirst?.isConnected).toBe(true);
 
     // Back, then Remove: the new action starts with nothing picked, and a
     // click on the same building, while the map still draws, picks it again,
@@ -875,6 +875,7 @@ test("a building picked in Edit, clicked again in Remove while the map draws the
     });
     await waitFor(() => expect(litUp()).toEqual([1]));
     expect(remove()).toHaveTextContent("Remove 1 area");
+    await waitFor(() => expect(drawnFirst?.isConnected).toBe(false));
 
     // A shift-click on building 200 adds it, and another drops it.
     clickMap(MIDDLE_200, true);
@@ -890,6 +891,192 @@ test("a building picked in Edit, clicked again in Remove while the map draws the
     release();
     putBack();
   }
+});
+
+/** The canvases in the map's node, in the page's order. */
+const canvasesOnPage = () => Array.from(screen.getByTestId("map-node").querySelectorAll("canvas"));
+/** Whether the page shows *canvas*: one a draw made is unseen until that draw is done. */
+const isShown = (canvas: Element) => canvas.closest('[style*="visibility"]') === null;
+
+/**
+ * Follow the map's node from now on: the fewest canvases it showed at any
+ * moment, as the page has them whenever a change of it is done.
+ */
+function fewestShown(): () => number {
+  const node = screen.getByTestId("map-node");
+  let fewest = Infinity;
+  const look = () => {
+    fewest = Math.min(fewest, Array.from(node.querySelectorAll("canvas")).filter(isShown).length);
+  };
+  look();
+  new MutationObserver(look).observe(node, { childList: true, subtree: true, attributes: true });
+  return () => fewest;
+}
+
+/** Remove building *id*, picked on the map, and wait until the map would draw that edit. */
+async function removeBuilding(canvas: ReturnType<typeof mountCanvas>, id: number) {
+  canvas.sendAsMap(editSelection([id], "building_id", "input_0"));
+  await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 area"));
+  fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  });
+}
+
+describe("while the map draws an edit", () => {
+  let putBack = () => {};
+  const held: Array<() => void> = [];
+  /** Hold the draw that starts next under way, until the function returned is called. */
+  const holdTheNextDraw = () => {
+    heldDraws.until = new Promise<void>((resolve) => held.push(resolve));
+    const release = held[held.length - 1];
+    return () => act(async () => release());
+  };
+  beforeEach(() => {
+    putBack = layOutCanvases();
+    drawnMaps.make = projectingMap;
+  });
+  afterEach(() => {
+    heldDraws.until = null;
+    held.splice(0).forEach((release) => release());
+    putBack();
+  });
+
+  /** The map played, with Remove open on its layer, and what was drawn first. */
+  const played = async () => {
+    const canvas = mountCanvas();
+    await canvas.playMap();
+    await openAction("remove");
+    return { canvas, first: canvasesOnPage()[0], before: lastMap() };
+  };
+  /** Which of *canvases* are on the page, by their places among them, in the page's order. */
+  const onPage = (...canvases: Element[]) => canvasesOnPage().map((canvas) => canvases.indexOf(canvas));
+
+  test("the map before it stays on the page, alive and out of reach, until the new one shows in its place, so no moment is without a map", async () => {
+    const { canvas, first, before } = await played();
+    const fewest = fewestShown();
+    const letItEnd = holdTheNextDraw();
+    await removeBuilding(canvas, 136);
+    expect(grammarRuns).toHaveLength(2);
+
+    // The draw under way: the first map as it was, which no pointer, key or
+    // lookup of the map's element reaches, and the new one unseen over it.
+    const second = document.getElementById(`autk-grammar-map-${MAP}`) as HTMLCanvasElement;
+    expect(onPage(first, second)).toEqual([0, 1]);
+    expect([first, second].map(isShown)).toEqual([true, false]);
+    for (const one of [first, second]) expect(one.closest("[inert]")).not.toBeNull();
+    expect(first.id).toBe("");
+    expect(before.destroy).not.toHaveBeenCalled();
+
+    // The draw done: the new map alone, and the first gone with its grammar.
+    await letItEnd();
+    await waitFor(() => expect(onPage(first, second)).toEqual([1]));
+    expect(isShown(second)).toBe(true);
+    expect(second.closest("[inert]")).toBeNull();
+    expect(before.destroy).toHaveBeenCalledTimes(1);
+    expect(grammarRuns.map(({ destroy }) => destroy.mock.calls.length)).toEqual([1, 0]);
+    // Nothing of Curio's over it, then or before.
+    expect(overTheMap()).toEqual([]);
+    expect(fewest()).toBe(1);
+  });
+
+  test("and of the edits after it, the same map stays until the last of them shows, and each map drawn meanwhile goes unseen", async () => {
+    const { canvas, first, before } = await played();
+    const fewest = fewestShown();
+    const letTheFirstEnd = holdTheNextDraw();
+    await removeBuilding(canvas, 136);
+    const letTheLastEnd = holdTheNextDraw();
+    await removeBuilding(canvas, 200);
+    expect(grammarRuns).toHaveLength(2);
+    const unseen = grammarRuns[1];
+    await letTheFirstEnd();
+    await waitFor(() => expect(grammarRuns).toHaveLength(3));
+    expect(unseen.maps[0].destroy).toHaveBeenCalled();
+    const last = document.getElementById(`autk-grammar-map-${MAP}`) as HTMLCanvasElement;
+    expect(onPage(first, last)).toEqual([0, 1]);
+    expect([first, last].map(isShown)).toEqual([true, false]);
+    expect(before.destroy).not.toHaveBeenCalled();
+
+    await letTheLastEnd();
+    await waitFor(() => expect(onPage(first, last)).toEqual([1]));
+    expect(isShown(last)).toBe(true);
+    expect(before.destroy).toHaveBeenCalledTimes(1);
+    expect(drawnIds()).toEqual([119]);
+    expect(fewest()).toBe(1);
+  });
+
+  test("and that draw fails, the map before it goes too, and a play draws the edits", async () => {
+    const { canvas, first, before } = await played();
+    failedDraws.error = new Error("the layer could not be drawn");
+    await removeBuilding(canvas, 136);
+    await waitFor(() => expect(showToast).toHaveBeenCalledWith(expect.stringContaining("the layer could not be drawn"), "error"));
+    await waitFor(() => expect(canvasesOnPage()).toEqual([]));
+    expect(before.destroy).toHaveBeenCalledTimes(1);
+
+    failedDraws.error = null;
+    await canvas.playMap();
+    expect(canvasesOnPage()).toHaveLength(1);
+    expect(onPage(first)).toEqual([-1]);
+    expect(isShown(canvasesOnPage()[0])).toBe(true);
+    expect(drawnIds()).toEqual([119, 200]);
+  });
+
+  test("a play lets both maps go as it starts, and draws its own", async () => {
+    const { canvas, first, before } = await played();
+    const letTheEditEnd = holdTheNextDraw();
+    await removeBuilding(canvas, 136);
+    const unseen = grammarRuns[1];
+    const letThePlayEnd = holdTheNextDraw();
+    act(() => {
+      void canvas.playMapWith(MAP_SPEC);
+    });
+    await letTheEditEnd();
+    await waitFor(() => expect(grammarRuns).toHaveLength(3));
+    expect(onPage(first)).toEqual([-1]);
+    expect(isShown(canvasesOnPage()[0])).toBe(true);
+    expect(before.destroy).toHaveBeenCalledTimes(1);
+    expect(unseen.maps[0].destroy).toHaveBeenCalled();
+    await letThePlayEnd();
+    await waitFor(() => expect(canvas.runsOf(MAP)).toHaveLength(2));
+    expect(canvasesOnPage()).toHaveLength(1);
+    expect(drawnIds()).toEqual([119, 200]);
+  });
+
+  test("a node that leaves the page takes the map before it and the new one along", async () => {
+    const { canvas, before } = await played();
+    const letItEnd = holdTheNextDraw();
+    await removeBuilding(canvas, 136);
+    cleanup();
+    expect(before.destroy).toHaveBeenCalledTimes(1);
+    await letItEnd();
+    await waitFor(() => expect(grammarRuns[1].maps[0].destroy).toHaveBeenCalled());
+  });
+
+  test("a line just added stays as its tools drew it, until the map whose layer has it shows", async () => {
+    nodeInput.current = NETWORK;
+    const canvas = mountCanvas({ settings: NETWORK_KEYED });
+    await canvas.playMap();
+    const before = lastMap();
+    await openAction("add");
+    await waitFor(() => expect(editedMap()).toHaveAttribute("data-edit-mode", "draw"));
+    // Away from every corner, so neither end snaps to one.
+    const line: [number, number][] = [[0.5, 2.5], [1, 3]];
+    for (const end of line) clickMap(end);
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    fireEvent.click(within(await screen.findByTestId("interaction-field-f_type")).getByLabelText("sidewalk"));
+    const letItEnd = holdTheNextDraw();
+    fireEvent.click(screen.getByTestId("interaction-form-submit"));
+    expect(canvas.settings()?.edits).toEqual([expect.objectContaining({ op: "add", id: 5 })]);
+    await waitFor(() => expect(grammarRuns).toHaveLength(2));
+    const drawnByTheTools = (map: any) => linesOn(map).map((one) => one.map(km));
+    await waitFor(() => expect(drawnByTheTools(before)).toContainEqual(inKm(line)));
+
+    await letItEnd();
+    await waitFor(() => expect(before.destroy).toHaveBeenCalled());
+    // The layer has it now, a fifth line, and the tools draw nothing of it.
+    expect(drawnIds()).toHaveLength(5);
+    expect(drawnByTheTools(lastMap())).not.toContainEqual(inKm(line));
+  });
 });
 
 /**

@@ -58,6 +58,7 @@ from __future__ import annotations
 
 import ast
 import base64
+import contextlib
 import json
 import math
 import re
@@ -77,6 +78,7 @@ from .utils import (
     _OUTPUT_ARTIFACT_JS,
     CLOSEUP_MAX_DIFF_RATIO,
     CLOSEUP_PIXEL_THRESHOLD,
+    HELD_DRAWING,
     INTERACTION_MIN_CHANGED_PIXELS,
     INTERACTION_SHOWN_TIMEOUT_MS,
     INTERACTION_VIEWPORT,
@@ -474,14 +476,67 @@ def _wait_for_map_drawn(page, map_id: str, what: str) -> None:
 
 
 def _wait_for_redraw(page, map_id: str, what: str) -> None:
-    """Wait until the map drew again after *what*: each draw makes a canvas of
-    its own (the old one kept with ``keep_drawing`` before the change)."""
+    """Wait until the map drew again after *what*, and shows: each draw makes a
+    canvas of its own (the old one kept with ``keep_drawing`` before the
+    change). An edit's is unseen until it is done, and the old map stays on the
+    page, held, until then."""
+    node = node_locator(page, map_id)
     deadline = time.time() + INTERACTION_SHOWN_TIMEOUT_MS / 1000
     while time.time() < deadline and drawing_kept(page, _map(map_id)):
         page.wait_for_timeout(250)
     assert not drawing_kept(page, _map(map_id)), f"the map {map_id} did not draw again after {what}"
-    node_locator(page, map_id).locator(_map(map_id)).wait_for(state="attached", timeout=30000)
+    node.locator(_map(map_id)).wait_for(state="visible", timeout=30000)
+    expect(node.locator(HELD_DRAWING)).to_have_count(0, timeout=10000)
     _wait_for_map_drawn(page, map_id, what)
+
+
+# Looks at the map of node *id* from now on, about twenty times a second: when,
+# in ms, and how much of it is drawn, from 0 to 1, by the canvas that shows the
+# most. ``window.__curioMapLooks()`` ends the looks and returns them.
+_LOOK_AT_THE_MAP_JS = """(id) => {
+    const node = document.querySelector(`.react-flow__node[data-id="${id}"]`);
+    const small = new OffscreenCanvas(24, 24).getContext('2d', { willReadFrequently: true });
+    const shows = (canvas) => {
+        for (let up = canvas; up && up !== node; up = up.parentElement) {
+            const { visibility, opacity } = getComputedStyle(up);
+            if (visibility === 'hidden' || opacity === '0') return false;
+        }
+        return true;
+    };
+    const looks = [];
+    const from = performance.now();
+    let looking = true;
+    const look = async () => {
+        await window.__curio_renderMapsForReading();
+        const drawn = [...node.querySelectorAll('canvas')].filter(shows).map((canvas) => {
+            small.clearRect(0, 0, 24, 24);
+            small.drawImage(canvas, 0, 0, 24, 24);
+            const { data } = small.getImageData(0, 0, 24, 24);
+            let opaque = 0;
+            for (let at = 3; at < data.length; at += 4) opaque += data[at] >= 250 ? 1 : 0;
+            return opaque / (24 * 24);
+        });
+        looks.push([Math.round(performance.now() - from), Math.max(0, ...drawn)]);
+        if (looking) setTimeout(() => void look(), 30);
+    };
+    void look();
+    window.__curioMapLooks = () => { looking = false; return looks; };
+}"""
+
+
+@contextlib.contextmanager
+def _shown_throughout(page, map_id: str, what: str):
+    """Hold that the map *map_id* shows, drawn, at every look while inside:
+    *what*, an edit's draw among it, leaves no moment without a map."""
+    page.evaluate(_LOOK_AT_THE_MAP_JS, map_id)
+    yield
+    looks = page.evaluate("() => window.__curioMapLooks()")
+    blank = [at for at, drawn in looks if drawn <= 0.5]
+    assert len(looks) > 5, f"the map {map_id} was looked at only at {looks} during {what}"
+    assert not blank, (
+        f"the map {map_id} was blank during {what}: at {len(blank)} of {len(looks)} looks, from {blank[0]} to "
+        f"{blank[-1]} ms of {looks[-1][0]}"
+    )
 
 
 def _assert_linked(page, edit_id: str, map_id: str, title: str = MAP_TITLE) -> None:
@@ -521,19 +576,18 @@ def _rule(page, edit_id: str, test: str, value: str, column: str = "height") -> 
 
 # What an Autark node's map shows, as autk-map and autk-db hold it: for each
 # table its document draws, whether its layer is the one that picks and the
-# features that layer lights (window.__curio_mapState).
+# features that layer lights (window.__curio_mapState). Nothing while the map
+# draws an edit.
 _MAP_STATE_JS = "(id) => (window.__curio_mapState ? window.__curio_mapState(id) : null)"
 
 
 def _lit(page, map_id: str, table: str = LAYER, key: str = KEY) -> list | None:
     """The *key* of each row Autark lights on *table* of the map *map_id*,
-    sorted: none when *table*'s layer is not the one that picks, where autk-map
-    draws no highlight. None when the map reports no such table."""
+    sorted, whichever layer picks. None when the map reports no such table."""
     state = page.evaluate(_MAP_STATE_JS, map_id)
     if not state or table not in state:
         return None
-    layer = state[table]
-    return sorted(_ids(layer.get("lit"), key)) if layer.get("pick") else []
+    return sorted(_ids(state[table].get("lit"), key))
 
 
 def _wait_for_lit(page, map_id: str, expected, what: str, table: str = LAYER, key: str = KEY) -> None:
@@ -897,8 +951,10 @@ def test_a_rule_lights_its_matches_on_the_map_removes_them_and_a_switched_off_en
 ):
     """A rule, ``height < 40``, matches building 1's two parts: the map lights
     them up as it is written, and Remove takes them off the map at
-    once. Switched off, the removal stays in the list and the map draws them
-    again. An expression by a rule halves the tall part, ``height > 40``.
+    once: the map as it was stays on the page until the one without them has
+    drawn, so its pane is never empty. Switched off, the removal stays in the
+    list and the map draws them again. An expression by a rule halves the tall
+    part, ``height > 40``.
     Commit edits runs the node and every node below it: the total drops by
     25 m, the switched-off removal skipped, and the code keeps both entries,
     the first as off."""
@@ -944,15 +1000,17 @@ def test_a_rule_lights_its_matches_on_the_map_removes_them_and_a_switched_off_en
         _frame(page, "rule-match", "rule", "after", EDIT_2, MAP_2)
 
     # Remove: the rule is an entry, and the map draws without the matches at once.
+    # The map before it stays on the page until the new one has drawn.
     remove = edit.get_by_test_id("interaction-remove-picked")
     expect(remove).to_have_text("Remove 2 areas")
     keep_drawing(page, _map(MAP_2))
-    remove.click()
     removal = {"op": "remove", "where": "height < 40"}
-    _wait_for_edits(page, EDIT_2, [removal], "the Remove by a rule")
+    with _shown_throughout(page, MAP_2, "the Remove by a rule"):
+        remove.click()
+        _wait_for_edits(page, EDIT_2, [removal], "the Remove by a rule")
+        _wait_for_redraw(page, MAP_2, "the Remove by a rule")
     expect(edit.locator('[data-edit-list="1"] [data-edit-op="remove"]')).to_contain_text("Remove where height < 40")
     expect(edit.get_by_test_id("interaction-counts")).to_have_text(f"{PARTS[1]} removed, 0 changed")
-    _wait_for_redraw(page, MAP_2, "the Remove by a rule")
     removed_pixels = _map_pixels(page, MAP_2)
     gone = _changed(before_pixels, removed_pixels)
     assert gone >= REMOVED_MIN_SHARE, f"removing building 1's parts by a rule changed {gone:.2%} of the map"

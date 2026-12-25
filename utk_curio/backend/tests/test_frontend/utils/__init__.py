@@ -199,6 +199,7 @@ from .db_stubs import (  # noqa: F401
 )
 from .catalog_clock import (  # noqa: F401
     CATALOG_CALENDAR,
+    stand_record_clock_at,
     start_catalog_calendar,
     stop_catalog_calendar,
 )
@@ -287,6 +288,7 @@ from .node_drawings import (  # noqa: F401
     _AUTK_MAP_PIXELS_JS,
     autark_view_element,
     autark_panes,
+    HELD_DRAWING,
     assert_nothing_over_autark_map,
     assert_autark_map_drawn,
     assert_autark_plot_drawn,
