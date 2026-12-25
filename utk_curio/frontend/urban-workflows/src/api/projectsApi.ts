@@ -275,9 +275,19 @@ export const projectsApi = {
     });
   },
 
+  /** A copy of the dataflow in the account: of its own, or of one of Curio's. */
   duplicate(id: string): Promise<ProjectDetail> {
     return apiFetch<ProjectDetail>(`/api/projects/${id}/duplicate`, {
       method: "POST",
+    });
+  },
+
+  /** Copy into the account the own copy a hosted guest worked on of *id*, one
+   *  of Curio's, with its results: the guest's whose sign-in *guestToken* is. */
+  keepGuestCopy(id: string, guestToken: string): Promise<ProjectDetail> {
+    return apiFetch<ProjectDetail>(`/api/projects/${id}/keep-guest-copy`, {
+      method: "POST",
+      body: JSON.stringify({ guest_token: guestToken }),
     });
   },
 };
