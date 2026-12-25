@@ -360,12 +360,15 @@ class SandboxRuns:
     and each step a new run on the server executed (role ``run``, ended
     ``ok`` or ``error``, with no ``reusedMadeAt``: a step that reused what
     its node's last run kept sent the sandbox nothing). Without a *token* and
-    *project_id* only the page is read. After :meth:`stop`, ``server_steps``
-    holds every step of those runs, as the runs API gives it.
+    *project_id* only the page is read. With *javascript*, the page's
+    ``/processJavaScriptCode`` posts are read as well, an Autark node's load
+    among them. After :meth:`stop`, ``server_steps`` holds every step of those
+    runs, as the runs API gives it.
     """
 
-    def __init__(self, page, token: str | None = None, project_id: str | None = None):
+    def __init__(self, page, token: str | None = None, project_id: str | None = None, *, javascript: bool = False):
         self._page = page
+        self._posts = ("/processPythonCode", "/processJavaScriptCode") if javascript else ("/processPythonCode",)
         self._backend = backend_url_of(page)
         self._token = token
         self._project_id = project_id
@@ -375,7 +378,7 @@ class SandboxRuns:
         page.on("request", self._record)
 
     def _record(self, request) -> None:
-        if request.method != "POST" or not request.url.endswith("/processPythonCode"):
+        if request.method != "POST" or not request.url.endswith(self._posts):
             return
         try:
             body = json.loads(request.post_data or "{}")
