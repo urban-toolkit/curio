@@ -13,7 +13,7 @@ looks at first, what they find there, and how the map is put right.
   in it, an Autark map draws them, and a parallel coordinates plot of the tiles
   is linked to the map by ``tile_id``. This example adds the photo, the areas
   and the file, and gives the plot a node of its own: a plot in the map's own
-  document is linked to one of its layers, whose lit squares hide the photo,
+  document is linked to one of its layers, whose lit squares tint the photo,
   while a plot beside it lights the photo's tiles, which stay clear.
 - The Map Editor's output is saved to the Data Catalog at each run, for other
   dataflows to load.
@@ -130,8 +130,7 @@ REVIEW_SPEC = {
 #: order of ``colorMapDomain``. The first is a blue too near ``LIT``, so a word no
 #: tile holds takes it; a flagged tile's line takes the second, amber, and the
 #: other tiles' lines stay gray. The tiles the screen could not measure are left
-#: out: they have no value on the last measures' axes, where a brush would light
-#: them all the same.
+#: out: they have no value on the last measures' axes.
 PLOT_SPEC = {
     "plot": {
         "mark": "parallel-coordinates",

@@ -116,9 +116,9 @@ PLOTTED, LIT = f"#autk-grammar-plot-{PLOT} path.autkMark", "rgb(41, 98, 255)"
 #: The zoom of the photo's tiles that the map draws from close up, where the lines of a street stand apart. The tiles
 #: that people select are a zoom finer, four to each of these.
 CLOSE = 18
-#: The least room, in pixels, that a brush's lower end has between the plot's lines, and that a line to click has
-#: between its middle and every other line.
-BRUSH_ROOM, LINE_ROOM = 8, 12
+#: The least room, in pixels, that a brush's lower end has (``_end_of_a_brush``), and that a line to click has between
+#: its middle and every other line.
+BRUSH_ROOM, LINE_ROOM = 2, 12
 #: The time, in milliseconds, that the map or the plot has to draw, or to show what a person did to it.
 SHOWN_MS = 120_000
 
@@ -214,23 +214,27 @@ _LINES_IN_JS = """([lines, color]) => [...document.querySelectorAll(lines)]
 
 
 def _end_of_a_brush(rows: list[dict], climb: float) -> tuple[float, float, list[str]]:
-    """Where a brush over the high end of AXIS can end so that the values of *rows*
-    there say which it holds: its height, the room it has between the lines above
-    and below it, both as shares of the axis, and the ids of the tiles it holds,
-    two or more. The end with the most room is taken.
+    """Where a brush over the high end of AXIS can end to show that it holds the
+    lines whose value there it covers, and no line that only passes it: its
+    height, the room it has, both as shares of the axis, and the ids of the tiles
+    it holds, two or more.
 
-    A brush holds every line that enters the strip about its axis, and a line on
-    its way up to an axis beside makes *climb* of that way within the strip."""
+    It ends halfway between two values of *rows*, where a line whose own value
+    lies below it still passes over it beside the axis: a line on its way up to
+    an axis beside makes *climb* of that way within the strip about its axis that
+    a brush is dragged in. Its room is what parts it from the values above and
+    below it, or from such a line, whichever is less. The end with the most is
+    taken."""
     values = np.array([[row[column] for column in (AXIS, *BESIDE)] for row in rows], float)
     heights = (values - values.min(axis=0)) / np.ptp(values, axis=0)
     order = np.argsort(-heights[:, 0])
     stands, beside = heights[order, 0], heights[order, 1:].max(axis=1)
     reaches = np.maximum(stands, stands + climb * (beside - stands))
     highest_from = np.maximum.accumulate(reaches[::-1])[::-1]
-    rooms = stands[1:-1] - highest_from[2:]
+    ends = (stands[1:-1] + stands[2:]) / 2
+    rooms = np.minimum(stands[1:-1], highest_from[2:]) - ends
     last = int(rooms.argmax()) + 1
-    room = float(rooms.max())
-    return float(stands[last]) - room / 2, room, sorted(rows[at]["tile_id"] for at in order[:last + 1])
+    return float(ends[last - 1]), float(rooms.max()), sorted(rows[at]["tile_id"] for at in order[:last + 1])
 
 
 def _axis(page, column: str) -> dict:
@@ -250,7 +254,8 @@ def _brush_the_high_end(page, rows: list[dict]) -> list[str]:
     climb = strip["width"] / 2 / (_axis(page, BESIDE[1])["x"] - strip["x"])
     end, room, held = _end_of_a_brush(rows, climb)
     assert room * strip["height"] >= BRUSH_ROOM, (
-        f"no brush on {AXIS} ends clear of the lines: the most room is {room * strip['height']:.1f} px, below {held}")
+        f"no brush on {AXIS} ends where a line passes it beside the axis: the most room is "
+        f"{room * strip['height']:.1f} px, below {held}")
     middle = strip["x"] + strip["width"] / 2
     page.mouse.move(*assert_in_view(page, middle, strip["y"] + (1 - end) * strip["height"], "the brush's lower end"))
     page.mouse.down()

@@ -233,22 +233,20 @@ the other tiles, which have no strip: their `unresolved` is 1.
 1. On the **Flagged** axis, press at about 0.9 and drag up past the top. The 140 flagged tiles turn blue in
    the plot and light up on the map.
 2. On the **Unsupported** axis, press at about 400 and drag up past the top. A line now has to pass both
-   brushes, so 23 tiles stay lit: the flagged ones with the most mask that no line follows. Look at those
-   first.
+   brushes, so about 20 tiles stay lit: the flagged ones with the most mask that no line follows. Look at
+   those first.
 3. Zoom in on one of them on the map, and compare its lines with the photo.
 
-A brush holds every line within 10 px of its axis, so its lower end is soft: the 23 tiles have 386
-unsupported pixels or more. Drag a brush to move it, and click its axis beside it to take it off.
+Drag a brush to move it, and click its axis beside it to take it off.
 
 A double-click on the map does the reverse: it lights a tile's line in the plot, and a second one drops it.
 A tile that was not measured has no line to light. From far out a double-click takes several tiles at a
 time, and one alone once a tile is about a sixth as wide as the map.
 
 The two nodes know a tile by its `tile_id`: `selectFields` names it in the plot, and on the map `isPick`
-and `pickZoom` make the photo's own tiles of zoom 19 the ones that light up. The squares of the **Tiles**
-layer could light up in their place, but Autark fills a lit area with solid color, which would hide the
-photo just where a person wants to look. The first word of `colorMapDomain` is one that no tile holds: it
-takes the first of Autark's colors, a blue too much like that of a lit line.
+and `pickZoom` make the photo's own tiles of zoom 19 the ones that light up. The first word of
+`colorMapDomain` is one that no tile holds: it takes the first of Autark's colors, a blue too much like
+that of a lit line.
 
 To brush by a look, add its `title` from the `candidates` table as the last entry of `axis`, and run the
 node. The plot gets an axis by that name: press near its top and drag up past it, and the tiles that show the
@@ -271,7 +269,7 @@ the photo cannot tell. **Looks right** is for a flag that is no mistake: a wide 
 flagged for its width alone, since its edges lie more than 2 m from the line down its middle. Write that
 down too, so that nobody has to look at the place again.
 
-To judge a place yourself, take tile `19/134498/194855`, one of the 23 of Step 4, on the right beside the
+To judge a place yourself, take tile `19/134498/194855`, one of those of Step 4, on the right beside the
 Kennedy Expressway. It lies on Halsted Street just north of Madison Street, where the line of the east
 sidewalk stops though the sidewalk goes on:
 
@@ -344,7 +342,7 @@ viewer writes no judgment there and mends no line.
 
 ## What the review is worth
 
-- **What it saves.** Two brushes bring 960 tiles down to 23 to look at first.
+- **What it saves.** Two brushes bring 960 tiles down to about 20 to look at first.
 - **What a flag is worth.** All four places judged here were flagged. Two are mistakes of the map, one
   cannot be told from above, and one is right. So the number of flags is not a number of mistakes.
 - **What it misses.** The screen measures one point of each tile, and only where the model saw a sidewalk. A
