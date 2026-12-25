@@ -594,6 +594,14 @@ def test_a_corner_asked_of_the_line_that_ends_there_names_the_fix_that_gives_it(
     _landed(app, flow, {"fix": "snap", "to": "a1"})
 
 
+def test_a_split_of_a_street_and_the_bridge_over_it_is_refused_saying_so(app, client, flow):
+    """c1 crosses a1 with no corner of both, on a bridge."""
+    _played(client, flow, _network(bridge=["yes" if line == "c1" else None for line in LINES]))
+
+    _refused(app, flow, {"nodeId": "map", "fixes": [{"fix": "split", "line": "c1", "to": "a1"}]},
+             _misfits("c1 and a1 are on different levels, such as a bridge and the street below it"))
+
+
 @pytest.mark.parametrize("line_id, to", [('Elm "A"', 'Elm "A"'), ("north\\2", "north\\2"), (12, "12")],
                          ids=["quotes", "a-backslash", "a-number"])
 def test_the_fix_a_refusal_names_can_be_copied_into_a_call(line_id, to):

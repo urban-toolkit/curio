@@ -8,12 +8,15 @@ read ``map.network``, through its route ``/network``, which ``network.check``,
   two Mercator systems, in UTM and in a state plane.
 - **The read** (``reads/networks.py``): the layers a map draws from its input by
   the names a tab gives them, the Map Editor's edits applied as its node
-  applies them, the column that tells the lines apart, the pages of an answer
-  and each refusal; the features a selection names, and the lines in problems
-  of some kinds, by the values a selection goes by.
+  applies them, the column that tells the lines apart, those that say which
+  lines are on different levels, as a bridge over a street, and so neither meet
+  nor are drawn twice, the pages of an answer and each refusal; the features a
+  selection names, and the lines in problems of some kinds, by the values a
+  selection goes by.
 - **The fixes** (``util/network_fix.py``): the edits each writes, put into the
   node's code as its caller puts them, run by the node's own function and
-  checked again; the reasons one does not fit, and what a call may not do.
+  checked again; the reasons one does not fit, one between two levels among
+  them, and what a call may not do.
 - **Its bounds**: the largest network a check and 50 fixes take, with 400
   edits, in a process of its own.
 """
@@ -438,6 +441,108 @@ def test_the_parts_at_the_edge_of_the_data_are_counted_whatever_an_answer_lists(
     answer = _checked(tmp_path, _table([_line(*points) for points in [*streets, *parts]]), ask=ask)
 
     assert (answer["counts"]["part"], answer["partsAtEdge"], len(answer["problems"])) == (4, 2, listed)
+
+
+#: A street, and a line that passes over it or under it halfway along.
+ALONG, PAST = [(0, 0), (100, 0)], [(50, -40), (50, 40)]
+
+
+def _counted(answer):
+    """How many problems of each kind a check finds, of those there are any,
+    and what the levels of its lines set aside, None for nothing: how many
+    crossings, ends and lines beside each other, by which tags."""
+    aside = answer.get("aside")
+    return {kind: count for kind, count in answer["counts"].items() if count}, aside and (
+        aside["crossings"], aside["ends"], aside["beside"], aside["tags"])
+
+
+@pytest.mark.parametrize("columns, tags", [
+    pytest.param({"bridge": [None, "yes"]}, ["bridge"], id="a-bridge-over-a-street"),
+    pytest.param({"tunnel": [None, "yes"]}, ["tunnel"], id="a-tunnel-under-one"),
+    pytest.param({"osm_id": [1, 2], "level": ["0", "1"]}, ["level"], id="corridors-on-two-floors"),
+    pytest.param({"osm_id": [1, 2], "layer": [None, -1]}, ["layer"], id="a-layer-below-the-ground"),
+    pytest.param({"bridge": [None, 1.0]}, ["bridge"], id="a-column-of-1-with-gaps"),
+    pytest.param({"osm_id": [1, 2], "other_tags": [None, '"bridge"=>"yes","layer"=>"1"']}, ["layer", "bridge"],
+                 id="the-other_tags-of-an-upload"),
+    pytest.param({"osm_id": [1, 2], "bridge": [None, None],
+                  "other_tags": ['"note"=>"\\"layer\\"=>\\"2\\""', '"layer"=>"1"']}, ["layer"], id="other_tags-beside-a-column"),
+])
+def test_lines_on_different_levels_do_not_cross(tmp_path, columns, tags):
+    """Nor does one join the other there: with nothing else to join them they
+    are two parts."""
+    answer = _checked(tmp_path, _lines(ALONG, PAST, **columns))
+
+    assert _counted(answer) == ({"part": 1}, (1, 0, 0, tags))
+
+
+@pytest.mark.parametrize("columns", [
+    pytest.param({"tunnel": [None, "building_passage"]}, id="a-passage-through-a-building"),
+    pytest.param({"layer": [0, 1], "level": ["0", "1"]}, id="a-layer-and-a-level-with-no-osm_id"),
+    pytest.param({"osm_id": [1, 2], "layer": ["nan", "minor"], "level": ["ground", None]}, id="a-layer-that-is-nan-or-a-word"),
+    pytest.param({"osm_id": [1, 2], "level": ["0-500", None]}, id="more-floors-than-a-line-is-on"),
+    pytest.param({"bridge": [0.0, None], "tunnel": ["No", ""]}, id="no-bridge-and-no-tunnel"),
+    pytest.param({"bridge": ["yes", "viaduct"]}, id="two-bridges"),
+])
+def test_lines_on_one_level_cross_whatever_their_columns_hold(tmp_path, columns):
+    assert _counted(_checked(tmp_path, _lines(ALONG, PAST, **columns))) == ({"crossing": 1}, None)
+
+
+@pytest.mark.parametrize("levels", [["0", "1", "0;1"], ["-1", "1", "-1-1"]], ids=["a-list", "a-range"])
+def test_stairs_meet_the_corridor_of_each_floor_they_name(tmp_path, levels):
+    table = _lines(ALONG, [(0, 10), (100, 10)], [(50, 0), (50, 10)], osm_id=[1, 2, 3], level=levels)
+
+    assert _counted(_checked(tmp_path, table)) == ({"touch": 2}, None)
+
+
+@pytest.mark.parametrize("bridge, roads, counts, aside", [
+    pytest.param([(50, 0), (100, 0)], [[(0, 0), (48.3, 0)]], {"end": 1}, None, id="a-ramp-short-of-its-bridge"),
+    pytest.param([(0, 0), (50, 0), (100, 0)], [[(50, 0), (50, -40)]], {}, None, id="a-ramp-from-a-corner-of-its-bridge"),
+    pytest.param(ALONG, [[(50, 0), (50, -40)], [(0, 0), (0, -40), (50, -40)]], {}, (0, 1, 0, ["bridge"]),
+                 id="a-street-that-ends-below-a-bridge"),
+    pytest.param(ALONG, [[(50, -2), (50, -40)], [(0, 0), (0, -40), (50, -40)]], {}, (0, 1, 0, ["bridge"]),
+                 id="a-street-that-ends-beside-a-bridge"),
+])
+def test_an_end_meets_a_bridge_at_the_bridges_ends_and_at_a_corner_they_share(tmp_path, bridge, roads, counts, aside):
+    """Anywhere else along the bridge it is neither short of it nor on it."""
+    answer = _checked(tmp_path, _lines(bridge, *roads, bridge=["yes", *[None] * len(roads)]))
+
+    assert _counted(answer) == (counts, aside)
+
+
+def test_a_bridge_over_two_streets_does_not_join_them(tmp_path):
+    """They stop 2 m short of each other below it, which it crosses both to go
+    over."""
+    table = _lines([(0, 0), (50, 0)], [(50, 2), (50, 40)], [(30, -16), (70, 24)], bridge=[None, None, "yes"])
+    answer = _checked(tmp_path, table)
+
+    assert _counted(answer) == ({"end": 1, "part": 1}, (2, 0, 0, ["bridge"]))
+    assert {name: answer["problems"][0][name] for name in ("line", "to", "metres")} == {"line": "s0", "to": "s1", "metres": 2.0}
+
+
+def test_a_sidewalk_over_a_tunnel_is_not_drawn_twice_with_it(tmp_path):
+    """It runs half a metre beside it all the way."""
+    answer = _checked(tmp_path, _lines(ALONG, [(10, 0.5), (90, 0.5)], tunnel=["yes", None]))
+
+    assert _counted(answer) == ({"part": 1}, (0, 0, 1, ["tunnel"]))
+
+
+def test_a_part_is_nearest_a_line_it_could_join_and_not_a_bridge_above_it(tmp_path):
+    """The bridge starts at the street's end, so it is joined to the street,
+    and passes over a path 20 m from that street."""
+    table = _lines([(0, 0), (200, 0)], [(200, 0), (200, 40), (60, 40)], [(100, 20), (100, 60)], bridge=[None, "yes", None])
+    problems = _checked(tmp_path, table)["problems"]
+
+    assert [(one["kind"], one["line"], one["to"], one.get("metres")) for one in problems] == [("part", "s2", "s0", 20.0)]
+    assert problems[0]["at"] == pytest.approx(_lonlat(100, 20), abs=1e-6)
+
+
+def test_each_of_many_lines_may_be_on_a_level_of_its_own(tmp_path):
+    """A thousand floors, where the line of each second one passes over the line
+    of the one before."""
+    lines = [line for k in range(0, 20_000, 40) for line in ([(k, 0), (k + 15, 0)], [(k + 5, -9), (k + 5, 9)])]
+    answer = _checked(tmp_path, _lines(*lines, osm_id=range(1000), level=[str(floor) for floor in range(1000)]))
+
+    assert _counted(answer) == ({"part": 999}, (500, 0, 0, ["level"]))
 
 
 def test_a_check_reads_the_lines_with_the_edits_the_map_editor_holds_now(tmp_path, capfd):
@@ -1331,6 +1436,63 @@ def test_an_end_on_a_line_that_shares_its_id_names_no_fix_that_would_be_refused(
     asked = {"fix": "snap", "to": "a38"}
 
     assert _unfit(tmp_path, table, asked) == [{"n": 1, **asked, "why": "no-end-on-it"}]
+
+
+@pytest.mark.parametrize("lines, columns, asked, why", [
+    pytest.param([ALONG, PAST], {"bridge": [None, "yes"]}, _split("s0", "s1"), "other-level", id="a-split"),
+    pytest.param([ALONG, [(50, -2), (50, -40)]], {"bridge": ["yes", None]}, _snap("s1", "s0"), "other-level", id="a-snap"),
+    pytest.param([ALONG, [(50, -9), (50, -40)]], {"bridge": ["yes", None]}, _join("s1", "s0"), "other-level", id="a-join"),
+    pytest.param([ALONG, [(10, 0.5), (90, 0.5)]], {"tunnel": ["yes", None]}, _remove("s1", "s0"), "other-level", id="a-removal"),
+    pytest.param([ALONG, [(50, 0), (50, -40)]], {"bridge": ["yes", None]}, {"fix": "snap", "to": "s0"}, "no-end-on-it",
+                 id="a-corner-for-the-ends-on-it"),
+])
+def test_no_fix_joins_cuts_or_removes_a_line_for_one_on_another_level(tmp_path, lines, columns, asked, why):
+    """Where the one passes over the other, or an end lies below its middle."""
+    assert _unfit(tmp_path, _lines(*lines, **columns), asked) == [{"n": 1, **asked, "why": why}]
+
+
+@pytest.mark.parametrize("asked, end", [(_snap, (52, -1)), (_join, (52, -9))], ids=["a-snap", "a-join"])
+def test_an_end_lands_on_the_end_of_its_bridge_and_not_on_a_corner_nearer_it(tmp_path, asked, end):
+    """The bridge has a corner 2 m from its end, and keeps the corners it has."""
+    table = _lines([(50, 0), (52, 0), (100, 0)], [(52, -40), end], bridge=["yes", None])
+    answer, _settings, out = _mended(tmp_path, table, asked("s1", "s0"))
+
+    assert _corners(out, "s1")[-1] == _corners(table, "s0")[0]
+    assert (_corners(out, "s0"), answer["after"]["counts"]["part"]) == (_corners(table, "s0"), 0)
+
+
+def test_the_parts_of_a_line_cut_on_its_bridge_stay_on_the_bridge(tmp_path):
+    """For the fixes after it in the call, and for the check of what the node
+    hands on: a street passes below one of them."""
+    table = _lines(ALONG, [(30, -20), (30, 20)], [(70, -40), (70, 40)], bridge=["yes", "yes", None])
+    cut, street = _split("s1", "s0"), _split("s2", "s0")
+    answer, _settings, _out = _mended(tmp_path, table, cut)
+
+    assert (answer["before"]["counts"]["crossing"], answer["after"]["counts"]["crossing"]) == (1, 0)
+    assert _unfit(tmp_path, table, cut, street) == [{"n": 2, **street, "why": "other-level"}]
+
+
+def test_a_check_finds_nothing_more_once_each_place_it_names_is_mended(tmp_path):
+    """A bridge passes over an avenue of two lines, one of which lacks 2 m below
+    it; a ramp stops short of the bridge; and a tunnel starts at a corner of two
+    streets and passes below one of them."""
+    table = _lines(
+        [(0, 0), (200, 0)], [(100, -10), (100, 10)], [(100, -60), (100, -11.5)], [(100, 10), (100, 60)],
+        [(20, 40), (180, 40)], [(20, 0), (20, 40)], [(65, 40.8), (95, 40.8)], [(20, 40), (20, 60), (60, 60), (60, 20)],
+        [(0, 0), (0, -5), (99, -5)], [(101, -5), (200, -5), (200, 0)],
+        bridge=[None, "yes", *[None] * 8], tunnel=[*[None] * 7, "yes", None, None])
+    check = _checked(tmp_path, table)
+    assert _counted(check) == ({"end": 2, "crossing": 1, "touch": 1, "duplicate": 1}, (2, 0, 0, ["bridge", "tunnel"]))
+
+    fixes = [{
+        "end": lambda one: _snap(one["line"], one["to"]), "crossing": lambda one: _split(one["line"], one["to"]),
+        "touch": lambda one: {"fix": "snap", "to": one["line"]}, "duplicate": lambda one: _remove(one["line"], one["to"]),
+    }[one["kind"]](one) for one in check["problems"]]
+    _answer, _settings, out = _mended(tmp_path, table, *fixes)
+
+    # The bridge now passes over both lines of the avenue.
+    assert _counted(_checked(tmp_path, out)) == ({}, (3, 0, 0, ["bridge", "tunnel"]))
+    assert _parts(out) == 1
 
 
 def test_one_fix_that_does_not_fit_refuses_the_call_with_every_reason(tmp_path):
