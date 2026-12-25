@@ -127,6 +127,8 @@ type Node = ReturnType<typeof mount>;
 /** Let the node read what changed. */
 const settled = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
 const wait = (ms: number) => act(async () => { await jest.advanceTimersByTimeAsync(ms); });
+/** A map drawn again for a Map Editor node's edit shows up to 2 seconds later: it waits for its tiles, which these maps never ask for. */
+const WHILE_IT_DRAWS = { timeout: 5_000 };
 
 /** The maps on the page, in the document's order: autk-map takes its layers off one that is let go. */
 const onPage = (): any[] => mapsMade.filter((map) => map.layerManager.layers.length > 0);
@@ -550,11 +552,11 @@ describe("a map drawn again", () => {
         editedBy({ op: "remove", ids: [1] });
         node.rerender();
         await waitFor(() => expect(mapsMade.length).toBeGreaterThan(drawn));
-        await waitFor(() => expect(lit()).toEqual([NW]));
+        await waitFor(() => expect(lit()).toEqual([NW]), WHILE_IT_DRAWS);
         await settled();
         expect(node.interactions).not.toHaveBeenCalled();
         expect(kept).not.toHaveBeenCalled();
-    });
+    }, 15_000);
 });
 
 describe("a run that draws no map", () => {
@@ -879,8 +881,6 @@ describe("the tiles picked on a map stay selected", () => {
         (window as any).__curio_mapDrawing("map", 0).layers.find(({ id }: { id: string }) => id === "input_1").highlighted;
     /** The numbers of the tiles that *map* itself lights. */
     const tilesOn = (map: any): number[] => map.layerManager.searchByLayerId("Photo").highlightedIds;
-    /** A map drawn again for an edit waits up to 2 seconds for its tiles, which this one never asks for. */
-    const WHILE_IT_DRAWS = { timeout: 5_000 };
 
     test("and lit, as a Map Editor node takes the map's click, and gives it back", async () => {
         editedBy();

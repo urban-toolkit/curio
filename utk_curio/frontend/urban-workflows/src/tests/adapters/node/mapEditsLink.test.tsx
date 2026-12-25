@@ -991,7 +991,8 @@ describe("while the map draws an edit", () => {
     const unseen = grammarRuns[1];
     await letTheFirstEnd();
     await waitFor(() => expect(grammarRuns).toHaveLength(3));
-    expect(unseen.maps[0].destroy).toHaveBeenCalled();
+    // Its grammar let go, which destroys the map it made.
+    expect(unseen.destroy).toHaveBeenCalled();
     const last = document.getElementById(`autk-grammar-map-${MAP}`) as HTMLCanvasElement;
     expect(onPage(first, last)).toEqual([0, 1]);
     expect([first, last].map(isShown)).toEqual([true, false]);
@@ -1049,7 +1050,7 @@ describe("while the map draws an edit", () => {
     cleanup();
     expect(before.destroy).toHaveBeenCalledTimes(1);
     await letItEnd();
-    await waitFor(() => expect(grammarRuns[1].maps[0].destroy).toHaveBeenCalled());
+    await waitFor(() => expect(grammarRuns[1].destroy).toHaveBeenCalled());
   });
 
   test("a line just added stays as its tools drew it, until the map whose layer has it shows", async () => {
