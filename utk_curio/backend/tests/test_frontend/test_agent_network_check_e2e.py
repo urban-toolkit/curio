@@ -242,12 +242,12 @@ def test_a_street_on_a_bridge_does_not_cross_the_expressway_below_it_in_the_road
     run_all_and_wait(ana, timeout_ms=RUN_MS)
     _assert_framed(ana, ROAD_MAP)
 
-    panel = dataflow.ask(ana, "Check the roads.", _call("network.check", {"nodeId": ROAD_MAP}),
-                         "One road is drawn twice, and eight parts are cut off at the edge of the data.")
+    said = "One road is drawn twice, and eight parts are cut off at the edge of the data."
+    panel = dataflow.ask(ana, "Check the roads.", _call("network.check", {"nodeId": ROAD_MAP}), said)
+    expect(panel.get_by_text(said, exact=True)).to_be_visible(timeout=90000)
 
     # Her card counts no crossing.
     check = panel.locator("[data-curio-network-check]")
-    expect(check).to_be_visible(timeout=90000)
     expect(check).to_contain_text("Network check: 9 problems in 13 lines")
     for row, count in ROAD_ROWS.items():
         expect(check.get_by_role("listitem").filter(has_text=row)).to_have_text(re.compile(rf"\D{count}$"))
