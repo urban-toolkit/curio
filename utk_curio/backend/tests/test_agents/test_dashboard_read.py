@@ -20,6 +20,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.app.agents.domain import agent_text
+from utk_curio.backend.tests._support.curio_account import curios_key, hosted_guests, signed_in_as_curio
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
@@ -170,26 +171,22 @@ def test_a_dataflow_with_no_node_pinned_has_no_tiles(app, client, user_and_token
 
 @pytest.fixture()
 def example(client, db, monkeypatch, tmp_curio):
-    """An example the shared guest owns, as alice's dataflow, saved as the
-    local guest saves one, with sign-in off, the heights' and the filter's
-    outputs saved. Its visitor comes with sign-in on, as on a Curio started
-    with ``--deploy``, and opens it once, as a canvas does."""
+    """An example Curio's account owns, as alice's dataflow, the heights' and
+    the filter's outputs saved. Its visitor, signed in to the shared guest
+    account, comes with sign-in on, as on a Curio started with ``--deploy``,
+    and opens it once, as a canvas does. *key* is the guests' store's, which
+    holds the visitor's copy, and *curio* Curio's, which holds the example."""
     from utk_curio.backend import config
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
-    from utk_curio.backend.app.users.models import User, UserSession
 
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR))
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example_id = _dataflow(client, VISITOR, "Example", _nodes(), _edges())
+    guest = hosted_guests(VISITOR)
+    _curio, curios_token = signed_in_as_curio()
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    _record_as_saved(GUEST_KEY, example_id, {"heights": "saved-heights", "filter": "saved-filter"})
+    example_id = _dataflow(client, curios_token, "Example", _nodes(), _edges())
+    _record_as_saved(curios_key(), example_id, {"heights": "saved-heights", "filter": "saved-filter"})
     resp = client.get(f"/api/projects/{example_id}", query_string={"results": "last"}, headers=auth_headers(VISITOR))
     assert resp.status_code == 200, resp.get_data(as_text=True)
-    return SimpleNamespace(id=example_id, guest=guest, key=GUEST_KEY)
+    return SimpleNamespace(id=example_id, guest=guest, key=GUEST_KEY, curio=curios_key())
 
 
 def test_a_hosted_guests_agent_reads_its_own_copys_dashboard(app, example):
@@ -204,7 +201,7 @@ def test_a_hosted_guests_agent_reads_its_own_copys_dashboard(app, example):
         filter_node["content"] = "# node filter\nreturn input_0.head(5)"
 
     tiles = {tile["nodeId"]: tile for tile in _read(app, example.key, own, example.guest, VISITOR)["tiles"]}
-    on_the_example = {tile["nodeId"]: tile for tile in _read(app, example.key, example.id, example.guest, VISITOR)["tiles"]}
+    on_the_example = {tile["nodeId"]: tile for tile in _read(app, example.curio, example.id, example.guest, VISITOR)["tiles"]}
 
     assert tiles["chart"]["drawsFrom"] == [{"nodeId": "heights", "data": "saved"}]
     assert tiles["tall"]["drawsFrom"] == [{"nodeId": "filter", "data": "computed on the server"}]

@@ -2444,7 +2444,7 @@ class TestNewNodeTypesInADraft:
         from utk_curio.backend.app.packages.infrastructure import pip_runner
         from utk_curio.backend.app.packages.repositories.store import user_packages_dir
         from utk_curio.backend.app.users.capabilities import package_install_refusal
-        from utk_curio.backend.app.users.models import User, UserSession
+        from utk_curio.backend.tests._support.curio_account import curios_dataflow, curios_key, hosted_guests
 
         monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
         monkeypatch.setattr(backend_runtime, "per_user_node_envs", lambda: True)
@@ -2452,23 +2452,12 @@ class TestNewNodeTypesInADraft:
         asked: list = []
         monkeypatch.setattr(pip_runner, "install_python_deps",
                             lambda deps, on_line=None: asked.append(dict(deps)))
-        guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest",
-                     email="guest@test.com", is_guest=True)
-        db.session.add(guest)
-        db.session.flush()
-        db.session.add(UserSession(user_id=guest.id, token="guest-token"))
-        db.session.commit()
-        # A hosted guest saves no dataflow: on a deployed Curio its dataflows
-        # are the examples the server seeds. This one is saved as the local
-        # guest saves one, with sign-in off, before the hosted guest's turn.
-        monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-        project = client.post(
-            "/api/projects",
-            json={"name": "p", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}},
-                  "outputs": []},
-            headers=_auth("guest-token"),
-        ).get_json()["id"]
-        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        guest = hosted_guests("guest-token")
+        # A hosted guest saves no dataflow: on a deployed Curio the dataflows
+        # it opens are Curio's.
+        project = curios_dataflow(client, {
+            "name": "p", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}}, "outputs": [],
+        })
         params = TestPackageBuilderTools()._draft_params()
         params["dependencies"] = {"python": {"weather-sdk": "1.2.0"}}
         att_id, parts, _ = self._mint(client, "guest-token", project, monkeypatch, params)
@@ -2480,7 +2469,8 @@ class TestNewNodeTypesInADraft:
         assert "guest" in resp.get_json()["error"].lower()
         assert resp.get_json()["error"] == package_install_refusal(guest)
         assert asked == []
-        assert not (user_packages_dir(_user_dir_key(guest)) / TestPackageBuilderTools.TARGET).exists()
+        for key in (_user_dir_key(guest), curios_key()):
+            assert not (user_packages_dir(key) / TestPackageBuilderTools.TARGET).exists(), key
 
 
 class TestTheOneTemplateToolIsRetired:

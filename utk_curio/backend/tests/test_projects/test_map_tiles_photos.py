@@ -19,7 +19,6 @@ from pathlib import Path
 
 import pytest
 
-from utk_curio.backend import config
 from utk_curio.backend.app.collaboration import dataflow_docs
 from utk_curio.backend.app.discovery.application import source_tiles
 from utk_curio.backend.app.discovery.domain.manifest import load_source_manifest
@@ -31,11 +30,12 @@ from utk_curio.backend.app.projects import map_tiles, visitor_copies
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.tests._support import map_tiles as tiles
 from utk_curio.backend.tests._support import tile_sources as S
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN
 from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos, photo_of
 from utk_curio.backend.tests.test_discovery.conftest import write_source
 from utk_curio.backend.tests.test_discovery.test_request_sources import ASKED_AT
 from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import VISITOR_A, VISITOR_B
-from utk_curio.backend.tests.test_projects.test_map_tiles_guests import example, guest  # noqa: F401 - fixtures
+from utk_curio.backend.tests.test_projects.test_map_tiles_guests import curio, example, guest  # noqa: F401 - fixtures
 from utk_curio.common import tile_files
 
 RUN_TOKEN = "X-Curio-Run-Token"
@@ -330,22 +330,21 @@ def test_a_canvas_with_no_dataflow_draws_the_accounts_own_photos_alone(client, a
     assert (sandbox.openings[-1].collections, sandbox.openings[-1].indexes) == ({}, {})
 
 
-def test_an_examples_photo_draws_for_everyone(client, guest, carol, example, sandbox, monkeypatch):
+def test_an_examples_photo_draws_for_everyone(client, curio, carol, example, sandbox):
     """For every guest, on their canvas and on its dashboard, for an account
-    that opens it, and on its dashboard with no sign-in."""
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    photo = _added(guest, _source(S.photo_source()))
-    tiles.add_to_dataflow(client, VISITOR_A, example, photo)
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    that opens it, and on its dashboard with no sign-in. The photo is Curio's
+    account's own, which its owner alone finds in a Data Catalog."""
+    photo = _added(curio, _source(S.photo_source()))
+    tiles.add_to_dataflow(client, CURIO_TOKEN, example, photo)
     assert not visitor_copies.added_by(photo["id"])
-    saved = tiles.save(sandbox, guest, example, tiles.Output("shipped", collections=(photo["id"],)))
+    saved = tiles.save(sandbox, curio, example, tiles.Output("shipped", collections=(photo["id"],)))
 
     for route, signed_in in (
         (_canvas(example), VISITOR_A), (_canvas(example), VISITOR_B), (_canvas(example), carol[1]),
         (_dashboard(example), VISITOR_A), (_dashboard(example), None),
     ):
         assert _got(client, sandbox, route, saved, token=signed_in) == DRAWN, (route, signed_in)
-    assert _on_its_page(client, VISITOR_A, photo) == BY_ITS_EDGES
+    assert _on_its_page(client, CURIO_TOKEN, photo) == BY_ITS_EDGES
 
 
 @pytest.fixture(params=COMMITTED, ids=[dataset.dataset_id for dataset in COMMITTED])
@@ -361,21 +360,20 @@ def committed(request, monkeypatch) -> tuple:
     }
 
 
-def test_a_shipped_photo_an_example_lists_draws_for_everyone(
-    client, guest, carol, example, sandbox, monkeypatch, committed,
-):
-    """As an example's own does."""
+def test_a_shipped_photo_an_example_lists_draws_for_everyone(client, curio, carol, example, sandbox, committed):
+    """As an example's own does, and its page, which anyone who signed in
+    opens, a guest among them, shows the address a map asks."""
     photo, drawn = committed
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    tiles.add_to_dataflow(client, VISITOR_A, example, {"id": photo})
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    saved = tiles.save(sandbox, guest, example, tiles.Output("shipped", collections=(photo,)))
+    tiles.add_to_dataflow(client, CURIO_TOKEN, example, {"id": photo})
+    saved = tiles.save(sandbox, curio, example, tiles.Output("shipped", collections=(photo,)))
 
     for route, signed_in in (
         (_canvas(example), VISITOR_A), (_canvas(example), VISITOR_B), (_canvas(example), carol[1]),
         (_dashboard(example), VISITOR_A), (_dashboard(example), None),
     ):
         assert _got(client, sandbox, route, saved, token=signed_in) == drawn, (route, signed_in)
+    for signed_in in (VISITOR_A, carol[1]):
+        assert _on_its_page(client, signed_in, {"id": photo}) == drawn["urlTemplate"], signed_in
 
 
 def test_a_shipped_photo_draws_before_and_after_an_account_adds_it(client, alice, flow, sandbox, committed):

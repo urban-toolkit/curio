@@ -1144,16 +1144,16 @@ VISITOR_B = "hosted-guest-pictures-b"
 
 @pytest.fixture()
 def example(tmp_curio, tmp_path, monkeypatch):
-    """An example the shared guest account owns, a chart, and the agent that
-    asks for pictures, which the account imported while its Curio ran for
+    """An example Curio's account owns, a chart, and the agent that asks for
+    pictures, which the shared guest account imported while its Curio ran for
     one person; then two hosted guests signed in to that account, VISITOR_A
     and VISITOR_B, as two browsers sign in to a Curio started with
     ``--deploy``. On a SQLite file."""
     from utk_curio.backend import config
     from utk_curio.backend.app import create_app
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
-    from utk_curio.backend.app.users.models import User, UserSession
     from utk_curio.backend.extensions import db
+    from utk_curio.backend.tests._support.curio_account import curios_dataflow, hosted_guests
     from utk_curio.backend.tests._unit_fixtures import TestConfig
     from utk_curio.backend.tests.test_agents import test_routes_proposals
 
@@ -1163,23 +1163,16 @@ def example(tmp_curio, tmp_path, monkeypatch):
     application = create_app(FileTestConfig)
     with application.app_context():
         db.create_all()
-        guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com",
-                     is_guest=True)
-        db.session.add(guest)
-        db.session.flush()
-        for token in (VISITOR_A, VISITOR_B):
-            db.session.add(UserSession(user_id=guest.id, token=token))
-        db.session.commit()
+        hosted_guests(VISITOR_A, VISITOR_B)
         client = application.test_client()
         monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
         test_routes_proposals.TestNodeCreate()._write_builtin_package(GUEST_KEY)
         _import_the_agent(client, VISITOR_A)
-        created = client.post("/api/projects", headers=_auth(VISITOR_A), json={
+        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+        project = curios_dataflow(client, {
             "name": "Example", "spec": {"dataflow": {"nodes": [_chart()], "edges": [], "packages": []}},
             "outputs": []})
-        assert created.status_code == 201, created.get_data(as_text=True)
-        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-        yield SimpleNamespace(app=application, client=client, project=created.get_json()["id"])
+        yield SimpleNamespace(app=application, client=client, project=project)
         _end_turns()
         db.session.remove()
         db.drop_all()

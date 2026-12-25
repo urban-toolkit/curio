@@ -34,12 +34,13 @@ from utk_curio.backend.app.projects import visitor_copies
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.tests._support import map_tiles as tiles
 from utk_curio.backend.tests._support import sandbox_reads
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN
 from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import (  # noqa: F401 - app is a fixture
     VISITOR_A,
     VISITOR_B,
     app,
 )
-from utk_curio.backend.tests.test_projects.test_map_tiles_guests import guest  # noqa: F401 - a fixture
+from utk_curio.backend.tests.test_projects.test_map_tiles_guests import curio, guest  # noqa: F401 - fixtures
 from utk_curio.common.kept_sessions import is_kept_session
 
 RUN_TOKEN = "X-Curio-Run-Token"
@@ -466,15 +467,14 @@ def test_a_raster_the_dataflow_does_not_hold_is_gone_whoever_holds_it(client, al
 
 
 def test_a_guests_copy_draws_the_examples_raster_until_it_changes_the_node_that_makes_it(
-    client, guest, tmp_path, monkeypatch,
+    client, guest, curio, tmp_path, monkeypatch,
 ):
     """``visit`` is what an earlier visit's run kept of ``blend`` on the
-    example, for every page of it. A's copy changes its card, then its
-    ``scenes``; B and a page with no sign-in see the example."""
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    scenes = _returned(tmp_path, "scenes", VISITOR_A)
-    example = _flow(client, VISITOR_A, scenes, _by_name(scenes, 1), name="Example")
+    example, Curio's, for every page of it. A's copy changes its card, then
+    its ``scenes``; B and a page with no sign-in see the example."""
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    scenes = _returned(tmp_path, "scenes", CURIO_TOKEN)
+    example = _flow(client, CURIO_TOKEN, scenes, _by_name(scenes, 1), name="Example")
     visit, session = _kept(example.id, "blend")
     _handed_on(_layers(_by_name(scenes, 1)), "blend", session, visit)
     sandbox_reads.every_call_answered_here(monkeypatch)
@@ -719,15 +719,14 @@ def test_a_link_stops_drawing_within_30_seconds_of(client, alice, sandbox, monke
 
 
 def test_a_guests_map_tiles_are_of_the_examples_raster_until_their_copy_makes_it_another_way(
-    client, guest, sandbox, monkeypatch,
+    client, guest, curio, sandbox, monkeypatch,
 ):
     """``visit`` is what an earlier visit's run kept of ``blend`` on the
-    example, for every page of it. A's copy changes its card, then its
-    ``scenes``; B and a page with no sign-in see the example."""
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example = _tiled(client, sandbox, (guest, VISITOR_A), name="Example")
+    example, Curio's, for every page of it. A's copy changes its card, then
+    its ``scenes``; B and a page with no sign-in see the example."""
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    blend = _naming(sandbox, guest, example, (example.scenes, 1))
+    example = _tiled(client, sandbox, (curio, CURIO_TOKEN), name="Example")
+    blend = _naming(sandbox, curio, example, (example.scenes, 1))
     tiles.keep(sandbox, example.id, tiles.Output("visit", rasters=((example.scenes, 1),)), node_id="blend")
     route = _map_tiles(example)
 
@@ -840,14 +839,13 @@ def test_a_run_makes_again_each_autark_node_the_raster_comes_through(client, ali
 
 
 def test_a_guests_run_makes_again_the_examples_raster_that_their_copy_shows(
-    client, guest, sandbox, nodes_run, monkeypatch,
+    client, guest, curio, sandbox, nodes_run, monkeypatch,
 ):
-    """A's copy changed its card, and shows what the example saved of
-    ``blend``. B and a page with no sign-in see the example."""
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example = _tiled(client, sandbox, (guest, VISITOR_A), name="Example")
+    """A's copy changed its card, and shows what the example, Curio's, saved
+    of ``blend``. B and a page with no sign-in see the example."""
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    blend = _naming(sandbox, guest, example, ("nowhere", 1))
+    example = _tiled(client, sandbox, (curio, CURIO_TOKEN), name="Example")
+    blend = _naming(sandbox, curio, example, ("nowhere", 1))
     _change_copy(guest, VISITOR_A, example.id, "map", json.dumps({"map": {"layerRefs": [{"dataRef": "input_1"}]}}))
 
     for who in (VISITOR_A, VISITOR_B, None):

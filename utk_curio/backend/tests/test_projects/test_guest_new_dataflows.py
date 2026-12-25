@@ -6,8 +6,8 @@ the one shared guest account. These tests sign two visitors, A and B, in to
 it, as two browsers do, and have A make a dataflow as its File > New makes
 one, on its first action that needs one. A's plays, datasets and gallery work
 on it as an account's do on its own dataflow; B, who knows its id, finds no
-such dataflow and writes nothing for it; the shared account's example and
-dataset store are byte for byte what they were; and the next start drops it.
+such dataflow and writes nothing for it; Curio's example and the shared
+account's dataset store are byte for byte what they were; and the next start drops it.
 The sandbox is the fake ``test_guest_copy_leaks.py`` plays against.
 """
 from __future__ import annotations
@@ -193,15 +193,15 @@ def test_a_hosted_guests_gallery_lists_its_new_dataflows_first_and_names_its_cop
     def gallery(token):
         resp = client.get("/api/projects", headers=auth_headers(token))
         assert resp.status_code == 200, resp.get_data(as_text=True)
-        return [(p["id"], p["name"], p["kept_for_visit"], p["is_example"]) for p in resp.get_json()]
+        return [(p["id"], p["name"], p["kept_for_visit"], p["owner"]) for p in resp.get_json()]
 
     # A's own new dataflows come first, newest first, marked; its card of the
     # example bears the name A gave its copy of it.
     assert gallery(VISITOR_A) == [
-        (second, "Mine", True, False), (first, "Mine", True, False), (example, "My example", False, False),
+        (second, "Mine", True, "you"), (first, "Mine", True, "you"), (example, "My example", False, "curio"),
     ]
     # B's gallery is the example as it ships.
-    assert gallery(VISITOR_B) == [(example, "Example", False, False)]
+    assert gallery(VISITOR_B) == [(example, "Example", False, "curio")]
 
 
 def test_the_next_start_drops_a_guests_new_dataflows_and_makes_no_row_of_one(client, db, example, sandbox):

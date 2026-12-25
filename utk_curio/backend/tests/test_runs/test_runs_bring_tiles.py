@@ -34,6 +34,7 @@ from utk_curio.backend.app.discovery.infrastructure import storage, transport
 from utk_curio.backend.app.execution import node_exec, play_progress, tile_words
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
+from utk_curio.backend.tests._support.curio_account import signed_in_as_curio
 from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, names_of, stored
 from utk_curio.backend.tests._support.tile_service import KEPT_S, PICTURE, fetched_ago
 from utk_curio.backend.tests.dataset_catalog_coverage import committed_photos
@@ -764,12 +765,14 @@ def test_a_hosted_guests_play_is_counted_by_their_address_and_adds_its_tiles_to_
 
 
 def test_a_hosted_guests_step_on_their_own_copys_dashboard_adds_its_tiles_to_nobodys(
-    client, guest, guests_photo, sandbox, calls, as_shipped,
+    client, guest, guests_photo, sandbox, calls,
 ):
+    """Their own copy of an example, which Curio's account owns."""
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.runs.models import KeptStepOutput
 
-    example = as_shipped(_a_dataflow, client, GUESTS_TOKEN, guests_photo.code, drawn=True)
+    _curio, curios_token = signed_in_as_curio()
+    example = _a_dataflow(client, curios_token, guests_photo.code, drawn=True)
     renamed = client.put(f"/api/projects/{example}", data=json.dumps({"name": "Mine"}), headers=_auth(GUESTS_TOKEN))
     assert renamed.status_code == 200, renamed.get_data(as_text=True)
 

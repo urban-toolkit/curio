@@ -2,13 +2,14 @@
 (``projects/visitor_copies.py``).
 
 Every hosted guest (a guest on a Curio started with ``--deploy``) signs in to
-the one shared guest account, which owns the shipped examples, and what a
-guest changes in an example is kept in a copy of it of their own: what their
-agents write, their plays, their datasets, their name for it. The example's
-dashboard (``/dashboard/<id>``) shows that guest the copy too: its page
-carries the copy's pins, tiles and code, with the saved outputs that still
-hold for the copy, and its viewer runs (``runs/viewer.py``) run the copy's
-code, read the guest's own datasets and keep what they make on the copy.
+the one shared guest account and opens the examples, which Curio's own account
+owns, and what a guest changes in an example is kept in a copy of it of their
+own: what their agents write, their plays, their datasets, their name for it.
+The example's dashboard (``/dashboard/<id>``) shows that guest the copy too:
+its page carries the copy's pins, tiles and code, with the saved outputs that
+still hold for the copy, and its viewer runs (``runs/viewer.py``) run the
+copy's code, read the guest's own datasets and keep what they make on the
+copy.
 
 These tests sign two visitors, A and B, in to that account, as
 ``test_guest_copy_leaks.py`` does, and change A's copy as an agent's change
@@ -33,6 +34,7 @@ import pytest
 from utk_curio.backend import config
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.runs.models import KeptStepOutput
+from utk_curio.backend.tests._support.curio_account import curios_dataflow, hosted_guests
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
     auth_headers,
     store_sandbox_artifact,
@@ -42,6 +44,7 @@ from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import (
     VISITOR_B,
     _copy_of,
     _digests,
+    _key_of,
     _open,
 )
 from utk_curio.backend.tests.test_projects.test_guest_store_leaks import _listing
@@ -103,30 +106,18 @@ def app(tmp_curio, tmp_path, monkeypatch):
 
 @pytest.fixture()
 def dashboard(client, db, monkeypatch):
-    """The example the shared guest owns, saved as the local guest saves one,
-    with sign-in off, with Shade's output saved. The visitors come with sign-in
-    on, as on a Curio started with ``--deploy``, and each opens the example
-    once, as their canvases do, before anything is measured. Its id, and
-    Shade's saved output."""
-    from utk_curio.backend.app.users.models import User, UserSession
-
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest",
-                 email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    for token in (VISITOR_A, VISITOR_B):
-        db.session.add(UserSession(user_id=guest.id, token=token))
-    db.session.commit()
+    """An example Curio's account owns, with Shade's output saved. The
+    visitors come with sign-in on, as on a Curio started with ``--deploy``,
+    and each opens the example once, as their canvases do, before anything is
+    measured. Its id, and Shade's saved output."""
+    hosted_guests(VISITOR_A, VISITOR_B)
     saved = store_sandbox_artifact(pd.DataFrame({"period": ["Date"]}), node_id="shade")
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    created = client.post("/api/projects", data=json.dumps({
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    example = curios_dataflow(client, {
         "name": "Example",
         "spec": {"dataflow": {"name": "Example", "nodes": _nodes(), "edges": EDGES}},
         "outputs": [{"node_id": "shade", "filename": saved, "data_type": "dataframe"}],
-    }), headers=auth_headers(VISITOR_A))
-    assert created.status_code == 201, created.get_data(as_text=True)
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    example = created.get_json()["id"]
+    })
     for token in (VISITOR_A, VISITOR_B):
         _open(client, token, example)
     # The example ships with Shade's output saved, which its dashboard shows.
@@ -266,8 +257,9 @@ def _kept(project_id: str) -> str:
 
 
 def _example(example: str) -> dict:
-    """The example's spec and manifest on disk, the guest account's dataset
-    store, and the outputs kept on the example, each by a digest."""
+    """The example's spec and manifest on disk, the dataset stores of the
+    guest account and of its owner, and the outputs kept on the example, each
+    by a digest."""
     return {**_digests(example), "kept outputs": _kept(example)}
 
 
@@ -337,7 +329,7 @@ def test_a_hosted_guests_copy_that_leaves_the_tiles_alone_shows_the_saved_output
 def test_a_hosted_guests_dashboard_that_fetches_its_data_loads_their_own_copy(client, dashboard):
     """A dashboard's page served without its data (its server could not build
     it in time, or the dev server) loads it as the owner's load does, which
-    every hosted guest is, the shared account owning the examples."""
+    answers every hosted guest on an example."""
     example, saved = dashboard
     before = _example(example)
     _change(VISITOR_A, example, COPY_CODE)
@@ -448,7 +440,7 @@ def test_a_hosted_guests_dashboard_links_name_the_visitor_who_asks(client, dashb
     hosted guest who asks for them, as their own links do (``v``,
     ``visitor_copies.visitor_of``), never by the sign-in, and read a file as
     that visitor reads it: the run's folder a row names is looked for in the
-    visitor's own folder first, then the account's. A's own folder holds an
+    visitor's own folder first, then the example's owner's. A's own folder holds an
     overlay of the photo under that name, which A reads; B, and a visitor
     who sends no sign-in, read the example's, which its saved run drew."""
     from pathlib import Path
@@ -475,7 +467,7 @@ def test_a_hosted_guests_dashboard_links_name_the_visitor_who_asks(client, dashb
         return row
 
     run = media_dirs.kept_media_name(new_session_id())
-    shipped = draw(media_dirs.derived_root(GUEST_KEY, kept=run), (30, 30, 200))
+    shipped = draw(media_dirs.derived_root(_key_of(example), kept=run), (30, 30, 200))
     draw(media_dirs.derived_root(GUEST_KEY, visitor_copies.visitor_of(VISITOR_A), kept=run), (200, 30, 30))
     rows = {"dataType": "dataframe", "data": {key: [shipped[key]] for key in ("dataset_id", "file_id", "kind", "image_url")}}
     monkeypatch.setattr(services, "_dashboard_envelope_reader", lambda _saved_path_of, *, account: lambda filename: rows)

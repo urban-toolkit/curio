@@ -1,11 +1,11 @@
 """A hosted guest's map tiles are their own (``projects/map_tiles.py``).
 
-Every guest of a Curio started with ``--deploy`` signs in to one account,
-which owns the examples, and works on a copy of an example of their own
-(``projects/visitor_copies.py``). An account cannot tell two guests apart, so
-a guest's link is on the path of their own copy, opens what their own sign-in
-reads, and names the guest by a digest of it, never the sign-in: a collection
-another guest added is not found.
+Every guest of a Curio started with ``--deploy`` signs in to one account and
+opens the examples, which Curio's own account owns, each guest working on a
+copy of an example of their own (``projects/visitor_copies.py``). An account
+cannot tell two guests apart, so a guest's link is on the path of their own
+copy, opens what their own sign-in reads, and names the guest by a digest of
+it, never the sign-in: a collection another guest added is not found.
 """
 import json
 
@@ -15,6 +15,7 @@ from utk_curio.backend import config
 from utk_curio.backend.app.projects import map_tiles, visitor_copies
 from utk_curio.backend.app.runs import kept
 from utk_curio.backend.tests._support import map_tiles as tiles
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN, hosted_guests, signed_in_as_curio
 from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import VISITOR_A, VISITOR_B
 
 PLACE = "/".join(str(number) for number in tiles.INSIDE)
@@ -28,35 +29,29 @@ def sandbox(app, monkeypatch):
 @pytest.fixture()
 def guest(db):
     """The one account of every guest, with the sign-ins of two of them."""
-    from utk_curio.backend.app.users.models import User, UserSession
-
-    shared = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(shared)
-    db.session.flush()
-    for token in (VISITOR_A, VISITOR_B):
-        db.session.add(UserSession(user_id=shared.id, token=token))
-    db.session.commit()
-    return shared
+    return hosted_guests(VISITOR_A, VISITOR_B)
 
 
 @pytest.fixture()
-def example(client, guest, monkeypatch):
-    """The id of an example the account owns, saved with sign-in off; the
-    guests come with it on."""
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    project_id = tiles.dataflow(client, VISITOR_A, name="Example")
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    return project_id
+def curio(db):
+    """Curio's own account, which owns the examples, with a sign-in of its."""
+    return signed_in_as_curio()[0]
 
 
 @pytest.fixture()
-def of_the_example(client, guest, example, tmp_path, monkeypatch):
-    """A raster collection of the account's that the example lists, which no
-    guest added."""
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    item = tiles.raster_collection(guest, tmp_path, monkeypatch)
-    tiles.add_to_dataflow(client, VISITOR_A, example, item)
+def example(client, guest, curio, monkeypatch):
+    """The id of an example, which Curio's account owns; the guests come with
+    sign-in on."""
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    return tiles.dataflow(client, CURIO_TOKEN, name="Example")
+
+
+@pytest.fixture()
+def of_the_example(client, curio, example, tmp_path, monkeypatch):
+    """A raster collection of Curio's that the example lists, which no guest
+    added."""
+    item = tiles.raster_collection(curio, tmp_path, monkeypatch)
+    tiles.add_to_dataflow(client, CURIO_TOKEN, example, item)
     assert not visitor_copies.added_by(item["id"])
     return item
 
@@ -157,16 +152,14 @@ def test_a_guests_link_lasts_while_what_it_was_given_on_is_there(client, guest, 
     assert client.get(before).status_code == 200
     assert _refused_link(client.get(after))
 
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    deleted = client.delete(f"/api/projects/{example}", headers=tiles.auth(VISITOR_A))
+    deleted = client.delete(f"/api/projects/{example}", headers=tiles.auth(CURIO_TOKEN))
     assert deleted.status_code == 204
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     clock.now += 30
     assert _refused_link(client.get(before))
 
 
-def test_a_guest_draws_what_the_example_ships(client, guest, example, sandbox):
-    saved = tiles.save(sandbox, guest, example, tiles.Output("shipped"))
+def test_a_guest_draws_what_the_example_ships(client, curio, example, sandbox):
+    saved = tiles.save(sandbox, curio, example, tiles.Output("shipped"))
     (path,) = sandbox.saved
 
     for token in (VISITOR_A, VISITOR_B):
@@ -177,12 +170,12 @@ def test_a_guest_draws_what_the_example_ships(client, guest, example, sandbox):
 
 
 def test_a_collection_the_example_ships_draws_for_every_guest(
-    client, guest, example, of_the_example, sandbox, monkeypatch,
+    client, guest, curio, example, of_the_example, sandbox, monkeypatch,
 ):
     """On their canvas and on its dashboard, where a page with no sign-in
     draws it too, before a guest has a copy of the example and after."""
     clock = tiles.Clock(monkeypatch)
-    saved = tiles.save(sandbox, guest, example, tiles.Output("shipped", collections=(of_the_example["id"],)))
+    saved = tiles.save(sandbox, curio, example, tiles.Output("shipped", collections=(of_the_example["id"],)))
     pages = ((_canvas(example), VISITOR_A), (_canvas(example), VISITOR_B), (_dashboard(example), VISITOR_A),
              (_dashboard(example), None))
 
@@ -270,9 +263,11 @@ def test_a_collection_a_guest_added_draws_on_their_dashboard_alone(client, guest
 
 # ── an example's dashboard ──────────────────────────────────────────────────
 
-def test_an_examples_dashboard_draws_for_each_guest_as_their_copy_pins_it(client, guest, example, sandbox, monkeypatch):
+def test_an_examples_dashboard_draws_for_each_guest_as_their_copy_pins_it(
+    client, guest, curio, example, sandbox, monkeypatch,
+):
     clock = tiles.Clock(monkeypatch)
-    saved = tiles.save(sandbox, guest, example, tiles.Output("shipped"))
+    saved = tiles.save(sandbox, curio, example, tiles.Output("shipped"))
     links = {}
     for token, own in ((VISITOR_A, _own(VISITOR_A, example)), (VISITOR_B, _own(VISITOR_B, example)), (None, example)):
         template = tiles.link(client, _dashboard(example), saved, token=token)["urlTemplate"]

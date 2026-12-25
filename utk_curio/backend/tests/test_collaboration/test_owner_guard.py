@@ -24,6 +24,8 @@ import uuid
 import pytest
 from pycrdt import Map
 
+from utk_curio.backend.tests._support.curio_account import curio_account, curios_key
+
 from ._processes import (
     as_process,
     as_the_one_process,
@@ -207,7 +209,7 @@ def test_a_process_that_does_not_own_a_dataflow_writes_its_create_and_keeps_no_d
 # A hosted guest's copy
 # ---------------------------------------------------------------------------
 
-#: The shared guest's example: a loader feeding a chart.
+#: An example of Curio's: a loader alone.
 _EXAMPLE = {
     "dataflow": {
         "nodes": [
@@ -250,15 +252,14 @@ def _another_sign_in(guest):
     return session
 
 
-def _shared_example(guest, wanted) -> str:
-    """An example the shared guest owns, as every shipped one is, whose id
+def _shared_example(wanted) -> str:
+    """An example Curio's account owns, as every shipped one is, whose id
     passes *wanted*, and its spec on disk."""
-    from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.projects import storage
 
     example = next(candidate for candidate in (str(uuid.uuid4()) for _ in range(500)) if wanted(candidate))
-    make_project(guest, example)
-    storage.write_spec(GUEST_KEY, example, copy.deepcopy(_EXAMPLE))
+    make_project(curio_account(), example)
+    storage.write_spec(curios_key(), example, copy.deepcopy(_EXAMPLE))
     return example
 
 
@@ -291,10 +292,10 @@ def test_a_guests_copy_belongs_where_its_own_id_names(doc_app, monkeypatch):
     from ._ydoc_client import DocClient
 
     application, socketio = doc_app
-    guest, session = _hosted_guest(doc_app, monkeypatch)
+    _guest, session = _hosted_guest(doc_app, monkeypatch)
     sign_in = session.token
     example = _shared_example(
-        guest, lambda candidate: owner_of(candidate) != owner_of(visitor_copies.copy_id(sign_in, candidate)),
+        lambda candidate: owner_of(candidate) != owner_of(visitor_copies.copy_id(sign_in, candidate)),
     )
     own = visitor_copies.copy_id(sign_in, example)
     owner, examples = owner_of(own), owner_of(example)
@@ -345,7 +346,7 @@ def test_two_guests_copies_of_one_example_belong_where_their_own_ids_name(doc_ap
     guest, first = _hosted_guest(doc_app, monkeypatch)
     second = _another_sign_in(guest)
     visitors = {"first": first.token, "second": second.token}
-    example = _shared_example(guest, lambda candidate: len({
+    example = _shared_example(lambda candidate: len({
         owner_of(visitor_copies.copy_id(token, candidate)) for token in visitors.values()
     }) == 2)
     copies = {name: visitor_copies.copy_id(token, example) for name, token in visitors.items()}
@@ -373,7 +374,7 @@ def test_two_guests_copies_of_one_example_belong_where_their_own_ids_name(doc_ap
     for name, own in copies.items():
         as_process(monkeypatch, owner_of(own))
         assert _code(docs.live(GUEST_KEY, own)["dataflow"]) == f"# the {name} visitor's\nx = 1\n", name
-    assert _code(docs.read(GUEST_KEY, example)["dataflow"]) == "x = 1\n", "a guest's change reached the example"
+    assert _code(docs.read(curios_key(), example)["dataflow"]) == "x = 1\n", "a guest's change reached the example"
 
 
 def test_a_guests_new_dataflow_belongs_where_its_own_id_names(doc_app, monkeypatch):

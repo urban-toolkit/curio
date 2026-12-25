@@ -24,6 +24,7 @@ from utk_curio.backend.app.discovery.application.tile_rules import REFUSED, Answ
 from utk_curio.backend.app.execution import run_tiles, tile_words
 from utk_curio.backend.app.execution.tile_words import Count
 from utk_curio.backend.tests._support import tile_runs
+from utk_curio.backend.tests._support.curio_account import signed_in_as_curio
 from utk_curio.backend.tests._support.tile_runs import asked_for, code_of, names_of, photo_of, stored
 from utk_curio.backend.tests.test_agents.test_dataflow_try import (  # noqa: F401 - app and people are fixtures
     CODE,
@@ -170,18 +171,19 @@ def test_a_hosted_guests_run_is_counted_by_their_address_and_adds_its_tiles_to_n
     client, guest, source, sandbox, calls, builder, monkeypatch, how,
 ):
     """Even of a photo they added themselves, to the store every hosted guest
-    shares."""
+    shares, on an example, which Curio's account owns."""
     from utk_curio.backend import config
     from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.tests.test_agents.test_routes_proposals import TestNodeCreate
+    from utk_curio.backend.tests.test_agents.test_verified_rounds import TEMPLATES
 
     with visitor_copies.serving(GUESTS_TOKEN):
         photo = tile_runs.add_photo(guest, source)["id"]
     tiles = tile_runs.tiles_of(source)
     code = code_of(photo, tiles)
-    with monkeypatch.context() as as_shipped:
-        # An example is saved with sign-in off, by the one local account.
-        as_shipped.setattr(config, "CURIO_NO_AUTH", True)
-        example = _under_an_agent(client, guest, GUESTS_TOKEN, code)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    example = _under_an_agent(client, *signed_in_as_curio(), code)
+    TestNodeCreate()._write_builtin_package(tile_runs.key_of(guest), templates=TEMPLATES)
     before = _used(guest)
 
     said = _asked(client, GUESTS_TOKEN, example, how, address=ADDRESS)
