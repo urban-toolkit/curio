@@ -137,8 +137,9 @@ def test_a_reset_makes_curios_dataflows_again_after_a_test_signed_in_as_curio(cl
     changed, deleted = sorted(_shipped())[:2]
     headers = {"Authorization": f"Bearer {token}"}
     empty = {"dataflow": {"name": "Emptied", "nodes": [], "edges": []}}
-    assert client.put(f"/api/projects/{changed}", json={"name": "Emptied", "spec": empty}, headers=headers).status_code == 200
-    assert client.delete(f"/api/projects/{deleted}", headers=headers).status_code == 204
+    emptied = client.put(f"/api/projects/{changed}", json={"name": "Emptied", "spec": empty}, headers=headers)
+    gone = client.delete(f"/api/projects/{deleted}", headers=headers)
+    assert (emptied.status_code, gone.status_code) == (200, 204)
     stand_in = curios_dataflow(client, {"name": "A test's", "spec": empty, "outputs": []})
 
     _reset(client)

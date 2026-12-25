@@ -114,7 +114,8 @@ def test_two_accounts_copies_of_one_of_curios_are_each_their_own(client, people,
         copies[name] = copied.get_json()["id"]
 
     assert len({project_id, *copies.values()}) == 3
-    assert client.delete(f"/api/projects/{copies['alice']}", headers=auth_headers(people.tokens["alice"])).status_code == 204
+    deleted = client.delete(f"/api/projects/{copies['alice']}", headers=auth_headers(people.tokens["alice"]))
+    assert deleted.status_code == 204
     assert _opens(client, people.tokens["bob"], copies["bob"]) == (made, [])
     assert storage.read_spec(str(people.bob.id), copies["bob"]) is not None
     assert client.get(f"/api/projects/{copies['bob']}", headers=auth_headers(people.tokens["alice"])).status_code == 404

@@ -292,8 +292,8 @@ def test_duplicate_copies_one_of_curios_into_the_account_and_no_other_accounts(c
     # It is theirs to change and delete, and Curio's is as it was.
     renamed = client.put(f"/api/projects/{copy['id']}", json={"name": "Mine"}, headers=_auth(token))
     assert renamed.status_code == 200 and renamed.get_json()["owner"] == "you"
-    assert client.delete(f"/api/projects/{copy['id']}", headers=_auth(token)).status_code == 204
-    assert storage.read_spec(curios_key(), curios) == before
+    deleted = client.delete(f"/api/projects/{copy['id']}", headers=_auth(token))
+    assert deleted.status_code == 204 and storage.read_spec(curios_key(), curios) == before
     # Another account's is copied by File > Save a copy, from its link.
     assert client.post(f"/api/projects/{bobs}/duplicate", headers=_auth(token)).status_code == 404
 
@@ -473,5 +473,5 @@ def test_the_copies_an_account_was_given_before_are_its_own_and_can_be_deleted(c
 
     row = next(row for row in _gallery(client, token) if row["id"] == given)
     assert (row["owner"], row["categories"]["source"]) == ("you", None)
-    assert client.delete(f"/api/projects/{given}", headers=_auth(token)).status_code == 204
-    assert {row["owner"] for row in _gallery(client, token)} == {"curio"}
+    deleted = client.delete(f"/api/projects/{given}", headers=_auth(token))
+    assert deleted.status_code == 204 and {row["owner"] for row in _gallery(client, token)} == {"curio"}
