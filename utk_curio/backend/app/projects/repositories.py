@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional, Set
 
 from utk_curio.backend.extensions import db, retry_on_write_conflict
 from utk_curio.backend.app.collaboration import placement
@@ -35,6 +35,11 @@ def names_for_user(user_id: int) -> Dict[str, str]:
     """The name of each of the account's dataflows, by its id."""
     rows = db.session.query(Project.id, Project.name).filter(Project.user_id == user_id)
     return {row.id: row.name for row in rows}
+
+
+def existing(project_ids: Iterable[str]) -> Set[str]:
+    """Those of *project_ids* that are dataflows now, whoever's."""
+    return {row.id for row in db.session.query(Project.id).filter(Project.id.in_(list(project_ids)))}
 
 
 def list_with_curios(user_id: int, curio_id: Optional[int], sort: str = "last_opened") -> List[Project]:

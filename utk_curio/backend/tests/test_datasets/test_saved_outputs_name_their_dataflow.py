@@ -6,10 +6,12 @@ listing says of each output one of the caller's own dataflows saved which one
 (``fromDataflow``): by the name that dataflow has now, or, once it was deleted,
 by the one it had. The search finds an output by it. It says nothing of a
 dataset another account published, before the caller adds it and after, nor of
-one an editor reads from the owner's store.
+one an editor reads from the owner's store, nor of one copied from another
+account, whose record leaves that account's dataflow out.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 
 import pandas as pd
@@ -127,6 +129,54 @@ def test_an_editor_is_not_told_the_owners_other_dataflow(client, user_and_token,
 
     assert _said(client, token, dataflowId=shared, includeHub="false")[output]["id"] == project
     assert _said(client, bob, dataflowId=shared, includeHub="false")[output] is None
+
+
+def test_a_dataset_that_a_copy_of_a_dataflow_brings_names_none_of_the_other_accounts(client, user_and_token, bob):
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest, write_manifest
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+    from utk_curio.backend.app.datasets.repositories import index
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.app.users.models import User
+
+    _, token = user_and_token
+    private, output = _saved_by(client, token, "The owner's own notes")
+    shared, _ = _saved_by(client, token, "West Loop review")
+    _asked(client, "POST", f"/api/dataflows/{shared}/datasets/install", token, {"datasetId": output})
+    # Bob, who has the link, saves a copy: the dataset it lists comes along.
+    spec = _asked(client, "GET", f"/api/projects/{shared}/shared", bob)["spec"]
+    copy = _asked(client, "POST", "/api/projects", bob, {
+        "name": "West Loop review (copy)", "spec": spec, "copy_of": shared, "outputs": [],
+    })["id"]
+
+    def bob_is_told_nothing():
+        assert _said(client, bob)[output] is None
+        assert _said(client, bob, dataflowId=copy, includeHub="false")[output] is None
+        assert output not in _said(client, bob, q="own notes")
+
+    bob_is_told_nothing()
+    key = _user_dir_key(User.query.filter_by(username="bob").one())
+    folder = dataset_dir(key, f"{output}@1")
+    record = load_dataset_manifest(folder)
+    assert (record.producer_node_id, record.producer_dataflow_id, record.producer_dataflow_name) == (NODE, None, None)
+    # Nor by the record of a copy made before, which held the dataflow.
+    write_manifest(
+        dataclasses.replace(record, producer_dataflow_id=private, producer_dataflow_name="The owner's own notes"), folder,
+    )
+    index.safe_upsert_from_dir(key, folder)
+    bob_is_told_nothing()
+
+
+def test_an_editors_dataset_the_owner_adds_names_none_of_the_editors_dataflows(client, user_and_token, bob):
+    _, token = user_and_token
+    shared, _ = _saved_by(client, token, "West Loop review")
+    _asked(client, "POST", f"/api/projects/{shared}/editors", token, {"username": "bob"})
+    drafts, output = _saved_by(client, bob, "Bob's drafts")
+    requests = f"/api/dataflows/{shared}/datasets/requests"
+    request = _asked(client, "POST", requests, bob, {"datasetId": output})["request"]
+    _asked(client, "POST", f"{requests}/{request['proposalId']}/apply", token)
+
+    assert _said(client, token)[output] is None
+    assert _said(client, bob)[output] == {"id": drafts, "name": "Bob's drafts", "deleted": False}
 
 
 def test_a_hosted_guests_copy_which_is_no_row_is_not_said_deleted(client, db, monkeypatch):

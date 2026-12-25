@@ -454,7 +454,8 @@ class CatalogListing:
         holds the one it had as it was saved. An output outlives its dataflow,
         so one whose dataflow was deleted says so, by the name in its record. A
         dataset that an account published says nothing of its dataflow,
-        whoever holds a copy of it."""
+        whoever holds a copy of it, and neither does a copy of an output that
+        another account's dataflow saved."""
         made = [item for item in items if item.get("producerDataflowId")]
         if self.user is None or not made:
             return
@@ -463,16 +464,18 @@ class CatalogListing:
         from utk_curio.backend.app.projects import visitor_copies
 
         names = projects_repo.names_for_user(self.user.id)
-        # Read once, and only when a dataflow is none of the caller's now.
-        rows: dict[str, Any] | None = None
+        # Those that are none of the caller's now: deleted, or another
+        # account's, which copies made before ``editor_requests._copy`` left
+        # it out still name.
+        unknown = {item["producerDataflowId"] for item in made} - names.keys()
+        others = projects_repo.existing(unknown) if unknown else set()
+        rows = index_repo.safe_sync_rows_by_dir(self._paths._user_key()) if unknown else {}
         for item in made:
             dataflow_id = item["producerDataflowId"]
             name, deleted = names.get(dataflow_id), False
             if name is None:
-                if rows is None:
-                    rows = index_repo.safe_sync_rows_by_dir(self._paths._user_key())
                 row = rows.get(item.get("dirName"))
-                if row is None or row.publisher != OWN_PUBLISHER:
+                if dataflow_id in others or row is None or row.publisher != OWN_PUBLISHER:
                     continue
                 # A hosted guest's copy of a dataflow is no row, deleted or not.
                 name, deleted = item.get("producerDataflowName"), not visitor_copies.a_visitors(dataflow_id)
