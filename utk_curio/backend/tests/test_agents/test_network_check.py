@@ -311,9 +311,10 @@ def test_edits_that_no_map_shows_are_checked_and_said_to_be_shown_by_none(app, c
 
 def test_an_edit_counts_before_any_run(app, client, flow):
     """alice drew s1 on to s2 in the Map Editor and ran nothing since: s1 no
-    longer stops short, and now ends on s2 where s2 has no corner. An edit of
-    a line that is no longer there is counted, as a run skips it, and one
-    switched off is not."""
+    longer stops short, and now ends on s2 where s2 has no corner, which the
+    place says as a fix of it does: s2 is its ``to``. An edit of a line that is
+    no longer there is counted, as a run skips it, and one switched off is
+    not."""
     mine = _played(client, flow)
     assert _checked(app, flow, {"nodeId": "map"})[1]["counts"] == ONE_END
 
@@ -324,6 +325,9 @@ def test_an_edit_counts_before_any_run(app, client, flow):
     answer, card = _checked(app, flow, {"nodeId": "map"})
 
     assert card["counts"] == {**ONE_END, "end": 0, "touch": 1}
+    [place] = answer["problems"]
+    assert {name: value for name, value in place.items() if name != "at"} == {
+        "n": 1, "kind": "touch", "to": "s2", "lines": ["s1"], "count": 1}
     assert answer["summary"] == (
         "At a tolerance of 3 m, the check found 1 problem in 2 of the 4 lines (ends on a line with no corner there: 1). "
         "Checked on the dataflow's last results, with the edits switched on in Mend the walks (2). A run skips 1 of those "
@@ -528,9 +532,10 @@ def test_a_name_that_fits_two_layers_of_one_input_checks_neither(app, client, fl
         assert (answer["layer"], card["lines"]) == (layer, lines)
 
 
-def _two_networks(client, flow, *, edited, titles=("First walks", "Second walks")) -> None:
+def _two_networks(client, flow, *, edited, titles=("First walks", "Second walks"), ran=("walks", "more")) -> None:
     """A map of two views, one of each of two nodes' sidewalks, those of the
-    circles in *edited* below a Map Editor each. The second has three lines."""
+    circles in *edited* below a Map Editor each. The second has three lines.
+    *ran* are those of the two nodes that ran."""
     views = [{"id": place, "layerRefs": [{"dataRef": f"input_{n}", "title": title, "selectFields": ["segment_id"]}]}
              for n, (place, title) in enumerate(zip(("left", "right"), titles))]
     nodes = [{"id": "more", "type": CODE, "title": "More sidewalks", "content": _content("more")},
@@ -543,8 +548,22 @@ def _two_networks(client, flow, *, edited, titles=("First walks", "Second walks"
             source = f"edits{n}"
         edges.append((source, "both", "in" if n == 0 else f"in_{n}"))
     _join(flow, *nodes, edges=edges)
-    _played(client, flow)
-    _played(client, flow, _walks(STREETS[:3]), node="more")
+    for node, lines in (("walks", STREETS), ("more", STREETS[:3])):
+        if node in ran:
+            _played(client, flow, _walks(lines), node=node)
+
+
+def _one_name_twice(client, flow) -> None:
+    """Those two networks, each below a Map Editor that holds an edit, whose
+    tables give themselves one name. No line of the first stops short."""
+    noted = {"op": "set", "ids": ["s0"], "column": "note", "value": "seen"}
+    _two_networks(client, flow, edited=(0, 1), ran=())
+    _join(flow, content={node: editor_code(noted, key="segment_id") for node in ("edits0", "edits1")})
+    sound = [[(0, 0), (100, 0), (200, 0)], [(100, 0), (100, 100)], [(0, 100), (100, 100), (200, 100)]]
+    for node, lines in (("walks", sound), ("more", STREETS[:3])):
+        table = _walks(lines)
+        table.__dict__["metadata"] = {"name": "sidewalks", "layerType": "polylines"}
+        _played(client, flow, table, node=node)
 
 
 def test_a_map_of_two_map_editors_asks_for_the_layer_or_the_map_editor(app, client, flow):
@@ -656,6 +675,34 @@ def test_a_call_the_model_can_fix_is_refused_saying_what_to_give(app, client, fl
     _played(client, flow)
 
     assert _check(app, flow, params) == ("refused", _message(message_id, **named), [])
+
+
+@pytest.mark.parametrize("edited, ran", [((0,), ("walks",)), ((0, 1), ("more",)), ((0, 1), ())],
+                         ids=["the-maps-own-input-never-ran", "the-first-map-editors-input-never-ran", "nothing-ran"])
+def test_a_name_the_map_gives_no_layer_is_told_those_it_gives_whatever_never_ran(app, client, flow, edited, ran):
+    """An agent that wrote ``Input_0`` for ``input_0`` was told that the server
+    holds no output of what feeds the map, and to have its nodes run. What
+    never ran is still told for a layer that it brings."""
+    _two_networks(client, flow, edited=edited, ran=ran)
+
+    assert _check(app, flow, {"nodeId": "both", "layer": "Input_0"}) == ("refused", _message(
+        "network.no-such-layer", node="Both networks", layer="Input_0", layers="'First walks', 'Second walks'"), [])
+    if "walks" not in ran:
+        assert _check(app, flow, {"nodeId": "both", "layer": "First walks"}) == (
+            "error", _message("network.no-input", node="Edits 0", above="Sidewalks"), [])
+    if edited == (0,):
+        assert _check(app, flow, {"nodeId": "both", "layer": "Second walks"}) == (
+            "error", _message("network.no-input", node="Both networks", above="Edits 0, More sidewalks"), [])
+
+
+def test_a_layer_called_by_a_name_of_its_own_is_refused_for_what_is_wrong_with_it(app, client, flow):
+    """The map's document knows neither table by the name it gives itself, and
+    both give the same one: the call means the first, whose reason is told."""
+    _one_name_twice(client, flow)
+
+    assert _checked(app, flow, {"nodeId": "both", "layer": "sidewalks"})[0]["editor"]["nodeId"] == "edits0"
+    assert _check(app, flow, {"nodeId": "both", "layer": "sidewalks", "key": "nope"}) == ("refused", _message(
+        "network.no-key-column", key="nope", columns=_message("network.columns-that-do", columns="segment_id")), [])
 
 
 @pytest.mark.parametrize("columns, params, message_id, named", [
@@ -903,9 +950,8 @@ def test_the_evaluations_walks_hold_the_problems_its_golden_answer_names(app, cl
     answer, card = _checked(app, flow, {"nodeId": "walks-map"})
     lines: set = set()
     for problem in answer["problems"]:
-        lines |= {problem["line"], *problem.get("lines", [])}
-        if problem["kind"] in ("end", "crossing", "duplicate"):
-            lines.add(problem["to"])
+        lines |= {*problem.get("lines", []), *(problem[name] for name in ("line", "to") if name in problem and (
+            problem["kind"], name) != ("part", "to"))}
     [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
     assert selected == {"nodeId": "walks-map", "layer": answer["layer"], "problems": {"tolerance": answer["tolerance"]}}
     [map_node] = golden.changes["changed"]["nodes"]["changed"]

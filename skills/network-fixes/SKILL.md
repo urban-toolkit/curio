@@ -63,7 +63,7 @@ Make one call with kinds, the keys of the kinds asked for: Curio mends every pla
 
 1. An end that stops short: `snap`. The end moves onto the other line, to its nearest corner within the tolerance, else to the nearest place on it, which becomes a corner.
 2. A crossing with no shared corner: `split`. One split cuts the two lines at every place they cross. The parts past the first are new lines, each with the whole line's values, its length among them, so a sum of lengths counts the line once for each part.
-3. An end on a line with no corner there: `snap` with to alone, set to the check's line, the one the others end on. That line gets a corner at each end on it, and nothing moves.
+3. An end on a line with no corner there: `snap` with to alone, set to the check's to, the line the others end on. That line gets a corner at each end on it, and nothing moves.
 4. A line drawn twice: `remove`.
 5. A part cut off from the rest: `join`, when the piece between the two lines is missing, or `remove` with line and shorterThan, a little over the part's length, when the part is a mistake. Where nothing tells which, leave it and ask the user.
 

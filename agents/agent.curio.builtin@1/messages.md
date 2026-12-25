@@ -431,7 +431,7 @@ the dashboard changed as you gave it, for everyone in the dataflow; the user can
 
 ## change.network-fixed
 
-{summary}, labelled {by} in its list, for everyone in the dataflow; each can be undone from this chat, or all at once: {titles}. Before this change, {before}; after it, {after}. {more}The maps {editor} feeds draw the fixes already. The other nodes below it take them at its next run, or with Commit edits on it.
+{summary}, labelled {by} in its list, for everyone in the dataflow; each can be undone from this chat, or all at once: {titles}. Before this change, {before}; after it, {after}.{more}
 
 ## change.network-saved
 
@@ -2903,6 +2903,10 @@ not run: {node} draws the edits of several {{template.label:curio.builtin/edit-f
 
 not run: {node} draws several layers. Give layer, the one of lines you mean, of {layers}.
 
+## network.no-such-layer
+
+not run: no layer of {node} is named {layer}. Give layer, the one of lines you mean, of {layers}.
+
 ## network.no-layer
 
 not run: {node} draws no layer of lines named {layer}. Its layers of lines are {layers}.
@@ -3365,7 +3369,15 @@ Cut off from the rest: {parts}, where there were {before}, since the fixes joine
 
 ## network-fix.landed
 
-Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once. The maps {editor} feeds draw them already. The other nodes below it take them at its next run, or with Commit edits on it.
+Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once.
+
+## network-fix.drawn-already
+
+The fixes are drawn already in {nodes}.
+
+## network-fix.at-the-next-run
+
+{nodes} will take them at the next run of {editor}, or with Commit edits on it.
 
 ## network-fix.go-on
 

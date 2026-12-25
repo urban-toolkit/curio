@@ -89,12 +89,13 @@ def _lines(problems) -> list[str]:
 
 
 def _ways(problem) -> list[dict]:
-    """The fixes the skill gives *problem*, one of a check's, by its own ids."""
-    line, to = problem["line"], problem.get("to")
+    """The fixes the skill gives *problem*, one of a check's as the agent reads
+    it, by its own ids."""
+    line, to = problem.get("line"), problem.get("to")
     return {
         "end": lambda: [{"fix": "snap", "line": line, "to": to}],
         "crossing": lambda: [{"fix": "split", "line": line, "to": to}],
-        "touch": lambda: [{"fix": "snap", "to": line}],
+        "touch": lambda: [{"fix": "snap", "to": to}],
         "duplicate": lambda: [{"fix": "remove", "line": line, "to": to}],
         "part": lambda: [{"fix": "join", "line": line, "to": to},
                          {"fix": "remove", "line": line, "shorterThan": problem["length"] + 1}],
@@ -106,15 +107,17 @@ def _ways(problem) -> list[dict]:
 def test_the_fix_the_skill_gives_each_kind_takes_its_problem_away(tmp_path):
     """And no other problem comes of it. The kinds have one set of names, in
     one order, in the section that tells them and in the one that mends them."""
+    from utk_curio.backend.app.agents.domain import networks
+
     kinds = re.findall(r"^\d\. ([^(:]+) \(`(\w+)`\): ", _section("The five kinds of problem"), re.M)
     mends = re.findall(r"^\d\. ([^:]+): (.+)$", _section("Mending with network.fix"), re.M)
     assert [name for name, _said in mends] == [name for name, _kind in kinds]
     said = {kind: words for (_name, kind), (_same, words) in zip(kinds, mends)}
-    assert "`snap` with to alone, set to the check's line" in said["touch"]
+    assert "`snap` with to alone, set to the check's to, the line the others end on" in said["touch"]
     assert "`remove` with line and shorterThan" in said["part"]
 
     walks = _walks(_case(4)[1])
-    problems = _checked(tmp_path, walks)["problems"]
+    problems = [networks.listed(problem) for problem in _checked(tmp_path, walks)["problems"]]
     assert {problem["kind"] for problem in problems} == set(said)
     for problem in problems:
         kind, ways = problem["kind"], _ways(problem)
@@ -210,7 +213,7 @@ def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the
 
     status, answer = _answered(tmp_path, _walks(case), fix={"by": FIXER, "kinds": ["end", "touch"]})
     assert status == 200, answer
-    told = network_fixes.by_kinds(answer, ["end", "touch"], 5, "Walks, mended", [], [])
+    told = network_fixes.by_kinds(answer, ["end", "touch"], 5, "Walks, mended", [], [], [])
     assert ("Problems of other sorts that the check finds now: crossings with no shared corner: 2, lines drawn twice: 1. Cut off "
             "from the rest, as before: 1 part.") in told["summary"]
     assert ("In the answer to kinds, summary is written for the user: tell them all of it, its numbers as they stand. next, what "
@@ -242,9 +245,10 @@ def test_no_text_speaks_of_a_gap_or_a_touch_and_the_prompts_it_suggests_keep_the
     texts = _texts()
     assert [where for where, text in texts.items() if re.search(r"\bgaps?\b|\ba touch\b|\btouches\b", text)] == []
     for tool in ("network.check", "network.check, native"):
+        assert "touch, lines end on to; " in texts[tool]
         assert "part, lines cut off, metres from to" in texts[tool]
     for tool in ("network.fix", "network.fix, native"):
-        assert "to, the check's line that others end on, gets a corner at each end that lies on it" in texts[tool]
+        assert "to, the line that others end on, gets a corner at each end that lies on it" in texts[tool]
     [answering] = [part for part in texts["the instruction"].split("\n## ") if part.startswith("Answering\n")]
     assert "the kinds of problem by the names the skill gives them" in answering
     assert "nodeId or touch. Word the prompts you suggest the same way." in answering
@@ -310,11 +314,11 @@ def test_an_agent_can_tell_its_user_the_answer_of_a_call_by_kinds_as_it_stands()
     is in the call's words, and so apart from it."""
     from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import checks
-    from utk_curio.backend.tests.test_agents.test_network_fix import ANSWERS, LANDED
+    from utk_curio.backend.tests.test_agents.test_network_fix import ANSWERS, LANDED, MORE_SEEN
 
     words = [check for check in _case(4)[1].checks if check.kind == "reply"]
     so_far = network_fixes.so_far([(kind, 2, 1, 1) for kind in network_fixes.KINDS], "Walks")
-    sentences = [LANDED, so_far, *(sentence for case in ANSWERS for sentence in case.values[-1])]
+    sentences = [LANDED, *MORE_SEEN, so_far, *(sentence for case in ANSWERS for sentence in case.values[-1])]
     assert words and [sentence for sentence in sentences if CALLS_WORDS.search(sentence) or not all(
         checks.passes(check, checks.RunRecord(reply=sentence)) for check in words)] == []
     now = [case.values[-2] for case in ANSWERS if case.values[-2]]
@@ -370,7 +374,9 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
 
     assert to_the_centimetre(written["settings"]) == to_the_centimetre(made)
 
-    told = network_fixes.by_kinds(answer, call["kinds"], len(edits), "Walks, mended", [], call["left"])
+    # Walks map is the one node below Walks, mended there.
+    seen = network_fixes.seen_in("Walks, mended", ["Walks map"], [])
+    told = network_fixes.by_kinds(answer, call["kinds"], len(edits), "Walks, mended", [], call["left"], seen)
     assert (golden.reply.partition("\n\n")[0], list(told)) == (told["summary"], ["summary", "left"])
     after = _checked(tmp_path, walks, written["settings"])
     assert len(call["left"]) == len(after["problems"])
