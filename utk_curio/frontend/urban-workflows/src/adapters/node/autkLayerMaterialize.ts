@@ -19,6 +19,7 @@ import { closeAutkDb, newAutkDb, whileItsWorkerLives } from './autkDbClose';
 import { autkKeyProblem } from '../../contracts/autkGrammar';
 import { autkTableName } from '../../utils/autkInput';
 import { framesFromPayload } from '../../utils/grammarInput';
+import { keepRun } from '../../utils/nodeRunRequest';
 import { decodeRasterEnvelope } from '../../utils/raster/rasterWire';
 import {
     GRAMMAR_RASTER_SOURCES,
@@ -93,12 +94,14 @@ function joinFailureMessage(errors: string[]): string {
 // tables of it (sectionInputTables), which its code finds in what the sandbox
 // gives the run; no circles are named, so the sandbox gives each input under
 // its place among the node's inputs, `input_0`, `input_1`, ..., the names the
-// node reads them by. Else it is '', and the sandbox loads no input.
+// node reads them by. Else it is '', and the sandbox loads no input. With
+// *told*, the request says what it loads too.
 function runDataInBackendOnce(
     jsInterpreter: JavaScriptInterpreter,
     code: string,
     nodeId: string,
     input: any,
+    told?: LoadTold,
 ): Promise<{ path: string; dataType: string }> {
     return new Promise((resolve, reject) => {
         jsInterpreter.interpretCode(
@@ -113,13 +116,21 @@ function runDataInBackendOnce(
                 }
                 resolve(json.output);
             },
-            NodeType.AUTK_GRAMMAR,
+            told?.nodeType ?? NodeType.AUTK_GRAMMAR,
             nodeId,
             '',              // workflow_name (best-effort)
             () => {},        // nodeExecProv: a part of the node's run, which applyGrammar lists once
+            told?.dataflowId, false, undefined, undefined, undefined, false, told?.document,
         );
     });
 }
+
+/**
+ * What a loader's request says on a canvas someone only watches: the dataflow,
+ * the node's own type, and its document as it ran, which the server compiles
+ * itself. It answers with the node's stored result while nothing changed.
+ */
+export type LoadTold = { dataflowId: string; nodeType: string; document: string };
 
 // The authored OSM/PBF (and other file) sources are local and deterministic, so
 // a failed attempt is a transient hiccup — sandbox cold-start, a dropped /file/
@@ -134,12 +145,13 @@ export async function runDataInBackend(
     code: string,
     nodeId: string,
     input: any = '',
+    told?: LoadTold,
     attempts = 2,
 ): Promise<{ path: string; dataType: string }> {
     let lastErr: any;
     for (let attempt = 1; attempt <= attempts; attempt++) {
         try {
-            return await runDataInBackendOnce(jsInterpreter, code, nodeId, input);
+            return await runDataInBackendOnce(jsInterpreter, code, nodeId, input, told);
         } catch (e: any) {
             lastErr = e;
             if (attempt < attempts) {
@@ -591,8 +603,9 @@ function persistLayersToBackend(
     });
 }
 
-/** The step a node ran in the browser, and the saved dataflow it ran in. */
-export type RanStep = { dataflowId: string; step: BrowserStep };
+/** The step a node ran in the browser, and the saved dataflow it ran in, which
+ *  keeps nothing of it on a canvas someone only watches (*watched*). */
+export type RanStep = { dataflowId: string; step: BrowserStep; watched?: boolean };
 
 /**
  * A hand-on a node kept in the sandbox: a digest of what it kept, the
@@ -630,7 +643,9 @@ function digestOf(text: string): string {
 // layers, in a saved dataflow (persistLayersToBackend). A dataflow lets go of
 // what it keeps, after its days or with its dataset, and a copy of it keeps
 // its own: so the backend is asked for that reference each time, and when it
-// has it no longer, the rows are sent again.
+// has it no longer, the rows are sent again. One that is only watched keeps
+// none of it: the reference goes on with no request, and the tab's runs name
+// the step that makes it now (utils/nodeRunRequest `keepRun`).
 export async function toPoolOutput(
     layers: AutkLayer[],
     jsInterpreter: JavaScriptInterpreter | undefined,
@@ -644,16 +659,17 @@ export async function toPoolOutput(
         const literal = JSON.stringify(wrapper);
         const digest = stored ? digestOf(literal) : '';
         const hold = (output: StoredHandOn['output']) => {
-            if (stored) stored.current = { digest, output, kept: !!ran };
+            if (stored) stored.current = { digest, output, kept: !!ran && !ran.watched };
             return output;
         };
         const last = stored?.current?.digest === digest ? stored.current : null;
-        if (last && ran) {
+        if (last && ran && !ran.watched) {
             const again = { ...ran, step: { ...ran.step, storedAs: last.output.path } };
             const has = await persistLayersToBackend(jsInterpreter, '', nodeId, again).catch(() => null);
             // The object it handed on before, so the nodes below read nothing again.
             if (has) return hold(has.path === last.output.path ? last.output : has);
         } else if (last && !last.kept) {
+            if (ran) keepRun('javascript', { nodeType: NodeType.AUTK_GRAMMAR, input: '', resultOf: ran.step }, nodeId, last.output.path);
             return last.output;
         }
         try {

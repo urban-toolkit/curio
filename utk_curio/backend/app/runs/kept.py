@@ -856,11 +856,15 @@ def kept_reply(project_id: str, key: str, private_to: Optional[str] = None, *, n
     of a link reader's runs, unless it is asked to run again
     (``runs/service.py``, ``execution/node_exec.py``). *made_from* and *touch*
     are :func:`_kept_entry`'s. None when no such output is kept."""
+    entry = _kept_entry(project_id, key, private_to, node_id=node_id, made_from=made_from, touch=touch)
+    return None if entry is None else reply_of(entry)
+
+
+def reply_of(entry) -> dict:
+    """The reply of a step that answers with the kept output *entry*
+    (:func:`kept_reply`)."""
     from utk_curio.backend.app.runs.service import _iso
 
-    entry = _kept_entry(project_id, key, private_to, node_id=node_id, made_from=made_from, touch=touch)
-    if entry is None:
-        return None
     return {
         "stdout": [], "stderr": "",
         "output": json.loads(entry.output), "artifactIds": json.loads(entry.artifact_ids or "[]"),

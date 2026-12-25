@@ -119,7 +119,23 @@ A Python node that calls a key-gated API reads the key by name, never as a liter
 
 On a dataflow you edit at its owner's invitation ([COLLABORATION.md](COLLABORATION.md#who-edits-owner-editors-and-watchers)), a run of yours of a node of a package the owner added to the dataflow, from your tab, on the server or one its agents make, takes the package's Python modules from the owner's copy, as the owner's runs do. A node of any other package runs with your own copy. Nothing is added to your account, and the owner's packages stay the owner's to publish, export and remove.
 
-Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy, and so does the canvas of anyone who watches it. A watcher's node of such a package has no run button, unless it is a chart, a map, a Simple View or a Data Pool, which draws its input there as the built-in one does. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish), and a node you drag from it opens with the package's code and widgets. The drawer lists the dataflow's packages under **In project** without **Remove from project**, which is the owner's, and a row there says when neither the owner nor the shared catalog has a package. A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
+Your canvas of such a dataflow draws the nodes of a package the owner added to it that you do not have from the owner's copy. Your palette lists that package too, without the buttons that act on your own copy (details, export, metadata, publish), and a node you drag from it opens with the package's code and widgets. The drawer lists the dataflow's packages under **In project** without **Remove from project**, which is the owner's, and a row there says when neither the owner nor the shared catalog has a package. A node whose package runs code on the server calls the owner's copy of it. Under fork isolation your runs also import the Python libraries the owner installed, after your own, so a library you installed yourself comes first.
+
+### On a dataflow you only watch
+
+When you have only a dataflow's link, its canvas draws the nodes of a package the owner added to it that you do not have from the owner's copy too. That copy never runs for you, and none of its code reaches you:
+
+- A chart, a map, a Simple View or a Data Pool draws its input as the built-in one does.
+- On a node with code, **Run this node** shows the node's stored result while nothing that made it changed, after an update of Curio too. The node's output panel says when the result was made. **Save output dataset** adds nothing to your Data Catalog.
+- When the node's code or something above it changed, or no result is stored, its header reads **Needs a package**. Its last result stays, grayed, and the node says which package it needs and how to get it.
+
+How to get the package:
+
+- When the shared catalog has it, add it on the Node Catalog page, or on the Model Catalog page for a model's, which a button in the node opens in a new tab. Then run the node again: it runs with your own copy.
+- When only the owner has it, ask them to invite you to edit the dataflow, or to export the package for you to import.
+- As a guest on a hosted deployment, sign in with an account to add it.
+
+A run leaves out the nodes below one that needs a package. Each reads **Not run** and names the node above it that needs the package. The other nodes run. A node whose package runs code on the server has no stored result, so it always needs its package.
 
 ### Functions a node can call
 

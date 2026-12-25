@@ -19,6 +19,8 @@ The dataflow of every kind and its page are
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
@@ -47,9 +49,12 @@ from utk_curio.backend.tests.test_runs.test_picked_dataset_runs import (  # noqa
 from utk_curio.backend.tests.test_runs.test_reopen_shows_last_results import AROUND, PASSES, _drew, _gpu, _play
 from utk_curio.backend.tests.test_runs.test_results_in_account_folders import SEEN, _value
 from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa: F401 - people and saved are fixtures
+    AUTARK,
     CHAIN,
+    ROADS,
     _chain,
     _kept,
+    _load,
     _node,
     _open,
     _spec,
@@ -144,6 +149,25 @@ def test_a_node_whose_dataset_an_input_picks_is_curios_with_the_dataset_it_picks
               content=f'# node load\ndata = curio_load_data("{CHOICES[camera]}")\nreturn data')
         assert _whose(picking, "load") == {"load": whose}, camera
     assert {entry.node_id for entry in _kept(project_id)} == {"settings", "load"}
+
+
+def test_an_autark_loader_the_page_compiled_is_kept_with_the_servers_code(client, local, sandbox):  # noqa: F811
+    """The page compiles its document with a bundle of its own, to a text no
+    run of Curio's own posts: kept under that one, it would open out of date."""
+    from utk_curio.common.autk_data_compiler import compile_data_spec
+
+    document = json.dumps(ROADS)
+    project_id = _curios(client, [{"id": "a", "type": AUTARK, "content": document}])
+
+    # The same document laid out otherwise loads the same.
+    asked = document, json.dumps(ROADS, indent=2)
+    made = [_load(client, local, project_id, text)["output"]["path"] for text in asked]
+
+    assert len(sandbox.sent()) == 1
+    [body] = sandbox.bodies.values()
+    assert (body["user_key"], body["code"]) == (curios_key(), compile_data_spec(document))
+    opened = client.get(f"/api/projects/{project_id}/shared", query_string={"results": "last"}).get_json()["outputs"]
+    assert [(each["filename"], bool(each.get("stale"))) for each in opened] == [(made[0], False)] and made[0] == made[1]
 
 
 def test_a_node_that_reads_a_saved_key_runs_with_the_local_users_own(client, local, sandbox):  # noqa: F811

@@ -110,6 +110,7 @@ import { useAutkGrammarBehavior, type AutkBehaviorOptions } from '../../../adapt
 import { rasterEnvelope } from '../../../adapters/node/autkDataCompile';
 import { askPage, forgetPageSteps } from '../../../services/runs/dashboardRunSteps';
 import { autkSourcesFrom, readAutkInput } from '../../../utils/autkInput';
+import { runsAbove } from '../../../utils/nodeRunRequest';
 import { markSelectionEcho } from '../../../utils/selectionEcho';
 import {
   drawnExports,
@@ -439,6 +440,25 @@ describe("in a saved dataflow, what a node hands on is kept as its last result",
     const [first, ...later] = node.handedOn();
     expect(first).toEqual({ path: 'art-1', dataType: 'dict' });
     expect(later.map((handed) => handed === first)).toEqual([true, true]);
+  });
+
+  test('on a watched canvas they go on again with no request, and the tab tells of the step that makes them now', async () => {
+    const { sent, jsInterpreter } = sandbox();
+    const node = mountNode('node', { input: ONE_LAYER, jsInterpreter, options: { dataflowId: 'flow-1', watched: true } });
+    await node.run(MAP);
+    const [first] = node.handedOn();
+
+    const told: unknown[] = [];
+    for (const document of [COLORED, MAP]) {
+      await node.run(document);
+      told.push(runsAbove(first).map(({ resultOf }) => resultOf?.code));
+    }
+
+    expect(sent.map(({ rows, dataflow, step }) => [rows, dataflow, step.code])).toEqual([
+      [true, 'flow-1', JSON.stringify(MAP)],
+    ]);
+    expect(node.handedOn().every((handed) => handed === first)).toBe(true);
+    expect(told).toEqual([[JSON.stringify(COLORED)], [JSON.stringify(MAP)]]);
   });
 
   test('rows the dataflow keeps no longer are sent again, and go on under their new name', async () => {

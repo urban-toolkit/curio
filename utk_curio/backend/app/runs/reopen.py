@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import replace
 from typing import NamedTuple, Optional
 
 from utk_curio.backend.app.runs import kept
@@ -109,50 +110,73 @@ def _planned(user_key: str, project_id: str, spec: dict):
     )
 
 
-def as_stored(project, node_id: str, node_type: str, call: kept.StepCall, read) -> bool:
-    """Whether *call*, what a run of *node_id*, of *node_type*, makes, is the
-    one a run of it makes as *project*'s dataflow is stored: its code with the
-    values written in, its engine and its wired circles. *read* reads the value
-    on one of the circles, for a dataset widget it picks
-    (``run_engine.picked_values``). What the input is made of is its caller's
-    to tell."""
+def as_stored(
+    project, node_id: str, node_type: str, call: kept.StepCall, read, *, loads: Optional[str] = None,
+) -> Optional[str]:
+    """The code a run of *node_id* posts as *project*'s dataflow is stored, when
+    *call*, what a run of it, of *node_type*, makes, is that one: its code with
+    the values written in, its engine and its wired circles. None when it is
+    not. *read* reads the value on one of the circles, for a dataset widget it
+    picks (``run_engine.picked_values``). *loads* is the document of an Autark
+    loader, whose code a page compiles with a bundle of its own
+    (``NodeRun.loads``), and which tells it then. What the input is made of is
+    its caller's to tell."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.execution.run_engine import picked_values, sent_code
     from utk_curio.backend.app.packages.service import canonical_template_id
     from utk_curio.backend.app.projects.services import _owner_user_dir_key
+    from utk_curio.common.autk_data_compiler import compile_data_spec
 
     user_key = _owner_user_dir_key(project)
     plan = _planned(user_key, project.id, dataflow_docs.read(user_key, project.id))
     step = plan.steps.get(node_id)
     if step is None or step.role not in ("run", "browser"):
-        return False
-    stored = kept.step_call(plan, step, sent_code(plan, step, picked_values(plan, step, call.input, read)), None)
-    return canonical_template_id(node_type) == canonical_template_id(step.node_type) and (
+        return None
+    sent = sent_code(plan, step, picked_values(plan, step, call.input, read))
+    stored = kept.step_call(plan, step, sent, None)
+    if step.autk_data and loads is not None:
+        call = replace(call, code=stored.code if loads == sent else compile_data_spec(loads))
+    same = canonical_template_id(node_type) == canonical_template_id(step.node_type) and (
         (call.engine, call.code, tuple(call.slots or ())) == (stored.engine, stored.code, tuple(stored.slots or ()))
     )
+    return stored.code if same else None
 
 
 class _Steps:
     """The nodes of *project_id*'s dataflow, *spec*, that show a result, each
     told as a run of it now would be from *owner*'s store (*user_key*), those
-    only a browser runs among them with *browser*. Raises
-    ``run_engine.PlanError`` for a dataflow that cannot be planned."""
+    only a browser runs among them with *browser*. A node whose data an input
+    picks (``options.pickedBy``) is told by *entries*, the outputs kept there:
+    which of its choices a run takes, only the input's value says, which is not
+    read here (:meth:`keyed`). Raises ``run_engine.PlanError`` for a dataflow
+    that cannot be planned."""
 
-    def __init__(self, owner, user_key: str, project_id: str, spec: dict, *, browser: bool):
-        from utk_curio.backend.app.execution.run_engine import sent_code
+    def __init__(self, owner, user_key: str, project_id: str, spec: dict, *, browser: bool, entries: list = ()):
+        from utk_curio.backend.app.execution.run_engine import codes_to_pick, sent_code
 
         self.plan = _planned(user_key, project_id, spec)
         self.kinds = ("run", "missing", "browser") if browser else ("run", "missing")
-        self.sent, codes = {}, {}
+        # The code of each node as a run sends it, and the call that run
+        # makes, on no input yet: of a node whose data an input picks, the
+        # call of each choice, and the place of the one it picks once told.
+        self.sent, self.calls, self.picks, self.picked = {}, {}, {}, {}
+        self.known = {told for entry in entries for told in (entry.step_key, entry.made_from)}
         for node_id, step in self.plan.steps.items():
             if step.role not in self.kinds:
                 continue
             try:
                 self.sent[node_id] = sent_code(self.plan, step)
-                # An Autark document is keyed by the JavaScript it compiles to.
-                codes[node_id] = kept.step_call(self.plan, step, self.sent[node_id], None).code
+                # An Autark document is keyed by the JavaScript it compiles to, once.
+                self.calls[node_id] = kept.step_call(self.plan, step, self.sent[node_id], None)
             except Exception:  # noqa: BLE001 - a node whose code does not resolve or compile is not keyed
                 self.sent.pop(node_id, None)
+                self.picks[node_id] = [
+                    kept.step_call(self.plan, step, code, None) for code in codes_to_pick(self.plan, step)
+                ]
+        codes = {node_id: call.code for node_id, call in self.calls.items()}
+        codes.update({
+            (node_id, place): call.code for node_id, calls in self.picks.items() for place, call in enumerate(calls)
+        })
         self.datasets = _datasets_by_node(codes, project_id, owner)
         self.packages = kept.packages_key(kept.packages_fingerprint(user_key))
         # An editor's step may name packages of his own.
@@ -180,21 +204,34 @@ class _Steps:
 
     def keyed(self, node_id: str, outputs: dict, made: dict) -> tuple[Optional[str], Optional[str]]:
         """The key and what makes the output of *node_id*, whose turn it is
-        (:meth:`told`)."""
+        (:meth:`told`). One whose data an input picks is told by the choice a
+        kept output was made with: an output made from what this input is, as
+        its key or what made it says, was made with the choice this input
+        picks. Both None when none was."""
         from utk_curio.backend.app.execution.run_engine import node_input, reads_no_input
 
-        if node_id not in self.sent:
-            return None, None
         step = self.plan.steps[node_id]
         input_ref = None if reads_no_input(step) else node_input(self.plan.spec, node_id, outputs)
         # A node waiting on a missing input has nothing to key.
         if input_ref is None and not reads_no_input(step) and self.plan.spec.upstream_nodes(node_id):
             return None, None
-        call, read = kept.step_call(self.plan, step, self.sent[node_id], input_ref), self.datasets[node_id]
-        return kept.call_key(call, packages=self.packages, node_type=step.node_type, datasets=read), kept.made_from(
-            call, packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
-            node_type=step.node_type, datasets=read, made=made,
-        )
+
+        def tell(call, read) -> tuple[str, str]:
+            call = replace(call, input=input_ref)
+            return kept.call_key(call, packages=self.packages, node_type=step.node_type, datasets=read), kept.made_from(
+                call, packages=kept.packages_named(f"{step.node_type} {call.code}", *self.stores),
+                node_type=step.node_type, datasets=read, made=made,
+            )
+
+        if node_id in self.sent:
+            return tell(self.calls[node_id], self.datasets[node_id])
+        for place, call in enumerate(self.picks.get(node_id, ())):
+            if self.picked.get(node_id, place) == place:
+                told = tell(call, self.datasets[node_id, place])
+                if node_id in self.picked or not self.known.isdisjoint(told):
+                    self.picked[node_id] = place
+                    return told
+        return None, None
 
     def on_a_key(self, private: set) -> set:
         """The nodes whose result may rest on a person's saved key: those
@@ -202,11 +239,15 @@ class _Steps:
         saved, and every node below one."""
         from utk_curio.backend.app.users.connection_keys import secret_names
 
+        def reads_one(node_id: str) -> bool:
+            codes = [self.sent.get(node_id), *(call.code for call in self.picks.get(node_id, ()))]
+            return any(map(secret_names, codes))
+
         found = set(private)
         for level in self.plan.levels:
             found |= {
                 node_id for node_id in level
-                if secret_names(self.sent.get(node_id)) or found.intersection(self.plan.spec.upstream_nodes(node_id))
+                if reads_one(node_id) or found.intersection(self.plan.spec.upstream_nodes(node_id))
             }
         return found
 
@@ -259,7 +300,7 @@ class _Under(NamedTuple):
             return None
         entries = kept.dataflow_outputs(copied.id)
         return cls(entries, _Steps(
-            copied.owner, _owner_user_dir_key(copied), copied.id, spec, browser=browser,
+            copied.owner, _owner_user_dir_key(copied), copied.id, spec, browser=browser, entries=entries,
         ) if entries else None)
 
 
@@ -356,7 +397,7 @@ def last_results(
         if not entries and not (under and under.entries):
             return list(saved)
         # What only a browser makes shows on a canvas alone.
-        steps = _Steps(owner, user_key, project_id, spec, browser=stale)
+        steps = _Steps(owner, user_key, project_id, spec, browser=stale, entries=entries)
     except PlanError:
         return list(saved)
     found, left_out = _results(steps, entries, saved, stale=stale, under=under)
@@ -387,6 +428,25 @@ def _saved_there(project_id: str, spec: dict, saved: list) -> list:
     key = _owner_user_dir_key(copied)
     holding = made_as_saved(key, copied.id, dataflow_docs.read(key, copied.id), spec)
     return [ref for ref in saved if ref.node_id in holding]
+
+
+def opened(
+    owner, user_key: str, project_id: str, spec: dict, saved: list, entries: list,
+) -> tuple[_Steps, dict]:
+    """The dataflow as a canvas opens it (:func:`last_results` with *stale*,
+    from its kept outputs *entries*), for whoever tells a run by it
+    (``execution/link_package_nodes.py``): its steps, and ``{node id: (the
+    result it shows, its names, whether it is out of date)}``, the result a
+    kept output or the ``OutputRef`` of a saved one. Raises
+    ``run_engine.PlanError`` for a dataflow that cannot be planned."""
+    steps = _Steps(owner, user_key, project_id, spec, browser=True, entries=entries)
+    found, left_out = _results(steps, entries, saved, stale=True)
+    shown = {ref.node_id: (ref, [ref.filename], False) for ref in saved if ref.node_id not in left_out}
+    shown.update({
+        node_id: (entry, _names_of(entry.output_path, entry.artifact_ids), how == LAST)
+        for node_id, (entry, how) in found.items()
+    })
+    return steps, shown
 
 
 def copy_results(
@@ -430,7 +490,9 @@ def copy_results(
         tab = {ref.node_id: ref for ref in tab if ref.filename and ref.filename not in names}
         if not names and not tab:
             return True
-        original = _Steps(project.owner, _owner_user_dir_key(project), project.id, spec, browser=True)
+        original = _Steps(
+            project.owner, _owner_user_dir_key(project), project.id, spec, browser=True, entries=entries,
+        )
         copy = _Steps(user, account, copy_id, spec, browser=True)
     except PlanError:
         return True
@@ -452,6 +514,7 @@ def copy_results(
                 original, entries, saved, stale=True, own=own, tab=tab, under=under,
             )[0].items()
         }
+        copy.picked.update({**(under.steps.picked if under and under.steps else {}), **original.picked})
         private = {node_id for node_id, (_how, _folders, record, _from) in shown.items() if record["private_to"]}
         for node_id in copy.on_a_key(private).intersection(tab):
             taken[node_id][2]["private_to"] = kept.OWNER_ONLY

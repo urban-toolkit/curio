@@ -114,12 +114,22 @@ class NodeRun:
     # what makes them now, and runs nothing. It is answered with that output, or
     # with none when the browser must send the rows (:func:`_execute`).
     stored_as: str | None = None
+    # The runs the page says its tab made above the node, by the output each
+    # gave (:func:`parse_ran_here`), for a node of a package only the
+    # dataflow's owner has (``link_package_nodes.py``).
+    ran_here: dict = field(default_factory=dict, repr=False, compare=False)
+    # The document an Autark node that only loads data ran, when the page of
+    # someone who only has the dataflow's link compiled it to ``code``: that
+    # text is never the server's compiler's, by which the dataflow's results
+    # are told (:func:`as_compiled_here`). None for any other run.
+    loads: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
         save_output_dataset = body.get('saveOutputDataset', CURIO_DEFAULT_SAVE_NODE_OUTPUT)
         if isinstance(save_output_dataset, str):
             save_output_dataset = save_output_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
+        loads = body.get('loads')
         run = cls(
             code=body['code'],
             node_type=body['nodeType'],
@@ -131,6 +141,8 @@ class NodeRun:
             input_slots=parse_input_slots(body.get('inputSlots')),
             reuse_kept=body.get('reuseKept') is True,
             started_by=started_by,
+            ran_here=parse_ran_here(body.get('ranHere')),
+            loads=loads if isinstance(loads, str) else None,
         )
         step = body.get('resultOf')
         if not isinstance(step, dict) or not isinstance(step.get('code'), str):
@@ -151,6 +163,28 @@ def parse_input_slots(raw) -> tuple[int, ...] | None:
     except (TypeError, ValueError):
         return None
     return slots if all(0 <= s <= 255 for s in slots) else None
+
+
+#: The most runs of a request's ``ranHere`` that are read, the most a page
+#: sends (``MAX_RAN_HERE`` in ``utils/nodeRunRequest.ts``).
+MAX_RAN_HERE = 200
+#: What such a run was asked for with, as its own request said it.
+_ASKED_WITH = ('code', 'nodeType', 'nodeId', 'input', 'inputSlots', 'resultOf', 'loads')
+
+
+def parse_ran_here(raw) -> dict:
+    """A request's ``ranHere`` as ``{output name: (language, run)}``: the first
+    :data:`MAX_RAN_HERE` of it, without what does not read as a run."""
+    ran: dict = {}
+    for told in raw[:MAX_RAN_HERE] if isinstance(raw, list) else []:
+        if not isinstance(told, dict) or not all(
+            isinstance(told.get(key), str) for key in ('output', 'language', 'code', 'nodeType')
+        ):
+            continue
+        if told['language'] in _LABELS:
+            asked = {key: told[key] for key in _ASKED_WITH if key in told}
+            ran[told['output']] = told['language'], NodeRun.from_request_json(asked)
+    return ran
 
 
 def _named_output(req_input: dict) -> str | None:
@@ -1014,9 +1048,31 @@ def _forget_run_folder(run: NodeRun, user_key: str | None, media_dir: str | None
         media_dirs.forget_kept(user_key, [name])
 
 
+def what_made(run: NodeRun, *, language: str) -> tuple[NodeRun, object]:
+    """The step that made *run*'s output, and its call (``kept.StepCall``):
+    *run* itself, in *language*, or, when it stores what a browser made
+    (``NodeRun.result_of``), the step the browser ran."""
+    from utk_curio.backend.app.runs import kept
+
+    if run.result_of is not None:
+        step = run.result_of
+        return step, kept.browser_call(step.code, step.input, step.input_slots)
+    return run, kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
+
+
+def as_compiled_here(run: NodeRun) -> NodeRun:
+    """*run* with the code the dataflow's own runs post of it: the document it
+    loads (``NodeRun.loads``) as the server compiles it (``kept.step_call``),
+    or *run* itself when it names none. Only to look a result up: what runs is
+    the code the page posted. Raises ``AutkCompileError``."""
+    from utk_curio.common.autk_data_compiler import compile_data_spec
+
+    return run if run.loads is None else replace(run, code=compile_data_spec(run.loads))
+
+
 def _step_key_of(
     user, run: NodeRun, *, language: str, owners=None, dataset_paths: dict | None = None, made: dict | None = None,
-    kept_on: str | None = None,
+    kept_on: str | None = None, stores=(),
 ) -> tuple[str, str]:
     """The key *run*'s output is kept under, built as a dashboard viewer's
     step builds it (``runs/viewer.py``, ``kept.call_key``): the call it makes
@@ -1029,20 +1085,19 @@ def _step_key_of(
     So the owner's run and an editor's of one step share a key.
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
     request that may reuse looks up (:func:`_reused`). With it, what makes
-    that output (``kept.made_from``), *made* what made its inputs. A run that
-    stores what a browser made (``NodeRun.result_of``) is keyed by that alone,
-    its own code, whatever the packages and datasets there are, so it is
-    stored once in a copy of the dataflow too, and told by the step that made
-    it."""
+    that output (``kept.made_from``), *made* what made its inputs, and the
+    packages it names those of *stores*, else the owner's and *user*'s. A run
+    that stores what a browser made (``NodeRun.result_of``) is keyed by that
+    alone, its own code, whatever the packages and datasets there are, so it
+    is stored once in a copy of the dataflow too, and told by the step that
+    made it (:func:`what_made`)."""
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.runs import kept
 
     runner = _user_dir_key(user)
     owner = owners.store_key if owners is not None else runner
-    made_by = call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
-    step = run.result_of or run
-    if step is not run:
-        made_by = kept.browser_call(step.code, step.input, step.input_slots)
+    call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
+    step, made_by = what_made(run, language=language)
     datasets = kept.datasets_read(made_by.code, kept_on or run.dataflow_id, user, paths=dataset_paths)
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))
@@ -1050,7 +1105,7 @@ def _step_key_of(
     return (
         kept.call_key(call, node_type=step.node_type, **reads),
         kept.made_from(
-            made_by, packages=kept.packages_named(text, owner, runner),
+            made_by, packages=kept.packages_named(text, *(stores or (owner, runner))),
             node_type=step.node_type, datasets=datasets, made=made,
         ),
     )
@@ -1516,8 +1571,8 @@ def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = Non
     The rows a browser made again are the dataflow's when the step it ran is
     the one that made those: *made* is what made each of its inputs, by name,
     else what the dataflow's own say. None when the node must run: when nothing
-    is kept so, and for an input that holds a value of its own, which no key
-    holds."""
+    is kept so, for an input that holds a value of its own, which no key holds,
+    and for an Autark document that does not compile (:func:`as_compiled_here`)."""
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
@@ -1535,7 +1590,7 @@ def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = Non
         if made is None:
             read = {name: its(name) for name in input_names(parse_input_ref(step.input))}
             made = {name: entry.made_from for name, entry in read.items() if entry is not None}
-        key, made_from = _step_key_of(project.owner, run, language=language, made=made)
+        key, made_from = _step_key_of(project.owner, as_compiled_here(run), language=language, made=made)
         if run.stored_as:
             held = its(run.stored_as)
             key = held.step_key if held is not None else None
@@ -1551,17 +1606,17 @@ def _shown_by_link(user, run: NodeRun, *, language: str, made: dict | None = Non
         return None
 
 
-def _as_curio(user, session_token, run: NodeRun, *, language: str):
-    """Curio's own account, when *run* is the local user's, on a Curio started
-    without ``--deploy``, of a node of one of Curio's dataflows as it is stored
-    (``reopen.as_stored``): with the code its run there sends, or, for a step
-    the browser ran, its document. The local user's runs are what stores the
-    results of Curio's dataflows there, so such a run is made as Curio's own
-    is, from its packages and its datasets, and keeps its output on the
-    dataflow, when every input is one of the dataflow's own
-    (:func:`_kept_run`). None for any other run, one whose code reads a saved
-    key among them, and always on a Curio started with ``--deploy``, where
-    nobody's run but Curio's own is Curio's."""
+def _as_curio(user, session_token, run: NodeRun, *, language: str) -> tuple | None:
+    """Curio's own account and *run* as its own run of the node posts it, when
+    *run* is the local user's, on a Curio started without ``--deploy``, of a
+    node of one of Curio's dataflows as it is stored (``reopen.as_stored``):
+    with the code its run there sends, or, for a step the browser ran, its
+    document. The local user's runs are what stores the results of Curio's
+    dataflows there, so such a run is made as Curio's own is, from its packages
+    and its datasets, and keeps its output on the dataflow, when every input is
+    one of the dataflow's own (:func:`_kept_run`). None for any other run, one
+    whose code reads a saved key among them, and always on a Curio started with
+    ``--deploy``, where nobody's run but Curio's own is Curio's."""
     from utk_curio.backend import config
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept, reopen
@@ -1576,13 +1631,13 @@ def _as_curio(user, session_token, run: NodeRun, *, language: str):
         project = db.session.get(Project, run.dataflow_id)
         if project is None or not is_curio(project.owner) or secret_names(step.code):
             return None
-        call = kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
-        if step is not run:
-            call = kept.browser_call(step.code, step.input, step.input_slots)
-        return project.owner if reopen.as_stored(
-            project, run.node_id, step.node_type, call,
+        code = reopen.as_stored(
+            project, run.node_id, step.node_type, what_made(run, language=language)[1], loads=run.loads,
             read=lambda _step, _input, slot: input_value(user, session_token, step, slot),
-        ) else None
+        )
+        if code is None:
+            return None
+        return project.owner, replace(run, code=code) if step is run else run
     except Exception as e:  # noqa: BLE001 - the run is then the user's own
         print(f"[node_exec] node {run.node_id} could not be told from Curio's: {e.__class__.__name__}", flush=True)
         return None
@@ -1671,6 +1726,11 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if _stopped(run):
         # Its turn came after the Stop: it reads and downloads nothing.
         return _stopped_answer(run, input_ref)
+    from utk_curio.backend.app.execution import link_package_nodes
+
+    answered = link_package_nodes.answer(user, run, language=language)
+    if answered is not None:
+        return answered, 200
     refused = outputs_data_problem(run.input) or inline_rows_problem(run, language=language)
     if refused:
         return {
@@ -1681,11 +1741,13 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # made before.
     asks = run.reuse_kept or run.result_of
     by_link = _only_by_its_link(user, run.dataflow_id)
-    curio, access = _as_curio(user, session_token, run, language=language) if by_link else None, None
-    if curio is not None:
+    as_curio, access = _as_curio(user, session_token, run, language=language) if by_link else None, None
+    if as_curio is not None:
+        curio, its_run = as_curio
         access = _input_access(curio, session_token, step, parse_input_ref(step.input))
         if access.kept_run is not None:
-            user, by_link = curio, False
+            user, by_link, run = curio, False, its_run
+            step = run.result_of or run
             access = replace(access, visitor=_Visitor(copy=run.dataflow_id, reason=CURIOS_OUTPUT_REASON))
     if by_link and asks:
         # Before a hosted guest's copy is made, which only a run that computes needs.

@@ -103,9 +103,11 @@ def dataflow_package_payloads(owners) -> list[dict]:
     the modules a node of the package can import, each with the package that
     ships it (``python_modules.importable_modules``): a node saved from such a
     canvas names that package among its needs (``factory_install``).
-    ``weightsFrom``, on a model whose weights Curio downloads, says where they
-    come from (``model_packages.fetched_from``), as the refusal of a saved
-    node that loads it does.
+    ``inCatalog`` says whether the shared catalog holds the package at its
+    major: a watcher's node that needs the package says so, and where to add
+    it. ``weightsFrom``, on a model whose weights Curio downloads, says where
+    they come from (``model_packages.fetched_from``), as the refusal of a
+    saved node that loads it does.
 
     A lock owner, as :func:`installed_package_payloads` is: the enumeration
     and the manifests are read under one hold of the owner's store's seed
@@ -113,6 +115,7 @@ def dataflow_package_payloads(owners) -> list[dict]:
     # Read before the store's lock, which each of the two reads takes.
     used = owners.used
     majors_by_pkg = packages_store_reads._installed_majors_by_pkg(owners.store_key)
+    copies = packages_dependencies.catalog()
     out: list[dict] = []
     with package_seed_lock(owners.store_key, shared=True):
         for package_path in list_user_packages(owners.store_key):
@@ -130,6 +133,7 @@ def dataflow_package_payloads(owners) -> list[dict]:
             payload["importableModules"] = packages_python_modules.importable_modules(
                 owners.store_key, package_path.name, manifest, majors_by_pkg,
             )
+            payload["inCatalog"] = package_path.name in copies
             if (weights_from := fetched_from(manifest)) is not None:
                 payload["weightsFrom"] = weights_from
             out.append(payload)

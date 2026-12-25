@@ -66,6 +66,11 @@ export interface NodeExecOutcome {
     /** The run failed: the runner runs nothing that depends on this node. */
     failed?: boolean;
     /**
+     * The node needs a package only the dataflow's owner has: it ran nothing
+     * and nothing failed, but the runner runs nothing that depends on it either.
+     */
+    needsPackage?: boolean;
+    /**
      * Why, for a node that shows no output of its own to say it: one whose
      * type no installed package provides names the type, as its card does.
      */

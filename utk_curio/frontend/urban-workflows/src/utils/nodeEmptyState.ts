@@ -155,6 +155,15 @@ export function upstreamErroredMessage(failedNodeName?: string | null): string {
   return `${copy.title}: ${hint}`;
 }
 
+/**
+ * What a node a run left out shows when the node *name* above it needs a
+ * package: whether that one feeds it (*feedsIt*) or is further up.
+ */
+export function packageNeededAboveMessage(name: string, feedsIt: boolean): string {
+  const which = feedsIt ? "the node feeding this one" : "a node above this one";
+  return `"${name}", ${which}, needs a package. Open it to see which.`;
+}
+
 /** Duck-typed so this module needs no ``reactflow`` import (see inputSlots). */
 interface EdgeLike {
   target?: unknown;

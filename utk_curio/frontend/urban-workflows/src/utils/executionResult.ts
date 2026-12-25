@@ -4,8 +4,10 @@
  * shown by `CodeEditor`) and a step of a run on the server (`useServerRun`).
  */
 import type { NodeOutput } from "../hook/useNodeState";
+import type { NodePackageMeta } from "../registry/types";
 import spaceRule from "../contracts/scenarioNames.json";
 import { formatDate, mapTypes } from "./formatters";
+import { NEEDS_PACKAGE } from "./nodeRunStatus";
 
 /** Show at most the last 4000 characters of stdout: a runaway log loop must not lock the panel. */
 const STDOUT_CAP = 4000;
@@ -65,18 +67,55 @@ function reusedMadeAt(reply: any): string | null {
     return typeof madeAt === "string" && madeAt ? madeAt : null;
 }
 
-/** What a node whose run reused a kept result shows in place of its logs. */
-export function reusedLine(madeAt: string): string {
+/**
+ * Whether a run's reply says which package its node needs, one only the
+ * dataflow's owner has: the node ran nothing, and failed at nothing.
+ */
+function needsPackage(reply: any): boolean {
+    return reply?.missingModule?.reason === "package-needed";
+}
+
+/**
+ * The outcome of a node of *pkg*, a package only the dataflow's owner has,
+ * that asks the server for no stored result, as a backend or an interface of
+ * the package's own runs it: none of it is stored.
+ */
+export function packageNeededOutput(pkg: NodePackageMeta, hostedGuest: boolean): NodeOutput {
+    return {
+        code: NEEDS_PACKAGE,
+        content: "",
+        missingModule: {
+            module: "", distribution: null, installable: false, reason: "package-needed", detail: null,
+            package: { id: pkg.packageId, kind: pkg.kind ?? "node", name: pkg.name || pkg.packageId },
+            why: "no-result",
+            from: hostedGuest ? "guest" : pkg.inCatalog ? "catalog" : "owner",
+        },
+    };
+}
+
+/**
+ * What a node whose run reused a kept result shows in place of its logs. One
+ * whose code never runs here (*storedResultOnly*, registry/declaredNodes)
+ * offers no run of it.
+ */
+export function reusedLine(madeAt: string, storedResultOnly = false): string {
     const when = new Date(madeAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-    return `Reused the result of ${when}: same code, inputs and datasets. ` +
-        "Shift+click Run this node to run its code again.";
+    const reused = `Reused the result of ${when}: same code, inputs and datasets.`;
+    return storedResultOnly ? reused : `${reused} Shift+click Run this node to run its code again.`;
 }
 
 /**
  * The node's outcome from a run's reply, and the artifact it passes downstream
- * (``null`` when the run produced none, which is a failure).
+ * (``null`` when the run produced none, which is a failure unless the node
+ * needs a package). *storedResultOnly* is `reusedLine`'s.
  */
-export function executionResultOutput(result: any): { shown: NodeOutput; artifact: any | null } {
+export function executionResultOutput(
+    result: any,
+    storedResultOnly = false,
+): { shown: NodeOutput; artifact: any | null } {
+    if (needsPackage(result)) {
+        return { shown: { code: NEEDS_PACKAGE, content: "", missingModule: result.missingModule }, artifact: null };
+    }
     const hasOutput = replyHasOutput(result);
 
     // result.stdout is list[str] from the sandbox; join with newlines so
@@ -100,7 +139,7 @@ export function executionResultOutput(result: any): { shown: NodeOutput; artifac
     if (hasOutput) {
         const reused = reusedMadeAt(result);
         // A reused result printed nothing this time: say what it is instead.
-        let outputContent = reused ? reusedLine(reused) : stdoutBlock;
+        let outputContent = reused ? reusedLine(reused, storedResultOnly) : stdoutBlock;
         if (!reused && result.stderr) {
             outputContent += (outputContent ? "\n" : "") + "stderr:\n" + result.stderr;
         }
@@ -136,8 +175,9 @@ export function recordExecProvenance(
     },
 ): void {
     const { reply } = run;
-    // A reused result is no run: the run that made it was recorded then.
-    if (reusedMadeAt(reply)) return;
+    // A reused result is no run: the run that made it was recorded then. Nor
+    // is a node that needs a package, which ran nothing.
+    if (reusedMadeAt(reply) || needsPackage(reply)) return;
     // The reply names what the run read, and what it returned, by one
     // `dataType` each (backend/app/execution/node_exec.py).
     const typesInput = run.input != "" ? reply.input?.dataType : undefined;

@@ -3,7 +3,11 @@
 import type { Edge, Node } from "reactflow";
 import { isInteractionEdge, type EdgeLike } from "../../contracts/interactionEdges";
 import { isPassThroughNode } from "../../utils/dashboardLayout";
+import { NEEDS_PACKAGE, NOT_RUN } from "../../utils/nodeRunStatus";
 import { resultKeysOf, runKeyOf } from "../../utils/references/runKeys";
+
+/** The outcomes that leave a node with no result of its last run. */
+const WITHOUT_RESULT: ReadonlySet<unknown> = new Set(["error", NEEDS_PACKAGE, NOT_RUN]);
 
 /** The edges a run orders nodes by: every edge but a two-way interaction link (contracts/interactionEdges). */
 export function directedEdgesOf<E extends EdgeLike>(edges: E[]): E[] {
@@ -156,12 +160,13 @@ export function nodesToRunUpTo(
             if (!node) continue;
             // A success on node.data.output, or, for the kinds that never
             // write one there, an emission for the input the node still
-            // has. A node whose last run failed always runs again.
+            // has. A node whose last run failed, or did not run for want of a
+            // package, always runs again.
             const outputCode = node.data.output?.code;
             const emitted: Emitted = emittedForInput.get(nodeId) ?? {};
             const emittedCurrent = "input" in emitted && emitted.input === node.data.input;
             const neverSucceeded =
-                outputCode !== "success" && !(outputCode !== "error" && emittedCurrent);
+                outputCode !== "success" && (WITHOUT_RESULT.has(outputCode) || !emittedCurrent);
             // #662: the key covers the node's widget values and its selection
             // tags' ids too, so a changed value or a new selection counts as
             // changed code.

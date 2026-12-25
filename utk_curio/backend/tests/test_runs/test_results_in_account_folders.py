@@ -332,6 +332,40 @@ def test_a_copy_works_once_its_original_and_all_that_was_its_owners_are_gone(cli
     assert _value(client, token, copy_id, again) == ["again", *SEEN]
 
 
+def _picked(tree: str) -> tuple[list, list]:
+    """Load takes the data that the text of the node above it, *tree*, picks."""
+    load = {
+        **_node("load", "return curio_load_data([!! data !!])"), "type": "curio.builtin/data-loading",
+        "metadata": {"widgets": [{
+            "name": "data", "type": "dataset", "label": "Data", "default": "",
+            "options": {"pickedBy": "input_0", "choices": {
+                "elm": "data.curio.example-peak-depths", "oak": "data.curio.example-park-shade",
+            }},
+        }]},
+    }
+    return [_node("tree", f"return '{tree}'"), load, _node("rows", "return len(input_0)")], [
+        _edge("tree", "load"), _edge("load", "rows"),
+    ]
+
+
+@pytest.mark.parametrize("by", ["alice", "bob"], ids=["duplicate", "another-accounts-copy"])
+def test_a_result_of_data_an_input_picks_is_up_to_date_and_so_is_its_copy(client, people, computed, by):
+    """Only the value on the input says which data that is, and an open reads
+    no input. Once the input picks other data, the result is out of date."""
+    alice, token = people.tokens["alice"], people.tokens[by]
+    project_id, made = _ran(client, people, _picked("elm"))
+    ran = computed()
+    assert _opens(client, alice, project_id) == (made, [])
+
+    copy_id = _copy(client, people, project_id, by)
+
+    assert _opens(client, token, copy_id) == (made, [])
+    assert _outputs(_run(client, token, copy_id)) == made and computed() == ran, "the copy's Run All computed a node"
+    _resave(client, alice, project_id, *_picked("oak"))
+    picks = _outputs(_run(client, alice, project_id, target="tree"))["tree"]
+    assert _opens(client, alice, project_id) == ({**made, "tree": picks}, ["load"])
+
+
 def test_a_copys_results_share_their_bytes_with_the_originals(client, people, computed):
     """Two names of one file on the disk, each in its own account."""
     project_id, _made = _ran(client, people, ([_node("load", KINDS["table"])], []))

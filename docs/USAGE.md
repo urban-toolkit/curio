@@ -609,6 +609,11 @@ web API, the clock, random numbers, a file by its URL or a file by a path that
 is no dataset. The outputs below it stay in use until the next **Run All**,
 which runs those nodes again.
 
+On a dataflow you only watch, a node of a package that the dataflow's owner has
+and you do not never runs its code: **Run this node** shows its stored result, or
+says which package it needs
+([Node Catalog](NODE-CATALOG.md#on-a-dataflow-you-only-watch)).
+
 What a node writes elsewhere, such as an export, is written again only when its
 code runs. A node that uses a module only a node above it imports fails when
 that node's stored result is used in a new sign-in: import the module in the

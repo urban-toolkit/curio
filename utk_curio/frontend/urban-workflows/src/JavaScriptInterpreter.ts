@@ -1,7 +1,7 @@
 import { NodeTemplateId } from "./registry/types";
 import { recordExecProvenance } from "./utils/executionResult";
 import { executionInputRef } from "./utils/flowOutputRef";
-import { runNodeOnBackend } from "./utils/nodeRunRequest";
+import { runNodeOnBackend, runsAbove } from "./utils/nodeRunRequest";
 
 /**
  * The step a browser ran, an Autark node's on its GPU, whose rows a run stores
@@ -27,6 +27,11 @@ export class JavaScriptInterpreter {
         nodeName?: string,
         inputSlots?: number[],
         resultOf?: BrowserStep,
+        /** Tell the server of this tab's runs that the input came from (`runsAbove`). */
+        tellsRunsAbove = false,
+        /** The document of an Autark loader that the page compiled to *userCode*,
+         *  for the server to compile itself (`NodeRun.loads`). */
+        loads?: string,
     ) {
         const callbackError = (message: string) => {
             callback({
@@ -51,6 +56,8 @@ export class JavaScriptInterpreter {
                 // The wired circles: the value on circle k is the code's input_k.
                 ...(inputSlots && inputSlots.length > 0 ? { inputSlots } : {}),
                 ...(resultOf ? { resultOf } : {}),
+                ...(tellsRunsAbove ? { ranHere: runsAbove(executionInputRef(input)) } : {}),
+                ...(loads ? { loads } : {}),
                 saveOutputDataset,
             },
             nodeId,

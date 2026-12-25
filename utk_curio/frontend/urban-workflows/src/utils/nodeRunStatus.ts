@@ -1,7 +1,14 @@
-import { ICodeData } from "../types/nodeTypes";
+import type { ICodeData } from "../types/nodeTypes";
 
 /** The four values a node's ``data-curio-node-status`` attribute can take. */
 export type NodeRunStatus = "idle" | "running" | "done" | "error";
+
+/** The ``output.code`` of a node that needs a package only the dataflow's
+ *  owner has, for someone who has only the dataflow's link: it ran nothing,
+ *  failed at nothing, and keeps its last result, out of date. */
+export const NEEDS_PACKAGE = "needs-package";
+/** The ``output.code`` of a node a run left out since a node above it needs a package. */
+export const NOT_RUN = "not-run";
 
 /**
  * Map a node's latest output onto a run status.
@@ -11,7 +18,8 @@ export type NodeRunStatus = "idle" | "running" | "done" | "error";
  * matched by text, which makes every assertion about a run depend on copy. This
  * exposes the same state as a stable attribute instead.
  *
- * "idle" covers both a node that has never run (``output`` undefined) and one
+ * "idle" covers a node that has never run (``output`` undefined), one that did
+ * not run for want of a package (``NEEDS_PACKAGE``, ``NOT_RUN``) and one
  * whose output carries a code we do not model, so the attribute is always
  * present and callers never have to handle a missing value.
  */

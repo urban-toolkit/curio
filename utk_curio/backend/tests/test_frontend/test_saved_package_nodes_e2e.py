@@ -13,7 +13,8 @@ it is dragged to, and for whoever the dataflow is shared with:
    functions of the package it came from.
 3. An agent sees the picture of a saved chart, and selects in it.
 4. Someone the dataflow is shared with, whose account has none of its owner's
-   packages, sees her chart drawn, with Play. Her Python copy has no Play there.
+   packages, sees her chart drawn, with Play. Play on her Python copy shows
+   them the result it has stored.
 5. A node from a newer version of a package than the account has says to update
    that package, and draws once it is updated, on the page as it is.
 
@@ -432,14 +433,20 @@ def test_a_shared_dataflows_saved_chart_draws_for_someone_without_its_package(
     dataflow.open(bob, "watcher", nodes)
 
     wait_for_lit(bob, CHART, list(HEIGHTS), [], "the chart as it opens for Bob")
-    expect(node_locator(bob, CHART).locator(PLAY)).to_have_count(1)
-    # Her code runs for her alone.
-    expect(node_locator(bob, TALL).locator(PLAY)).to_have_count(0)
+    for node_id in (CHART, TALL):
+        expect(node_locator(bob, node_id).locator(PLAY)).to_have_count(1)
     save_node_closeup(bob, FRAMES, CHART, test_name="shared-chart", still=True, sweep_toasts=True)
 
     ended = play_node_and_wait_for_its_run(bob, CHART, node_type="vis-vega", timeout_ms=60000)
     assert ended == "done", f"Bob's Play of the chart ended in {ended}"
     wait_for_lit(bob, CHART, list(HEIGHTS), [], "the chart Bob played")
+
+    # Her code runs for her alone: his Play shows what it made for her, and
+    # prints nothing.
+    ended = play_node_and_wait_for_its_run(bob, TALL, node_type="python-computation", timeout_ms=60000)
+    said = read_node_output_text(bob, TALL)
+    assert ended == "done", f"Bob's Play of the Python copy ended in {ended}: it says {said!r}"
+    assert "Reused the result of" in said and "<<tall" not in said, said
 
 
 # ---------------------------------------------------------------------------

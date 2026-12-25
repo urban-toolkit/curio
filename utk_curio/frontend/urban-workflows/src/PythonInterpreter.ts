@@ -1,7 +1,7 @@
 import { NodeTemplateId } from "./registry/types";
 import { recordExecProvenance } from "./utils/executionResult";
 import { executionInputRef } from "./utils/flowOutputRef";
-import { runNodeOnBackend } from "./utils/nodeRunRequest";
+import { runNodeOnBackend, runsAbove } from "./utils/nodeRunRequest";
 
 /**
  * A node's code as Play posts it: each line indented by four spaces and ended
@@ -34,6 +34,8 @@ export class PythonInterpreter {
         /** Each new word of how far the node's downloads on first use have
          *  come while the run waits (empty once they are over). */
         onProgress?: (message: string) => void,
+        /** Tell the server of this tab's runs that the input came from (`runsAbove`). */
+        tellsRunsAbove = false,
     ) {
         const callbackError = (message: string) => {
             callback({
@@ -75,6 +77,7 @@ export class PythonInterpreter {
                 ...(nodeName ? { nodeName } : {}),
                 // The wired circles: the value on circle k is the code's input_k.
                 ...(inputSlots && inputSlots.length > 0 ? { inputSlots } : {}),
+                ...(tellsRunsAbove ? { ranHere: runsAbove(executionInputRef(input)) } : {}),
                 saveOutputDataset,
             },
             nodeId,

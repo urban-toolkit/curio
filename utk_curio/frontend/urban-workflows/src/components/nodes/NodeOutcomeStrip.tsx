@@ -2,6 +2,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { getToken } from "../../utils/authApi";
 import { backendUrl } from "../../utils/backendUrl";
 import { requestHeaders } from "../../utils/requestHeaders";
+import { NEEDS_PACKAGE, NOT_RUN } from "../../utils/nodeRunStatus";
 import styles from "./NodeOutcomeStrip.module.css";
 
 /**
@@ -18,7 +19,9 @@ import styles from "./NodeOutcomeStrip.module.css";
  * explanations of the same node:
  *
  * - the LIVE outcome (`data.output`) while this tab holds a settled one. A
- *   failure appears the instant a render fails, and a success clears the strip;
+ *   failure appears the instant a render fails, and a success clears the strip.
+ *   A node left out of a run since a node above it needs a package says so, in
+ *   gray;
  * - the JOURNAL otherwise, so the reason is still there after a reload. That is
  *   also the record the agents read (`DEC-052`), and it is deliberately not a
  *   new field on the saved node: dev/135 keeps the document and the run log
@@ -58,10 +61,11 @@ function textOf(value: unknown): string {
 export function isSettled(
   output: { code?: string; content?: unknown } | null | undefined,
 ): boolean {
-  return output?.code === "success" || output?.code === "error";
+  return output?.code === "success" || output?.code === "error"
+    || output?.code === NEEDS_PACKAGE || output?.code === NOT_RUN;
 }
 
-/** The live outcome, or null when this tab has no failure to show. */
+/** The live outcome, or null when this tab has no failure to show and no reason the node did not run. */
 export function liveOutcome(
   output: { code?: string; content?: unknown } | null | undefined,
 ): Outcome | null {
@@ -70,6 +74,7 @@ export function liveOutcome(
   if (code === "error") {
     return { level: "error", text: text || "This node reported an error.", live: true };
   }
+  if (code === NOT_RUN) return { level: "notice", text, live: true };
   return null;
 }
 
@@ -184,7 +189,7 @@ export const NodeOutcomeStrip: React.FC<NodeOutcomeStripProps> = ({
       data-testid={`node-outcome-${nodeId}`}
     >
       <span className={styles.label}>
-        {outcome.live ? "Error" : "Last run"}
+        {!outcome.live ? "Last run" : outcome.level === "error" ? "Error" : "Not run"}
       </span>
       <span ref={textRef} className={styles.text}>{expanded ? text : head}</span>
       {hasMore ? (
