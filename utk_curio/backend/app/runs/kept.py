@@ -78,6 +78,7 @@ import logging
 import os
 import secrets
 import threading
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Optional
@@ -577,14 +578,36 @@ def copied_dataflow(project_id: Optional[str]):
     return visitor_copies.copied_row(project_id)
 
 
+#: What :func:`shown_entry` found, by its arguments, while :func:`each_once` holds.
+_FOUND: ContextVar[Optional[dict]] = ContextVar("found", default=None)
+
+
+@contextlib.contextmanager
+def each_once():
+    """Have :func:`shown_entry` look each output up once while the block goes:
+    a run asks of each input who keeps it, whether it holds several and what
+    made it, and nothing is kept meanwhile."""
+    held = _FOUND.set({})
+    try:
+        yield
+    finally:
+        _FOUND.reset(held)
+
+
 def shown_entry(project_id: str, name: str, member: Optional[str] = None) -> Optional[KeptStepOutput]:
     """:func:`dataflow_entry`, or, for one *project_id*, a hosted guest's copy,
     does not hold, that of the dataflow it copies (:func:`copied_dataflow`).
     *member* is who reads *project_id*: of the other, only what whoever opens
     it reads is found. Whose run made it is told by its own ``project_id``."""
+    found, asked = _FOUND.get(), (project_id, name, member)
+    if found is not None and asked in found:
+        return found[asked]
     entry = dataflow_entry(project_id, name, member)
     copied = copied_dataflow(project_id) if entry is None and name else None
-    return entry if copied is None else dataflow_entry(copied.id, name)
+    entry = entry if copied is None else dataflow_entry(copied.id, name)
+    if found is not None:
+        found[asked] = entry
+    return entry
 
 
 def project_entry(project_id: str, name: str) -> Optional[KeptStepOutput]:

@@ -41,6 +41,7 @@ dataflow's link among them.
 - an editor's key holds the owner's packages: once she installs one, his
   next Run All runs every node, while his reopen still shows his results;
 - a reused step counts no node run and adds no runtime journal entry;
+- a run looks each output it reads up once, whether it computes or reuses;
 - the key a step looks up is the key its run kept, for a node that reads a
   dataset, a layer group or a collection, a JavaScript node and an Autark
   node that only loads data; a collection's loader runs again once files of it
@@ -921,6 +922,30 @@ def test_a_reused_step_counts_no_node_run_and_adds_no_journal_entry(client, user
     assert counted.count("node.python") == 3, f"the reused steps counted as node runs: {counted}"
     assert counted.count("run") == 2, counted
     assert seqs() == before, "a reused step added a runtime journal entry"
+
+
+def test_a_run_looks_each_output_it_reads_up_once(client, user_and_token, sandbox, monkeypatch):
+    """The one entry says where it is, whether it holds several outputs and
+    what made it: a Run All of many small nodes waits on the database no more
+    than that, when it computes them and when it reuses them."""
+    from utk_curio.backend.app.runs import kept
+
+    _user, token = user_and_token
+    project_id = _create(client, token, *_chain())
+    looked_up, entry_of = [], kept.dataflow_entry
+
+    def dataflow_entry(project_id, name, member=None):
+        looked_up.append((name, member))
+        return entry_of(project_id, name, member)
+
+    monkeypatch.setattr(kept, "dataflow_entry", dataflow_entry)
+    made = _outputs(_run(client, token, project_id))
+    read = [(made["load"], kept.OWNER_ONLY), (made["draw"], kept.OWNER_ONLY)]
+    assert looked_up == read
+
+    _run(client, token, project_id)
+
+    assert sandbox.sent() == list(CHAIN) and looked_up == read * 2
 
 
 # ---------------------------------------------------------------------------

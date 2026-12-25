@@ -1206,6 +1206,9 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     """How *run*, as *user* signed in as *session_token*, reads its inputs:
     the one rule its run on the sandbox reads them by (:func:`_execute`) and a
     read of a value on one of its circles (:func:`input_value`) follows."""
+    from utk_curio.backend.app.projects.output_reads import read_alone
+    from utk_curio.backend.app.runs import kept
+
     # A hosted guest's play keeps what it makes on their own copy of the
     # dataflow, made before anything is written (the spec lock comes before
     # the database, #909); a viewer's step on that guest's dashboard reads
@@ -1213,33 +1216,31 @@ def _input_access(user, session_token, run: NodeRun, input_ref: dict) -> _InputA
     # dataflow.
     visitor = _hosted_guests_play(user, session_token, run)
     kept_on = (run.kept_on or run.dataflow_id) if visitor is None else visitor.copy
-    # The outputs a raster held inline is read from count among the inputs:
-    # resolved and checked as they are.
-    names = input_names(input_ref)
-    names += [name for name in inline_raster_names(input_ref) if name not in names]
-    saved_inputs = _found_inputs(user, names, run.dataflow_id, kept_on=kept_on)
-    # What a wrapper among the inputs names is read for the run too, so it is
-    # resolved and checked as the inputs are. A run whose wrapper the sandbox
-    # cannot describe is not kept, nor is one whose input holds a value of its
-    # own, which its key does not hold (``kept.holds_inline``).
-    from utk_curio.backend.app.projects.output_reads import read_alone
-    from utk_curio.backend.app.runs import kept
-
-    wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
-    names += [name for name in wrapped or [] if name not in names]
-    if wrapped:
-        saved_inputs = {**_found_inputs(user, wrapped, run.dataflow_id, kept_on=kept_on), **saved_inputs}
-    kept_run = (
-        None if wrapped is None or kept.holds_inline(run.input)
-        else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
-    )
-    access = _InputAccess(visitor, kept_on, names, saved_inputs, wrapped, kept_run)
-    if _reads_what_a_copy_came_with(session_token, access):
-        # Each saved output from the copy's own file, as its page shows it,
-        # and the others, all this dataflow's, in the step's own session.
-        others = {name: {"session": session_token} for name in names}
-        return replace(access, alone=read_alone(), saved_inputs={**others, **saved_inputs})
-    return access
+    with kept.each_once():
+        # The outputs a raster held inline is read from count among the inputs:
+        # resolved and checked as they are.
+        names = input_names(input_ref)
+        names += [name for name in inline_raster_names(input_ref) if name not in names]
+        saved_inputs = _found_inputs(user, names, run.dataflow_id, kept_on=kept_on)
+        # What a wrapper among the inputs names is read for the run too, so it is
+        # resolved and checked as the inputs are. A run whose wrapper the sandbox
+        # cannot describe is not kept, nor is one whose input holds a value of its
+        # own, which its key does not hold (``kept.holds_inline``).
+        wrapped = wrapped_input_names(user, run, input_ref, saved_inputs, kept_on=kept_on)
+        names += [name for name in wrapped or [] if name not in names]
+        if wrapped:
+            saved_inputs = {**_found_inputs(user, wrapped, run.dataflow_id, kept_on=kept_on), **saved_inputs}
+        kept_run = (
+            None if wrapped is None or kept.holds_inline(run.input)
+            else _kept_run(user, run, names, saved_inputs, kept_on=kept_on)
+        )
+        access = _InputAccess(visitor, kept_on, names, saved_inputs, wrapped, kept_run)
+        if _reads_what_a_copy_came_with(session_token, access):
+            # Each saved output from the copy's own file, as its page shows it,
+            # and the others, all this dataflow's, in the step's own session.
+            others = {name: {"session": session_token} for name in names}
+            return replace(access, alone=read_alone(), saved_inputs={**others, **saved_inputs})
+        return access
 
 
 def _reads_a_foreign_wrapper(session_token, access: _InputAccess) -> bool:
