@@ -91,7 +91,6 @@ jest.mock('../../../utils/parsing', () => ({
   // The real reader of a GeoDataFrame's rows with their geometry, as the
   // chart's draw hands them to normalizeGeoSpec.
   parseGeoDataframeWithGeometry: jest.requireActual('../../../utils/parsing').parseGeoDataframeWithGeometry,
-  shortenString: (s: string) => s,
 }));
 
 jest.mock('../../../utils/formatters', () => ({

@@ -419,6 +419,11 @@ def base_item(**overrides: Any) -> dict[str, Any]:
         "producerNodeType": None,
         "producerDataflowId": None,
         "producerDataflowName": None,
+        # The caller's own dataflow whose node saved this output: its ``id``,
+        # its ``name`` now, or the one it had once it was ``deleted``. ``None``
+        # for any other dataset, one an account published among them. Set by
+        # ``list_catalog`` (``CatalogListing._name_their_dataflows``).
+        "fromDataflow": None,
         # Upstream inputs (producer nodes / input datasets) feeding the producing
         # node, persisted on computed manifests as lineage. ``[]`` when unknown.
         "upstreamInputs": [],

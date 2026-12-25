@@ -1,11 +1,4 @@
 import { toRows } from "./rowSource";
-export const shortenString = (str: string) => {
-  if (str.length > 15) {
-    return str.slice(0, 15) + "...";
-  } else {
-    return str;
-  }
-};
 
 export const parseDataframe = (data: any) => {
   // The original of the five copies; see utils/rowSource. Eager, because

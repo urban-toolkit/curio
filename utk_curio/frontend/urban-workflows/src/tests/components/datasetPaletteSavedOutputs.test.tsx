@@ -56,6 +56,7 @@ jest.mock("../../services/datasetCatalog", () => ({
   }),
   prefetchDatasetCatalog: jest.fn(),
   groupDatasetsForPalette: (rows: unknown[]) => rows.map((dataset) => ({ kind: "dataset", dataset })),
+  datasetLookAlikes: () => new Set(),
   isInThisDataflow: (item: { installed?: boolean }) => item.installed === true,
   isUserInstalledDataset: () => false,
 }));

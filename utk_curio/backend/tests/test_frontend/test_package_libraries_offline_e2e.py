@@ -838,7 +838,7 @@ def test_adding_the_package_on_the_catalog_page_installs_its_library_and_its_nod
     anchor = page.locator(f'#packages-palette [data-pkg-palette-coords~="{CATALOG.dir_name}"]')
     expect(anchor).to_have_count(1, timeout=30000)
     _expand_palette_package(anchor)
-    row = anchor.locator("div:has(> [data-pkg-template-id])").filter(has_text=probe.label)
+    row = anchor.locator("[data-pkg-template-id]").filter(has_text=probe.label)
     expect(row).to_have_count(1, timeout=20000)
     node = drag_to_canvas(page, row, at=(150, 150))
     close_tools_palette(page, "packages")

@@ -33,15 +33,15 @@ const descriptor = (overrides: Record<string, any> = {}) =>
         ...overrides,
     }) as any;
 
-const dragHandle = (templateId: string) =>
+const draggedRow = (templateId: string) =>
     document.querySelector(`[data-pkg-template-id="${templateId}"]`) as HTMLElement | null;
 
 describe("PackageTemplateRow drag identity", () => {
-    test("the drag handle is addressable by its descriptor id", () => {
+    test("the row that drags is addressable by its descriptor id", () => {
         render(<PackageTemplateRow desc={descriptor()} />);
-        const handle = dragHandle("acme.shapes/hexbin@1");
-        expect(handle).not.toBeNull();
-        expect(handle).toHaveAttribute("draggable");
+        const row = draggedRow("acme.shapes/hexbin@1");
+        expect(row).not.toBeNull();
+        expect(row).toHaveAttribute("draggable");
     });
 
     test("the attribute and the dataTransfer payload carry the same id", () => {
@@ -49,10 +49,10 @@ describe("PackageTemplateRow drag identity", () => {
         // receives X. Asserting both halves in one test is what keeps them from
         // drifting apart.
         render(<PackageTemplateRow desc={descriptor()} />);
-        const handle = dragHandle("acme.shapes/hexbin@1")!;
+        const row = draggedRow("acme.shapes/hexbin@1")!;
 
         const written: Record<string, string> = {};
-        fireEvent.dragStart(handle, {
+        fireEvent.dragStart(row, {
             dataTransfer: {
                 setData: (type: string, value: string) => {
                     written[type] = value;
@@ -61,16 +61,22 @@ describe("PackageTemplateRow drag identity", () => {
         });
 
         expect(written["application/reactflow"]).toBe(
-            handle.getAttribute("data-pkg-template-id"),
+            row.getAttribute("data-pkg-template-id"),
         );
         expect(written["application/reactflow"]).toBe("acme.shapes/hexbin@1");
     });
 
-    test("the label stays on the meta button, not the drag handle", () => {
-        // Two rows of the same package differ only by descriptor id, so a test
-        // must not fall back to matching on label text.
-        render(<PackageTemplateRow desc={descriptor()} />);
-        expect(dragHandle("acme.shapes/hexbin@1")).not.toHaveTextContent("Hexbin");
-        expect(screen.getByText("Hexbin")).toBeInTheDocument();
+    test("two rows of one label drag their own ids, by the label too", () => {
+        // Two rows of the same package can differ only by descriptor id, so a
+        // test must not fall back to matching on label text.
+        render(
+            <>
+                <PackageTemplateRow desc={descriptor()} />
+                <PackageTemplateRow desc={descriptor({ id: "acme.shapes/hexbin-3d@1" })} />
+            </>,
+        );
+        const rows = screen.getAllByText("Hexbin").map((label) => label.closest('[draggable="true"]'));
+        expect(rows).toEqual([draggedRow("acme.shapes/hexbin@1"), draggedRow("acme.shapes/hexbin-3d@1")]);
+        expect(rows[0]).not.toBe(rows[1]);
     });
 });

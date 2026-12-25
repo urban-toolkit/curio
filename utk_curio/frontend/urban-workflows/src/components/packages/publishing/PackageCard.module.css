@@ -129,12 +129,13 @@
 }
 
 /* A sentence under the meta line, which wraps: what a row says of a package
-   nobody has. */
+   nobody has, or the dataflow a saved output comes from. */
 .cardNote {
     margin: 0;
     font-size: 11px;
     line-height: 1.45;
     color: var(--curio-text-secondary);
+    overflow-wrap: anywhere;
 }
 
 .connBadge {

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import type { DatasetCatalogItem, DatasetFormat } from "../../services/datasetCatalog";
 import { datasetCatalogApi } from "../../services/datasetCatalog";
 import { visiblePreviewColumns } from "../../utils/tabularPreview";
-import { cellText } from "../../utils/cellText";
+import { cellText, cellTooltip } from "../../utils/cellText";
 import { durationCell } from "../../utils/durationText";
 import styles from "../catalog/CatalogBrowseLayout.module.css";
 
@@ -121,8 +121,9 @@ export function DataCatalogGeoPreview({ dataset }: { dataset: DatasetCatalogItem
                     // A duration reads in words, the count it stores in its tooltip.
                     const duration = durationCell(row[column], dtypes?.[column]);
                     const text = duration ? duration.text : formatCell(row[column]);
+                    const said = duration ? duration.tooltip : row[column] == null ? text : cellTooltip(row[column]);
                     return (
-                      <td key={column} data-tooltip={duration ? duration.tooltip : text}>
+                      <td key={column} data-tooltip={said}>
                         {text}
                       </td>
                     );

@@ -2,13 +2,14 @@
 import React, { useCallback, useEffect, useRef } from "react";
 import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import { isInteractionEdge } from "../../contracts/interactionEdges";
-import { isDataPoolNodeType, isSimpleViewNodeType } from "../../registry/declaredNodes";
+import { isAutarkNodeType, isDataPoolNodeType, isSimpleViewNodeType } from "../../registry/declaredNodes";
 import { isVegaLiteNodeType } from "../../registry/vegaLiteNodes";
 import { getUnversionedFlowNodeType } from "../../utils/flowNodeCanonicalType";
 import { holdsSelection, isForOthers, isToldByItself } from "../../utils/references/selectionTags";
 import type { IInteraction, IPropagation } from "./flowTypes";
 import {
-    byNewestHeld, deliveriesOver, interactionRoutes, ownRoutes, received, routesOfEdge, sameDelivery, type InteractionRoute,
+    byNewestHeld, deliveriesOver, interactionRoutes, ownRoutes, received, receivedByMap, routesOfEdge, sameDelivery,
+    type InteractionRoute,
 } from "./interactionRoutes";
 
 /** Whether *node* is a Data Pool, a package's too (registry/declaredNodes). */
@@ -152,7 +153,9 @@ export function useInteractions({
 
         // Each receiver's by the view they came from, the one told last at the
         // end, and its newest selection last. A pool takes them all; a view
-        // holds one view's, the newest, its own among them (`received`).
+        // holds one view's, the newest, its own among them (`received`), and
+        // an Autark node what a Map Editor node's pick leaves lit beside the
+        // pick (`receivedByMap`).
         setNodes((nds: any) =>
             nds.map((node: any) => {
                 const given = toSend[node.id];
@@ -162,10 +165,11 @@ export function useInteractions({
                     .sort((a, b) => Number(!!b.byItself) - Number(!!a.byItself)));
                 const held: IInteraction[] = Array.isArray(node.data.interactions) ? node.data.interactions : [];
                 const order = byNewestHeld(held);
+                const holds = isAutarkNodeType(getUnversionedFlowNodeType(node)) ? receivedByMap : received;
                 const next = poolsIds.includes(node.id)
                     ? byView.flat()
                     : byView.sort((a, b) => order(a[a.length - 1], b[b.length - 1]))
-                        .reduce((now, deliveries) => received(now, deliveries, node.id), held);
+                        .reduce((now, deliveries) => holds(now, deliveries, node.id), held);
                 return next === held ? node : { ...node, data: { ...node.data, interactions: next } };
             })
         );

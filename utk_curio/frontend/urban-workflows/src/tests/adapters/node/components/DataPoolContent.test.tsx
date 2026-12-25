@@ -6,10 +6,6 @@ import DataPoolContent from '../../../../adapters/node/components/DataPoolConten
 import { ResolutionType } from '../../../../constants';
 import { fetchPreviewData } from '../../../../services/api';
 
-jest.mock('../../../../utils/parsing', () => ({
-  shortenString: (s: string) => s,
-}));
-
 jest.mock('../../../../services/api', () => ({
   fetchPreviewData: jest.fn().mockRejectedValue(new Error('no preview in tests')),
 }));

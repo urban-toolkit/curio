@@ -185,6 +185,50 @@ export function layOutPanes(wrapper: HTMLElement, nodeId: string, arrangement: V
     };
 }
 
+/** On each element of a drawing that stays on the page while its node draws again (`holdInPlace`). */
+export const HELD_DRAWING = 'data-curio-autk-held';
+
+/**
+ * Leave what *wrapper* shows where it is while its node draws again, out of
+ * reach of the pointer and the keyboard, and of every lookup by a view's
+ * element id or pane, which finds the views drawn again from now on. A held
+ * view's id has an ending of its own, so a plot keeps the font Node.css gives
+ * it by the start of its id. Returns the elements held.
+ */
+export function holdInPlace(wrapper: HTMLElement): HTMLElement[] {
+    const held = Array.from(wrapper.children) as HTMLElement[];
+    for (const element of held) {
+        element.setAttribute(HELD_DRAWING, '');
+        element.setAttribute('inert', '');
+    }
+    // The elements the views draw in alone: an id inside a plot's SVG is the plot's own.
+    wrapper.querySelectorAll('canvas[id^="autk-grammar-"], div[id^="autk-grammar-"]').forEach((view) => { view.id += '--held'; });
+    wrapper.querySelectorAll('[data-curio-autk-pane]').forEach((pane) => pane.removeAttribute('data-curio-autk-pane'));
+    return held;
+}
+
+/**
+ * A sheet over what *wrapper* shows, of its size, for a node to lay its views
+ * out in (`layOutPanes`) and draw them unseen, until `showSheet`. Its opacity
+ * hides what autk-map sets visible itself, a map's legend. It holds the views
+ * from then on, a level below the wrapper, which Node.css knows by its mark.
+ */
+export function unseenSheet(wrapper: HTMLElement): HTMLElement {
+    const sheet = document.createElement('div');
+    sheet.dataset.curioAutkSheet = '';
+    sheet.style.cssText = 'position:absolute;inset:0;visibility:hidden;opacity:0;';
+    sheet.setAttribute('inert', '');
+    wrapper.appendChild(sheet);
+    return sheet;
+}
+
+/** Show *sheet* (`unseenSheet`), with the views drawn in it. */
+export function showSheet(sheet: HTMLElement): void {
+    sheet.style.removeProperty('visibility');
+    sheet.style.removeProperty('opacity');
+    sheet.removeAttribute('inert');
+}
+
 /**
  * The targets autk-grammar draws *spec*'s views in: the element of each map
  * and plot the run hands it, in its order, by the view's index in the

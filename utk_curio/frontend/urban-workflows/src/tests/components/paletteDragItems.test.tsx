@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom";
 import { faUpload } from "@fortawesome/free-solid-svg-icons";
 
@@ -27,7 +27,11 @@ jest.mock("../../providers/ToastProvider", () => ({
 jest.mock("../../components/datasets/catalog/DatasetConnectionBadge", () => ({
     DatasetConnectionBadge: () => null,
 }));
+jest.mock("../../services/agents/agentsApi", () => ({
+    agentsApi: { readDefinition: jest.fn(() => new Promise(() => {})) },
+}));
 
+import { AgentPaletteRow } from "../../components/menus/nodes/agentsPalette/AgentPaletteRow";
 import { BuiltinPaletteDropdown } from "../../components/menus/nodes/builtinPalette/BuiltinPaletteDropdown";
 import { PackageTemplateRow } from "../../components/menus/nodes/toolsMenuPackagePalette/PackagePaletteRows";
 import { DatasetGroupRow, DatasetRow } from "../../components/menus/nodes/datasetPalette/DatasetPaletteRows";
@@ -36,6 +40,7 @@ import { DatasetCard } from "../../components/datasets/catalog/DatasetCard";
 import { DatasetDetailsContext } from "../../components/datasets/catalog/datasetDetailsContext";
 import { PackageCard } from "../../components/packages/publishing/PackageCard";
 import type { NodeDescriptor } from "../../registry/types";
+import { AGENT_DRAG_MIME, type AgentCard } from "../../services/agents";
 import type { DatasetCatalogItem, DatasetPaletteGroup } from "../../services/datasetCatalog";
 import type { PackagePayload } from "../../services/packages";
 import { ddrnetPackage, template } from "../_support/modelPackages";
@@ -57,7 +62,7 @@ function dragWrites(element: Element | null): Record<string, string> {
 }
 
 const itemOf = (element: Element | null) => [element?.getAttribute("data-palette"), element?.getAttribute("data-palette-item")];
-const dragHandle = () => document.querySelector('[draggable="true"]');
+const dragged = () => document.querySelector('[draggable="true"]');
 
 const dataset = (over: Partial<DatasetCatalogItem> = {}): DatasetCatalogItem =>
     ({
@@ -72,6 +77,40 @@ const dataset = (over: Partial<DatasetCatalogItem> = {}): DatasetCatalogItem =>
         installed: true,
         ...over,
     }) as DatasetCatalogItem;
+
+const hexbin = {
+    id: "acme.shapes/hexbin@1",
+    label: "Hexbin",
+    description: "",
+    icon: faUpload,
+    category: "computation",
+} as unknown as NodeDescriptor;
+
+const nyc: DatasetPaletteGroup = {
+    kind: "group",
+    groupId: "osm.nyc",
+    title: "NYC",
+    members: [
+        dataset({ id: "osm.nyc.roads", title: "NYC (roads)", format: "geojson" }),
+        dataset({ id: "osm.nyc.parks", title: "NYC (parks)", format: "geojson" }),
+    ],
+    updatedAt: null,
+};
+
+const researcher = {
+    id: "agent.curio.researcher",
+    version: "1.0.0",
+    dirName: "agent.curio.researcher@1",
+    name: "Researcher",
+    category: "node",
+    purpose: "assistant for a node or the canvas",
+    capabilities: [],
+    hooks: ["node"],
+    provenance: { publisher: "curio", trust: "built-in" },
+    imported: true,
+    published: false,
+    requiresAgents: [],
+} as unknown as AgentCard;
 
 const shapes = (templates: ReturnType<typeof template>[], dirName = "acme.shapes@1"): PackagePayload =>
     ({
@@ -109,47 +148,97 @@ describe("a rail palette's drag source names its item", () => {
         expect(dragWrites(tile)["application/reactflow"]).toBe("curio.builtin/data-loading@1");
     });
 
-    test("a package's row: its node type, on the drag handle, the one its drag writes", () => {
-        const hexbin = { id: "acme.shapes/hexbin@1", label: "Hexbin", description: "", icon: faUpload, category: "computation" };
-        render(<PackageTemplateRow desc={hexbin as unknown as NodeDescriptor} />);
-        const handle = document.querySelector('[data-pkg-template-id="acme.shapes/hexbin@1"]');
-        expect(itemOf(handle)).toEqual(["packages", "acme.shapes/hexbin@1"]);
-        expect(dragWrites(handle)["application/reactflow"]).toBe("acme.shapes/hexbin@1");
+    test("a package's row: its node type, the one its drag writes", () => {
+        render(<PackageTemplateRow desc={hexbin} />);
+        const row = document.querySelector('[data-pkg-template-id="acme.shapes/hexbin@1"]');
+        expect(itemOf(row)).toEqual(["packages", "acme.shapes/hexbin@1"]);
+        expect(dragWrites(row)["application/reactflow"]).toBe("acme.shapes/hexbin@1");
     });
 
-    test("a dataset's row: its dataset's id, on the drag handle, the one its drag writes", () => {
+    test("a dataset's row: its dataset's id, the one its drag writes", () => {
         render(
             <DatasetDetailsContext.Provider value={{ openDatasetDetails: jest.fn() }}>
                 <DatasetRow dataset={dataset()} />
             </DatasetDetailsContext.Provider>,
         );
-        const handle = dragHandle();
-        expect(itemOf(handle)).toEqual(["datasets", "imported.bikes"]);
-        expect(JSON.parse(dragWrites(handle)["application/x-curio-dataset"]).datasetId).toBe("imported.bikes");
+        const row = dragged();
+        expect(itemOf(row)).toEqual(["datasets", "imported.bikes"]);
+        expect(JSON.parse(dragWrites(row)["application/x-curio-dataset"]).datasetId).toBe("imported.bikes");
     });
 
     test("a layer group's row: the group's id, the one its drag writes", () => {
-        const group: DatasetPaletteGroup = {
-            kind: "group",
-            groupId: "osm.nyc",
-            title: "NYC",
-            members: [
-                dataset({ id: "osm.nyc.roads", title: "NYC (roads)", format: "geojson" }),
-                dataset({ id: "osm.nyc.parks", title: "NYC (parks)", format: "geojson" }),
-            ],
-            updatedAt: null,
-        };
-        render(<DatasetGroupRow group={group} />);
-        const handle = dragHandle();
-        expect(itemOf(handle)).toEqual(["datasets", "osm.nyc"]);
-        expect(JSON.parse(dragWrites(handle)["application/x-curio-dataset"]).datasetId).toBe("osm.nyc");
+        render(<DatasetGroupRow group={nyc} />);
+        const header = dragged();
+        expect(itemOf(header)).toEqual(["datasets", "osm.nyc"]);
+        expect(JSON.parse(dragWrites(header)["application/x-curio-dataset"]).datasetId).toBe("osm.nyc");
     });
 
     test("a model's row: its model's package id, the one its drag writes", () => {
         render(<ModelPaletteRow model={ddrnetPackage()} onOpenDetails={jest.fn()} />);
-        const handle = dragHandle();
-        expect(itemOf(handle)).toEqual(["models", "model.curio.ddrnet23-slim"]);
-        expect(JSON.parse(dragWrites(handle)["application/x-curio-model"]).modelId).toBe("model.curio.ddrnet23-slim");
+        const row = dragged();
+        expect(itemOf(row)).toEqual(["models", "model.curio.ddrnet23-slim"]);
+        expect(JSON.parse(dragWrites(row)["application/x-curio-model"]).modelId).toBe("model.curio.ddrnet23-slim");
+    });
+});
+
+/**
+ * Only the box with the icon used to drag, and a press on the name that moved
+ * did nothing. A row is drawn with its icon first, then what it says, then its
+ * buttons. What it says selects nodes, or opens the catalog, by a click or a
+ * key, but is no `<button>`: Firefox starts no drag from a button's padding.
+ */
+describe("a row of the four lists drags by any part of it", () => {
+    const rows: [string, React.ReactElement, string, string][] = [
+        ["a package's", <PackageTemplateRow desc={hexbin} />, "Hexbin", "application/reactflow"],
+        ["a dataset's", <DatasetRow dataset={dataset()} />, "Bike Routes", "application/x-curio-dataset"],
+        ["a layer group's", <DatasetGroupRow group={nyc} />, "NYC", "application/x-curio-dataset"],
+        ["a model's", <ModelPaletteRow model={ddrnetPackage()} onOpenDetails={jest.fn()} />, ddrnetPackage().name, "application/x-curio-model"],
+        ["an agent's", <AgentPaletteRow agent={researcher} />, "Researcher", AGENT_DRAG_MIME],
+    ];
+
+    test.each(rows)("%s: its icon, its name, and the space around them", (_what, row, name, type) => {
+        render(row);
+        const whole = dragged() as HTMLElement;
+        const said = screen.getByText(name);
+        const box = whole.firstElementChild!;
+        const written = dragWrites(whole)[type];
+        expect(written).toBeTruthy();
+        for (const part of [box, box.firstElementChild!, said, said.parentElement!]) {
+            expect(part.closest('[draggable="true"]')).toBe(whole);
+            expect(part.closest("button")).toBeNull();
+            expect(dragWrites(part)[type]).toBe(written);
+        }
+    });
+
+    test.each(rows)("%s: what it says is still a button, for the mouse and the keyboard", (_what, row, name) => {
+        render(row);
+        const said = screen.getByText(name).closest('[role="button"]');
+        expect(said).toHaveAttribute("tabindex", "0");
+    });
+
+    test("an agent's details window, opened from its row, drags no agent", () => {
+        render(<AgentPaletteRow agent={researcher} />);
+        fireEvent.click(screen.getByRole("button", { name: "View Researcher details" }));
+        const inTheWindow = within(screen.getByRole("dialog", { name: "Agent details" })).getAllByText("Researcher")[0];
+        expect(dragWrites(inTheWindow)).toEqual({});
+    });
+});
+
+describe("what a row says, pressed", () => {
+    test("a click, Enter and Space each open the agents' catalog; another key and a drag do not", () => {
+        const onOpen = jest.fn();
+        render(<AgentPaletteRow agent={researcher} onOpen={onOpen} />);
+        const said = screen.getByText("Researcher").closest('[role="button"]')!;
+        fireEvent.click(said);
+        expect(onOpen).toHaveBeenCalledTimes(1);
+        fireEvent.keyDown(said, { key: "Enter" });
+        expect(onOpen).toHaveBeenCalledTimes(2);
+        // Space scrolls the list, unless it is taken.
+        expect(fireEvent.keyDown(said, { key: " " })).toBe(false);
+        expect(onOpen).toHaveBeenCalledTimes(3);
+        expect(fireEvent.keyDown(said, { key: "Tab" })).toBe(true);
+        dragWrites(said);
+        expect(onOpen).toHaveBeenCalledTimes(3);
     });
 });
 

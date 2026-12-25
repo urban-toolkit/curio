@@ -13,6 +13,7 @@ import {
   DATASET_FORMAT_LABEL,
   DatasetCatalogItem,
   datasetDisplayTitle,
+  datasetSource,
   datasetSubtitle,
   datasetProvenanceLabel,
   isDatasetPublishedToCatalog,
@@ -136,7 +137,7 @@ function DataCatalogBrowseDrawerContent({
           ) : null}
         </>
       }
-      subtitle={datasetSubtitle(dataset)}
+      subtitle={datasetSource(dataset) ?? datasetSubtitle(dataset)}
       metaLeft={metaLeft(dataset)}
       metaRight={catalogRelativeTime(dataset.updatedAt)}
       fresh={catalogIsFresh(dataset.updatedAt)}

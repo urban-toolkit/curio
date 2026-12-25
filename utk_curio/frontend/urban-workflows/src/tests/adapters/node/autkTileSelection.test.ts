@@ -314,6 +314,16 @@ describe("the tiles a map lights", () => {
     expect(tilesLit(map, { agents: { ...agents, numbers: [] }, received, own })).toEqual([]);
   });
 
+  test("what a Map Editor node's pick left lit gives way to tiles the pick names, and to nothing else it names", () => {
+    const before = [{ details: { bar: { type: VisInteractionType.POINT, data: [{ tile_id: "3/5/0" }], priority: 1 } }, priority: 1 }];
+    expect(tilesLit(map, { agents: null, received: ofAnotherTable, before, own })).toEqual([5]);
+    expect(tilesLit(map, { agents: null, received: [], before, own: undefined })).toEqual([5]);
+    expect(tilesLit(map, { agents: null, received, before, own })).toEqual([2]);
+    expect(tilesLit(map, { agents, received, before, own })).toEqual([3]);
+    // Not on a map whose menu has given the click to another layer.
+    expect(tilesLit({ ...map, hasClick: false }, { agents: null, received, before, own })).toEqual([]);
+  });
+
   test("a person who let go of every tile lights none, and the document's come back as an agent's go", () => {
     expect(tilesLit(map, { agents: null, received: [], own: emptiedSelect(own) })).toEqual([]);
     expect(tilesLit(map, { agents: null, received: [], own: { ...emptiedSelect(own), [AGENT_CHANGE]: null } as AutkSelect })).toEqual([40]);

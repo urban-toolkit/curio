@@ -164,6 +164,80 @@ describe("the map as a Map Editor node feeding it asks", () => {
 });
 
 /**
+ * `pickingMap` of the layers of *lit*, each lighting its positions, as
+ * autk-map 5 keeps them (`highlightedIds`): the layer that had the click lights
+ * nothing once another takes it, and `setSelection` lights a layer whichever
+ * has it.
+ */
+function lightingMap(lit: Record<string, number[]>, picking: string) {
+  const { map, grammar } = pickingMap(Object.keys(lit), picking);
+  const layers: any[] = map.layerManager.layers;
+  for (const layer of layers) layer.highlightedIds = [...lit[layer.layerInfo.id]];
+  const set = map.updateRenderInfo;
+  Object.assign(map, {
+    updateRenderInfo: jest.fn((id: string, info: Record<string, unknown>) => {
+      const had = map.activeClickLayer as any;
+      set(id, info);
+      if (info.isClick === true && had && had.layerInfo.id !== id) had.highlightedIds = [];
+    }),
+    setSelection: jest.fn((id: string, positions: number[]) => {
+      layers.find((layer) => layer.layerInfo.id === id).highlightedIds = [...positions];
+    }),
+  });
+  return {
+    map: map as typeof map & { setSelection: jest.Mock },
+    before: snapshotBeforeSolo(grammar),
+    alight: () => Object.fromEntries(layers.map((layer) => [layer.layerInfo.id, layer.highlightedIds])),
+  };
+}
+
+describe("what a map lights as a Map Editor node takes its click and gives it back", () => {
+  const ON_BUILDINGS = { solo: null, picking: "buildings" };
+  const DONE = { solo: null, picking: null };
+
+  test("what the layer that had the click lights stays lit through an action on another layer", () => {
+    const { map, before, alight } = lightingMap({ photo: [7, 8], buildings: [], parks: [2] }, "photo");
+    expect(showForEdits(map, null, ON_BUILDINGS, before)).toBe(false);
+    expect(alight()).toEqual({ photo: [7, 8], buildings: [], parks: [2] });
+    // Nothing picked with the action's tools: its layer loses nothing.
+    expect(showForEdits(map, ON_BUILDINGS, DONE, before)).toBe(false);
+    expect(alight()).toEqual({ photo: [7, 8], buildings: [], parks: [2] });
+  });
+
+  test("what an action picked goes with it, and the map says so: a selection may still name rows of that layer", () => {
+    const { map, before, alight } = lightingMap({ photo: [7], buildings: [], parks: [] }, "photo");
+    showForEdits(map, null, ON_BUILDINGS, before);
+    map.setSelection("buildings", [4]);
+    expect(showForEdits(map, ON_BUILDINGS, DONE, before)).toBe(true);
+    expect(alight()).toEqual({ photo: [7], buildings: [], parks: [] });
+  });
+
+  test("one action after another on two layers: the first's picks go, and what the others light stays", () => {
+    const { map, before, alight } = lightingMap({ photo: [7], buildings: [], parks: [2] }, "photo");
+    showForEdits(map, null, ON_BUILDINGS, before);
+    map.setSelection("buildings", [4]);
+    expect(showForEdits(map, ON_BUILDINGS, { solo: null, picking: "parks" }, before)).toBe(true);
+    expect(alight()).toEqual({ photo: [7], buildings: [], parks: [2] });
+  });
+
+  test("a layer hidden while another is shown alone lights the same once it shows again", () => {
+    const { map, before, alight } = lightingMap({ buildings: [], parks: [2, 3] }, "parks");
+    showForEdits(map, null, { solo: "buildings", picking: "buildings" }, before);
+    expect(showForEdits(map, { solo: "buildings", picking: "buildings" }, DONE, before)).toBe(false);
+    expect(alight()).toEqual({ buildings: [], parks: [2, 3] });
+  });
+
+  test("guard: a map that lights nothing is asked to light nothing", () => {
+    const { map, before } = lightingMap({ buildings: [], parks: [] }, "parks");
+    showForEdits(map, null, ON_BUILDINGS, before);
+    showForEdits(map, ON_BUILDINGS, DONE, before);
+    expect(map.setSelection).not.toHaveBeenCalled();
+    // Nor is a map that is not drawn.
+    expect(showForEdits(undefined, null, ON_BUILDINGS, before)).toBe(false);
+  });
+});
+
+/**
  * A grammar whose one map draws *layers*, the one of id *picking* the layer
  * that picks, each found by its table as autk-grammar finds it (`mapLayer`).
  */

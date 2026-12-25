@@ -131,6 +131,11 @@ def autark_panes(page, node_id: str) -> list[str]:
     return page.evaluate(_AUTK_PANES_JS, node_id) or []
 
 
+#: What an Autark node showed before a Map Editor node's edit, on the page until
+#: the map that draws the edit takes its place (autkViews' ``holdInPlace``).
+HELD_DRAWING = "[data-curio-autk-held]"
+
+
 def _view_label(node_id: str, kind: str, view: int) -> str:
     """How a check names an Autark node, or its map or plot number *view*."""
     return f"Autark node {node_id}" if not view else f"Autark node {node_id}'s {kind} {view}"

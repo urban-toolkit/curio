@@ -223,7 +223,7 @@ describe("ModelsPaletteDropdown", () => {
     expect(mockOpenDrawer).toHaveBeenCalled();
   });
 
-  test("a row's drag handle starts a model drag", async () => {
+  test("a row starts a model drag, by its icon too", async () => {
     render(<Controlled lockfile={[...NODE_PACKAGES, DDRNET]} />);
     openPanel();
     await screen.findByText("DDRNet23-Slim (street scenes)");

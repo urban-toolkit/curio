@@ -80,12 +80,10 @@ OWN_DATASET_CODE = (
     "df = pd.DataFrame({'a': [1, 2, 3], 'b': ['x', 'y', 'z']})\n"
     "return df\n"
 )
-#: The node that makes it, at an id of its own. The catalog pages print the
-#: dataset's id, ``computed.<node id>@1``, and a dropped node's random id put
-#: new text in the two frames that show it on every run.
+#: The node that makes it.
 OWN_DATASET_NODE = "own-dataset"
-#: That id, as the card and its details print it.
-OWN_DATASET = f"computed.{OWN_DATASET_NODE}@1"
+#: What its card and its details say of where it comes from.
+OWN_DATASET = f"From {DATAFLOW}"
 
 
 def _expect_actions_in_view(drawer) -> None:
@@ -447,7 +445,7 @@ def test_publish_is_offered_only_for_the_users_own_data_and_asks_first(
     # 2. THE POINT: the user's own does offer it.
     own_card = page.locator('article[data-dataset-id^="computed."]').first
     own_card.wait_for(state="visible", timeout=60000)
-    # The frame below prints its id, on the card and in its details.
+    # The frame below shows where it comes from, on the card and in its details.
     expect(own_card).to_contain_text(OWN_DATASET)
     own_card.scroll_into_view_if_needed()
     own_card.click()
@@ -589,7 +587,7 @@ def test_the_catalog_pages_use_one_button_vocabulary(
     page.wait_for_load_state("domcontentloaded")
     card = page.locator('article[data-dataset-id^="computed."]').first
     card.wait_for(state="visible", timeout=60000)
-    # The frame below prints its id, on the card and in its details.
+    # The frame below shows where it comes from, on the card and in its details.
     expect(card).to_contain_text(OWN_DATASET)
     card.scroll_into_view_if_needed()
 

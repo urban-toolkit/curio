@@ -3,9 +3,9 @@
  * several views: it edits the map its interaction edge names at the Autark
  * node's end (`in/out@<id>`), else the node's first map. The pointer is heard
  * on that map's pane alone, which says the mode of the work while it lasts,
- * and on the pane the map's next play makes in its place; a pick there reaches
- * the Map Editor node and a pick on another map does not, and what the Map
- * Editor node picks lights on that map alone.
+ * and on the pane the map's next play, or an edit, makes in its place; a pick
+ * there reaches the Map Editor node and a pick on another map does not, and
+ * what the Map Editor node picks lights on that map alone.
  *
  * Harness as in mapEditsLink.test.tsx: the Map Editor node and the map node
  * are the behaviors the canvas registers, the flow's own routing of
@@ -41,7 +41,7 @@ import { useInteractions } from "../../../providers/flow/useInteractions";
 import ProvenanceProvider from "../../../providers/ProvenanceProvider";
 import { editFeaturesCode, readEditFeaturesCode, type EditFeaturesSettings } from "../../../utils/editFeatures/editFeatures";
 import { editMap } from "../../../utils/editFeatures/mapEditBus";
-import { drawnMaps, grammarRuns, nodeInput, resetAutkNodeMocks } from "../../_support/autkNodeMocks";
+import { drawnMaps, grammarRuns, heldDraws, nodeInput, resetAutkNodeMocks } from "../../_support/autkNodeMocks";
 import { stubWebGpu, unstubWebGpu } from "../../_support/autkNode";
 import { withFitBounds } from "../../_support/autkMapFit";
 
@@ -267,6 +267,36 @@ test("the pane of the map worked on says the work and hears a click, the pane a 
   fireEvent.click(screen.getByTestId("interaction-back"));
   await waitFor(() => expect(saysOfTheWork(second)).toEqual(nothing));
   expect(workedOn()).toEqual([]);
+});
+
+test("an edit draws both panes anew, unseen over those on the page, which go together as the new ones show, and the work goes on in the new pane", async () => {
+  const canvas = mountCanvas("south");
+  await canvas.playMap();
+  await openRemove();
+  const before = [0, 1].map(paneOf);
+  pickOn("south", [2]);
+  await waitFor(() => expect(screen.getByTestId("interaction-remove-picked")).toHaveTextContent("Remove 1 area"));
+  let letItEnd = () => {};
+  heldDraws.until = new Promise<void>((resolve) => {
+    letItEnd = () => resolve();
+  });
+  try {
+    fireEvent.click(screen.getByTestId("interaction-remove-picked"));
+    await waitFor(() => expect(grammarRuns).toHaveLength(2));
+    // A pane is found by its name among the new ones alone.
+    const after = [0, 1].map(paneOf);
+    expect(after.some((pane) => before.includes(pane))).toBe(false);
+    for (const pane of before) expect(pane).toBeVisible();
+    for (const pane of after) expect(pane).not.toBeVisible();
+
+    await act(async () => letItEnd());
+    await waitFor(() => expect(before.some((pane) => pane.isConnected)).toBe(false));
+    for (const pane of after) expect(pane).toBeVisible();
+    await waitFor(() => expect(workedOn()).toEqual(["map-1"]));
+    expect(document.querySelectorAll("[data-edit-mode]")[0]).toBe(after[1]);
+  } finally {
+    letItEnd();
+  }
 });
 
 test("a pick on the map the edge names reaches the Map Editor node, and a pick on the other map does not", async () => {

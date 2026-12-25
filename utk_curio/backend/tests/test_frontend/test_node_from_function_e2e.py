@@ -232,7 +232,7 @@ def test_a_function_in_a_shipped_package_becomes_a_node_that_runs(
         anchor = page.locator(f'#packages-palette [data-pkg-palette-coords~="{created}"]')
         expect(anchor).to_have_count(1, timeout=20000)
         _expand_package(anchor)
-        palette_row = anchor.locator("div:has(> [data-pkg-template-id])").filter(has_text=LABEL)
+        palette_row = anchor.locator("[data-pkg-template-id]").filter(has_text=LABEL)
         expect(palette_row).to_have_count(1, timeout=20000)
         node = drag_to_canvas(page, palette_row, at=(150, 150))
         close_tools_palette(page, "packages")

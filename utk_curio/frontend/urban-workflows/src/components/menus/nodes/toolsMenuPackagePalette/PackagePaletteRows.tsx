@@ -5,6 +5,7 @@ import { NODE_CATEGORY_SHORT_LABEL } from "../../../../constants/nodeCategorySho
 import { NodeDescriptor } from "../../../../registry/types";
 import { getFlowNodeCanonicalType } from "../../../../utils/flowNodeCanonicalType";
 import { selectOnly } from "../../../../utils/focusDatasetNodes";
+import { PaletteRowMeta } from "../PaletteRowMeta";
 import { paletteItemAttrs } from "../toolsPaletteDismiss";
 import packageStyles from "./ToolsMenuPackagePalette.module.css";
 
@@ -17,7 +18,7 @@ export const PackageTemplateRow = memo(function PackageTemplateRow({
 
     // The canvas's nodes of this kind become its selection, by their ids.
     const selectOnCanvas = useCallback(
-        (e: React.MouseEvent) => {
+        (e: React.SyntheticEvent) => {
             e.stopPropagation();
             e.preventDefault();
             const ofThisKind = flowStore.getState().getNodes()
@@ -30,32 +31,26 @@ export const PackageTemplateRow = memo(function PackageTemplateRow({
 
     return (
         <div
-            className={packageStyles.packageKindRow}
+            className={`${packageStyles.packageKindRow} ${packageStyles.rowDrags}`}
             data-tooltip={desc.description ? `${desc.label}: ${desc.description}` : desc.label}
+            data-pkg-template-id={String(desc.id)}
+            {...paletteItemAttrs("packages", String(desc.id))}
+            draggable
+            onDragStart={(event) => {
+                event.dataTransfer.setData("application/reactflow", String(desc.id));
+                event.dataTransfer.effectAllowed = "move";
+            }}
         >
-            <div
-                className={packageStyles.packageKindRowDrag}
-                data-pkg-template-id={String(desc.id)}
-                {...paletteItemAttrs("packages", String(desc.id))}
-                draggable
-                onDragStart={(event) => {
-                    event.dataTransfer.setData("application/reactflow", String(desc.id));
-                    event.dataTransfer.effectAllowed = "move";
-                }}
-            >
+            <div className={packageStyles.packageKindRowDrag}>
                 <FontAwesomeIcon icon={desc.icon} className={packageStyles.packageKindDragIcon} />
                 {desc.badge ? (
                     <span className={packageStyles.packageKindDragBadge}>{desc.badge}</span>
                 ) : null}
             </div>
-            <button
-                type="button"
-                className={packageStyles.packageKindRowMeta}
-                onClick={selectOnCanvas}
-            >
+            <PaletteRowMeta className={packageStyles.packageKindRowMeta} onPress={selectOnCanvas}>
                 <span className={packageStyles.packageKindRowLabel}>{desc.label}</span>
                 <span className={packageStyles.packageKindCategoryChip}>{NODE_CATEGORY_SHORT_LABEL[desc.category]}</span>
-            </button>
+            </PaletteRowMeta>
         </div>
     );
 });

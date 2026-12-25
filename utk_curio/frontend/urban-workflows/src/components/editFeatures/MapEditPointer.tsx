@@ -54,7 +54,9 @@
  * be added, the lines a pick would take, and the picked feature while it is
  * reshaped or moved, with its corners and midpoints, which a press takes where
  * the map shows them. The map draws the layers, with the edits made, again
- * after each one.
+ * after each one, and stays on the page as it was, with the tools, until the
+ * new one takes its place. It takes no gesture of its own meanwhile; where it
+ * is the node's only view, a tool still hears a click, read through its camera.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useFlowContext } from "../../providers/FlowProvider";
@@ -66,6 +68,7 @@ import {
   editMap,
   editMapLayerId,
   editMapPositions,
+  isLeavingEditMap,
   mapPressed,
   mapSession,
   reportMapEdit,
@@ -327,6 +330,21 @@ export default function MapEditPointer({
     [shown, pickedRows, changingKey],
   );
 
+  // A feature just added is on no map yet: the tools draw it, as they drew it
+  // waiting to be added, until the map drawn again with it takes the place of
+  // this one. Those the log had added by the time this map was first worked on
+  // here are the map's own.
+  const drawnWith = useRef<{ map: any; table: string; ids: Set<string> } | null>(null);
+  const addedIds = () => features.flatMap((f) => (f.status === "added" && f.id !== null ? [String(f.id)] : []));
+  if (active && map && (drawnWith.current?.map !== map || drawnWith.current?.table !== active.table)) {
+    drawnWith.current = { map, table: active.table, ids: new Set(addedIds()) };
+  }
+  const justAdded = useMemo(() => {
+    const own = drawnWith.current?.ids;
+    return features.flatMap((f) => (f.status === "added" && f.id !== null && f.geometry && !own?.has(String(f.id)) ? [f.geometry] : []));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [features, map, active?.table]);
+
   // How big the map draws the layer's points and lines, for what a click reaches.
   const size = drawnSize(map, active?.table ? editMapLayerId(mapId, active.table) : undefined);
 
@@ -369,14 +387,14 @@ export default function MapEditPointer({
   const lit = useMemo(() => shapesNamed(features, litIds), [features, litKey]);
 
   // The tools, drawn by the map as layers of its own: a shape waiting to be
-  // added, the feature being reshaped or moved with its handles, the shape
-  // being drawn, its corners and the pointer, and on a layer of lines the
-  // line to split, the corner under the pointer or the box, with its lines.
+  // added or just added, the feature being reshaped or moved with its handles,
+  // the shape being drawn, its corners and the pointer, and on a layer of lines
+  // the line to split, the corner under the pointer or the box, with its lines.
   const tools: MapEditTools | null =
     active && projection
       ? {
           lit,
-          shapes: [...(active.draft ? [active.draft] : []), ...changed, ...splitShapes, ...(boxShape ? [boxShape] : [])],
+          shapes: [...(active.draft ? [active.draft] : []), ...justAdded, ...changed, ...splitShapes, ...(boxShape ? [boxShape] : [])],
           path: mode === "draw" && draft.length > 0 ? [...placed, ...(hover ? [hoverSnap ?? hover] : [])] : [],
           corners: [
             ...(mode === "draw" ? [...placed, ...(hoverSnap ? [hoverSnap] : [])] : []),
@@ -392,8 +410,11 @@ export default function MapEditPointer({
   useEffect(() => {
     showMapEditTools(map, tools, coordinates);
   });
-  // A map replaced by the next draw, or left, keeps none of them.
-  useEffect(() => () => showMapEditTools(map, null, MAP_METRES), [map]);
+  // A map left keeps none of them. One a redraw is to replace is still on the
+  // page as the new one takes them, and goes with its own.
+  useEffect(() => () => {
+    if (!isLeavingEditMap(map)) showMapEditTools(map, null, MAP_METRES);
+  }, [map]);
 
   /**
    * A click that picks: the map's selection, *id*'s feature alone, or with
