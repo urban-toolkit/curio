@@ -479,9 +479,11 @@ class TheExampleReaderTest(unittest.TestCase):
 
         self.assertEqual(job, {"example": "e.json", "name": FLOW["name"], "id": EXAMPLE, "node_id": NODE,
                                "codes": CODES})
-        self.assertEqual([(path, header) for _method, path, header, _params in server.http], [
-            ("/api/auth/signin/guest", None), ("/api/projects", None), (f"/api/projects/{EXAMPLE}", EXAMPLE),
-        ])
+        asked = [(path, header) for _method, path, header, _params in server.http]
+        self.assertEqual(asked[:2], [("/api/auth/signin/guest", None), ("/api/projects", None)])
+        [(path, header)] = asked[2:]
+        self.assertEqual(path, f"/api/projects/{EXAMPLE}")
+        self.assertNotIn(header, (None, EXAMPLE), "its load names an id of its own, as a guest's does")
 
     def test_an_example_the_gallery_does_not_list_stops_the_stage(self):
         from utk_curio.backend.tests.stress.guests import GuestsError
