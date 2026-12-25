@@ -213,26 +213,28 @@ _LINES_IN_JS = """([lines, color]) => [...document.querySelectorAll(lines)]
     .filter((line) => getComputedStyle(line).stroke === color).map((line) => line.__data__.tile_id).sort()"""
 
 
-def _end_of_a_brush(rows: list[dict], climb: float) -> tuple[float, float, list[str]]:
-    """Where a brush over the high end of AXIS can end to show that it holds the
-    lines whose value there it covers, and no line that only passes it: its
-    height, the room it has, both as shares of the axis, and the ids of the tiles
-    it holds, two or more.
+def _end_of_a_brush(rows: list[dict], climb: float | None = None) -> tuple[float, float, list[str]]:
+    """Where a brush over the high end of AXIS can end: its height, the room it
+    has, both as shares of the axis, and the ids of the tiles it holds, two or
+    more. It ends halfway between two values of *rows*, and its room is what parts
+    it from them. The end with the most is taken.
 
-    It ends halfway between two values of *rows*, where a line whose own value
-    lies below it still passes over it beside the axis: a line on its way up to
-    an axis beside makes *climb* of that way within the strip about its axis that
-    a brush is dragged in. Its room is what parts it from the values above and
-    below it, or from such a line, whichever is less. The end with the most is
-    taken."""
+    With *climb*, a line whose own value lies below the end also passes over it
+    beside the axis, to show that a brush holds the lines whose value it covers
+    and no line that only passes it. A line on its way up to an axis beside makes
+    *climb* of that way within the strip about its axis that a brush is dragged
+    in, and the room is then at most what the highest of them stands over the
+    end."""
     values = np.array([[row[column] for column in (AXIS, *BESIDE)] for row in rows], float)
     heights = (values - values.min(axis=0)) / np.ptp(values, axis=0)
     order = np.argsort(-heights[:, 0])
     stands, beside = heights[order, 0], heights[order, 1:].max(axis=1)
-    reaches = np.maximum(stands, stands + climb * (beside - stands))
-    highest_from = np.maximum.accumulate(reaches[::-1])[::-1]
     ends = (stands[1:-1] + stands[2:]) / 2
-    rooms = np.minimum(stands[1:-1], highest_from[2:]) - ends
+    rooms = stands[1:-1] - ends
+    if climb is not None:
+        reaches = np.maximum(stands, stands + climb * (beside - stands))
+        highest_from = np.maximum.accumulate(reaches[::-1])[::-1]
+        rooms = np.minimum(rooms, highest_from[2:] - ends)
     last = int(rooms.argmax()) + 1
     return float(ends[last - 1]), float(rooms.max()), sorted(rows[at]["tile_id"] for at in order[:last + 1])
 
@@ -244,18 +246,19 @@ def _axis(page, column: str) -> dict:
     return strip
 
 
-def _brush_the_high_end(page, rows: list[dict]) -> list[str]:
+def _brush_the_high_end(page, rows: list[dict], *, passed: bool = False) -> list[str]:
     """Drag a brush over the high end of AXIS, up past its top, in the plot of
-    *rows*. Returns the ids of the tiles it holds."""
+    *rows*: with *passed*, one that a line it does not hold passes over beside the
+    axis (``_end_of_a_brush``). Returns the ids of the tiles it holds."""
     lines = page.locator(PLOTTED)
     expect(lines, "the plot has a line for each tile measured").to_have_count(len(rows), timeout=SHOWN_MS)
     dismiss_toasts(page)
     strip = _axis(page, AXIS)
     climb = strip["width"] / 2 / (_axis(page, BESIDE[1])["x"] - strip["x"])
-    end, room, held = _end_of_a_brush(rows, climb)
+    end, room, held = _end_of_a_brush(rows, climb if passed else None)
     assert room * strip["height"] >= BRUSH_ROOM, (
-        f"no brush on {AXIS} ends where a line passes it beside the axis: the most room is "
-        f"{room * strip['height']:.1f} px, below {held}")
+        f"no brush on {AXIS} ends clear of the lines' values{', where a line passes it' if passed else ''}: "
+        f"the most room is {room * strip['height']:.1f} px, below {held}")
     middle = strip["x"] + strip["width"] / 2
     page.mouse.move(*assert_in_view(page, middle, strip["y"] + (1 - end) * strip["height"], "the brush's lower end"))
     page.mouse.down()
@@ -459,7 +462,7 @@ class TestTheSidewalkReview:
         rows = _measured(reviewed)
         frame_nodes(page, [PLOT, MAP])
         assert_autark_map_drawn(page, MAP, timeout=SHOWN_MS)
-        _are_lit(page, _brush_the_high_end(page, rows), rows, "once the high end of an axis is brushed")
+        _are_lit(page, _brush_the_high_end(page, rows, passed=True), rows, "once the high end of an axis is brushed")
         save_node_closeup(page, STEM, MAP, test_name="brush", still=True, sweep_toasts=True)
 
         # A click on the axis outside its brush takes the brush off.
