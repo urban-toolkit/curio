@@ -339,6 +339,35 @@ def test_a_guests_agents_read_curios_results_on_their_copy(client, chain):
     assert (read.last, read.made_by) == (True, curios_key())
 
 
+def test_an_agents_try_on_a_guests_copy_reads_curios_results_and_the_guests(client, hosted, computed):  # noqa: F811
+    """It tries mix with Period set to Month: draw runs again on what load
+    made, Curio's result, then on what the guest's load made."""
+    from utk_curio.backend.app.agents.application import dataflow_tries
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.tests.test_runs.test_runs_on_a_copy import CODES, MONTH, ORIGINALS, _spec
+
+    dataflow = _spec()["dataflow"]
+    for node in dataflow["nodes"]:
+        if node["id"] in CODES:
+            node["content"] = f"# node {node['id']}\n{node['content']}"
+    project_id, _made = _curio_ran(client, hosted, (dataflow["nodes"], dataflow["edges"]))
+    own = guest_writes(VISITOR_A, project_id, below="# node below\nreturn len(input_0)")
+    theirs = "# node load\nreturn pd.DataFrame({'n': [7, 8]})"
+
+    def tried() -> list:
+        with client.application.test_request_context(headers=auth_headers(VISITOR_A)):
+            asks = {"asker": visitor_copies.guest_account(), "target": None, "attachment_id": "evaluator-1"}
+            status, text = dataflow_tries.run(GUEST_KEY, own, asks, {"nodeIds": ["mix"], "values": MONTH})
+        assert status == "ok", text
+        [mix] = json.loads(text)["nodes"]
+        return [row["n"] for row in mix["output"]["sampleRows"]]
+
+    assert tried() == ORIGINALS * 2
+    guest_writes(VISITOR_A, project_id, load=theirs)
+    _play(client, VISITOR_A, project_id, "load", content=theirs)
+    assert tried() == [7, 8] * 2
+
+
 def test_a_guest_adds_a_result_of_curios_to_their_dataflow_as_a_dataset(client, curios, every_kind):  # noqa: F811
     """Its node's result is Curio's, and the dataset is the guest's own."""
     from utk_curio.backend.app.datasets.install.installer import computed_dataset_id

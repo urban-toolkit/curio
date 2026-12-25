@@ -429,15 +429,17 @@ def _dataflow_row(user, dataflow_id: str):
     """The row of the dataflow *dataflow_id*, or, for a hosted guest, what
     their runs on it keep what they make on, as an owner's do, read as a row:
     their own copy of a dataflow every guest opens, once they have one
-    (``visitor_copies.own_copy``), or their own new dataflow, which has no row
-    (``visitor_copies.own_new``)."""
+    (``visitor_copies.own_copy``), which their agents name by its own id, or
+    their own new dataflow. Neither has a row of its own
+    (``visitor_copies.own_copy_source``)."""
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.extensions import db
 
     project = db.session.get(Project, dataflow_id)
     if project is None:
-        return visitor_copies.own_new(user, dataflow_id)
+        own = visitor_copies.own_copy_source(user, dataflow_id) is not None
+        return visitor_copies.as_row(dataflow_id) if own else None
     return visitor_copies.own_copy(user, project) or project
 
 
