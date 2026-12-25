@@ -262,8 +262,9 @@ def _composed(named: networks.Named, found: networks.Found, fixes: list, edits: 
     return code
 
 
-def _answer(summary: str, editor: str, by: str, titles: list, answer: dict) -> str:
-    """What the model reads once the fixes of *answer* landed, labelled *by*."""
+def _answer(summary: str, by: str, titles: list, answer: dict, seen: list) -> str:
+    """What the model reads once the fixes of *answer* landed, labelled *by*
+    and *seen* where these sentences say."""
     more = []
     if answer["leftOut"]:
         more.append(agent_text.message(
@@ -275,9 +276,9 @@ def _answer(summary: str, editor: str, by: str, titles: list, answer: dict) -> s
     if answer["columnsLeft"]:
         more.append(agent_text.message("network-fix.columns-left", columns=", ".join(answer["columnsLeft"])))
     return agent_text.message(
-        "change.network-fixed", summary=summary, by=by, titles="; ".join(titles), editor=editor,
+        "change.network-fixed", summary=summary, by=by, titles="; ".join(titles),
         before=domain_networks.found(answer["before"]), after=domain_networks.found(answer["after"]),
-        more="".join(f"{sentence} " for sentence in more),
+        more="".join(f" {sentence}" for sentence in [*more, *seen]),
     )
 
 
@@ -304,11 +305,12 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     answer = dict(found.answer)
     edits, held = answer.pop("edits"), answer.pop("editor")
     said, kept = redaction.redact_tree(answer, found.keys), {}
+    seen = network_fixes.seen_in(found.editor, *networks.below(user_key, project_id, named, found.feed.node_id))
     if kinds:
         unfit = [left[at] for at in said["byKinds"]["unfit"]]
         # By the ids their lines have now, which the next call names them by.
         left = [{**left[at], "lines": list(map(network_fixes.named, ids))} for at, ids in said["byKinds"]["stay"]]
-        told = network_fixes.by_kinds(said, kinds, sum(map(len, edits)), found.editor, unfit, left)
+        told = network_fixes.by_kinds(said, kinds, sum(map(len, edits)), found.editor, unfit, left, seen)
         if not edits:
             return {"answer": json.dumps(told, ensure_ascii=False)}
         kept = {"did": network_fixes.did(fix["kind"] for fix in answer["fixes"])}
@@ -318,7 +320,7 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     return {
         "tool": TOOL, "nodeId": found.feed.node_id, "editor": found.editor, "summary": summary, "by": by, "code": code,
         "fixes": list(zip(answer["fixes"], titles, map(len, edits))), "left": left, "kept": kept,
-        "answer": told if kinds else _answer(summary, found.editor, by, titles, said), "found": found,
+        "answer": told if kinds else _answer(summary, by, titles, said, seen), "found": found,
     }
 
 

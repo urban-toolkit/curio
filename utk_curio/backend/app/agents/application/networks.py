@@ -488,6 +488,12 @@ class Named:
     feeds: tuple
     name_of: Callable[[str], str]
 
+    @property
+    def of_no_layer(self) -> bool:
+        """Whether the call gives the name of no layer, in a map whose
+        document names each it draws."""
+        return self.layer is not None and self.drawn.tables is not None and not self.tables
+
     def above(self, feed: Feed) -> list:
         """The names of the nodes that feed what *feed* reads."""
         return [self.name_of(one) for one in dict.fromkeys(self.workflow.upstream_nodes(feed.node_id))]
@@ -580,7 +586,8 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
     lines. Raises :class:`Refused` when it cannot be read, or the sandbox
     refuses: in the words *words* gives for the feed, the refusal's code and
     what it says (its meta, saved keys taken out), a tool's own, else in the
-    check's."""
+    check's. A call that names no layer of the map is told the layers of lines
+    of the feeds that can be read, whatever keeps another from being read."""
     from utk_curio.backend.app.projects import output_reads
     from utk_curio.backend.app.projects.repositories import NotFoundError
     from utk_curio.common import redaction
@@ -592,7 +599,8 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
     who = node_outputs.who_asks(loop_ctx, project_id)
     keys = askers.saved_key_values(askers.keys_account(user_key, who["asker"]))
     layers: list = []
-    for feed in named.feeds:
+
+    def read(feed: Feed) -> Optional[Found]:
         editor = named.name_of(feed.node_id) if feed.reading is not None else None
         if editor and feed.reading.get("problem"):
             raise Refused(agent_text.message("network.unreadable-editor", editor=editor,
@@ -612,10 +620,41 @@ def find(user_key: str, project_id: str, loop_ctx: dict, spec: dict, named: Name
             if refused.code not in ("no-layer", "no-lines"):
                 raise (in_its_own_words(feed, refused.code, meta)
                        or _refusal(refused, meta, named.name, editor, above)) from None
-            layers += meta.get("layers") or []
-            continue
+            layers.extend(meta.get("layers") or [])
+            return None
         return Found(feed, editor, who, results, answer, keys)
+
+    unread = None
+    for feed in named.feeds:
+        try:
+            found = read(feed)
+        except Refused as refused:
+            if not named.of_no_layer:
+                raise
+            unread = unread or refused
+            continue
+        if found is not None:
+            return found
+    if unread is not None and not layers:
+        raise unread
     raise _not_brought(named.name, named.layer, layers)
+
+
+def below(user_key: str, project_id: str, named: Named, editor_id: str) -> tuple[list, list]:
+    """The names of the nodes below the Map Editor *editor_id* of the dataflow
+    *named* is in, in its order: the maps it feeds with nothing between, which
+    draw its edits at once, and the others, which take them at its next run."""
+    workflow, reached, ahead = named.workflow, set(), {editor_id}
+    while ahead:
+        ahead = {node.id for node in workflow.nodes if ahead.intersection(workflow.upstream_nodes(node.id))} - reached
+        reached |= ahead
+    maps, others = [], []
+    for node in workflow.nodes:
+        if node.id in reached:
+            at_once = (editor_id in workflow.upstream_nodes(node.id)
+                       and _shown_by(user_key, project_id, workflow, node) is not None)
+            (maps if at_once else others).append(named.name_of(node.id))
+    return maps, others
 
 
 # ── network.check ────────────────────────────────────────────────────────────

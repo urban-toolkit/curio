@@ -340,6 +340,20 @@ def test_a_call_that_names_no_network_says_what_to_give(client, flow, script, pa
     assert _message(message_id, **says) in said
 
 
+def test_a_layer_whose_name_is_a_letter_off_is_refused_with_the_right_one(client, flow, script):  # noqa: F811
+    """The map also draws what a node that never ran would give it. The agent
+    that wrote ``Input_0`` was told so in place of the layer's name, and took
+    its selection off."""
+    _two_networks(client, flow, edited=(0,), ran=("walks",))
+    attached = _attached(client, flow)
+
+    said = _refused(_select(client, flow, script, attached, nodeId="both", layer="Input_0", problems={"kinds": ["end"]}), script)
+
+    assert _message("network.no-layer", node="Both networks", layer="Input_0", layers="'First walks'") in said
+    _card(_select(client, flow, script, attached, nodeId="both", layer="First walks", problems={"kinds": ["end"]}))
+    assert _held(flow, "both")["left"]["values"] == ["s1", "s2"]
+
+
 @pytest.mark.parametrize("layer, message_id, says", [
     ({"selectFields": None}, "view-select.no-select-fields", {}),
     ({"selectFields": ["nope"]}, "view-select.no-key-column",

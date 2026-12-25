@@ -169,8 +169,9 @@ def _answer_read(dataflow) -> dict:
 
 def _lines_to_select(problems: list[dict]) -> list[str]:
     """The lines *problems* name, but not the line a part cut off from the rest is nearest to."""
-    named = {line for problem in problems for line in (problem["line"], *problem.get("lines", []))}
-    return sorted(named | {problem["to"] for problem in problems if "to" in problem and problem["kind"] != "part"})
+    named = {line for problem in problems for line in problem.get("lines", [])}
+    return sorted(named | {problem[name] for problem in problems for name in ("line", "to")
+                           if name in problem and (problem["kind"], name) != ("part", "to")})
 
 
 @pytest.fixture()

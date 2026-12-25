@@ -98,9 +98,12 @@ def summary(answer: dict, results: str, editor: str | None) -> str:
 
 
 def listed(problem: dict) -> dict:
-    """*problem*, one the sandbox lists, as the agent reads it: that a part
-    reaches the edge of the data in words, and only of one that does."""
-    told = {key: value for key, value in problem.items() if key != "atEdge"}
+    """*problem*, one the sandbox lists, as the agent reads it: the line that
+    ``lines`` end on as their ``to``, as a call of ``network.fix`` names it,
+    and that a part reaches the edge of the data in words, and only of one
+    that does."""
+    ended_on = problem["kind"] == "touch"
+    told = {"to" if ended_on and key == "line" else key: value for key, value in problem.items() if key != "atEdge"}
     if problem.get("atEdge"):
         told["reaches"] = agent_text.message("network.the-edge")
     return told

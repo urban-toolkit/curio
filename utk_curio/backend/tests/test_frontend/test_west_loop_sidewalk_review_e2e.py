@@ -404,13 +404,12 @@ def _told(answer: dict) -> dict:
 
 
 def _fix_of(problem: dict) -> dict:
-    """What the agent asks for to mend the place *problem*: an end moves onto the
-    line it stops short of, two lines are cut where they cross, a line gets a corner
-    where others end on it, and the shorter of two lines drawn twice goes."""
-    if problem["kind"] == "touch":
-        return {"fix": "snap", "to": problem["line"]}
-    fix = {"end": "snap", "crossing": "split", "duplicate": "remove"}[problem["kind"]]
-    return {"fix": fix, "line": problem["line"], "to": problem["to"]}
+    """What the agent asks for to mend the place *problem*, by the names the check
+    gives its lines: an end moves onto the line it stops short of, two lines are cut
+    where they cross, a line gets a corner where others end on it, and the shorter
+    of two lines drawn twice goes."""
+    fix = {"end": "snap", "touch": "snap", "crossing": "split", "duplicate": "remove"}[problem["kind"]]
+    return {"fix": fix, **{name: problem[name] for name in ("line", "to") if name in problem}}
 
 
 def _lit(page) -> dict[str, list[str]]:
@@ -634,7 +633,7 @@ class TestTheSidewalkReview:
         )
         change = f"Change: {len(mended)} fixes in {NAME}"
         card = panel.get_by_role("group", name=change, exact=True)
-        rows = [re.compile(rf"\b{each['line']}\b.*Undo$") for each in mended]
+        rows = [re.compile(rf"\b{each.get('line', each['to'])}\b.*Undo$") for each in mended]
         expect(card.get_by_role("listitem")).to_have_text(rows)
         expect(card).to_contain_text(f"Left as they are: {left['lines'][0]}")
         expect(card).to_contain_text(f"{why}.")
@@ -668,7 +667,7 @@ class TestTheSidewalkReview:
             assert again["kinds"].get(called, 0) <= first["kinds"][called] - ended, (
                 f"{ended} of kind {kind} were mended: {first['kinds']} before, {again['kinds']} after")
         still = [each for each in after["problems"] for one in mended
-                 if (each["kind"], each["line"], each.get("to")) == (one["kind"], one["line"], one.get("to"))]
+                 if (each["kind"], each.get("line"), each.get("to")) == (one["kind"], one.get("line"), one.get("to"))]
         assert not still, f"the check still finds places that the agent mended: {still}"
         expect(panel.locator("[data-curio-network-check]").last).to_contain_text(
             f"Network check: {again['problems']:,} problems in {again['in problems']:,} lines")

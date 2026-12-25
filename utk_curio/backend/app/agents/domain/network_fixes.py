@@ -231,11 +231,21 @@ def _many(count: int, noun: str) -> str:
     return f"{count:,} {noun}{'' if count == 1 else 's'}"
 
 
-def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list, left: list) -> dict:
+def seen_in(editor: str, maps: list, others: list) -> list[str]:
+    """Where the fixes in the list of the Map Editor *editor* show, by the
+    names of the nodes below it: at once in the *maps* it feeds, and in the
+    *others* from its next run on. A sentence for each that names any."""
+    told = [maps and agent_text.message("network-fix.drawn-already", maps=_shortened(maps)),
+            others and agent_text.message("network-fix.at-the-next-run", nodes=_shortened(others), editor=editor)]
+    return list(filter(None, told))
+
+
+def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list, left: list, seen: list) -> dict:
     """What a call by *kinds* answers its agent, from the sandbox's *answer*.
     ``summary`` is written to the user: the fixes, as so many *edits* of the
-    Map Editor *editor*, the places they mended, and what the check finds after
-    them. The places add up (``byKinds``): those found and those that came up
+    Map Editor *editor*, the places they mended, what the check finds after
+    them, and where they are *seen* (:func:`seen_in`). The places add up
+    (``byKinds``): those found and those that came up
     are those mended, left, not mended and still to mend; and those mended are
     the ones with a fix of their own, those that needed none, and those the
     call was to leave until the fix of another took them away. The rest is for
@@ -294,7 +304,7 @@ def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list, le
         parts != were and agent_text.message("network-fix.parts-joined", parts=parts, before=were),
         answer["columnsLeft"] and agent_text.message(
             "network-fix.columns-left", columns=", ".join(answer["columnsLeft"])),
-        fixes and agent_text.message("network-fix.landed", editor=editor),
+        *([agent_text.message("network-fix.landed"), *seen] if fixes else []),
     ]
     now = [
         goes_on and not stuck and agent_text.message("network-fix.go-on"),

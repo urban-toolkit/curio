@@ -94,6 +94,22 @@ def _nodes() -> list:
     ]
 
 
+def _more_below(flow) -> None:
+    """More below the Map Editor than the map: its lines as a table, which a
+    file and a map read, and a second map that it feeds."""
+    maps = [{"id": node_id, "type": AUTARK, "content": json.dumps(WALKS), "title": title}
+            for node_id, title in (("far", "Map of the table"), ("night", "Night map"))]
+    _join(flow, {"id": "table", "type": CODE, "content": _content("table"), "title": "Fixed lines"},
+          {**EXPORT, "title": "Export"}, *maps,
+          edges=[("edit-1", "table"), ("table", "file"), ("table", "far"), ("edit-1", "night")])
+
+
+#: Where the fixes are seen with those there.
+MORE_SEEN = ("The fixes are drawn already in West Loop map and Night map.",
+             "Fixed lines, Export and Map of the table will take them at the next run of Sidewalk network, fixed, or with Commit "
+             "edits on it.")
+
+
 def _network(lines=LINES, **columns) -> "object":
     """*lines*, those of the shared file, each line's ``segment_id`` its name,
     with a note and a column of lists, which no edit carries."""
@@ -304,7 +320,10 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
     """Eight fixes, of which the third was done by the second: seven land,
     their numbers their places in the call. The model reads what was done and
     the place of the third, the lines that are new, the column they lack, the
-    problems before and after, and the fixes of its message so far."""
+    problems before and after, which nodes below the Map Editor show the fixes
+    already and which wait for its next run, and the fixes of its message so
+    far."""
+    _more_below(flow)
     _played(client, flow, _network())
 
     status, text, [card] = _fix(app, flow, CALL)
@@ -321,18 +340,20 @@ def test_a_call_lands_as_one_change_whose_card_is_the_shared_files(app, client, 
     new = ", ".join(_message("network-fix.new-line", id=line, of=of) for line, of in (("new-11", "c1"), ("new-12", "a1")))
     spared = "Places that needed no fix of their own, since another one mended them too: the crossing of a1 and c1."
     assert (status, text) == ("applied", _message(
-        "change.network-fixed", summary=card["summary"], by="Network Fixer", titles="; ".join(titles), editor=NAME,
+        "change.network-fixed", summary=card["summary"], by="Network Fixer", titles="; ".join(titles),
         before="6 problems in 7 of the 8 lines (ends that stop short: 1, crossings with no shared corner: 1, ends on a "
                "line with no corner there: 1, lines drawn twice: 1, parts cut off from the rest: 2)",
         after="no problem in the whole network (lines: 7)", more=" ".join([
-            spared, _message("network-fix.new-lines", ids=new), _message("network-fix.columns-left", columns="tags"), ""])) + (
+            "", spared, _message("network-fix.new-lines", ids=new), _message("network-fix.columns-left", columns="tags"),
+            *MORE_SEEN])) + (
         " Fixes made for this message so far in Sidewalk network, fixed: 7 (1 moved a line's end onto another line, 1 gave "
         "a line a corner where others end, 1 cut two lines where they cross, 1 joined two lines across a gap, 1 removed a "
         "line drawn twice, 1 removed a part cut off from the rest, 1 removed a dead end); their edits in its list: 11. "
         "Lines they added to the network, each a part of a line they cut: 2; lines they removed from it: 3."))
     # A model tells its user this in these words, and "call" is none of the user's.
     assert not re.search(r"\bcalls?\b", text, re.IGNORECASE), text
-    assert f"The maps {NAME} feeds draw the fixes already. The other nodes below it take them at its next run" in text
+    assert ("The fixes are drawn already in West Loop map and Night map. Fixed lines, Export and Map of the table will take "
+            "them at the next run of Sidewalk network, fixed, or with Commit edits on it.") in text
 
 
 def test_each_answer_counts_the_fixes_its_message_made_so_far(app, client, flow):
@@ -1448,9 +1469,9 @@ def test_a_hosted_guest_mends_the_network_of_their_own_copy_alone(client, db, ex
 #: ends short of a1, c1 crosses it, d1 ends on it and e1 is drawn twice with it.
 KINDS = ["end", "crossing", "touch", "duplicate"]
 WALL = {"lines": ["b1"], "why": "ends at a wall"}
-#: What an answer ends with once its fixes landed in the node Walks.
-LANDED = ("Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once. The maps Walks feeds "
-          "draw them already. The other nodes below it take them at its next run, or with Commit edits on it.")
+#: What an answer says once its fixes landed, and last, where the map alone is below the Map Editor.
+LANDED = "Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once."
+SEEN = "The fixes are drawn already in West Loop map."
 #: Why a place stays, as the sandbox answers it and as the agent reads it.
 WHYS = [
     ({**SNAP, "why": "shared-id", "id": "a1", "count": 2},
@@ -1644,13 +1665,43 @@ ANSWERS = [
 @pytest.mark.parametrize("kinds, answer, edits, unfit, now, said", ANSWERS)
 def test_an_answer_by_kinds_is_sentences_whose_numbers_add_up(kinds, answer, edits, unfit, now, said):
     """Each is there when it has something to tell, for one or for many, so
-    that no total is left for a model to work out. What the agent does then,
-    and the places left, stand apart from them, and only when there are any."""
+    that no total is left for a model to work out. Where the fixes are seen is
+    said when there are some. What the agent does then, and the places left,
+    stand apart from them, and only when there are any."""
     from utk_curio.backend.app.agents.domain import network_fixes
 
-    told = {"summary": " ".join([*said, *[LANDED] * bool(answer["fixes"])]), **({"next": now} if now else {})}
-    assert network_fixes.by_kinds(answer, kinds, edits, "Walks", unfit, []) == told
-    assert network_fixes.by_kinds(answer, kinds, edits, "Walks", unfit, [WALL]) == {**told, "left": [WALL]}
+    told = {"summary": " ".join([*said, *[LANDED, SEEN] * bool(answer["fixes"])]), **({"next": now} if now else {})}
+    assert network_fixes.by_kinds(answer, kinds, edits, "Walks", unfit, [], [SEEN]) == told
+    assert network_fixes.by_kinds(answer, kinds, edits, "Walks", unfit, [WALL], [SEEN]) == {**told, "left": [WALL]}
+
+
+@pytest.mark.parametrize("maps, others, said", [
+    (["Night map"], [], ["The fixes are drawn already in Night map."]),
+    ([], ["Export"], ["Export will take them at the next run of Walks, or with Commit edits on it."]),
+    (["Night map", "Day map"], ["Lines", "Areas", "Export", "Chart", "Table"], [
+        "The fixes are drawn already in Night map and Day map.",
+        "Lines, Areas, Export and 2 more will take them at the next run of Walks, or with Commit edits on it."]),
+    ([], [], []),
+], ids=["a-map-alone", "no-map", "more-than-a-sentence-lists", "nothing-below"])
+def test_where_the_fixes_are_seen_is_told_by_the_names_of_the_nodes(maps, others, said):
+    """An agent that was told of "the other nodes below" named a map that drew
+    the fixes already, or a plot the Map Editor does not feed."""
+    from utk_curio.backend.app.agents.domain import network_fixes
+
+    assert network_fixes.seen_in("Walks", maps, others) == said
+
+
+def test_an_answer_by_kinds_names_the_nodes_that_show_the_fixes_and_those_that_wait(app, client, flow):
+    """A map the Map Editor feeds draws its edits at once. What reads them of
+    another node takes them at the next run, a map among them; a node that is
+    not below the Map Editor is not named."""
+    _more_below(flow)
+    _played(client, flow, _network())
+
+    _status, text, _cards = _fix(app, flow, {"nodeId": "map", "kinds": ["duplicate"]})
+
+    assert json.loads(text)["summary"].endswith(" ".join(["", LANDED, *MORE_SEEN])), text
+    assert "Plain map" not in text and "Extract Sidewalks" not in text
 
 
 def test_a_call_by_kinds_lands_as_one_change_with_a_row_for_each_fix(app, client, flow):
@@ -1668,7 +1719,7 @@ def test_a_call_by_kinds_lands_as_one_change_with_a_row_for_each_fix(app, client
             f"3 fixes in {NAME}, in 6 edits: {did}.", "That mended 3 of the 4 places of this sort that the check found.",
             "The network has 9 lines now, where it had 8: 2 more from the cuts and 1 fewer from the removals.",
             "Kept as they are: 1 place.", "Cut off from the rest, as before: 2 parts.",
-            "The new lines have no value in tags, which an edit cannot carry.", LANDED.replace("Walks", NAME)]),
+            "The new lines have no value in tags, which an edit cannot carry.", LANDED, SEEN]),
         "next": "The check finds no place for these entries of the left you gave, so name them to nobody: f1 and g1.",
         "left": [WALL, yard]})
     titles = ["a1: a corner where 1 line ends on it", "Split a1 and c1 where they cross", "Removed e1, drawn twice with a1"]
