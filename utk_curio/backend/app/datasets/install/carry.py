@@ -434,10 +434,17 @@ class Account:
 
     def open_run_folder(self, name: str):
         """The account's run folder *name* (``media_dirs.derived_root``),
-        open by descriptor (``media_dirs.media_folder``)."""
+        open by descriptor (``media_dirs.media_folder``): of the hosted guests'
+        account, first that of the guest served now
+        (``visitor_copies.media_visitor``)."""
         from utk_curio.backend.app.discovery.infrastructure import media_dirs
+        from utk_curio.backend.app.projects import visitor_copies
         from utk_curio.sandbox.util.collections import KEPT_MEDIA
 
+        visitor = visitor_copies.media_visitor(self.key)
+        if visitor is not None:
+            with contextlib.suppress(FileNotFoundError):
+                return media_dirs.media_folder(self.key, *media_dirs.derived_names(visitor, kept=name))
         return media_dirs.media_folder(self.key, KEPT_MEDIA, name)
 
     def collection(self, dataset_id: str) -> Path | None:

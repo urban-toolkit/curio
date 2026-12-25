@@ -53,6 +53,31 @@ def create_project():
     return jsonify(asdict(detail)), 201
 
 
+# ---------------------------------------------------------------------------
+# POST /api/projects/:id/keep-guest-copy - a guest's work, in their account
+# ---------------------------------------------------------------------------
+@projects_bp.route("/<project_id>/keep-guest-copy", methods=["POST"])
+@require_auth
+def keep_guest_copy(project_id: str):
+    """Copy into the caller's account a dataflow every hosted guest opens as
+    one of them left it, their own copy with its results, or the dataflow
+    itself with none (``services.keep_guest_copy``), as a create does. The body
+    names the guest by their own live sign-in, ``{"guest_token"}``, which the
+    page held before they made the account."""
+    body = request.get_json(silent=True)
+    try:
+        detail = services.keep_guest_copy(
+            g.user, project_id, body.get("guest_token") if isinstance(body, dict) else None,
+        )
+    except NotFoundError:
+        return _error("Project not found", 404)
+    except ProjectError as exc:
+        return _error(str(exc), exc.status)
+    except ValueError as exc:
+        return _error(str(exc))
+    return jsonify(asdict(detail)), 201
+
+
 def _optional_int(value):
     """``None`` for anything that is not a whole number, so a malformed basis
     is "no opinion" rather than a 400 — the guard's default is today's

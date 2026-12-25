@@ -16,18 +16,37 @@ the process that runs the node's code or makes the read, as the account that
 process runs as, never by the sandbox server for it. With isolation off, a
 virtual raster is opened as it is stored: every run reads every account's
 files there.
+
+With isolation off a run also writes the files of its output in its result's
+folder (``util/output_files.py``), and a dict or a table it returns may name
+one. A copy of that result holds the file too, in a folder of its own, where it
+is opened once the one named is gone (:func:`_in_a_result`).
 """
 from __future__ import annotations
 
 import contextlib
+import functools
+import glob
 import os
 import re
 from xml.sax.saxutils import escape, unescape
 
 #: A file of an account's media folder that node code opens by its path, one a
 #: run wrote or one Curio downloaded of a collection: the folder that holds
-#: the accounts', the account's key, and the file's place in its folder.
-_OF_AN_ACCOUNT = re.compile(r"^(.*[/\\]users[/\\])([A-Za-z0-9_-]+)([/\\]media[/\\](?:kept|objects)[/\\].+)$")
+#: the accounts', the account's key, and the file's place in its folder, in two
+#: parts, between which one a hosted guest's run wrote has the guest's own
+#: folder (``media_dirs.derived_root``), which no other account has.
+_OF_AN_ACCOUNT = re.compile(
+    r"^(.*[/\\]users[/\\])([A-Za-z0-9_-]+)([/\\]media[/\\])"
+    r"(?:visitors[/\\][A-Za-z0-9_-]+[/\\])?((?:kept|objects)[/\\].+)$"
+)
+
+#: A file a run wrote in the folder of its result, in an account: the folder
+#: that holds the accounts', the run's folder there, and the file's place in it.
+_OF_A_RESULT = re.compile(
+    r"^(.*[/\\]users[/\\])[A-Za-z0-9_-]+[/\\]results[/\\][0-9a-f]{32}[/\\]"
+    r"(outputs[/\\][0-9]+_[0-9a-f]{8})[/\\](.+)$"
+)
 
 #: Where a text, a JSON one included, names a file of an account's media folder.
 _NAMED = re.compile(r"users[/\\]+([A-Za-z0-9_-]+)[/\\]+media[/\\]")
@@ -54,15 +73,40 @@ def accounts_of(user_key, library_keys=None) -> list:
 def own_path(path: str, accounts) -> str:
     """Where a run that opens the files of *accounts* opens the file at
     *path*: for one in the media folder of another account, at the same place
-    in that of the first of *accounts* that holds it; else where it is."""
+    in that of the first of *accounts* that holds it; for one of a result,
+    where :func:`_in_a_result` says; else where it is."""
     found = _OF_AN_ACCOUNT.match(path) if "media" in path else None
-    if found is None or found[2] in accounts:
+    if found is None:
+        return _in_a_result(path, accounts) if "results" in path else path
+    if found[2] in accounts:
         return path
     for account in accounts:
-        own = f"{found[1]}{account}{found[3]}"
+        own = f"{found[1]}{account}{found[3]}{found[4]}"
         if os.path.isfile(own):
             return own
     return path
+
+
+def _in_a_result(path: str, accounts) -> str:
+    """Where the file at *path*, one a run wrote in the folder of its result,
+    is: there, or, once that result is gone, at the same place in the first of
+    *accounts*' results that holds the run's files, as a copy of it does."""
+    found = _OF_A_RESULT.match(path)
+    if found is not None and not os.path.isfile(path):
+        for account in accounts:
+            results = f"{found[1]}{account}{os.sep}results"
+            with contextlib.suppress(OSError):
+                holding = _holding(results, found[2], os.stat(results).st_mtime_ns)
+                if holding and os.path.isfile(own := os.path.join(holding, found[3])):
+                    return own
+    return path
+
+
+@functools.lru_cache(maxsize=256)
+def _holding(results: str, run: str, _as_of: int):
+    """The folder *run* of the first result in *results* that has it, as the
+    results there were at *_as_of*, when one last came or went; None for none."""
+    return next(glob.iglob(os.path.join(glob.escape(results), "*", run)), None)
 
 
 def for_node(inputs_json: str, user_key, library_keys=None) -> dict:
@@ -114,7 +158,7 @@ def _own_rows(table, accounts) -> None:
     column = table["path"]
     if column.ndim != 1:
         return  # several columns of that name
-    paths = {path for path in column if isinstance(path, str) and "media" in path}
+    paths = {path for path in column if isinstance(path, str) and ("media" in path or "results" in path)}
     # The rows of a large collection are the run's own: told first, by less.
     for account in accounts:
         folder = f"/users/{account}/media/"

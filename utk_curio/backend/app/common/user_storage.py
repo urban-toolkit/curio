@@ -91,7 +91,8 @@ def clear_test_stores(keep: str | None = None, dataflows: Collection[str] = ()) 
     """Delete the per-user trees under a TEST root, and say what was removed.
     *keep* is the key of the account whose tree stays, Curio's own, whose row
     a reset leaves in place, with the ids of its *dataflows* that stay too:
-    the folder of any other goes.
+    the folder of any other goes, and so do its results, whose records the
+    reset empties.
 
     Emptying the ``user`` table and leaving ``.curio/test/users/`` behind is not
     a clean slate, it is a trap: the store path contains ``user.id``, SQLite
@@ -134,6 +135,7 @@ def clear_test_stores(keep: str | None = None, dataflows: Collection[str] = ()) 
         if keep is not None and target == users_base():
             kept = target / keep / "projects"
             trees = [tree for tree in target.iterdir() if tree.is_dir() and tree.name != keep]
+            trees.append(target / keep / "results")
             trees += [tree for tree in kept.iterdir() if tree.name not in dataflows] if kept.is_dir() else []
         for tree in trees:
             shutil.rmtree(tree, ignore_errors=True)

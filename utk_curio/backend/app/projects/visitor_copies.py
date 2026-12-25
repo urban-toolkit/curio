@@ -85,6 +85,11 @@ copy's is, from the sign-in and, in place of a dataflow's id, a new one
 own copy or new dataflow from another visitor's (:func:`is_own_copy`). It has
 no row either, so each visitor's gallery lists the new dataflows it made from
 a list kept under a digest of its sign-in (:func:`new_dataflows`).
+
+A guest who makes an account takes their copy of a dataflow along: a dataflow
+of that account is made from it, with its results and what the guest added to it
+(``services.keep_guest_copy``), once the guest's own live sign-in is sent
+(:func:`signed_in_as`, :func:`taking_over`). The copy itself stays the guest's.
 """
 from __future__ import annotations
 
@@ -147,6 +152,17 @@ def copies_for(user) -> bool:
     from utk_curio.backend.app.users.capabilities import is_hosted_guest
 
     return is_hosted_guest(user) and _user_dir_key(user) == GUEST_KEY
+
+
+def signed_in_as(sign_in):
+    """The account the hosted guests share, when *sign_in* is the live sign-in
+    of one of them, as a request's is read (``users/dependencies.py``); None
+    for anything else: an account's, one that ended, and no sign-in at all."""
+    from utk_curio.backend.app.users import repositories as users
+
+    session = users.session_by_token(sign_in) if isinstance(sign_in, str) and sign_in else None
+    user = users.user_by_id(session.user_id) if session is not None and not session.is_expired else None
+    return user if copies_for(user) else None
 
 
 def _sign_in() -> Optional[str]:

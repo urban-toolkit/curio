@@ -1232,9 +1232,12 @@ def _kept_summaries(user, *, sources=None, lookup=None) -> List[ProjectSummary]:
 
 
 def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
-                 history_from: Optional[tuple] = None) -> ProjectDetail:
+                 history_from: Optional[tuple] = None, guests=None) -> ProjectDetail:
     """Create a dataflow from *data*. *sign_in*: the caller's, for a save a
-    request sent (:func:`_readable_sent_outputs`).
+    request sent (:func:`_readable_sent_outputs`). *guests*: the hosted
+    guest's own copy of the dataflow *data* copies that *data* holds
+    (``visitor_copies.Copy``), whose datasets and results come in place of
+    that one's (:func:`keep_guest_copy`).
 
     A node whose output is the one the dataflow *data* copies saved gets that
     saved output, copied from its owner's Data Catalog
@@ -1349,7 +1352,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     copied: List[OutputRef] = []
     not_copied: list = [*defaults_not_copied]
     if data.copy_of:
-        not_copied += _bring_what_it_lists(ukey, data.copy_of, project_id)
+        not_copied += _bring_what_it_lists(ukey, data.copy_of, project_id, guests=guests)
     if copied_from is not None:
         from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
 
@@ -1374,7 +1377,7 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     if data.copy_of:
         not_copied += _bring_results(
             user, data.copy_of, project_id, persisted_refs + copied, sent={ref.node_id for ref in persisted_refs},
-            tab=data.results, sign_in=sign_in,
+            tab=data.results, sign_in=sign_in, guests=guests,
         )
     return _to_detail(project, spec=effective_spec, outputs=persisted_refs + copied,
                       dataset_install_warnings=install_warnings,
@@ -2993,9 +2996,58 @@ def _copy_of_curios(user, src) -> ProjectDetail:
     ))
 
 
-def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
+#: What a request that hands over a hosted guest's copy is told when its token
+#: is no live sign-in of theirs, whatever is wrong with it.
+GUEST_COPY_REFUSAL = "This guest sign-in has ended, so its changes cannot be copied to an account."
+
+
+def keep_guest_copy(user, project_id: str, guest_token) -> ProjectDetail:
+    """What the hosted guest signed in as *guest_token* made of *project_id*, a
+    dataflow every guest opens, as a dataflow of *user*'s account: their own
+    copy of it (``visitor_copies.py``) as it is now, under the name they gave
+    it, with its history, the datasets they added and the results it shows; or
+    a copy of the dataflow itself, for a guest who changed nothing
+    (:func:`_copy_of_curios`). What somebody brings along who makes an account
+    while they are a guest.
+
+    The guest's own live sign-in alone hands it over, which nobody but their
+    browser holds. Any other token is refused in the same words, whatever is
+    wrong with it, and no token is logged or answered."""
+    from utk_curio.backend.app.agents.repositories.project_agents import strip_agent_state
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.runs.viewer import made_as_saved
+
+    _assert_guest_can_save(user)
+    guest = visitor_copies.signed_in_as(guest_token)
+    if guest is None:
+        raise ProjectError(GUEST_COPY_REFUSAL, 403)
+    source = db.session.get(Project, project_id)
+    if not visitor_copies.every_guest_opens(source):
+        raise repo.NotFoundError(f"Project {project_id} not found")
+    copy = visitor_copies.own_copy(guest, source, sign_in=guest_token)
+    spec = visitor_copies.spec_of(copy.id) if copy is not None else None
+    if spec is None:
+        return _copy_of_curios(user, source)
+    source_key = _owner_user_dir_key(source)
+    shipped, saved, _missing = _saved_outputs(source_key, source.id)
+    holding = made_as_saved(source_key, source.id, shipped, spec)
+    named, was = ((each.get("dataflow") or {}).get("name") for each in (spec, shipped or {}))
+    renamed = isinstance(named, str) and named.strip() and named != was
+    with visitor_copies.taking_over(guest_token):
+        return save_project(user, ProjectCreate(
+            name=named if renamed else f"{source.name} (copy)",
+            spec=strip_agent_state(spec),
+            outputs=[ref for ref in saved if ref.node_id in holding],
+            description=source.description,
+            thumbnail_accent=source.thumbnail_accent or "peach",
+            copy_of=source.id,
+        ), history_from=(_owner_user_dir_key(copy), copy.id), guests=copy)
+
+
+def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str, *, guests=None) -> List[str]:
     """Bring into the account *ukey* what *copy_id*, the copy it just made of
-    the dataflow *source_id* of another account, lists: the packages the
+    the dataflow *source_id* of another account, or of *guests*, a hosted
+    guest's own copy of that one, lists: the packages the
     shared catalog holds (``packages.service.add_shared_packages``), then each
     dataset *source_id*'s owner put in it (``installed.listed_by_the_owner``)
     that the copy names, with the files Curio had downloaded of a collection
@@ -3014,7 +3066,8 @@ def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
     from utk_curio.backend.app.packages.service import add_shared_packages
     from utk_curio.backend.app.projects.models import Project
 
-    source = db.session.get(Project, source_id)
+    source = guests or db.session.get(Project, source_id)
+    source_id = source.id if source is not None else source_id
     owner_key = _owner_user_dir_key(source) if source is not None else ukey
     try:
         owner_uses.copied(ukey, copy_id, owner_key, source_id)
@@ -3043,13 +3096,15 @@ def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
 
 
 def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *, sent=frozenset(),
-                   tab=(), sign_in: Optional[str] = None) -> List[str]:
+                   tab=(), sign_in: Optional[str] = None, guests=None) -> List[str]:
     """Give *copy_id*, the copy *user* just made of the dataflow *source_id*,
     a record of its own of each result that one shows them
     (``reopen.copy_results``), once its saved outputs *saved* are recorded,
     those of the nodes *sent* named by its request; and one of each of *tab*,
     the results the page that asked, signed in as *sign_in*, computed for
-    itself. What each result holds is copied into *user*'s account, and the
+    itself. Of *guests*, a hosted guest's own copy of that dataflow, which
+    *user* takes over, come those it shows: its own, and the dataflow's. What
+    each result holds is copied into *user*'s account, and the
     files its rows name, in the runs' folders of the members whose runs made
     it, come there too (``carry.bring``). Best effort, as the copy is made by
     then: the words of each result left out as its files could not be
@@ -3061,10 +3116,11 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
     refused: List[str] = []
     ukey = _user_dir_key(user)
     try:
-        source = db.session.get(Project, source_id)
-        if source is None:
+        dataflow = db.session.get(Project, source_id)
+        if dataflow is None:
             return refused
-        members, name = kept.members_keys(source_id), source.name
+        source, name = guests or dataflow, dataflow.name
+        members = [key for each in dict.fromkeys((source.id, source_id)) for key in kept.members_keys(each)]
         left: list = []
 
         def bring(runs) -> bool:
@@ -3082,6 +3138,7 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
         if not reopen.copy_results(
             user, source, copy_id, storage.read_spec(ukey, copy_id) or {}, saved,
             sent=sent, tab=tab if sign_in else (), sign_in=sign_in, bring=bring,
+            copier=kept.OWNER_ONLY if guests is not None else None,
         ):
             refused.append(carry.files_not_copied(name))
     except Exception:  # noqa: BLE001 - the copy then makes them again

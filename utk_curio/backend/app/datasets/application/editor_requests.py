@@ -294,11 +294,17 @@ def copy_for_a_copy(from_key: str, to_key: str, dataset_id: str) -> str | None:
     copies one (:func:`_copy_dataset`). One the shared catalog holds is every
     account's, and its cached files come. One the account holds already stays
     as it is, since its other dataflows load it: returns the words that say so
-    where the two are not the same. Raises ``carry.FilesNotCopied``, whose
+    where the two are not the same. One of the hosted guests' account that is
+    another guest's own is not copied (``visitor_copies.lists_for``): a guest's
+    page may name any. Raises ``carry.FilesNotCopied``, whose
     words name the dataset and say why, where it cannot copy it."""
     from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
 
     folders, collection = _own_folders(from_key, dataset_id)
+    listing = UserDatasetRepository(None)
+    if not all(listing.lists_row(from_key, row) for row in folders):
+        return None
     name = (folders[0].title if folders else None) or dataset_id
     dir_names = [row.dir_name for row in folders]
     try:
