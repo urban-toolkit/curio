@@ -24,6 +24,10 @@ AT_ONCE = 2
 GOING = ("queued", "running")
 #: The statuses of a step no page has run yet: one only a browser runs, and one below it.
 LEFT = ("browser", "waiting")
+#: A start refused for now: the dataflow runs already, or its account runs all it may at once.
+BUSY = (409, 429)
+#: The longest a server may answer nothing before the command gives up on it, in seconds.
+SILENT = 120
 #: The longest a sign-in made here is good for, when nothing ended it before.
 SIGN_IN_LASTS = timedelta(hours=6)
 
@@ -51,6 +55,22 @@ def _new_sign_in(database):
         return users.create_session(account.id, lasts=SIGN_IN_LASTS).token
 
 
+def patient(ask):
+    """*ask*, whose GET asks again while the server answers nothing, or an error of its own, for up to
+    :data:`SILENT` seconds: the runs it is asked about go on meanwhile."""
+    def asked(method, path, body=None):
+        until = time.monotonic() + SILENT
+        while True:
+            try:
+                return ask(method, path, body)
+            except OSError as error:  # an HTTPError is one
+                if method != "GET" or getattr(error, "code", 500) < 500 or time.monotonic() > until:
+                    raise
+            time.sleep(1)
+
+    return asked
+
+
 @contextmanager
 def _signed_in(args):
     """:func:`dataflow.asking`, as Curio's own account while the block runs."""
@@ -70,12 +90,20 @@ def shipped(ask):
     return [row for row in ask("GET", "/api/projects") if dataflow._is_curios(row)]
 
 
+def _not_here(rows):
+    """How many of the dataflows Curio ships are not among *rows*: those the start could not put in place."""
+    from utk_curio.backend.app.projects.seed import shipped_sources
+
+    return len(shipped_sources().keys() - {row["id"] for row in rows})
+
+
 def problems(run):
-    """What went wrong in *run*, a text for each node that failed."""
+    """What went wrong in *run*: a text for each node that failed, and why the run itself stopped, when it did."""
     failed = [f"{step['label']}: {(step['stderrTail'] or 'it failed and gave no reason').strip()}"
               for step in run["steps"] if step["status"] == "error"]
-    ended = run["status"] in ("succeeded", "needs_canvas", "failed")
-    return failed if ended else [*failed, f"The run was {run['status']}."]
+    if run["status"] in ("succeeded", "needs_canvas") or (failed and run["status"] == "failed"):
+        return failed
+    return [*failed, run["error"] or f"The run was {run['status']}."]
 
 
 def left_in(run):
@@ -102,8 +130,9 @@ def sum_up(rows, failed):
 
 def _ended(ask, rows):
     """Run each of *rows*, :data:`AT_ONCE` at a time. Each row as it ends: its run, the seconds it took and its
-    :func:`problems`, or, when it could not start, no run and why."""
-    rows, going = list(rows), {}
+    :func:`problems`, or, when it could not start, no run and why. One refused for now (:data:`BUSY`), by a run
+    another command left going, starts once it may."""
+    rows, going, told = list(rows), {}, patient(ask)
     try:
         while rows or going:
             while rows and len(going) < AT_ONCE:
@@ -111,10 +140,13 @@ def _ended(ask, rows):
                 try:
                     going[row["id"]] = row, ask("POST", f"/api/projects/{row['id']}/runs", {}), time.monotonic()
                 except HTTPError as error:
+                    if error.code in BUSY:
+                        rows.append(row)
+                        break
                     yield row, None, 0, [dataflow.refusal(error)]
             time.sleep(1)
             for name, (row, run, since) in list(going.items()):
-                run = ask("GET", f"/api/runs/{run['id']}?dataflow={name}")
+                run = told("GET", f"/api/runs/{run['id']}?dataflow={name}")
                 if run["status"] not in GOING:
                     del going[name]
                     yield row, run, time.monotonic() - since, problems(run)
@@ -125,17 +157,19 @@ def _ended(ask, rows):
 
 
 def _run(args):
-    failed = []
+    failed, missing = [], 0
     with _signed_in(args) as ask:
         rows = shipped(ask)
         if args.dataflow:
             rows = [dataflow._one(called, [(row, (row["name"], row["id"])) for row in rows], "dataflows")
                     for called in args.dataflow]
+        elif missing := _not_here(rows):
+            print(f"Curio ships {missing} more, which its start could not put in place: its log says why.")
         for row, run, seconds, wrong in _ended(ask, rows):
             tell(row, seconds, wrong, left_in(run) if run else 0)
             if wrong:
                 failed.append(row["name"])
-    return sum_up(rows, failed)
+    return sum_up(rows, failed) or int(bool(missing))
 
 
 def _sign_in(args):

@@ -12,9 +12,11 @@ server's GPU runner. It needs Google Chrome, Playwright and a GPU.
 """
 
 import argparse
+import contextlib
 import sys
 import time
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -37,8 +39,9 @@ def last_run(ask, row):
 
 
 def not_stored(ask, row, run):
-    """The nodes only a browser runs of *run* whose result the server does not hold."""
-    held = {output["node_id"] for output in ask("GET", f"/api/projects/{row['id']}?results=last")["outputs"]}
+    """The nodes only a browser runs of *run* whose result the server does not hold, or holds from before."""
+    held = {output["node_id"] for output in ask("GET", f"/api/projects/{row['id']}?results=last")["outputs"]
+            if not output.get("stale")}
     return [step["label"] for step in run["steps"] if step["role"] == "browser" and step["nodeId"] not in held]
 
 
@@ -95,6 +98,7 @@ def main():
     headless, flags = launch_flags(sys.platform, True, "hardware")
     try:
         rows = [row for row in examples.shipped(ask) if (run := last_run(ask, row)) and examples.left_in(run)]
+        ask = examples.patient(ask)
         with sync_playwright() as playwright:
             for row in rows:
                 since = time.monotonic()
@@ -110,7 +114,8 @@ def main():
                 if wrong:
                     failed.append(row["name"])
     finally:
-        ask("POST", "/api/auth/signout")
+        with contextlib.suppress(HTTPError):  # a Curio without accounts signs nobody out: it ends within hours
+            ask("POST", "/api/auth/signout")
     return examples.sum_up(rows, failed)
 
 

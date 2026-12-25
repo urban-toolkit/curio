@@ -12,7 +12,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 import pytest
 
@@ -31,9 +31,12 @@ COMPUTES = json.dumps({"compute": [{
 
 @pytest.fixture()
 def typed(app, monkeypatch, capsys):
-    """``typed("run", "Trees")``: the exit code of ``curio examples run Trees`` and what it says."""
+    """``typed("run", "Trees")``: the exit code of ``curio examples run Trees`` and what it says, on a Curio that
+    ships nothing but what a test gives it."""
+    from utk_curio.backend.app.projects import seed
     from utk_curio.cli import examples
 
+    monkeypatch.setattr(seed, "shipped_sources", dict)
     monkeypatch.setattr("utk_curio.backend.app.create_app", lambda **_asked: app)
     monkeypatch.setattr(examples, "time", SimpleNamespace(sleep=lambda _: time.sleep(0.05), monotonic=time.monotonic))
     with served(app) as backend:
@@ -103,6 +106,34 @@ def test_what_only_a_browser_runs_is_left_and_counted(client, db, typed, sandbox
         0, "Shade: done in N s, 2 nodes left for a browser\n1 of 1 dataflows done.\n")
 
 
+def test_one_the_start_could_not_put_in_place_fails_the_command(client, db, typed, sandbox, monkeypatch):  # noqa: F811
+    from utk_curio.backend.app.projects import seed
+
+    trees = _curios(client, "Trees", ("Load", CODE, "return 3"))
+    monkeypatch.setattr(seed, "shipped_sources", lambda: {trees: seed.SOURCE_TEST, "another": seed.SOURCE_TEST})
+    done = "Trees: done in N s\n1 of 1 dataflows done.\n"
+
+    assert typed("run") == (
+        1, f"Curio ships 1 more, which its start could not put in place: its log says why.\n{done}")
+    assert typed("run", "Trees") == (0, done)
+
+
+@pytest.mark.parametrize("status, error, failed, said", [
+    ("succeeded", None, (), []),
+    ("needs_canvas", None, (), []),
+    ("failed", None, ("no such roof\n",), ["Halve: no such roof"]),
+    ("failed", "database is locked", (), ["database is locked"]),
+    ("interrupted", "The backend restarted.", ("",), ["Halve: it failed and gave no reason", "The backend restarted."]),
+    ("cancelled", None, (), ["The run was cancelled."]),
+])
+def test_what_went_wrong_in_a_run_names_the_node_or_why_the_run_stopped(status, error, failed, said):
+    from utk_curio.cli import examples
+
+    steps = [{"label": "Halve", "status": "error", "stderrTail": text} for text in failed]
+    steps.append({"label": "Load", "status": "ok", "stderrTail": "a warning"})
+    assert examples.problems({"status": status, "error": error, "steps": steps}) == said
+
+
 def test_the_sign_in_it_prints_is_curios_and_ends_within_hours(client, db, typed):
     from utk_curio.backend.app.users.models import UserSession
     from utk_curio.backend.tests._support.curio_account import curio_account
@@ -124,19 +155,22 @@ def test_a_curio_without_the_shipped_dataflows_says_how_to_get_them(db, typed, c
 
 @pytest.fixture()
 def scripted(monkeypatch):
-    """``scripted(refuses, pressed)``: what the command asks of a Curio whose runs each end at their second look, the
-    start of the dataflow *refuses* refused, with Ctrl+C at the first wait when *pressed*. It keeps the most runs
-    that went at once."""
+    """``scripted(refuses, pressed, faults)``: what the command asks of a Curio whose runs each end at their second
+    look, the start of the dataflow *refuses* refused, with Ctrl+C at the first wait when *pressed*. *faults* are
+    raised first, one for each start, then one for each look, by ``starts`` and ``looks``. It keeps the most runs that
+    went at once."""
     from utk_curio.cli import examples
 
-    def curio(refuses=None, pressed=False):
-        looks, seen = {}, SimpleNamespace(most=0, cancelled=[])
+    def curio(refuses=None, pressed=False, **faults):
+        looks, seen = {}, SimpleNamespace(most=0, cancelled=[], waited=0)
 
         def ask(method, path, body=None):
+            if left := faults.get("starts" if path.endswith("/runs") else "looks"):
+                raise left.pop(0)
             if path.endswith("/runs"):
                 name = path.split("/")[3]
                 if name == refuses:
-                    raise HTTPError(path, 409, "", {}, io.BytesIO(b'{"error": "This dataflow is already running."}'))
+                    raise HTTPError(path, 422, "", {}, io.BytesIO(b'{"error": "This dataflow has no nodes."}'))
                 looks[name] = 0
                 seen.most = max(seen.most, len(looks))
             else:
@@ -148,13 +182,14 @@ def scripted(monkeypatch):
             ended = looks[name] == 2
             if ended:
                 del looks[name]
-            return {"id": f"run-of-{name}", "status": "succeeded" if ended else "running", "steps": []}
+            return {"id": f"run-of-{name}", "status": "succeeded" if ended else "running", "steps": [], "error": None}
 
-        def sleep(_seconds):
+        def sleep(seconds):
             if pressed:
                 raise KeyboardInterrupt
+            seen.waited += seconds
 
-        monkeypatch.setattr(examples, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+        monkeypatch.setattr(examples, "time", SimpleNamespace(sleep=sleep, monotonic=lambda: seen.waited))
         rows = [{"id": name, "name": name.upper()} for name in "abcde"]
         return seen, lambda: [(row["name"], wrong) for row, _run, _seconds, wrong in examples._ended(ask, rows)]
 
@@ -164,8 +199,36 @@ def scripted(monkeypatch):
 def test_two_run_at_once_and_one_that_cannot_start_stops_no_other(scripted):
     seen, runs = scripted(refuses="b")
 
-    assert sorted(runs()) == [("A", []), ("B", ["This dataflow is already running."]), ("C", []), ("D", []), ("E", [])]
+    assert sorted(runs()) == [("A", []), ("B", ["This dataflow has no nodes."]), ("C", []), ("D", []), ("E", [])]
     assert seen.most == 2
+
+
+def test_one_refused_while_other_runs_go_starts_once_they_end(scripted):
+    """A command that a stopped job left behind goes on in the container, and holds its account's two runs."""
+    seen, runs = scripted(starts=[HTTPError("", status, "", {}, io.BytesIO(b"{}")) for status in (429, 409, 429)])
+
+    assert sorted(runs()) == [(name, []) for name in "ABCDE"]
+    assert seen.most == 2
+
+
+def test_a_server_that_answers_nothing_for_a_while_ends_no_run(scripted):
+    unanswered = [HTTPError("", 502, "", {}, io.BytesIO(b"")), URLError("refused"), ConnectionResetError()]
+    _seen, runs = scripted(looks=unanswered)
+
+    assert sorted(runs()) == [(name, []) for name in "ABCDE"]
+
+
+@pytest.mark.parametrize("fault, waits", [
+    (HTTPError("", 404, "", {}, io.BytesIO(b"{}")), False), (URLError("refused"), True),
+])
+def test_a_server_that_answers_no_more_ends_the_command(scripted, fault, waits):
+    from utk_curio.cli import examples
+
+    seen, runs = scripted(looks=[fault] * 1000)
+
+    with pytest.raises(type(fault)):
+        runs()
+    assert (seen.waited > examples.SILENT) == waits
 
 
 def test_ctrl_c_stops_the_runs_that_go(scripted):
