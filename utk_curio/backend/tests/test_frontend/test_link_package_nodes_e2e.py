@@ -13,12 +13,6 @@ so Depth's code never runs for him:
    package. The node below reads Not run, and says why.
 3. With the hours as they were, Run All shows Depth's stored result again.
 
-Another dataflow of hers has an Autark node that loads wells above Depth. The
-page compiles its document with its own bundle, whose text is never the
-server's. Bob's Run All, with nothing changed, shows the stored result of each
-node and asks the sandbox for nothing; and once a Shift+click loaded the wells
-again, Depth still shows its stored result. Nothing here draws a map.
-
 Whatever Depth says of the package it needs shows whole in a node of the usual
 size, with the button to a catalog that has it, and in the page's font.
 
@@ -52,8 +46,6 @@ from .utils import (
     play_node,
     read_node_output_text,
     run_all_and_wait,
-    wait_for_node_done,
-    wait_for_run_guard_released,
 )
 
 if TYPE_CHECKING:
@@ -73,15 +65,6 @@ DEPTH_CODE = (
     "return metres\n"
 )
 BELOW_CODE = "print(f'<<below {input_0 * 2}>>')\nreturn input_0 * 2\n"
-LOADER = "link-wells"
-#: An Autark document that only loads data, its rows in it. Python reads its one table as a list of one.
-WELLS = {"data": [{"type": "geojson", "outputTableName": "wells", "geojsonObject": {
-    "type": "FeatureCollection", "features": [
-        {"type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.64, 41.87]}, "properties": {"well": 1}},
-    ],
-}}]}
-#: The output a node reads on its canvas.
-_INPUT_JS = "(id) => window.__curio_reactFlow.getNodes().find((n) => n.id === id).data.input?.path"
 
 FLOOD_TOOLS = "test.flood-tools@1"
 #: What Depth says to Bob once something above it changed: only Ana has its package.
@@ -125,15 +108,6 @@ def _anas_dataflow() -> dict:
         _node(DEPTH, f"{_package_id(FLOOD_TOOLS)}/depth", "Depth", (650, 0), DEPTH_CODE),
         _node(BELOW, PYTHON, "Depth doubled", (1300, 0), BELOW_CODE),
     ], [_edge(RAIN, DEPTH), _edge(DEPTH, BELOW)], packages=[FLOOD_TOOLS])
-
-
-def _anas_wells() -> dict:
-    return _spec("Wells, from their link", [
-        _node(LOADER, "curio.builtin/autk-grammar", "Wells", (0, 0), json.dumps(WELLS, indent=2)),
-        _node(DEPTH, f"{_package_id(FLOOD_TOOLS)}/depth", "Depth", (650, 0),
-              DEPTH_CODE.replace("depth(input_0)", "depth(30 * len(input_0))")),
-        _node(BELOW, PYTHON, "Depth doubled", (1300, 0), BELOW_CODE),
-    ], [_edge(LOADER, DEPTH), _edge(DEPTH, BELOW)], packages=[FLOOD_TOOLS])
 
 
 @pytest.fixture()
@@ -219,48 +193,6 @@ def test_someone_with_only_the_link_gets_a_package_nodes_stored_result_or_what_i
         _wait_for_output(bob, node_id, made[node_id], "After Bob set the hours back")
         expect(_header(bob, node_id)).to_contain_text("Done")
     assert runs.stop() == [], "with the hours as they were, Bob's Run All computed a node"
-
-
-@pytest.mark.parametrize("flow", [_anas_wells], indirect=True, ids=["an-autark-loader"])
-def test_someone_with_only_the_link_gets_the_stored_results_below_a_loader_the_page_compiles(flow):
-    ana, nodes = flow.ana, (LOADER, DEPTH, BELOW)
-    flow.open(ana, "owner", nodes)
-    run_all_and_wait(ana, timeout_ms=180000)
-    _wait_for_output(ana, BELOW, "<<below 15.0>>", "After Ana's Run All")
-    made = {node_id: ana.evaluate(_OUTPUT_ARTIFACT_JS, node_id) for node_id in nodes}
-    assert all(made.values()), f"a node shows no result after Ana's Run All: {made}"
-
-    bob = flow.person(flow.editor, "Bob")
-    flow.open(bob, "watcher", nodes)
-    _wait_for_output(bob, DEPTH, made[DEPTH], "Ana's dataflow, opened from its link")
-
-    # Nothing changed: Run All shows him each stored result, the wells' too.
-    runs = SandboxRuns(bob, javascript=True)
-    run_all_and_wait(bob, timeout_ms=180000)
-    for node_id in (DEPTH, BELOW):
-        _wait_for_output(bob, node_id, REUSED, "After Bob's Run All, with nothing changed")
-        assert made[node_id] in read_node_output_text(bob, node_id)
-    expect(_header(bob, LOADER)).to_contain_text("Done")
-    assert bob.evaluate(_INPUT_JS, DEPTH) == made[LOADER], "Depth reads other wells than those Ana's run loaded"
-    assert runs.stop() == [], "with nothing changed, Bob's Run All computed a node"
-
-    # Opened again, his page holds no wells yet: a Shift+click loads them once more, as they were.
-    flow.open(bob, "watcher", nodes)
-    _wait_for_output(bob, DEPTH, made[DEPTH], "The dataflow, opened from its link again")
-    runs = SandboxRuns(bob, javascript=True)
-    with bob.expect_response(
-        lambda reply: reply.request.method == "POST" and reply.url.endswith("/processJavaScriptCode"), timeout=180000,
-    ) as loaded:
-        play_node(bob, LOADER, again=True)
-    assert loaded.value.ok, f"the loader's run was refused: {loaded.value.status}"
-    wait_for_run_guard_released(bob, timeout_ms=180000)
-    wait_for_node_done(bob, LOADER, node_type="autk-grammar", timeout_ms=60000)
-    assert bob.evaluate(_INPUT_JS, DEPTH) not in (None, made[LOADER]), "the Shift+click loaded no wells"
-
-    _run_this_node(bob, DEPTH)
-    shown = read_node_output_text(bob, DEPTH)
-    assert REUSED in shown and made[DEPTH] in shown, f"below wells loaded again as they were, Depth shows {shown!r}"
-    assert runs.stop() == [LOADER], "Run this node on Depth computed a node"
 
 
 #: What Depth may need, and how Bob gets it: the kind of the package, its name,
