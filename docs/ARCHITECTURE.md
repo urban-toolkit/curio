@@ -4525,13 +4525,17 @@ frontend composes `withPackageStarter` over its behavior hook
 beside it, are injected on a fresh drop (see [Behavior Hooks](#behavior-hooks)).
 
 An invited editor drags the nodes of the owner's packages too, which the
-editor's store may lack. The page names the dataflow in the request once the
-room calls the tab an editor's (`providers/StarterProvider.tsx`), so someone
-invited while the dataflow is open gets them as well. The backend reads the
-starters of the packages the dataflow uses of the owner's, and of no other, from
-the owner's store under its seed lock (`node_exec.owners_packages_for`,
-`starters._owners_starters`). An id sent by anyone else adds nothing, and a
-package the editor has a copy of gives that copy's starters.
+editor's store may lack. The page keeps none of their starters, since the owner
+can save a package again at any time. At the drop of such a node, or of such a
+package's card, it reads the owner's copy as it is now: the packages' listing,
+and this route with the dataflow named (`providers/packages/ownersStarters.ts`).
+It then makes the node with that code and those widgets, which reach the doc
+with the node, so no other tab fills them in. When either read fails, the node
+is made with neither. The backend reads the starters of the packages the
+dataflow uses of the owner's, and of no other, from the owner's store under its
+seed lock (`node_exec.owners_packages_for`, `starters._owners_starters`). An id
+sent by anyone else adds nothing, and a package the editor has a copy of gives
+that copy's starters.
 
 A template's `widgets` reach a node an agent creates too, whatever writes its
 content: a plan and `node.create` read them with `declared_widgets`

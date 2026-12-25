@@ -24,8 +24,7 @@
  *     declares: it was saved before its template had a starter (a Data
  *     Export from before its code), since a node opened with the starter
  *     holds the template's widgets from then on. It opens with the starter
- *     and the widgets, as a fresh drop does, but in the tab of an editor
- *     whose account lacks the package, which leaves it as it was saved.
+ *     and the widgets, as a fresh drop does.
  *
  * Implementation:
  *
@@ -96,12 +95,10 @@ export const usePackageNodeBehavior: NodeBehaviorHook = (data, nodeState) => {
     if (hasInjectedRef.current) return;
 
     // Reload / remount / copy-paste — never inject after instantiation, but
-    // into a node saved before its template had a starter, which is left to
-    // the tabs whose account has the package.
+    // into a node saved before its template had a starter.
     if (
       initialCodeRef.current !== undefined
-      && (descriptor?.package?.ownersCopy === true
-        || !savedBeforeItsStarter(initialCodeRef.current, initialWidgetsRef.current, descriptor))
+      && !savedBeforeItsStarter(initialCodeRef.current, initialWidgetsRef.current, descriptor)
     ) {
       hasInjectedRef.current = true;
       return;

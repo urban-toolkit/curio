@@ -15,6 +15,7 @@ import ReactFlow, {
     useStoreApi,
     type XYPosition,
 } from "reactflow";
+import { v4 as uuid } from "uuid";
 import { CanvasControls } from "./CanvasControls";
 import {
     CANVAS_TITLE_ATTR,
@@ -86,6 +87,7 @@ import {
 import { useScenarioDrop } from "./scenarios/useScenarioDrop";
 import { packageStarterCode } from "../adapters/node/packageNodeBehavior";
 import { useStarterContext } from "../providers/StarterProvider";
+import { ownersStarters } from "../providers/packages/ownersStarters";
 import { tryGetNodeDescriptor } from "../registry/nodeRegistry";
 import {
   agentsApi,
@@ -128,16 +130,19 @@ type CanvasDrop =
     | { kind: "agent"; agentCoord: string; target: AgentDropTarget }
     | { kind: "node"; type: NodeType; position: XYPosition; at: XYPosition };
 
-/** What a new node of a template with no code editor opens with, such as a
+/** What a new node of a template with no code editor is made with, such as a
  *  note saved as a package's node: its template's starter, and the widgets
  *  declared beside it. An editor takes both in as it opens, and such a node
- *  has none, so it is made with them. */
-function starterWithNoEditor(
+ *  has none. A node of a package only the dataflow's owner has (`ownersCopy`)
+ *  is made with them too: the starters an editor reads are the account's own,
+ *  which hold none of hers. */
+function starterMadeWith(
     nodeType: string,
     getStarters: Parameters<typeof packageStarterCode>[1],
 ): Pick<CreateCodeNodeOptions, "code" | "widgets"> {
     const descriptor = tryGetNodeDescriptor(nodeType as NodeType);
-    const code = descriptor?.editor === "none" ? packageStarterCode(descriptor, getStarters) : undefined;
+    const madeWithIt = descriptor?.editor === "none" || descriptor?.package?.ownersCopy;
+    const code = madeWithIt ? packageStarterCode(descriptor, getStarters) : undefined;
     return code === undefined ? {} : { code, widgets: descriptor?.widgets?.map((widget) => ({ ...widget })) };
 }
 
@@ -580,6 +585,19 @@ export function MainCanvas() {
     // Data Catalog and this dataflow, then made a Data Loading node as a card is.
     const importDataFile = useDataFileImport();
 
+    // A node of a package only the dataflow's owner has (`ownersCopy`) is made
+    // once her copy is read as it is now (ownersStarters), with its code and
+    // its widgets. Any other node is made at once.
+    const withStarters = useCallback((nodeType: string, make: (starters: typeof getStarters) => void) => {
+        if (!tryGetNodeDescriptor(nodeType as NodeType)?.package?.ownersCopy) {
+            make(getStarters);
+            return;
+        }
+        void ownersStarters(nodeType).then((starters) => {
+            if (starters) make(starters);
+        });
+    }, [getStarters]);
+
     // A package's card from the Node Catalog drawer becomes one of the
     // package's nodes: its one node, or the one picked from a menu of its
     // nodes at the drop point (usePackageCardDrop). A model's card from the
@@ -593,26 +611,32 @@ export function MainCanvas() {
     // guests never install; one it holds goes through the Add. On the owner's
     // dataflow an invited editor's drop of a package the dataflow does not use
     // makes its node at once and asks her to add the package
-    // (useAskForPackage): the node waits for her review.
-    const createPackageNode = useCallback((node: PackageCardNode, position: XYPosition): string | undefined => {
-        const descriptor = tryGetNodeDescriptor(node.nodeType as NodeType);
-        const starter = node.model ? packageStarterCode(descriptor, getStarters) : undefined;
-        const created = createCodeNode(node.nodeType as NodeType, {
-            position,
-            ...starterWithNoEditor(node.nodeType, getStarters),
-            ...packageCardNodeOptions(node, starter, descriptor?.widgets),
+    // (useAskForPackage): the node waits for her review. That ask names the
+    // node at once, and a node of a package of hers is made only once her copy
+    // is read (withStarters), so its id is given first.
+    const createPackageNode = useCallback((node: PackageCardNode, position: XYPosition): string => {
+        const nodeId = uuid();
+        withStarters(node.nodeType, (starters) => {
+            const descriptor = tryGetNodeDescriptor(node.nodeType as NodeType);
+            const starter = node.model ? packageStarterCode(descriptor, starters) : undefined;
+            const created = createCodeNode(node.nodeType as NodeType, {
+                nodeId,
+                position,
+                ...starterMadeWith(node.nodeType, starters),
+                ...packageCardNodeOptions(node, starter, descriptor?.widgets),
+            });
+            revealCreated(created);
+            const article = /^[aeiou]/i.test(node.label) ? "an" : "a";
+            showToast(
+                node.model
+                    ? `Created ${article} ${node.label} node for ${node.model.name}.`
+                    : `Created ${article} ${node.label} node.`,
+                "success",
+            );
+            markDirty();
         });
-        revealCreated(created);
-        const article = /^[aeiou]/i.test(node.label) ? "an" : "a";
-        showToast(
-            node.model
-                ? `Created ${article} ${node.label} node for ${node.model.name}.`
-                : `Created ${article} ${node.label} node.`,
-            "success",
-        );
-        markDirty();
-        return created?.id;
-    }, [getStarters, revealCreated, createCodeNode, showToast, markDirty]);
+        return nodeId;
+    }, [withStarters, revealCreated, createCodeNode, showToast, markDirty]);
     const askForPackage = useAskForPackage();
     const { drop: dropPackageCard, menu: packageNodeMenu } = usePackageCardDrop({
         dataflowPackages,
@@ -772,13 +796,15 @@ export function MainCanvas() {
                 return;
             }
             case "node":
-                revealCreated(createCodeNode(drop.type, {
-                    position: drop.position,
-                    ...starterWithNoEditor(drop.type, getStarters),
-                }));
-                markDirty();
+                withStarters(drop.type, (starters) => {
+                    revealCreated(createCodeNode(drop.type, {
+                        position: drop.position,
+                        ...starterMadeWith(drop.type, starters),
+                    }));
+                    markDirty();
+                });
         }
-    }, [createLoaderFor, askTheOwner, importDataFile, dropPackageCard, showToast, dropScenario, revealNodes, agentsDataflow, ensureProjectId, viewerMode, whenChangesKept, markDirty, revealCreated, createCodeNode, getStarters]);
+    }, [createLoaderFor, askTheOwner, importDataFile, dropPackageCard, showToast, dropScenario, revealNodes, agentsDataflow, ensureProjectId, viewerMode, whenChangesKept, markDirty, revealCreated, createCodeNode, withStarters]);
 
     // Where drops kept while the dataflow opened go, once it is in and its
     // nodes are framed: each at the point of the window it was dropped on, in
