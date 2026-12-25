@@ -6,6 +6,8 @@
  * loaded, in the line its own run shows (`describeAutkRun('Loaded', 'table',
  * requestedLayerTables(...))`), and not that it has not run yet. Nor does a
  * step that loads or computes, once its dataflow opens with its last result.
+ * A node just dropped has no document yet: its package's starter, or what
+ * someone types, reaches it once it is on the canvas.
  */
 import React from 'react';
 import { act, render } from '@testing-library/react';
@@ -54,26 +56,34 @@ const SERVER_RESULT: NodeOutput = { code: 'success', content: 'Saved to file: ar
  *  its own, as a run resolves it: no JSON until the chip is resolved. */
 const BACK_BAY_WITH_A_CHIP = JSON.stringify(BACK_BAY).replace('["Back Bay"]', '[!! areas !!]');
 
+const textOf = (spec: object | string) => (typeof spec === 'string' ? spec : JSON.stringify(spec, null, 2));
+
 /**
  * Mount an Autark node holding *spec* (or its text), with *output* the outcome
- * it mounts with; `show` sets its status from outside its own run.
+ * it mounts with; `write` puts another document in its editor, and `show` sets
+ * its status from outside its own run.
  */
 function mountNode(spec: object | string, output: NodeOutput = { code: '', content: '' }) {
-  const code = typeof spec === 'string' ? spec : JSON.stringify(spec, null, 2);
+  const mountedWith = textOf(spec);
+  let code = mountedWith;
   const setOutput = jest.fn();
   let fromOutside: ((output: NodeOutput) => void) | undefined;
   const Probe: React.FC = () => {
     const behavior = useAutkGrammarBehavior(
-      { nodeId: 'loader', input: '', defaultCode: code, code } as any,
+      { nodeId: 'loader', input: '', defaultCode: mountedWith, code: mountedWith } as any,
       { output, setOutput, code, setCode: jest.fn(), templateData: {} } as any,
     );
     fromOutside = behavior.setOutputCallbackOverride;
     return <>{behavior.contentComponent}</>;
   };
-  const { container } = render(<Probe />);
+  const { container, rerender } = render(<Probe />);
   return {
     container,
     setOutput,
+    write: (next: object | string) => {
+      code = textOf(next);
+      rerender(<Probe />);
+    },
     show: (output: NodeOutput) => {
       expect(typeof fromOutside).toBe('function');
       act(() => { fromOutside!(output); });
@@ -99,6 +109,20 @@ test('a data node the server ran says what it loaded, as its own run says it', (
     'Loaded 5 tables: table_osm_surface, table_osm_parks, table_osm_water, table_osm_roads, table_osm_buildings',
   );
   expect(node.container.querySelector('[data-curio-node-empty]')).toBeNull();
+});
+
+test('a data node whose document came after the node was dropped says what it loaded, once the server ran it', () => {
+  const node = mountNode('');
+  node.write(BACK_BAY);
+  // Before: the notice a data node shows until it runs.
+  expect(node.container.querySelector('[data-curio-node-empty="not-run"]')).not.toBeNull();
+
+  node.show(SERVER_RESULT);
+
+  expect(node.setOutput).toHaveBeenLastCalledWith(SERVER_RESULT);
+  expect(node.summary()).toBe(
+    'Loaded 5 tables: table_osm_surface, table_osm_parks, table_osm_water, table_osm_roads, table_osm_buildings',
+  );
 });
 
 test('a data node whose document holds a chip standing on its own reads as one: it asks for no input, and says what it loaded', () => {
