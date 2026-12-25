@@ -395,6 +395,20 @@ export function restoreMapLayers(map: any, state: MapLayerState | null): void {
 }
 
 /**
+ * Give the layer *id* of *map* the click, which autk-map takes off the layer
+ * that has it. What that one lights stays lit: a layer lights whichever has the
+ * click (autk-map's `setSelection`), and autk-map lets go of its selection
+ * unless it is asked to keep it.
+ */
+function giveClickTo(map: any, id: string): void {
+    try {
+        map.updateRenderInfo(id, { isClick: true }, { keepSelection: true });
+    } catch {
+        // A layer that cannot pick stays as it is.
+    }
+}
+
+/**
  * Show *table* alone on *map*, as the map's own menu would: the only layer
  * shown, the only one in its color map (when it has one, *colorMapped*) and
  * the one a click selects. With null, each layer gets back what it had in
@@ -431,9 +445,8 @@ export function soloMapLayer(
         // Back to what the person had, or shown.
         set(id, { isSkip: own?.isSkip === true, ...(own && 'isColorMap' in own ? { isColorMap: own.isColorMap === true } : {}) });
     }
-    // One picking layer at a time: setting it takes picking off the others.
-    if (table !== null) set(table, { isClick: true });
-    else if (picking) set(picking, { isClick: true });
+    const clicked = table ?? picking;
+    if (clicked !== null) giveClickTo(map, clicked);
     map.requestRender?.();
 }
 
@@ -747,10 +760,10 @@ export function drawnTablesOf(grammar: unknown, spec: any): Map<string, any[]> {
 /** What a Map Editor node feeding a map asks of it: the layer shown alone, and the layer an action works on. */
 export type EditsView = { solo: string | null; picking: string | null };
 
-/** The positions the layer *id* of *map* lights. */
-const litOn = (map: any, id: string): number[] => {
+/** Whether the layer *id* of *map* lights anything. */
+const lights = (map: any, id: string): boolean => {
     const layer = layersOf(map).find((each) => idOf(each) === id);
-    return Array.isArray(layer?.highlightedIds) ? [...layer.highlightedIds] : [];
+    return Array.isArray(layer?.highlightedIds) && layer.highlightedIds.length > 0;
 };
 
 /**
@@ -763,10 +776,9 @@ const litOn = (map: any, id: string): number[] => {
  * stays. Layers go by their ids.
  *
  * What the other layers light, such as the tiles or the rows a linked chart
- * selects, stays lit: autk-map clears the layer that had the click as another
- * takes it, though a layer lights whichever has it (its `setSelection`), so
- * each is asked for its own again. The layer an action leaves is not, since
- * what its tools picked goes with them: true when it lost what it lit.
+ * selects, stays lit (`giveClickTo`). What an action's tools picked goes with
+ * them: the layer an action leaves is cleared once another has the click, true
+ * when it lit anything.
  */
 export function showForEdits(
     map: any,
@@ -776,33 +788,23 @@ export function showForEdits(
     colorMapped = false,
 ): boolean {
     if (!map) return false;
-    const left = was?.picking && was.picking !== now.picking ? was.picking : null;
-    const lit = layersOf(map).flatMap((layer) => {
-        const id = idOf(layer);
-        const positions = id && !isMapEditToolLayer(id) ? litOn(map, id) : [];
-        return id && positions.length > 0 ? [{ id, positions }] : [];
-    });
-    giveClick(map, was, now, before, colorMapped);
-    const cleared = lit.filter(({ id }) => litOn(map, id).length === 0);
-    for (const { id, positions } of cleared) if (id !== left) map.setSelection?.(id, positions);
-    return cleared.some(({ id }) => id === left);
+    showLayersForEdits(map, was, now, before, colorMapped);
+    const left = was?.picking ?? null;
+    if (left === null || left === now.picking || idOf(map.activeClickLayer) === left || !lights(map, left)) return false;
+    map.setSelection?.(left, []);
+    return true;
 }
 
 /** Show the layers of *map*, and give one the click, as `showForEdits` says. */
-function giveClick(
+function showLayersForEdits(
     map: any,
     was: EditsView | null,
     now: EditsView,
     before: MapLayerState | null,
     colorMapped: boolean,
 ): void {
-    // One picking layer at a time: setting it takes picking off the others.
     const pick = (id: string) => {
-        try {
-            map.updateRenderInfo(id, { isClick: true });
-        } catch {
-            // A layer that cannot pick stays as it is.
-        }
+        giveClickTo(map, id);
         map.requestRender?.();
     };
     if (now.solo !== null) soloMapLayer(map, now.solo, null, colorMapped);

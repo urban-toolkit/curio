@@ -127,11 +127,11 @@ describe("the map as a Map Editor node feeding it asks", () => {
     expect(before).toEqual({ buildings: { isSkip: false }, parks: { isSkip: false, isClick: true } });
 
     showForEdits(map, null, { solo: null, picking: "buildings" }, before);
-    expect(map.updateRenderInfo.mock.calls).toEqual([["buildings", { isClick: true }]]);
+    expect(map.updateRenderInfo.mock.calls).toEqual([["buildings", { isClick: true }, { keepSelection: true }]]);
 
     map.updateRenderInfo.mockClear();
     showForEdits(map, { solo: null, picking: "buildings" }, { solo: null, picking: null }, before);
-    expect(map.updateRenderInfo.mock.calls).toEqual([["parks", { isClick: true }]]);
+    expect(map.updateRenderInfo.mock.calls).toEqual([["parks", { isClick: true }, { keepSelection: true }]]);
     expect(shown()).toEqual({ buildings: { shown: true, picks: false }, parks: { shown: true, picks: true } });
   });
 
@@ -166,8 +166,8 @@ describe("the map as a Map Editor node feeding it asks", () => {
 /**
  * `pickingMap` of the layers of *lit*, each lighting its positions, as
  * autk-map 5 keeps them (`highlightedIds`): the layer that had the click lights
- * nothing once another takes it, and `setSelection` lights a layer whichever
- * has it.
+ * nothing once another takes it, unless autk-map is asked to keep what it
+ * lights (`keepSelection`), and `setSelection` lights a layer whichever has it.
  */
 function lightingMap(lit: Record<string, number[]>, picking: string) {
   const { map, grammar } = pickingMap(Object.keys(lit), picking);
@@ -175,10 +175,10 @@ function lightingMap(lit: Record<string, number[]>, picking: string) {
   for (const layer of layers) layer.highlightedIds = [...lit[layer.layerInfo.id]];
   const set = map.updateRenderInfo;
   Object.assign(map, {
-    updateRenderInfo: jest.fn((id: string, info: Record<string, unknown>) => {
+    updateRenderInfo: jest.fn((id: string, info: Record<string, unknown>, { keepSelection = false } = {}) => {
       const had = map.activeClickLayer as any;
       set(id, info);
-      if (info.isClick === true && had && had.layerInfo.id !== id) had.highlightedIds = [];
+      if (info.isClick === true && had && had.layerInfo.id !== id && !keepSelection) had.highlightedIds = [];
     }),
     setSelection: jest.fn((id: string, positions: number[]) => {
       layers.find((layer) => layer.layerInfo.id === id).highlightedIds = [...positions];
@@ -202,6 +202,8 @@ describe("what a map lights as a Map Editor node takes its click and gives it ba
     // Nothing picked with the action's tools: its layer loses nothing.
     expect(showForEdits(map, ON_BUILDINGS, DONE, before)).toBe(false);
     expect(alight()).toEqual({ photo: [7, 8], buildings: [], parks: [2] });
+    // It never went out: the map was not asked to light it again.
+    expect(map.setSelection).not.toHaveBeenCalled();
   });
 
   test("what an action picked goes with it, and the map says so: a selection may still name rows of that layer", () => {
@@ -225,6 +227,15 @@ describe("what a map lights as a Map Editor node takes its click and gives it ba
     showForEdits(map, null, { solo: "buildings", picking: "buildings" }, before);
     expect(showForEdits(map, { solo: "buildings", picking: "buildings" }, DONE, before)).toBe(false);
     expect(alight()).toEqual({ buildings: [], parks: [2, 3] });
+    expect(map.setSelection).not.toHaveBeenCalled();
+  });
+
+  test("what an action picked stays on a map where no layer had the click before it, since none takes it then", () => {
+    const { map, before, alight } = lightingMap({ buildings: [], parks: [2] }, "none");
+    showForEdits(map, null, ON_BUILDINGS, before);
+    map.setSelection("buildings", [4]);
+    expect(showForEdits(map, ON_BUILDINGS, DONE, before)).toBe(false);
+    expect(alight()).toEqual({ buildings: [4], parks: [2] });
   });
 
   test("guard: a map that lights nothing is asked to light nothing", () => {
