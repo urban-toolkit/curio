@@ -403,17 +403,25 @@ SAVED_WITH_CONSTANTS = {
 
 
 @pytest.mark.parametrize("template", sorted(SAVED_WITH_CONSTANTS))
-def test_a_node_saved_with_its_settings_as_constants_runs_as_its_widgets_do(collection, template):
+def test_a_node_saved_with_its_settings_as_constants_runs_as_its_widgets_do(collection, template, monkeypatch):
     """A node's code is its content: a node saved with its settings as
     constants in its code, and no widgets, keeps running as it was saved, and
     makes what a node of today's template makes with the same values in its
-    widgets, row for row and file for file."""
+    widgets, row for row and file for file.
+
+    Both runs encode Split Video's blocks without x264's AVX-512 code: with
+    it, x264 now and then writes other bytes for the same pictures on an AMD
+    EPYC 9V45, a processor some of GitHub's machines have."""
+    import importlib
+
     import pandas as pd
 
     from utk_curio.sandbox.util.input_names import call_as_node
 
     resource, code, values = SAVED_WITH_CONSTANTS[template]
     media, helpers = collection(resource)
+    module = importlib.import_module(MODULE)
+    monkeypatch.setitem(module.BLOCK_OPTIONS, "x264-params", "asm=AVX2")
     body = "\n".join("    " + line for line in code.splitlines())
     saved = call_as_node(body, dict(helpers), media, [0])
     assert len(saved) >= 2, saved
@@ -421,6 +429,7 @@ def test_a_node_saved_with_its_settings_as_constants_runs_as_its_widgets_do(coll
     widgets = run_node(template, media, helpers, **values)
     pd.testing.assert_frame_equal(widgets, saved)
     assert {path: Path(path).read_bytes() for path in widgets["path"]} == files
+    assert importlib.import_module(MODULE) is module, "the runs did not encode with the options set above"
 
 
 def test_sample_video_frames_makes_image_rows(collection):
