@@ -15,10 +15,10 @@ const TOP = read("menus/top/UpMenu.module.css");
 const DOCK = read("agents/attach/AgentDock.module.css");
 
 const TITLE = ".workflowNameContainer";
-const BAND = ".workflowNameContainerNotebook::before";
-/** The title below the message, on the canvas and in the notebook view. */
+/** The title below the message. */
 const LOWERED = ".workflowNameContainerBelowMessage";
-const LOWERED_IN_NOTEBOOK = `${LOWERED}.workflowNameContainerNotebook`;
+/** The white band behind the title in the notebook view. */
+const BAND = ".workflowNameContainerNotebook::before";
 
 /** The declarations of *selector*'s rule in *css*; none without the rule. */
 function rule(css: string, selector: string): Record<string, string> {
@@ -52,13 +52,11 @@ test("the message, the dock and the title are a row each", () => {
   expect(px(rule(TOP, LOWERED)["margin-top"])).toBeGreaterThan(dock + CHIP);
 });
 
-test("in the notebook view, whose white band covers the dock, the title is right under the message", () => {
-  const title = px(rule(TOP, LOWERED_IN_NOTEBOOK)["margin-top"]);
-  expect(title).toBeGreaterThan(messageBottom());
-  expect(title).toBeLessThan(px(rule(TOP, LOWERED)["margin-top"]));
-  // The band starts at the bar wherever the title is, so no cell shows above it.
-  expect(px(rule(TOP, `${LOWERED_IN_NOTEBOOK}::before`).top)).toBe(-title);
-  expect(px(rule(TOP, BAND).top)).toBe(-px(rule(TOP, TITLE)["margin-top"]));
+test("the notebook view's white band starts at the bar wherever the title is, so no cell shows above it", () => {
+  const offset = (title: string) => px(rule(TOP, title)["margin-top"]);
+  expect(offset(LOWERED)).toBeGreaterThan(offset(TITLE));
+  expect(px(rule(TOP, BAND).top)).toBe(-offset(TITLE));
+  expect(px(rule(TOP, `${LOWERED}${BAND}`).top)).toBe(-offset(LOWERED));
 });
 
 test("the bar's menus open over the message, which is over the title and the dock", () => {

@@ -14,7 +14,7 @@
  */
 import React from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 
 jest.mock("vega", () => ({}), { virtual: true });
 jest.mock("vega-lite", () => ({}), { virtual: true });
@@ -132,8 +132,12 @@ function curios(over: Record<string, unknown> = {}) {
 const curiosForAGuest = (over: Record<string, unknown> = {}) =>
   curios({ viewerMode: "owner", projectId: CURIOS, ...over });
 
+/** Go to another page, as a link anywhere on this one does. */
+let goTo: (pathname: string) => void;
+
 function Where() {
   const { pathname, state } = useLocation();
+  goTo = useNavigate();
   return <output data-testid="where" data-state={JSON.stringify(state)}>{pathname}</output>;
 }
 
@@ -296,6 +300,21 @@ describe("Copy to my account", () => {
 
     await act(async () => made({ id: "copy-1" }));
     expect(where()).toBe("/dataflow/copy-1");
+  });
+
+  test("a copy made once the canvas went on to another dataflow leaves that one alone", async () => {
+    let made!: (copy: unknown) => void;
+    mockFlow = curios({ saveCopy: jest.fn(() => new Promise((resolve) => { made = resolve; })) });
+    draw(ANA);
+    await press(COPY);
+    await act(async () => goTo("/dataflow/new"));
+
+    await act(async () => made({ id: "copy-1" }));
+    // Nothing of the new dataflow is cleared, and the copy is among the projects.
+    expect(mockShowToast.mock.calls).toEqual([["Saved a copy to your workspace", "info"]]);
+    expect(mockFlow.discardProject).not.toHaveBeenCalled();
+    expect(mockFlow.cleanCanvas).not.toHaveBeenCalled();
+    expect(where()).toBe("/dataflow/new");
   });
 
   test("a copy without some of its files says so, and opens all the same", async () => {
