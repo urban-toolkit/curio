@@ -104,6 +104,34 @@ def test_the_save_installer_skips_the_loader_and_still_installs_a_producer(tmp_c
     assert [f["node_id"] for f in failures] == []
 
 
+def test_a_copy_saves_what_a_node_computes_beside_what_it_made_in_the_original(tmp_curio):
+    """The original lists the output its producer saved, and that dataset came
+    with the copy. It is none the producer loads: what it computes in the copy
+    is saved as the copy's own, and in the original as before."""
+    import pandas as pd
+
+    from utk_curio.backend.tests.test_datasets.computed_test_helpers import store_sandbox_artifact
+
+    theirs = f"computed.{DATAFLOW_ID}.{PRODUCER}"
+    install_computed_file_for_node(
+        USER_KEY, b"a,b\n0,0\n", "made.csv", "csv", node_id=PRODUCER, dataflow_id=DATAFLOW_ID,
+    )
+    spec = {"dataflow": {
+        "nodes": [{"id": PRODUCER, "type": "curio.builtin/python-computation"}],
+        "datasets": [{"datasetId": theirs, "dirName": f"{theirs}@1", "origin": "computed", "producerNodeId": PRODUCER}],
+    }}
+    made = store_sandbox_artifact(pd.DataFrame({"a": [1], "b": [2]}))
+
+    services._auto_install_computed_outputs(
+        USER_KEY, [OutputRef(node_id=PRODUCER, filename=made, data_type="dataframe")], spec, dataflow_id="its-copy",
+    )
+
+    assert dataset_dir(USER_KEY, f"computed.its-copy.{PRODUCER}@1").exists(), (
+        "the copy took the dataset that came with it for one its producer loads, and saved nothing"
+    )
+    assert storage.installed_dataset_file_for_node(USER_KEY, spec, PRODUCER, DATAFLOW_ID) is not None
+
+
 def test_the_skipped_loaders_ref_is_still_restorable(tmp_curio):
     spec = _install_a_dataset_the_loader_reads()
     refs = [OutputRef(node_id=LOADER, filename="upstream_out.csv")]

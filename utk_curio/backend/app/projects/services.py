@@ -447,7 +447,7 @@ def _auto_install_computed_outputs(
         # kept, so a reload restores it through ``_installed_file_for_node``,
         # but installing it would mint a second copy of a file the account
         # already holds, titled after this node. Keep the ref, skip the copy.
-        if storage.installed_dataset_file_for_node(user_key, spec, node_id) is not None:
+        if storage.installed_dataset_file_for_node(user_key, spec, node_id, dataflow_id) is not None:
             continue
 
         try:
