@@ -194,17 +194,36 @@ def test_curios_dataflows_are_listed_as_curios_and_a_name_means_ones_own_first(c
     assert [node["title"] for node in _flow("by-id")["nodes"]] == ["Shipped"]
 
 
-def test_one_of_curios_is_pulled_and_neither_changed_nor_run(curio, curios_roofs):
-    """It brings the folder up to date too. What would change or run it says to copy it first."""
+@pytest.mark.parametrize("accounts", [True, False], ids=["with-accounts", "without"])
+def test_one_of_curios_is_pulled_and_neither_changed_nor_run(curio, client, curios_roofs, monkeypatch, accounts):
+    """It brings the folder up to date too. What would change or run it says to copy it first, but a run on a Curio
+    without accounts, which is Curio's own there (``test_local_curios_results.py``)."""
+    from utk_curio.backend.app.runs import service
+
+    if accounts:
+        for module in (config, routes):
+            monkeypatch.setattr(module, "CURIO_NO_AUTH", False)
+        client.post("/api/auth/signup", json={"name": "Alice", "username": "alice", "password": "password123"})
+        Path("alice.json").write_text('{"identifier": "alice", "password": "password123"}', encoding="utf-8")
+        typed = curio
+
+        def curio(*words):
+            return typed(*words, "--sign-in", "alice.json")
     assert curio("pull", f"http://localhost:8080/dataflow/{curios_roofs}", "theirs")[0] == 0
     assert curio("pull", "theirs")[0] == 0
 
+    def starts(**asked):
+        raise service.RunError(f"{asked['project_id']} starts.", 409)
+
+    monkeypatch.setattr(service.runs_repo, "create_run", starts)
     ran = curio("run", "theirs")
     _edit("theirs", "Shipped", title="Mine")
     pushed = curio("push", "theirs")
 
-    for code, said in (ran, pushed):
+    for code, said in (ran, pushed) if accounts else (pushed,):
         assert code == 1 and "This is Curio's dataflow." in said and "opy it to your account" in said, said
+    if not accounts:
+        assert ran == (1, f"{curios_roofs} starts.")
 
 
 def test_every_shipped_dataflow_goes_to_a_folder_and_back_unchanged(tmp_path):

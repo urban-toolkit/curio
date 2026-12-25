@@ -4,8 +4,9 @@ Curio's account owns the dataflows Curio ships, so an account's catalog lists
 their scenarios beside those of its own dataflows, opens them, and drags one
 into a dataflow of its own: the saved outputs it reads come from Curio's Data
 Catalog into the account's. Nothing is dragged into one of Curio's, and a
-scenario whose context Curio has not saved cannot be run there by anyone else:
-the plan says to copy the dataflow first."""
+scenario whose context Curio has not saved cannot be run there by an account:
+the plan says to copy the dataflow first. On a Curio without accounts the local
+user's drop runs it (``test_copy.py``)."""
 
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from utk_curio.backend import config
 from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
 from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
@@ -195,9 +197,12 @@ def test_a_drop_of_curios_whose_files_find_no_room_says_why_and_keeps_nothing(
     assert [entry for entry in recorded if entry.get("node_id") == "loader-1"] == []
 
 
-def test_a_scenario_whose_context_curio_did_not_save_says_to_copy_the_dataflow(client, user_and_token, curios, mine):
-    """No one but Curio runs its dataflow on the server, so the drop asks for
-    no run there."""
+def test_a_scenario_whose_context_curio_did_not_save_says_to_copy_the_dataflow(
+    client, user_and_token, curios, mine, monkeypatch,
+):
+    """On a Curio with accounts no one but Curio runs its dataflow on the
+    server, so the drop asks for no run there."""
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     source, _curios_token = curios
     _user, token = user_and_token
 

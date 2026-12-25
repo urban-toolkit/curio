@@ -1617,19 +1617,18 @@ def _as_curio(user, session_token, run: NodeRun, *, language: str) -> tuple | No
     one of the dataflow's own (:func:`_kept_run`). None for any other run, one
     whose code reads a saved key among them, and always on a Curio started with
     ``--deploy``, where nobody's run but Curio's own is Curio's."""
-    from utk_curio.backend import config
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept, reopen
-    from utk_curio.backend.app.users.capabilities import is_curio, is_shared_guest
+    from utk_curio.backend.app.users.capabilities import runs_as_curio
     from utk_curio.backend.app.users.connection_keys import secret_names
     from utk_curio.backend.extensions import db
 
-    if not config.CURIO_NO_AUTH or not is_shared_guest(user) or not run.dataflow_id or not run.node_id:
+    if not run.dataflow_id or not run.node_id:
         return None
     step = run.result_of or run
     try:
         project = db.session.get(Project, run.dataflow_id)
-        if project is None or not is_curio(project.owner) or secret_names(step.code):
+        if project is None or not runs_as_curio(user, project.owner) or secret_names(step.code):
             return None
         code = reopen.as_stored(
             project, run.node_id, step.node_type, what_made(run, language=language)[1], loads=run.loads,

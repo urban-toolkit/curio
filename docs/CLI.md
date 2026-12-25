@@ -72,7 +72,7 @@ A push sends only what you changed, so what others changed meanwhile stays. When
 | `output <folder> "<node>"` | Prints the first rows a node returned |
 
 - Run one command at a time in a folder. Two at once can lose a node or a connection.
-- One of Curio's dataflows, which `list` marks `(Curio's)`, is yours to `pull` and read. To change or run it, copy it to your account in Curio and pull the copy. A name that one of yours has too means yours.
+- One of Curio's dataflows, which `list` marks `(Curio's)`, is yours to `pull` and read, and to `run` on a Curio without accounts. To change it, or to run it on a Curio with accounts, copy it to your account in Curio and pull the copy. A name that one of yours has too means yours.
 - A node goes by its title, its file or its id.
 - `add` with a type Curio does not have lists those it has. For a node of another package, add the package in the [Node Catalog](NODE-CATALOG.md) first.
 - `run` uses the stored result of a node that nothing changed since its last run, as [the canvas does](USAGE.md#running-a-dataflow), and says when that result was made. Add `--fresh` for a node that reads what Curio cannot see change, such as a web API.

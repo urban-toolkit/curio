@@ -25,6 +25,7 @@ from utk_curio.backend.app.scenario_catalog.domain.parts import (
 from utk_curio.backend.app.scenario_catalog.infrastructure import projects
 from utk_curio.backend.app.scenario_catalog.infrastructure import requirements as needs
 from utk_curio.backend.app.scenario_catalog.infrastructure import runs as server_runs
+from utk_curio.backend.app.users.capabilities import runs_as_curio
 
 #: A node id a drop may give a copy: what the canvas makes (a uuid), and the
 #: ids hand-written dataflows use.
@@ -200,8 +201,9 @@ class ScenarioCatalogService:
         of its set holds *present* already (ids of its project's scenarios of
         that set), the context nodes a run on the server makes first in its
         project (``toRun``), and why it cannot be, if it cannot (``problems``).
-        Nobody but Curio runs one of its projects there, so a context node it
-        saved no output of is a problem. Changes nothing."""
+        On a Curio with accounts nobody but Curio runs one of its projects, so
+        a context node it saved no output of is a problem there. Changes
+        nothing."""
         return self._plan(project_id, scenario_id, target_id, present)[0]
 
     def _plan(
@@ -259,7 +261,7 @@ class ScenarioCatalogService:
             # where the account's runs go to the server and the server can run
             # the node and every node it reads from.
             unsaved = f'"{name}" reads {entry["label"]}, which has no saved output in {row.name}'
-            if is_example:
+            if is_example and not runs_as_curio(self.user, row.owner):
                 problems.append(
                     f"{unsaved}, one of Curio's dataflows: copy that dataflow to your account and run the "
                     "scenario there, then drag it again."
@@ -268,7 +270,7 @@ class ScenarioCatalogService:
             if runs_refused is not None:
                 problems.append(f"{unsaved}: run the scenario there and save the project, then drag it again.")
                 continue
-            blocker = server_runs.browser_node(self.user, project_id, nodes, edges, source["nodeId"])
+            blocker = server_runs.browser_node(row.owner, project_id, nodes, edges, source["nodeId"])
             if blocker is not None:
                 problems.append(
                     f"{unsaved}, and {node_label(blocker, labels)} runs only in the browser: "

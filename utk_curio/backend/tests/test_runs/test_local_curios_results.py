@@ -13,6 +13,8 @@ and datasets, and kept on the dataflow, in Curio's folder, for whoever opens it.
   whose code reads one of their saved keys, and any run of an account's.
 - On a Curio started with ``--deploy`` nobody's run is Curio's but its own.
 - A collection's files are those the local user's **Cache files** copied.
+- Their run of one on the server, which a scenario dragged from it asks for, is
+  Curio's own too, and they read and stop it.
 
 The dataflow of every kind and its page are
 ``test_guests_copy_shows_curios_results.py``'s."""
@@ -53,10 +55,12 @@ from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa
     CHAIN,
     ROADS,
     _chain,
+    _edge,
     _kept,
     _load,
     _node,
     _open,
+    _run,
     _spec,
     people,
     saved,
@@ -207,6 +211,52 @@ def test_nobody_elses_run_is_curios(client, people, local, sandbox, monkeypatch,
 
     assert _whose(sandbox, "load") == {"load": GUEST_KEY if who == "guest" else str(people.bob.id)}
     assert _kept(project_id) == [] and _results_in(curios_key()) == set()
+
+
+def test_the_local_users_run_on_the_server_is_curios_own(client, local, sandbox, saved):  # noqa: F811
+    """It records what it saves in the dataflow, as its owner's run does, and
+    its starter reads all of it: what a node printed among it."""
+    from utk_curio.backend.app.execution.run_text import WITHHELD
+    from utk_curio.backend.tests.test_runs.test_run_routes import _auth, _events, _start
+
+    project_id = _curios(client, [_node("load", "return 1"), _node("save", saveOutputDataset=True)],
+                         [_edge("load", "save")])
+
+    run = _run(client, local, project_id, targets=["save"])
+
+    assert run["status"] == "succeeded", run
+    assert _whose(sandbox, "load", "save") == dict.fromkeys(("load", "save"), curios_key())
+    assert {entry.node_id for entry in _kept(project_id)} == {"load", "save"}
+    assert len(_results_in(curios_key())) == 2 and _results_in(GUEST_KEY) == set()
+    assert [node for node, _name in saved.recorded] == ["save"]
+    followed = [event for kind, event in _events(client, local, run["id"]) if kind == "step_finished"]
+    assert [event["status"] for event in followed] == ["ok", "ok"]
+    assert not any(event.get(WITHHELD) for event in followed)
+    listed = client.get(f"/api/projects/{project_id}/runs", headers=_auth(local)).get_json()["runs"]
+    assert [each["id"] for each in listed] == [run["id"]]
+    assert _start(client, local, project_id, targets=["gone"]).status_code == 422
+
+
+@pytest.mark.parametrize("who, deployed", [("bob", True), ("guest", True), ("bob", False)], ids=[
+    "an-account", "a-hosted-guest", "an-account-on-a-local-curio",
+])
+def test_nobody_else_runs_curios_on_the_server_or_reads_its_runs(
+    client, people, local, sandbox, monkeypatch, who, deployed,  # noqa: F811
+):
+    from utk_curio.backend import config
+    from utk_curio.backend.tests.test_runs.test_run_routes import _auth, _start
+
+    project_id = _curios(client, *_chain())
+    curios_run = _run(client, local, project_id, targets=["load"])["id"]
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", not deployed)
+    token = people.tokens.get(who, local)
+
+    assert _start(client, token, project_id).status_code in (403, 404)
+    for method, path in (("get", f"/api/runs/{curios_run}"), ("get", f"/api/runs/{curios_run}/stream"),
+                         ("post", f"/api/runs/{curios_run}/cancel"), ("post", f"/api/runs/{curios_run}/rerun"),
+                         ("get", f"/api/projects/{project_id}/runs")):
+        assert getattr(client, method)(path, headers=_auth(token)).status_code == 404, (method, path)
+    assert sandbox.sent() == ["load"]
 
 
 @pytest.mark.parametrize("deployed", [False, True])

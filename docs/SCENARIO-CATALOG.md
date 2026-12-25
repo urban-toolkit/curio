@@ -128,7 +128,7 @@ A drop is refused, and nothing is added, when:
 
 - the dataflow holds that scenario already; the message says so;
 - a node feeding it has no saved output and cannot run on the server: only the browser runs it (an Autark compute node, for one), you are a guest on a hosted Curio, or Curio runs with `--no-project`. Run the scenario in its project, then drag it again;
-- a node feeding it has no saved output in one of Curio's dataflows, which you do not run. Copy that dataflow to your account, run the scenario there, then drag it from there;
+- on a Curio with accounts, a node feeding it has no saved output in one of Curio's dataflows, which only Curio runs. Copy that dataflow to your account, run the scenario there, then drag it from there;
 - its nodes need a package, a dataset or a model your account does not have, or a package your account cannot add; the message names it.
 
 ---

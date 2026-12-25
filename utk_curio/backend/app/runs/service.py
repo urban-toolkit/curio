@@ -100,7 +100,7 @@ def _reads_of(step: DataflowRunStep):
 
 def _readers_of(run: DataflowRun, reader=None):
     """``(how *reader* reads *run*'s text, the starter's storage key)``: the
-    reader the caller names, else the request's account
+    reader the caller names (:func:`_runs_as`), else the request's account
     (``run_text.RunText``)."""
     from utk_curio.backend.app.execution import run_text
     from utk_curio.backend.app.projects.models import Project
@@ -109,6 +109,7 @@ def _readers_of(run: DataflowRun, reader=None):
 
     project = db.session.get(Project, run.project_id)
     store_key = _owner_user_dir_key(project) if project is not None else ""
+    reader = reader and _runs_as(reader, run.project_id)
     text = run_text.RunText(reader, store_key=store_key, dataflow_id=run.project_id)
     return text, run_text.key_of(db.session.get(User, run.user_id))
 
@@ -247,6 +248,17 @@ def interrupt_runs_of_other_processes() -> int:
 # Reading
 # ---------------------------------------------------------------------------
 
+def _runs_as(user, project_id: str):
+    """The account *user*'s runs of the dataflow *project_id* are: Curio's
+    own, for the local user of a Curio started without ``--deploy``, on one of
+    Curio's dataflows (``capabilities.runs_as_curio``), else theirs."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.users.capabilities import runs_as_curio
+
+    project = db.session.get(Project, project_id)
+    return project.owner if project is not None and runs_as_curio(user, project.owner) else user
+
+
 def _owns_dataflow(user, project_id: str) -> bool:
     """Whether *user* owns the dataflow *project_id*."""
     from utk_curio.backend.app.projects.models import Project
@@ -257,10 +269,13 @@ def _owns_dataflow(user, project_id: str) -> bool:
 
 def get_run(user, run_id: str) -> DataflowRun:
     """A run *user* may see, or 404: one they started, or any run of a
-    dataflow they own, whoever started it."""
+    dataflow they own, whoever started it, or run as its owner
+    (:func:`_runs_as`)."""
     interrupt_runs_of_other_processes()
     run = runs_repo.get_run(run_id)
-    if run is None or (run.user_id != user.id and not _owns_dataflow(user, run.project_id)):
+    if run is None or (
+        run.user_id != user.id and not _owns_dataflow(_runs_as(user, run.project_id), run.project_id)
+    ):
         raise RunError("Run not found.", 404)
     return run
 
@@ -268,7 +283,7 @@ def get_run(user, run_id: str) -> DataflowRun:
 def _own_run(user, run_id: str) -> DataflowRun:
     """A run *user* started, or 404: what only its starter's tab does to it."""
     run = get_run(user, run_id)
-    if run.user_id != user.id:
+    if run.user_id != _runs_as(user, run.project_id).id:
         raise RunError("Run not found.", 404)
     return run
 
@@ -298,6 +313,7 @@ def list_project_runs(user, project_id: str, *, whole_dataflow=None, limit=50, o
     run it follows."""
     from utk_curio.backend.app.projects import access
 
+    user = _runs_as(user, project_id)
     _project, role, _ukey = _dataflow_for_runs(user, project_id)
     interrupt_runs_of_other_processes()
     everyone = role == access.OWNER and not mine
@@ -436,7 +452,8 @@ def start_run(
     """Run *project_id*'s dataflow as its doc holds it, one node of it, or
     several nodes (*target_node_ids*: an automatic run, #845), on a thread of
     its own, for its owner or an editor the owner invited
-    (:func:`_dataflow_for_runs`). A node nothing changed of uses its kept
+    (:func:`_dataflow_for_runs`), as the account :func:`_runs_as` names. A node
+    nothing changed of uses its kept
     result; with *fresh*, those the run is asked for compute it again, every
     node when it names none. Refused for a guest, for anyone else, while
     *user* runs the dataflow already, and past *user*'s cap, and first of all
@@ -459,6 +476,7 @@ def start_run(
     refusal = run_refusal(user)
     if refusal:
         raise RunError(refusal, 403)
+    user = _runs_as(user, project_id)
     project, role, ukey = _dataflow_for_runs(user, project_id)
     # The dataflow as it is now, its open doc's over the file: the run never
     # starts from a file a second behind the doc.

@@ -44,6 +44,16 @@ def is_curio(user) -> bool:
     )
 
 
+def runs_as_curio(user, owner) -> bool:
+    """Whether *user*'s runs of a dataflow of *owner*'s are Curio's own: the
+    local user's, on a Curio started without ``--deploy``, of one of the
+    dataflows Curio ships, whose results they store. On any other Curio its own
+    account alone runs them so (``curio examples run``)."""
+    from utk_curio.backend import config
+
+    return bool(config.CURIO_NO_AUTH) and is_shared_guest(user) and is_curio(owner)
+
+
 def is_hosted_guest(user) -> bool:
     """A guest on a Curio started with ``--deploy``, an account every visitor shares.
 
