@@ -950,7 +950,8 @@ def copy_sessions(copies: list) -> dict:
         response = sandbox_request(
             "post", "/artifact-sessions/copy", label="/artifact-sessions/copy", timeout=SESSIONS_COPY_TIMEOUT,
             data=json.dumps({"copies": [
-                {"ids": ids, "session": session, "to": to} for ids, session, to in copies[start:start + SESSIONS_PER_CALL]
+                {"ids": ids, "session": session, "to": to}
+                for ids, session, to in copies[start:start + SESSIONS_PER_CALL]
             ]}),
             headers={"Content-Type": "application/json"},
         )

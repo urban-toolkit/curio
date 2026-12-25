@@ -1510,7 +1510,8 @@ def _bring_what_it_reads(user, run: NodeRun, access: _InputAccess) -> None:
         if not (user_key and access.names and access.kept_on) or media_dirs.account_uid_of(user_key) is None:
             return
         folders = kept.folders_named_by(access.kept_on, access.names, saved=access.saved_inputs)
-        if folders and _bring_files(run, kept.members_keys(access.kept_on), user_key, folders) and visitors_run(user_key):
+        came = bool(folders) and _bring_files(run, kept.members_keys(access.kept_on), user_key, folders)
+        if came and visitors_run(user_key):
             media_grants.open_to_a_run([user_key], folders)
     except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
         print(f"[node_exec] the files the inputs of node {run.node_id} name could not be told: "
