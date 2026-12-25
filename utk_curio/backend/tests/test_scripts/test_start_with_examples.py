@@ -15,6 +15,7 @@ import uuid
 import pytest
 
 from utk_curio.backend import config
+from utk_curio.backend.app import config_class
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import seed, services, storage
 from utk_curio.backend.app.projects.models import Project
@@ -50,7 +51,9 @@ def start(tmp_path, monkeypatch):
                         lambda *args, **kwargs: None)
     monkeypatch.setattr(SocketIO, "run", lambda *args, **kwargs: None)
     database = tmp_path / "start.db"
-    monkeypatch.setattr(config.Config, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{database}")
+    # The class every app is made with: once a test loaded the settings again
+    # (test_backend_debug_flag.py), config.Config is another.
+    monkeypatch.setattr(config_class, "SQLALCHEMY_DATABASE_URI", f"sqlite:///{database}")
 
     def run(examples: bool = True) -> None:
         monkeypatch.setattr(config, "CURIO_SEED_EXAMPLES", examples)
