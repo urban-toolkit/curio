@@ -1549,6 +1549,7 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
         # What it computes is theirs and of no dataflow: beside its inputs,
         # found above, it reads what any run of theirs does.
         run = replace(run, dataflow_id=None)
+        step = run.result_of or run
     if run.stored_as:
         # There are no rows here to store. A run that is not kept, as one below
         # a node that ran before the dataflow's first save, stored them under
