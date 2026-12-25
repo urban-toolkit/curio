@@ -79,6 +79,7 @@ from utk_curio.sandbox.util.codec import (
     stored_index_levels,
     text_of_each_value,
 )
+from utk_curio.sandbox.util.rasters import is_dataset
 
 
 # Utility Functions
@@ -481,9 +482,7 @@ def _frame_columns(frame):
 def _is_frame_or_raster(value):
     """Whether *value* is a DataFrame, a GeoDataFrame or a rasterio dataset:
     what JSON cannot carry, and ``parseOutput`` sends as an envelope."""
-    return isinstance(value, pd.DataFrame) or (
-        'rasterio' in sys.modules and isinstance(value, sys.modules['rasterio'].io.DatasetReader)
-    )
+    return isinstance(value, pd.DataFrame) or is_dataset(value)
 
 
 def _holds_frames(mapping):
@@ -604,9 +603,7 @@ def parseOutput(output, stored_levels=None):
         kept = {key: sent[key] for key in ('name', 'layerType', 'workspace', PART_LABEL, MAP_EDITOR) if key in sent}
         if kept:
             json_output['data']['metadata'] = kept
-    # A DatasetReader can only exist if user code already imported rasterio,
-    # so the sys.modules guard is exact without importing the optional lib.
-    elif 'rasterio' in sys.modules and isinstance(output, sys.modules['rasterio'].io.DatasetReader):
+    elif is_dataset(output):
         json_output['data'] = output.name
         json_output['dataType'] = 'raster'
         # What it is, beside its file, for a chip's preview: its size, its
@@ -1122,7 +1119,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             )
             keep.row(art_id, 'dataframe', node_id=node_id, value_str=rel_path, value_json=meta_json)
 
-        elif 'rasterio' in sys.modules and isinstance(value, sys.modules['rasterio'].io.DatasetReader):
+        elif is_dataset(value):
             # Kept by its file's path, once a GeoTIFF on disk is found whole,
             # the file only read: one cut short raises codec.RasterNotWhole,
             # and nothing of it is kept.

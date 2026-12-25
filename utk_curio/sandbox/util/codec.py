@@ -26,12 +26,13 @@ import json
 import math
 import os
 import re
-import sys
 
 import duckdb
 import geopandas as gpd
 import numpy as np
 import pandas as pd
+
+from utk_curio.sandbox.util.rasters import is_dataset
 
 
 def _register_pandas_arrow_types():
@@ -2105,7 +2106,7 @@ def detect_kind(obj):
     # GeoDataFrame MUST come before DataFrame
     if is_geospatial_frame(obj): return 'geodataframe'
     if isinstance(obj, pd.DataFrame): return 'dataframe'
-    if 'rasterio' in sys.modules and isinstance(obj, sys.modules['rasterio'].io.DatasetReader): return 'raster'
+    if is_dataset(obj): return 'raster'
     if isinstance(obj, tuple): return 'outputs'
     return 'unknown'
 
