@@ -1618,7 +1618,7 @@ def _as_curio(user, session_token, run: NodeRun, *, language: str) -> tuple | No
     whose code reads a saved key among them, and always on a Curio started with
     ``--deploy``, where nobody's run but Curio's own is Curio's."""
     from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.app.runs import kept, reopen
+    from utk_curio.backend.app.runs import reopen
     from utk_curio.backend.app.users.capabilities import runs_as_curio
     from utk_curio.backend.app.users.connection_keys import secret_names
     from utk_curio.backend.extensions import db
