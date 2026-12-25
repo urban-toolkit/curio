@@ -92,6 +92,14 @@ function takeUndo(editor: any, monaco: any): { manager: Y.UndoManager | null } {
 /** Code is empty only when it holds nothing at all. */
 const holdsNothing = (text: string): boolean => text === "";
 
+/** What *model* shows, as *given*, the text last written into it, when the two
+ *  differ in their line ends alone: on Windows an editor keeps its own. */
+function shownIn(model: any, given: string): string {
+    const shown = model?.getValue?.();
+    const lines = (text: string) => text.replace(/\r\n?/g, "\n");
+    return typeof shown === "string" && lines(shown) === lines(given) ? given : shown;
+}
+
 export function useYMonacoBinding(
     editor: any,
     monaco: any,
@@ -196,10 +204,10 @@ export function useYMonacoBinding(
         const awaitCode = (text: Y.Text | null) => {
             const model = editor.getModel?.();
             if (!edits && canWrite && model?.onDidChangeContent) {
-                let shown = model.getValue();
+                let shown = shownIn(model, baselineRef.current);
                 edits = model.onDidChangeContent(() => {
                     const before = shown;
-                    shown = model.getValue();
+                    shown = shownIn(model, baselineRef.current);
                     const node = nodes.get(nodeId);
                     if (disposed || showsNoCode(shown) || !(node instanceof Y.Map)) return;
                     const held = node.get(CONTENT);
@@ -229,7 +237,7 @@ export function useYMonacoBinding(
             let text = textOf();
             if (current && current.text === text) return;
             unbind();
-            const inEditor = editor.getModel?.()?.getValue?.();
+            const inEditor = shownIn(editor.getModel?.(), baselineRef.current);
             if (typeof inEditor === "string" && inEditor !== "" && isEmpty(text?.toString() ?? "") && showsNoCode(inEditor)) {
                 // A starter is not an edit: bound, y-monaco would write what
                 // the editor shows into the node's code.
@@ -255,7 +263,7 @@ export function useYMonacoBinding(
             const model = editor.getModel?.();
             const ytext = textOf();
             if (disposed || !model || !ytext || current) return;
-            const typed = model.getValue();
+            const typed = shownIn(model, baselineRef.current);
             // Made before the editor's typing goes in, so Ctrl+Z undoes it.
             const manager = new Y.UndoManager(ytext, { trackedOrigins: new Set<unknown>([CANVAS_ORIGIN]) });
             const firstEdit = edited;

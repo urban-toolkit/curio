@@ -4,9 +4,10 @@
  * tab whose account has the node's package each write its starter, once the
  * starters the tab asked for arrive. When they arrive after the node's editor
  * is on screen, the editor is already waiting for the node's code
- * (`useYMonacoBinding`). However the two tabs' changes meet, the node holds
- * its starter once. What a person types into the node, a node saved with no
- * code and Ctrl+Z over typing work as in one tab.
+ * (`useYMonacoBinding`). However the two tabs' changes meet, and whatever line
+ * ends their editors keep, the node holds its starter once. What a person
+ * types into the node, a node saved with no code and Ctrl+Z over typing work
+ * as in one tab.
  *
  * Each tab is the two hooks of a code editor, as `CodeEditor` uses them: the
  * starter is written into the editor by `useMonacoExternalValue`. y-monaco is
@@ -63,8 +64,9 @@ const MONACO = { KeyMod: { CtrlCmd: 2048, Shift: 1024 }, KeyCode: { KeyZ: 56, Ke
 const NODE = "dropped";
 const STARTER = "return [!! limit !!] * 2\n";
 
-/** An editor that shows nothing yet; its model tells its listeners of every change. */
-function emptyEditor() {
+/** An editor that shows nothing yet; its model tells its listeners of every
+ *  change. What is written into it gets *lineEnds*, its own line ends. */
+function emptyEditor(lineEnds: string) {
   let shown = "";
   const listeners = new Set<() => void>();
   const actions: { id: string; run: () => void }[] = [];
@@ -78,11 +80,16 @@ function emptyEditor() {
       listeners.add(listener);
       return { dispose: () => listeners.delete(listener) };
     },
+    getFullModelRange: () => ({ range: "full" }),
   };
   return {
     getModel: () => model,
     getValue: model.getValue,
     setValue: model.setValue,
+    executeEdits: (_source: string, edits: any[]) => {
+      model.setValue(edits[0].text.replace(/\n/g, lineEnds));
+      return true;
+    },
     addAction: (action: { id: string; run: () => void }) => {
       actions.push(action);
       return { dispose() {} };
@@ -138,7 +145,7 @@ function dataflowWith(code: { content?: string }): Uint8Array {
 const justDropped = () => dataflowWith({});
 
 /** A tab of *dataflow*, the node's editor on screen, its starter yet to come. */
-async function openTab(dataflow: Uint8Array) {
+async function openTab(dataflow: Uint8Array, lineEnds = "\n") {
   const provider = new DataflowDocProvider("project-two-tabs", { canWrite: true });
   Y.applyUpdate(provider.doc, dataflow, provider);
   provider.synced = true;
@@ -148,7 +155,7 @@ async function openTab(dataflow: Uint8Array) {
   provider.doc.on("update", (update: Uint8Array, origin: unknown) => {
     if (origin !== provider) sent.push(update);
   });
-  const editor = emptyEditor();
+  const editor = emptyEditor(lineEnds);
   const tree = (starter?: string) => (
     <DataflowDocContext.Provider value={{ provider, synced: true }}>
       <NodeCode editor={editor} starter={starter} />
@@ -215,6 +222,23 @@ test("a new node whose starter lands in both tabs before either hears of the oth
   const hers = ana.sent.splice(0);
   await ana.takes(bob.sent.splice(0));
   await bob.takes(hers);
+
+  expect(ana.holds()).toEqual({ doc: STARTER, editor: STARTER });
+  expect(bob.holds()).toEqual({ doc: STARTER, editor: STARTER });
+});
+
+test("a new node whose starter two editors keep with other line ends, as on Windows, holds it once, as it was given", async () => {
+  const dataflow = justDropped();
+  const ana = await openTab(dataflow, "\r\n");
+  const bob = await openTab(dataflow, "\r\n");
+
+  // The two tabs' changes meet as in the first test.
+  await bob.starterArrives();
+  const [first, ...rest] = bob.sent.splice(0);
+  await ana.takes([first]);
+  await ana.starterArrives();
+  await ana.takes(rest);
+  await bob.takes(ana.sent.splice(0));
 
   expect(ana.holds()).toEqual({ doc: STARTER, editor: STARTER });
   expect(bob.holds()).toEqual({ doc: STARTER, editor: STARTER });
