@@ -1,7 +1,7 @@
 /**
  * A grammar after a run, keeping the maps it drew as autk-grammar 5.0.0 does,
  * for the tests of what Curio does with them (adapters/node/autkMapDrawing,
- * autkMapView, autkRasters). `maps` holds the map drawn for each `map` entry
+ * autkMapView). `maps` holds the map drawn for each `map` entry
  * of the document, in order. `_layers`, the grammar's private registry, holds
  * one entry for each layer of each map drawn, the maps in order and each
  * map's layers in order: the map, its index, its id (its `id`, else its

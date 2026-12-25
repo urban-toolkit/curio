@@ -23,7 +23,8 @@ export type MapLayerState = Record<string, Record<string, unknown>>;
 
 const KEPT = ['isSkip', 'opacity', 'showBorders', 'isColorMap', 'color', 'strokeColor', 'pointSize', 'polylinesWidth'] as const;
 
-function layersOf(map: any): any[] {
+/** The layers of *map*, as autk-map keeps them. */
+export function layersOf(map: any): any[] {
     const layers = map?.layerManager?.layers;
     return Array.isArray(layers) ? layers : [];
 }

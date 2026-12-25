@@ -95,7 +95,7 @@ import {
     type AutkLayer,
 } from './autkLayerMaterialize';
 import {
-    bleedRasterEdges, isCurioRasterSource, rasterSourceOf, resolveRasterInputs,
+    colorRasters, isCurioRasterSource, rasterSourceOf, resolveRasterInputs,
     withLayersOverRasters, withOpaqueRasters, withRasterSources, type CurioRasterSource,
 } from './autkRasters';
 import { applyComputeBlocks } from './autkComputeBlocks';
@@ -2543,12 +2543,10 @@ export const useAutkGrammarBehavior = (
                 // The key the grammar knows each view it drew by, from the
                 // panes of the document it ran.
                 const panes = arrangeViews(spec).panes;
-                // A raster whose edges cannot be bled is drawn as autk-map drew
-                // it, and the person is told. One autk-map cannot color, by a
-                // scheme it does not know, fails the run, saying why, and no
-                // node keeps its maps.
+                // A raster autk-map cannot color, by a scheme it does not know,
+                // fails the run, saying why, and no node keeps its maps.
                 try {
-                    bleedRasterEdges(grammar, spec, reportMapProblem);
+                    colorRasters(grammar);
                 } catch (err) {
                     destroyLastMaps();
                     throw err;
