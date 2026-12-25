@@ -681,12 +681,14 @@ def account_session(user_id, name: str) -> Optional[str]:
 def visitor_session(user_id, name: str, sign_in: Optional[str]) -> Optional[str]:
     """The kept session that made the artifact *name*, when a play of the
     hosted guest signed in as *sign_in* kept it on their own copy of a
-    dataflow (``projects/visitor_copies.py``), which has no row of its own;
-    else None. Every hosted guest signs in to the account *user_id*, so the
-    copy must be this sign-in's."""
+    dataflow (``projects/visitor_copies.py``), which has no row of its own, or
+    when it is a result of one of Curio's that whoever opens it reads, as every
+    guest does and their copy of it shows; else None. Every hosted guest signs
+    in to the account *user_id*, so the copy must be this sign-in's."""
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.users.models import User
+    from utk_curio.backend.app.users.repositories import curio_account
 
     if not name or not sign_in or user_id is None or not visitor_copies.copies_for(db.session.get(User, user_id)):
         return None
@@ -695,9 +697,13 @@ def visitor_session(user_id, name: str, sign_in: Optional[str]) -> Optional[str]
         .filter(Project.id.is_(None), _members(OWNER_ONLY)),
         name,
     )
-    if entry is None or not visitor_copies.is_own_copy(sign_in, entry.project_id):
-        return None
-    return entry.session_id
+    if entry is not None:
+        return entry.session_id if visitor_copies.is_own_copy(sign_in, entry.project_id) else None
+    curio = curio_account()
+    entry = _newest_holding(KeptStepOutput.query.filter(
+        KeptStepOutput.project.has(user_id=curio.id), _members(),
+    ), name) if curio is not None else None
+    return entry.session_id if entry is not None else None
 
 
 def read_session(user_id, name: str, sign_in: Optional[str]) -> Optional[str]:

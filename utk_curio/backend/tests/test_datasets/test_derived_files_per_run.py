@@ -35,9 +35,9 @@ session, so a play or a save installs it as a run's output is installed.
   through no dataflow, each account reads what it holds alone;
 - where each account's node code runs as a system account of its own, a run
   of an editor's opens the files the owner's result names, a run of hers finds
-  those of an editor's result in her own account, and whoever has only the link
-  uses such a result too: the files it names come into their account before a
-  run of theirs on it;
+  those of an editor's result in her own account, and whoever has only the link,
+  and a hosted guest on a dataflow of Curio's, uses such a result too: the files
+  it names come into their account before a run of theirs on it;
 - Save a copy into another account brings the files its outputs name, those
   it saved and those its runs kept, an editor's copy and a copy by someone
   who has only the link alike; and the owner's save of an editor's result
@@ -865,28 +865,35 @@ def _hosted_guest(db, monkeypatch) -> str:
     return TOKENS["guest"]
 
 
-@pytest.mark.parametrize("runs", ["carol", "guest"], ids=["an-account", "a-hosted-guest"])
+@pytest.mark.parametrize("runs, whose", [("carol", "alices"), ("guest", "alices"), ("guest", "curios")], ids=[
+    "an-account", "a-hosted-guest", "a-hosted-guest-on-curios-dataflow",
+])
 def test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account(
-    client, db, people, sandbox, monkeypatch, runs,
+    client, db, people, sandbox, monkeypatch, runs, whose,
 ):
     """Where each account's node code runs as a system account of its own.
     alice drew the red overlay, and carol and a hosted guest have only the
     link. A Play of theirs is shown her result, and their run of a node below
     it finds the file its row names in its own account, the guests' opened to
-    a hosted guest's run. Nothing of alice's is opened to it."""
+    a hosted guest's run. Nothing of alice's is opened to it. So it is on a
+    dataflow of Curio's, whose result the guest's own copy shows."""
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
-    from utk_curio.backend.tests._support import folder_links
+    from utk_curio.backend.tests._support import curio_account, folder_links
 
     key = "guest" if runs == "guest" else str(people.carol.id)
     token = _hosted_guest(db, monkeypatch) if runs == "guest" else people.tokens["carol"]
     did = _what_runs_are_given(monkeypatch)
-    project_id = _alices(client, people)
+    if whose == "curios":
+        owner, owners = curio_account.signed_in_as_curio()
+        project_id = create_project(client, owners, name="Street overlays")
+    else:
+        owner, owners, project_id = people.alice, people.tokens["alice"], _alices(client, people)
     with folder_links.confined(monkeypatch):
-        drawn = _play(client, sandbox, people.tokens["alice"], project_id, "red")
+        drawn = _play(client, sandbox, owners, project_id, "red")
         shown = _play(client, sandbox, token, project_id, "red", reuse=True)
         did.clear()
         _hand_on(client, token, project_id, drawn.artifact)
-        place = Path(drawn.row["path"]).relative_to(media_dirs.media_work_root(str(people.alice.id)))
+        place = Path(drawn.row["path"]).relative_to(media_dirs.media_work_root(str(owner.id)))
         own = media_dirs.media_work_root(key) / place
 
     assert (shown.artifact, bool(shown.reply.get("reused"))) == (drawn.artifact, True), shown.reply

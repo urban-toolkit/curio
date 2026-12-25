@@ -61,6 +61,22 @@ def seeded(*keys: str):
     return account
 
 
+def guest_writes(token: str, project_id: str, **codes: str) -> str:
+    """The hosted guest signed in as *token* writes *codes*, ``{node: its
+    code}``, on their canvas of *project_id*, which makes their own copy of it
+    when they have none: the copy's id."""
+    from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
+    from utk_curio.backend.app.projects import visitor_copies
+
+    own = visitor_copies.for_request(visitor_copies.guest_account(), project_id, make=True, sign_in=token)
+    assert own == visitor_copies.copy_id(token, project_id), "the guest's copy was not made"
+    with dataflow_docs.writing(GUEST_KEY, own, dataflow_docs.person(GUEST_KEY, "save")) as spec:
+        for node in spec["dataflow"]["nodes"]:
+            node["content"] = codes.get(node["id"], node["content"])
+    return own
+
+
 def hosted_guests(*tokens: str):
     """The shared guest's account, which every hosted guest signs in to, with
     a sign-in for each of *tokens*, each a visitor of its own."""
