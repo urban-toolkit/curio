@@ -488,6 +488,11 @@ An update computes them all again, and people see the earlier results until the
 new ones are in. `examples run "<name>"` runs the dataflows you name. The
 command ends with exit code 1 when a dataflow failed.
 
+Three read files of a public bucket, which the [bucket mount
+service](#bucket-mounts) brings, and fail without it: "SideSeeing: frames,
+segments and blocks", "SideSeeing: objects tracked along a walk" and "SAGE-IDOT
+rail crossings".
+
 What only a browser runs, such as an Autark node that computes on the GPU, is
 left, and the command says how many nodes of each dataflow are. On a server with
 a GPU, Google Chrome and Playwright (`pip install playwright`), run them from
