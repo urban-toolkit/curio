@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -42,6 +43,7 @@ from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa
     REPO,
     TREES,
     _chain,
+    _folders,
     _install_a_package,
     _kept,
     _made_at,
@@ -122,6 +124,11 @@ def _list(client, token, project_id, dataset_id):
 def _ref(dataset_id: str) -> dict:
     """What a dataflow's list says of a dataset."""
     return {"datasetId": dataset_id, "dirName": f"{dataset_id}@1", "origin": "imported"}
+
+
+def _holders() -> set:
+    """The accounts that hold a folder of files a run derived."""
+    return {account for account, _names in _folders()}
 
 
 def _folder(person, dataset_id: str) -> Path:
@@ -493,16 +500,57 @@ def test_the_stored_files_go_once_neither_the_original_nor_its_copy_is_there(cli
     project_id, made = _ran(client, people)
     copy_id = _copy(client, people, project_id, by)
     theirs = {project_id: people.tokens["alice"], copy_id: people.tokens[by]}
+    holds = {project_id: str(people.alice.id), copy_id: str(getattr(people, by).id)}
     sessions = {entry.session_id for entry in _kept(project_id)}
     gone, left = (project_id, copy_id) if first_gone == "original" else (copy_id, project_id)
+    assert _holders() == set(holds.values()), "the file draw derived is not in the account of each"
 
     _delete(client, theirs[gone], gone)
 
     assert sandbox.forgotten == [], "the sandbox was told to forget what the other dataflow shows"
+    assert _holders() == {holds[left]}
     assert _opens(client, theirs[left], left) == (made, [])
     assert _outputs(_run(client, theirs[left], left)) == made and sandbox.sent() == list(CHAIN)
     _delete(client, theirs[left], left)
     assert set(sandbox.forgotten) == sessions
+    assert _holders() == set()
+
+
+def test_the_sweep_takes_what_a_run_derived_from_the_account_whose_results_are_gone(client, people, sandbox):
+    """alice's results went and left draw's file, as a backend stopped
+    between the two leaves it. The results of bob's copy name a folder of the
+    same name, his own, which stays."""
+    from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+    from utk_curio.backend.extensions import db
+
+    project_id, _made = _ran(client, people)
+    _copy(client, people, project_id, "bob")
+    KeptStepOutput.query.filter_by(project_id=project_id).delete()
+    db.session.commit()
+    assert _holders() == {str(people.alice.id), str(people.bob.id)}
+
+    kept.sweep_kept_media(time.time() + timedelta(days=60).total_seconds())
+
+    assert _holders() == {str(people.bob.id)}
+
+
+def test_a_run_on_a_copy_reads_the_files_of_the_copys_accounts_alone(client, people, sandbox):
+    """So a file its inputs name in alice's folder is opened in bob's, who
+    copied her dataflow, by his runs and by those of dave, whom he invited
+    (``own_files.owned``), and never in hers."""
+    from utk_curio.backend.app.projects import access
+
+    project_id, _made = _ran(client, people)
+    copy_id = _copy(client, people, project_id, "bob")
+    access.add_editor(people.bob, copy_id, "dave")
+    bob, dave = str(people.bob.id), str(people.dave.id)
+
+    for who, accounts in (("bob", [bob]), ("dave", [dave, bob])):
+        run = _run(client, people.tokens[who], copy_id, target="read", fresh=True)
+        sent = sandbox.bodies["read"]
+        assert run["status"] == "succeeded" and sandbox.sent()[-1] == "read"
+        assert [sent["user_key"], *sent.get("library_keys", [])] == accounts
 
 
 @COPIES

@@ -616,7 +616,7 @@ def forget_gone_runs_thumbnails(*, sweep=None) -> int:
     opened, listed and removed from by *sweep* (``exec_folders.Sweep``, one
     of its own when none is given), by descriptor, one entry at a time; each
     run's folder is looked up by its name in the account's media folder
-    (:func:`_runs_there`), and no folder that holds runs' folders is listed.
+    (:func:`runs_there`), and no folder that holds runs' folders is listed.
     Every thumbnail of an account whose media folder is refused, not reached
     without following a link or not the account's own yet, or whose runs'
     folders it could not all look up, stays: its runs' folders are not known
@@ -651,7 +651,7 @@ def _forget_gone_in(sweep, account: str, cache) -> int:
     is *account*, open by descriptor, the thumbnails of each run's folder
     that is gone (:func:`forget_gone_runs_thumbnails`): each collection's
     folder of thumbnails listed by *sweep*, then each of its folders named
-    after a run that :func:`_runs_there` does not find removed through it.
+    after a run that :func:`runs_there` does not find removed through it.
     How many went."""
     from utk_curio.sandbox.util.collections import KEPT_NAME_RE
 
@@ -664,7 +664,7 @@ def _forget_gone_in(sweep, account: str, cache) -> int:
             for name in sweep.folder_names(folder):
                 if KEPT_NAME_RE.match(name):
                     thumbnails.setdefault(name, []).append(dataset)
-    there = _runs_there(sweep, account, set(thumbnails))
+    there = runs_there(sweep, account, set(thumbnails))
     if there is None:
         return 0  # which runs' folders are there is not known: every thumbnail stays
     gone = 0
@@ -680,7 +680,7 @@ def _forget_gone_in(sweep, account: str, cache) -> int:
     return gone
 
 
-def _runs_there(sweep, account: str, names: set) -> set | None:
+def runs_there(sweep, account: str, names: set) -> set | None:
     """Those of the runs' folders *names* (:func:`kept_media_name`) that are
     in the media folder of the account whose storage key is *account*, the
     account's own or a hosted guest's (:func:`derived_root`): each looked up

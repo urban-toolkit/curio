@@ -13,6 +13,11 @@ names. The viewer reads the green
 overlay through the link the dashboard gives for that row, and the owner's
 red one is as it was.
 
+A second account saves a copy of the owner's dataflow from its link: a node of
+the copy that opens the file Draw's row names opens the one that came into the
+second account's own media folder, as that account's system account, and goes on
+doing so once the original is deleted.
+
 A hosted guest's two plays of a node of an example, red then green, run as
 the hosted guests' own system account, 18,777,216, and each draws the photo's
 overlay, of one id, in a folder of the play's own inside the guest's own folder
@@ -229,6 +234,53 @@ def test_a_viewers_step_as_the_owners_account_derives_in_its_own_folder_and_the_
     status, theirs = _call("GET", owners["image_url"], headers={"Authorization": f"Bearer {token}"})
     assert status == 200, theirs[:200]
     assert _sha256(theirs) == owners["sha256"] != row["sha256"], "the viewer's run wrote over the owner's overlay"
+
+
+#: A node that opens the file the first row of its input names, at the path the
+#: row gives its code, and prints what it read and who read it.
+READS_CODE = '''import hashlib
+import json
+import os
+
+path = input_0["path"].iloc[0]
+with open(path, "rb") as handle:
+    row = {"path": path, "sha256": hashlib.sha256(handle.read()).hexdigest(), "uid": os.getuid()}
+print("ROW " + json.dumps(row))
+return row
+'''
+
+
+def test_a_run_on_a_copy_opens_the_file_that_came_with_it_as_the_system_account_of_its_owner():
+    owner, other = ({"Authorization": f"Bearer {_sign_up()}"} for _ in range(2))
+    project_id = _dashboard(owner["Authorization"].removeprefix("Bearer "), "draw", DRAW_CODE, [_shade_widget()])
+    made = _play(owner, project_id, "draw", DRAW_CODE.replace("[!! shade !!]", '"red"'))["output"]["path"]
+    query = urllib.parse.urlencode({"fileName": made})
+    drawn = _first_row(_json("GET", f"/get?{query}", headers=owner))
+
+    shown = _json("GET", f"/api/projects/{project_id}/shared", headers=other)
+    copy_id = _json("POST", "/api/projects", {
+        "name": "Viewer media (copy)", "spec": shown["spec"], "outputs": [], "copy_of": project_id,
+    }, other, expect=201)["id"]
+    opened = _json("GET", f"/api/projects/{copy_id}?results=last", headers=other)["outputs"]
+    assert [(output["node_id"], output["filename"]) for output in opened] == [("draw", made)], opened
+
+    def reads() -> dict:
+        return _the_row_printed(_json("POST", "/processPythonCode", {
+            "code": _as_played(READS_CODE), "nodeType": CODE, "nodeId": "reads", "dataflowId": copy_id,
+            "input": {"path": made, "dataType": "dataframe"},
+        }, other))
+
+    read = reads()
+    assert read["sha256"] == drawn["sha256"]
+    assert read["path"] != drawn["path"], "the run on the copy was given the path in the original owner's folder"
+    assert read["path"].split("/media/")[1] == drawn["path"].split("/media/")[1]
+    assert read["uid"] not in (0, drawn["uid"]), f"the run did not run as its own account: {read}"
+
+    status, answer = _call("DELETE", f"/api/projects/{project_id}", headers=owner)
+    assert status in (200, 204), answer[:300]
+    assert reads() == read, "the copy's file went with the original"
+    status, picture = _call("GET", f"{drawn['image_url']}&dataflowId={copy_id}", headers=other)
+    assert status == 200 and _sha256(picture) == drawn["sha256"], (status, picture[:200])
 
 
 #: The system account every hosted guest's run switches to

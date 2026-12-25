@@ -1118,11 +1118,45 @@ def _entries_media(entries) -> list:
     return found
 
 
+def _still_named(sweep):
+    """``still(account, folder)``: whether a kept output left, on any
+    dataflow, names the run's folder *folder* that is in the media folder of
+    *account*. The rows of an output open the files of the accounts its
+    dataflow's runs run for (:func:`members_keys`), where one of them holds
+    the folder, and those of the account they name where none does
+    (``own_files.owned``). So the outputs of a copy, whose files came into
+    its owner's account (``carry.bring``), keep that account's folder and not
+    the original's, and those of a hosted guest's copy, whose files stay
+    where they are, keep the original's. An account *sweep* cannot tell of
+    holds none here, and the folder stays."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    naming: dict = {}
+    for project_id, session_id, media_folders in KeptStepOutput.query.with_entities(
+        KeptStepOutput.project_id, KeptStepOutput.session_id, KeptStepOutput.media_folders,
+    ).all():
+        for folder in _media_of(session_id, media_folders):
+            naming.setdefault(folder, set()).add(project_id)
+    members: dict = {}
+
+    def still(account: str, folder: str) -> bool:
+        for project_id in naming.get(folder, ()):
+            if project_id not in members:
+                members[project_id] = members_keys(project_id)
+            keys = members[project_id]
+            if account in keys or not any(media_dirs.runs_there(sweep, key, {folder}) for key in keys):
+                return True
+        return False
+
+    return still
+
+
 def forget_kept_media(gone) -> None:
     """Remove the runs' folders that the kept outputs that went named,
     *gone* being their ``(project_id, media key, folders)``
     (:func:`_entries_media`), with the files the runs derived, each in its
-    run's own media folder: but a folder any kept output left names, on
+    run's own media folder: but a folder of that account any kept output left
+    names (:func:`_still_named`), on
     whichever dataflow it was kept, as the sweep of old runs' folders keeps
     one (:func:`sweep_kept_media`), since a step's output can go before the
     output of a later step that handed on its rows, whose rows still read
@@ -1155,12 +1189,13 @@ def forget_kept_media(gone) -> None:
     for (project_id, key), folders in by_dataflow.items():
         try:
             if still is None:
-                still = _named_folders(KeptStepOutput.query)  # every dataflow's kept outputs
+                still = _still_named(sweep)  # every dataflow's kept outputs
             if key not in saved:
                 saved[key] = _saved_folders(key, sweep)
             if saved[key] is None:
                 continue  # which folders its saved outputs keep is not known: every one stays
-            media_dirs.forget_kept(key, sorted(folders - still - saved[key]), sweep=sweep)
+            going = sorted(name for name in folders - saved[key] if not still(key, name))
+            media_dirs.forget_kept(key, going, sweep=sweep)
         except Exception:  # noqa: BLE001 - the files stay, and nothing fails
             log.warning("could not remove what the runs of %s derived", project_id)
             try:
@@ -1216,7 +1251,8 @@ def _say_what_was_not_read(sweep) -> None:
 
 def forget_unnamed_media(user_key: str, names) -> list:
     """Remove the runs' folders *names* in *user_key*'s media folder that no
-    kept output and no saved output of the account names any more, as a
+    kept output (:func:`_still_named`) and no saved output of the account
+    names any more, as a
     Data Catalog delete of a saved output that recorded them asks
     (``datasets/application/mutations.py``): a play of a canvas not saved
     yet keeps no output, so only its saved output named its files. Opened,
@@ -1234,7 +1270,10 @@ def forget_unnamed_media(user_key: str, names) -> list:
 
     sweep = Sweep()
     recorded = _saved_folders(user_key, sweep)
-    going = [] if recorded is None else sorted(set(names or ()) - _named_folders(KeptStepOutput.query) - recorded)
+    going: list = []
+    if recorded is not None:
+        still = _still_named(sweep)
+        going = sorted(name for name in set(names or ()) - recorded if not still(user_key, name))
     media_dirs.forget_kept(user_key, going, sweep=sweep)
     _say_what_was_not_read(sweep)
     return going
@@ -1242,7 +1281,8 @@ def forget_unnamed_media(user_key: str, names) -> list:
 
 def sweep_kept_media(now: Optional[float] = None) -> int:
     """Remove every run's folder, in every account's media folder and in
-    each hosted guest's folder in it, that no kept output names, no saved
+    each hosted guest's folder in it, that no kept output names
+    (:func:`_still_named`), no saved
     output of the account records, and nothing has been written in for
     :data:`KEPT_MEDIA_GRACE_SECONDS`, with what the run derived: the folder
     of a run that kept no output (a play of a canvas not saved yet, Solve's
@@ -1285,13 +1325,13 @@ def sweep_kept_media(now: Optional[float] = None) -> int:
     from utk_curio.backend.app.discovery.infrastructure import media_dirs
     from utk_curio.sandbox.isolation.exec_folders import Sweep
 
-    named = _named_folders(KeptStepOutput.query)
     cutoff = (time.time() if now is None else now) - KEPT_MEDIA_GRACE_SECONDS
     saved: dict = {}
     gone = 0
     sweep = Sweep()
+    still = _still_named(sweep)
     for account, names in media_dirs.run_folders(sweep=sweep):
-        if names[-1] in named:
+        if still(account, names[-1]):
             continue
         if account not in saved:
             saved[account] = _saved_folders(account, sweep)
