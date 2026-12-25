@@ -2645,14 +2645,18 @@ def list_projects(user, sort: str = "last_opened") -> List[ProjectSummary]:
     sources = shipped_sources()
     if sort not in ("name", "created"):
         projects.sort(key=lambda p: p.user_id != user.id and sources.get(p.id) == SOURCE_TEST)
+    # The two accounts that own a row: the folder of each, and how a row names it.
+    owners = {user.id: (_user_dir_key(user), OWNER_YOU)}
+    if curio is not None:
+        owners[curio.id] = _user_dir_key(curio), OWNER_CURIO
     # Each owner's packages and datasets, their manifests read once.
-    lookups = {ukey: ManifestLookup(ukey) for ukey in {_user_dir_key(user), *map(_owner_user_dir_key, projects)}}
+    lookups = {ukey: ManifestLookup(ukey) for ukey, _owner in owners.values()}
     # A hosted guest's own new dataflows, which have no rows, come first.
     summaries = _kept_summaries(user, sources=sources, lookup=lookups[_user_dir_key(user)])
     sign_in = visitor_copies.current_sign_in() if visitor_copies.copies_for(user) else None
     dropped_stale_row = False
     for p in projects:
-        ukey, owner = _owner_user_dir_key(p), _owner_named(user, p)
+        ukey, owner = owners[p.user_id]
         spec = storage.read_spec(ukey, p.id)
         if spec is None:
             # Spec file is gone — remove the stale DB row so the list stays
