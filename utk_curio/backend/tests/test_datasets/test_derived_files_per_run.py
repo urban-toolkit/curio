@@ -902,6 +902,39 @@ def test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_accou
     assert own.read_bytes() == _png(COLOURS["red"])
 
 
+def test_an_agents_try_on_a_guests_copy_opens_the_files_of_curios_result(client, db, people, sandbox, monkeypatch):
+    """A hosted guest's agents name the guest's copy by its own id. A step of
+    their try (``dataflow_tries._Trial.execute``) below Curio's result finds
+    the file its row names in the guests' account, as a Play of the guest's
+    does."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.execution import node_exec
+    from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.tests._support import curio_account, folder_links
+    from utk_curio.common.kept_sessions import new_session_id
+
+    token = _hosted_guest(db, monkeypatch)
+    did = _what_runs_are_given(monkeypatch)
+    curio, curios = curio_account.signed_in_as_curio()
+    project_id = create_project(client, curios, name="Street overlays")
+    with folder_links.confined(monkeypatch):
+        drawn = _play(client, sandbox, curios, project_id, "red")
+        own = curio_account.guest_writes(token, project_id)
+        did.clear()
+        with client.application.test_request_context(headers=auth_headers(token)):
+            step = node_exec.NodeRun(
+                code="    # node after\n    # hand on\n    return input_0\n", node_type=CODE, dataflow_id=own,
+                input={"path": drawn.artifact, "dataType": "dataframe"}, save_output_dataset=False,
+            )
+            reply, _status = node_exec.execute_python_node(visitor_copies.guest_account(), new_session_id(), step)
+        place = Path(drawn.row["path"]).relative_to(media_dirs.media_work_root(str(curio.id)))
+        theirs = media_dirs.media_work_root("guest") / place
+
+    assert reply["output"].get("path"), reply
+    assert did == [("opened", "guest", [_kept_of(drawn.row["image_url"])]), ("ran for", [])]
+    assert theirs.read_bytes() == _png(COLOURS["red"])
+
+
 def _what_runs_are_given(monkeypatch) -> list:
     """What the runs are given from now on, in order: ``("opened", account,
     folders)`` for the runs' folders of an account opened before one starts,

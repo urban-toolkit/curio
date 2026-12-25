@@ -633,7 +633,8 @@ REACHED = {
         "the files a result names, before a run on it by someone who has only the dataflow's link or by a hosted "
         "guest on their copy: where they cannot come, the run goes on, and says which it could not open",
         "a run's own words for a file its code cannot open, and no answer of a copy: test_derived_files_per_run.py's "
-        "test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account has them come",
+        "test_a_run_by_the_link_opens_the_files_of_the_owners_result_in_its_own_account and "
+        "test_an_agents_try_on_a_guests_copy_opens_the_files_of_curios_result have them come",
     ),
     ("execution/node_exec.py", "_keep_run_output"): Reached(
         "catches", ("node_exec._bring_files",),

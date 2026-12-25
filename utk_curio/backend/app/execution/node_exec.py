@@ -443,6 +443,16 @@ def _dataflow_row(user, dataflow_id: str):
     return visitor_copies.own_copy(user, project) or project
 
 
+def _copied_from(user, dataflow_id: str | None) -> str | None:
+    """The dataflow whose saved outputs a run of *user* on *dataflow_id* reads,
+    and whose members made the files its results name: itself, or, for a
+    hosted guest's own copy, which their agents name by its own id, the one it
+    copies (``visitor_copies.own_copy_source``)."""
+    from utk_curio.backend.app.projects import visitor_copies
+
+    return visitor_copies.own_copy_source(user, dataflow_id) or dataflow_id
+
+
 def _reader_on(user, dataflow_id: str | None, *, keeps: bool = False) -> str | None:
     """Who a run of *user* on the dataflow *dataflow_id* is to its kept
     outputs (``kept.reader_of``): it reads what whoever opens the dataflow
@@ -497,7 +507,7 @@ def _found_inputs(user, names: list[str], dataflow_id: str | None, *, kept_on: s
     session that kept it (:func:`resolve_kept_inputs`), and in the file a save
     keeps it in (:func:`resolve_saved_inputs`), when there is one or the other.
     It reads the first that answers."""
-    saved = resolve_saved_inputs(names, dataflow_id)
+    saved = resolve_saved_inputs(names, _copied_from(user, dataflow_id))
     for name, kept_input in resolve_kept_inputs(user, names, dataflow_id, kept_on=kept_on).items():
         saved[name] = {**saved.get(name, {}), **kept_input}
     return saved
@@ -1598,7 +1608,9 @@ def _bring_what_it_reads(user, run: NodeRun, access: _InputAccess) -> None:
         if not (user_key and access.names and access.kept_on) or media_dirs.account_uid_of(user_key) is None:
             return
         folders = kept.folders_named_by(access.kept_on, access.names, saved=access.saved_inputs)
-        came = bool(folders) and _bring_files(run, kept.members_keys(run.dataflow_id), user_key, folders)
+        came = bool(folders) and _bring_files(
+            run, kept.members_keys(_copied_from(user, run.dataflow_id)), user_key, folders,
+        )
         if came and visitors_run(user_key, **_visitors_terms(run)):
             media_grants.open_to_a_run([user_key], folders)
     except Exception as e:  # noqa: BLE001 - a run never fails on this lookup

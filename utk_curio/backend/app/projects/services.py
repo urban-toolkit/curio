@@ -3394,10 +3394,15 @@ def node_history(user, project_id: str, node_id: str) -> dict:
 
 
 def record_run(user, project_id: str, node_id: str, body: dict) -> dict:
-    """A run of the node on *user*'s tab, as its entry and its point."""
+    """A run of the node on *user*'s tab, as its entry and its point. A page
+    sends one for each view it draws, so it makes no copy for a hosted guest
+    who has none: they changed nothing and computed nothing yet, and it is
+    recorded nowhere, as their nodes' outcomes are (``/nodeRuntime``)."""
     from utk_curio.backend.app.collaboration import history
 
-    own, ukey = _history_to_change(user, project_id)
+    own, ukey, _role = _history_of(user, project_id)
+    if own is None:
+        return {}
     code = body.get("code") if isinstance(body.get("code"), str) else ""
     inputs = body.get("inputs") if isinstance(body.get("inputs"), list) else []
     outputs = body.get("outputs") if isinstance(body.get("outputs"), list) else []

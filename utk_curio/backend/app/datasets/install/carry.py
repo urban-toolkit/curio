@@ -448,7 +448,14 @@ class Account:
         return media_dirs.media_folder(self.key, KEPT_MEDIA, name)
 
     def collection(self, dataset_id: str) -> Path | None:
-        return held(self.key, dataset_id)
+        """The folder of the collection *dataset_id* in the account's store;
+        None when it holds none, and, in the hosted guests' store, for another
+        guest's own, which a guest's rows may name all the same
+        (``user_store.UserDatasetRepository.lists_folder``)."""
+        from utk_curio.backend.app.datasets.repositories.user_store import UserDatasetRepository
+
+        folder = held(self.key, dataset_id)
+        return folder if folder is not None and UserDatasetRepository(None).lists_folder(self.key, folder) else None
 
 
 @dataclass(frozen=True)

@@ -104,6 +104,13 @@ class UserDatasetRepository:
             return True
         return self._lists(user_key, index_repo.manifest_from_row(row), row.dir_name)
 
+    def lists_folder(self, user_key: str, folder: Any) -> bool:
+        """:meth:`_lists` for the dataset in *folder* of the store of
+        *user_key*, by its manifest there; what that read raises is raised."""
+        from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+
+        return user_key != GUEST_KEY or self._lists(user_key, load_dataset_manifest(folder), folder.name)
+
     def find_by_discovery_resource(
         self,
         source_id: str,

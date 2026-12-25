@@ -12,7 +12,7 @@ sign-in with the account's, and the account gets a dataflow of its own.
 - It has the name the guest gave it and the guest's history, and none of the
   guest's agents.
 - The datasets the guest added come, and none of another guest's, though the
-  guest's page may name any.
+  guest's page, and the rows of what they imported, may name any.
 - A guest who changed nothing takes Curio's dataflow, with its results.
 - Only a live sign-in of a hosted guest's hands their copy over. Whatever else
   is sent is refused in the same words, and no sign-in is logged.
@@ -22,6 +22,7 @@ The dataflow of every kind of result, the guests and their page are
 
 from __future__ import annotations
 
+import io
 import json
 import logging
 from datetime import datetime
@@ -163,31 +164,61 @@ def test_it_keeps_the_name_the_guest_gave_and_their_history_and_none_of_their_ag
     assert versions and [each["id"] for each in history.versions(bob, kept["id"])["versions"]] == versions
 
 
+def _photos_of(guest: str) -> str:
+    """The id of a collection of one photo that the guest signed in as *guest*
+    added from the Discovery Catalog."""
+    from utk_curio.backend.app.datasets.repositories import index
+    from utk_curio.backend.app.projects.visitor_copies import visitor_of
+    from utk_curio.backend.tests.test_datasets.test_carry_published_copy import _collection
+
+    photos = f"imported.{visitor_of(guest)}.x0123456789ab"
+    assert index.upsert_from_dir(GUEST_KEY, _collection(GUEST_KEY, photos)) is not None
+    return photos
+
+
+def _imports_rows_of(client, guest: str, *collections: str) -> str:
+    """The id of a file the guest signed in as *guest* imports, whose rows
+    name the photo of each of *collections*."""
+    from utk_curio.backend.tests.test_datasets.test_carry_published_copy import FILE_ID
+
+    rows = [{"image_url": f"/api/datasets/{each}/media/{FILE_ID}?variant=original"} for each in collections]
+    answer = client.post(
+        "/api/datasets/import", headers={"Authorization": f"Bearer {guest}"},
+        data={"file": (io.BytesIO(json.dumps(rows).encode()), "photos.json")}, content_type="multipart/form-data",
+    )
+    assert answer.status_code == 201, answer.get_data(as_text=True)
+    return answer.get_json()["id"]
+
+
 def test_the_datasets_a_guest_added_come_and_none_of_another_guests(client, people, hosted, computed):  # noqa: F811
-    """A's copy names one of B's too, as a guest's page may write any."""
+    """A's copy names one of B's too, as a guest's page may write any, and the
+    rows of A's own name a photo of B's collection beside one of A's."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.datasets.install.carry import held
     from utk_curio.backend.tests.test_projects.test_guest_own_imports import _import
 
     project_id, _made = _curio_ran(client, hosted, ([_node("trees", "return 1")], []))
-    mine, anothers = _import(client, VISITOR_A), _import(client, VISITOR_B)
+    photos, anothers_photos = _photos_of(VISITOR_A), _photos_of(VISITOR_B)
+    mine, anothers = _imports_rows_of(client, VISITOR_A, photos, anothers_photos), _import(client, VISITOR_B)
     code = f'# node trees\nreturn curio_load_data("{mine}")'
     own = guest_writes(VISITOR_A, project_id, trees=code)
     added = client.post(f"/api/dataflows/{project_id}/datasets/install", data=json.dumps({"datasetId": mine}),
                         headers=auth_headers(VISITOR_A))
     assert added.status_code == 200, added.get_data(as_text=True)
     with dataflow_docs.writing(GUEST_KEY, own, dataflow_docs.person(GUEST_KEY, "save")) as spec:
-        [ref] = spec["dataflow"]["datasets"]
+        listed = spec["dataflow"]["datasets"]
+        ref = next(each for each in listed if each["datasetId"] == mine)
         spec["dataflow"]["datasets"] = [
-            ref, {**ref, **{name: anothers for name in ("id", "datasetId") if name in ref},
-                  "dirName": held(GUEST_KEY, anothers).name},
+            *listed, {**ref, **{name: anothers for name in ("id", "datasetId") if name in ref},
+                      "dirName": held(GUEST_KEY, anothers).name},
         ]
     loaded = _play(client, VISITOR_A, project_id, "trees", content=code)
     bob = str(people.bob.id)
 
     kept = _keeps(client, people.tokens["bob"], project_id)
 
-    assert held(bob, mine) is not None and held(bob, anothers) is None
+    assert [held(bob, each) is not None for each in (mine, photos)] == [True, True]
+    assert [held(bob, each) for each in (anothers, anothers_photos)] == [None, None]
     assert _opens(client, people.tokens["bob"], kept["id"]) == ({"trees": loaded}, [])
     ran = computed()
     assert _outputs(_run(client, people.tokens["bob"], kept["id"])) == {"trees": loaded} and computed() == ran
