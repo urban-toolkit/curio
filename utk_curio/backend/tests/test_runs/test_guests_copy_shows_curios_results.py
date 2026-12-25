@@ -52,12 +52,15 @@ from utk_curio.backend.tests.test_runs.test_results_in_account_folders import ( 
     every_kind,
 )
 from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa: F401 - sandbox is a fixture
+    AUTARK,
     CHAIN,
     JS,
+    ROADS,
     _chain,
     _create,
     _edge,
     _kept,
+    _load,
     _node,
     _outputs,
     _run,
@@ -214,6 +217,29 @@ def test_what_a_guest_computed_again_shows_over_curios(client, chain, sandbox): 
     _play(client, VISITOR_A, project_id, "draw", inputs=[again], content="# node draw\n# derive\nreturn input_0",
           reuseKept=True)
     assert sandbox.sent() == [*CHAIN, "load", "draw"]
+    assert _opens(client, VISITOR_B, project_id) == (made, [])
+
+
+def test_an_autark_loader_a_guest_changed_is_kept_with_the_servers_code_and_curios_is_used_until_then(
+    client, hosted, sandbox,  # noqa: F811
+):
+    """The page compiles the document with a bundle of its own, to a text no
+    run on the server posts: kept under that one, it would open out of date."""
+    from utk_curio.common.autk_data_compiler import compile_data_spec
+
+    document = json.dumps(ROADS)
+    changed = json.dumps({"data": [{**ROADS["data"][0], "autoLoadLayers": {"layers": ["water"]}}]})
+    project_id, made = _curio_ran(client, hosted, ([{"id": "a", "type": AUTARK, "content": document}], []))
+
+    assert _load(client, VISITOR_A, project_id, document)["output"]["path"] == made["a"]
+    assert len(sandbox.sent()) == 1 and not _has_a_copy(VISITOR_A, project_id)
+
+    guest_writes(VISITOR_A, project_id, a=changed)
+    theirs = [_load(client, VISITOR_A, project_id, changed)["output"]["path"] for _ in range(2)]
+
+    assert len(sandbox.sent()) == 2 and sandbox.bodies["autk-grammar"]["code"] == compile_data_spec(changed)
+    assert theirs[0] == theirs[1] != made["a"]
+    assert _opens(client, VISITOR_A, project_id) == ({"a": theirs[0]}, [])
     assert _opens(client, VISITOR_B, project_id) == (made, [])
 
 

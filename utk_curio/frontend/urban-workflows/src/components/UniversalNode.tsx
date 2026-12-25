@@ -43,7 +43,7 @@ import { useHostedGuest } from './apiSettings/useHostedGuest';
 import { NeededPackage } from './editing/MissingModuleNotice';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useCollab } from '../providers/CollaborationProvider';
-import { agentChipVerb, agentHolding, agentWithAsker, canvasRole, isOwnParticipant } from '../providers/collab/participants';
+import { agentChipVerb, agentHolding, agentWithAsker, canvasRole, isOwnParticipant, surelyWatches } from '../providers/collab/participants';
 import { useAgentHold } from '../providers/collab/agentHolds';
 import { lettersOf } from '../providers/collab/people';
 import { numberedName } from '../providers/collab/presence';
@@ -230,7 +230,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
 
   const {
     signalNodeExecDone, dashboardOn, dashboardStopped, dashboardDrawn, projectId, edges: flowEdges, isRunActive, serverRunActive,
-    nodes: flowNodes, viewerMode, markNodeExecuted, markNodeStale,
+    nodes: flowNodes, viewerMode, ownedByCurio, markNodeExecuted, markNodeStale,
   } = useFlowContext();
   // In the notebook view the node is a cell: the page's width and as tall as
   // its content, its dots on the right edge where the bar draws its
@@ -246,13 +246,14 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   // it needs. The server is asked nothing of one that a backend of the
   // package's own runs, whose results are not stored, or that an interface of
   // its own draws, which did not come here (`asksNothing`). The page alone
-  // says what that one needs, so it has a Play only once the room has named
-  // the tab a watcher's: till then the tab may be an invited editor's. A spec
-  // or controls that only such an interface reads have no Play at all.
+  // says what that one needs, so it has a Play only once the tab is known to
+  // watch: till then the tab may be an invited editor's. A spec or controls
+  // that only such an interface reads have no Play at all.
   const resultOnly = storedResultOnly(data.nodeType, canvasRole(viewerMode, collab));
   const specOnly = !!adapter.editor && !editorTabs.code;
   const asksNothing = resultOnly && (!!descriptor.backendHandler || !adapter.editor || specOnly);
-  const disablePlay = playDisabledByTemplate || (asksNothing && (specOnly || collab.role !== 'watcher'));
+  const disablePlay = playDisabledByTemplate
+    || (asksNothing && (specOnly || !surelyWatches(viewerMode, collab, ownedByCurio)));
   const lastTriggerExecRef = useRef<number>(data.triggerExec ?? 0);
   // What the node showed before a run left it out, until a run reaches it.
   const beforeLeftOutRef = useRef<NodeOutput | null>(null);

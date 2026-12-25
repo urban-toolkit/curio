@@ -126,9 +126,10 @@ function runDataInBackendOnce(
 }
 
 /**
- * What a loader's request says on a canvas someone only watches: the dataflow,
- * the node's own type, and its document as it ran, which the server compiles
- * itself. It answers with the node's stored result while nothing changed.
+ * What a loader's request says on a canvas someone only watches, or a hosted
+ * guest's of one of Curio's dataflows: the dataflow, the node's own type, and
+ * its document as it ran, which the server compiles itself. It answers with the
+ * node's stored result while nothing changed.
  */
 export type LoadTold = { dataflowId: string; nodeType: string; document: string };
 
