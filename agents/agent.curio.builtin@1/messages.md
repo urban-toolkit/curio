@@ -3299,6 +3299,14 @@ That mended the {places} of this sort that the check found.
 
 One of them needed no fix of its own, since another one mended it too.
 
+## network-fix.left-mended
+
+{count} of the mended places were to be kept, and the fixes of others mended them too: {places}.
+
+## network-fix.left-mended-one
+
+One of the mended places was to be kept, and the fix of another mended it too: {place}.
+
 ## network-fix.lines-now
 
 The network has {after} lines now, where it had {before}: {changes}.

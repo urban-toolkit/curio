@@ -236,16 +236,19 @@ def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list, le
     ``summary`` is written to the user: the fixes, as so many *edits* of the
     Map Editor *editor*, the places they mended, and what the check finds after
     them. The places add up (``byKinds``): those found and those that came up
-    are those mended, left, not mended and still to mend. The rest is for the
-    agent alone, each part there only when it holds something: ``next``, what
-    it does now, the entries of the call's ``left`` that name no place
+    are those mended, left, not mended and still to mend; and those mended are
+    the ones with a fix of their own, those that needed none, and those the
+    call was to leave until the fix of another took them away. The rest is for
+    the agent alone, each part there only when it holds something: ``next``,
+    what it does now, the entries of the call's ``left`` that name no place
     (*unfit*) among it, and ``left``, the places *left* as they are, which the
     next call takes."""
     from utk_curio.sandbox.reads.networks import MOST_BY_KINDS
 
     fixes, told, before, after = (answer[name] for name in ("fixes", "byKinds", "before", "after"))
-    mended, places, alone = told["mended"], told["found"] + told["cameUp"], told["mended"] - len(fixes)
-    # A call that ran out of rounds at places it could not mend does so again, unless they are left.
+    mended, places, to_leave = told["mended"], told["found"] + told["cameUp"], told["leftMended"]
+    alone, names = mended - len(fixes) - len(to_leave), [_shortened(list(map(named, lines))) for lines in to_leave]
+    # Each place set aside took a round, and does so again in the next call, unless it is left.
     goes_on = told["waiting"] and not told["full"]
     stuck = goes_on and told["notMended"] and len(fixes) < MOST_BY_KINDS
     parts, were = (_many(then["counts"]["part"], "part") for then in (after, before))
@@ -271,6 +274,9 @@ def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list, le
             "network-fix.mended-all", places=_many(places, "place")),
         alone == 1 and agent_text.message("network-fix.needed-none-one"),
         alone > 1 and agent_text.message("network-fix.needed-none", count=f"{alone:,}"),
+        len(to_leave) == 1 and agent_text.message("network-fix.left-mended-one", place=names[0]),
+        len(to_leave) > 1 and agent_text.message(
+            "network-fix.left-mended", count=f"{len(to_leave):,}", places="; ".join(dict.fromkeys(names))),
         any(lines) and agent_text.message("network-fix.lines-now", after=f"{after['lines']:,}",
                                           before=f"{before['lines']:,}", changes=joined(list(filter(None, lines)))),
         fixes and mended == places and agent_text.message("network-fix.none-left"),

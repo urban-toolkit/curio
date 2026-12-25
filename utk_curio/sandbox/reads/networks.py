@@ -1008,10 +1008,8 @@ class _ByKinds:
         with contextlib.suppress(ValueError):  # Code the node would not read back is refused when it is written.
             self._written += len(edit_features_code(layers.settings, len(layers._circles), []))
         #: The lines each entry of ``left`` names, by their places in the
-        #: layer; and for each entry that named a place some check found, the
-        #: different ids its lines have in those it names now.
+        #: layer.
         self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
-        self._stay: dict = {}
         #: The lines no removal takes, both of each pair an entry names that the
         #: first check found drawn twice, each with those entries; and of each
         #: line that would go at a place that is left, the key of that place.
@@ -1019,6 +1017,9 @@ class _ByKinds:
         self._look()
         self._safe = {line: by for _key, lines, kind, by in self._left_now if kind == "duplicate" for line in lines}
         self._first, self._came_up = len(self._places), 0
+        #: The places left of those the first check found, each the lines in its
+        #: key and all its lines.
+        self._first_left = [(key[1], self._lines_of(problem)) for key, problem, left in self._places if left]
 
     def mend(self) -> None:
         """Mend the places in rounds, until one changes nothing, the node's
@@ -1042,7 +1043,7 @@ class _ByKinds:
         part's."""
         from utk_curio.sandbox.util import network_check
 
-        self._places, self._stay, self._left_now, order = [], {at: {} for at in self._stay}, [], [*MENDED_BY]
+        self._places, self._stay, self._left_now, order = [], {}, [], [*MENDED_BY]
         for problem in self.found["problems"]:
             kind, goes = problem["kind"], self.lines[problem["line"]].of
             pair = frozenset(self.lines[problem[name]].of for name in ("line", "to") if name in problem)
@@ -1177,20 +1178,30 @@ class _ByKinds:
         ``found`` and those that ``cameUp`` since; of them all, how many are
         ``mended``, ``left`` as asked, ``notMended``, the first with ``why``
         each, by the fix it takes now, and ``waiting``, the node's code being
-        ``full`` or not; and of the entries of ``left``, by their places in it,
-        those that name no problem a check found (``unfit``) and, for the next
-        call, each other one with the ids its lines have now (``stay``): once
-        for each different set of them, and as it was given when its place is
-        gone."""
+        ``full`` or not. ``leftMended`` has, for each place among those mended
+        that was left and that another's fix took away, the ids its lines had
+        before the call. Of the
+        entries of ``left``, by their places in it, ``stay`` has those of the
+        places left that are there now, for the next call: each by the ids its
+        lines have by then, once for each different set of them. ``unfit`` are
+        those that name no such place, nor one of ``leftMended``."""
         ids, whys = [line.id for line in self.lines], {**self._why, **self._aside}
         left = sum(left for *_, left in self._places)
         why = [{**whys[key], **_fix_of(problem, ids)} for key, problem, left in self._places if not left and key in whys]
+        gone, count = [], Counter()
+        for lines, there in self._first_left:
+            its, count[lines] = {line.of for line in there}, count[lines] + 1
+            # Still there while as many of those left now have its key, or two of its lines, the key's among them.
+            if count[lines] > sum(key[1] == lines or lines <= own and len(its & own) > 1 for key, own, *_ in self._left_now):
+                gone.append((lines, [line.id for line in there if len(lines) == 1 or line.of in lines]))
         return {
             "found": self._first, "cameUp": self._came_up, "mended": self._first + self._came_up - len(self._places),
             "left": left, "notMended": len(why), "why": why[:NOT_MENDED_NAMED],
             "waiting": len(self._places) - left - len(why), "full": self._full,
-            "unfit": [at for at in range(len(self._left)) if at not in self._stay],
-            "stay": [[at, [*now]] for at in sorted(self._stay) for now in self._stay[at] or [self._ask["left"][at]]],
+            "leftMended": [named for _lines, named in gone],
+            "unfit": [at for at, entry in enumerate(self._left) if at not in self._stay and not any(
+                all(map(lines.intersection, entry)) for lines, _named in gone)],
+            "stay": [[at, [*now]] for at in sorted(self._stay) for now in self._stay[at]],
         }
 
 

@@ -1974,13 +1974,14 @@ def _every(folder, table, *kinds, left=(), editor=None, **ask):
 def _add_up(answer, kinds):
     """Each place the first check found, and each that came up since, is
     mended, left, not mended or waiting, and the last three are what the check
-    after the fixes finds. No fix mends less than a place."""
+    after the fixes finds. No fix mends less than a place, and those that were
+    left and that another's fix mended had none of their own."""
     told, before, after, fixes = answer["byKinds"], answer["before"], answer["after"], answer["fixes"]
     still = told["left"] + told["notMended"] + told["waiting"]
     assert told["found"] == sum(before["counts"][kind] for kind in kinds)
     assert told["found"] + told["cameUp"] == told["mended"] + still
     assert still == sum(after["counts"][kind] for kind in kinds)
-    assert len(fixes) <= told["mended"] and len(told["why"]) == min(told["notMended"], 8)
+    assert len(fixes) + len(told["leftMended"]) <= told["mended"] and len(told["why"]) == min(told["notMended"], 8)
     assert [made["n"] for made in fixes] == list(range(1, len(fixes) + 1))
     more, fewer = (sum(len(made[what]) for made in fixes) for what in ("added", "removed"))
     assert before["lines"] + more - fewer == after["lines"]
@@ -2095,14 +2096,61 @@ def test_two_lines_left_as_drawn_twice_both_stay_whatever_they_run_beside_once_o
     answer, settings, _out = _every(tmp_path, table, *FOUR, left=[["s1", "s0"]])
 
     assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["split", "split"], numbers)
-    assert answer["byKinds"]["stay"] == [[0, ids] for ids in rows]
+    assert (answer["byKinds"]["stay"], answer["byKinds"]["leftMended"]) == ([[0, ids] for ids in rows], [])
     again, _settings, out = _every(tmp_path, table, *FOUR, left=rows, editor={"settings": settings, "circles": 1})
     assert (again["fixes"], _numbers(again)) == ([], [len(rows), 0, 0, len(rows), 0, 0])
     assert again["byKinds"]["stay"] == list(map(list, enumerate(rows)))
     assert {"s0", "s1"} < set(out["segment_id"])
 
 
-def test_an_entry_of_left_comes_back_once_for_each_set_of_ids_and_as_it_was_given_when_its_place_is_gone(tmp_path):
+def test_a_place_left_that_the_fix_of_another_mends_is_told_as_mended_and_not_as_left(tmp_path):
+    """The short line goes, drawn twice with the one that crosses the street,
+    and the end that lay on it moves onto the corner that one has there. The
+    street gets a corner at that end, and so shares it with both."""
+    table = _lines([(0, 0), (100, 0)], [(50, -30), (50, 0), (50, 30)], [(50.5, 0.3), (50.5, 6)], [(50.5, 0.3), (80, 20)])
+
+    answer, _settings, _out = _every(tmp_path, table, *FOUR, left=[["s1", "s0"]])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["near-duplicate", "corner"], [2, 1, 3, 0, 0, 0])
+    told = answer["byKinds"]
+    assert (told["leftMended"], told["stay"], told["unfit"]) == ([["s0", "s1"]], [], [])
+
+
+def test_an_entry_of_one_line_keeps_its_other_places_once_one_of_them_is_gone(tmp_path):
+    """The second line starts on the street, and the third crosses that. A cut
+    leaves the second's first part drawn twice with the third, so it goes. The
+    place that went with it is told by the line that ended there too."""
+    table = _lines([(0, 0), (100, 0)], [(50, 0), (50, 40), (90, 60)], [(51, -20), (51, 22), (95, 40)], [(30, 20), (70, 20)],
+                   [(100, 0), (100, 20), (70, 20)])
+
+    answer, _settings, _out = _every(tmp_path, table, *FOUR, left=[["s0"]])
+
+    before, after = (answer[then]["counts"] for then in ("before", "after"))
+    assert ([before["crossing"], before["touch"]], [after["crossing"], after["touch"]]) == ([3, 1], [1, 0])
+    told = answer["byKinds"]
+    assert (told["stay"], told["leftMended"], _numbers(answer)) == ([[0, ["s0"]]], [["s0", "s1"]], [4, 2, 5, 1, 0, 0])
+
+
+@pytest.mark.parametrize("lines, entry, was, now, rows", [
+    pytest.param([[(0, 0), (100, 0)], [(30, 1), (70, 1)], [(50, -30), (50, 0.5)]], ["s1", "s0"], "duplicate", {"end": 2},
+                 [["s1", "s0"], ["s1", "new-11"]], id="drawn-twice-and-then-short-of-two-parts"),
+    pytest.param([[(0, 0), (100, 0)], [(20, 0), (40, 0.8), (60, 0.8), (60, 40)], [(50, 12), (70, -10)]], ["s0"], "touch",
+                 {"crossing": 1, "duplicate": 1}, [["s0"]], id="ended-on-and-then-drawn-twice"),
+])
+def test_a_place_left_whose_kind_the_fixes_change_is_still_left(tmp_path, lines, entry, was, now, rows):
+    """A cut of the street leaves the short line along neither part, each of its
+    ends short of one. Or a cut of the line that starts on the street leaves
+    the part of it that runs along that; the last line crosses the street
+    too, a second place of the one line named."""
+    answer, _settings, _out = _every(tmp_path, _lines(*lines), *FOUR, left=[entry])
+
+    assert answer["before"]["counts"][was] == 1
+    assert {kind: count for kind, count in answer["after"]["counts"].items() if count} == now
+    assert _numbers(answer) == [3, 1, 2, 2, 0, 0]
+    assert (answer["byKinds"]["stay"], answer["byKinds"]["leftMended"]) == ([[0, ids] for ids in rows], [])
+
+
+def test_an_entry_of_left_comes_back_once_for_each_set_of_ids_and_not_once_its_place_is_gone(tmp_path):
     """The second line crosses the street twice, on either side of the third,
     where the street is cut. The last line's end is short of one alone, whose
     own end moves away."""
@@ -2112,8 +2160,8 @@ def test_an_entry_of_left_comes_back_once_for_each_set_of_ids_and_as_it_was_give
     answer, _settings, _out = _every(tmp_path, table, "end", "crossing", left=[["s0", "s1"], ["s5", "s4"], ["nowhere"]])
 
     assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["snap-end", "split"], [5, 0, 3, 2, 0, 0])
-    assert answer["byKinds"]["stay"] == [[0, ["s0", "s1"]], [0, ["new-11", "s1"]], [1, ["s5", "s4"]]]
-    assert answer["byKinds"]["unfit"] == [2]
+    assert answer["byKinds"]["stay"] == [[0, ["s0", "s1"]], [0, ["new-11", "s1"]]]
+    assert (answer["byKinds"]["leftMended"], answer["byKinds"]["unfit"]) == ([["s5", "s4"]], [2])
 
 
 def test_an_entry_of_left_that_names_no_place_is_told_by_its_place_in_the_list(tmp_path):
