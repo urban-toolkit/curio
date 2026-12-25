@@ -81,6 +81,14 @@ PACKAGE_UPDATE = "package-update"
 #: with the catalog's ``version``. No update gives it.
 PACKAGE_VERSION = "package-version"
 
+#: The reason of a node that did not run, for someone who has only the
+#: dataflow's link, since only the dataflow's owner has its package
+#: (``execution/link_package_nodes.py``): ``package`` says which, ``why`` why
+#: its stored result does not show (``changed`` or ``no-result``), and
+#: ``from`` how to get it (``guest``, ``catalog`` or ``owner``). No module is
+#: missing, so ``module`` is empty.
+PACKAGE_NEEDED = "package-needed"
+
 #: The terminating line of a traceback, when that line is a missing module.
 #:
 #: Anchored to the LAST line rather than searched for anywhere in the text. A

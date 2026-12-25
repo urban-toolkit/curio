@@ -112,6 +112,10 @@ class NodeRun:
     # what makes them now, and runs nothing. It is answered with that output, or
     # with none when the browser must send the rows (:func:`_execute`).
     stored_as: str | None = None
+    # The runs the page says its tab made above the node, by the output each
+    # gave (:func:`parse_ran_here`), for a node of a package only the
+    # dataflow's owner has (``link_package_nodes.py``).
+    ran_here: dict = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
@@ -129,6 +133,7 @@ class NodeRun:
             input_slots=parse_input_slots(body.get('inputSlots')),
             reuse_kept=body.get('reuseKept') is True,
             started_by=started_by,
+            ran_here=parse_ran_here(body.get('ranHere')),
         )
         step = body.get('resultOf')
         if not isinstance(step, dict) or not isinstance(step.get('code'), str):
@@ -149,6 +154,28 @@ def parse_input_slots(raw) -> tuple[int, ...] | None:
     except (TypeError, ValueError):
         return None
     return slots if all(0 <= s <= 255 for s in slots) else None
+
+
+#: The most runs of a request's ``ranHere`` that are read, the most a page
+#: sends (``MAX_RAN_HERE`` in ``utils/nodeRunRequest.ts``).
+MAX_RAN_HERE = 200
+#: What such a run was asked for with, as its own request said it.
+_ASKED_WITH = ('code', 'nodeType', 'nodeId', 'input', 'inputSlots', 'resultOf')
+
+
+def parse_ran_here(raw) -> dict:
+    """A request's ``ranHere`` as ``{output name: (language, run)}``: the first
+    :data:`MAX_RAN_HERE` of it, without what does not read as a run."""
+    ran: dict = {}
+    for told in raw[:MAX_RAN_HERE] if isinstance(raw, list) else []:
+        if not isinstance(told, dict) or not all(
+            isinstance(told.get(key), str) for key in ('output', 'language', 'code', 'nodeType')
+        ):
+            continue
+        if told['language'] in _LABELS:
+            asked = {key: told[key] for key in _ASKED_WITH if key in told}
+            ran[told['output']] = told['language'], NodeRun.from_request_json(asked)
+    return ran
 
 
 def _named_output(req_input: dict) -> str | None:
@@ -1530,6 +1557,11 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if _stopped(run):
         # Its turn came after the Stop: it reads and downloads nothing.
         return _stopped_answer(run, input_ref)
+    from utk_curio.backend.app.execution import link_package_nodes
+
+    answered = link_package_nodes.answer(user, run, language=language)
+    if answered is not None:
+        return answered, 200
     refused = outputs_data_problem(run.input) or inline_rows_problem(run, language=language)
     if refused:
         return {
