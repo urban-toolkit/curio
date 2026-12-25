@@ -984,9 +984,11 @@ class _ByKinds:
 
     A place is one an earlier check found when both are of one kind and of the
     same lines of the layer, those its ``line`` and ``to`` are, or are parts of
-    (its *key*). The node's code takes edits up to the call's ``most``
-    characters, its comment lines left out, each under the label its
-    ``labels`` give the kind of the fix."""
+    (its *key*). One that is left is the same place whatever its kind is by
+    then, and one of a line drawn twice whatever runs beside it (:meth:`_look`).
+    The node's code takes edits up to the call's ``most`` characters, its
+    comment lines left out, each under the label its ``labels`` give the kind
+    of the fix."""
 
     def __init__(self, layers: MapLayers, ask, lines: _Lines, network, found, mending_of, removed, editor):
         from utk_curio.sandbox.util import network_check
@@ -1010,7 +1012,12 @@ class _ByKinds:
         #: different ids its lines have in those it names now.
         self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
         self._stay: dict = {}
+        #: The lines no removal takes, both of each pair an entry names that the
+        #: first check found drawn twice, each with those entries; and of each
+        #: line that would go at a place that is left, the key of that place.
+        self._safe, self._goes_at = {}, {}
         self._look()
+        self._safe = {line: by for _key, lines, kind, by in self._left_now if kind == "duplicate" for line in lines}
         self._first, self._came_up = len(self._places), 0
 
     def mend(self) -> None:
@@ -1022,29 +1029,53 @@ class _ByKinds:
 
     def _look(self) -> None:
         """Keep the places the check finds now, of the kinds asked (*_places*):
-        each its key, its problem and whether ``left`` names it, in the order a
-        round takes them. An entry of ``left`` names a problem when each of its
-        lines is one of the problem's, not only the line a part is nearest to."""
+        each its key, its problem and whether it is left, in the order a round
+        takes them. An entry of ``left`` names a problem when each of its lines
+        is one of the problem's, not only the line a part is nearest to.
+
+        Neither line of a pair that an entry names as drawn twice goes in this
+        call, nor any part of it (*_safe*). The check names the line that would
+        go beside the longest one it runs along, which can be another once lines
+        were cut: it is left there too, by the same entry and as the same place.
+        *_stay* has the ids of the lines of each place left, by the entry, and
+        *_left_now* its key, its lines, its kind and its entries, but for a
+        part's."""
         from utk_curio.sandbox.util import network_check
 
-        self._places, self._stay, order = [], {at: {} for at in self._stay}, [*MENDED_BY]
+        self._places, self._stay, self._left_now, order = [], {at: {} for at in self._stay}, [], [*MENDED_BY]
         for problem in self.found["problems"]:
+            kind, goes = problem["kind"], self.lines[problem["line"]].of
             pair = frozenset(self.lines[problem[name]].of for name in ("line", "to") if name in problem)
             own = {self.lines[line].of for line in network_check.lines_in([problem])}
-            fit = [at for at, entry in enumerate(self._left)
-                   if any(map(own.intersection, entry)) and all(map((own | pair).intersection, entry))]
-            for at in fit:
+            by = [at for at, entry in enumerate(self._left)
+                  if any(map(own.intersection, entry)) and all(map((own | pair).intersection, entry))]
+            if kind == "duplicate" and (goes in self._goes_at or kind in self._ask["kinds"]):
+                by = by or self._safe.get(goes, [])
+            key = ("left", pair | own & set().union(*self._left[by[0]])) if by else (kind, pair)
+            if kind == "duplicate" and by:
+                key = self._goes_at.setdefault(goes, key)
+            if by and kind != "part":
+                self._left_now.append((key, own, kind, by))
+            for at in by:
                 self._stay.setdefault(at, {})[self._ids_now(at, problem)] = None
-            if problem["kind"] in self._ask["kinds"]:
-                self._places.append(((problem["kind"], pair), problem, bool(fit)))
-        self._places.sort(key=lambda place: order.index(place[0][0]))
+            if kind in self._ask["kinds"]:
+                self._places.append((key, problem, bool(by)))
+        self._places.sort(key=lambda place: order.index(place[1]["kind"]))
+
+    def _lines_of(self, problem) -> list:
+        """The lines *problem* names, each once, as they are now."""
+        named = problem["line"], *problem.get("lines", ()), problem.get("to", problem["line"])
+        return [self.lines[line] for line in dict.fromkeys(named)]
 
     def _ids_now(self, at, problem) -> tuple:
         """The ids the lines of the entry *at* of ``left`` have in *problem*, a
-        place it names, in the entry's order: each the one it gives while a
-        line there has it, else that of the part of that line there."""
-        there = [self.lines[line] for line in (problem["line"], *problem.get("lines", ()), problem.get("to", problem["line"]))]
+        place left by it, in the entry's order: each the one it gives while a
+        line there has it, else that of the part of that line there. Those of
+        the place itself, where the entry has a line that is not there."""
+        there = self._lines_of(problem)
         now = [[line.id for line in there if line.of in places] for places in self._left[at]]
+        if not all(now):
+            return tuple(line.id for line in there)
         return tuple(given if given in ids else ids[0] for given, ids in zip(self._ask["left"][at], now))
 
     def _round(self) -> bool:

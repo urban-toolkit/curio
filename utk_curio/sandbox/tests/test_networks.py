@@ -2080,6 +2080,28 @@ def test_a_place_left_stays_in_the_next_call_by_the_ids_the_first_one_gives_back
     assert (_numbers(old), old["byKinds"]["unfit"]) == ([2, 0, 2, 0, 0, 0], [0])
 
 
+@pytest.mark.parametrize("lines, numbers, rows", [
+    pytest.param([[(-30, -9), (-20, 0), (100, 0)], [(5, 1), (15, 1)], [(-40, 11), (-30, 2), (50, 2), (60, 11)], [(20, -30), (20, 30)]],
+                 [3, 0, 2, 1, 0, 0], [["s1", "s2"]], id="the-shorter-beside-another-line-then"),
+    pytest.param([[(-30, -9), (-20, 0), (100, 0)], [(30, -1), (40, -1)], [(-30, -9), (-20, 1), (20, 1), (30, 9)], [(18, -30), (18, 30)]],
+                 [3, 1, 2, 2, 0, 0], [["s0", "s2"], ["s1", "new-11"]], id="the-longer-drawn-twice-with-a-third-line-then"),
+])
+def test_two_lines_left_as_drawn_twice_both_stay_whatever_they_run_beside_once_others_are_cut(tmp_path, lines, numbers, rows):
+    """The last line cuts the street and the one along it. A check names the
+    short line beside the longest part there is then, and the street's first
+    part beside the other line's. The next call takes them as this one says."""
+    table = _lines(*lines)
+
+    answer, settings, _out = _every(tmp_path, table, *FOUR, left=[["s1", "s0"]])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["split", "split"], numbers)
+    assert answer["byKinds"]["stay"] == [[0, ids] for ids in rows]
+    again, _settings, out = _every(tmp_path, table, *FOUR, left=rows, editor={"settings": settings, "circles": 1})
+    assert (again["fixes"], _numbers(again)) == ([], [len(rows), 0, 0, len(rows), 0, 0])
+    assert again["byKinds"]["stay"] == list(map(list, enumerate(rows)))
+    assert {"s0", "s1"} < set(out["segment_id"])
+
+
 def test_an_entry_of_left_comes_back_once_for_each_set_of_ids_and_as_it_was_given_when_its_place_is_gone(tmp_path):
     """The second line crosses the street twice, on either side of the third,
     where the street is cut. The last line's end is short of one alone, whose
