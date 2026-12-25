@@ -34,6 +34,11 @@ sandbox's common store. What Ben computed in his own page, with Save output
 dataset off, comes with the copy he saves, unless he changed the code again
 since.
 
+A dataflow of Curio's that Curio's account ran opens with its bars for a
+hosted guest too, whose Run All and Run this node compute nothing. Neither
+these nor anything else their page sends makes a copy of it for them: their
+first change does.
+
 Run::
 
     CURIO_TESTING=1 pytest utk_curio/backend/tests/test_frontend/test_run_all_reuse_e2e.py -v
@@ -43,6 +48,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -52,10 +58,12 @@ from .utils import (
     _OUTPUT_ARTIFACT_JS,
     KEEP_VEGA_VIEWS_INIT,
     SandboxRuns,
+    allow_guest_login_env,
     api_json,
     assert_vega_canvas_rendered,
     frame_nodes,
     lose_from_the_common_store,
+    named_dataflow,
     node_execution_timeout_ms,
     node_locator,
     play_node,
@@ -557,5 +565,72 @@ def test_what_ben_computed_in_his_page_comes_with_the_copy_he_saves_when_it_is_u
         run_all_and_wait(theirs, timeout_ms=180000)
         _wait_for_bars(theirs, ANAS_NEXT if changed_since else BENS, "After the copy's Run All")
         assert runs.stop() == ([BARS_ID] if changed_since else [])
+    finally:
+        context.close()
+
+
+# -- The same bars on a dataflow of Curio's, as a hosted guest meets them --------
+
+def _curios_bars(backend: str) -> str:
+    """The id of a dataflow of Curio's that Curio's account ran on the server,
+    with no page, as the ones a deploy computes are."""
+    from utk_curio.backend.app.users.services import CURIO_USERNAME
+
+    def post(path: str, token: str = "", **payload) -> dict:
+        return api_json(f"{backend}{path}", token, method="POST", payload=payload)
+
+    guest = post("/api/auth/signin/guest")["user"]["username"]
+    dataflow = post("/api/testing/stub-project", username=guest, name="Curio's bars", spec=_spec_of_bars())["id"]
+    curio = post("/api/testing/stub-login", username=CURIO_USERNAME)["token"]
+    run = post(f"/api/projects/{dataflow}/runs", curio)
+    deadline = time.monotonic() + 120
+    while run["status"] in ("queued", "running"):
+        assert time.monotonic() < deadline, f"Curio's run did not end within 120 s: {run['status']}"
+        time.sleep(0.5)
+        run = api_json(f"{backend}/api/runs/{run['id']}", curio, dataflow=dataflow)
+    assert run["status"] == "succeeded", run
+    return dataflow
+
+
+def test_a_hosted_guests_run_all_uses_curios_results_and_makes_no_copy(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    browser,
+):
+    """The page notes each draw of the chart in the dataflow's history, which
+    is the guest's copy's: it makes none for that either."""
+    assert allow_guest_login_env(), "this stack turns guest login off, so it has no hosted guest"
+    dataflow = _curios_bars(current_server)
+    context = browser.new_context(reduced_motion="reduce")
+    try:
+        theirs = context.new_page()
+        theirs.add_init_script(KEEP_VEGA_VIEWS_INIT)
+        runs = SandboxRuns(theirs)
+        with theirs.expect_response(
+            lambda answer: answer.request.method == "POST" and answer.url.endswith(f"/history/nodes/{CHART_ID}/runs"),
+            timeout=300000,
+        ) as noted:
+            theirs.goto(f"{app_frontend.base_url}/dataflow/{dataflow}", timeout=120000)
+            theirs.locator('[data-curio-room-role="owner"]').wait_for(state="attached", timeout=60000)
+            _wait_for_bars(theirs, ANAS, "Curio's dataflow, opened by a guest")
+            run_all_and_wait(theirs, timeout_ms=180000)
+        _run_this_node(theirs, BARS_ID)
+        _wait_for_bars(theirs, ANAS, "After the guest's Run All and Run this node")
+        wait_for_changes_kept(theirs)
+        token = next(cookie["value"] for cookie in context.cookies() if cookie["name"] == "session_token")
+        own = named_dataflow(current_server, token, dataflow)
+
+        def has_a_copy() -> bool:
+            return api_json(f"{current_server}/api/projects/{dataflow}/history", token, dataflow=own)["kept"]
+
+        assert own != dataflow and noted.value.status == 201
+        assert runs.stop() == [], "the guest's page computed a node that Curio ran and nothing changed since"
+        assert not has_a_copy(), "a guest who changed nothing has a copy of the dataflow"
+
+        set_node_code(theirs, BARS_ID, BENS_CODE)
+        runs = SandboxRuns(theirs)
+        run_all_and_wait(theirs, timeout_ms=180000)
+        _wait_for_bars(theirs, BENS, "After the guest changed the code")
+        assert runs.stop() == [BARS_ID] and has_a_copy()
     finally:
         context.close()
