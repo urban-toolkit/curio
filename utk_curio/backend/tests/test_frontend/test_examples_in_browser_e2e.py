@@ -14,6 +14,7 @@ Run::
 from __future__ import annotations
 
 import importlib.util
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -27,7 +28,7 @@ pytestmark = [pytest.mark.examples, pytest.mark.accounts]
 
 @pytest.fixture()
 def script():
-    path = REPO_ROOT / "scripts" / "examples_in_browser.py"
+    path = Path(REPO_ROOT, "scripts", "examples_in_browser.py")
     spec = importlib.util.spec_from_file_location("_scripts_examples_in_browser", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
