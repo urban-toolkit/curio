@@ -74,6 +74,19 @@
     line-height: 1.45;
 }
 
+/* Why a save was refused, over the dialog's buttons. */
+.refusal {
+    margin: 0 0 16px;
+    padding: 10px 12px;
+    border-radius: var(--curio-radius-md);
+    border: 1px solid var(--curio-danger-border);
+    background: var(--curio-danger-bg);
+    font-size: var(--curio-font-size-md);
+    color: var(--curio-danger-text);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+}
+
 .hint {
     margin: 0 0 16px;
     font-size: var(--curio-font-size-sm);

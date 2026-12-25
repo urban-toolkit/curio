@@ -834,6 +834,10 @@ def get_starters():
     editor; third-party packages may ship a starter per template.
     A model package's template without a ``source`` gets the cell Curio writes
     for its model's type (``packages.application.starters``).
+
+    With ``?dataflowId=``, an editor the dataflow's owner invited gets those of
+    her packages it uses too, for the ones their account lacks. Anyone else
+    gets their own alone.
     """
     from utk_curio.backend.app.packages.application.starters import generate_package_starters
     from utk_curio.backend.app.projects.services import _user_dir_key
@@ -842,8 +846,11 @@ def get_starters():
     starters: list[dict] = []
     user = get_current_user()
     if user is not None:
+        dataflow_id = (request.args.get('dataflowId') or '').strip()
         try:
-            starters = generate_package_starters(_user_dir_key(user))
+            starters = generate_package_starters(
+                _user_dir_key(user), owners=node_exec.owners_packages_for(user, dataflow_id),
+            )
         except Exception:  # noqa: BLE001 - never fail /starters over a bad package
             current_app.logger.exception("Package-starter loader failed; returning empty list")
     return jsonify(starters)

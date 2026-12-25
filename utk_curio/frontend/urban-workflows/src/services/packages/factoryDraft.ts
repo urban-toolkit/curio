@@ -8,7 +8,7 @@
 import { normalizePortTypes } from "../../constants/supportedPortTypes";
 import type { TemplateView } from "../../registry/types";
 import type { WidgetDef } from "../../utils/widgets/widgetModel";
-import type { PackageTemplatePayload } from "./types";
+import type { NeededPackage, PackageTemplatePayload } from "./types";
 
 export type Category = "data" | "computation" | "vis_grammar" | "vis_simple" | "flow";
 export type Engine = "python" | "javascript";
@@ -105,6 +105,14 @@ export interface Draft {
    *  saved into another: the backend makes the one depend on the other when the
    *  node's code calls its functions. */
   savedFrom?: string;
+  /** For a node of a package that only the dataflow's owner has: the modules it
+   *  can import on that dataflow, each with the package that ships it, for the
+   *  backend to name those its code calls, which this account's store lacks. */
+  ownersModules?: Record<string, NeededPackage>;
+  /** The models of the dataflow's owner that the node's code loads, by the id
+   *  it names each by. `weightsFrom` is whose weights they are, for a model
+   *  whose weights Curio downloads. */
+  ownersModels?: Record<string, NeededPackage & { weightsFrom?: string }>;
   /** Fork provenance when saving from the palette editor against an installed package. */
   lineage: PackageLineageDraft | null;
   /** Manifest ``createdAt`` (ISO instant). Omit to let backend stamp UTC on build/install. */
@@ -183,6 +191,8 @@ export function toApiPayload(d: Draft): {
   license_text: string;
   saved?: string;
   savedFrom?: string;
+  ownersModules?: Draft["ownersModules"];
+  ownersModels?: Draft["ownersModels"];
 } {
   const manifest: Record<string, unknown> = {
     id: d.packageId,
@@ -273,5 +283,7 @@ export function toApiPayload(d: Draft): {
     license_text: d.licenseText,
     ...(d.saved ? { saved: d.saved } : {}),
     ...(d.savedFrom ? { savedFrom: d.savedFrom } : {}),
+    ...(d.ownersModules ? { ownersModules: d.ownersModules } : {}),
+    ...(d.ownersModels ? { ownersModels: d.ownersModels } : {}),
   };
 }

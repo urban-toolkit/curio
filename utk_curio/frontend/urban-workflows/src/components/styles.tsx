@@ -156,6 +156,7 @@ export const NodeContainer = ({
         requestAutoRun,
         defaultSaveOutputDataset,
         recordOutputsSoon,
+        viewerMode,
     } = useFlowContext();
     // A notebook cell is never minimized or resized: its width comes from the
     // column and its height from its content, and the node's own size stays its
@@ -189,6 +190,9 @@ export const NodeContainer = ({
     const { getStarters } = useStarterContext();
     useCode();
     const [saveAsOpen, setSaveAsOpen] = useState(false);
+    // On someone else's dataflow, what Node settings was given: the saved
+    // package takes it, and the node stays as it is.
+    const [saveAsSettings, setSaveAsSettings] = useState<React.ComponentProps<typeof NodeSaveAsModal>["settings"]>();
     const [configOpen, setConfigOpen] = useState(false);
     const [pinnedToDashboard, setPinnedToDashboard] = useState<boolean>(!!dashboardPins[nodeId]);
     const [, setExpectedInputType] = useState(data.in);
@@ -1176,7 +1180,12 @@ export const NodeContainer = ({
             {/* No maximize button: noContent nodes have no body to expand
                 to. */}
 
-            <NodeSaveAsModal show={saveAsOpen} nodeId={nodeId} onClose={() => setSaveAsOpen(false)} />
+            <NodeSaveAsModal
+                show={saveAsOpen}
+                nodeId={nodeId}
+                settings={saveAsSettings}
+                onClose={() => setSaveAsOpen(false)}
+            />
             <NodeTemplateConfigModal
                 show={configOpen}
                 nodeId={nodeId}
@@ -1186,11 +1195,9 @@ export const NodeContainer = ({
                 templateCode={code ?? data.defaultCode ?? ""}
                 onClose={() => setConfigOpen(false)}
                 onSave={(config: CanvasTemplateConfig) => {
-                    updateDataNode(nodeId, {
-                        ...data,
-                        title: config.label.trim() || undefined,
-                        packageTemplateConfig: config,
-                    });
+                    const settings = { title: config.label.trim() || undefined, packageTemplateConfig: config };
+                    if (viewerMode === "shared") setSaveAsSettings(settings);
+                    else updateDataNode(nodeId, { ...data, ...settings });
                     setConfigOpen(false);
                     setSaveAsOpen(true);
                 }}
