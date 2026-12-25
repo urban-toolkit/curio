@@ -127,9 +127,9 @@ class Sandbox:
     """Answers each ``/exec`` and ``/execJs`` with a new artifact named after
     the node and its turn, the store's name of that run's output, which is all
     its session made, and a copy of a result holds the same, unless that
-    session was forgotten. An Autark node's load answers a layer list. A node whose code says ``# derive`` first writes
-    a file in the run's folder (``media_dir``). Every node run is kept, in
-    order (:meth:`sent`)."""
+    session was forgotten. An Autark node's load answers a layer list. A node
+    whose code says ``# derive`` first writes a file in the run's folder
+    (``media_dir``). Every node run is kept, in order (:meth:`sent`)."""
 
     def __init__(self):
         self.lock = threading.Lock()
