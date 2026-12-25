@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useSyncExternalStore } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import CSS from "csstype";
 import { useEdges, useUpdateNodeInternals } from 'reactflow';
 import { useNotebookViewContext } from '../providers/flow/notebookViewContext';
@@ -12,7 +12,7 @@ import { OutputIcon } from './edges/OutputIcon';
 import { InputIcon } from './edges/InputIcon';
 import { getNodeDescriptor, tryGetNodeDescriptor, subscribeToRegistry } from '../registry/nodeRegistry';
 import { isRegistryReady, subscribeToRegistryReady } from '../registry/registryReadiness';
-import { isAutarkNodeType, runsWithoutItsPackage } from '../registry/declaredNodes';
+import { isAutarkNodeType, storedResultOnly } from '../registry/declaredNodes';
 import { isVegaLiteNodeType } from '../registry/vegaLiteNodes';
 import { UnresolvedNode, unresolvedNodeMessage } from './UnresolvedNode';
 import { NodeHandles } from './nodes/NodeHandles';
@@ -23,8 +23,10 @@ import { detectWebGpuSupport } from "../utils/webgpuSupport";
 import { readCanvasTemplateConfig, resolveEditorTabFlags } from '../utils/canvasTemplateConfig';
 import { useNodeState } from '../hook/useNodeState';
 import { classifyAutkSpecString } from '../utils/autkSpecKind';
+import { packageNeededOutput } from '../utils/executionResult';
 import { unversionedNodeType } from '../utils/flowNodeCanonicalType';
 import { hasIncomingEdge, upstreamErroredMessage } from '../utils/nodeEmptyState';
+import { NEEDS_PACKAGE, NOT_RUN } from '../utils/nodeRunStatus';
 import { isEmptySpecBuffer } from '../utils/starterSpec';
 import { restoredLine } from '../utils/restoredOutputs';
 import { widgetValuesKey } from '../utils/widgets/dashboardControls';
@@ -33,8 +35,11 @@ import {
   DASHBOARD_TILE_DEFAULT_WIDTH,
 } from '../utils/dashboardLayout';
 import { NodeBehaviorHook, TIconCardinality } from '../registry/types';
+import type { ICodeData } from '../types/nodeTypes';
 import { useFlowContext } from '../providers/FlowProvider';
 import { NodeAgentBadges } from './agents/attach/NodeAgentBadges';
+import { useHostedGuest } from './apiSettings/useHostedGuest';
+import { NeededPackage } from './editing/MissingModuleNotice';
 import { FontAwesomeIcon } from '@fortawesome/react-fontawesome';
 import { useCollab } from '../providers/CollaborationProvider';
 import { agentChipVerb, agentHolding, agentWithAsker, canvasRole, isOwnParticipant } from '../providers/collab/participants';
@@ -213,13 +218,18 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const sendCode = behavior.sendCodeOverride ?? nodeState.sendCode;
   const setSendCodeCallback = behavior.setSendCodeCallbackOverride ?? nodeState.setSendCodeCallback;
   const setOutputCallback = behavior.setOutputCallbackOverride ?? nodeState.setOutput;
-  const output = behavior.outputOverride ?? nodeState.output;
+  // What a node that owns the output it shows (a Data Pool) shows over it once
+  // a run left the node out for a package, until it has another output.
+  const [leftOut, setLeftOut] = useState<{ over: ICodeData; output: ICodeData } | null>(null);
+  const output = leftOut && leftOut.over === behavior.outputOverride
+    ? leftOut.output
+    : behavior.outputOverride ?? nodeState.output;
   const showLoading = behavior.showLoading ?? false;
   const playDisabledByTemplate = behavior.disablePlay ?? adapter.container.disablePlay ?? false;
 
   const {
     signalNodeExecDone, dashboardOn, dashboardStopped, dashboardDrawn, projectId, edges: flowEdges, isRunActive, serverRunActive,
-    nodes: flowNodes, viewerMode,
+    nodes: flowNodes, viewerMode, markNodeStale,
   } = useFlowContext();
   // In the notebook view the node is a cell: the page's width and as tall as
   // its content, its dots on the right edge where the bar draws its
@@ -229,15 +239,13 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const kindConfig = readCanvasTemplateConfig({ data });
   const editorTabs = resolveEditorTabFlags(descriptor, kindConfig);
   const collab = useCollab();
-  // A node drawn from the dataflow owner's copy of a package she holds and
-  // this account does not (`ownersCopy`) has no Play on a watcher's canvas: a
-  // watcher's runs read none of her packages. An invited editor's runs do. One
-  // that runs without its package keeps its Play, and draws from its input as
-  // the built-in node does: a chart, a map, a Simple View, a Data Pool.
-  const disablePlay = playDisabledByTemplate
-    || (descriptor.package?.ownersCopy === true
-      && canvasRole(viewerMode, collab) === "watcher"
-      && !runsWithoutItsPackage(data.nodeType));
+  const hostedGuest = useHostedGuest();
+  // On a watcher's canvas, the code of a node of a package only the dataflow's
+  // owner has never runs: its Play shows its stored result, or which package
+  // it needs. A spec or controls that a behavior of the package's reads have
+  // nothing here to read them, so such a node has no Play.
+  const resultOnly = storedResultOnly(data.nodeType, canvasRole(viewerMode, collab));
+  const disablePlay = playDisabledByTemplate || (resultOnly && !!adapter.editor && !editorTabs.code);
   const lastTriggerExecRef = useRef<number>(data.triggerExec ?? 0);
   // The input this node's content was last compiled against, by a run or by the
   // restore path below, so neither repeats the other's work.
@@ -294,6 +302,14 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     const current = data.triggerExec ?? 0;
     if (current <= lastTriggerExecRef.current) return;
     lastTriggerExecRef.current = current;
+    // Nothing to ask the server for: a backend of the package's own runs the
+    // node, whose results are not stored, or an interface of its own that did
+    // not come here draws it, and the dataflow opened with no result of it.
+    if (resultOnly && !disablePlay
+      && (descriptor.backendHandler || (!adapter.editor && output?.code !== "success"))) {
+      setOutputCallback(packageNeededOutput(descriptor.package!, hostedGuest));
+      return;
+    }
     if (disablePlay || !sendCode) {
       // A node with no Play that hands its input on once it has read it (a
       // Simple View) is done for the run once the rows have gone on.
@@ -313,11 +329,20 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   // never triggered it (#603). It shows the reason as its outcome rather than
   // keeping the output of an earlier run as if it had just run. The Data Pool
   // owns the output it shows and says the same thing in its own empty state.
+  // One left out since a node above it needs a package failed at nothing: it
+  // was not run, and what it shows is out of date.
   const lastSkipExecRef = useRef<number>(data.skipExec ?? 0);
   useEffect(() => {
     const current = data.skipExec ?? 0;
     if (current <= lastSkipExecRef.current) return;
     lastSkipExecRef.current = current;
+    if (data.skipNeedsPackage) {
+      const notRun = { code: NOT_RUN, content: data.skipReason ?? "" };
+      if (behavior.outputOverride) setLeftOut({ over: behavior.outputOverride, output: notRun });
+      else nodeState.setOutput(notRun);
+      markNodeStale(data.nodeId);
+      return;
+    }
     if (behavior.outputOverride) return;
     nodeState.setOutput({
       code: "error",
@@ -551,6 +576,11 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     if (output?.code === "error" || output?.code === "success") {
       // A failure stops the run below this node (#603).
       signalNodeExecDone(data.nodeId, { failed: output.code === "error" });
+    } else if (output?.code === NEEDS_PACKAGE) {
+      // So does a package it needs, though nothing failed: the result it had
+      // stays, out of date.
+      markNodeStale(data.nodeId);
+      signalNodeExecDone(data.nodeId, { needsPackage: true });
     }
     // Keyed on the OBJECT, not `output?.code`: a node that errors twice in a
     // row (e.g. a node re-triggered by Play with inputs still missing) keeps
@@ -679,6 +709,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
         cellBox={notebookOn ? notebookCellBox(allHandles, notebook.cellWidth) : undefined}
         styles={adapter.container.styles as CSS.Properties<0 | (string & {}), string & {}> | undefined}
         disablePlay={disablePlay}
+        storedResultOnly={resultOnly}
         output={output}
         templateData={nodeState.templateData}
         code={nodeState.code}
@@ -765,12 +796,14 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
           // output tab. ``noContent`` containers
           // legitimately return ``undefined`` here — they're icon-only.
           // In a notebook cell the body takes the height its kind gets there
-          // (a table its own, up to a cap, scrolling inside past it).
+          // (a table its own, up to a cap, scrolling inside past it). With no
+          // interface here, what the node needs is all there is to show.
           notebookOn && behavior.contentComponent ? (
             <div className="curio-notebook-body" style={notebookOutputBox(descriptor.id, behavior.viewRows)}>
               {behavior.contentComponent}
             </div>
-          ) : (behavior.contentComponent ?? null)
+          ) : (behavior.contentComponent
+            ?? (output?.code === NEEDS_PACKAGE && output.missingModule ? <NeededPackage notice={output.missingModule} /> : null))
         )}
         </ErrorBoundary>
         </BodyWithOutcome>

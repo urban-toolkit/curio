@@ -5,7 +5,7 @@ import React, { useCallback, useEffect, useRef } from "react";
 import type { Edge, Node, ReactFlowInstance } from "reactflow";
 import type { useToastContext } from "../ToastProvider";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
-import { upstreamErroredMessage } from "../../utils/nodeEmptyState";
+import { packageNeededAboveMessage, upstreamErroredMessage } from "../../utils/nodeEmptyState";
 import { markReusable, nodeRunIsOpen, unmarkReusable } from "../../utils/nodeRunRequest";
 import type { NodeExecOutcome } from "./flowTypes";
 import { computeTopologicalLevels, directedEdgesOf, nodesToRunUpTo, type Emitted } from "./runLevels";
@@ -20,6 +20,12 @@ export interface RunAllState {
     failed: Set<string>;
     /** Nodes this run did not run, because a node feeding them failed or was not run. */
     skipped: Set<string>;
+    /**
+     * Nodes that need a package only the dataflow's owner has, and the nodes
+     * below them, which this run did not run either though nothing failed:
+     * each with the node whose package it is.
+     */
+    needsPackage: Map<string, string>;
     /**
      * The nodes the run was asked to compute again though nothing changed
      * (Shift+click on Run this node). Every other node's request may reuse
@@ -136,17 +142,29 @@ export function useRunAll({
         }, RUN_ALL_STALL_TIMEOUT_MS);
     }
 
-    // The reason a node this run does not run shows instead of an outcome: the
-    // node feeding it, by name, failed or was not run either (#603).
-    function skipReason(sourceId: string): string {
-        const source = reactFlow.getNode(sourceId);
-        let name: string | null = null;
+    // What the canvas calls a node, for the reason a node below it shows.
+    function nameOf(nodeId: string): string | null {
+        const node = reactFlow.getNode(nodeId);
         try {
-            name = source?.data ? resolveNodeDisplayLabel(source.data) : null;
+            return node?.data ? resolveNodeDisplayLabel(node.data) : null;
         } catch {
-            name = null;
+            return null;
         }
-        return upstreamErroredMessage(name);
+    }
+
+    // Why a node of this run is not run, which it shows instead of an outcome:
+    // the node feeding it, by name, failed or was not run either (#603), or a
+    // node above it needs a package. A failure is said first.
+    function skipOf(state: RunAllState, nodeId: string): { reason: string; needsPackage: boolean } | null {
+        const feeders = state.edges.filter(e => e.target === nodeId).map(e => e.source);
+        const stoppedBy = feeders.find(id => state.failed.has(id) || state.skipped.has(id));
+        if (stoppedBy !== undefined) return { reason: upstreamErroredMessage(nameOf(stoppedBy)), needsPackage: false };
+        const feeder = feeders.find(id => state.needsPackage.get(id) === id)
+            ?? feeders.find(id => state.needsPackage.has(id));
+        if (feeder === undefined) return null;
+        const needing = state.needsPackage.get(feeder)!;
+        state.needsPackage.set(nodeId, needing);
+        return { reason: packageNeededAboveMessage(nameOf(needing) || needing, feeder === needing), needsPackage: true };
     }
 
     function triggerLevel(levelIndex: number) {
@@ -158,23 +176,23 @@ export function useRunAll({
         // A node fed by one that failed in this run, or by one this run did not
         // run, is not run either, as the agent runner stops at the first failure
         // (#603). It still counts as done for its level, so the run moves on.
-        const skipped = new Map<string, string>();
+        const skipped = new Map<string, { reason: string; needsPackage: boolean }>();
         for (const id of levelNodeIds) {
-            const stoppedBy = state.edges.find(
-                e => e.target === id && (state.failed.has(e.source) || state.skipped.has(e.source)),
-            );
-            if (stoppedBy) skipped.set(id, skipReason(stoppedBy.source));
+            const skip = skipOf(state, id);
+            if (skip) skipped.set(id, skip);
         }
         const toRun = levelNodeIds.filter(id => !skipped.has(id));
         state.pending = new Set(toRun);
         // Each node's request may reuse what was kept, but a node the run was
         // asked to compute again.
         markReusable(toRun.filter(id => !state.fresh.has(id)));
-        for (const [id, reason] of skipped) {
-            state.skipped.add(id);
-            // Errored, so the nodes it feeds read "upstream-errored" by the rule
-            // charts and the Data Pool already use.
-            markNodeErroredRef.current(id);
+        for (const [id, { reason, needsPackage }] of skipped) {
+            if (!needsPackage) {
+                state.skipped.add(id);
+                // Errored, so the nodes it feeds read "upstream-errored" by the rule
+                // charts and the Data Pool already use.
+                markNodeErroredRef.current(id);
+            }
             state.onNodeDone?.(id, { failed: true, skipReason: reason });
         }
         setNodes((nds: Node[]) =>
@@ -188,7 +206,8 @@ export function useRunAll({
                         data: {
                             ...node.data,
                             skipExec: (node.data.skipExec ?? 0) + 1,
-                            skipReason: skipped.get(node.id),
+                            skipReason: skipped.get(node.id)!.reason,
+                            skipNeedsPackage: skipped.get(node.id)!.needsPackage,
                         },
                     };
                 }
@@ -215,6 +234,7 @@ export function useRunAll({
         // the node's exec status, which may not have committed yet (#603).
         const failed = !!outcome?.failed;
         if (failed) state.failed.add(nodeId);
+        if (outcome?.needsPackage) state.needsPackage.set(nodeId, nodeId);
         state.onNodeDone?.(nodeId, outcome?.message ? { failed, message: outcome.message } : { failed });
         if (state.pending.size === 0) {
             advanceRunAll(state);
@@ -258,6 +278,7 @@ export function useRunAll({
             edges: directedEdgesOf(edges).map(e => ({ source: e.source, target: e.target })),
             failed: new Set(),
             skipped: new Set(),
+            needsPackage: new Map(),
             fresh: new Set(fresh),
         };
     }

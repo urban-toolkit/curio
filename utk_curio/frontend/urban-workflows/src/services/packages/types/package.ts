@@ -196,6 +196,8 @@ export interface PackagePayload {
   /** The listing of another account's dataflow only: every module a node of
    *  the package can import, by name, with the package that ships it. */
   importableModules?: Record<string, NeededPackage>;
+  /** That listing only: whether the shared catalog has the package at its major. */
+  inCatalog?: boolean;
   /** That listing only, on a model whose weights Curio downloads: where they
    *  come from, as the refusal of a saved node that loads it says it. */
   weightsFrom?: string;

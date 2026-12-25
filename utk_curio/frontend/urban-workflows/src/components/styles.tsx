@@ -110,6 +110,7 @@ export const NodeContainer = ({
     noContent,
     styles = {},
     disablePlay = false,
+    storedResultOnly = false,
     isLoading = false,
 }: {
     data: any;
@@ -134,6 +135,8 @@ export const NodeContainer = ({
     styles?: CSS.Properties;
     handleType?: string;
     disablePlay?: boolean;
+    /** Play never runs the node's code here (NodeRunControls). */
+    storedResultOnly?: boolean;
     isLoading?: boolean;
 }) => {
     const { showToast } = useToastContext();
@@ -448,6 +451,7 @@ export const NodeContainer = ({
     const runControls = {
         nodeId,
         disablePlay: !!disablePlay,
+        storedResultOnly,
         isLoading,
         output,
         showSaveToggle: showsSaveOutputToggle(data, !!disablePlay),

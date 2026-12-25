@@ -136,6 +136,8 @@ interface RawPackage {
   /** Not this account's: the owner's copy of a package the open dataflow,
    *  another account's, uses ({@link packagesOfTheOpenedDataflow}). */
   ownersCopy?: boolean;
+  /** On such a copy: whether the shared catalog has the package at its major. */
+  inCatalog?: boolean;
   /** On such a copy: every module its nodes can import, by name, with the
    *  package that ships it. */
   importableModules?: Record<string, NeededPackage>;
@@ -291,7 +293,9 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
           }
         : {}),
       ...(pkg.readOnly === true ? { readOnly: true } : {}),
-      ...(pkg.ownersCopy === true ? { ownersCopy: true, importableModules: pkg.importableModules } : {}),
+      ...(pkg.ownersCopy === true
+        ? { ownersCopy: true, inCatalog: pkg.inCatalog === true, importableModules: pkg.importableModules }
+        : {}),
       ...(typeof pkg.createdAt === 'string' && pkg.createdAt.trim()
         ? { createdAt: pkg.createdAt.trim() }
         : {}),
@@ -527,9 +531,9 @@ function dirNameOf(pkg: RawPackage): string {
  * (`getOpenedFromLink`): its owner's copies, read-only, from
  * `GET /api/packages/dataflows/<id>`, each marked `ownersCopy`. The canvas
  * draws their nodes as it does any other: an invited editor's runs use the
- * owner's copy, and a watcher's canvas has no Play for them, but for a chart,
- * a map or another that runs without its package (`UniversalNode`). `null` on
- * the account's own dataflow, and when the listing fails.
+ * owner's copy, and a watcher's never do (`storedResultOnly` in
+ * declaredNodes). `null` on the account's own dataflow, and when the listing
+ * fails.
  */
 async function packagesOfTheOpenedDataflow(own: RawPackage[]): Promise<RawPackage[] | null> {
   try {

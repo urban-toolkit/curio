@@ -1,7 +1,8 @@
 import React from "react";
 import type { MissingModuleNotice as Notice } from "../../types/nodeTypes";
+import { basePath } from "../../utils/basePath";
 import type { LibraryInstallVerdict } from "../../utils/libraryInstall";
-import { packageCatalogName } from "../layout/catalogSections";
+import { packageCatalog, packageCatalogName } from "../layout/catalogSections";
 
 /**
  * What the install is doing right now. Held by the OWNER (CodeEditor), not
@@ -115,9 +116,56 @@ function refusal(notice: Notice): string | null {
 }
 
 /**
+ * Open a catalog's page, at *path*, in a new tab, so the canvas and what was
+ * changed there stay. Back on the canvas, its nodes are read again from the
+ * packages the account has by then. What reads them is imported there, not at
+ * module load, since it pulls in every kind of node.
+ */
+function openCatalogPage(path: string): void {
+  window.open(basePath() + path, "_blank", "noopener");
+  window.addEventListener("focus", () => {
+    void import("../../registry/packageRegistryBootstrap").then((registry) => registry.refreshPackageRegistry());
+  }, { once: true });
+}
+
+/**
+ * Why a node of a package only the dataflow's owner has shows no stored
+ * result to someone who has only the dataflow's link, and how they get the
+ * package.
+ */
+export function NeededPackage({ notice }: { notice: Notice }) {
+  if (!notice.package) return null;
+  const { name, kind } = notice.package;
+  const catalog = packageCatalog(kind);
+  return (
+    <div style={WRAP} data-curio-missing-module={notice.module}>
+      <span>
+        {notice.why === "no-result"
+          ? "This node has no stored result."
+          : "This node has to run again, since its code or something above it changed."}
+        {" It needs "}
+        <strong>{name}</strong>
+        {notice.from === "guest"
+          ? `. Adding ${name} is not available for guest users, because every guest shares one account. Sign in with an account to add it.`
+          : notice.from === "catalog"
+            ? `, which your account does not have. Add it on the ${catalog.name} page, then run this node again.`
+            : ", which only this dataflow's owner has. Ask them to invite you to edit the dataflow, or to export the "
+              + `${kind === "model" ? "model" : "package"} for you to import.`}
+      </span>
+      {notice.from === "catalog" ? (
+        <button type="button" style={BUTTON} onClick={() => openCatalogPage(catalog.path)}>
+          Open the {catalog.name}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+/**
  * Names the library a node run was missing, and offers to install it (#299).
  * A module a package ships names that package and the catalog to add it from
- * instead, with no install.
+ * instead, with no install. A node that needs a package says which one, and
+ * how to get it (`NeededPackage`).
  *
  * Rendered beneath the traceback, never instead of it: the traceback is what a
  * user pastes into a bug report, and the issue asked for a signal alongside it.
@@ -138,6 +186,8 @@ export const MissingModuleNotice: React.FC<{
   onRunNode: () => void;
 }> = ({ notice, state, retried, onInstall, onRunNode }) => {
   const distribution = notice.distribution;
+
+  if (notice.reason === "package-needed") return <NeededPackage notice={notice} />;
 
   if (state.kind === "installing") {
     return (

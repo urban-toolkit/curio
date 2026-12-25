@@ -1,5 +1,8 @@
+import type { BrowserStep } from "../JavaScriptInterpreter";
+import { getCurrentProjectId } from "../registry/projectPackagesStore";
 import { getToken } from "./authApi";
 import { backendUrl } from "./backendUrl";
+import { storedInputRef } from "./flowOutputRef";
 import { requestHeaders } from "./requestHeaders";
 
 // One node run on the backend, as both interpreters send it.
@@ -41,6 +44,88 @@ export function markReusable(nodeIds: Iterable<string>): void {
 export function unmarkReusable(nodeId?: string): void {
     if (nodeId === undefined) reusable.clear();
     else reusable.delete(nodeId);
+}
+
+/** A run of this tab as it was asked for, and the output it gave. What a
+ *  browser made goes by the step it ran, without its rows. */
+export interface RanHere {
+    output: string;
+    language: "python" | "javascript";
+    code: string;
+    nodeType: string;
+    nodeId: string;
+    input: unknown;
+    inputSlots?: number[];
+    resultOf?: BrowserStep;
+}
+
+/** The most runs of this tab kept, and so told: the most the server reads
+ *  (`MAX_RAN_HERE` in backend execution/node_exec.py). */
+export const MAX_RAN_HERE = 200;
+/** The longest code of a run that is kept: longer, it is rows a browser hands
+ *  on, which tell nothing of what they were made of. */
+const MAX_RAN_CODE = 100_000;
+
+// The runs this tab made on the open dataflow, by the output each gave, the
+// one used last at the end. A node of a package only the dataflow's owner has
+// tells the server of those its input came from (`ranHere`), which says by them
+// whether anything above the node changed (backend link_package_nodes.py).
+const ranHere = new Map<string, RanHere>();
+let ranHereOn: string | undefined;
+
+/** The runs kept of the open dataflow: another one in the tab starts them anew. */
+function runsOfTheOpenDataflow(): Map<string, RanHere> {
+    const open = getCurrentProjectId();
+    if (open !== ranHereOn) ranHere.clear();
+    ranHereOn = open;
+    return ranHere;
+}
+
+/** The outputs *input* names, one to a circle, as the server reads them
+ *  (`parse_input_ref`). */
+function outputsNamed(input: unknown): string[] {
+    const { dataType, data, filename, path } = (input ?? {}) as Record<string, unknown>;
+    if (dataType === "outputs" && Array.isArray(data)) return data.flatMap((each) => outputsNamed(each));
+    const name = [filename, path].find((each) => typeof each === "string" && each.trim() !== "");
+    return typeof name === "string" ? [name] : [];
+}
+
+/** The runs of this tab that what *input* names came from, however far up, the nearest first. */
+export function runsAbove(input: unknown): RanHere[] {
+    const kept = runsOfTheOpenDataflow();
+    const above = new Map<string, RanHere>();
+    const names = outputsNamed(input);
+    // The list grows as it is walked, up to what no run of this tab gave.
+    for (const name of names) {
+        const run = kept.get(name);
+        if (!run || above.has(name)) continue;
+        above.set(name, run);
+        names.push(...outputsNamed((run.resultOf ?? run).input));
+    }
+    return [...above.values()];
+}
+
+/** Keep the run *body* asked for, which gave *output*. The runs it came from
+ *  stay as long as it does, and past `MAX_RAN_HERE` the oldest go. */
+function keepRun(language: RanHere["language"], body: Record<string, unknown>, nodeId: string, output: unknown): void {
+    const { code = "", nodeType, inputSlots, resultOf } = body as Partial<RanHere>;
+    const input = storedInputRef(body.input);
+    if (typeof output !== "string" || !output || !nodeType || input === null) return;
+    if (!resultOf && code.length > MAX_RAN_CODE) return;
+    const run: RanHere = {
+        output, language, code: resultOf ? "" : code, nodeType, nodeId, input: input || body.input,
+        ...(inputSlots ? { inputSlots } : {}),
+        ...(resultOf ? { resultOf: { ...resultOf, storedAs: undefined } } : {}),
+    };
+    const kept = runsOfTheOpenDataflow();
+    for (const each of [...runsAbove((resultOf ?? run).input).reverse(), run]) {
+        kept.delete(each.output);
+        kept.set(each.output, each);
+    }
+    for (const oldest of kept.keys()) {
+        if (kept.size <= MAX_RAN_HERE) break;
+        kept.delete(oldest);
+    }
 }
 
 async function readReply(response: Response): Promise<any> {
@@ -165,6 +250,7 @@ export function runNodeOnBackend(
         .then(readReply)
         .then((json) => {
             settle();
+            keepRun(path === "/processPythonCode" ? "python" : "javascript", body, nodeId, json?.output?.path);
             onReply(json);
         })
         .catch((error: any) => {

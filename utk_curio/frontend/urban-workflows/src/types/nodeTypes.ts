@@ -50,12 +50,22 @@ export interface MissingModuleNotice {
     | "package-version"
     // A module of a package the account has, which only `nodes` import.
     | "package-module"
+    // Nothing failed: the node is of a package only the dataflow's owner has,
+    // and did not run for someone who has only the dataflow's link. `package`
+    // is that package, `why` no stored result shows, and `from` how to get it.
+    | "package-needed"
     | null;
   detail: string | null;
   /** The package that ships the module, for the package reasons. */
   package?: MissingModulePackage | null;
   /** "package-module": the labels of the nodes that import the module. */
   nodes?: string[];
+  /** "package-needed": something the stored result was made from changed, or
+   *  nothing is stored. */
+  why?: "changed" | "no-result";
+  /** "package-needed": a guest of a hosted Curio signs in to add a package,
+   *  the shared catalog has this one, or only the dataflow's owner does. */
+  from?: "guest" | "catalog" | "owner";
 }
 
 /** A package as a missing-module notice names it. */
@@ -113,5 +123,7 @@ export interface INodeData {
   skipExec?: number;
   /** What the node shows for that run in place of an outcome. */
   skipReason?: string;
+  /** Whether that was for a package a node above needs, so nothing failed. */
+  skipNeedsPackage?: boolean;
 }
 
