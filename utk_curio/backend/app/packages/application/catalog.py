@@ -18,7 +18,7 @@ from utk_curio.backend.app.packages.application import prune as packages_prune
 from utk_curio.backend.app.packages.application import python_modules as packages_python_modules
 from utk_curio.backend.app.packages.application import store_reads as packages_store_reads
 from utk_curio.backend.app.packages.application import templates as packages_templates
-from utk_curio.backend.app.packages.application.model_packages import weights_on_first_use
+from utk_curio.backend.app.packages.application.model_packages import fetched_from, weights_on_first_use
 from utk_curio.backend.app.packages.domain.manifest import ManifestError, PackageManifest
 from utk_curio.backend.app.packages.domain.package_id import PACKAGE_DIR_RE
 from utk_curio.backend.app.packages.repositories import (
@@ -103,6 +103,9 @@ def dataflow_package_payloads(owners) -> list[dict]:
     the modules a node of the package can import, each with the package that
     ships it (``python_modules.importable_modules``): a node saved from such a
     canvas names that package among its needs (``factory_install``).
+    ``weightsFrom``, on a model whose weights Curio downloads, says where they
+    come from (``model_packages.fetched_from``), as the refusal of a saved
+    node that loads it does.
 
     A lock owner, as :func:`installed_package_payloads` is: the enumeration
     and the manifests are read under one hold of the owner's store's seed
@@ -127,6 +130,8 @@ def dataflow_package_payloads(owners) -> list[dict]:
             payload["importableModules"] = packages_python_modules.importable_modules(
                 owners.store_key, package_path.name, manifest, majors_by_pkg,
             )
+            if (weights_from := fetched_from(manifest)) is not None:
+                payload["weightsFrom"] = weights_from
             out.append(payload)
     out.sort(
         key=lambda p: (-int(p.get("createdAtMs") or 0), p.get("dirName") or ""),

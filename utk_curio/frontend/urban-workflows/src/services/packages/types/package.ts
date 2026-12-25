@@ -196,6 +196,9 @@ export interface PackagePayload {
   /** The listing of another account's dataflow only: every module a node of
    *  the package can import, by name, with the package that ships it. */
   importableModules?: Record<string, NeededPackage>;
+  /** That listing only, on a model whose weights Curio downloads: where they
+   *  come from, as the refusal of a saved node that loads it says it. */
+  weightsFrom?: string;
   /** The store listing asked with `usage` only: whether one of the account's
    *  dataflows uses the package (its lockfile names it), or another package of
    *  the account needs it. A catalog page offers Remove from account only when

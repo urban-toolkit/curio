@@ -378,17 +378,25 @@ def refuse_fetched_weights(manifest: PackageManifest | None, refused: str) -> No
     """Raise a 409 that says why when *manifest* is a model package whose
     weights its ``fetch`` names: they never travel in an archive. *refused*
     says what was refused, ``{name}`` standing for the package's name."""
-    if manifest is None or manifest.model is None or manifest.model.fetch is None:
-        return
-    raise fetched_weights_refusal(
-        refused, manifest.name or manifest.dir_name, manifest.model.publisher or _served_by(manifest.model.fetch))
+    weights_from = fetched_from(manifest)
+    if weights_from is not None:
+        raise fetched_weights_refusal(refused, manifest.name or manifest.dir_name, weights_from)
 
 
-def fetched_weights_refusal(refused: str, name: str, publisher: str) -> PackageServiceError:
+def fetched_weights_refusal(refused: str, name: str, weights_from: str) -> PackageServiceError:
     """The refusal :func:`refuse_fetched_weights` raises, for the model *name*
-    whose weights come from *publisher*."""
+    whose weights come from *weights_from*."""
     return PackageServiceError(
-        FETCHED_WEIGHTS_REFUSED.format(refused=refused.format(name=name), publisher=publisher), 409)
+        FETCHED_WEIGHTS_REFUSED.format(refused=refused.format(name=name), publisher=weights_from), 409)
+
+
+def fetched_from(manifest: PackageManifest | None) -> str | None:
+    """Where the weights that a model package's ``fetch`` names come from, as
+    the refusal says it: the model's publisher, else who serves them. None for
+    a package with no ``fetch``."""
+    if manifest is None or manifest.model is None or manifest.model.fetch is None:
+        return None
+    return manifest.model.publisher or _served_by(manifest.model.fetch)
 
 
 def _served_by(fetch) -> str:

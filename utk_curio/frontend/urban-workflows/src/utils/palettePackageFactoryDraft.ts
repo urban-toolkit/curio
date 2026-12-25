@@ -482,7 +482,7 @@ function ownersPackagesFor(desc: NodeDescriptor, code: string): Pick<Draft, "own
     const held = getOwnersCopies()?.find((pkg) => pkg.kind === "model" && [pkg.packageId, pkg.dirName].includes(id));
     if (!held) continue;
     models[id] = { package: held.dirName, name: held.name };
-    if (held.model?.fetch) models[id].weightsFrom = held.model.publisher || "its publisher";
+    if (held.weightsFrom) models[id].weightsFrom = held.weightsFrom;
   }
   return {
     ...(desc.package?.importableModules ? { ownersModules: desc.package.importableModules } : {}),

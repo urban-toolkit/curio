@@ -43,11 +43,11 @@ const MODULES = {
   terrain_helpers: { package: "ai.test.terrain@1", name: "Terrain tools" },
 };
 
-/** A model package of hers, whose weights Curio downloads when *model* has a `fetch`. */
-function modelPackage(id: string, name: string, model: Record<string, unknown> = {}) {
+/** A model package of hers. */
+function modelPackage(id: string, name: string) {
   return listedPackage({
     id, version: "1.0.0", name, publisher: "Ana", compatibility: { major: 1 }, kind: "model",
-    model: { type: "image-segmentation", ...model }, templates: [],
+    model: { type: "image-segmentation" }, templates: [],
   });
 }
 
@@ -88,16 +88,15 @@ describe("a node of a package that only the dataflow's owner has", () => {
     });
   });
 
-  test("with whose weights they are, for a model whose weights Curio downloads", () => {
-    const fetch = { files: [] };
+  test("with where its weights come from, for a model whose weights Curio downloads", () => {
     setOwnersCopies([
-      modelPackage("ai.test.street-trees", "Street trees", { fetch, publisher: "A lab" }),
-      modelPackage("ai.test.roofs", "Roofs", { fetch }),
+      { ...modelPackage("ai.test.street-trees", "Street trees"), weightsFrom: "A lab" },
+      modelPackage("ai.test.roofs", "Roofs"),
     ]);
     const code = 'a = curio_load_model("ai.test.street-trees")\nb = curio_load_model("ai.test.roofs")\nreturn [1]';
     expect(saved(code).ownersModels).toEqual({
       "ai.test.street-trees": { package: "ai.test.street-trees@1", name: "Street trees", weightsFrom: "A lab" },
-      "ai.test.roofs": { package: "ai.test.roofs@1", name: "Roofs", weightsFrom: "its publisher" },
+      "ai.test.roofs": { package: "ai.test.roofs@1", name: "Roofs" },
     });
   });
 

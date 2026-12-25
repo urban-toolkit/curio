@@ -1070,7 +1070,7 @@ def _draft(client, flow, who: str, node_id: str) -> dict:
         "ownersModels": {
             row["packageId"]: {
                 "package": dir_name, "name": row["name"],
-                **({"weightsFrom": row["model"]["publisher"]} if row["model"].get("fetch") else {}),
+                **({"weightsFrom": row["weightsFrom"]} if "weightsFrom" in row else {}),
             }
             for dir_name, row in listed.items() if row["kind"] == "model"
         },
@@ -1358,15 +1358,15 @@ def test_a_copy_of_a_node_that_names_a_model_her_dataflow_does_not_use_needs_no_
     assert resp.get_json()["package"]["dependencies"]["packages"] == {}
 
 
-def _downloaded_weights(flow) -> None:
-    """alice's model, as one whose weights Curio downloads from Acme: her
-    package holds none."""
+def _downloaded_weights(flow, publisher: str) -> None:
+    """alice's model, as one of *publisher*'s, or of nobody it names, whose
+    weights Curio downloads: her package holds none."""
     folder = Path(_folder(flow.key, f"{FLOOD_MODEL}@1"))
     manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
     manifest["templates"][0]["source"] = "sources/run.py"
     manifest["model"] = {
         "type": "concept-segmentation", "runtime": "transformers", "entry": "models/checkpoint",
-        "labels": ["water"], "license": "Acme's terms", "publisher": "Acme", "sizeBytes": 16,
+        "labels": ["water"], "license": "Acme's terms", "publisher": publisher, "sizeBytes": 16,
         "fetch": {
             "huggingface": "acme/flood", "revision": "0" * 40,
             "files": [{"path": "model.safetensors", "sha256": "0" * 64}],
@@ -1377,17 +1377,21 @@ def _downloaded_weights(flow) -> None:
 
 
 @pytest.mark.parametrize("asked", ["install", "build"])
-@pytest.mark.parametrize("catalog_has", ["no-copy", "a-copy"])
+@pytest.mark.parametrize("catalog_has, publisher", [
+    pytest.param("no-copy", "Acme", id="no-copy"),
+    pytest.param("no-copy", "", id="no-copy-no-publisher"),
+    pytest.param("a-copy", "Acme", id="a-copy"),
+])
 def test_a_copy_of_the_node_that_loads_her_model_is_refused_as_her_own_is_when_curio_downloads_its_weights(
-    client, flow, catalog, catalog_has, asked,
+    client, flow, catalog, catalog_has, publisher, asked,
 ):
     """Curio downloads the weights of alice's model, so her own save and
-    export of the node that loads it are refused, saying why. bob's are
-    refused in the same words, whether or not the shared catalog has the
-    model, and nothing lands in his account."""
+    export of the node that loads it are refused, saying why and where the
+    weights come from. bob's are refused in the same words, whether or not
+    the shared catalog has the model, and nothing lands in his account."""
     from utk_curio.backend.app.packages.repositories.store import list_user_packages
 
-    _downloaded_weights(flow)
+    _downloaded_weights(flow, publisher)
     if catalog_has == "a-copy":
         _published(flow, catalog, f"{FLOOD_MODEL}@1")
     hers, his = (
@@ -1396,7 +1400,8 @@ def test_a_copy_of_the_node_that_loads_her_model_is_refused_as_her_own_is_when_c
         for who in ("alice", "bob")
     )
     assert hers.status_code == 409, hers.get_data(as_text=True)
-    assert "its weights come from Acme under their terms" in hers.get_json()["error"]
+    weights_from = publisher or "Hugging Face (acme/flood)"
+    assert f"its weights come from {weights_from} under their terms" in hers.get_json()["error"]
     assert (his.status_code, his.get_json()) == (409, hers.get_json())
     assert list_user_packages(_key(flow.people.bob)) == []
 
