@@ -98,12 +98,12 @@ LOOKS = """def held(path):
     with open(path, 'rb') as file:
         return file.read().decode('latin-1')
 
-return [int(input_0['n'].sum()), str(input_1.crs), float(input_2.read(1).sum()), input_3, input_4, input_5,
+return [int(input_0['n'].sum()), input_1.crs.to_epsg(), float(input_2.read(1).sum()), input_3, input_4, input_5,
         input_6[0]['n'].tolist(), list(input_6[1:]), held(input_7['path'][0]), held(input_8['path'][0]),
         input_9, held(input_10), input_11]"""
 LOOKS_AGAIN = LOOKS.replace("return [int(", "return ['again', int(")
 SEEN = [
-    6, "EPSG:4326", 66.0, [1, {"tree": "elm"}], 7, "elm", [4], [[5, 6], "oak"],
+    6, 4326, 66.0, [1, {"tree": "elm"}], 7, "elm", [4], [[5, 6], "oak"],
     PICTURE.decode("latin-1"), VIDEO.decode("latin-1"), "trees.csv", NOTES, [{"tree": "elm"}],
 ]
 #: How a page reads the results it does not read as JSON.
