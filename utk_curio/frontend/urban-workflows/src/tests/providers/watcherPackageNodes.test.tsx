@@ -15,7 +15,10 @@
  *   its own, its last result stays, out of date, and the next run asks again;
  * - the nodes below it were not run, and say why, and the others run;
  * - a node whose package has a backend of its own says what it needs too, and
- *   calls nothing.
+ *   calls nothing. So does one that only an interface of its package's draws.
+ *   The page alone says it of these: once a run that left them out is over,
+ *   they go back to the result the dataflow opened with, and an invited
+ *   editor's tab, which its room has yet to name, says nothing of them.
  *
  * The real FlowProvider, runner, node, editors and interpreters, on the real
  * registry; the server is a fake behind `fetch`. The node's container is a
@@ -73,7 +76,7 @@ jest.mock("../../providers/ToastProvider", () => ({
 const mockRoom = {
   connected: true,
   participantId: "p-erin",
-  role: "watcher",
+  role: "watcher" as string | null,
   users: [] as unknown[],
   lockedNodes: {},
   activity: [] as unknown[],
@@ -126,6 +129,7 @@ import { CURIO_UNIVERSAL_NODE_TYPE } from "../../constants";
 import FlowProvider, { useFlowContext } from "../../providers/FlowProvider";
 import { UserContext } from "../../providers/userContext";
 import { useCode } from "../../hook/useCode";
+import { restoredByNode, restoredOutputs } from "../../utils/restoredOutputs";
 import UniversalNode from "../../components/UniversalNode";
 import { listedPackage, shippedManifest } from "../_support/shippedPackages";
 
@@ -138,11 +142,18 @@ const codeTemplate = (id: string, more: object = {}) => ({
   id, label: id, category: "computation", engine: "python", editor: "code", behavior: "code", hasCode: true,
   inputPorts: VALUE, outputPorts: VALUE, ...more,
 });
-/** alice's package, as the package listings give it: Depth's template, and one
- *  whose nodes run in a backend of the package's own. */
+/** alice's package, as the package listings give it: Depth's template, one whose
+ *  nodes run in a backend of the package's own, and two of an interface of its
+ *  own, which did not come here: one it draws whole, and one whose controls
+ *  only it reads, which has no Play. */
 const FLOOD_TOOLS = listedPackage({
   id: TOOLS, name: "Flood tools", version: "1.0.0", publisher: "Test", compatibility: { major: 1 },
-  templates: [codeTemplate("depth"), codeTemplate("gauge", { backendHandler: "read-gauge" })],
+  templates: [
+    codeTemplate("depth"),
+    codeTemplate("gauge", { backendHandler: "read-gauge" }),
+    codeTemplate("panel", { editor: "none", behavior: "ai-test-flood-panel", hasCode: false }),
+    codeTemplate("levels", { editor: "widgets", behavior: "ai-test-flood-levels", hasCode: false, hasWidgets: true }),
+  ],
 });
 
 const PYTHON = "curio.builtin/python-computation@1";
@@ -218,6 +229,7 @@ afterEach(() => {
   clearPackageNodes();
   clearCurrentProject();
   jest.clearAllMocks();
+  mockRoom.role = "watcher";
 });
 afterAll(() => {
   global.fetch = realFetch;
@@ -273,8 +285,12 @@ async function flush() {
 
 /** erin opens alice's dataflow of *nodes* from its link. Her account lacks
  *  Flood tools, so the canvas draws its nodes from alice's copy, with what the
- *  dataflow's listing says of it (*listed*), unless she *has* it too. */
-async function open(nodes = NODES, edges = EDGES, { has = false, listed = {}, signedIn = ERIN } = {}) {
+ *  dataflow's listing says of it (*listed*), unless she *has* it too. Each node
+ *  of *results* opens with its result, in the file it names. */
+async function open(
+  nodes = NODES, edges = EDGES,
+  { has = false, listed = {}, signedIn = ERIN, results = {} as Record<string, string> } = {},
+) {
   registerPackageTemplates([
     listedPackage(shippedManifest("curio.builtin@1")),
     has ? FLOOD_TOOLS : { ...FLOOD_TOOLS, readOnly: true, ownersCopy: true, ...listed },
@@ -293,7 +309,7 @@ async function open(nodes = NODES, edges = EDGES, { has = false, listed = {}, si
         })),
       },
     },
-    outputs: [],
+    outputs: Object.entries(results).map(([node_id, filename]) => ({ node_id, filename, data_type: "int" })),
   });
   render(
     <UserContext.Provider value={signedIn}>
@@ -306,8 +322,9 @@ async function open(nodes = NODES, edges = EDGES, { has = false, listed = {}, si
   );
   await flush();
   await act(async () => {
-    const { spec } = await api.loadSharedProject(ALICES);
-    code.loadTrill(spec, undefined, undefined, {});
+    const { spec, outputs } = await api.loadSharedProject(ALICES);
+    const loaded = code.loadTrill(spec, undefined, undefined, restoredByNode(outputs));
+    api.hydrateRestoredOutputs(restoredOutputs(outputs), loaded.edges);
   });
   await flush();
   expect(api.viewerMode).toBe("shared");
@@ -461,6 +478,57 @@ describe("a node of the owner's package, for someone with only the dataflow's li
     await runs(() => api.playNodesUpTo("gauge"));
 
     expect(textOf(words("gauge"))).toContain(how);
+  });
+
+  // One that only its package's interface draws asks the server for nothing.
+  describe.each<[string, object, string]>([
+    ["needed a package", PACKAGE_NEEDED, "Not run"],
+    ["failed", { stdout: [], stderr: "NameError: depth", output: { path: "", dataType: "str" } }, "Error"],
+  ])("that only an interface of its package's draws, left out of a run since the node above it %s", (_why, answer, says) => {
+    test.each<[string, string, string, string, number]>([
+      ["its result, which the dataflow opened with", "panel", "own-1", "Done", 1],
+      ["which package it needs, with no result of it", "panel", "", "Needs a package", 0],
+      ["its result, with no Play", "levels", "own-1", "Done", 1],
+      ["nothing, as before that run, with no Play and no result of it", "levels", "", "", 1],
+    ])("shows, once a run reaches it again, %s", async (_what, template, stored, then, ranBelow) => {
+      const above = { rain: "rain-3", depth: "depth-of-rain-3" };
+      depthGets = (name) => (name.endsWith("rain-3") ? result(name) : answer);
+      await open(
+        [NODES[0], NODES[2], node("own", "Own", `${TOOLS}/${template}@1`, ""), node("after", "After")],
+        [["rain", "depth"], ["depth", "own"], ["own", "after"]],
+        { results: stored ? { ...above, own: stored } : above },
+      );
+      expect(play("own") === null).toBe(template === "levels");
+      await setHours(6);
+      await runs(() => api.runAllNodes());
+      expect(textOf(header("own"))).toBe(says);
+      expect(asked("after")).toEqual([]);
+
+      await setHours(3);
+      await runs(() => api.runAllNodes());
+
+      expect(textOf(header("own"))).toBe(then);
+      expect(api.nodes.find(({ id }) => id === "own")!.data.output.content).toBe(stored ? `Saved to file: ${stored}` : "");
+      expect(asked("after")).toHaveLength(ranBelow);
+    });
+  });
+
+  // An invited editor's tab is one the page cannot tell from a watcher's until
+  // the room has named it.
+  test.each([
+    ["a backend of its package's own runs", "gauge"],
+    ["only an interface of its package's draws", "panel"],
+  ])("that %s has no Play until the room names the tab a watcher's, and a run goes past it", async (_what, template) => {
+    mockRoom.role = null;
+    await open([node("own", "Own", `${TOOLS}/${template}@1`, ""), node("after", "After")], [["own", "after"]]);
+    expect(play("own")).toBeNull();
+
+    await runs(() => api.runAllNodes());
+
+    expect(words("own")).toBeNull();
+    expect(textOf(header("own"))).toBe("");
+    expect(asked("after")).toHaveLength(1);
+    expect(mockInvokeBackend).not.toHaveBeenCalled();
   });
 });
 

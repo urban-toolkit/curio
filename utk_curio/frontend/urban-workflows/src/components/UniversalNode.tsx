@@ -21,13 +21,14 @@ import { echoedCircles } from "../utils/selectionEcho";
 import { isRestoredInput } from "../utils/restoredInput";
 import { detectWebGpuSupport } from "../utils/webgpuSupport";
 import { readCanvasTemplateConfig, resolveEditorTabFlags } from '../utils/canvasTemplateConfig';
-import { useNodeState } from '../hook/useNodeState';
+import { useNodeState, type NodeOutput } from '../hook/useNodeState';
 import { classifyAutkSpecString } from '../utils/autkSpecKind';
 import { packageNeededOutput } from '../utils/executionResult';
 import { unversionedNodeType } from '../utils/flowNodeCanonicalType';
 import { hasIncomingEdge, upstreamErroredMessage } from '../utils/nodeEmptyState';
 import { NEEDS_PACKAGE, NOT_RUN } from '../utils/nodeRunStatus';
 import { isEmptySpecBuffer } from '../utils/starterSpec';
+import { OUT_OF_DATE } from '../utils/references/runKeys';
 import { restoredLine } from '../utils/restoredOutputs';
 import { widgetValuesKey } from '../utils/widgets/dashboardControls';
 import {
@@ -229,7 +230,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
 
   const {
     signalNodeExecDone, dashboardOn, dashboardStopped, dashboardDrawn, projectId, edges: flowEdges, isRunActive, serverRunActive,
-    nodes: flowNodes, viewerMode, markNodeStale,
+    nodes: flowNodes, viewerMode, markNodeExecuted, markNodeStale,
   } = useFlowContext();
   // In the notebook view the node is a cell: the page's width and as tall as
   // its content, its dots on the right edge where the bar draws its
@@ -242,11 +243,19 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
   const hostedGuest = useHostedGuest();
   // On a watcher's canvas, the code of a node of a package only the dataflow's
   // owner has never runs: its Play shows its stored result, or which package
-  // it needs. A spec or controls that a behavior of the package's reads have
-  // nothing here to read them, so such a node has no Play.
+  // it needs. The server is asked nothing of one that a backend of the
+  // package's own runs, whose results are not stored, or that an interface of
+  // its own draws, which did not come here (`asksNothing`). The page alone
+  // says what that one needs, so it has a Play only once the room has named
+  // the tab a watcher's: till then the tab may be an invited editor's. A spec
+  // or controls that only such an interface reads have no Play at all.
   const resultOnly = storedResultOnly(data.nodeType, canvasRole(viewerMode, collab));
-  const disablePlay = playDisabledByTemplate || (resultOnly && !!adapter.editor && !editorTabs.code);
+  const specOnly = !!adapter.editor && !editorTabs.code;
+  const asksNothing = resultOnly && (!!descriptor.backendHandler || !adapter.editor || specOnly);
+  const disablePlay = playDisabledByTemplate || (asksNothing && (specOnly || collab.role !== 'watcher'));
   const lastTriggerExecRef = useRef<number>(data.triggerExec ?? 0);
+  // What the node showed before a run left it out, until a run reaches it.
+  const beforeLeftOutRef = useRef<NodeOutput | null>(null);
   // The input this node's content was last compiled against, by a run or by the
   // restore path below, so neither repeats the other's work.
   const lastRenderedInputRef = useRef<unknown>(undefined);
@@ -302,15 +311,27 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     const current = data.triggerExec ?? 0;
     if (current <= lastTriggerExecRef.current) return;
     lastTriggerExecRef.current = current;
-    // Nothing to ask the server for: a backend of the package's own runs the
-    // node, whose results are not stored, or an interface of its own that did
-    // not come here draws it, and the dataflow opened with no result of it.
-    if (resultOnly && !disablePlay
-      && (descriptor.backendHandler || (!adapter.editor && output?.code !== "success"))) {
-      setOutputCallback(packageNeededOutput(descriptor.package!, hostedGuest));
-      return;
+    const before = beforeLeftOutRef.current;
+    beforeLeftOutRef.current = null;
+    // The server is asked nothing of the node: it goes back to the result the
+    // dataflow opened with, whatever a run that left it out had it say, and
+    // the run goes past it. With no result, one with a Play says which package
+    // it needs, and one with none shows again what it did before.
+    if (asksNothing && output?.code !== "success") {
+      if (!data.opensWith && !disablePlay) {
+        setOutputCallback(packageNeededOutput(descriptor.package!, hostedGuest));
+        return;
+      }
+      const shown: NodeOutput | null = data.opensWith
+        ? { code: "success", content: restoredLine(data.opensWith), runKey: data.executedCode }
+        : before;
+      if (shown) {
+        setOutputCallback(shown);
+        if (shown.code === "success" && shown.runKey !== OUT_OF_DATE) markNodeExecuted(data.nodeId);
+        else markNodeStale(data.nodeId);
+      }
     }
-    if (disablePlay || !sendCode) {
+    if (asksNothing || disablePlay || !sendCode) {
       // A node with no Play that hands its input on once it has read it (a
       // Simple View) is done for the run once the rows have gone on.
       const handedOn = behavior.untilHandedOn;
@@ -336,6 +357,7 @@ const UniversalNodeBody = React.memo(function UniversalNodeBody({ data, isConnec
     const current = data.skipExec ?? 0;
     if (current <= lastSkipExecRef.current) return;
     lastSkipExecRef.current = current;
+    beforeLeftOutRef.current ??= nodeState.output;
     if (data.skipNeedsPackage) {
       const notRun = { code: NOT_RUN, content: data.skipReason ?? "" };
       if (behavior.outputOverride) setLeftOut({ over: behavior.outputOverride, output: notRun });
