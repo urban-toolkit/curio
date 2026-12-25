@@ -1,5 +1,5 @@
 import { apiFetch } from "../utils/authApi";
-import type { DataflowCategories, HandCategories } from "../utils/dataflowCategories";
+import type { DataflowCategories, DataflowOwner, HandCategories } from "../utils/dataflowCategories";
 import type { Scenario } from "../utils/scenarios/scenarioModel";
 
 export interface OutputRef {
@@ -53,10 +53,9 @@ export interface ProjectSummary {
   created_at: string;
   updated_at: string;
   graph_preview?: GraphPreview | null;
-  /** Seeded from ``docs/examples/``. Curio put it there, so Delete is not
-   *  offered for it - see `projectActions`. Absent on older responses, which
-   *  read as "not an example" and leave the actions as they were. */
-  is_example?: boolean;
+  /** Whose the dataflow is, in the listing: Curio's, which every account
+   *  opens and copies, or the account's own (`projectActions`). */
+  owner?: DataflowOwner;
   /** Source, automatic and hand-set categories - see `utils/dataflowCategories`. */
   categories?: DataflowCategories;
   /** The dataflow's scenarios (#662), as `projects/scenarios.py` lists them.

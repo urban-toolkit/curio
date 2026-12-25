@@ -323,6 +323,19 @@ describe("Copy to my account", () => {
     expect(where()).toBe("/dataflow/copy");
   });
 
+  test("made once the page was left, it opens nothing over the page the person went to", async () => {
+    let made!: (copy: unknown) => void;
+    mockDuplicate.mockImplementation(() => new Promise((resolve) => { made = resolve; }));
+    await renderPage();
+    await click(card("loop"));
+    await click(screen.getByRole("button", { name: COPY }));
+    await click(screen.getByRole("button", { name: "Open dataflow" }));
+    expect(where()).toBe("/dataflow/loop");
+
+    await act(async () => made({ id: "copy" }));
+    expect(where()).toBe("/dataflow/loop");
+  });
+
   test("refused, it says why and stays in the gallery", async () => {
     mockDuplicate.mockRejectedValue(new Error("No space left on device."));
     await renderPage();

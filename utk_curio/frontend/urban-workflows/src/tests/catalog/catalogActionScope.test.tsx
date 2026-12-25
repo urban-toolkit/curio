@@ -1336,7 +1336,7 @@ describe("user-facing catalog copy uses sentences, not dashes", () => {
 
 describe("the five browse pages introduce themselves the same way", () => {
   const INTROS: [string, string, string][] = [
-    ["projects", "pages/projects/ProjectsList.tsx", "Your projects."],
+    ["projects", "pages/projects/ProjectsList.tsx", "Your dataflows and Curio's."],
     ["node", "pages/catalog/NodeCatalogBrowse.tsx", "Node packages in the shared catalog."],
     ["data", "pages/dataCatalog/DataCatalogBrowse.tsx", "Datasets in the shared catalog."],
     ["agent", "pages/agents/AgentCatalogBrowse.tsx", "Agents in the shared catalog."],
@@ -1347,14 +1347,27 @@ describe("the five browse pages introduce themselves the same way", () => {
     expect(read(rel)).toContain(opening);
   });
 
-  test.each(INTROS)("the %s page uses the project vocabulary, not dataflow", (_k, rel, opening) => {
-    // The intro is the shared header's `intro` prop, which every page passes
-    // just before its `viewTools`. The slice must hold the intro itself, or
-    // this would pass on an empty string.
+  /** The intro is the shared header's `intro` prop, which every page passes
+   *  just before its `viewTools`. */
+  const introOf = (rel: string) => {
     const src = read(rel);
-    const intro = src.slice(src.indexOf("intro="), src.indexOf("viewTools="));
-    expect(intro).toContain(opening);
-    expect(intro).not.toMatch(/dataflow/i);
+    return src.slice(src.indexOf("intro="), src.indexOf("viewTools="));
+  };
+
+  test.each(INTROS.filter(([kind]) => kind !== "projects"))(
+    "the %s page uses the project vocabulary, not dataflow",
+    (_k, rel, opening) => {
+      // The slice must hold the intro itself, or this would pass on an empty
+      // string.
+      expect(introOf(rel)).toContain(opening);
+      expect(introOf(rel)).not.toMatch(/dataflow/i);
+    },
+  );
+
+  test("the projects page names what it lists, dataflows, one's own and Curio's", () => {
+    expect(introOf("pages/projects/ProjectsList.tsx").trim()).toBe(
+      `intro="Your dataflows and Curio's. Open one to see its results, or start a new one."`,
+    );
   });
 
   test("all three catalogs claim to reach every project, and all three can", () => {

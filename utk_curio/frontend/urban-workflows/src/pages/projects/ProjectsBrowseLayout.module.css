@@ -141,6 +141,13 @@
   background: var(--curio-kind-dataflow-fg);
 }
 
+/* By Curio, where one's own card shows its revision: the badge of the shared
+   strip, filled, so whose a dataflow is reads at a glance. */
+.cardStrip .curiosBadge {
+  background: var(--curio-card-bg);
+  color: var(--curio-text-primary);
+}
+
 .cardBody {
   display: flex;
   flex-direction: column;
@@ -230,6 +237,27 @@
 .cardRow .cardThumbnail {
   flex: 0 0 120px;
   min-height: 0;
+}
+
+/* The filter on one's own dataflows, before there is one: where to start, in
+   the shared empty box. */
+.noneOfYourOwn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.noneOfYourOwn h2,
+.noneOfYourOwn p {
+  margin: 0;
+  max-width: 420px;
+}
+
+.noneOfYourOwn h2 {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--curio-text-primary);
 }
 
 /* Detail drawer: only the projects-specific action buttons live here. The rest
