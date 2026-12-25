@@ -485,10 +485,12 @@ class TestTheSidewalkReview:
         _open_as_it_ships(page, workflow_frontend.base_url, reviewed)
         lines, shown, runs = _exported(page, tmp_path), _handed_to_the_map(reviewed), reviewed.runs()
         # The tiles that a brush lights, which say where to look, stay lit while the finding is drawn and after it.
+        # The view the map opens with shows them and the finding together.
         rows = _measured(reviewed)
         frame_nodes(page, [PLOT, MAP])
         brushed = _brush_the_high_end(page, rows)
-        view = _from_close(page)
+        _are_lit(page, brushed, rows, "once the high end of an axis is brushed")
+        view = _standing(page, MAP)
         words = {"verdict": "Mapping issue", "discrepancy": "Missing or broken", "condition": "Shadows",
                  "observation": "A shadow hides the sidewalk here, and no line follows it.",
                  "tile_id": _tile_to_pick(rows, view)[1][0]}
@@ -516,6 +518,8 @@ class TestTheSidewalkReview:
             _wait_for_drawn(page, {MAP: {**shown, FINDINGS: shown[FINDINGS] + 1}}, "with a finding drawn")
         assert reviewed.runs() == runs, "the finding ran something before Commit edits"
         _are_lit(page, brushed, rows, "with the finding drawn")
+        save_node_closeup(page, STEM, MAP, test_name="finding", still=True, sweep_toasts=True)
+        frame_nodes(page, [EDITOR, MAP])
         _back_to_layers(page, EDITOR)
         _are_lit(page, brushed, rows, "once Add areas is closed")
         _take_the_brush_off(page)
@@ -528,7 +532,6 @@ class TestTheSidewalkReview:
         assert shape(found[0]["geometry"]).contains(Point(view.x, view.y)), (
             f"the area handed on, {found[0]['geometry']}, is not the one drawn about {(view.x, view.y)}")
         assert _exported(page, tmp_path) == lines, "the finding changed the lines of the file"
-        save_node_closeup(page, STEM, MAP, test_name="finding", still=True, sweep_toasts=True)
 
     def test_a_line_taken_out_of_the_network_leaves_the_file_one_shorter_and_undo_puts_it_back(
         self, reviewed: _Example, workflow_frontend: "FrontendPage", workflow_page, tmp_path,
