@@ -320,18 +320,21 @@ describe("the canvas of one of Curio's dataflows names an id of the page's own",
     expect(named()).toBe(CURIOS);
   });
 
-  test("each page's is another, so many that open one at once spread over the processes", () => {
+  test("each page makes its own, so many that open one at once spread over the processes", () => {
     at(`/dataflow/${CURIOS}`);
-    const own = [1, 2].map(() => {
+    const made = ["1a", "2b"].map((lead) => `${lead}000000-0000-4000-8000-000000000000`);
+    const own = made.map((id) => {
       let name = "";
       jest.isolateModules(() => {
+        jest.doMock("uuid", () => ({ v4: () => id }));
         const page = helper();
         page.nameDataflow(CURIOS, null, false);
         name = page.requestHeaders("tok")[HEADER];
       });
       return name;
     });
-    expect(new Set([CURIOS, ...own]).size).toBe(3);
+    jest.dontMock("uuid");
+    expect(own).toEqual(made);
   });
 
   test("its dashboard names the dataflow, whose process keeps its viewer's runs", () => {

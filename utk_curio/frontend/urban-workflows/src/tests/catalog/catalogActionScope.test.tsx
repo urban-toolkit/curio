@@ -1365,7 +1365,7 @@ describe("the five browse pages introduce themselves the same way", () => {
   );
 
   test("the projects page names what it lists, dataflows, one's own and Curio's", () => {
-    expect(introOf("pages/projects/ProjectsList.tsx").match(/"[^"]+"/g)).toEqual([
+    expect(introOf("pages/projects/ProjectsList.tsx").match(/"[^"]+\."/g)).toEqual([
       `"Your dataflows and Curio's. Open one to see its results, or start a new one."`,
       // On a Curio started without the dataflows it ships.
       `"Your dataflows. Open one to keep working on it, or start a new one."`,
