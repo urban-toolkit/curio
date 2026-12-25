@@ -164,22 +164,36 @@ test.each([
   }).toEqual({ packagesSaved: 1, nodeChanges: [], dataflowSaves: 0, packagesAddedToTheDataflow: [] });
 });
 
+/** What Node settings was given. */
+const DEPTH_IN_FEET: Settings = {
+  title: "Depth in feet",
+  packageTemplateConfig: {
+    label: "Depth in feet", category: "computation", engine: "python", editor: "code",
+    description: "How deep the water is.",
+    hasCode: true, hasWidgets: false, hasGrammar: false, hasProvenance: true,
+    inputPorts: [], outputPorts: [], sourceFilename: "depth.py", sourceCode: "return [1]",
+  },
+};
+
 test("the saved node takes what Node settings was given, and the owner's node none of it", async () => {
-  await save({
-    title: "Depth in feet",
-    packageTemplateConfig: {
-      label: "Depth in feet", category: "computation", engine: "python", editor: "code",
-      description: "How deep the water is.",
-      hasCode: true, hasWidgets: false, hasGrammar: false, hasProvenance: true,
-      inputPorts: [], outputPorts: [], sourceFilename: "depth.py", sourceCode: "return [1]",
-    },
-  });
+  await save(DEPTH_IN_FEET);
 
   const [envelope] = mockFactoryInstall.mock.calls[0];
   expect(envelope.manifest.templates).toEqual([
     expect.objectContaining({ label: "Depth in feet", description: "How deep the water is." }),
   ]);
   expect(mockUpdateDataNode).not.toHaveBeenCalled();
+});
+
+test("once File > Save a copy made the canvas one's own, the saved node is the node as it is there", async () => {
+  // The canvas stays as it was, and so does what Node settings was given on
+  // the owner's dataflow.
+  mockDataflow.viewerMode = "owner";
+  mockEnsureProjectId.mockResolvedValue("my-copy");
+  await save(DEPTH_IN_FEET);
+
+  const [envelope] = mockFactoryInstall.mock.calls[0];
+  expect(envelope.manifest.templates).toEqual([expect.objectContaining({ label: "Depth" })]);
 });
 
 describe("the message of a save", () => {

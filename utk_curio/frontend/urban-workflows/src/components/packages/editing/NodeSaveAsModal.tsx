@@ -49,8 +49,8 @@ export function NodeSaveAsModal({
 }: {
   show: boolean;
   nodeId: string;
-  /** What Node settings was given for the package alone, over the node's own:
-   *  on someone else's dataflow, where the node itself is not written. */
+  /** What Node settings was given for the package alone, over the node's own.
+   *  Read on someone else's dataflow only, where the node is not written. */
   settings?: { title?: string; packageTemplateConfig: CanvasTemplateConfig };
   onClose: () => void;
 }) {
@@ -81,7 +81,9 @@ export function NodeSaveAsModal({
   // from the saved package. Selecting off the store fixes that and keeps the
   // draft honest if the node changes again while the modal is open.
   // On someone else's dataflow onSave writes nothing on the node: what it was
-  // given comes as `settings`, and is laid over the node here.
+  // given comes as `settings`, and is laid over the node here. On one's own the
+  // node holds it, and `settings` counts for nothing: it can be from before
+  // File > Save a copy, which makes the open canvas one's own.
   //
   // The `show` guard matters for cost as much as correctness: this modal is
   // rendered once per canvas node, and returning a stable null for the closed
@@ -92,9 +94,10 @@ export function NodeSaveAsModal({
       [show, nodeId],
     ),
   );
+  const given = someoneElses ? settings : undefined;
   const canvasNode = useMemo(
-    () => (nodeAsItIs && settings ? { ...nodeAsItIs, data: { ...nodeAsItIs.data, ...settings } } : nodeAsItIs),
-    [nodeAsItIs, settings],
+    () => (nodeAsItIs && given ? { ...nodeAsItIs, data: { ...nodeAsItIs.data, ...given } } : nodeAsItIs),
+    [nodeAsItIs, given],
   );
 
   const nodeLabel = useMemo(() => {
