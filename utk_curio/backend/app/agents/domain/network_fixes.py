@@ -186,6 +186,8 @@ def misfit(fix: dict) -> str:
         return agent_text.message("network-fix.several-pieces", id=line_id, pieces=fix["pieces"])
     if why == "not-a-duplicate":
         return agent_text.message("network-fix.not-a-duplicate", line=line, to=to, within=f"{fix['within']:g}")
+    if why == "other-level":
+        return agent_text.message("network-fix.other-level", line=line, to=to)
     if why == "not-loose":
         return agent_text.message("network-fix.not-loose", line=line)
     if why == "too-long" and fix["kind"] == "cut-off-part":

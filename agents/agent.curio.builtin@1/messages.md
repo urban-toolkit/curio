@@ -3007,6 +3007,10 @@ At a tolerance of {tolerance} m, the check found {found}.
 
 A line that others end on counts once, however many ends lie on it: {ends} ends in all.
 
+## network.summary-other-levels
+
+Not counted, since the two lines are on different levels, such as a bridge over a street, by their {columns}: crossings: {crossings}, ends: {ends}, lines beside each other: {beside}.
+
 ## network.summary-parts-at-the-edge
 
 Parts cut off from the rest that reach the edge of the data, where the network may go on outside it: {count} of {parts}.
@@ -3146,6 +3150,10 @@ no end lies on {to} without a corner there
 ## network-fix.not-a-duplicate
 
 {line} is not drawn twice with {to}, within {within} m all along, or is the longer of the two
+
+## network-fix.other-level
+
+{line} and {to} are on different levels, such as a bridge and the street below it
 
 ## network-fix.not-loose
 

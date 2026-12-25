@@ -647,10 +647,9 @@ def check(layers: MapLayers, ask) -> dict:
     two lines run that are one drawn twice (``beside``, in metres) and how many
     lines each of the first :data:`PARTS_TOLD` parts cut off from the rest has
     (``parts``); ``workspace``, the layer's when it is of one, finds it in the
-    map's document. ``aside``, for the summary alone, is there only where the
-    levels of the lines leave something out: how many of each
-    (``network_check.problems``), and the tags that tell those levels
-    (``tags``)."""
+    map's document. ``aside``, only where the levels of the lines leave
+    something out, is how much (``network_check.problems``), with the ``tags``
+    that tell those levels."""
     from utk_curio.sandbox.util import network_check
 
     kind, first = ask.get("kind"), ask.get("from", 1)

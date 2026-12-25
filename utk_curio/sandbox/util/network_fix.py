@@ -21,6 +21,9 @@ last digit, and every corner it does not touch keeps its digits.
   ``shorterThan``, the whole part cut off from the rest that ``line`` is in, or
   ``line`` alone when it is a dead end.
 
+Two lines on different levels meet only as the check says (``Network.away``): an
+end lands on the other's own end, and where one only passes the other no fix fits.
+
 Where a line is cut or gets a corner, the height there is its own. An end that
 moves onto another line takes that one's height, or keeps its own when the
 other has none.
@@ -425,7 +428,7 @@ class Mending:
         return bool(network_check._joined_within(network, np.array([end.at]), its, 2 * self.tolerance)[0])
 
     def _meet(self, one, other) -> bool:
-        """Whether the lines *one* and *other* lie on each other anywhere."""
+        """Whether the lines *one* and *other* meet anywhere (:func:`_touching`)."""
         return any(other_one in _touching(self.network, [at]) for at in one for other_one in other)
 
     def _tip(self, end, on, reach, but=()):

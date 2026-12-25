@@ -27,8 +27,6 @@ Two lines on different levels (:class:`Level`), as a bridge and the street below
 it, neither cross nor are one drawn twice. An end meets a line of another level
 at that line's own ends alone, or at a corner both hold at the end's very point
 (:meth:`Network.away`), so elsewhere it is neither short of that line nor on it.
-What a check of the same lines on one level would name, and this one does not,
-is counted (``aside`` in :func:`problems`).
 
 Lines are measured in the UTM zone of the area, as Spatial Join measures, for a
 degree is no length and a map's own metres stretch away from the equator. Two
@@ -66,8 +64,7 @@ MOST_STEPS = 3_000_000_000
 LEVEL_TAGS = ("layer", "level", "bridge", "tunnel")
 
 #: A number as those tags write it; what ``bridge`` and ``tunnel`` say of a line
-#: that is none, a passage through a building being on the level of the street;
-#: and the most floors a line is on.
+#: that is none, as a passage through a building; and the most floors one is on.
 _NUMBER = r"\s*([-+]?\d+(?:\.\d*)?)\s*"
 _IS_NONE = r"\s*(no?|none|nan|false|building_passage|[-+]?0+(\.0*)?)?\s*"
 _MOST_FLOORS = 200
@@ -137,10 +134,9 @@ class Level(NamedTuple):
 
     @classmethod
     def of(cls, layer, level, bridge, tunnel) -> "Level":
-        """The level the four tags say, each a text, empty for one a line does
-        not have. A *layer* that is no number is 0. *level* names several
-        floors as ``0;1`` and ``1-2``, and the ground when it names none, or
-        more than :data:`_MOST_FLOORS`."""
+        """The level the four tags say, each a text, empty for none. A *layer*
+        that is no number is 0. *level* names several floors as ``0;1`` and
+        ``1-2``, and the ground when none, or over :data:`_MOST_FLOORS`."""
         number, floors = re.fullmatch(_NUMBER, layer), set()
         for some in level.split(";"):
             ends = re.fullmatch(f"{_NUMBER}(?:-{_NUMBER})?", some)
@@ -263,8 +259,7 @@ class Network:
         return network
 
     def on_one_level(self, a, b):
-        """Whether each of the lines *a* and the one beside it in *b* are on
-        one level (:meth:`Level.is_one_with`)."""
+        """Whether each of the lines *a* and the one beside it in *b* are on one."""
         if self.level is None:
             return np.ones(len(a), dtype=bool)
         count = len(self._levels)
@@ -638,9 +633,8 @@ def _joined_within(network: Network, end, line, within: float):
 
 
 def _led_to(network: Network, at, lines, pieces, first):
-    """Which of *pieces*, each of the line beside it in *lines* and in the
-    circle beside it in *at*, the circles in order, the *first* ones lead to,
-    from one to another of a circle where their lines meet (:func:`_meet`)."""
+    """Which of *pieces* the *first* of them lead to, from one to another of the
+    same circle, by its number in *at*, where their *lines* meet (:func:`_meet`)."""
     a, b = _each(np.searchsorted(at, at), np.searchsorted(at, at, side="right"))
     meet = _meet(network, lines[a], lines[b], pieces[a], pieces[b])
     a, b, led, more = a[meet], b[meet], first.copy(), first
@@ -817,11 +811,10 @@ def _parts(network: Network, groups: _Groups, edge) -> list:
 
 
 def _where_they_would_meet(network: Network, lines, group, joined, tree) -> tuple:
-    """``(line, to, metres)``: the pairs of one of *lines*, the parts whose
-    nearest line is on another level, as a bridge above them, and one of
-    *joined*, which *tree* holds, that a part could be nearest to where the two
-    would meet: at an end of each, or, on one level, anywhere. None of a part
-    with no end, nor when there are too many to compare."""
+    """``(line, to, metres)``: each of *lines*, those of the parts whose nearest
+    line is on another level, with those of *joined*, which *tree* holds, that
+    the two could be nearest to where they would meet: at an end of each, or, on
+    one level, anywhere. None for a part with no end, or with too many near."""
     import shapely
 
     (a, b), gaps = shapely.STRtree(network.tips[joined]).query_nearest(
