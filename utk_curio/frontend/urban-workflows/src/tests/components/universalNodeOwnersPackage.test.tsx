@@ -99,7 +99,9 @@ jest.mock("../../hook/useNodeState", () => ({
 
 // Whose canvas it is. alice's opens her own dataflow; bob's and erin's open it
 // from its link (`viewerMode` "shared"), with their role in its room.
-const mockCanvas: { viewerMode: "owner" | "shared"; role: string } = { viewerMode: "owner", role: "owner" };
+const mockCanvas: { viewerMode: "owner" | "shared"; role: string | null; ownedByCurio: boolean } = {
+  viewerMode: "owner", role: "owner", ownedByCurio: false,
+};
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     signalNodeExecDone: mockDone,
@@ -109,6 +111,7 @@ jest.mock("../../providers/FlowProvider", () => ({
     isRunActive: false,
     projectId: "flood-check",
     viewerMode: mockCanvas.viewerMode,
+    ownedByCurio: mockCanvas.ownedByCurio,
   }),
 }));
 jest.mock("../../providers/CollaborationProvider", () => ({
@@ -235,9 +238,10 @@ async function open(
 
 /** Her node, on the canvas of *viewerMode* with *role* in the room; *data* is
  *  what it holds. */
-async function draw(viewerMode: "owner" | "shared", role: string, data: Record<string, unknown> = {}) {
-  mockCanvas.viewerMode = viewerMode;
-  mockCanvas.role = role;
+async function draw(
+  viewerMode: "owner" | "shared", role: string | null, data: Record<string, unknown> = {}, ownedByCurio = false,
+) {
+  Object.assign(mockCanvas, { viewerMode, role, ownedByCurio });
   let utils!: ReturnType<typeof render>;
   await act(async () => {
     utils = render(<UniversalNode data={{ nodeId: "n1", nodeType: DEPTH, input: "", ...data }} isConnectable />);
@@ -371,6 +375,17 @@ describe("a node alice saved as her package's, on a watcher's canvas", () => {
     });
     expect(mockSendCode).toHaveBeenCalledTimes(1);
     expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("one with an interface of its own has its Play once the tab is known to watch, on Curio's with no room to say so", async () => {
+    await open([], { fromItsLink: true });
+    const shown: boolean[] = [];
+    for (const [role, ownedByCurio] of [[null, false], ["watcher", false], [null, true]] as const) {
+      const { container } = await draw("shared", role, {}, ownedByCurio);
+      shown.push(play(container) !== null);
+      cleanup();
+    }
+    expect(shown).toEqual([false, true, true]);
   });
 
   test("a run says which package a node with an interface of its own needs, when it has no result", async () => {

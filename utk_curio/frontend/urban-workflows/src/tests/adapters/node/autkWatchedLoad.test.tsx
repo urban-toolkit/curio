@@ -8,8 +8,9 @@
  * the dataflow, the node's own type and the document, which the server
  * compiles itself: an unchanged loader is then answered with its stored
  * result, and a node of the owner's package below one that ran again is told
- * that nothing changed (backend link_package_nodes.py). On every other canvas
- * the request is what it was.
+ * that nothing changed (backend link_package_nodes.py). A hosted guest's
+ * request on one of Curio's dataflows says the same (`namesItsLoad`). On every
+ * other canvas the request is what it was.
  *
  * The real node behavior and interpreter; the server is a fake behind `fetch`.
  */
@@ -36,7 +37,7 @@ const FLOW = 'alices-flood';
 const WELLS = { data: [{ type: 'csv', csvFileUrl: 'data/wells.csv', outputTableName: 'wells' }] };
 /** The document as the editor hands it to a run, laid out as it was written. */
 const WRITTEN = JSON.stringify(WELLS, null, 2);
-const WATCHED: AutkBehaviorOptions = { dataflowId: FLOW, watched: true };
+const WATCHED: AutkBehaviorOptions = { dataflowId: FLOW, watched: true, namesItsLoad: true };
 
 let sent: any[] = [];
 const realFetch = global.fetch;
@@ -82,6 +83,12 @@ test('on a watched canvas it names the dataflow, its own type and its document, 
   }]);
 });
 
+test("so does a hosted guest's on one of Curio's dataflows", async () => {
+  await mount({ dataflowId: FLOW, namesItsLoad: true }).run(WRITTEN);
+
+  expect(sent).toEqual([{ ...AS_EVER, dataflowId: FLOW, nodeType: LOADER, loads: WRITTEN }]);
+});
+
 test('so does one wired to rows that no stored output holds, none of which it reads', async () => {
   const node = mount(WATCHED, { dataType: 'dataframe', data: { rain: [3] } });
 
@@ -110,7 +117,7 @@ test('what it loaded before the room named the tab a watcher is asked for again,
   const node = mount(options);
   await node.run(WRITTEN);
 
-  options.watched = true;
+  Object.assign(options, WATCHED);
   node.rerender();
   for (let time = 0; time < 2; time += 1) await node.run(WRITTEN);
 

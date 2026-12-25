@@ -571,16 +571,17 @@ def test_what_ben_computed_in_his_page_comes_with_the_copy_he_saves_when_it_is_u
 
 # -- The same bars on a dataflow of Curio's, as a hosted guest meets them --------
 
-def _curios_bars(backend: str) -> str:
-    """The id of a dataflow of Curio's that Curio's account ran on the server,
-    with no page, as the ones a deploy computes are."""
+def _ran_as_curio(backend: str, name: str, spec: dict) -> tuple[str, dict]:
+    """A dataflow of Curio's, *spec*, that Curio's account ran on the server,
+    with no page, as the ones a deploy computes are: its id, and each node's
+    output."""
     from utk_curio.backend.app.users.services import CURIO_USERNAME
 
     def post(path: str, token: str = "", **payload) -> dict:
         return api_json(f"{backend}{path}", token, method="POST", payload=payload)
 
     guest = post("/api/auth/signin/guest")["user"]["username"]
-    dataflow = post("/api/testing/stub-project", username=guest, name="Curio's bars", spec=_spec_of_bars())["id"]
+    dataflow = post("/api/testing/stub-project", username=guest, name=name, spec=spec)["id"]
     curio = post("/api/testing/stub-login", username=CURIO_USERNAME)["token"]
     run = post(f"/api/projects/{dataflow}/runs", curio)
     deadline = time.monotonic() + 120
@@ -589,7 +590,12 @@ def _curios_bars(backend: str) -> str:
         time.sleep(0.5)
         run = api_json(f"{backend}/api/runs/{run['id']}", curio, dataflow=dataflow)
     assert run["status"] == "succeeded", run
-    return dataflow
+    return dataflow, {step["nodeId"]: step["outputPath"] for step in run["steps"]}
+
+
+def _curios_bars(backend: str) -> str:
+    """The id of Curio's bars, which Curio's account ran."""
+    return _ran_as_curio(backend, "Curio's bars", _spec_of_bars())[0]
 
 
 def test_a_hosted_guests_run_all_uses_curios_results_and_makes_no_copy(

@@ -410,12 +410,16 @@ export type AutkBehaviorOptions = {
      */
     dataflowId?: string | null;
     /**
-     * Whether the tab only watches that dataflow, as its room says. The server
-     * is then told which document a node that only loads data loads
-     * (autkLayerMaterialize `LoadTold`), and rows a map makes again go on with
-     * no request (`RanStep`).
+     * Whether the tab only watches that dataflow (`surelyWatches`): rows a map
+     * makes again go on with no request (`RanStep`).
      */
     watched?: boolean;
+    /**
+     * Whether the server is told which document a node that only loads data
+     * loads (autkLayerMaterialize `LoadTold`), as a page whose runs are its own
+     * does: a watcher's, and a hosted guest's on one of Curio's dataflows.
+     */
+    namesItsLoad?: boolean;
 };
 
 export const useAutkGrammarBehavior = (
@@ -423,6 +427,7 @@ export const useAutkGrammarBehavior = (
     nodeState: UseNodeStateReturn,
     {
         marksNodeErrored = true, recordsProvenance = true, keepsView = false, onTagsKept, dataflowId, watched = false,
+        namesItsLoad = false,
     }: AutkBehaviorOptions = {},
 ): NodeBehaviorResult => {
     const toasts = useToastContext();
@@ -1801,10 +1806,10 @@ export const useAutkGrammarBehavior = (
                 const cacheKey = sectionInputs.length > 0
                     ? JSON.stringify([resolvedForBackend, loadOptions, executionInputRef(sentInput)])
                     : JSON.stringify([resolvedForBackend, loadOptions]);
-                // On a watched canvas, what a node that only loads data tells
-                // of its load. One made before the room named the tab a
+                // What a node that only loads data tells of its load
+                // (`namesItsLoad`). One made before the room named the tab a
                 // watcher told nothing, so it is asked for again.
-                const told = watched && dataflowId && classifyAutkSpec(spec) === 'data'
+                const told = namesItsLoad && dataflowId && classifyAutkSpec(spec) === 'data'
                     ? { dataflowId, nodeType: data.nodeType, document: specString }
                     : undefined;
 

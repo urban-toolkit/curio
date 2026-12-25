@@ -61,6 +61,17 @@ export function canvasRole(
   return canEditRole(collab.role) ? "editor" : "watcher";
 }
 
+/** Whether a tab is known to watch the open dataflow. Until its room names it a
+ *  watcher, another account's dataflow may be one the tab edits. One of Curio's
+ *  (*ownedByCurio*), whose room no account joins, is only ever watched. */
+export function surelyWatches(
+  viewerMode: "owner" | "shared" | undefined,
+  collab: { role?: RoomRole | null },
+  ownedByCurio: boolean,
+): boolean {
+  return viewerMode === "shared" && (ownedByCurio || collab.role === "watcher");
+}
+
 /** Whether a tab in the room sends its changes to the dataflow's doc: the
  *  rule `canvasRole` keeps for the canvas, on the room's role. The owner's
  *  tab and an editor's do; a watcher's never does. */

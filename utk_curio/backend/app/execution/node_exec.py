@@ -119,9 +119,10 @@ class NodeRun:
     # dataflow's owner has (``link_package_nodes.py``).
     ran_here: dict = field(default_factory=dict, repr=False, compare=False)
     # The document an Autark node that only loads data ran, when the page of
-    # someone who only has the dataflow's link compiled it to ``code``: that
-    # text is never the server's compiler's, by which the dataflow's results
-    # are told (:func:`as_compiled_here`). None for any other run.
+    # someone who only has the dataflow's link, or of a hosted guest, compiled
+    # it to ``code``: that text is never the server's compiler's, by which the
+    # dataflow's results are told (:func:`as_compiled_here`). None for any
+    # other run.
     loads: str | None = field(default=None, repr=False)
 
     @classmethod
@@ -1063,8 +1064,9 @@ def what_made(run: NodeRun, *, language: str) -> tuple[NodeRun, object]:
 def as_compiled_here(run: NodeRun) -> NodeRun:
     """*run* with the code the dataflow's own runs post of it: the document it
     loads (``NodeRun.loads``) as the server compiles it (``kept.step_call``),
-    or *run* itself when it names none. Only to look a result up: what runs is
-    the code the page posted. Raises ``AutkCompileError``."""
+    or *run* itself when it names none. To look a result up, and what a run
+    that is kept runs (:func:`_execute`): any other runs the code the page
+    posted. Raises ``AutkCompileError``."""
     from utk_curio.common.autk_data_compiler import compile_data_spec
 
     return run if run.loads is None else replace(run, code=compile_data_spec(run.loads))
@@ -1762,6 +1764,13 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
             'stdout': [], 'stderr': FOREIGN_WRAPPER_MESSAGE, 'input': input_ref,
             'output': {'path': '', 'dataType': 'str'},
         }, 200
+    if kept_run is not None and run.loads is not None:
+        # A hosted guest's load of a document they changed: kept under the
+        # page's text of it, it would open out of date.
+        from utk_curio.common.autk_data_compiler import AutkCompileError
+
+        with contextlib.suppress(AutkCompileError):
+            step = run = as_compiled_here(run)
     # What a run of an editor the owner invited reads from her store: her
     # packages, which its key holds (:func:`_step_key_of`).
     owners = owners_packages_for(user, run.dataflow_id)
