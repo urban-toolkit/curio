@@ -5,11 +5,10 @@ Scenarios live in projects, so the catalog has no storage of its own. A
 listing reads the project summaries, which carry each project's scenarios
 and the set each is in; a scenario's details read its project's spec for
 its parts (``domain/parts.py``), and the Data Catalog of the project's owner
-for the outputs the
-project saved. Editing a project changes its scenarios here; deleting it
-takes them away. A scenario of Curio's is dragged into one of the account's
-own projects as any is, with the outputs Curio saved, and none is dragged
-into one of Curio's.
+for the outputs the project saved. Editing a project changes its scenarios
+here; deleting it takes them away. A scenario of Curio's is dragged into one
+of the account's own projects as any is, with the outputs Curio saved, and
+none is dragged into one of Curio's.
 """
 from __future__ import annotations
 

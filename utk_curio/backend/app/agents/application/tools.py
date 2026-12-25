@@ -1552,9 +1552,9 @@ def _scenario_sources(sources: list[dict]) -> dict[tuple[str, str], dict]:
     neither the account's nor Curio's.
 
     Reads only the projects *sources* name, each once, as the signed-in
-    account's catalog lists them (``listed_project``). dataflow.read runs on every turn, so
-    with no source nothing is read, not even the request's account; with no
-    signed-in account no source is named."""
+    account's catalog lists them (``listed_project``). dataflow.read runs on
+    every turn, so with no source nothing is read, not even the request's
+    account; with no signed-in account no source is named."""
     if not sources:
         return {}
     user = _request_user()

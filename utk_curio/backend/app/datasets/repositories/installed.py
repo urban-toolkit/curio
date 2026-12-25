@@ -116,18 +116,18 @@ class InstalledDatasetRepository:
 
     def _dataflow_store(self, dataflow_id: str) -> tuple[Any, str]:
         """The dataflow *dataflow_id* and the key of the store that holds the
-        datasets it lists: its owner's, for its owner and for an
-        editor the owner invited. ``access.agents_role`` says which: it tells
-        the owner by account first, as the agents' routes do. For a hosted
-        guest, on a dataflow every guest opens as its own
+        datasets it lists: its owner's, for its owner and for an editor the
+        owner invited. ``access.agents_role`` says which: it tells the owner
+        by account first, as the agents' routes do. For a hosted guest, on a
+        dataflow every guest opens as its own
         (``visitor_copies.every_guest_opens``), one of Curio's among them, it
         is the guests' store, where opening it puts them
         (``projects.services.load_project``) and where the guest's own copy of
         it lists them. That copy, which its agents' tools name by its id and
         which has no row, is read as its own
-        (``visitor_copies.own_copy_source``), by the
-        request's sign-in alone. Anyone else is told the dataflow is not
-        found, but with :attr:`for_anyone`."""
+        (``visitor_copies.own_copy_source``), by the request's sign-in alone.
+        Anyone else is told the dataflow is not found, but with
+        :attr:`for_anyone`."""
         if self.user is None:
             raise DatasetCatalogError("Authorization required", 401)
         from utk_curio.backend.app.projects import access, visitor_copies

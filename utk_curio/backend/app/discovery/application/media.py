@@ -377,11 +377,10 @@ def _run_folder_candidates(service, kept: str):
     own folder, whoever's store the read is made for
     (``visitor_copies.reading_visitor``), then the account's, where the steps
     of a dashboard of its own derive for every visitor; never another
-    visitor's. Then, read through a
-    dataflow, in that of each account whose runs may have made its results
-    (``kept.members_keys``), whoever reads it: a folder's name is a secret
-    of its run (``media_dirs.kept_media_name``), which only the rows of its
-    results tell."""
+    visitor's. Then, read through a dataflow, in that of each account whose
+    runs may have made its results (``kept.members_keys``), whoever reads it:
+    a folder's name is a secret of its run (``media_dirs.kept_media_name``),
+    which only the rows of its results tell."""
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.runs import kept as kept_outputs
@@ -521,10 +520,10 @@ def _drawn_for(service, found: Located) -> str | None:
     (``exec_collections.read_account``): the account whose media folder holds
     it, for a file there (:attr:`Located.held`), as the runs that wrote it
     ran. In the shared guest account's, a file of its own runs' folders
-    (``kept/<name>/``), which the steps of an example's own dashboard derive
-    in, is read as that account; a file of a hosted guest's own folder, or a
-    collection's cached file, as the hosted guests' account. A source's file,
-    read in place or fetched, is read as the reader's (*service*'s
+    (``kept/<name>/``), which the steps of the dashboard of a dataflow it owns
+    derive in, is read as that account; a file of a hosted guest's own folder,
+    or a collection's cached file, as the hosted guests' account. A source's
+    file, read in place or fetched, is read as the reader's (*service*'s
     ``user_key``)."""
     from utk_curio.backend.app.discovery.application.exec_collections import read_account
     from utk_curio.sandbox.util.collections import KEPT_MEDIA

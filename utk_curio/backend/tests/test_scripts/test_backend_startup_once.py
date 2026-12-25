@@ -99,8 +99,8 @@ def start(monkeypatch, server_globals):
     for name, answer in STARTUP_WORK.items():
         monkeypatch.setattr(name, _record(done, name, answer))
     monkeypatch.setattr("utk_curio.backend.app.projects.services._user_dir_key", lambda user: "guest")
-    # The examples are put back with --with-examples, and the dev packages on
-    # a stack that is not production: both in scope.
+    # Curio's dataflows are put in place with --with-examples, and the dev
+    # packages on a stack that is not production: both in scope.
     monkeypatch.setattr(config, "CURIO_SEED_EXAMPLES", True)
     monkeypatch.setattr("utk_curio.backend.app._is_dev", lambda: True)
     monkeypatch.setattr("utk_curio.backend.thread_stacks.register", lambda: True)

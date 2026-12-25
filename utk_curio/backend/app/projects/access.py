@@ -83,11 +83,11 @@ def room_role(user, project) -> str:
 
     *user* is an account, or anything with its ``id`` and ``is_guest``. A
     hosted guest watches whatever it opens (``capabilities.is_hosted_guest``):
-    every visitor shares its account. It owns one
-    room alone, that of its own copy of a dataflow every guest opens, which
-    the room reads as a ``visitor_copies.Copy``: the guest's sign-in
-    (*user*'s ``sign_in``) names it (``visitor_copies.is_room_of``). Without
-    ``--deploy`` the shared guest is the one local user and owns its dataflows.
+    every visitor shares its account. It owns one room alone, that of its own
+    copy of a dataflow every guest opens, which the room reads as a
+    ``visitor_copies.Copy``: the guest's sign-in (*user*'s ``sign_in``) names
+    it (``visitor_copies.is_room_of``). Without ``--deploy`` the shared guest
+    is the one local user and owns its dataflows.
     """
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.users.capabilities import is_hosted_guest

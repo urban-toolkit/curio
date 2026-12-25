@@ -760,12 +760,12 @@ def own_copy_id(user, project, *, sign_in: Optional[str] = None) -> Optional[str
     """The id of the own copy of *project*, a dataflow every guest opens
     (:func:`every_guest_opens`), of the hosted guest signed in as *sign_in*,
     else the request's: made or not yet (:func:`copy_id`), and nothing is made
-    here. It is the id
-    the guest's canvas of *project* names in its requests and its room's
-    socket once its load answers with it (``projects/routes.py``,
-    ``src/utils/requestHeaders.ts``), and its dashboard of *project* once its
-    data or its load does (:func:`dashboard_copy_id`), and the room the
-    guest's tab joins (:func:`room_for`): in a start of several backend
+    here. It is the id the guest's canvas of *project* names in its requests
+    and its room's socket once its load answers with it
+    (``projects/routes.py``, ``src/utils/requestHeaders.ts``), and its
+    dashboard of *project* once its data or its load does
+    (:func:`dashboard_copy_id`), and the room the guest's tab joins
+    (:func:`room_for`): in a start of several backend
     processes the copy belongs to the process its own id names
     (``collaboration/owner_guard.py``), which keeps its room, its doc, its
     plays, its agents and its dashboard's viewer runs. ``None`` for anyone

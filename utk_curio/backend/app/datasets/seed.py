@@ -211,9 +211,9 @@ def ensure_dataflow_datasets_installed(user_key: str, spec: dict | None) -> list
     Called from ``load_project``, which is where a real authenticated user first
     touches the dataset system: the startup seeder only ever covers Curio's own
     account, so without this an owner opening a copy of an example, or a hosted
-    guest opening one of Curio's, finds an empty
-    store and the Data palette renders ``dirName``-titled placeholder rows with a
-    wrong ``csv`` chip and no counts. Same hook, and the same reason, as
+    guest opening one of Curio's, finds an empty store and the Data palette
+    renders ``dirName``-titled placeholder rows with a wrong ``csv`` chip and no
+    counts. Same hook, and the same reason, as
     ``packages/services.py::ensure_user_packages_initialized``. A hosted guest's
     copy made before they open the dataflow asks too
     (``projects/visitor_copies.py``).

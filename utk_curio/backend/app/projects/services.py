@@ -1928,9 +1928,9 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     outputs, or, with *last_results*, each node's last result
     (:func:`_left_with`). A hosted guest opens a dataflow every guest opens,
     Curio's, as their own (:func:`_opened_as_own`): once they have a copy of it
-    (``visitor_copies.py``), that copy, with the
-    results their plays kept on it. It opens its own new dataflow too
-    (:func:`_load_kept`); another visitor's is not found.
+    (``visitor_copies.py``), that copy, with the results their plays kept on
+    it. They open their own new dataflow too (:func:`_load_kept`); another
+    visitor's is not found.
 
     ``copy_id`` is, for a hosted guest on a dataflow every guest opens, the id
     of the guest's own copy of it, made or not yet, which nothing here makes
@@ -1958,9 +1958,9 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     ensure_user_packages_initialized(reader_key)
     # Same argument for datasets: a user opening a copy of an example needs the
     # datasets its ``dataflow.datasets`` refs name copied into their own store,
-    # or the Data
-    # palette renders dirName-titled placeholders instead of real rows. Scoped to
-    # this spec's refs, so opening a project never copies data it does not use.
+    # or the Data palette renders dirName-titled placeholders instead of real
+    # rows. Scoped to this spec's refs, so opening a project never copies data it
+    # does not use.
     # Before the outputs are restored: one a node reads from such a dataset is
     # restored from it. One whose files could not be copied is left out, and
     # the answer says why (``files_not_copied``), as a copy's does.

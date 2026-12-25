@@ -180,10 +180,10 @@ def test_a_read_that_finds_the_file_written_since_the_log_takes_the_files_change
 # ---------------------------------------------------------------------------
 
 def test_a_process_that_does_not_own_a_dataflow_writes_its_create_and_keeps_no_doc(doc_app, monkeypatch, caplog):
-    """Signup seeds each account's examples in one process, for every
-    process's dataflows: a create there writes the dataflow's files and keeps
-    no doc, so its owner builds the doc when it first opens it. It is logged
-    and counted."""
+    """A create's request can reach another process than the one its new
+    dataflow is for: a create there writes the dataflow's files and keeps no
+    doc, so its owner builds the doc when it first opens it. It is logged and
+    counted."""
     from utk_curio.backend.app.collaboration import dataflow_docs as docs
     from utk_curio.backend.app.projects import storage
 

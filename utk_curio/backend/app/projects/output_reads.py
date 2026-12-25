@@ -60,16 +60,15 @@ def output_read(user, project_id: str, file_name: str, *, sign_in: Optional[str]
     under the kept session that made it when a run of the dataflow kept it,
     whoever ran it (``kept.dataflow_entry``; a hosted guest's plays keep on
     their own copy of it, ``visitor_copies.py``, which is asked first), else
-    under *sign_in*, with
-    the file of the saved output it names. A result of the dataflow, one of
-    these two, is read as the run that made it read: for its account, the
-    dataflow's owner's for a saved one, so whoever opens the dataflow sees
-    what it rests on, as a VRT rests on other files, and no more than that
-    account opens; one kept on a hosted guest's copy, for the guests' account,
-    whoever owns the dataflow it copies. What else the person's own runs made opens none of the
-    owner's files, but an editor's. A hosted guest's own new dataflow has no
-    saved output, and its plays keep theirs on it. Raises ``NotFoundError``
-    for a dataflow that is not there."""
+    under *sign_in*, with the file of the saved output it names. A result of
+    the dataflow, one of these two, is read as the run that made it read: for
+    its account, the dataflow's owner's for a saved one, so whoever opens the
+    dataflow sees what it rests on, as a VRT rests on other files, and no more
+    than that account opens; one kept on a hosted guest's copy, for the
+    guests' account, whoever owns the dataflow it copies. What else the
+    person's own runs made opens none of the owner's files, but an editor's. A
+    hosted guest's own new dataflow has no saved output, and its plays keep
+    theirs on it. Raises ``NotFoundError`` for a dataflow that is not there."""
     from utk_curio.backend.app.execution.node_exec import library_keys_of, owners_packages_for
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
@@ -171,12 +170,11 @@ class ShownTo:
     """What the dataflow shows one person, as their canvas opens it
     (``runs/reopen.py``): the *owner* whose store its results are keyed
     from, *dataflow*, the dataflow its stored outputs are read on, *planned*,
-    the one whose packages a run of it takes, *saved*,
-    its saved outputs, and *terms*, what ``last_results`` takes of the
-    person: who they are to its results and, for a hosted guest, their copy,
-    which keeps their plays' results. For such a copy *owner* is the guests'
-    account and *planned* the copy itself; its outputs are read on the
-    dataflow it copies."""
+    the one whose packages a run of it takes, *saved*, its saved outputs, and
+    *terms*, what ``last_results`` takes of the person: who they are to its
+    results and, for a hosted guest, their copy, which keeps their plays'
+    results. For such a copy *owner* is the guests' account and *planned* the
+    copy itself; its outputs are read on the dataflow it copies."""
 
     owner: object
     dataflow: str
@@ -190,10 +188,10 @@ def shown_to(user, user_key: str, project_id: str) -> ShownTo:
     (:class:`ShownTo`): each node's last result, whoever ran it, else its
     saved output, and with no *user* those everyone sees. A hosted guest's
     copy, which has no dataflow row, is read on the dataflow it copies, whose
-    saved outputs are in its owner's store. Raises
-    ``NotFoundError`` for a dataflow that is not there. ``node.output.read``,
-    ``node.check`` and ``dataflow.try`` ask it, the one rule for the results
-    an agent's reads and tries start from."""
+    saved outputs are in its owner's store. Raises ``NotFoundError`` for a
+    dataflow that is not there. ``node.output.read``, ``node.check`` and
+    ``dataflow.try`` ask it, the one rule for the results an agent's reads and
+    tries start from."""
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.extensions import db

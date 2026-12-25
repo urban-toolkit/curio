@@ -74,11 +74,11 @@ def listed_project(user, project_id: str) -> tuple[Any, dict, bool]:
 
 def owned_project(user, project_id: str) -> tuple[Any, dict, bool]:
     """``(row, spec, is_example)`` for one of the projects the account opens
-    as its own (``projects.services._opened_as_own``): for a
-    hosted guest, the spec of its own copy of it, once it has one
-    (``projects/visitor_copies.py``), and its own new dataflow, read as a
-    row. Another account's project, another guest's new dataflow, or one
-    whose spec is gone, is not found."""
+    as its own (``projects.services._opened_as_own``): for a hosted guest, the
+    spec of its own copy of it, once it has one
+    (``projects/visitor_copies.py``), and its own new dataflow, read as a row.
+    Another account's project, another guest's new dataflow, or one whose spec
+    is gone, is not found."""
     from utk_curio.backend.app.projects import repositories, storage, visitor_copies
     from utk_curio.backend.app.projects.services import _opened_as_own, _user_dir_key
 
@@ -199,9 +199,9 @@ def copy_outputs(
 ) -> CopiedOutputs:
     """Copy the saved output of each ``(source, node)`` pair's *source* in
     *project*, *user*'s own or one of Curio's, whose spec is *spec*, to *node*
-    in *user*'s *target_id*, and record
-    each copy as its node's saved output in *target_id*, so the target's
-    canvas reads it in place before any save (``storage.saved_output_file``).
+    in *user*'s *target_id*, and record each copy as its node's saved output in
+    *target_id*, so the target's canvas reads it in place before any save
+    (``storage.saved_output_file``).
 
     A save writes the outputs it sends under its project's spec lock. So each
     project is read or written under its own lock, one lock at a time (#941):

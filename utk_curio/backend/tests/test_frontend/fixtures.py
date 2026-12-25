@@ -74,6 +74,8 @@ _SQLA_MUTABLE_TABLES = (
     "exec_cache_entry",
     "dataflow_run_step",
     "dataflow_run",
+    # What a test's runs kept on one of Curio's dataflows, which stay.
+    "kept_step_output",
     "project_editor",
     "project",
     "auth_attempt",

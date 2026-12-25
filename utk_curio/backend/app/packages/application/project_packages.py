@@ -364,11 +364,11 @@ def uninstall_from_project(
     canvas and lockfile are read: *project_id* in the caller's store, or for a
     hosted guest their own copy of it, once there is one, else the dataflow in
     its owner's (``routes/common.project_read``). *lands_on*, given
-    *project_id*, names the dataflow whose lockfile the
-    removal writes, asked once the removal is allowed and changes the
-    lockfile, as :func:`install_to_project` asks it. Without *prunes* the
-    store and its defaults stay as they are: a hosted guest's store is every
-    guest's (``routes/common.prunes_the_store``).
+    *project_id*, names the dataflow whose lockfile the removal writes, asked
+    once the removal is allowed and changes the lockfile, as
+    :func:`install_to_project` asks it. Without *prunes* the store and its
+    defaults stay as they are: a hosted guest's store is every guest's
+    (``routes/common.prunes_the_store``).
 
     Returns ``{"packages": [...], "pruned": [...], "removedFromDefaults": [...]}``.
     """

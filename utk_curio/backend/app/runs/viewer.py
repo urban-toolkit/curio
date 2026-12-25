@@ -42,7 +42,7 @@ their own copy's once they have one (``projects/visitor_copies.py``,
 ``dashboard_copy``): a run of it plans the copy, the dataflow's saved outputs
 standing in only for the nodes the copy makes as the dataflow does
 (:func:`made_as_saved`); its steps run in the store of the guests' account,
-which the copy is, and never in that of the dataflow it copies, whose owner
+which owns the copy, and never as the owner of the dataflow it copies, who
 wrote none of the guest's code; they read the guest's own datasets, as the
 guest's plays do, the request's sign-in served on their threads, and run as
 hosted guests' runs do (``exec_collections.visitors_run``); and what it

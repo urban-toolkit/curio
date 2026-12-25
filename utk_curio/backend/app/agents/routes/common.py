@@ -74,17 +74,15 @@ def _dataflow(project_id: str, *, make: bool = True) -> Dataflow:
     """The dataflow *project_id* names, for the request's account to drive
     its agents: its owner, or an editor the owner invited
     (``access.agents_role``), and a hosted guest on a dataflow every guest
-    opens, one of Curio's (``visitor_copies.every_guest_opens``).
-    Anyone else is refused with a 403, a hosted guest on another account's
-    dataflow among them, and a dataflow that does not exist is not found. A
-    hosted guest's agents work on its own copy of the dataflow, the guests'
-    account's, made when
-    *make* and there is none: a route that writes makes it, and is refused
-    where it cannot be made; one that only
-    reads does not, and reads the dataflow itself, which it may not write
-    (:attr:`Dataflow.writable`). A hosted guest's own new dataflow, which has
-    no row, is its own (``visitor_copies.own_new``), and not found for anyone
-    else."""
+    opens, one of Curio's (``visitor_copies.every_guest_opens``). Anyone else
+    is refused with a 403, a hosted guest on another account's dataflow among
+    them, and a dataflow that does not exist is not found. A hosted guest's
+    agents work on its own copy of the dataflow, the guests' account's, made
+    when *make* and there is none: a route that writes makes it, and is
+    refused where it cannot be made; one that only reads does not, and reads
+    the dataflow itself, which it may not write (:attr:`Dataflow.writable`). A
+    hosted guest's own new dataflow, which has no row, is its own
+    (``visitor_copies.own_new``), and not found for anyone else."""
     project = db.session.get(Project, project_id)
     if project is None:
         project = visitor_copies.own_new(g.user, project_id)
