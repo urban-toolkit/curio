@@ -28,15 +28,15 @@ nothing for its tiles.
   its own page, and reads what the first one read. The saved day brings the
   saved results back with no run. Another account opens the dataflow's link
   and sees the owner's results, read-only.
-* The link dev serves works on this deployment too. The shared guest's copy of
-  a shipped dataflow (``projects/seed.py``) has an id made from the example's
-  file name, the same on every deployment. Opened at that link, a dashboard no
-  one ran fills its tiles through a run, the year's GPU steps among them, and
-  another day draws them again, the year's too since that copy saves
-  nothing, making again only the day's sun steps among the steps before the
-  GPU steps. While the run goes, the maps, the plots and the table say they
-  are computing. In a browser with no WebGPU, they say which step could not
-  run.
+* The link dev serves works on this deployment too. A shipped dataflow, which
+  Curio's own account owns (``projects/seed.py``), has an id made from the
+  example's file name, the same on every deployment. Opened at that link, a
+  dashboard no one ran fills its tiles through a run, the year's GPU steps
+  among them, and another day draws them again, the year's too since the
+  shipped dataflow saves nothing, making again only the day's sun steps among
+  the steps before the GPU steps. While the run goes, the maps, the plots and
+  the table say they are computing. In a browser with no WebGPU, they say
+  which step could not run.
 * A visitor in a private window goes through the four days. The page is served
   as dev serves it, DuckDB's module compressed on the fly with no length, and
   the browser's cache is the in-memory one a private window has: the three
@@ -145,13 +145,13 @@ STEM = "crown-heights-dashboard"
 #: share their titles.
 NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, f"https://curio.dev/examples/{NAME}")
 
-#: The namespace of the ids the shared guest's copies of the shipped dataflows
-#: get (``_EXAMPLES_NAMESPACE`` in ``projects/seed.py``), written out here: a
+#: The namespace of the ids the shipped dataflows get in Curio's own account
+#: (``_EXAMPLES_NAMESPACE`` in ``projects/seed.py``), written out here: a
 #: shared link is made with it, so a change to it breaks every link already
 #: shared and must fail this test.
 SHIPPED_IDS = uuid.UUID("a3f1c0d4-1111-4b8e-9a6e-c0ff33ee5eed")
-#: The id in the link to the shipped copy of the example: the same on dev, on
-#: any other deployment and here.
+#: The id in the link to the shipped example: the same on dev, on any other
+#: deployment and here.
 LINK_ID = str(uuid.uuid5(SHIPPED_IDS, "dataflows/crown-heights-1550-bedford-shadow"))
 
 #: The example's nodes, by builder key, with the title each one's header shows.
@@ -201,7 +201,7 @@ LABELS = {
 PAGE_STEPS = ("base-sun-rays", "base-block-rays", "sun-rays", "block-rays")
 #: Each scenario's compute step over the year's days, which no day reaches: a
 #: run makes it only where the dashboard saved nothing for the tiles it feeds,
-#: as on the shipped copy, on open and on each day.
+#: as on the shipped dataflow, on open and on each day.
 YEAR_STEPS = ("base-year-rays", "year-rays")
 #: What the server makes before the page's steps that the day does not reach:
 #: the loads, the Map Editor's edits, the maps' extent, the open-ground grid,
@@ -936,16 +936,15 @@ def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_to
 ):
     ids = _ids()
     colors = _colors()
-    # No one ran the shipped copy, so its run on open makes the year too.
+    # No one ran the shipped dataflow, so its run on open makes the year too.
     open_steps = sorted(ids[key] for key in (*PAGE_STEPS, *YEAR_STEPS))
 
-    # The shared guest's copy, seeded as dev seeds it: by the first listing
-    # since the start (here, since the last test emptied the database).
+    # Curio's own, put in place as the stack started, as a hosted guest who
+    # changed nothing of it reads it.
     guest = api_json(f"{current_server}/api/auth/signin/guest", "", method="POST", payload={})["token"]
-    api_json(f"{current_server}/api/projects", guest)
-    copy = api_json(f"{current_server}/api/projects/{LINK_ID}", guest)
-    assert copy["spec"]["dataflow"]["name"] == NAME, copy["spec"]["dataflow"].get("name")
-    assert not copy["outputs"], "the shipped copy has saved outputs, which no one ran"
+    before = api_json(f"{current_server}/api/projects/{LINK_ID}", guest)
+    assert before["spec"]["dataflow"]["name"] == NAME, before["spec"]["dataflow"].get("name")
+    assert not before["outputs"], "the shipped dataflow has saved outputs, which no one ran"
     hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
 
     visitor = _Visitor(browser, current_server)
@@ -1017,8 +1016,8 @@ def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_to
         assert len(_runs_started(visitor.asked)) == 4, (
             "a day started other than one run and its sequel" + visitor.story()
         )
-        # This copy saves nothing, so a day's run makes every tile's steps
-        # again, the year's among them.
+        # The shipped dataflow saves nothing, so a day's run makes every tile's
+        # steps again, the year's among them.
         assert _page_steps(visitor.asked) == sorted(open_steps * 2), (
             "the page did not run each of the six GPU steps once for the day" + visitor.story()
         )
@@ -1086,8 +1085,8 @@ def test_the_crown_heights_dashboard_link_dev_shares_works_on_this_deployment_to
         blind.close()
 
     after = api_json(f"{current_server}/api/projects/{LINK_ID}", guest)
-    assert after["spec"] == copy["spec"], "a visitor's run changed the shipped copy"
-    assert not after["outputs"], "a visitor's run saved outputs to the shipped copy"
+    assert after["spec"] == before["spec"], "a visitor's run changed the shipped dataflow"
+    assert not after["outputs"], "a visitor's run saved outputs to the shipped dataflow"
 
 
 #: Headers that belong to one connection, which a proxy does not pass on.
@@ -1157,7 +1156,7 @@ class _CompressingProxy:
 def test_a_visitor_in_a_private_window_goes_through_the_four_days(
     app_frontend: "FrontendPage", current_server, browser, monkeypatch, request,
 ):
-    """The shipped copy's dashboard as dev serves it, in a browser context
+    """The shipped example's dashboard as dev serves it, in a browser context
     with no routes, so its HTTP cache works, in memory, as a private window's
     (the other visits here route the page's requests, which turns the cache
     off). It opens on the winter solstice with its three maps drawn, which
@@ -1173,9 +1172,6 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
     stays on."""
     ids = _ids()
     colors = _colors()
-    # The shared guest's copy, seeded as dev seeds it (see the test above).
-    guest = api_json(f"{current_server}/api/auth/signin/guest", "", method="POST", payload={})["token"]
-    api_json(f"{current_server}/api/projects", guest)
     hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
 
     with _CompressingProxy(hosted) as proxied:
@@ -1231,8 +1227,8 @@ def test_a_visitor_in_a_private_window_goes_through_the_four_days(
                 _plot_redrew(page, ids["plot"], plot, colors)
                 # What the day's runs made of it, or, for the day the page
                 # opened on, what the run on open made if the day needed no
-                # run. This copy saves nothing, so a day's run makes the
-                # year's tiles again too: they must read as before.
+                # run. The shipped dataflow saves nothing, so a day's run makes
+                # the year's tiles again too: they must read as before.
                 made = _ran(starts[read:])
                 read = len(starts)
                 if not made:
@@ -1315,9 +1311,6 @@ def test_a_visitor_whose_gpu_process_starts_late_still_sees_what_the_run_made(
     after the switch."""
     ids = _ids()
     colors = _colors()
-    # The shared guest's copy, seeded as dev seeds it (see the link test).
-    guest = api_json(f"{current_server}/api/auth/signin/guest", "", method="POST", payload={})["token"]
-    api_json(f"{current_server}/api/projects", guest)
     hosted = _serve_hosted(app_frontend, current_server, monkeypatch)
 
     with _CompressingProxy(hosted) as proxied:

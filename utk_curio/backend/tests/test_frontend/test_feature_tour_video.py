@@ -67,7 +67,6 @@ import math
 import os
 import re
 import sys
-import time
 import traceback
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -108,6 +107,7 @@ from .utils import (
     mark_point,
     node_locator,
     open_tools_palette,
+    own_copy_of_a_shipped_dataflow,
     play_node,
     run_node_and_wait,
     save_dataflow,
@@ -2066,7 +2066,7 @@ def scene_catalogs(ctx: Ctx) -> None:
 # ---------------------------------------------------------------------------
 #
 # Each of these scenes runs only when CURIO_TOUR_SCENES names it, and works on
-# the account's copies of shipped dataflows, so the stack must be started with
+# a copy of a shipped dataflow in the account, so the stack must be started with
 # the examples (pytest --with-examples), which also installs the SCOUT packages.
 
 # Example 06: three scenarios over one loader and its Data Pool.
@@ -2120,21 +2120,9 @@ def _session_token(page) -> str:
 
 
 def _account_project(ctx: Ctx, name: str) -> str:
-    """The id of the account's copy of a shipped dataflow. The first listing
-    seeds the copies, and a listing soon after can still lack some of them, so
-    it is asked again until the copy is there."""
-    deadline = time.monotonic() + 180
-    while True:
-        listed = api_json(f"{ctx.backend}/api/projects", _session_token(ctx.page), timeout=120)
-        found = [p["id"] for p in listed if p.get("name") == name]
-        if found or time.monotonic() > deadline:
-            break
-        ctx.page.wait_for_timeout(3000)
-    assert found, (
-        f"the account has no {name!r}; start the stack with the examples "
-        f"(pytest --with-examples): {sorted(p.get('name') or '' for p in listed)}"
-    )
-    return found[0]
+    """The id of the account's copy of the shipped dataflow *name*, made when
+    it has none, under that name."""
+    return own_copy_of_a_shipped_dataflow(ctx.backend, _session_token(ctx.page), name)
 
 
 def _empty_project(ctx: Ctx, name: str) -> str:

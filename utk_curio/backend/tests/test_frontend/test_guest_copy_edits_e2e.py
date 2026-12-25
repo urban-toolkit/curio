@@ -1,15 +1,15 @@
 """Playwright E2E: a hosted guest's edits on an example are kept in its own copy.
 
 On a Curio started with ``--deploy`` every visitor signs in to the one shared
-guest account, which owns the examples. A visitor's canvas of an example is
-bound to its own copy's doc: what it types is kept for that visit, survives a
-reload, reaches its agents, and never reaches another visitor. The example
-here is a dataflow the shared guest account owns, as a shipped one is, and
+guest account, and Curio's own account owns the examples. A visitor's canvas
+of an example is bound to its own copy's doc: what it types is kept for that
+visit, survives a reload, reaches its agents, and never reaches another
+visitor. The example here is a dataflow of Curio's, as a shipped one is, and
 the language model is scripted.
 
 On a stack without sign-in (CI's test-isolated job) the shared guest is the
-one local user, which owns that dataflow: no copy is made, and its edit is the
-dataflow's own, which every tab opens.
+one local user, and the dataflow is its own: no copy is made, and its edit is
+the dataflow's own, which every tab opens.
 """
 
 from __future__ import annotations
@@ -69,9 +69,9 @@ def _spec() -> dict:
 
 
 def _example(backend: str, hosted: bool) -> tuple[str, str]:
-    """A dataflow the shared guest account owns, as every shipped example is,
-    and the token of the sign-in that asked for it: a hosted guest's with
-    sign-in, the local guest's without."""
+    """A dataflow, and the token of the sign-in that asked for it: with
+    sign-in one of Curio's, as every shipped example is, and a hosted guest's
+    token; without, the local guest's own, and its token."""
     route = "signin/guest" if hosted else "signin/auto-guest"
     signed_in = api_json(f"{backend}/api/auth/{route}", "", method="POST", payload={})
     example = api_json(

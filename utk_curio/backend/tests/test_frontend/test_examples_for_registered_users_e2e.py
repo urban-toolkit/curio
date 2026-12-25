@@ -1,29 +1,23 @@
 """Playwright E2E: a signed-up account's gallery lists the example dataflows (#200).
 
-The examples were seeded to exactly one user - the shared guest - and project
-listing is a plain owner filter, so under ``--deploy`` every account signed in to
-an empty gallery. ``--deploy`` carried the identical defect.
-
-The reason nothing caught it is visible in ``fixtures.py``: the harness launched
-with ``--deploy`` but never ``--with-examples``, so the one configuration where
-the gallery is empty was the one configuration never exercised. This module
-turns the flag on (``--with-examples``) and walks the reporter's path -
-create an account, land on /projects, read what is there.
+The examples are Curio's own account's: a start with ``--with-examples`` puts
+them in place once, and every account's gallery lists them beside its own
+dataflows. This module walks the reporter's path on a stack started so: create
+an account, land on /projects, read what is there.
 
 Cheaper coverage that already exists, and what this adds on top of it:
 
 * ``tests/test_projects/test_example_seed_for_registered_users.py`` covers the
-  seeding itself, both landmines (the global primary key, the destructive
-  prune), idempotence and the marker that stops a deleted example coming back.
+  one set itself: who owns it, what a second start puts back, and what an
+  account's own copy keeps.
 * ``tests/test_projects/test_routes.py`` covers ``GET /api/projects`` answering
   with the examples for a registered user's token.
 * ``test_scripts/test_launcher_env.py`` pins ``--deploy --with-examples`` to the
   two env vars.
 
-None of those boot a browser against a real ``curio.py start``, which is where
-the defect actually lived: seeding at startup, an account created afterwards,
-and a listing filtered by owner are three separate pieces that were each
-individually correct.
+None of those boot a browser against a real ``curio.py start``: the examples
+put in place as it starts, an account created afterwards, and what its gallery
+lists are three separate pieces.
 """
 from __future__ import annotations
 
@@ -34,6 +28,7 @@ import pytest
 from playwright.sync_api import expect
 
 from .utils import (
+    api_json,
     save_workflow_test_screenshot,
     signup_e2e_user,
     wait_for_projects_page,
@@ -88,15 +83,14 @@ def test_a_new_account_lands_on_a_gallery_of_examples(
     )
 
 
-def test_each_account_gets_its_own_copy(
-    app_frontend: "FrontendPage", frontend_server: str, page, browser
+def test_a_new_account_gets_no_copy_of_its_own(
+    app_frontend: "FrontendPage", frontend_server: str, current_server: str, page, browser
 ):
-    """Two accounts, two disjoint sets of project ids.
+    """Two accounts, one set of dataflows, and each of them is Curio's.
 
-    ``Project.id`` is a global primary key and the example ids were derived
-    from the filename alone, so the second account's seed collided on insert -
-    an IntegrityError swallowed by a broad ``except`` into a silent zero-seed.
-    Reading the ids from two browsers is what makes the collision visible.
+    Their galleries show the same ids, as two browsers read them, and the
+    listing names Curio as the owner of every one: signing up copied nothing
+    into either account.
     """
 
     def ids_for_a_new_account(target_page) -> set[str]:
@@ -108,11 +102,19 @@ def test_each_account_gets_its_own_copy(
         target_page.get_by_text(EXPECTED_EXAMPLES[0], exact=True).first.wait_for(
             state="visible", timeout=30000
         )
-        return set(
+        shown = set(
             target_page.locator("[data-project-id]").evaluate_all(
                 "els => els.map(e => e.getAttribute('data-project-id'))"
             )
         )
+        token = next(c["value"] for c in target_page.context.cookies() if c["name"] == "session_token")
+        listed = api_json(f"{current_server}/api/projects", token)
+        assert {row["owner"] for row in listed} == {"curio"}, (
+            f"the new account {username} owns dataflows it never made: "
+            f"{sorted(row['name'] for row in listed if row['owner'] != 'curio')}"
+        )
+        assert shown == {row["id"] for row in listed}
+        return shown
 
     first = ids_for_a_new_account(page)
 
@@ -130,28 +132,22 @@ def test_each_account_gets_its_own_copy(
 
     assert first, "the first account's gallery was empty"
     assert second, "the second account's gallery was empty"
-    assert first.isdisjoint(second), (
-        "both accounts were served the same project ids, so they are sharing "
-        f"one set of rows rather than owning a copy each: {sorted(first & second)}"
+    assert first == second, (
+        "the two accounts' galleries differ, so one holds dataflows of its own "
+        f"or lacks one of Curio's: {sorted(first ^ second)}"
     )
 
 
 def test_a_seeded_example_offers_no_way_to_delete_it(
     app_frontend: "FrontendPage", frontend_server: str, page
 ):
-    """What Curio seeded is the account's to use, not to remove.
-
-    The Data Catalog has hidden Delete for anything that came from the shared
-    catalog for a while; dataflows had no equivalent, so every example card
-    offered it. #270 is what made that dangerous rather than untidy: keying the
-    seeding marker to the account means a deleted example is never seeded
-    again, and nothing in the product restores one.
+    """What Curio owns is every account's to use, and nobody's to remove.
 
     Both surfaces are checked here because they render from one list
     (``projectActions``) and the point is that neither can disagree with it. The
     unit tests cover that list and the server's refusal; what only a browser can
-    show is that ``is_example`` survives the trip from the seeder through
-    ``GET /api/projects`` to the card.
+    show is that ``owner`` survives the trip from the set a start put in place
+    through ``GET /api/projects`` to the card.
     """
 
     username = f"exdel_{uuid.uuid4().hex[:10]}"

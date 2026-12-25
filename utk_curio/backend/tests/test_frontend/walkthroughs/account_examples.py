@@ -1,4 +1,4 @@
-"""The scene on the example dataflows a new account is given."""
+"""The scene on the example dataflows a new account's gallery lists."""
 from __future__ import annotations
 
 import uuid
@@ -28,11 +28,9 @@ EXAMPLE_TITLES = [
     refs=[200],
     title="A new account arrives to a gallery of examples",
     premise="Create an account and read what is waiting on the projects page.",
-    note="The examples were seeded to exactly one user - the shared guest - "
-         "and project listing is a plain owner filter, so under `--deploy` every "
-         "account signed in to an empty gallery; `--deploy` carried the same "
-         "defect. Each account now gets its own copies, seeded at sign-up and "
-         "back-filled on first listing for anyone who registered earlier.",
+    note="The examples are Curio's own account's, one set that a start puts in "
+         "place, and every account's gallery lists them beside its own "
+         "dataflows.",
     tests=["tests/test_projects/test_example_seed_for_registered_users.py",
            "tests/test_projects/test_routes.py",
            "test_frontend/test_examples_for_registered_users_e2e.py"],
@@ -60,12 +58,9 @@ def examples_are_seeded_for_a_new_account(ctx: Ctx) -> None:
     wait_for_projects_page(page, timeout=30000)
     ctx.beat(900)
 
-    # Wait for each title rather than counting once. Seeding eleven dataflows
-    # and their datasets happens on the signup request, and the gallery fetches
-    # them after the route renders, so a bare `count()` a beat later is a race
-    # the scene loses on a cold store - it read zero while the seed was still
-    # landing. The sibling e2e (`test_examples_for_registered_users_e2e`) has
-    # always waited; this scene was the one asserting on a snapshot in time.
+    # Wait for each title rather than counting once: the gallery fetches its
+    # list after the route renders, so a bare `count()` a beat later is a race.
+    # The sibling e2e (`test_examples_for_registered_users_e2e`) waits too.
     missing = []
     for title in EXAMPLE_TITLES:
         try:
@@ -86,6 +81,6 @@ def examples_are_seeded_for_a_new_account(ctx: Ctx) -> None:
     for title in EXAMPLE_TITLES:
         ctx.focus(page.get_by_text(title, exact=True).first, hold=900)
 
-    ctx.say("The example dataflows, owned by this account",
-            "Not the guest's copies - this account's own, ready to open.")
+    ctx.say("The example dataflows, which Curio owns",
+            "One set, in every account's gallery, ready to open.")
     ctx.capture("examples-gallery")
