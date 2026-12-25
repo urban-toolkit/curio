@@ -469,8 +469,9 @@ def test_a_visitor_of_a_saved_copy_sees_the_raster_their_page_has_made_again(
     app_frontend: "FrontendPage", current_server: str, page, browser, monkeypatch,
 ):
     """An Autark node of a dataflow doubles the streets' width and hands the
-    image on. The owner saves a copy of it: the copy has that node's saved
-    output, and nothing of the Python node that makes the image. The page of a
+    image on. The owner saves a copy of it from a tab where the Python node
+    that makes the image was made anew: the copy has the Autark node's saved
+    output, and nothing of that Python node. The page of a
     visitor of the copy draws the streets first. Then it starts one run by
     itself, for that output, and its map draws the image under the streets.
     Once the visitor changed another control, whose run names that output too,
@@ -488,6 +489,12 @@ def test_a_visitor_of_a_saved_copy_sees_the_raster_their_page_has_made_again(
     owners = _owner_sees(page, lambda: _shows_the_layers(page, (40, 60), "the owner's map"), FIRST)
     dataflow, token = session["project"]["id"], session["token"]
     kept = _project(current_server, token, dataflow)
+    # The same code under another id: a copy brings each node's own result.
+    anew = f"{IMAGE}-anew"
+    for node in kept["spec"]["dataflow"]["nodes"]:
+        node["id"] = anew if node["id"] == IMAGE else node["id"]
+    for edge in kept["spec"]["dataflow"]["edges"]:
+        edge["source"] = anew if edge["source"] == IMAGE else edge["source"]
     copy = api_json(f"{current_server}/api/projects", token, method="POST", payload={
         "name": "Raster of a copy (copy)", "spec": kept["spec"], "outputs": kept["outputs"], "copy_of": dataflow,
     })
