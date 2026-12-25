@@ -177,8 +177,8 @@ def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_ag
     assert ("may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by "
             "hand.") in said
     assert (networks.MOST_LINES_REMOVED, networks.MOST_REMOVED) == (3, 0.1)
-    assert (f"A call stops at {networks.MOST_BY_KINDS} fixes: when places are still to mend, ask the user whether to go on, and "
-            "then make the same call again.") in said
+    assert (f"A call stops at {networks.MOST_BY_KINDS} fixes: when its answer says to, ask the user whether to go on, and then "
+            "make the same call again.") in said
     for text in (tools.REGISTRY["network.fix"].description, json.dumps(tools.native_tools(["network.fix"], []))):
         assert f"at most {networks.MOST_BY_KINDS} fixes" in text
         assert re.search(rf"\b1 to {networks.MOST_FIXES}\b", text)

@@ -71,9 +71,9 @@ A part goes with fixes, since a join or a removal is a choice, and so does a sin
 
 In left, name each single place you leave and why, by one or two ids, however many lines a cut-off part has. A whole kind that the user asks you to leave stays out of kinds.
 
-The answer to kinds is written for the user: tell them all of it, its numbers as they stand. A place that cannot be mended stays, and it says why. Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by hand. A call stops at 250 fixes: when places are still to mend, ask the user whether to go on, and then make the same call again.
+The answer to kinds is written for the user: tell them all of it, its numbers as they stand. A place that cannot be mended stays, and it says why. Your removals in a network, earlier calls' among them, may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by hand. A call stops at 250 fixes: when its answer says to, ask the user whether to go on, and then make the same call again.
 
-It needs no check after it: select the lines of the places that are left with problems and their kinds, or clear your selection when none is.
+A call with kinds needs no check after it: select the lines of the places that are left with problems and their kinds, or clear your selection when none is.
 
 ### Mending by hand
 
