@@ -35,6 +35,7 @@ nothing else (:func:`_save`).
 
 from __future__ import annotations
 
+import json
 import sys
 
 from utk_curio.backend.app.agents.application import askers
@@ -305,11 +306,11 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     said, kept = redaction.redact_tree(answer, found.keys), {}
     if kinds:
         unfit = [left[at] for at in said["byKinds"]["unfit"]]
-        told = network_fixes.by_kinds(said, kinds, sum(map(len, edits)), found.editor, unfit)
-        if not edits:
-            return {"answer": told}
         # By the ids their lines have now, which the next call names them by.
         left = [{**left[at], "lines": list(map(network_fixes.named, ids))} for at, ids in said["byKinds"]["stay"]]
+        told = network_fixes.by_kinds(said, kinds, sum(map(len, edits)), found.editor, unfit, left)
+        if not edits:
+            return {"answer": json.dumps(told, ensure_ascii=False)}
         kept = {"did": network_fixes.did(fix["kind"] for fix in answer["fixes"])}
     code = _composed(named, found, answer["fixes"], edits, held, by)
     titles = [network_fixes.title(fix) for fix in said["fixes"]]
@@ -478,12 +479,15 @@ def land(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: d
     })
     made = loop_ctx.setdefault(_MADE, {}).setdefault(node_id, [])
     # An answer by kinds counts the message's fixes there while no other call made any.
-    alone = proposal["kept"] and not made
+    answer, alone = proposal["answer"], proposal["kept"] and not made
     made += [(fix["kind"], edits, len(fix["added"]), len(fix["removed"])) for fix, _title, edits in proposal["fixes"]]
+    so_far = "" if alone else f" {network_fixes.so_far(made, editor)}"
+    if proposal["kept"]:
+        answer = json.dumps({**answer, "summary": answer["summary"] + so_far}, ensure_ascii=False)
+    else:
+        answer += so_far
     shown = {**part, "network": network_fixes.block(change, sum(len(fix["edits"]) for fix in change["fixes"]))}
-    return (agents_changes.LANDED, proposal["answer"] if alone else (
-        f"{proposal['answer']} {network_fixes.so_far(made, editor)}"),
-            agents_changes.card(shown, change, network_fixes.lines(change)))
+    return agents_changes.LANDED, answer, agents_changes.card(shown, change, network_fixes.lines(change))
 
 
 def _land_save(user_key: str, project_id: str, loop_ctx: dict, spec: dict, proposal: dict, part: dict):

@@ -321,10 +321,10 @@ def test_the_network_fixer_mends_every_place_of_the_kinds_asked_and_undo_all_bri
     read = [message["content"] for messages in captured_agent_prompts(dataflow.backend, dataflow=dataflow.project_id)
             for message in messages if str(message.get("content")).startswith("[tool result] network.fix: ")]
     assert read and read[0].startswith(
-        f"[tool result] network.fix: applied\n4 fixes in {NETWORK}, in {EDITS} edits: 1 moved a line's end onto another line, 1 "
-        "gave a line a corner where others end, 1 cut two lines where they cross, 1 removed a line drawn twice. That mended the "
-        "4 places of these kinds that the check found. The network has 18 lines now, where it had 17: 2 more from the cuts and "
-        "1 fewer from the removals. Nothing of these kinds is left. Cut off from the rest, as before: 1 part. "), read
+        f'[tool result] network.fix: applied\n{{"summary": "4 fixes in {NETWORK}, in {EDITS} edits: 1 moved a line\'s end onto '
+        "another line, 1 gave a line a corner where others end, 1 cut two lines where they cross, 1 removed a line drawn twice. "
+        "That mended the 4 places of this sort that the check found. The network has 18 lines now, where it had 17: 2 more from "
+        "the cuts and 1 fewer from the removals. Nothing of this sort remains. Cut off from the rest, as before: 1 part. "), read
     edits = _edits_of(_wait_for_count_of_edits(ana, EDIT, 1 + EDITS, "the fixes, in Ana's tab")[0])[0]
     network = {*LINES, DRAWN, *(edit["id"] for edit in edits[1:] if edit["op"] == "add")} - {TWICE}
     assert len(network) == 18, edits

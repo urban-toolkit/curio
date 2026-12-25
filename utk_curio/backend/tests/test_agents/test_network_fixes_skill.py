@@ -166,7 +166,9 @@ def test_the_one_call_the_skill_asks_for_leaves_no_stub_and_no_fix_of_a_line_tha
 
 
 def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_agent_removes():
-    """The most fixes a call names by ids is the tool's own to say."""
+    """The most fixes a call names by ids is the tool's own to say. A user says
+    to go on in a later message, which holds the places the change left and no
+    answer of the call."""
     from utk_curio.backend.app.agents.application import tools
     from utk_curio.sandbox.reads import networks
     from utk_curio.sandbox.util import network_fix
@@ -177,8 +179,8 @@ def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_ag
     assert ("may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by "
             "hand.") in said
     assert (networks.MOST_LINES_REMOVED, networks.MOST_REMOVED) == (3, 0.1)
-    assert (f"A call stops at {networks.MOST_BY_KINDS} fixes: when its answer says to, ask the user whether to go on, and then "
-            "make the same call again.") in said
+    assert (f"A call stops at {networks.MOST_BY_KINDS} fixes: when next says to, ask the user whether to go on. Once they say so, "
+            "make the same call again, its left the places your last change there says are left as they are.") in said
     for text in (tools.REGISTRY["network.fix"].description, json.dumps(tools.native_tools(["network.fix"], []))):
         assert f"at most {networks.MOST_BY_KINDS} fixes" in text
         assert re.search(rf"\b1 to {networks.MOST_FIXES}\b", text)
@@ -187,8 +189,9 @@ def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_ag
 def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the_answer_alone(tmp_path):
     """A cut-off part may hold hundreds of lines. A model's server says nothing
     while the model writes a call, and a minute of silence ends the chat, so no
-    text asks for the ids of them all. The tool's answer has how many places a
-    kind left out of kinds has, and the skill has the agent tell all of it."""
+    text asks for the ids of them all. The summary of the tool's answer has how
+    many places a kind left out of kinds has, and the skill has the agent tell
+    all of it, and nothing of the rest."""
     from utk_curio.backend.app.agents.application import tools
     from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import grader_truth
@@ -207,9 +210,11 @@ def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the
 
     status, answer = _answered(tmp_path, _walks(case), fix={"by": FIXER, "kinds": ["end", "touch"]})
     assert status == 200, answer
-    assert ("Of the kinds not asked for, the check finds these now: crossings with no shared corner: 2, lines drawn twice: 1. "
-            "Cut off from the rest, as before: 1 part.") in network_fixes.by_kinds(answer, ["end", "touch"], 5, "Walks, mended", [])
-    assert "The answer to kinds is written for the user: tell them all of it, its numbers as they stand." in said
+    told = network_fixes.by_kinds(answer, ["end", "touch"], 5, "Walks, mended", [], [])
+    assert ("Problems of other sorts that the check finds now: crossings with no shared corner: 2, lines drawn twice: 1. Cut off "
+            "from the rest, as before: 1 part.") in told["summary"]
+    assert ("In the answer to kinds, summary is written for the user: tell them all of it, its numbers as they stand. next, what "
+            "you do now, and left, the places you left, by the ids their lines have now, are for you alone.") in said
 
 
 def _texts() -> dict[str, str]:
@@ -293,19 +298,27 @@ def test_the_checks_of_an_answers_words_fail_a_tools_and_pass_the_screens(case_i
     assert passed == list(SCREENS_WORDS)
 
 
+#: The words of a call by kinds, which its summary, told to the user as it
+#: stands, holds none of.
+CALLS_WORDS = re.compile(r"\b(calls?|left|kinds?|entr(y|ies)|the user)\b", re.I)
+
+
 def test_an_agent_can_tell_its_user_the_answer_of_a_call_by_kinds_as_it_stands():
-    """Each sentence is in the words of the screen, as the evaluation that
-    mends holds an answer, but for those that say what the agent does itself."""
+    """Every sentence its summary can hold, each reason why a place is not
+    mended among them, is in the words of the screen, as the evaluation that
+    mends holds an answer, and in none of the call's. What the agent does then
+    is in the call's words, and so apart from it."""
+    from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import checks
     from utk_curio.backend.tests.test_agents.test_network_fix import ANSWERS, LANDED
 
-    its_own = ("Ask the user whether to go on", "Tell the user to run the node", "so leave them out of your answer",
-               "so name these in left")
     words = [check for check in _case(4)[1].checks if check.kind == "reply"]
-    sentences = {LANDED, *(sentence for case in ANSWERS for sentence in case.values[-1])}
-    fail = [sentence for sentence in sentences
-            if not all(checks.passes(check, checks.RunRecord(reply=sentence)) for check in words)]
-    assert words and [sentence for sentence in fail if not any(one in sentence for one in its_own)] == []
+    so_far = network_fixes.so_far([(kind, 2, 1, 1) for kind in network_fixes.KINDS], "Walks")
+    sentences = [LANDED, so_far, *(sentence for case in ANSWERS for sentence in case.values[-1])]
+    assert words and [sentence for sentence in sentences if CALLS_WORDS.search(sentence) or not all(
+        checks.passes(check, checks.RunRecord(reply=sentence)) for check in words)] == []
+    now = [case.values[-2] for case in ANSWERS if case.values[-2]]
+    assert now and all(map(CALLS_WORDS.search, now))
 
 
 def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left(tmp_path):
@@ -315,7 +328,8 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     machine that moves the walks to longitude and latitude. A check of it finds
     the places the call leaves, and with no check of its own the answer selects
     their walks, by the problems, which the sandbox finds again in that code.
-    Its card's lines are the tool's, and so are the numbers it tells."""
+    Its card's lines are the tool's, and it opens with the summary of the
+    call's answer, whole and as it stands."""
     from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import grader_truth
     from utk_curio.sandbox.util.feature_edits_code import (
@@ -356,13 +370,9 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
 
     assert to_the_centimetre(written["settings"]) == to_the_centimetre(made)
 
-    before, after = _checked(tmp_path, walks, held["settings"]), _checked(tmp_path, walks, written["settings"])
-    assert re.match(r"I fixed (\d+) of the (\d+) places ", golden.reply).groups() == (
-        str(len(before["problems"]) - len(after["problems"])), str(len(before["problems"])))
-    assert f"The {len(answer['fixes'])} fixes are in Walks, mended, as {len(edits)} edits " in golden.reply
-    more, fewer = (sum(len(fix[which]) for fix in answer["fixes"]) for which in ("added", "removed"))
-    assert (f"The network has {answer['after']['lines']} walks now, where it had {answer['before']['lines']}: {more} more from "
-            f"the cuts and {fewer} fewer from the removals.") in golden.reply
+    told = network_fixes.by_kinds(answer, call["kinds"], len(edits), "Walks, mended", [], call["left"])
+    assert (golden.reply.partition("\n\n")[0], list(told)) == (told["summary"], ["summary", "left"])
+    after = _checked(tmp_path, walks, written["settings"])
     assert len(call["left"]) == len(after["problems"])
     [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
     assert selected == {"nodeId": "walks-map", "layer": after["layer"], "problems": {"tolerance": after["tolerance"]}}

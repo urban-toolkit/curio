@@ -3267,25 +3267,29 @@ the end of {line} that can move is {metres} m from {to}, past the tolerance of {
 
 {line} ends on {id}, which has no corner there
 
+## network-fix.place-gone
+
+another fix removed {id}
+
 ## network-fix.by-kinds
 
 {summary}, in {edits}: {kinds}.
 
 ## network-fix.mended
 
-That mended {mended} places: the {found} of these kinds that the check found, and {came_up} that came up as the fixes changed the lines.
+That mended {mended} places: the {found} of this sort that the check found, and {came_up} that came up as the fixes changed the lines.
 
 ## network-fix.mended-some
 
-There were {places} places: the {found} of these kinds that the check found, and {came_up} that came up as the fixes changed the lines. The fixes mended {mended} of them.
+There were {places} places: the {found} of this sort that the check found, and {came_up} that came up as the fixes changed the lines. The fixes mended {mended} of them.
 
 ## network-fix.mended-found
 
-That mended {mended} of the {places} of these kinds that the check found.
+That mended {mended} of the {places} of this sort that the check found.
 
 ## network-fix.mended-all
 
-That mended the {places} of these kinds that the check found.
+That mended the {places} of this sort that the check found.
 
 ## network-fix.needed-none
 
@@ -3309,19 +3313,19 @@ The network has {after} lines now, where it had {before}: {changes}.
 
 ## network-fix.no-such-place
 
-nothing changed: the check finds no place of these kinds.
+Nothing changed: the check finds no place of this sort.
 
 ## network-fix.none-mended
 
-nothing changed. The check finds {places} of these kinds.
+Nothing changed. The check finds {places} of this sort.
 
 ## network-fix.none-left
 
-Nothing of these kinds is left.
+Nothing of this sort remains.
 
-## network-fix.left-as-asked
+## network-fix.kept
 
-Left as they are, as asked: {places}.
+Kept as they are: {places}.
 
 ## network-fix.not-mended
 
@@ -3329,19 +3333,19 @@ Not mended, {places}: {whys}.
 
 ## network-fix.waiting
 
-Still to mend: {places}, since the mending stopped after {count} fixes. Ask the user whether to go on: the same call then takes the next ones.
+Still to mend: {places}, since the mending stopped after {count} fixes.
 
 ## network-fix.stopped
 
-Still to mend: {places}. The mending stopped at those not mended, so name these in left, then make the same call again.
+Still to mend: {places}, since the mending stopped at those it could not mend.
 
 ## network-fix.no-room
 
-Still to mend: {places}, and the list of {editor} is full. Tell the user to run the node, then to put a second {{template.label:curio.builtin/edit-features}} between it and the map, where you can go on.
+Still to mend: {places}, and the list of {editor} is full. To go on, run the node, then put a second {{template.label:curio.builtin/edit-features}} between it and the map, where the rest can be mended.
 
 ## network-fix.other-kinds
 
-Of the kinds not asked for, the check finds these now: {kinds}.
+Problems of other sorts that the check finds now: {kinds}.
 
 ## network-fix.parts-as-before
 
@@ -3351,13 +3355,21 @@ Cut off from the rest, as before: {parts}.
 
 Cut off from the rest: {parts}, where there were {before}, since the fixes joined the others.
 
-## network-fix.unfit
-
-The check finds no place for these entries of left, so leave them out of your answer: {places}.
-
 ## network-fix.landed
 
 Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once. The maps {editor} feeds draw them already. The other nodes below it take them at its next run, or with Commit edits on it.
+
+## network-fix.go-on
+
+Ask the user whether to go on. If so, make the same call again, with this answer's left, if it has one.
+
+## network-fix.go-on-without
+
+Make the same call again, with this answer's left, if it has one, and those not mended added to it, each by its lines and why.
+
+## network-fix.unfit
+
+The check finds no place for these entries of the left you gave, so name them to nobody: {places}.
 
 ## network-fix.summary
 

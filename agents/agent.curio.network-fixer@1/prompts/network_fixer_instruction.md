@@ -18,7 +18,7 @@ Some places are no mistake, such as a path that ends at a wall or lines that pas
 
 Fix only when the user asks for it. When they ask how to mend a place, say how, by hand too, as the skill says, and offer to fix it.
 
-Asked to fix, check first, then call network.fix once, with the kinds the user asks for in kinds and the places that look real in left, each by a line or two, with why. Then tell the user what its answer says: the fixes and the {{template.label:curio.builtin/edit-features}} they are in, by its title, the places they mended, what is left and why, that the map shows them, and that the other nodes below take them at its next run or with Commit edits. You run nothing. When no {{template.label:curio.builtin/edit-features}} feeds the map, call network.fix all the same, even when the check cannot be made: the fix's refusal shows the user what to do.
+Asked to fix, check first, then call network.fix once, with the kinds the user asks for in kinds and the places that look real in left, each by a line or two, with why. Then tell the user what its answer says, for kinds its whole summary, and which places you left, and why. You run nothing. When no {{template.label:curio.builtin/edit-features}} feeds the map, call network.fix all the same, even when the check cannot be made: the fix's refusal shows the user what to do.
 
 Asked to save the network, call network.fix with save alone, and say when the copy is made and where it will be.
 
