@@ -4,6 +4,11 @@
  * that result, and, in place of its logs, when the result was made and how to
  * run its code again. The same comes back from a run's record (a tab that
  * follows or reopens the run), and a reuse records no run in the provenance.
+ *
+ * And what a node of a package only the dataflow's owner has shows to someone
+ * with only the link: a reused result with no word on running its code, which
+ * never runs for them, or, with none, that it needs its package. That is no
+ * failure, and records no run either.
  */
 import { executionResultOutput, recordExecProvenance } from '../../utils/executionResult';
 import { replyFromRecord, replyFromTails } from '../../providers/flow/serverRunSteps';
@@ -40,6 +45,16 @@ describe('a reused result', () => {
     }
   });
 
+  test('of a node whose code never runs here offers no run of it', () => {
+    const { shown } = executionResultOutput({
+      stdout: [], stderr: '', output: OUTPUT, reused: { madeAt: MADE_AT },
+    }, true);
+
+    expect(shown.content).toBe(
+      `Reused the result of ${WHEN}: same code, inputs and datasets.\nSaved to file: ${OUTPUT.path}`,
+    );
+  });
+
   test('records no run in the provenance', () => {
     const provenance = jest.fn();
 
@@ -60,5 +75,30 @@ describe('a reused result', () => {
       startedAt: new Date(), finishedAt: new Date(), workflowName: 'w', nodeId: 'a', input: '', reply, code: 'return 1',
     });
     expect(provenance).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('a reply that the node needs its package', () => {
+  const NEEDED = {
+    module: '', distribution: null, installable: false, reason: 'package-needed', detail: null,
+    package: { id: 'ai.test.flood-tools', kind: 'node', name: 'Flood tools' }, why: 'changed', from: 'owner',
+  };
+  const REPLY = { stdout: [], stderr: '', output: { path: '', dataType: '' }, missingModule: NEEDED };
+
+  test('is no failure: the node says what it needs, and hands nothing on', () => {
+    expect(executionResultOutput(REPLY)).toEqual({
+      shown: { code: 'needs-package', content: '', missingModule: NEEDED }, artifact: null,
+    });
+  });
+
+  test('records no run in the provenance', () => {
+    const provenance = jest.fn();
+
+    recordExecProvenance(provenance, {
+      startedAt: new Date(), finishedAt: new Date(), workflowName: 'w', nodeId: 'a', input: '',
+      reply: REPLY, code: 'return 1',
+    });
+
+    expect(provenance).not.toHaveBeenCalled();
   });
 });

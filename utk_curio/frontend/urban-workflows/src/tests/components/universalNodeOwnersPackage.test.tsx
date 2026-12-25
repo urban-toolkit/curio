@@ -76,13 +76,15 @@ jest.mock("../../components/UnresolvedNode", () => ({
 }));
 jest.mock("../../components/agents/attach/NodeAgentBadges", () => ({ NodeAgentBadges: () => null }));
 jest.mock("../../components/nodes/NodeOutcomeStrip", () => ({ NodeOutcomeStrip: () => null }));
-// What a node's Play, or its own draw, runs, and a node's word that it is done.
+// What a node's Play, or its own draw, runs, the outcome it shows, and its word
+// that it is done.
 const mockSendCode = jest.fn();
+const mockSetOutput = jest.fn();
 const mockDone = jest.fn();
 jest.mock("../../hook/useNodeState", () => ({
   useNodeState: (data: any) => ({
     output: { code: "", content: "" },
-    setOutput: () => {},
+    setOutput: mockSetOutput,
     code: data.code ?? "",
     setCode: () => {},
     sendCode: mockSendCode,
@@ -178,6 +180,12 @@ const SAVED = {
 /** The type of the node she saved as *name*. */
 const savedAs = (name: keyof typeof SAVED) => `${TOOLS}/${name}@1`;
 
+/** A node whose spec her package's own behavior reads. */
+const SPEC = `${TOOLS}/spec@1`;
+const SPEC_ROW = {
+  ...DEPTH_ROW, id: SPEC, templateId: "spec", label: "spec", editor: "grammar", hasGrammar: true, grammarId: "flood",
+};
+
 /** alice's package as the package listings give it. */
 const FLOOD_TOOLS = {
   packageId: TOOLS,
@@ -192,6 +200,7 @@ const FLOOD_TOOLS = {
   dirName: TOOLS_DIR,
   templates: [
     DEPTH_ROW,
+    SPEC_ROW,
     ...Object.entries(SAVED).map(([templateId, kept]) => ({
       ...DEPTH_ROW, ...kept, id: `${TOOLS}/${templateId}@1`, templateId, label: templateId,
     })),
@@ -245,6 +254,7 @@ afterEach(() => {
   clearCurrentProject();
   mockApiFetch.mockReset();
   mockSendCode.mockReset();
+  mockSetOutput.mockReset();
   mockDone.mockReset();
 });
 
@@ -361,6 +371,35 @@ describe("a node alice saved as her package's, on a watcher's canvas", () => {
     });
     expect(mockSendCode).toHaveBeenCalledTimes(1);
     expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("a run says which package a node with an interface of its own needs, when it has no result", async () => {
+    await open([], { fromItsLink: true });
+    const depth = { nodeId: "n1", nodeType: DEPTH, input: "" };
+    const { rerender } = await draw("shared", "watcher", depth);
+    await act(async () => {
+      rerender(<UniversalNode data={{ ...depth, triggerExec: 1 }} isConnectable />);
+    });
+    expect(mockSetOutput).toHaveBeenCalledWith(expect.objectContaining({
+      code: "needs-package",
+      missingModule: expect.objectContaining({
+        package: { id: TOOLS, kind: "node", name: "Flood tools" }, why: "no-result", from: "owner",
+      }),
+    }));
+    expect(mockSendCode).not.toHaveBeenCalled();
+    expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("guard: a spec that only her package's behavior reads has no Play, and a run goes past it", async () => {
+    await open([], { fromItsLink: true });
+    const spec = { nodeId: "n1", nodeType: SPEC, input: "" };
+    const { container, rerender } = await draw("shared", "watcher", spec);
+    expect(play(container)).toBeNull();
+    await act(async () => {
+      rerender(<UniversalNode data={{ ...spec, triggerExec: 1 }} isConnectable />);
+    });
+    expect(mockSendCode).not.toHaveBeenCalled();
+    expect(mockDone).toHaveBeenCalledWith("n1");
   });
 
   test("an invited editor's canvas gives each of them its Play", async () => {

@@ -272,12 +272,12 @@ async function flush() {
 }
 
 /** erin opens alice's dataflow of *nodes* from its link. Her account lacks
- *  Flood tools, so the canvas draws its nodes from alice's copy, unless she
- *  *has* it too. */
-async function open(nodes = NODES, edges = EDGES, { has = false } = {}) {
+ *  Flood tools, so the canvas draws its nodes from alice's copy, with what the
+ *  dataflow's listing says of it (*listed*), unless she *has* it too. */
+async function open(nodes = NODES, edges = EDGES, { has = false, listed = {}, signedIn = ERIN } = {}) {
   registerPackageTemplates([
     listedPackage(shippedManifest("curio.builtin@1")),
-    has ? FLOOD_TOOLS : { ...FLOOD_TOOLS, readOnly: true, ownersCopy: true },
+    has ? FLOOD_TOOLS : { ...FLOOD_TOOLS, readOnly: true, ownersCopy: true, ...listed },
   ]);
   setCurrentProject(ALICES, [TOOLS_DIR]);
   mockGetShared.mockResolvedValue({
@@ -296,7 +296,7 @@ async function open(nodes = NODES, edges = EDGES, { has = false } = {}) {
     outputs: [],
   });
   render(
-    <UserContext.Provider value={ERIN}>
+    <UserContext.Provider value={signedIn}>
       <ReactFlowProvider>
         <FlowProvider>
           <Canvas />
@@ -390,6 +390,12 @@ describe("a node of the owner's package, for someone with only the dataflow's li
       expect(textOf(line("last"))).not.toMatch(/failed|Error/);
       expect([asked("below"), asked("length")].map((requests) => requests.length)).toEqual([1, 2]);
     });
+
+    test("is named to a node further below it as a node above, not as the one feeding it", () => {
+      expect(textOf(line("last"))).toMatch(
+        /^Not run ?"Depth", a node above this one, needs a package\. Open it to see which\./,
+      );
+    });
   });
 
   test("is asked for again by the next run of a node below it, though its input stayed", async () => {
@@ -442,6 +448,19 @@ describe("a node of the owner's package, for someone with only the dataflow's li
     expect(textOf(header("gauge"))).toBe("Needs a package");
     expect(mockInvokeBackend).not.toHaveBeenCalled();
     expect(sent).toEqual([]);
+  });
+
+  // Of a node with a backend of its package's own the page knows these by itself.
+  const GUEST: UserContextValue = { ...ERIN, user: { ...ERIN.user!, is_guest: true } };
+  test.each([
+    ["only alice has it", ERIN, false, "which only this dataflow's owner has. Ask them to invite you"],
+    ["the shared catalog has it", ERIN, true, "which your account does not have. Add it on the Node Catalog page"],
+    ["she is a guest of a hosted Curio", GUEST, true, "Adding Flood tools is not available for guest users"],
+  ])("whose package has a backend of its own, says how to get it when %s", async (_when, signedIn, inCatalog, how) => {
+    await open([node("gauge", "Gauge", `${TOOLS}/gauge@1`, "river 3")], [], { signedIn, listed: { inCatalog } });
+    await runs(() => api.playNodesUpTo("gauge"));
+
+    expect(textOf(words("gauge"))).toContain(how);
   });
 });
 

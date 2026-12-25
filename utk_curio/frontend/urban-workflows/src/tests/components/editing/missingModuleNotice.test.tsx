@@ -12,8 +12,11 @@
  *   printing an attacker-chosen string into the panel.
  */
 import React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom";
+
+const mockRefresh = jest.fn(() => Promise.resolve());
+jest.mock("../../../registry/packageRegistryBootstrap", () => ({ refreshPackageRegistry: () => mockRefresh() }));
 
 import {
   MissingModuleNotice,
@@ -285,6 +288,12 @@ describe("a node of the owner's package, for someone with only the dataflow's li
         "",
       ],
       [
+        "only the owner has the package, a model's", SAM, "owner",
+        "It needs SAM 3, which only this dataflow's owner has. Ask them to invite you to edit the dataflow, or to "
+        + "export the model for you to import.",
+        "",
+      ],
+      [
         "a guest of a hosted Curio asks", FLOOD, "guest",
         "It needs Flood tools. Adding Flood tools is not available for guest users, because every guest shares one "
         + "account. Sign in with an account to add it.",
@@ -315,6 +324,41 @@ describe("a node of the owner's package, for someone with only the dataflow's li
       expect(Array.from(box!.querySelectorAll("strong, b"), (bold) => bold.textContent)).toEqual([needed.name]);
       // The catalog's page is one press away, when it has the package.
       expect(screen.queryAllByRole("button").map((button) => button.textContent)).toEqual(opens ? [opens] : []);
+    });
+  });
+
+  describe("the catalog's button", () => {
+    const base = document.createElement("base");
+    let opened: jest.SpyInstance;
+    beforeEach(() => {
+      mockRefresh.mockClear();
+      opened = jest.spyOn(window, "open").mockReturnValue(null);
+      document.head.appendChild(base);
+    });
+    afterEach(() => {
+      base.remove();
+      opened.mockRestore();
+    });
+
+    // The second is a Curio served under a path of its host.
+    it.each([
+      ["Node Catalog", FLOOD, "/", "/catalog/nodes"],
+      ["Model Catalog", SAM, "/app/", "/app/catalog/models"],
+    ])("opens the %s's page in a tab of its own, and the packages are read again back on the canvas", async (
+      catalog, needed, servedAt, page,
+    ) => {
+      base.setAttribute("href", servedAt);
+      renderNotice({
+        module: "", distribution: null, installable: false, reason: "package-needed", detail: null,
+        package: needed, why: "no-result", from: "catalog",
+      } as any);
+
+      fireEvent.click(screen.getByRole("button", { name: `Open the ${catalog}` }));
+      expect(opened.mock.calls).toEqual([[page, "_blank", "noopener"]]);
+      expect(mockRefresh).not.toHaveBeenCalled();
+
+      fireEvent.focus(window);
+      await waitFor(() => expect(mockRefresh).toHaveBeenCalledTimes(1));
     });
   });
 });

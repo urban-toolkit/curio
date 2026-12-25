@@ -40,7 +40,7 @@ afterEach(() => {
   mockOptions.mockClear();
 });
 
-test.each([
+test.each<[string, Record<string, unknown>, string | null, string | null, string | null]>([
   ["the owner's canvas names the dataflow it saves", { projectId: ALICES, viewerMode: "owner" }, "owner", ALICES, ALICES],
   ["an invited editor's names the one its link opened", { projectId: null, viewerMode: "shared" }, "editor", ALICES, ALICES],
   ["a watched canvas names it too", { projectId: null, viewerMode: "shared" }, "watcher", ALICES, ALICES],

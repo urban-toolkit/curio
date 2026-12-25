@@ -397,6 +397,27 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
       expect(controls(result).textContent).toContain('Could not export: the node failed.');
     });
 
+    test('a run that finds the node needs a package hands out nothing, and says so only on the node', async () => {
+      mockEdges = WIRED;
+      wroteFile('art-1', 'trees.csv');
+      const { data, nodeState } = exportNode(true, { stale: true });
+      const { result, rerender } = mount(data, nodeState);
+      // Found before the act: a tree drawn inside an act is committed only
+      // when that act ends.
+      const button = downloadButton(result);
+      await act(async () => { button.click(); });
+
+      mockIsRunActive = true;
+      await act(async () => { rerender({ data, nodeState }); });
+      const needs = { ...nodeState, output: { code: 'needs-package', content: '', outputType: '' } } as UseNodeStateReturn;
+      mockIsRunActive = false;
+      await act(async () => { rerender({ data, nodeState: needs }); });
+
+      expect(triggerBlobDownload).not.toHaveBeenCalled();
+      expect(downloadButton(result).disabled).toBe(false);
+      expect(controls(result).querySelector('[role="status"]')).toBeNull();
+    });
+
     test('a download the route refuses says why, and saves nothing', async () => {
       mockEdges = WIRED;
       wroteFile('art-1', '/etc/passwd');
