@@ -1065,6 +1065,43 @@ def artifact_sessions_forget():
     return jsonify({'forgotten': forget_session_artifacts(_kept_sessions_from_body())})
 
 
+@app.route('/artifact-sessions/copy', methods=['POST'])
+@require_sandbox_token
+@holds_duckdb
+def artifact_sessions_copy():
+    """Copy outputs into accounts, as a copy of a dataflow gets its results:
+    each of ``copies``, ``{"ids", "session", "to"}``, keeps the outputs ``ids``
+    names, as a read under ``session`` finds them, as the result ``to`` names,
+    a kept session of an account's (``util/results.copy``). Answers ``copied``,
+    what was kept of each by its ``to``, ``{"ids", "bytes"}``, and ``failed``,
+    why nothing was of any other: one copy that cannot be made is in no
+    other's way."""
+    from utk_curio.common.kept_sessions import account_of
+    from utk_curio.sandbox.util import results
+
+    body = request.get_json(silent=True)
+    copies = body.get('copies') if isinstance(body, dict) else None
+    if not isinstance(copies, list) or len(copies) > MAX_SESSIONS_PER_CALL or not all(
+        isinstance(copy, dict) and isinstance(copy.get('ids'), list) and copy['ids']
+        and all(isinstance(art_id, str) and art_id for art_id in copy['ids'])
+        and isinstance(copy.get('session'), str) and copy['session']
+        and account_of(copy.get('to')) is not None for copy in copies
+    ):
+        abort(400, "copies must list outputs, the session they are read under and the account's session they go to")
+    copied, failed = {}, {}
+    for copy in copies:
+        try:
+            copied[copy['to']], _rasters = results.copy(copy['ids'], copy['session'], copy['to'])
+        except KeyError:
+            failed[copy['to']] = 'it is gone'
+        except OSError as unwritten:
+            failed[copy['to']] = unwritten.strerror or str(unwritten)
+        except Exception as error:  # noqa: BLE001 - the others are copied all the same
+            print(f"[sandbox /artifact-sessions/copy] {type(error).__name__}: {error}", file=sys.__stderr__, flush=True)
+            failed[copy['to']] = 'it could not be read'
+    return jsonify({'copied': copied, 'failed': failed})
+
+
 @app.route('/artifact-sessions/store', methods=['POST'])
 @require_sandbox_token
 @holds_duckdb

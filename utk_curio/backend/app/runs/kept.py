@@ -49,11 +49,16 @@ One a person's saved keys made, or one made from it, is that person's alone,
 the owner's (:data:`OWNER_ONLY`) or an editor's (:func:`account_private`), for
 its full days.
 
+What the runs of the owner and of the editors made is in the owner's account, a
+folder for each output (``sandbox/util/results.py``), but an editor's own, which
+is in his (``node_exec._kept_run``). What a viewer's made is in the sandbox's
+store, which no account owns.
+
 A copy of a dataflow starts with an entry of its own for each result the
 original shows whoever copies it (``reopen.copy_results``, :func:`keep_copies`),
-under the key its own runs look up. The two name the same artifacts, which go
-once neither does (:func:`_forget_unnamed`), and each account's own copy of the
-files their rows name.
+under the key its own runs look up, and with a folder of its own of what each
+holds, in the copier's account (:func:`copy_sessions`), as it has the files
+their rows name: either dataflow goes without the other.
 
 The same sweep empties the sandbox's store of what it made more than
 :data:`KEPT_DAYS` ago that no kept output holds (:func:`sweep_store`), so the
@@ -116,6 +121,9 @@ OWNER_ONLY = "owner"
 BY_NAME = "?"
 #: The backend's deadline for asking the sandbox about sessions.
 SANDBOX_SESSIONS_TIMEOUT = 30
+#: The backend's deadline for a copy of results, which copies the bytes of each
+#: file where the accounts are on another disk than the store.
+SESSIONS_COPY_TIMEOUT = 300
 #: The most sessions one call to the sandbox names (its ``MAX_SESSIONS_PER_CALL``).
 SESSIONS_PER_CALL = 500
 #: The backend's deadline for a sweep of the sandbox's store, which reads every row.
@@ -475,22 +483,6 @@ def forget_sessions(session_ids) -> None:
         _sandbox_sessions("forget", session_ids)
     except Exception:  # noqa: BLE001 - the rows go either way
         log.warning("could not forget %d kept sessions in the sandbox", len(session_ids))
-
-
-def _forget_unnamed(session_ids) -> None:
-    """:func:`forget_sessions` for kept outputs that went, once their delete is
-    committed: those no output left names. A copy of a dataflow names the
-    sessions of the original's (:data:`MADE_BY_COPY`), so what one of the two
-    drops, the other still reads. Asked on a connection of its own, as the
-    session sends nothing while its commit ends (:func:`_forget_after_commit`)."""
-    named = db.select(KeptStepOutput.session_id).where(KeptStepOutput.session_id.in_(list(session_ids)))
-    try:
-        with db.engine.connect() as connection:
-            still = set(connection.scalars(named))
-    except Exception:  # noqa: BLE001 - the store's sweep takes them once their days are up
-        log.warning("could not tell which kept sessions are still named: the sandbox keeps them for now")
-        return
-    forget_sessions(sorted(set(session_ids) - still))
 
 
 # ---------------------------------------------------------------------------
@@ -927,42 +919,56 @@ def keep(
 
 
 #: What the record a copy of a dataflow has of an output takes over as it is.
-_TAKEN_OVER = ("session_id", "output", "output_path", "artifact_ids", "size_bytes", "media_folders", "reads",
-               "created_at", "used_at")
+_TAKEN_OVER = ("output", "output_path", "artifact_ids", "size_bytes", "reads", "created_at", "used_at")
 
 
 def taken_over(entry, copier: str) -> dict:
     """What a copy of a dataflow records of *entry*, an output kept on the
     original that whoever copied it, *copier* (:func:`reader_of`), reads
-    there: the same artifacts under the same session, the same runs' folders
-    and what its run had read, with its dates. It is the copier's alone where
+    there: the same artifacts, the same runs' folders, its own run's among
+    them, and what its run had read, with its dates. Its session is the
+    copy's own (:func:`copy_sessions`). It is the copier's alone where
     it was, and :data:`MADE_BY_COPIER` or :data:`MADE_BY_COPY`."""
     copiers = (copier, MADE_BY_COPIER) if copier == OWNER_ONLY else (copier,)
     return {
         **{name: getattr(entry, name) for name in _TAKEN_OVER},
+        "media_folders": json.dumps(sorted(folders_of(entry))),
         "private_to": OWNER_ONLY if entry.private_to is not None else None,
         "made_by": MADE_BY_COPIER if entry.made_by in copiers else MADE_BY_COPY,
     }
 
 
+def copy_sessions(copies: list) -> dict:
+    """Have the sandbox copy outputs into accounts, *copies* being ``(the
+    outputs' names, the session they are read under, the session of the
+    copy)`` each, which names the account (``kept_sessions.new_session_id``):
+    what it kept of each, by the copy's session, ``{"ids", "bytes"}``. One it
+    could not copy, gone or with no room for it, is not among them, and the
+    log says why."""
+    copied: dict = {}
+    for start in range(0, len(copies), SESSIONS_PER_CALL):
+        response = sandbox_request(
+            "post", "/artifact-sessions/copy", label="/artifact-sessions/copy", timeout=SESSIONS_COPY_TIMEOUT,
+            data=json.dumps({"copies": [
+                {"ids": ids, "session": session, "to": to} for ids, session, to in copies[start:start + SESSIONS_PER_CALL]
+            ]}),
+            headers={"Content-Type": "application/json"},
+        )
+        answer = response.json() or {}
+        copied.update(answer.get("copied") or {})
+        for why in (answer.get("failed") or {}).values():
+            log.warning("a result could not be copied: %s", why)
+    return copied
+
+
 def keep_copies(project_id: str, copies: list) -> None:
     """Keep on *project_id*, a dataflow just made as a copy of another, the
-    outputs *copies*, each ``(the id of the original's, fields)``
-    (:func:`taken_over`), in one commit. One whose original went before that
-    commit goes too: the sandbox may have forgotten its artifacts by then, as
-    no other output named them yet (:func:`_forget_unnamed`)."""
-    if not copies:
-        return
-    commit_with_retry(lambda: db.session.add_all(
-        [KeptStepOutput(project_id=project_id, **fields) for _original, fields in copies]
-    ))
-    originals = KeptStepOutput.query.with_entities(KeptStepOutput.id).filter(
-        KeptStepOutput.id.in_([original for original, _fields in copies]),
-    )
-    there = {original for (original,) in originals}
-    gone = sorted({fields["node_id"] for original, fields in copies if original not in there})
-    if gone:
-        _drop(KeptStepOutput.query.filter_by(project_id=project_id).filter(KeptStepOutput.node_id.in_(gone)).all())
+    outputs *copies*, the fields of each (:func:`taken_over`), in one
+    commit."""
+    if copies:
+        commit_with_retry(lambda: db.session.add_all(
+            [KeptStepOutput(project_id=project_id, **fields) for fields in copies]
+        ))
 
 
 def _not_replaced():
@@ -1010,7 +1016,8 @@ def _mark_replaced(entries, when) -> int:
 
 def _drop(entries) -> int:
     """Delete the kept outputs *entries*: the sandbox forgets the sessions
-    that made their artifacts (:func:`_forget_unnamed`), and the runs' folders
+    that made their artifacts, each one's own, a copy's too
+    (:func:`forget_sessions`), and the runs' folders
     only they named go, with the files the runs derived
     (:func:`forget_kept_media`). How many went."""
     entries = list(entries)
@@ -1025,7 +1032,7 @@ def _drop(entries) -> int:
             KeptStepOutput.id.in_(ids)).delete(synchronize_session=False)
 
     commit_with_retry(_apply)
-    _forget_unnamed(sessions)
+    forget_sessions(sessions)
     forget_kept_media(media)
     return len(ids)
 
@@ -1688,7 +1695,7 @@ def _note_deleted_entry(_mapper, _connection, entry) -> None:
 def _forget_after_commit(session) -> None:
     sessions = session.info.pop(_FORGET_ON_COMMIT, None)
     if sessions:
-        _forget_unnamed(sessions)
+        forget_sessions(sorted(sessions))
 
 
 def _keep_after_rollback(session, *_args) -> None:

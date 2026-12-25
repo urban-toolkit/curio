@@ -13,11 +13,12 @@ nothing of it in the store every other output is in. The folder holds:
   whole at once and synced to the disk: a folder without one holds no result.
 
 Nothing in the folder says where the folder is, so a copy of a result is another
-folder with the same files, each a second name of one, and either goes without
-the other. Only this server reads and writes there: node code's accounts reach
-none of it (``isolation/hardening.py``), and a run in a process of its own is
-handed a link of a file (``util/staging.py``), so every account may read the
-files, and none their folder.
+folder with the same files, each a second name of one (:func:`copy`), and either
+goes without the other. Only this server writes there, and only it and the
+backend read there: node code's accounts reach none of it
+(``isolation/hardening.py``), and a run in a process of its own is handed a link
+of a file (``util/staging.py``), so every account may read the files, and none
+their folder.
 
 ``parsers.ArtifactKeep`` writes a result, ``parsers.stored_row`` reads an output
 of one, and the ``/artifact-sessions`` routes tell, copy and remove them
@@ -237,6 +238,96 @@ def _folders(parent) -> list:
     if parent.is_symlink() or not parent.is_dir():
         return []
     return [entry for entry in parent.iterdir() if entry.is_dir() and not entry.is_symlink()]
+
+
+# -- a copy -----------------------------------------------------------------------
+
+def copy(art_ids, session, to) -> tuple:
+    """Keep the outputs *art_ids*, and those they hold, as the result *to*
+    names, another account's or the same one's: as a read under *session* finds
+    them, a kept run's or a sign-in's, by the same ids. ``(told, rasters)``:
+    what :func:`describe` tells of the copy, and of each raster with a file in
+    it the paths ``(from, to)``.
+
+    Each file is a second name of the one copied, or a copy of its bytes where
+    no link can be made. The folder is there whole or not at all. Raises
+    ``KeyError`` for an output that is not there for *session*,
+    ``FileExistsError`` where *to* names a result already, and the error that
+    stopped it."""
+    from utk_curio.sandbox.util.parsers import _CONTAINER_KINDS, _parts_of
+    from utk_curio.sandbox.util.staging import _link_or_copy
+
+    rows, files, waiting = {}, {}, [str(art_id) for art_id in art_ids]
+    while waiting:
+        art_id = waiting.pop(0)
+        if art_id in rows:
+            continue
+        rows[art_id], named = _to_copy(art_id, session)
+        files.update(named)
+        if rows[art_id]["kind"] in _CONTAINER_KINDS:
+            waiting += _parts_of(rows[art_id].get("json"))
+    if results_folder(to).exists():
+        raise FileExistsError("a result is there already")
+    folder = make(to)
+    try:
+        for name, source in files.items():
+            (folder / name).parent.mkdir(parents=True, exist_ok=True)
+            _link_or_copy(source, folder / name)
+        _write(folder, rows)
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    rasters = [
+        (str(files[held["file"]]), str(folder / held["file"])) for held in rows.values()
+        if held["kind"] == "raster" and "file" in held
+    ]
+    return {"ids": list(rows), "bytes": _bytes_of(folder)}, rasters
+
+
+def _to_copy(art_id, session) -> tuple:
+    """The output *art_id*, read under *session*, as a copy's record holds it,
+    and each file the copy needs of it, by its name in the copy's folder."""
+    from utk_curio.sandbox.util import output_files
+
+    folder = results_folder(session) if account_of(session) is not None else None
+    held = _rows_in(folder).get(art_id) if folder is not None else None
+    if held is None:
+        return _from_the_store(art_id, session)
+    files = _run_files(output_files.run_output_dir(art_id, session), art_id)
+    if "file" in held and held["kind"] != "str":  # a text may name a file nobody wrote
+        files[held["file"]] = folder / held["file"]
+    return held, files
+
+
+def _from_the_store(art_id, session) -> tuple:
+    """:func:`_to_copy` of an output in the store that is no account's."""
+    from utk_curio.sandbox.util import output_files, parsers
+
+    kind, v_int, v_float, v_str, v_json, blob = parsers.stored_row(art_id, session)
+    if blob is not None:
+        raise KeyError(f"No file with the table {art_id}")
+    files = _run_files(output_files.run_output_dir(art_id), art_id)
+    # A file its run wrote, or, of a raster handed on, one another run did.
+    of_a_run = _name_in(output_files.outputs_root(), v_str)
+    if of_a_run is not None:
+        source, name = Path(v_str), os.path.join(output_files.OUTPUTS_DIRNAME, of_a_run)
+    elif kind == "raster":
+        source = parsers._kept_raster_file(art_id, v_str) or raster_of_curios(v_str)
+        name = f"{art_id}{source.suffix or '.tif'}" if source is not None else None
+    else:
+        source = parsers._stored_file(kind, v_str)
+        name = source.name if source is not None else None
+    if source is not None and kind != "str":
+        files[name] = source
+    return _kept(kind, v_int, v_float, v_str, v_json, name), files
+
+
+def _run_files(folder, art_id) -> dict:
+    """The files the run that made *art_id* wrote in its *folder*, by the names
+    they have in a result's."""
+    from utk_curio.sandbox.util.output_files import OUTPUTS_DIRNAME
+
+    return {os.path.join(OUTPUTS_DIRNAME, art_id, path.relative_to(folder)): path for path in _files_in(folder)}
 
 
 # -- a raster of another place ------------------------------------------------------

@@ -92,7 +92,7 @@ def _asked(path, status=200, **sent):
 def _copied(session, *art_ids, to=BEN) -> str:
     """The session of a copy, in the account *to*, of the outputs *art_ids* read under *session*."""
     copy = _session(to)
-    answer = _asked("/artifact-sessions/copy", copies=[{"artifacts": list(art_ids), "session": session, "to": copy}])
+    answer = _asked("/artifact-sessions/copy", copies=[{"ids": list(art_ids), "session": session, "to": copy}])
     assert set(answer["copied"]) == {copy}, answer
     return copy
 
@@ -324,15 +324,16 @@ def test_only_what_could_be_copied_is_answered(state):
     good, gone, foreign = (_session(BEN) for _ in range(3))
 
     answer = _asked("/artifact-sessions/copy", copies=[
-        {"artifacts": [art_id], "session": session, "to": good},
-        {"artifacts": ["1700000000000_0123abcd"], "session": session, "to": gone},
-        {"artifacts": [elsewhere], "session": "bens-sign-in", "to": foreign},
-        {"artifacts": [art_id], "session": session, "to": there},
+        {"ids": [art_id], "session": session, "to": good},
+        {"ids": ["1700000000000_0123abcd"], "session": session, "to": gone},
+        {"ids": [elsewhere], "session": "bens-sign-in", "to": foreign},
+        {"ids": [art_id], "session": session, "to": there},
     ])
 
     assert set(answer["copied"]) == {good} and answer["copied"][good]["ids"] == [art_id]
+    assert set(answer["failed"]) == {gone, foreign, there}
     assert not _folder(gone).exists() and not _folder(foreign).exists()
-    _asked("/artifact-sessions/copy", 400, copies=[{"artifacts": [art_id], "session": session, "to": "bens-sign-in"}])
+    _asked("/artifact-sessions/copy", 400, copies=[{"ids": [art_id], "session": session, "to": "bens-sign-in"}])
 
 
 def test_where_no_link_can_be_made_a_copy_has_bytes_of_its_own(state, monkeypatch):
@@ -357,7 +358,7 @@ def test_a_copy_that_does_not_fit_leaves_no_folder(state, monkeypatch):
         raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
 
     monkeypatch.setattr(os, "fsync", full)
-    answer = _asked("/artifact-sessions/copy", copies=[{"artifacts": [art_id], "session": session, "to": copy}])
+    answer = _asked("/artifact-sessions/copy", copies=[{"ids": [art_id], "session": session, "to": copy}])
 
     assert answer["copied"] == {} and not _folder(copy).exists()
 

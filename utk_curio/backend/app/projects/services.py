@@ -2911,9 +2911,10 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
     """Give *copy_id*, the copy *user* just made of the dataflow *source_id*,
     a record of its own of each result that one shows them
     (``reopen.copy_results``), once its saved outputs *saved* are recorded,
-    those of the nodes *sent* named by its request. The files the rows of a
-    result name, in the runs' folders of the members whose runs made it, come
-    into *user*'s account first (``carry.bring``). Best effort, as the copy is
+    those of the nodes *sent* named by its request. What each result holds is
+    copied into *user*'s account, and the files its rows name, in the runs'
+    folders of the members whose runs made it, come there first
+    (``carry.bring``). Best effort, as the copy is
     made by then: the words of each result left out as its files could not be
     copied."""
     from utk_curio.backend.app.datasets.install import carry
@@ -2941,9 +2942,10 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
                 return False
             return True
 
-        reopen.copy_results(
+        if not reopen.copy_results(
             user, source, copy_id, storage.read_spec(ukey, copy_id) or {}, saved, sent=sent, bring=bring,
-        )
+        ):
+            refused.append(carry.files_not_copied(name))
     except Exception:  # noqa: BLE001 - the copy then makes them again
         logger.exception("The results of %s could not be brought into its copy %s", source_id, copy_id)
         db.session.rollback()
