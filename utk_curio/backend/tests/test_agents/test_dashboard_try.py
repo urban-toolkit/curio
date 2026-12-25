@@ -24,6 +24,7 @@ import pytest
 
 from utk_curio.backend.app.agents.domain import agent_text
 from utk_curio.backend.tests._support import tile_runs
+from utk_curio.backend.tests._support.curio_account import curios_key, hosted_guests, signed_in_as_curio
 from utk_curio.backend.tests._support.run_stops import every_stop_told
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 from utk_curio.backend.tests.test_execution.test_run_tiles import (  # noqa: F401 - fixtures
@@ -467,23 +468,19 @@ def test_a_call_the_model_can_fix_is_refused_with_what_to_give(app, alices, sand
 
 @pytest.fixture()
 def example(client, db, monkeypatch, tmp_curio, sandbox, saved):
-    """An example the shared guest owns, saved as the local guest saves one,
-    with sign-in off; then two hosted guests, signed in to the shared guest
-    account with sign-in on, as on a Curio started with ``--deploy``, each
-    with their own copy of it, made as their canvas makes it."""
+    """An example Curio's account owns, and two hosted guests, signed in to
+    the shared guest account with sign-in on, as on a Curio started with
+    ``--deploy``, each with their own copy of it, made as their canvas makes
+    it. *key* is the guests' store's, which holds the copies, and *curio*
+    Curio's, which holds the example."""
     from utk_curio.backend import config
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.projects import visitor_copies
-    from utk_curio.backend.app.users.models import User, UserSession
 
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    db.session.add_all([UserSession(user_id=guest.id, token=VISITOR_A), UserSession(user_id=guest.id, token=VISITOR_B)])
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example_id = _dataflow(client, VISITOR_A, "Example", _nodes())
+    guest = hosted_guests(VISITOR_A, VISITOR_B)
+    _curio, curios_token = signed_in_as_curio()
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    example_id = _dataflow(client, curios_token, "Example", _nodes())
     copies = {}
     for token in (VISITOR_A, VISITOR_B):
         resp = client.get(f"/api/projects/{example_id}", query_string={"results": "last"}, headers=auth_headers(token))
@@ -491,7 +488,7 @@ def example(client, db, monkeypatch, tmp_curio, sandbox, saved):
         with client.application.test_request_context(headers={"Authorization": f"Bearer {token}"}):
             copies[token] = visitor_copies.for_request(guest, example_id, make=True)
     assert len({example_id, *copies.values()}) == 3
-    return SimpleNamespace(id=example_id, guest=guest, key=GUEST_KEY, copies=copies)
+    return SimpleNamespace(id=example_id, guest=guest, key=GUEST_KEY, curio=curios_key(), copies=copies)
 
 
 def test_a_hosted_guests_try_runs_their_own_copy_and_leaves_nothing_on_the_example(app, example, sandbox):
@@ -502,14 +499,17 @@ def test_a_hosted_guests_try_runs_their_own_copy_and_leaves_nothing_on_the_examp
     with dataflow_docs.writing(example.key, own, dataflow_docs.person(example.guest.id, "save")) as spec:
         grid = next(node for node in spec["dataflow"]["nodes"] if node["id"] == "grid")
         grid["content"] = "# node grid\nreturn [!! period !!] * 2"
-    revision = storage.spec_revision(example.key, example.id)
+    shipped = storage.read_spec(example.curio, example.id), storage.spec_revision(example.curio, example.id)
 
     tiles = _tiles(_tried(app, example.key, own, example.guest, VISITOR_A))
 
     [(name, body)] = sandbox.runs
     assert name == "grid" and "* 2" in body["code"]
+    # It runs as the guests' account, whose the copy is, never as Curio.
+    assert body["user_key"] == example.key != example.curio
     assert _made(tiles["chart"]["drawsFrom"][0]) == ("art-grid-1", sandbox.session_of("grid"))
-    assert storage.spec_revision(example.key, example.id) == revision
+    assert shipped[0] is not None
+    assert (storage.read_spec(example.curio, example.id), storage.spec_revision(example.curio, example.id)) == shipped
     assert _kept_rows() == 0
 
 

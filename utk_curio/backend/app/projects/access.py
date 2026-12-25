@@ -16,11 +16,16 @@ it too (:func:`agents_role`), and so do its runs on the server
 (``runs/service.py``): the owner and the editors drive them, and a watcher is
 refused.
 
-Only the owner manages the list, and no guest does: the shared guest owns the
-examples every hosted guest opens, so a check on ownership alone would let any
-visitor invite editors to them. A guest is never an editor either, and a
+Only the owner manages the list, and no guest does: every visitor shares the
+guest account, so a check on ownership alone would let any of them invite
+editors to what it owns. A guest is never an editor either, and a
 hosted guest watches every room but one: that of its own copy of a dataflow
-the guest account owns (``visitor_copies.py``), which it owns.
+every guest opens (``visitor_copies.py``), which it owns.
+
+Curio's own account owns the dataflows Curio ships
+(``capabilities.is_curio``), which everyone opens and nobody else changes: it
+invites no one, no one invites it, and whoever only watches one of them joins
+no room of it (:func:`joins_room`).
 """
 from __future__ import annotations
 
@@ -43,9 +48,21 @@ GUEST_INVITE_REFUSAL = "Guests cannot invite editors. Sign in with an account to
 NO_USERNAME = "Name the account to invite by its username."
 GUEST_INVITEE = "A guest cannot edit a dataflow. Invite an account."
 OWNER_INVITEE = "You own this dataflow, so you edit it already."
+CURIO_INVITEE = "Nobody signs in as Curio. Invite another account."
 #: What anyone but the owner and the editors the owner invited is told who
 #: asks the dataflow's agents for anything.
 AGENTS_WATCHER_REFUSAL = "Only the owner and the editors the owner invited work with this dataflow's agents."
+#: What they are told of one of Curio's dataflows, whose owner invites no one.
+CURIOS_DATAFLOW = "This is Curio's dataflow. Copy it to your account to work on it."
+
+
+def watcher_refusal(project, words: str) -> str:
+    """What someone who only watches *project* is told who would do more:
+    *words*, which name its owner and the editors the owner invited, or, for
+    one of Curio's dataflows, :data:`CURIOS_DATAFLOW`."""
+    from utk_curio.backend.app.users.capabilities import is_curio
+
+    return CURIOS_DATAFLOW if is_curio(getattr(project, "owner", None)) else words
 
 
 def owners_review(owner: str) -> str:
@@ -66,11 +83,11 @@ def room_role(user, project) -> str:
 
     *user* is an account, or anything with its ``id`` and ``is_guest``. A
     hosted guest watches whatever it opens (``capabilities.is_hosted_guest``):
-    every visitor shares its account, which owns the examples. It owns one
-    room alone, that of its own copy of a dataflow its account owns, which
-    the room reads as a ``visitor_copies.Copy``: the guest's sign-in
-    (*user*'s ``sign_in``) names it (``visitor_copies.is_room_of``). Without
-    ``--deploy`` the shared guest is the one local user and owns its dataflows.
+    every visitor shares its account. It owns one room alone, that of its own
+    copy of a dataflow every guest opens, which the room reads as a
+    ``visitor_copies.Copy``: the guest's sign-in (*user*'s ``sign_in``) names
+    it (``visitor_copies.is_room_of``). Without ``--deploy`` the shared guest
+    is the one local user and owns its dataflows.
     """
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.users.capabilities import is_hosted_guest
@@ -94,9 +111,10 @@ def agents_role(user, project) -> str:
     ``watcher`` for anyone else, whom the agents' routes refuse.
 
     The owner is told by account before :func:`room_role`, which has every
-    hosted guest watch: the hosted guests share the account that owns the
-    examples, and each works with an example's agents as with its own. A
-    hosted guest on another account's dataflow watches."""
+    hosted guest watch: the hosted guests share the account that owns their
+    copies (``visitor_copies.Copy``), and each works with the agents of its
+    own copy as with its own. A hosted guest on another account's dataflow
+    watches, one of Curio's among them, whose agents it asks on its copy."""
     user_id = getattr(user, "id", None)
     if project is not None and user_id is not None and project.user_id == user_id:
         return OWNER
@@ -104,18 +122,22 @@ def agents_role(user, project) -> str:
 
 
 def joins_room(user, project) -> bool:
-    """Whether *user* joins *project*'s room at all: everyone does but a hosted
-    guest on a dataflow a guest owns (an example, or a guest's copy of one),
-    who joins only the room of its own copy (``visitor_copies.room_for``):
+    """Whether *user* joins *project*'s room at all: everyone does but whoever
+    only watches one of Curio's dataflows, which everyone has open and nobody
+    works on with others there, and a hosted guest on a dataflow the guests'
+    account owns (a guest's copy, or what a local user left), who joins only
+    the room of its own copy (``visitor_copies.room_for``):
     never another guest's, and never the dataflow's own room. A hosted
     guest's own new dataflow is its room alone, which no one else joins,
     an account neither."""
     from utk_curio.backend.app.projects import visitor_copies
-    from utk_curio.backend.app.users.capabilities import is_hosted_guest
+    from utk_curio.backend.app.users.capabilities import is_curio, is_hosted_guest
 
     if isinstance(project, visitor_copies.Copy) and project.new:
         return visitor_copies.is_room_of(getattr(user, "sign_in", None), project)
     owner = getattr(project, "owner", None)
+    if is_curio(owner):
+        return room_role(user, project) in EDIT_ROLES
     if not (is_hosted_guest(user) and owner is not None and owner.is_guest):
         return True
     return visitor_copies.is_room_of(getattr(user, "sign_in", None), project)
@@ -147,6 +169,7 @@ def list_editors(owner, project_id: str) -> List[dict]:
 def add_editor(owner, project_id: str, username: str) -> List[dict]:
     """Invite the account *username* to edit the dataflow; the list after it."""
     from utk_curio.backend.app.users import repositories as users
+    from utk_curio.backend.app.users.capabilities import is_curio
 
     project = _owned(owner, project_id)
     name = (username or "").strip()
@@ -157,6 +180,8 @@ def add_editor(owner, project_id: str, username: str) -> List[dict]:
         raise ProjectError(f"No account is named {name!r}.", 404)
     if user.is_guest:
         raise ProjectError(GUEST_INVITEE, 400)
+    if is_curio(user):
+        raise ProjectError(CURIO_INVITEE, 400)
     if user.id == project.user_id:
         raise ProjectError(OWNER_INVITEE, 400)
     if repo.editor_row(project.id, user.id) is not None:

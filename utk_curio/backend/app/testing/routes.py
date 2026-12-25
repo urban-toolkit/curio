@@ -390,8 +390,39 @@ def dataset_paths():
     }), 200
 
 
-def _clear_test_user_stores() -> list[str]:
-    """Delete the on-disk trees that :func:`reset_db`'s truncate would orphan.
+def _signed_in_as(account) -> bool:
+    """Whether a test signed in as *account*."""
+    from utk_curio.backend.app.users.models import UserSession
+
+    return UserSession.query.filter_by(user_id=account.id).first() is not None
+
+
+def _emptied(tables: list, kept: int | None) -> list[str]:
+    """Empty each of *tables*, but for the account *kept*, Curio's own, and
+    the dataflows it ships, when it is not None; the tables emptied."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.seed import shipped_sources
+    from utk_curio.backend.app.users.models import User
+
+    going = {} if kept is None else {
+        "user": User.query.filter(User.id != kept),
+        "project": Project.query.filter(db.or_(Project.user_id != kept, Project.id.notin_(list(shipped_sources())))),
+    }
+    truncated = []
+    for table in tables:
+        with contextlib.suppress(Exception):
+            if table in going:
+                going[table].delete(synchronize_session=False)
+            else:
+                db.session.execute(db.text(f'DELETE FROM "{table}"'))
+            truncated.append(table)
+    return truncated
+
+
+def _clear_test_user_stores(kept: int | None) -> list[str]:
+    """Delete the on-disk trees that :func:`reset_db`'s truncate would orphan,
+    but that of the account *kept*, whose row stays, with the dataflows it
+    ships.
 
     The work lives in ``common.user_storage.clear_test_stores`` so the e2e
     harness's own truncate path can call it without going through HTTP (#308);
@@ -402,10 +433,11 @@ def _clear_test_user_stores() -> list[str]:
     routed correctly.
     """
     from utk_curio.backend.app.common.user_storage import clear_test_stores
+    from utk_curio.backend.app.projects.seed import shipped_sources
 
     if not _is_testing():  # pragma: no cover - the blueprint guard precedes us
         return []
-    return clear_test_stores()
+    return clear_test_stores() if kept is None else clear_test_stores(str(kept), shipped_sources())
 
 
 def _job_name(job) -> str:
@@ -662,6 +694,14 @@ def reset_db():
         ids it is about to free. Pass ``false`` only to inspect what a previous
         test left behind; a test that skips it is asking to inherit it.
 
+    Curio's own account stays, with the dataflows it ships and their files,
+    which a start of the rig made and every account's gallery lists: making
+    them again takes seconds. A dataflow a test gave it (:func:`stub_project`)
+    goes. A test that signed in as Curio, which alone changes one it ships,
+    may have left none of them as a start did: the account goes with the
+    rest, and on a rig started with the examples is made again as a start
+    makes it.
+
     Before it deletes anything, it refuses new requests but the liveness probe
     (503) and waits, up to ``RESET_WAIT_SECONDS``, for the ones already
     running, so none of them outlives its user (``in_flight.py``). One still
@@ -756,13 +796,16 @@ def reset_db():
                                         f"after {waited['waited_seconds']:.1f} s: {'; '.join(going)}"),
                               **waited}, 409
         else:
-            truncated = []
-            for table in tables:
-                with contextlib.suppress(Exception):
-                    db.session.execute(db.text(f'DELETE FROM "{table}"'))
-                    truncated.append(table)
+            curio = user_repo.curio_account()
+            again = curio is not None and {"user", "project"} <= set(tables) and _signed_in_as(curio)
+            kept = curio.id if curio is not None and not again else None
+            truncated = _emptied(tables, kept)
             db.session.commit()
-            stores_cleared = _clear_test_user_stores() if body.get("stores", True) else []
+            stores_cleared = _clear_test_user_stores(kept) if body.get("stores", True) else []
+            if again and config._env_flag("CURIO_SEED_EXAMPLES"):
+                from utk_curio.backend.app.projects.seed import seed_curio
+
+                seed_curio()
             restore = True
             answer = {"truncated": truncated, "stores_cleared": stores_cleared, **waited}
     finally:
@@ -1122,8 +1165,8 @@ def stub_project():
 
     The shared guest account on a Curio with sign-in is the one every hosted
     guest signs in to, whose saves are refused
-    (``services._assert_guest_can_save``): its dataflows are the examples the
-    server seeds. So its project is seeded as an example is
+    (``services._assert_guest_can_save``): the dataflows it opens are Curio's.
+    So a project asked for it is made one of Curio's
     (:func:`_seeded_as_an_example`), and a test gets an example of its own.
     """
     from utk_curio.backend.app.users.capabilities import is_hosted_guest
@@ -1142,7 +1185,7 @@ def stub_project():
     description = body.get("description")
     accent = body.get("thumbnail_accent") or "peach"
     if is_hosted_guest(user):
-        detail = _seeded_as_an_example(user, name, spec, description=description, accent=accent)
+        detail = _seeded_as_an_example(name, spec, description=description, accent=accent)
     else:
         detail = project_services.save_project(
             user, ProjectCreate(name=name, spec=spec, description=description, thumbnail_accent=accent),
@@ -1161,19 +1204,24 @@ def stub_project():
     )
 
 
-def _seeded_as_an_example(user, name: str, spec: dict, *, description, accent: str):
-    """A dataflow of *user*, the account every hosted guest signs in to, made
-    as ``projects/seed.py`` seeds each shipped example there: its row, its doc
-    made by Curio, and its manifest. Its row."""
+def _seeded_as_an_example(name: str, spec: dict, *, description, accent: str):
+    """A dataflow of Curio's own account, which every hosted guest opens and
+    every account copies, made as ``projects/seed.py`` makes each one Curio
+    ships: its row, its doc made by Curio, its manifest, and the datasets it
+    declares. Its row."""
     from utk_curio.backend.app.collaboration import dataflow_docs
+    from utk_curio.backend.app.datasets.seed import ensure_dataflow_datasets_installed
     from utk_curio.backend.app.packages.service import ensure_user_packages_initialized
     from utk_curio.backend.app.projects import repositories as project_repo
     from utk_curio.backend.app.projects import storage
+    from utk_curio.backend.app.users.services import ensure_curio_account
 
-    ukey = project_services._user_dir_key(user)
+    curio = ensure_curio_account()
+    ukey = project_services._user_dir_key(curio)
     ensure_user_packages_initialized(ukey)
+    ensure_dataflow_datasets_installed(ukey, spec)
     project = project_repo.upsert_project(
-        user_id=user.id, name=name, folder_path="", description=description, thumbnail_accent=accent,
+        user_id=curio.id, name=name, folder_path="", description=description, thumbnail_accent=accent,
     )
     project.folder_path = str(storage.project_dir(ukey, project.id))
     dataflow_docs.create(ukey, project.id, spec, dataflow_docs.by_curio(ukey, "seed"))

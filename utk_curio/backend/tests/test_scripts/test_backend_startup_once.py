@@ -3,8 +3,9 @@ process that serves.
 
 With several backend processes, the launcher names each (``CURIO_BACKEND_PROCESS``
 of ``CURIO_BACKEND_PROCESSES``), and process 0, home, alone does the startup
-work: the shared guest, the hosted guests' copies dropped, the agents, the
-packages ``--guest-packages`` names and the examples put back, the timers, the
+work: Curio's account and the dataflows it ships, with their packages and
+datasets, put in place, the shared guest, the hosted guests' copies dropped,
+the agents and the packages ``--guest-packages`` names, the timers, the
 monitor's history writer and its write when the process stops, the open-files
 sampler, the monitor's record of the start and its sessions sampler, and the
 bucket mount service's proxy and check. Each other process
@@ -34,14 +35,17 @@ STARTUP_WORK = {
     "utk_curio.backend.app.packages.seed_dev_packages": [],
     "utk_curio.backend.app.projects.tasks.start_cleanup_scheduler": None,
     "utk_curio.backend.app.runs.kept.start_prune_scheduler": None,
-    # server.py, before it serves
+    # server.py, before it serves: Curio's account and its dataflows, then the
+    # shared guest
+    "utk_curio.backend.app.users.services.ensure_curio_account": SimpleNamespace(id=2, username="curio", is_guest=False),
+    "utk_curio.backend.app.packages.service.ensure_user_packages_initialized": None,
+    "utk_curio.backend.app.projects.seed.seed_example_projects": 0,
+    "utk_curio.backend.app.datasets.seed.seed_example_datasets": [],
     "utk_curio.backend.app.users.services._shared_guest_user": SimpleNamespace(id=1, username="guest", is_guest=True),
     "utk_curio.backend.app.projects.visitor_copies.drop_all": 0,
     "utk_curio.backend.app.projects.services.reconcile_guest_projects": 0,
     "utk_curio.backend.app.projects.services.seed_default_agents": None,
     "utk_curio.backend.app.packages.service.add_guest_packages": [],
-    "utk_curio.backend.app.projects.seed.seed_example_projects": 0,
-    "utk_curio.backend.app.datasets.seed.seed_example_datasets": [],
     # serve()
     "utk_curio.backend.app.monitor.history.write_on_stop": True,
     "utk_curio.backend.app.monitor.open_files.start_sampler": None,
@@ -95,8 +99,8 @@ def start(monkeypatch, server_globals):
     for name, answer in STARTUP_WORK.items():
         monkeypatch.setattr(name, _record(done, name, answer))
     monkeypatch.setattr("utk_curio.backend.app.projects.services._user_dir_key", lambda user: "guest")
-    # The examples are put back with --with-examples, and the dev packages on
-    # a stack that is not production: both in scope.
+    # Curio's dataflows are put in place with --with-examples, and the dev
+    # packages on a stack that is not production: both in scope.
     monkeypatch.setattr(config, "CURIO_SEED_EXAMPLES", True)
     monkeypatch.setattr("utk_curio.backend.app._is_dev", lambda: True)
     monkeypatch.setattr("utk_curio.backend.thread_stacks.register", lambda: True)

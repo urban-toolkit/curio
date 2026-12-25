@@ -23,6 +23,8 @@ import json
 
 import pytest
 
+from utk_curio.backend.tests._support.curio_account import curios_key
+
 from .test_dataflow_docs import room  # noqa: F401 - room is a fixture
 from .test_guest_copy_rooms import SPEC as EXAMPLE
 from .test_guest_copy_rooms import _type as _guest_types
@@ -338,12 +340,11 @@ def test_a_dataflow_a_person_makes_anew_holds_no_entry(room):
 def test_a_copy_curio_makes_itself_keeps_the_entries(guests):
     """A hosted guest's first change makes the guest's own copy of the
     example, which keeps the agents' selections the example holds."""
-    from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.projects import storage
 
     example = copy.deepcopy(EXAMPLE)
     _metadata(example["dataflow"], "chart")["sharedSelections"] = {"*": PICKED}
-    storage.write_spec(GUEST_KEY, guests.example, example)
+    storage.write_spec(curios_key(), guests.example, example)
     tab = guests.tab("A")
     assert _held(tab.dataflow()) == {"chart": {"*": PICKED}}
 

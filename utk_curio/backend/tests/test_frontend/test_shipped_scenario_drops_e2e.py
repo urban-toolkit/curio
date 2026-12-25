@@ -4,13 +4,13 @@ ran, and runs where it lands.
 The shipped dataflows with scenarios are example 06 and the test dataflows
 ``scenarios``, ``chicago-loop-shadow-towers``, ``quad-cities-flood-vulnerability``, ``chicago-rain-wind-routing``,
 ``lower-manhattan-park-shade``, ``scenario-comparison-charts`` and
-``crown-heights-1550-bedford-shadow``; there is one test per scenario. Each signs in a fresh account, whose first listing seeds its
-own copies of the shipped dataflows. Those have never run, so the context
-whose output crosses into the scenario has no saved output. Then, in an empty
-dataflow:
+``crown-heights-1550-bedford-shadow``; there is one test per scenario. Each
+signs in a fresh account, which copies the shipped dataflow, Curio's, into its
+own dataflows. Nobody has run it, so the context whose output crosses into the
+scenario has no saved output in the copy. Then, in an empty dataflow:
 
 1. The scenario is dragged in from the Scenario Catalog drawer. The drop runs
-   its context on the server, in the seeded project: the plan lists those
+   its context on the server, in the account's copy: the plan lists those
    nodes to run, and the page asks for a run of exactly them and runs nothing
    itself. It lands as one collapsed box, with the shared outcomes of its set
    that need nothing more, and the context arrives with the output that run
@@ -63,6 +63,7 @@ from .utils import (
     assert_vega_charts_fit,
     frame_nodes,
     node_locator,
+    own_copy_of_a_shipped_dataflow,
     read_node_error_text,
     require_owner_view,
     require_webgpu,
@@ -188,14 +189,10 @@ def test_a_shipped_scenario_drops_from_a_project_never_run_and_runs(
     )
     require_owner_view(page)
     token, target = session["token"], session["project"]["id"]
-    # The first listing seeds the account's copies of the shipped dataflows.
-    listed = api_json(f"{current_server}/api/projects", token, timeout=120)
-    seeded = [p["id"] for p in listed if p.get("name") == project]
-    assert len(seeded) == 1, f"the account has {len(seeded)} seeded {project!r}: {sorted(p.get('name') for p in listed)}"
-    source = seeded[0]
+    source = own_copy_of_a_shipped_dataflow(current_server, token, project)
 
     # Never run: every context node has no saved output, so the drop must run
-    # each one in the seeded project before it can bring it.
+    # each one in the account's copy before it can bring it.
     plan = api_json(f"{current_server}/api/scenarios/{source}/{scenario}/copy?target={target}", token)
     assert plan["problems"] == [], f"the drop is refused: {plan['problems']}"
     sources: list[str] = []

@@ -16,11 +16,11 @@ import threading
 
 import pytest
 
-from utk_curio.backend import config
 from utk_curio.backend.app.agents.infrastructure import agent_jobs
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN
 from utk_curio.backend.tests.test_agents.test_guest_agent_copies import (
     COORD,
     VISITOR_A,
@@ -54,22 +54,20 @@ def _a_turn_until(free: threading.Event):
 
 @pytest.fixture()
 def copies(client, shared_example, monkeypatch):  # noqa: F811 - the fixture imported above
-    """The shared example with the Node Builder on its node, attached as the
-    guest account attaches it, with sign-in off, and each hosted guest's copy
+    """The shared example with the Node Builder on its node, attached by a
+    sign-in of Curio's account, which owns it, and each hosted guest's copy
     of it, made by a chat turn of theirs with that agent: ``(example, the
     agent's attachment, A's copy, B's copy)``."""
     from utk_curio.backend.app.projects import visitor_copies
 
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
     installed = client.post(f"/api/agents/projects/{shared_example}/install",
-                            json={"coord": COORD}, headers=_auth(VISITOR_A))
+                            json={"coord": COORD}, headers=_auth(CURIO_TOKEN))
     assert installed.status_code == 201, installed.get_data(as_text=True)
     attached = client.post(f"/api/agents/projects/{shared_example}/attachments",
                            json={"coord": COORD, "target": {"kind": "node", "targetId": "n1"}},
-                           headers=_auth(VISITOR_A))
+                           headers=_auth(CURIO_TOKEN))
     assert attached.status_code == 201, attached.get_data(as_text=True)
     attachment = attached.get_json()["attachmentId"]
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     _script(monkeypatch, ["Hello."])
     for visitor in (VISITOR_A, VISITOR_B):
         run = client.post(f"/api/agents/projects/{shared_example}/attachments/{attachment}/run",

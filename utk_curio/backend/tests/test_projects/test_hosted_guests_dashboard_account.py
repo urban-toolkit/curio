@@ -6,9 +6,11 @@ dataflow's, serves that guest alone: it is sent as a hosted guest's run
 (``"visitor": true``, ``exec_collections.visitors_run``), derives in the
 guest's own folder, and a read of what it kept names the hosted guests'
 account (``accounts.VISITORS_KEY``). A step of an example's own dashboard
-runs the example's code for every visitor as the shared guest account,
+runs the example's code for every visitor as the account that owns it,
+Curio's,
 derives in that account's folder, and a read of what it kept names that
-account, whoever asks.
+account, whoever asks. So does the shared guest account for a dataflow it
+owns itself, which a local user of this Curio left there.
 
 These tests use the example, the visitors, the stand-in sandbox and the new
 dataflow of ``test_guest_dashboard_copy.py`` and
@@ -19,14 +21,17 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from utk_curio.backend import config
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.runs.models import KeptStepOutput
-from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import VISITOR_A, VISITOR_B, _Reply
+from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import VISITOR_A, VISITOR_B, _key_of, _Reply
 from utk_curio.backend.tests.test_projects.test_guest_dashboard_copy import (  # noqa: F401 - fixtures
     COPY_CODE,
+    EDGES,
     SHIPPED_CODE,
     _change,
     _headers,
+    _nodes,
     _ran,
     app,
     dashboard,
@@ -47,8 +52,8 @@ def _sent_once(sandbox) -> dict:
 
 def _folder_of(body) -> tuple:
     """The folders the run's own folder is in, below the store's folder:
-    ``(visitors, <visitor>, kept)`` for a hosted guest's, ``(guest, media,
-    kept)`` for the shared guest account's."""
+    ``(visitors, <visitor>, kept)`` for a hosted guest's, ``(<its key>, media,
+    kept)`` for an account's."""
     return Path(body["media_dir"]).parts[-4:-1]
 
 
@@ -93,7 +98,7 @@ def test_a_hosted_guests_copys_dashboard_steps_are_theirs_and_derive_in_their_ow
     assert _folder_of(sent) == ("visitors", visitor_copies.visitor_of(VISITOR_A), "kept"), sent["media_dir"]
 
 
-def test_an_examples_own_dashboard_steps_are_the_guest_accounts_and_derive_in_its_folder(
+def test_an_examples_own_dashboard_steps_are_curios_and_derive_in_its_folder(
     client, dashboard, sandbox,
 ):
     """B has no copy: the example's own dashboard runs for B as it runs for
@@ -104,14 +109,34 @@ def test_an_examples_own_dashboard_steps_are_the_guest_accounts_and_derive_in_it
 
     sent = _sent_once(sandbox)
     assert "visitor" not in sent, sorted(sent)
+    assert sent["user_key"] == _key_of(example) != GUEST_KEY
+    assert _folder_of(sent) == (_key_of(example), "media", "kept"), sent["media_dir"]
+
+
+def test_the_steps_of_a_dataflow_a_local_user_left_are_the_guest_accounts_and_derive_in_its_folder(
+    client, dashboard, sandbox, monkeypatch,
+):
+    """One the shared guest made while it was the one local user, before this
+    Curio was started with ``--deploy``: every hosted guest opens it too."""
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    made = client.post("/api/projects", data=json.dumps({
+        "name": "Left", "spec": {"dataflow": {"name": "Left", "nodes": _nodes(), "edges": EDGES}}, "outputs": [],
+    }), headers=_headers(VISITOR_A))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+
+    _ran(client, VISITOR_B, made.get_json()["id"], {"shade": {"period": "Month"}})
+
+    sent = _sent_once(sandbox)
+    assert "visitor" not in sent, sorted(sent)
     assert sent["user_key"] == GUEST_KEY
     assert _folder_of(sent) == (GUEST_KEY, "media", "kept"), sent["media_dir"]
 
 
 def test_a_dashboards_reads_name_the_account_its_steps_ran_as(client, dashboard, sandbox, monkeypatch):
     """What A's copy's dashboard kept is read for the hosted guests' account,
-    whose run made it; what the example's own dashboard kept is read for the
-    shared guest account, for A as for B."""
+    whose run made it; what the example's own dashboard kept is read for
+    Curio's account, for A as for B."""
     example, _saved = dashboard
     copy = _change(VISITOR_A, example, COPY_CODE)
     _ran(client, VISITOR_A, example, {"shade": {"period": "Month"}})
@@ -123,7 +148,7 @@ def test_a_dashboards_reads_name_the_account_its_steps_ran_as(client, dashboard,
         (VISITOR_A, theirs), (VISITOR_A, examples), (VISITOR_B, examples),
     ])
 
-    assert named == [HOSTED_GUESTS_KEY] * 3 + [GUEST_KEY] * 6
+    assert named == [HOSTED_GUESTS_KEY] * 3 + [_key_of(example)] * 6
 
 
 def test_a_hosted_guests_new_dataflows_dashboard_steps_and_reads_are_theirs(client, mine, sandbox, monkeypatch):
@@ -165,7 +190,7 @@ def test_a_dashboards_media_links_read_what_its_steps_kept_for_the_account_they_
 ):
     """The rows a tile's media links are made from, when a viewer's step
     kept them: what A's copy's dashboard kept, for the hosted guests'
-    account; what the example's own kept, for the shared guest account."""
+    account; what the example's own kept, for Curio's account."""
     example, _saved = dashboard
     copy = _change(VISITOR_A, example, COPY_CODE)
     _ran(client, VISITOR_A, example, {"shade": {"period": "Month"}})
@@ -181,14 +206,14 @@ def test_a_dashboards_media_links_read_what_its_steps_kept_for_the_account_they_
         )
         assert resp.status_code == 200, resp.get_data(as_text=True)
 
-    assert named == [HOSTED_GUESTS_KEY, GUEST_KEY]
+    assert named == [HOSTED_GUESTS_KEY, _key_of(example)]
 
 
-def test_a_hosted_guests_dashboard_page_reads_the_examples_saved_output_for_the_shared_guest_account(
+def test_a_hosted_guests_dashboard_page_reads_the_examples_saved_output_for_curios_account(
     client, dashboard, monkeypatch,
 ):
     """A's copy leaves Shade as the example ships it, so A's page carries
-    the example's saved output, which a run of the shared guest account made:
+    the example's saved output, which a run of Curio's account made:
     it is read for that account."""
     from utk_curio.backend.app.projects import services
 
@@ -201,4 +226,4 @@ def test_a_hosted_guests_dashboard_page_reads_the_examples_saved_output_for_the_
     resp = client.get(f"/api/projects/{example}/dashboard", headers=_headers(VISITOR_A))
 
     assert resp.status_code == 200, resp.get_data(as_text=True)
-    assert named and set(named) == {GUEST_KEY}, named
+    assert named and set(named) == {_key_of(example)}, named

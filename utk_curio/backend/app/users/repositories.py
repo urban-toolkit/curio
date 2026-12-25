@@ -9,6 +9,7 @@ from sqlalchemy import or_
 
 from utk_curio.backend.extensions import commit_with_retry, db
 from utk_curio.backend.app.users.models import (
+    CURIO_TYPE,
     SESSION_LIFETIME_DAYS,
     User,
     UserSession,
@@ -24,6 +25,18 @@ def user_by_identifier(identifier: str) -> Optional[User]:
 
 def user_by_username(username: str) -> Optional[User]:
     return User.query.filter_by(username=username).first()
+
+
+def curio_account() -> Optional[User]:
+    """Curio's own account, which owns the dataflows Curio ships, by its
+    marker (``models.CURIO_TYPE``). Read, never made: ``None`` on a Curio no
+    start gave its examples (``services.ensure_curio_account``)."""
+    return (
+        User.query
+        .filter(User.type == CURIO_TYPE, User.password_hash.is_(None), User.is_guest.is_(False))
+        .order_by(User.id)
+        .first()
+    )
 
 
 def user_by_id(user_id: int) -> Optional[User]:

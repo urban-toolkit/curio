@@ -12,16 +12,16 @@ join refused the same way. An account's runs go to the server, which
 ``test_spatial_join_operations_e2e.py`` and
 ``test_server_run_spatial_joins_e2e.py`` cover.
 
-The example is a dataflow of the shared guest account, as every shipped
-example is (``test_guests_and_an_editor_on_one_example_e2e.py``). A browser
-with no sign-in opens it: on a stack with sign-in that is a hosted guest, on
-its own copy. Its Run All must end with every join done and printing what it
-paired, the lines ``test_spatial_join_operations_e2e.py`` pins, its page having
-sent each join to ``/processPythonCode`` and followed no run on the server.
+The example is a dataflow of Curio's, as every shipped example is
+(``test_guests_and_an_editor_on_one_example_e2e.py``). A browser with no
+sign-in opens it: on a stack with sign-in that is a hosted guest, on its own
+copy. Its Run All must end with every join done and printing what it paired,
+the lines ``test_spatial_join_operations_e2e.py`` pins, its page having sent
+each join to ``/processPythonCode`` and followed no run on the server.
 
 On a stack without sign-in (CI's test-isolated job) the browser is the shared
-guest, the one local user, which owns the example, and its Run All is a run on
-the server: every join must pair there too.
+guest, the one local user, the dataflow is its own, and its Run All is a run
+on the server: every join must pair there too.
 """
 
 from __future__ import annotations
@@ -44,8 +44,8 @@ NAME = "Spatial Join operations"
 
 
 def _example(backend: str, hosted: bool) -> str:
-    """Example 25 as a dataflow of the shared guest account, which every
-    shipped example is."""
+    """Example 25 as a dataflow of Curio's, which every shipped example is,
+    or, without sign-in, as one of the local guest's own."""
     route = "signin/guest" if hosted else "signin/auto-guest"
     signed_in = api_json(f"{backend}/api/auth/{route}", "", method="POST", payload={})
     with open(EXAMPLE, encoding="utf-8") as fh:
@@ -81,7 +81,7 @@ class _Sent:
 def _opened(page, base: str, example: str) -> None:
     """Open *example*'s canvas and wait until it shows every join and its room
     names this tab the owner, with the canvas bound to the doc it joined: a
-    hosted guest owns its copy, and the local guest the example."""
+    hosted guest owns its copy, and the local guest the dataflow."""
     page.goto(f"{base}/dataflow/{example}", timeout=120000)
     for join, _view, _printed in CASES.values():
         node_locator(page, join).wait_for(timeout=60000)
@@ -125,7 +125,7 @@ def test_a_hosted_guests_run_all_of_example_25_joins_in_every_spatial_join_in_th
             )
             assert not sent.followed, f"the guest's Run All followed a run on the server: {sent.followed[:5]}"
         else:
-            # The local guest owns the example, so its Run All is a run on the server.
+            # The local guest owns the dataflow, so its Run All is a run on the server.
             assert sent.followed, "the local guest's Run All followed no run at /api/runs/<run>"
     finally:
         context.close()

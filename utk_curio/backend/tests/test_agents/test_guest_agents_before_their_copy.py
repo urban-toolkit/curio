@@ -19,8 +19,8 @@ and the listing answers the copy's from then on.
 Here this test's process is set as one of two by the variables the launcher
 sets, as ``test_collaboration/test_owner_guard.py`` sets it, once the example
 of ``test_guest_agent_copies.py`` is made and holds an agent attached to its
-canvas, as the shared guest's own account attaches one. Each visitor's sign-in
-is made so its copy belongs to the process the example does not.
+canvas by Curio's account, which owns it. Each visitor's sign-in is made so its
+copy belongs to the process the example does not.
 """
 
 from __future__ import annotations
@@ -28,12 +28,11 @@ from __future__ import annotations
 import pytest
 
 from utk_curio.backend import config
-from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN, curios_key
 from utk_curio.backend.tests.test_agents.test_guest_agent_copies import (  # noqa: F401 - shared_example is a fixture
     COORD,
-    VISITOR_A,
     VISITOR_B,
     shared_example,
 )
@@ -58,21 +57,16 @@ def _visitor_whose_copy_belongs_to(example: str, process: int) -> str:
     return token
 
 
-def _attached_to_the_example(client, example: str, monkeypatch) -> str:
-    """The Node Builder attached to *example*'s canvas by the shared guest's
-    own account, with sign-in off, the one local user, whose example is its
-    own dataflow: the example then holds an agent, as an example may ship.
-    The attachment's id."""
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    try:
-        installed = client.post(f"/api/agents/projects/{example}/install",
-                                json={"coord": COORD}, headers=_auth(VISITOR_A))
-        assert installed.status_code == 201, installed.get_data(as_text=True)
-        attached = client.post(f"/api/agents/projects/{example}/attachments",
-                               json={"coord": COORD, "target": {"kind": "canvas"}}, headers=_auth(VISITOR_A))
-        assert attached.status_code == 201, attached.get_data(as_text=True)
-    finally:
-        monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+def _attached_to_the_example(client, example: str) -> str:
+    """The Node Builder attached to *example*'s canvas by a sign-in of Curio's
+    account, which owns it: the example then holds an agent, as an example may
+    ship. The attachment's id."""
+    installed = client.post(f"/api/agents/projects/{example}/install",
+                            json={"coord": COORD}, headers=_auth(CURIO_TOKEN))
+    assert installed.status_code == 201, installed.get_data(as_text=True)
+    attached = client.post(f"/api/agents/projects/{example}/attachments",
+                           json={"coord": COORD, "target": {"kind": "canvas"}}, headers=_auth(CURIO_TOKEN))
+    assert attached.status_code == 201, attached.get_data(as_text=True)
     return attached.get_json()["attachmentId"]
 
 
@@ -102,8 +96,8 @@ def test_a_hosted_guests_list_of_its_agents_answers_on_its_copys_process_before_
     from utk_curio.backend.app.projects import visitor_copies
 
     example = shared_example
-    canvas = _attached_to_the_example(client, example, monkeypatch)
-    shipped = storage.read_spec(GUEST_KEY, example)
+    canvas = _attached_to_the_example(client, example)
+    shipped = storage.read_spec(curios_key(), example)
     examples = owner_of(example)
     copies = 1 - examples
     guest = _visitor_whose_copy_belongs_to(example, copies)
@@ -119,7 +113,7 @@ def test_a_hosted_guests_list_of_its_agents_answers_on_its_copys_process_before_
     )
     assert _ids(listed) == [canvas], f"the guest's list before its copy is made is not the example's: {_ids(listed)}"
     assert not visitor_copies.is_copy(own), "the guest's list made it a copy"
-    assert storage.read_spec(GUEST_KEY, example) == shipped, "the guest's list wrote the example"
+    assert storage.read_spec(curios_key(), example) == shipped, "the guest's list wrote the example"
 
     attached = client.post(f"/api/agents/projects/{example}/attachments",
                            json={"coord": COORD, "target": {"kind": "canvas"}}, headers=_auth(guest))
@@ -129,7 +123,7 @@ def test_a_hosted_guests_list_of_its_agents_answers_on_its_copys_process_before_
     after = _listed(client, guest, example)
     assert after.status_code == 200, after.get_data(as_text=True)
     assert _ids(after) == [canvas, mine], f"the guest's list once its copy is made is not the copy's: {_ids(after)}"
-    assert storage.read_spec(GUEST_KEY, example) == shipped, "the guest's change reached the example"
+    assert storage.read_spec(curios_key(), example) == shipped, "the guest's change reached the example"
 
 
 def test_a_hosted_guests_list_of_its_agents_before_its_copy_is_made_writes_nothing_of_the_example(
@@ -143,26 +137,26 @@ def test_a_hosted_guests_list_of_its_agents_before_its_copy_is_made_writes_nothi
     one process too, where the example's process is the copy's."""
     from utk_curio.backend.app.collaboration import dataflow_docs
 
-    example = shared_example
-    canvas = _attached_to_the_example(client, example, monkeypatch)
+    example, key = shared_example, curios_key()
+    canvas = _attached_to_the_example(client, example)
     as_the_one_process(monkeypatch)
-    spec = dataflow_docs.live(GUEST_KEY, example)
+    spec = dataflow_docs.live(key, example)
     spec["dataflow"]["agentAttachments"].append({
         "attachmentId": "on-a-node-that-is-gone", "coord": COORD,
         "target": {"kind": "node", "targetId": "a-node-that-is-gone"},
         "sessionId": "a-session-of-a-node-that-is-gone", "revision": 1,
     })
-    written = dataflow_docs.write(GUEST_KEY, example, spec, dataflow_docs.by_curio(GUEST_KEY, "seed"))
+    written = dataflow_docs.write(key, example, spec, dataflow_docs.by_curio(key, "seed"))
     assert written.wrote, "the example's attachment whose node is gone was not written"
-    held = storage.read_spec(GUEST_KEY, example)
+    held = storage.read_spec(key, example)
 
     listed = _listed(client, VISITOR_B, example)
 
     assert listed.status_code == 200, listed.get_data(as_text=True)
     assert _ids(listed) == [canvas], f"the guest's list holds an agent whose node is gone: {_ids(listed)}"
-    assert storage.read_spec(GUEST_KEY, example) == held, (
+    assert storage.read_spec(key, example) == held, (
         "the guest's list wrote the example: "
-        f"{[each['attachmentId'] for each in storage.read_spec(GUEST_KEY, example)['dataflow']['agentAttachments']]}"
+        f"{[each['attachmentId'] for each in storage.read_spec(key, example)['dataflow']['agentAttachments']]}"
     )
 
 
@@ -190,7 +184,7 @@ def test_every_other_agent_read_of_a_hosted_guests_page_answers_on_its_copys_pro
     from utk_curio.backend.app.projects import visitor_copies
 
     example = shared_example
-    canvas = _attached_to_the_example(client, example, monkeypatch)
+    canvas = _attached_to_the_example(client, example)
     read, path, status = _READS[kind]
     url = path.format(example=example, canvas=canvas)
     copies = 1 - owner_of(example)

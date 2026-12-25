@@ -28,16 +28,27 @@ def list_for_user(
     # No ``scope``. It only ever varied the ``archived_at`` filter, which #261
     # removed, leaving "mine" and "recent" returning identical sets — so the
     # "Recent" tab and the parameter behind it both went (#286).
-    q = Project.query.filter_by(user_id=user_id)
+    return _in_order(Project.query.filter_by(user_id=user_id), sort).all()
 
+
+def list_with_curios(user_id: int, curio_id: Optional[int], sort: str = "last_opened") -> List[Project]:
+    """The dataflows of the account *user_id* and those of Curio's own,
+    *curio_id* (None for none), in the order a gallery lists them: by name or
+    by date all together, and by recent activity the account's own first, then
+    Curio's from the newest, whoever opened them last."""
+    if curio_id is None or curio_id == user_id:
+        return list_for_user(user_id, sort)
+    if sort in ("name", "created"):
+        return _in_order(Project.query.filter(Project.user_id.in_((user_id, curio_id))), sort).all()
+    return list_for_user(user_id, sort) + list_for_user(curio_id, "created")
+
+
+def _in_order(q, sort: str):
     if sort == "name":
-        q = q.order_by(Project.name.asc())
-    elif sort == "created":
-        q = q.order_by(Project.created_at.desc())
-    else:
-        q = q.order_by(Project.last_opened_at.desc().nullslast(), Project.created_at.desc())
-
-    return q.all()
+        return q.order_by(Project.name.asc())
+    if sort == "created":
+        return q.order_by(Project.created_at.desc())
+    return q.order_by(Project.last_opened_at.desc().nullslast(), Project.created_at.desc())
 
 
 def _unique_slug(user_id: int, base_slug: str, exclude_id: Optional[str] = None) -> str:

@@ -108,10 +108,11 @@ Your open canvas shows the run as it goes. A node that nothing changed since its
 
 | Call | What it does |
 |---|---|
-| `GET /api/projects` | Lists your dataflows |
+| `GET /api/projects` | Lists your dataflows and those Curio ships, each with its `owner`, `you` or `curio` |
 | `POST /api/projects` | Makes one: `{"name", "spec"}` |
 | `GET /api/projects/<id>` | Reads one, in `spec.dataflow` |
-| `GET /api/projects/<id>/shared` | Reads one you were invited to edit |
+| `GET /api/projects/<id>/shared` | Reads one you were invited to edit, or one of Curio's |
+| `POST /api/projects/<id>/duplicate` | Copies one of yours, or one of Curio's, into your account |
 | `POST /api/projects/<id>/changes` | Changes it: `{"from", "to", "label"}` |
 | `PUT /api/projects/<id>` | Renames it: `{"name"}` |
 | `DELETE /api/projects/<id>` | Deletes it |

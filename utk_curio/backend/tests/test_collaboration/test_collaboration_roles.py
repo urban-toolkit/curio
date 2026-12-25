@@ -4,7 +4,7 @@ The owner and the editors the owner invited edit, and everyone else who opens
 the link watches: the server refuses each of a watcher's edits. Participants
 are told apart by participant, not by account, so two tabs of one account, or
 two hosted guests on the one guest account, are two people. A hosted guest on
-a dataflow a guest owns joins the room of its own copy of it, which it owns
+one of Curio's dataflows joins the room of its own copy of it, which it owns
 (``test_guest_copy_rooms.py`` holds its doc), and a change to the editors
 reaches the room at once. The dataflow itself is the server's Yjs doc, whose
 roles ``test_dataflow_docs.py`` holds; code is typed together, with no vote.
@@ -13,6 +13,8 @@ roles ``test_dataflow_docs.py`` holds; code is typed together, with no vote.
 from __future__ import annotations
 
 import pytest
+
+from utk_curio.backend.tests._support.curio_account import curio_account
 
 from ._support import NAMESPACE, connect, drain, invite, join, make_project, make_user, received
 
@@ -156,20 +158,21 @@ def test_two_participants_of_one_account_are_told_apart(collab_app):
 
 
 def test_a_hosted_guest_owns_only_its_own_copys_room_and_watches_an_accounts_dataflow(collab_app, monkeypatch):
-    """On a Curio started with --deploy every visitor is the shared guest,
-    which owns the examples: a visitor's join to one is to the room of its
-    own copy of it, which it owns, keyed by the copy's id, and never to the
-    example's own room. Such a guest watches an account's dataflow."""
+    """On a Curio started with --deploy every visitor is the shared guest and
+    opens the examples, which Curio's account owns: a visitor's join to one is
+    to the room of its own copy of it, which it owns, keyed by the copy's id,
+    and never to the example's own room. Such a guest watches an account's
+    dataflow."""
     from utk_curio.backend import config
     from utk_curio.backend.app.projects import visitor_copies
 
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     application, socketio, room_state = collab_app
     with application.app_context():
-        guest, g_tok = make_user(config.CURIO_SHARED_GUEST_USERNAME, is_guest=True)
+        _guest, g_tok = make_user(config.CURIO_SHARED_GUEST_USERNAME, is_guest=True)
         token = g_tok.token
         alice, _a_tok = make_user("alice")
-        example = make_project(guest)
+        example = make_project(curio_account())
         alices = make_project(alice)
     visitor = connect(socketio, application, token)
 

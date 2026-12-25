@@ -46,10 +46,10 @@ def test_project_not_visible_to_other_user(app_frontend: "FrontendPage", page):
     signup_e2e_user(page, base, name="Owner B", username="ownerb")
     wait_for_projects_page(page, timeout=10000)
 
-    # Not "No projects yet": a registered account is seeded its own copies of
-    # the examples at sign-up when the stack runs --with-examples (#200), so B's
-    # list is legitimately non-empty there, and the message only shows for the
-    # instant before the list request returns. The old ``is_visible()`` check
+    # Not "No projects yet": every account's gallery lists Curio's dataflows
+    # when the stack runs --with-examples (#200), so B's list is legitimately
+    # non-empty there, and the message only shows for the instant before the
+    # list request returns. The old ``is_visible()`` check
     # passed or failed on that race. Wait for the list to settle - cards, or
     # the empty state on a stack without examples - then assert the one thing
     # this test is about: A's project is not among what B sees.

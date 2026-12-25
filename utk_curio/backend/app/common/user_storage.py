@@ -31,6 +31,7 @@ The same flag also stops a test run writing into the tree a developer's own
 from __future__ import annotations
 
 import os
+from collections.abc import Collection
 from pathlib import Path
 
 from utk_curio.backend.app.common.safe_paths import resolve_base
@@ -49,8 +50,7 @@ def curio_root() -> Path:
 
     Read at call time rather than at import, so a test can flip the flag and so
     the launcher's value is honoured however late it is set — the same
-    convention ``_resolve_database_uri`` and ``ensure_user_examples_seeded``
-    already follow.
+    convention ``_resolve_database_uri`` already follows.
     """
     from utk_curio.backend.config import _is_testing
 
@@ -87,8 +87,11 @@ def user_key_segment(user_key: str) -> str:
     raise ValueError(f"Invalid user key for storage: {user_key!r}")
 
 
-def clear_test_stores() -> list[str]:
+def clear_test_stores(keep: str | None = None, dataflows: Collection[str] = ()) -> list[str]:
     """Delete the per-user trees under a TEST root, and say what was removed.
+    *keep* is the key of the account whose tree stays, Curio's own, whose row
+    a reset leaves in place, with the ids of its *dataflows* that stay too:
+    the folder of any other goes.
 
     Emptying the ``user`` table and leaving ``.curio/test/users/`` behind is not
     a clean slate, it is a trap: the store path contains ``user.id``, SQLite
@@ -127,6 +130,12 @@ def clear_test_stores() -> list[str]:
             continue
         if not target.exists():
             continue
-        shutil.rmtree(target, ignore_errors=True)
+        trees = [target]
+        if keep is not None and target == users_base():
+            kept = target / keep / "projects"
+            trees = [tree for tree in target.iterdir() if tree.is_dir() and tree.name != keep]
+            trees += [tree for tree in kept.iterdir() if tree.name not in dataflows] if kept.is_dir() else []
+        for tree in trees:
+            shutil.rmtree(tree, ignore_errors=True)
         cleared.append(target.name)
     return cleared

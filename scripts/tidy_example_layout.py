@@ -3,7 +3,7 @@
 
 WHY
 ---
-``docs/examples/*.json`` is seeded into every account (``projects/seed.py``), so
+Every account opens ``docs/examples/*.json`` (``projects/seed.py``), so
 these eleven files are the first dataflows anyone sees. Node coordinates in them
 are whatever the canvas happened to hold when the author hit "Save dataflow as",
 and nothing downstream corrects them: ``useCode.loadTrill`` copies ``x``/``y``

@@ -1,11 +1,11 @@
 """Playwright E2E: the shared guest workspace is visible across sessions.
 
 Every guest session is the one shared guest, so two sessions list the same
-dataflows. Without sign-in that guest is the one local user and saves: a
-dataflow one session saves is listed in the other. With sign-in, a hosted
-guest's create is a dataflow of its own, kept until the server starts again:
-the session that made it lists it first, marked Kept for this visit, and the
-other session lists the dataflows the shared guest owns, as before, and none
+dataflows, Curio's and the shared guest's. Without sign-in that guest is the
+one local user and saves: a dataflow one session saves is listed in the other.
+With sign-in, a hosted guest's create is a dataflow of its own, kept until the
+server starts again: the session that made it lists it first, marked Kept for
+this visit, and the other session lists the same dataflows as before, and none
 of it.
 
 A guest whose first listing the server fails still gets the dataflows (#1274).
@@ -86,11 +86,12 @@ def _listed(backend_url: str, token: str) -> list[tuple[str, str]]:
 
 
 def test_guest_workspace_shared_across_sessions(app_frontend, current_server, browser):
-    """Two guest sessions list the dataflows the shared guest owns. Without
-    sign-in, one the first session saves is listed in both. With sign-in, the
-    first session's create is a dataflow of its own: listed first in its
-    gallery alone, marked Kept for this visit. A stack with accounts has guest
-    sign-in on, or the session's check of the stack fails the run (stacks.py)."""
+    """Two guest sessions list the same dataflows, Curio's and the shared
+    guest's. Without sign-in, one the first session saves is listed in both.
+    With sign-in, the first session's create is a dataflow of its own: listed
+    first in its gallery alone, marked Kept for this visit. A stack with
+    accounts has guest sign-in on, or the session's check of the stack fails
+    the run (stacks.py)."""
     base = app_frontend.base_url
     first_context = browser.new_context()
     second_context = browser.new_context()

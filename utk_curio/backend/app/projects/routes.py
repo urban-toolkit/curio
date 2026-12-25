@@ -228,15 +228,18 @@ def list_projects():
 def get_project(project_id: str):
     """The dataflow, its spec and its outputs: the saved ones, or, with
     ``?results=last``, the results its canvas was left with, as a canvas
-    opens it (``services.load_project``). A hosted guest's canvas opens
-    their own copy, once they have one (visitor_copies.py), and their own
-    new dataflow, which is not found for anyone else.
+    opens it (``services.load_project``). A hosted guest's canvas opens one of
+    Curio's here, and their own copy of it once they have one
+    (visitor_copies.py), and their own new dataflow, which is not found for
+    anyone else. An account opens one of Curio's by its link
+    (:func:`get_shared_project`): here it is not found.
 
-    ``copy_id`` names a hosted guest's own copy of a dataflow its account
-    owns, made or not yet, which the guest's canvas names in its requests and
+    ``copy_id`` names a hosted guest's own copy of a dataflow every guest
+    opens, made or not yet, which the guest's canvas names in its requests and
     its room's socket from then on, and its dashboard in its requests;
     ``null`` for anyone else. The read itself names the dataflow, and any
-    backend process answers it."""
+    backend process answers it. ``owner`` is ``curio``, in the answer for one
+    of Curio's dataflows alone."""
     try:
         result = services.load_project(
             g.user, project_id, last_results=request.args.get("results") == "last",
@@ -251,6 +254,7 @@ def get_project(project_id: str):
         "spec": result["spec"],
         "outputs": result["outputs"],
         "copy_id": result.get("copy_id"),
+        **({"owner": result["owner"]} if "owner" in result else {}),
     }), 200
 
 
@@ -262,7 +266,8 @@ def get_shared_project(project_id: str):
     """The dataflow for anyone who opens its link, with its saved outputs,
     or, with ``?results=last``, each node's last result, whoever of its owner
     and her editors ran it, as a canvas opens it
-    (``services.load_shared_project``)."""
+    (``services.load_shared_project``). ``owner`` is ``curio``, in the answer
+    for one of Curio's dataflows alone."""
     from utk_curio.backend.app.users.dependencies import get_current_user
 
     last_results = request.args.get("results") == "last"
@@ -279,6 +284,7 @@ def get_shared_project(project_id: str):
         "project": asdict(result["project"]),
         "spec": result["spec"],
         "outputs": result["outputs"],
+        **({"owner": result["owner"]} if "owner" in result else {}),
     }), 200
 
 
@@ -457,8 +463,8 @@ def get_dashboard_payload(project_id: str):
     the page instead of the data (``cli/static_server.py``), and the page shows
     it under the dataflow's name.
 
-    ``copy_id`` names a hosted guest's own copy of a dataflow its account
-    owns, made or not yet, as ``GET /api/projects/<id>`` answers it: the page
+    ``copy_id`` names a hosted guest's own copy of a dataflow every guest
+    opens, made or not yet, as ``GET /api/projects/<id>`` answers it: the page
     names it in its requests from then on. ``null`` for anyone else.
 
     ``signed_out`` is whether the page was asked for with no sign-in. Such a

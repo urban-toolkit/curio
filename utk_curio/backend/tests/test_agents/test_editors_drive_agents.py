@@ -233,20 +233,23 @@ def test_a_hosted_guest_is_refused_on_another_accounts_dataflow(
     assert script.calls == []
 
 
-def test_a_hosted_guest_still_drives_the_examples_its_account_owns(client, db, monkeypatch, tmp_curio):
-    """Every hosted guest is the one account that owns the shared examples,
-    and works with an example's agents as with its own dataflow's: the owner
-    is told by account before the room's roles, which have every hosted guest
-    watch."""
+@pytest.mark.parametrize("owner", ["Curio's account", "the shared guest's account"])
+def test_a_hosted_guest_still_drives_the_agents_of_what_every_guest_opens(client, db, monkeypatch, tmp_curio, owner):
+    """Every hosted guest opens the examples, which Curio's account owns, and
+    what a local user of this Curio left in the shared guest's own account
+    before its start with ``--deploy``, and works with the agents of one as
+    with its own dataflow's: a hosted guest is told so before the room's
+    roles, which have every hosted guest watch."""
     from utk_curio.backend import config
+    from utk_curio.backend.tests._support.curio_account import hosted_guests, signed_in_as_curio
 
-    guest = _account(db, config.CURIO_SHARED_GUEST_USERNAME, "Guest", "shared-guest-token-for-tests")
-    guest.is_guest = True
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)  # the one local user makes the example
+    hosted_guests("shared-guest-token-for-tests")
+    curios = owner == "Curio's account"
+    token = signed_in_as_curio()[1] if curios else "shared-guest-token-for-tests"
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", not curios)  # the one local user makes the other
     r = client.post("/api/projects", json={
         "name": "Example", "spec": {"dataflow": {"nodes": [], "edges": [], "packages": []}}, "outputs": [],
-    }, headers=_auth("shared-guest-token-for-tests"))
+    }, headers=_auth(token))
     assert r.status_code == 201, r.get_data(as_text=True)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)  # then Curio is hosted
     r = client.get(f"/api/agents/projects/{r.get_json()['id']}/attachments",

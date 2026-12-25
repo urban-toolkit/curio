@@ -1,18 +1,18 @@
 """Nothing a hosted guest does to an example reaches the example or another
 guest (``projects/visitor_copies.py``).
 
-Every hosted guest signs in to the one shared guest account, which owns the
-examples. Visitor A here does on an example everything a guest's canvas and
-agents do: A changes a node's code through the room, plays a node, adds and
-removes datasets, renames the dataflow, reads its categories and history, asks
-an agent that reads the dataflow and searches the Data Catalog, applies a
-Dataset Finder's install, has an agent plan nodes and Solve them, and adds and
-removes a package the guests' store holds. All of it lands on A's own copy,
-and the agents read the copy as A's canvas shows it.
-Visitor B then opens the example as it ships, and the example's spec,
-manifest and kept outputs, and the guest account's dataset store, are byte
-for byte what they were. The language model is scripted. Each test imports
-what main lacks inside itself.
+Every hosted guest signs in to the one shared guest account and opens the same
+examples, which Curio's own account owns. Visitor A here does on an example
+everything a guest's canvas and agents do: A changes a node's code through the
+room, plays a node, adds and removes datasets, renames the dataflow, reads its
+categories and history, asks an agent that reads the dataflow and searches the
+Data Catalog, applies a Dataset Finder's install, has an agent plan nodes and
+Solve them, and adds and removes a package the guests' store holds. All of it
+lands on A's own copy, and the agents read the copy as A's canvas shows it.
+Visitor B then opens the example as it ships, and the example's spec, manifest
+and kept outputs, and the dataset stores of the guest account and of Curio's,
+are byte for byte what they were. The language model is scripted. Each test
+imports what main lacks inside itself.
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ from pycrdt import Map
 from utk_curio.backend import config
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.tests._support.agent_routes import _auth, _record_defaults_removed_under
+from utk_curio.backend.tests._support.curio_account import curios_key
 from utk_curio.backend.tests._support.plan_answers import PLAN_LANDED, after_the_plan
 from utk_curio.backend.tests.test_agents import test_routes_proposals
 from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import (  # noqa: F401 - fixtures
@@ -52,11 +53,12 @@ MARK = "# A's own change\n"
 
 @pytest.fixture(autouse=True)
 def _defaults_removed(app):
-    """The shared guest account starts as Remove from all projects leaves the
-    agents Curio adds by default, as every agents test's account does, before
-    ``example`` makes its first dataflow: the example holds no agent, so each
-    one A installs is one the example lacks."""
-    _record_defaults_removed_under(GUEST_KEY)
+    """The shared guest account, and Curio's, start as Remove from all
+    projects leaves the agents Curio adds by default, as every agents test's
+    account does, before ``example`` makes the first dataflow: the example
+    holds no agent, so each one A installs is one the example lacks."""
+    for key in (GUEST_KEY, curios_key()):
+        _record_defaults_removed_under(key)
 
 
 def _kept_on(project_id: str) -> str:
@@ -280,6 +282,6 @@ def test_everything_a_hosted_guest_does_stays_in_its_own_copy(client, example, d
     assert theirs["spec"]["dataflow"]["nodes"] == as_shipped["dataflow"]["nodes"]
     assert _in_the_dataflow(client, VISITOR_B, example) == [SHIPPED]
     assert _results(client, VISITOR_B, example) == {}
-    # And the example, its kept outputs and the guests' store are as they were.
+    # And the example, its kept outputs and both stores are as they were.
     assert _digests(example) == before
     assert _kept_on(example) == kept_before

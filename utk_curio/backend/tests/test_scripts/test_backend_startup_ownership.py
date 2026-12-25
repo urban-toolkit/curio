@@ -3,9 +3,9 @@ work while it owns every dataflow, and serves once the dataflows are their
 owners' again (``collaboration/owner_guard.before_the_others_serve``).
 
 The launcher starts the other processes only once home answers, so while home
-does the startup work (the agents every account has and the examples put
-back) no other process listens: a change it sent a dataflow's owner then would
-reach no one. So home owns every dataflow until that work is done, then keeps
+does the startup work (Curio's dataflows put in place and the agents every
+account has) no other process listens: a change it sent a dataflow's owner then
+would reach no one. So home owns every dataflow until that work is done, then keeps
 no doc of a dataflow another process owns
 (``test_collaboration/test_home_at_startup.py``), and only then serves.
 

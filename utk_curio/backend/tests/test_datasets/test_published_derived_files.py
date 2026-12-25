@@ -97,6 +97,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.tests._support import folder_links
+from utk_curio.backend.tests._support.curio_account import hosted_guests, signed_in_as_curio
 from utk_curio.backend.tests._support.result_copies import copied_here
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, create_project
 
@@ -521,12 +522,19 @@ def test_an_editor_of_the_adding_accounts_dataflow_reads_its_files_through_it(cl
     assert shown.status_code == 200, f"carol reads no photo of bob's copy's collection: {shown.status_code}"
 
 
+def _example_of_curios(client) -> str:
+    """The id of an example, which Curio's account owns and every hosted
+    guest opens."""
+    _curio, sign_in = signed_in_as_curio()
+    return create_project(client, sign_in, name="Example")
+
+
 def test_a_hosted_guests_add_reads_its_files_and_keeps_them_when_the_server_starts(
     client, db, people, draw, monkeypatch,
 ):
-    """A hosted guest adds alice's published overlay to an example of the
-    shared guest account, and their canvas reads the overlay and the photo of
-    her collection. A guest's add of a shared catalog dataset is the
+    """A hosted guest adds alice's published overlay to an example, which
+    Curio's account owns, and their canvas reads the overlay and the photo of
+    her collection. A guest's add of a shared catalog dataset is the guest
     account's, which every guest reads, and stays when the server starts,
     which drops only what a guest uploaded or downloaded
     (``user_store.drop_uploads``). So its files are the account's too, not in
@@ -540,20 +548,13 @@ def test_a_hosted_guests_add_reads_its_files_and_keeps_them_when_the_server_star
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import naive_utc_now
-    from utk_curio.backend.app.users.models import User, UserSession
 
     alice = _published_by_alice(client, people, draw)
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    db.session.add_all([UserSession(user_id=guest.id, token=token) for token in GUESTS])
-    db.session.commit()
-    # The example is saved as the local guest saves one; the guests come with
-    # sign-in on, as on a Curio started with ``--deploy``
-    # (``test_guest_copy_leaks.example``).
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example = create_project(client, GUESTS[0], name="Example")
+    # The guests come with sign-in on, as on a Curio started with
+    # ``--deploy`` (``test_guest_copy_leaks.example``).
+    hosted_guests(*GUESTS)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    example = _example_of_curios(client)
     adder, another = GUESTS
     opened = client.get(f"/api/projects/{example}", query_string={"results": "last"}, headers=auth_headers(adder))
     assert opened.status_code == 200, opened.get_data(as_text=True)
@@ -2119,9 +2120,9 @@ def test_a_second_add_of_a_layer_group_that_starts_while_one_fails_waits_and_cop
 def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_another_guest_adds_meanwhile(
     file_db_app, db, tmp_path, monkeypatch,
 ):
-    """Two hosted guests are on an example of the shared guest account, whose
-    store, the one every guest reads, holds neither layer of a group the
-    shared catalog holds. The first adds the group to its copy of the
+    """Two hosted guests are on an example, which Curio's account owns. The
+    guest account's store, which every guest reads, holds neither layer of a
+    group the shared catalog holds. The first adds the group to its copy of the
     example, and the add copies the first layer's folder into the store. As
     the add is about to copy the second layer's, the second guest adds the
     first layer alone to its own copy of the example, and that add is let
@@ -2135,7 +2136,6 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_anothe
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.install import carry
-    from utk_curio.backend.app.users.models import User, UserSession
     from utk_curio.backend.tests._support.full_disk import NoRoom
     from utk_curio.backend.tests.test_datasets.test_unpublish_takes_the_install_lock import (
         STEP_SECONDS,
@@ -2149,18 +2149,11 @@ def test_a_hosted_guests_add_of_a_layer_group_that_fails_leaves_the_layer_anothe
     catalog = tmp_path / "catalog"
     monkeypatch.setenv("CURIO_CATALOG_ROOT", str(catalog))
     _two_layers(catalog)
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    for sign_in in GUESTS:
-        db.session.add(UserSession(user_id=guest.id, token=sign_in))
-    db.session.commit()
-    client = file_db_app.test_client()
-    # The example is saved as the local guest saves one; the guests come with
-    # sign-in on, as on a Curio started with ``--deploy``.
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example = create_project(client, GUESTS[0], name="Example")
+    # The guests come with sign-in on, as on a Curio started with ``--deploy``.
+    hosted_guests(*GUESTS)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    client = file_db_app.test_client()
+    example = _example_of_curios(client)
 
     def opened(sign_in: str) -> set:
         """The layers the canvas of the guest signed in as *sign_in* opens

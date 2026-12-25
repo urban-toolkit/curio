@@ -23,6 +23,7 @@ from types import SimpleNamespace
 import pytest
 
 from utk_curio.backend.app.runs import kept
+from utk_curio.backend.tests._support.curio_account import curios_key, hosted_guests, signed_in_as_curio
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
@@ -397,29 +398,24 @@ def test_a_read_past_the_byte_cap_reads_nothing(app, client, people, sandbox, mo
 
 @pytest.fixture()
 def example(client, db, monkeypatch, tmp_curio):
-    """An example the shared guest owns, one node a, saved as the local guest
-    saves one, with sign-in off, its output saved. The visitors come with it
-    on, as on a Curio started with ``--deploy``, and each opens it once, as
-    their canvases do."""
+    """An example Curio's account owns, one node a, its output saved. The
+    visitors come with sign-in on, as on a Curio started with ``--deploy``,
+    and each opens it once, as their canvases do. *key* is the guests'
+    store's, which holds their copies, and *curio* Curio's, which holds the
+    example."""
     from utk_curio.backend import config
     from utk_curio.backend.app.common.user_storage import GUEST_KEY
-    from utk_curio.backend.app.users.models import User, UserSession
 
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest", email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR_A))
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR_B))
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    example_id = _dataflow(client, VISITOR_A, "Example", [{"id": "a", "type": CODE, "content": _content("a")}])
+    guest = hosted_guests(VISITOR_A, VISITOR_B)
+    _curio, curios_token = signed_in_as_curio()
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
-    _record_as_saved(GUEST_KEY, example_id, {"a": "saved-example-a"})
+    example_id = _dataflow(client, curios_token, "Example", [{"id": "a", "type": CODE, "content": _content("a")}])
+    _record_as_saved(curios_key(), example_id, {"a": "saved-example-a"})
     for token in (VISITOR_A, VISITOR_B):
         resp = client.get(f"/api/projects/{example_id}", query_string={"results": "last"},
                           headers=auth_headers(token))
         assert resp.status_code == 200, resp.get_data(as_text=True)
-    return SimpleNamespace(id=example_id, guest=guest, key=GUEST_KEY)
+    return SimpleNamespace(id=example_id, guest=guest, key=GUEST_KEY, curio=curios_key())
 
 
 def test_a_hosted_guest_reads_its_own_play_on_its_copy_and_one_without_the_examples_saved_output(
@@ -434,7 +430,7 @@ def test_a_hosted_guest_reads_its_own_play_on_its_copy_and_one_without_the_examp
 
     reads = {
         "A, on its copy": _read(app, example.key, own, "a", example.guest, VISITOR_A),
-        "B, with no copy": _read(app, example.key, example.id, "a", example.guest, VISITOR_B),
+        "B, with no copy": _read(app, example.curio, example.id, "a", example.guest, VISITOR_B),
     }
 
     assert {who: _made(read) for who, read in reads.items()} == {

@@ -95,7 +95,7 @@ Curio needs Node.js 26 and refuses to start on an earlier version, naming the on
 | `--save-node-outputs` / `--no-save-node-outputs` | off | Whether a new node's **Save output dataset** toggle starts on. Users can still flip it on each node |
 | `--allow-publish` / `--no-allow-publish` | on | Whether the node, model, data, agent and skill catalogs allow Publish/Unpublish |
 | `--testing` | off | Run against the dedicated test database under `.curio/test/` and mount the test-only `/api/testing/*` routes. Also the one exemption to `--deploy` requiring isolated execution. Never for a real instance: those routes reset the database and sign in as any user without a password |
-| `--with-examples` | off | Seed the use cases, examples and tests from `docs/examples/`, and download what the examples need that this machine does not have, their models' weights included |
+| `--with-examples` | off | Add the use cases, examples and tests of `docs/examples/` as Curio's own dataflows, which everyone opens and copies ([Finding a dataflow](#finding-a-dataflow)), and download what the examples need that this machine does not have, their models' weights included |
 | `--reseed` | off | Force re-seeding catalog packages into the guest package store |
 | `--exec-memory-mb` / `--exec-timeout` / `--exec-parallelism` | 4096 / 300 / half the host's cores, from 2 to 8 | Limits for isolated execution. `exec-memory-mb` is the memory a node and the processes it starts may use together, the files they read included and the GPU's memory not, with a floor of 64: past it the node is stopped and says so. Where Curio's container cannot give each node a cgroup, it is instead what a node may allocate on top of the interpreter its child starts with. The real host memory ceiling is `exec-memory-mb x exec-parallelism` |
 
@@ -3080,6 +3080,10 @@ The **Projects** page lists your dataflows next to the ones that ship with Curio
 the rail on its left filters them. Pick one entry in each section; the sections
 combine, and **All dataflows** clears them.
 
+The ones that ship with Curio are Curio's own. You can open and run them, and a
+change you make to one is not kept. To keep your changes, copy it to your account:
+the copy brings its results, and is yours to change, share and delete.
+
 | Section | What it holds |
 |---|---|
 | **Your dataflows** | the ones you created, imported or duplicated |
@@ -3404,7 +3408,7 @@ Every tab that opens a saved dataflow while signed in holds one shared copy of i
 
 Who is here shows in the dock at the top of the canvas, beside the canvas agents: a chip for each other person, with their initials in their color, a guest's with G and the number the room gives its tab (G2). Hover one for their name, their role and the node they are editing, and click it to move your view to where they point on the canvas. The **Activity** button at the end of the row lists who joined, who left and whose role changed. A node someone is in shows the same letters in its corner.
 
-The owner decides who edits. **Share → Invite editors**, shown to the owner of a saved dataflow, adds an account by its username and lists the editors, each with a button that removes it. An editor opens the dataflow's link (**Share → Copy dataflow link**) and edits it with the owner, and the editor's runs go to the server as the owner's do ([Running a dataflow](#running-a-dataflow)). Anyone else signed in who opens the link watches it, read-only, and a guest on a Curio started with `--deploy` only watches.
+The owner decides who edits. **Share → Invite editors**, shown to the owner of a saved dataflow, adds an account by its username and lists the editors, each with a button that removes it. An editor opens the dataflow's link (**Share → Copy dataflow link**) and edits it with the owner, and the editor's runs go to the server as the owner's do ([Running a dataflow](#running-a-dataflow)). Anyone else signed in who opens the link watches it, read-only, and a guest on a Curio started with `--deploy` only watches. A dataflow that ships with Curio is shared with nobody: whoever has it open works alone, and a copy of it in your account is yours to share.
 
 When two people change the same thing:
 

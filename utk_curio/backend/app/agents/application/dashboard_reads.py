@@ -65,9 +65,12 @@ def _controls(node: dict, read_only) -> list[dict]:
 def _saved_node_ids(user_key: str, project_id: str, spec: dict, person) -> set:
     """The nodes whose output the dashboard of *project_id* draws as saved:
     the dataflow's saved outputs, or on a hosted guest's own copy those of
-    the dataflow it copies that the copy makes as it does."""
+    the dataflow it copies, in its owner's store, that the copy makes as it
+    does."""
     from utk_curio.backend.app.projects import services, visitor_copies
+    from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import viewer
+    from utk_curio.backend.extensions import db
 
     source = visitor_copies.own_copy_source(person, project_id) if person is not None else None
     if source is not None and visitor_copies.is_new(project_id):
@@ -75,8 +78,12 @@ def _saved_node_ids(user_key: str, project_id: str, spec: dict, person) -> set:
     if source is None:
         _spec, readable, _missing = services._saved_outputs(user_key, project_id)
         return {ref.node_id for ref in readable}
-    saved_spec, readable, _missing = services._saved_outputs(user_key, source)
-    holding = viewer.made_as_saved(user_key, source, saved_spec, spec) if saved_spec else set()
+    copied = db.session.get(Project, source)
+    if copied is None:
+        return set()
+    owner_key = services._owner_user_dir_key(copied)
+    saved_spec, readable, _missing = services._saved_outputs(owner_key, source)
+    holding = viewer.made_as_saved(owner_key, source, saved_spec, spec) if saved_spec else set()
     return {ref.node_id for ref in readable if ref.node_id in holding}
 
 

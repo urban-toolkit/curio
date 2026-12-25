@@ -3,15 +3,16 @@ of it, and its scenario drop into an example is refused: either way the
 example stays as it was.
 
 Every hosted guest (a guest on a Curio started with ``--deploy``) signs in to
-the one shared guest account, which owns the examples, so a write a guest
-makes to an example reaches every other guest who opens it. A package added
-to or removed from the dataflow is an edit to it, kept in the guest's own copy
-(``projects/visitor_copies.py``), and it prunes nothing from the store every
-guest reads. A scenario drop needs a run on the server, which a hosted guest
-does not get, so it is refused, as the page refuses it before it sends one.
-These tests send them as a request would, as visitor A, with visitor B reading
-the example after. Each example is set up as the local guest sets one up,
-with sign-in off, as ``test_guest_copy_leaks.py`` does.
+the one shared guest account and opens the same examples, which Curio's own
+account owns, so a write a guest made to an example would reach every other
+guest who opens it. A package added to or removed from the dataflow is an edit
+to it, kept in the guest's own copy (``projects/visitor_copies.py``), and it
+prunes nothing from the store every guest reads. A scenario drop needs a run
+on the server, which a hosted guest does not get, so it is refused, as the
+page refuses it before it sends one. These tests send them as a request would,
+as visitor A, with visitor B reading the example after. Each example is set up
+by a sign-in of Curio's account, as ``test_guest_copy_leaks.py`` does, and
+what the guests' store holds by the local guest, with sign-in off.
 """
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ import pandas as pd
 from utk_curio.backend import config
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import storage
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers, store_sandbox_artifact
 from utk_curio.backend.tests.test_projects.test_guest_copy_leaks import (  # noqa: F401 - fixtures
     VISITOR_A,
@@ -102,10 +104,14 @@ def test_a_hosted_guests_package_install_into_an_example_lands_in_its_own_copy(
 def test_a_hosted_guests_package_removal_from_an_example_lands_in_its_own_copy(
     client, example, monkeypatch,
 ):
-    # The example names the package: the local guest added it.
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    added = _install(client, VISITOR_A, example)
+    # The example names the package, which Curio's account added, and the
+    # guests' store holds it, as it holds every package an example names.
+    added = _install(client, CURIO_TOKEN, example)
     assert added.status_code == 201, added.get_data(as_text=True)
+    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
+    stored = client.post("/api/packages/catalog/install", data=json.dumps({"dirName": PACKAGE}),
+                         headers=auth_headers(VISITOR_A))
+    assert stored.status_code == 201, stored.get_data(as_text=True)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     before = _digests(example)
 

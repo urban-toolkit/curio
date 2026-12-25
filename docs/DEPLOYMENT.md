@@ -12,6 +12,7 @@ Assumed setup: a Linux server with the hostname already pointing at it, Docker E
   - [LLM configurations](#llm-configurations)
   - [Model weights a package fetches](#model-weights-a-package-fetches)
   - [Packages every guest has](#packages-every-guest-has)
+  - [Curio's dataflows](#curios-dataflows)
   - [Bucket mounts](#bucket-mounts)
   - [Web search](#web-search)
 - [2. Configure Caddy](#2-configure-caddy)
@@ -454,6 +455,24 @@ commas between them. To give every guest SAM 3, add to the `command` in
   names, unless an example uses it or another package of the guest's account
   needs it, and the libraries only it asked for go with it.
 - A name that is not a package of the catalog stops the start.
+
+### Curio's dataflows
+
+`docker-compose.deploy.yml` passes `--with-examples`, which gives the dataflows
+Curio ships, its examples, use cases and tests, to an account named Curio.
+Everyone's **Projects** page lists them, an account's and a guest's alike, and
+nobody gets copies of them at sign-up: an account copies the ones it wants to
+change.
+
+- Nobody signs in to that account, which has no password. Sign-up refuses the
+  name `curio` as a taken one; a person's account that already has it goes on
+  working.
+- Each start adds the dataflows the release brings and writes again the ones it
+  changed. The others stay as they are, with their results. A link to one of
+  them, or to its dashboard, stays the same.
+- The account's files are in `.curio/users/<id>/`, as every account's are.
+- An account that got copies of the examples when it signed up keeps them, as
+  dataflows of its own that it can change and delete.
 
 ### Bucket mounts
 

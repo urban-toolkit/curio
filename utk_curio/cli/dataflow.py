@@ -180,8 +180,24 @@ def _all_pushed(folder):
     return dataflow
 
 
+def _is_curios(answer):
+    """Whether a row or an opened dataflow is one of those Curio ships, which everyone opens and copies."""
+    return answer.get("owner") == "curio"
+
+
+def _opened(ask, dataflow):
+    """The dataflow as its owner opens it, or, for one of Curio's, as its link does."""
+    try:
+        return ask("GET", f"/api/projects/{dataflow}")
+    except HTTPError as error:
+        shared = ask("GET", f"/api/projects/{dataflow}/shared") if error.code == 404 else {}
+        if not _is_curios(shared):
+            raise
+        return shared
+
+
 def _fetch(args, ask, dataflow):
-    flow = ask("GET", f"/api/projects/{dataflow}")["spec"]["dataflow"]
+    flow = _opened(ask, dataflow)["spec"]["dataflow"]
     _write(Path(args.folder), dataflow, flow, _node_types(ask))
     print(f"{args.folder}: {len(flow['nodes'])} nodes. {CANVAS}{dataflow}")
 
@@ -193,7 +209,7 @@ def _refuse_a_pulled(folder):
 
 def _list(args):
     for row in _signed_in(args)("GET", "/api/projects"):
-        print(row["id"], row["name"])
+        print(row["id"], row["name"] + (" (Curio's)" if _is_curios(row) else ""))
 
 
 def _new(args):
@@ -208,9 +224,11 @@ def _pull(args):
         ask = _signed_in(args)
     else:
         _refuse_a_pulled(args.folder)
-        ask = _signed_in(args)
-        mine = [(row["id"], (row["name"], row["id"])) for row in ask("GET", "/api/projects")]
-        dataflow = _one(args.dataflow.split("/dataflow/")[-1], mine, "dataflows")
+        ask, called = _signed_in(args), args.dataflow.split("/dataflow/")[-1]
+        rows = ask("GET", "/api/projects")
+        # One's own is meant before one of Curio's that is called so too.
+        mine = [row for row in rows if not _is_curios(row) and called in (row["name"], row["id"])]
+        dataflow = _one(called, [(row["id"], (row["name"], row["id"])) for row in mine or rows], "dataflows")
     _fetch(args, ask, dataflow)
 
 
@@ -352,10 +370,11 @@ def _parser(prefix):
             made.add_argument(argument.strip("?"), nargs="?" if argument.endswith("?") else None)
         return made
 
-    command("list", _list, "List your dataflows, each after its id.")
+    command("list", _list, "List your dataflows and Curio's, each after its id.")
     command("new", _new, "Make a dataflow, and a folder that holds it.", "name", "folder")
     command("pull", _pull, "Write a dataflow, by its name, id or canvas address, into a new folder. "
-            "With the folder alone, bring it up to date.", "dataflow?", "folder")
+            "With the folder alone, bring it up to date. One of Curio's is yours to read: to change or run it, copy it "
+            "in Curio first.", "dataflow?", "folder")
     command("add", _add, "Add a node to the folder. A type Curio does not have lists those it has.",
             "folder", "type", "title").add_argument(
         "--code", metavar="FILE", help="its code (default: what a new node of its type starts with)")

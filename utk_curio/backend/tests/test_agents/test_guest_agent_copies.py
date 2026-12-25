@@ -1,11 +1,11 @@
 """A hosted guest's agents work on a copy of their own (``projects/visitor_copies.py``).
 
-Every hosted guest signs in to the one shared guest account, which owns the
-shared examples, and an agent's work lives in the dataflow it works on: its
-attachment, its chat, the changes it makes. These tests sign two visitors in to
-that account, as two browsers do, and give one of them an agent that adds a
-node to an example. Each test imports what main lacks inside itself, so a
-checkout without the copies fails here test by test."""
+Every hosted guest signs in to the one shared guest account and opens the same
+examples, which Curio's own account owns, and an agent's work lives in the
+dataflow it works on: its attachment, its chat, the changes it makes. These
+tests sign two visitors in to that account, as two browsers do, and give one of
+them an agent that adds a node to an example. Each test imports what main lacks
+inside itself, so a checkout without the copies fails here test by test."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from utk_curio.backend import config
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.projects import storage
 from utk_curio.backend.tests._support.agent_routes import _auth
+from utk_curio.backend.tests._support.curio_account import curios_dataflow, curios_key, hosted_guests
 from utk_curio.backend.tests.test_agents import test_routes_proposals
 
 #: Two visitors' sign-ins to the shared guest account.
@@ -33,33 +34,18 @@ WRITE = (
 
 @pytest.fixture()
 def shared_example(client, db, tmp_curio, monkeypatch):
-    """An example the shared guest owns, and two hosted guests, VISITOR_A and
-    VISITOR_B, signed in to that account. The example is saved as the local
-    guest saves one, with sign-in off; the visitors come with it on, as on a
+    """An example Curio's account owns, and two hosted guests, VISITOR_A and
+    VISITOR_B, signed in to the shared guest account, with sign-in on, as on a
     Curio started with ``--deploy``, on the guests' LLM configuration."""
-    from utk_curio.backend.app.users.models import User, UserSession
-
-    guest = User(username=config.CURIO_SHARED_GUEST_USERNAME, name="Guest",
-                 email="guest@test.com", is_guest=True)
-    db.session.add(guest)
-    db.session.flush()
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR_A))
-    db.session.add(UserSession(user_id=guest.id, token=VISITOR_B))
-    db.session.commit()
-    monkeypatch.setattr(config, "CURIO_NO_AUTH", True)
-    created = client.post(
-        "/api/projects",
-        json={"name": "Example", "spec": {"dataflow": {
-            "nodes": [{"id": "n1", "type": "curio.builtin/python-computation",
-                       "content": "print(1)", "x": 100, "y": 60}],
-            "edges": [], "packages": []}}, "outputs": []},
-        headers=_auth(VISITOR_A),
-    )
-    assert created.status_code == 201, created.get_data(as_text=True)
+    hosted_guests(VISITOR_A, VISITOR_B)
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
+    example = curios_dataflow(client, {"name": "Example", "spec": {"dataflow": {
+        "nodes": [{"id": "n1", "type": "curio.builtin/python-computation",
+                   "content": "print(1)", "x": 100, "y": 60}],
+        "edges": [], "packages": []}}, "outputs": []})
     # Hosted guests answer on the conftest's endpoint, the Deployment default's.
     test_routes_proposals.TestNodeCreate()._write_builtin_package(GUEST_KEY)
-    return created.get_json()["id"]
+    return example
 
 
 def _script(monkeypatch, replies: list[str]) -> None:
@@ -126,7 +112,7 @@ def test_one_hosted_guests_agent_work_never_reaches_the_next_guest(client, share
     # agent, and so does the example on disk.
     assert set(_canvas_nodes(client, VISITOR_B, shared_example)) == {"n1"}
     assert _attachments(client, VISITOR_B, shared_example) == []
-    on_disk = storage.read_spec(GUEST_KEY, shared_example)
+    on_disk = storage.read_spec(curios_key(), shared_example)
     assert [n["id"] for n in on_disk["dataflow"]["nodes"]] == ["n1"]
     assert not on_disk["dataflow"].get("agentAttachments")
 
@@ -181,10 +167,10 @@ def test_the_copies_go_when_the_server_starts(client, shared_example, monkeypatc
 
     assert visitor_copies.drop_all() == 1
 
-    # Back to the example as it ships, as the shared examples are put back.
+    # Back to the example as it ships.
     assert set(_canvas_nodes(client, VISITOR_A, shared_example)) == {"n1"}
     assert _attachments(client, VISITOR_A, shared_example) == []
-    assert storage.read_spec(GUEST_KEY, shared_example) is not None
+    assert storage.read_spec(curios_key(), shared_example) is not None
 
 
 def _new_dataflow(client, token: str) -> str:

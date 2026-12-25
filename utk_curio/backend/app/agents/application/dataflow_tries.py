@@ -185,7 +185,7 @@ def _shown(asker, user_key: str, project_id: str, spec: dict) -> dict:
     from utk_curio.backend.app.runs.reopen import last_results
 
     to = output_reads.shown_to(asker, user_key, project_id)
-    refs = last_results(to.owner, user_key, to.dataflow, spec, to.saved, **to.terms)
+    refs = last_results(to.owner, user_key, to.planned, spec, to.saved, **to.terms)
     return {
         ref.node_id: {"path": ref.filename, "dataType": ref.data_type or ""}
         for ref in refs if getattr(ref, "filename", None)
@@ -911,7 +911,7 @@ def _on_the_canvas(asker, user_key: str, project_id: str, spec: dict) -> dict:
     from utk_curio.backend.app.runs.reopen import shown_outputs
 
     to = output_reads.shown_to(asker, user_key, project_id)
-    outputs, _roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved, **to.terms)
+    outputs, _roles = shown_outputs(to.owner, user_key, to.planned, spec, to.saved, **to.terms)
     return outputs
 
 

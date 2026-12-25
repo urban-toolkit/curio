@@ -77,11 +77,10 @@ def _request_json(
 
 
 # 60 s, not 10: under ``--parallel`` four backends share the CPU with four
-# Chromiums, and a stub-login that seeds the examples for a fresh user was
-# measured taking 15-48 s to answer. A CI host whose disk stalls holds a synced
-# write as long: an LLM configuration's took 27 s on arcade (run 42558359012).
-# The server does finish; a client that gives up at 10 s turns that into a
-# class-wide setup error. ``api_json`` waits as long.
+# Chromiums, and a CI host whose disk stalls holds a synced write: an LLM
+# configuration's took 27 s on arcade (run 42558359012). The server does
+# finish; a client that gives up at 10 s turns that into a class-wide setup
+# error. ``api_json`` waits as long.
 HTTP_TIMEOUT_S = 60.0
 
 
@@ -140,13 +139,33 @@ def api_json(
 
 def named_dataflow(backend_url: str, token: str, dataflow: str) -> str:
     """The dataflow the calls about *dataflow* of the one signed in as *token*
-    name, as its canvas names it: a hosted guest's own copy of a dataflow its
-    account owns, which the canvas's load of *dataflow* answers with
+    name, as its canvas names it: a hosted guest's own copy of a dataflow of
+    Curio's, which the canvas's load of *dataflow* answers with
     (``copy_id``), else *dataflow* itself. With several backend processes a
     copy's turns, its scripted replies and its writes are the process's its
     own id names, so a call about them passes this as :func:`api_json`'s and
     the scripted model helpers' *dataflow*."""
     return api_json(f"{backend_url}/api/projects/{dataflow}", token).get("copy_id") or dataflow
+
+
+def own_copy_of_a_shipped_dataflow(backend_url: str, token: str, name: str) -> str:
+    """The id of a copy of the shipped dataflow *name* in the account signed
+    in as *token*, under the name it ships with: made now
+    (``POST /api/projects/<id>/duplicate``), unless the account has one. Every
+    gallery lists the shipped one, which Curio's own account owns, and which no
+    other account runs, saves or changes. A stack started without
+    ``--with-examples`` lists none, which fails here."""
+    listed = api_json(f"{backend_url}/api/projects", token, timeout=120)
+    named = {row.get("owner"): row["id"] for row in listed if row.get("name") == name}
+    if "you" in named:
+        return named["you"]
+    assert "curio" in named, (
+        f"the gallery lists no {name!r} of Curio's; start the stack with the examples (--with-examples): "
+        f"{sorted(row.get('name') or '' for row in listed)}"
+    )
+    copied = api_json(f"{backend_url}/api/projects/{named['curio']}/duplicate", token, method="POST", timeout=120)["id"]
+    api_json(f"{backend_url}/api/projects/{copied}", token, method="PUT", payload={"name": name})
+    return copied
 
 
 #: A made-up agent that attaches to nodes only. Every catalog card accepts the
