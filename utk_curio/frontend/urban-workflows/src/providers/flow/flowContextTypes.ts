@@ -191,8 +191,9 @@ export interface FlowContextProps {
     markNodeErrored: (nodeId: string) => void;
     runAllNodes: () => void;
     /** Run *target*, or every node of a list (a scenario's levers, #662), and
-     * the ancestors whose output cannot be reused. */
-    playNodesUpTo: (target: string | readonly string[]) => void;
+     * the ancestors whose output cannot be reused. With `fresh`, *target*
+     * computes again though nothing changed (Shift+click). */
+    playNodesUpTo: (target: string | readonly string[], options?: { fresh?: boolean }) => void;
     signalNodeExecDone: (nodeId: string, outcome?: NodeExecOutcome) => void;
     /**
      * The browser is walking a run (Run All, run-up-to, or the nodes a run on

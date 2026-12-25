@@ -458,8 +458,8 @@ export const NodeContainer = ({
             // is on, and its recorded output goes once it is off.
             recordOutputsSoon?.();
         },
-        onPlay: () => {
-            playNodesUpTo(data.nodeId);
+        onPlay: (fresh: boolean) => {
+            playNodesUpTo(data.nodeId, { fresh });
         },
     };
     // A dashboard tile's title band: narrower than the canvas header, and the

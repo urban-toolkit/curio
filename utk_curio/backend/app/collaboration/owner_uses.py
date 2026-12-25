@@ -43,6 +43,8 @@ The record is ``owner-uses.json`` beside the spec, which the doc does not
 carry and no tab receives. A dataflow without one, made before the record was
 kept or made anew (``dataflow_docs.create``), is recorded with what it names
 when it is first read (:func:`recorded`) or first changed (:func:`changed`).
+A copy of a dataflow is recorded as it is made, by the record of the one it
+was made from (:func:`copied`).
 """
 from __future__ import annotations
 
@@ -284,6 +286,19 @@ def recorded(user_key: str, project_id: str) -> Record:
             record = seed
             _write(path, record)
     return record
+
+
+def copied(user_key: str, project_id: str, source_key: str, source_id: str) -> None:
+    """Record *project_id*, which the account *user_key* just made as a copy
+    of *source_id*, of the store *source_key*: with what its spec names, but
+    each item that *source_id* names and its owner did not put there. What an
+    editor wrote in that one's lists is within no one's reach in the copy
+    either."""
+    hers = recorded(source_key, source_id).items
+    written = _items(entries(_dataflow_of(storage.read_spec(source_key, source_id)))) - hers
+    named = _items(entries(_dataflow_of(storage.read_spec(user_key, project_id))))
+    with _record_lock(user_key, project_id):
+        _write(_path(user_key, project_id), Record(named - written))
 
 
 def changed(user_key: str, project_id: str, before: Counter, after: Counter, *, by_owner: bool,

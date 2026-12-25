@@ -33,6 +33,8 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useUserContext } from "../../../providers/UserProvider";
 import { useToastContext } from "../../../providers/ToastProvider";
 import { CHANGE_REFUSED_MESSAGE } from "../../../providers/collab/docProvider";
+import { useEnsureWorkflowDeps } from "../../../providers/packages/useEnsureWorkflowDeps";
+import { refreshPackageRegistry } from "../../../registry/packageRegistryBootstrap";
 import { getCurrentProjectPackagesList } from "../../../registry/projectPackagesStore";
 import {
     looksLikeJsonFile,
@@ -124,6 +126,7 @@ export default function UpMenu() {
     const opening = useProjectLoadState() === "loading";
     const title = opening ? OPENING_TITLE : workflowName;
     const { showToast } = useToastContext();
+    const ensureWorkflowDeps = useEnsureWorkflowDeps();
     // The id the Share links are built from. A shared viewer has no
     // ``projectId`` (the dataflow is not open for editing in their workspace),
     // so fall back to the one in the URL, which is the project they are looking
@@ -274,6 +277,12 @@ export default function UpMenu() {
             if (detail) {
                 if (!detail.files_not_copied) showToast("Saved a copy to your workspace", "info");
                 navigate(`/dataflow/${detail.id}`);
+                // The canvas goes on as the copy's with no load, so what a
+                // load does for the packages the dataflow uses is done here:
+                // their libraries are installed, and the registry reads the
+                // ones that came with the copy.
+                ensureWorkflowDeps(detail.spec);
+                void refreshPackageRegistry().catch(() => {});
             }
         } finally {
             setSaving(false);

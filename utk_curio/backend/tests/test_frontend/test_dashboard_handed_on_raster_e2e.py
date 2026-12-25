@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from utk_curio.backend.app.common.signed_links import without_tokens
+from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
 
 from .test_agent_view_pictures_e2e import _node
 from .test_autark_map_keys_e2e import _DRAWING_JS, _drawing, _feature, _layer, _source, _square
@@ -469,14 +470,15 @@ def test_a_visitor_of_a_saved_copy_sees_the_raster_their_page_has_made_again(
     app_frontend: "FrontendPage", current_server: str, page, browser, monkeypatch,
 ):
     """An Autark node of a dataflow doubles the streets' width and hands the
-    image on. The owner saves a copy of it: the copy has that node's saved
-    output, and nothing of the Python node that makes the image. The page of a
+    image on. The owner deletes the saved output of the Python node that makes
+    the image, and its result with it, then saves a copy: the copy has the
+    Autark node's saved output, and nothing of that Python node. The page of a
     visitor of the copy draws the streets first. Then it starts one run by
     itself, for that output, and its map draws the image under the streets.
     Once the visitor changed another control, whose run names that output too,
     the map draws it still. No notice shows."""
     session = _enter(page, app_frontend, current_server, prefix="handed_on", spec=_dataflow("Raster of a copy", [
-        _node(IMAGE, PYTHON, 0, BOTH_CODE, saveOutputDataset=False),
+        _node(IMAGE, PYTHON, 0, BOTH_CODE, saveOutputDataset=True),
         _autark(FIRST, 700, _doubles("width", "doubled")),
         _map(1400, _on_the_layer("doubled")),
         _with_choice(_node(PRODUCER, PYTHON, 0, ROWS_PRODUCER_CODE, y=520), "rows", "Rows", ["three", "five"]),
@@ -487,6 +489,8 @@ def test_a_visitor_of_a_saved_copy_sees_the_raster_their_page_has_made_again(
     _play_the_map(page)
     owners = _owner_sees(page, lambda: _shows_the_layers(page, (40, 60), "the owner's map"), FIRST)
     dataflow, token = session["project"]["id"], session["token"]
+    api_json(f"{current_server}/api/datasets/{computed_dataset_id(IMAGE, dataflow)}", token, method="DELETE",
+             dataflow=dataflow)
     kept = _project(current_server, token, dataflow)
     copy = api_json(f"{current_server}/api/projects", token, method="POST", payload={
         "name": "Raster of a copy (copy)", "spec": kept["spec"], "outputs": kept["outputs"], "copy_of": dataflow,

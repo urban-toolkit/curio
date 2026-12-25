@@ -7,6 +7,10 @@ What reads such an output on the copy, a play, a dashboard viewer's step or an
 agent's try, reads it from the copy's own file, and what it makes goes to the
 kept session it is kept or forgotten by (``node_exec._input_access``).
 
+That is so on a copy with no record of the original's result: one made before
+copies got them (``test_copies_bring_results.py``), or of a saved output whose
+result is gone. So each copy here loses the record it came with.
+
 Load's output is the one saved. Draw, pinned, has a Period, and two pinned
 charts show Below and Mix, which reads Load beside Draw. The sandbox is its
 own routes in this process. The copy's file is given rows of its own, so what
@@ -124,6 +128,7 @@ def copied(request, client, db, user_and_token, sandbox):
         user, token = _account(db, "bob", BOB_TOKEN), BOB_TOKEN
         copy = _asked(client, token, "POST", "/api/projects", name="Trees (copy)", spec=_spec(), outputs=saved,
                       copy_of=original)
+    kept.forget_node(copy["id"], "load")
     file = Path(services.saved_output_of(copy["id"], loaded).path)
     table = pd.read_parquet(file).assign(n=COPYS)
     file.unlink()  # a link to the original's

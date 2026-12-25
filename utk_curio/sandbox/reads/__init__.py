@@ -336,8 +336,10 @@ def read(kind: str, inputs, options=None, *, isolation=None, user_key=None, libr
     it, *library_keys*, where each account runs as one of its own
     (``runner.read_identity``), and each file the read takes open
     (:func:`held_file`) is checked against that system account
-    (:func:`open_held`)."""
+    (:func:`open_held`). It opens the files a raster reads in those accounts,
+    where they hold them (``util/own_files.py``)."""
     from utk_curio.sandbox.reads.kinds import KINDS
+    from utk_curio.sandbox.util import own_files
 
     if kind not in KINDS:
         raise ReadRefused(400, "unknown-read", f"there is no read of the kind {kind!r}")
@@ -346,7 +348,8 @@ def read(kind: str, inputs, options=None, *, isolation=None, user_key=None, libr
     with _handed(list(inputs), account=identity["uid"] if identity is not None else None) as handed:
         if isolation is None:
             return _read_here(kind, handed, options)
-        return _read_in_a_child(kind, handed, options, isolation, identity)
+        accounts = own_files.accounts_of(user_key, library_keys)
+        return _read_in_a_child(kind, handed, options, isolation, identity, accounts)
 
 
 def _child_identity(isolation, user_key, library_keys):
@@ -664,22 +667,24 @@ def run_in_a_child(read_request, folder) -> dict:
     values = []
     try:
         for spec in specs:
-            values.append(_rebuilt(spec, folder))
+            values.append(_rebuilt(spec, folder, read_request.get("accounts") or ()))
     except Exception as exc:  # noqa: BLE001 - a value that cannot be read is the read's answer
         close_datasets(values)
         return {"ok": False, "refused": refusal_of(exc, [folder, *map(os.path.dirname, files)])}
     return run_kind(read_request["kind"], values, read_request.get("options") or {}, folder, files)
 
 
-def _rebuilt(spec, folder):
+def _rebuilt(spec, folder, accounts=()):
     """The value of the staged input *spec*: a staged file's path, or what
     ``child.rebuild_input`` makes of an artifact or a node's input; a geo
     table staged with ``rows`` as its first rows (:class:`FirstRows`), read
-    no further."""
+    no further. A raster opens the files of *accounts*
+    (``own_files.own_raster``)."""
     from utk_curio.sandbox.isolation.child import rebuild_input
+    from utk_curio.sandbox.util import own_files
 
     if spec.get("kind") == STAGED_FILE:
-        return os.path.join(folder, spec["file"])
+        return own_files.own_raster(os.path.join(folder, spec["file"]), accounts, folder)
     if spec.get("kind") == HELD_FILE:
         return os.fdopen(spec["fd"], "rb")
     if spec.get("rows") is not None:
@@ -688,7 +693,7 @@ def _rebuilt(spec, folder):
         with pq.ParquetFile(os.path.join(folder, spec["file"])) as parquet_file:
             total = parquet_file.metadata.num_rows
         return FirstRows(rebuild_input(spec, folder), total)
-    return rebuild_input(spec, folder)
+    return rebuild_input(spec, folder, accounts)
 
 
 #: The input spec of a file staged with the files read beside it.
@@ -797,10 +802,11 @@ def _write_bytes_file(data, folder, slot) -> str:
 # In a child of its own
 # ---------------------------------------------------------------------------
 
-def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
+def _read_in_a_child(kind, inputs, options, config, identity, accounts=()) -> ReadResult:
     """:func:`read` with isolation on, its child switched to *identity*
     (:func:`_child_identity`), the system account of the account it is made
-    for where each account runs as one of its own, else None. A read whose
+    for where each account runs as one of its own, else None, and told the
+    *accounts* whose files it opens (``own_files.accounts_of``). A read whose
     folder or process cannot be made, whose process the sandbox could not
     confine (the death :data:`READ_DEATH_WORDS` calls ``refused``) or could
     not write its result (:data:`RESULT_NOT_WRITTEN_WORDS`), or whose result
@@ -830,7 +836,7 @@ def _read_in_a_child(kind, inputs, options, config, identity) -> ReadResult:
         request = protocol.build_read_request(
             kind=kind, inputs=specs, options=options, scratch_dir=folder,
             work_dir=os.environ.get("CURIO_LAUNCH_CWD") or None,
-            limits=limits, wall_timeout=runner.read_timeout(config, kind),
+            limits=limits, wall_timeout=runner.read_timeout(config, kind), accounts=accounts,
         )
         if identity is not None:
             request["identity"] = identity

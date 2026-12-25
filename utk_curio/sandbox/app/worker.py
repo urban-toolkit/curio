@@ -551,7 +551,7 @@ def _put_back_the_environment(environment):
 def execute_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
                  dataset_paths=None, secrets=None, collections=None, media_dir=None, models=None,
                  dataset_formats=None, package_modules=None, input_slots=None, saved_paths=None,
-                 imports_session=None, model_weights=None, tiles=None, output_session=None):
+                 imports_session=None, model_weights=None, tiles=None, output_session=None, accounts=None):
     """
     Execute user code in-process using pre-loaded library globals.
 
@@ -613,6 +613,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     input_slots: the wired circles, in circle order: the value on circle k is
                 the code's ``input_k`` (``util/input_names.py``).
 
+    accounts:   the accounts whose files the run opens
+                (``own_files.accounts_of``): a file its inputs, or a dataset
+                it loads, name in another account's media folder is opened in
+                that of one of these that holds it.
+
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
     import io as _io
@@ -626,7 +631,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     from utk_curio.sandbox.isolation.supervisor import cleanup_scratch
     from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.package_modules import importable
-    from utk_curio.sandbox.util import input_names, output_files
+    from utk_curio.sandbox.util import input_names, output_files, own_files
     from utk_curio.sandbox.util.codec import RasterNotWhole, TableNotWritten, detect_kind
     from utk_curio.sandbox.util.parsers import _make_id, load_artifact, save_to_duckdb
     from utk_curio.sandbox.util.staging import TilesNotStaged
@@ -696,6 +701,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                     output_dir=str(output_files.run_output_dir(art_id)),
                     tiles=staged_tiles,
                     tiles_base=tiles_dir,
+                    accounts=accounts,
                 )
                 # Code that still reads `arg` or `input`, or holds a chip spelled
                 # [!! input 0 !!], is told what to write instead, rather than
@@ -763,8 +769,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 if missing:
                     raise RuntimeError(missing)
 
-                # Run user code.
-                output = ns['userCode'](**inputs)
+                # Run user code, its inputs' files opened in the run's own
+                # accounts where they hold them.
+                output = ns['userCode'](**own_files.owned(inputs, accounts))
                 t_code = time.perf_counter()
 
                 # Classify output (dev/120: classified, never refused by node name).
@@ -1351,7 +1358,8 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
     sandbox's, ``node_runtime.node_modules_dir``), and it runs under the JS
     slot, once more if Node died in its own HTTP parser. The inputs go to
     Node as ``js_inputs.inputs_json`` writes them, or as *inputs_json*, that
-    JSON already made of them (:func:`_js_inputs_in_a_child`).
+    JSON already made of them (:func:`_js_inputs_in_a_child`), and there each
+    file they name of another account is the run's own (``own_files.for_node``).
 
     :func:`execute_js_code` runs Node through this. Returns
     ``(result_json, user_log_lines, stderr_lines)``: the
@@ -1454,7 +1462,7 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
 
     # The inputs as an inline JS literal, and one parameter per input_k: each
     # one given, and each the code reads (util/input_names.py).
-    from utk_curio.sandbox.util import js_inputs
+    from utk_curio.sandbox.util import js_inputs, own_files
     from utk_curio.sandbox.util.input_names import INPUT_NAME_RE, input_name, input_names_read_js
 
     inputs = {name: value for name, value in dict(inputs or {}).items() if INPUT_NAME_RE.match(name)}
@@ -1475,6 +1483,7 @@ def run_js_script(code, inputs, *, cwd, node_type, t0=None, node_modules=None, i
         '__INPUT_ARGS__': ', '.join(f'__inputs.{name}' for name in params),
         '__DYNAMIC_IMPORTS__': dynamic_imports_block,
         '__INPUTS_JSON__': inputs_json,
+        '__OWN_FILES__': json.dumps(own_files.for_node(inputs_json, user_key, library_keys)),
         '__OVERPASS_USER_AGENT__': json.dumps(OVERPASS_USER_AGENT),
         '__USER_CODE__': indented,
     }

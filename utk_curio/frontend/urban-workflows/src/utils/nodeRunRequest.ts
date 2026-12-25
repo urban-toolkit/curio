@@ -25,12 +25,11 @@ function countOpenRun(nodeId: string, change: 1 | -1): void {
     else openRuns.delete(nodeId);
 }
 
-// The nodes of the run going on that may reuse what their maker's runs kept:
-// every node of a Run All, and the nodes above a Play's node that the play
-// runs (useRunAll). Their requests say `reuseKept`, so the backend answers a
-// node whose key holds a kept output with it and runs nothing, as a dashboard
-// visitor's step is answered. The nodes a run is asked for are never marked:
-// a Play's node always runs.
+// The nodes of the run going on that may reuse what the dataflow's runs kept:
+// each one, but those the run was asked to compute again (useRunAll). Their
+// requests say `reuseKept`, so the backend answers a node whose key holds a
+// kept output with it and runs nothing, as a dashboard visitor's step is
+// answered.
 const reusable = new Set<string>();
 
 /** Let the nodes *nodeIds*, which the run going on starts now, reuse what was kept. */

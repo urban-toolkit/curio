@@ -760,27 +760,38 @@ def _run_events(
         except Exception:  # noqa: BLE001 - the try says it could not read this output
             log.warning("an agent's try could not read step %s on dataflow %s", node_id, project_id, exc_info=True)
 
+    def looked_up(step, call, private):
+        """The step's key, and the reply of the output kept under it, or None.
+        A step whose key holds an output answers with it and runs nothing, as
+        a step of the owner's run does (``service._run_thread``)."""
+        key = call_key(
+            call, packages=packages, node_type=step.node_type,
+            datasets=datasets_read(call.code, project_id, db.session.get(User, owner_id)),
+        )
+        reused = kept_reply(kept_on, key, private)
+        if reused is not None and trial is not None and step.node_id in reads:
+            # Read in the session of the viewer's run that kept it, which
+            # the try never forgets.
+            held_in = kept_session(kept_on, key)
+            if held_in:
+                tried(step.node_id, reused.get("output") or {}, held_in)
+        return key, reused
+
+    def stored(step, code, input_ref):
+        """The answer of a node no installed package provides, which nothing
+        here can run: the output kept under its key, or None."""
+        private = private_to if step.node_id in tainted else None
+        return looked_up(step, step_call(plan, step, code, input_ref), private)[1]
+
     def execute(step, code, input_ref):
         jobs.hold_point()
         owner = db.session.get(User, owner_id)
         call = step_call(plan, step, code, input_ref)
         if call.engine == "python" and secret_names(call.code):
             return {"stdout": [], "stderr": NO_KEYS_MESSAGE, "output": {"path": "", "dataType": "str"}}
-        key = call_key(
-            call, packages=packages, node_type=step.node_type,
-            datasets=datasets_read(call.code, project_id, owner),
-        )
         private = private_to if step.node_id in tainted else None
-        # A step whose key holds an output answers with it and runs nothing,
-        # as a Run All's step of the owner's does (``service._run_thread``).
-        reused = kept_reply(kept_on, key, private)
+        key, reused = looked_up(step, call, private)
         if reused is not None:
-            if trial is not None and step.node_id in reads:
-                # Read in the session of the viewer's run that kept it, which
-                # the try never forgets.
-                held_in = kept_session(kept_on, key)
-                if held_in:
-                    tried(step.node_id, reused.get("output") or {}, held_in)
             return reused
         session_id = new_session_id()
         # What the step derives (an overlay, a frame) is its own, in a folder
@@ -872,7 +883,7 @@ def _run_events(
     counted = False
     try:
         cancelled = trial.stop if trial is not None else threading.Event()
-        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read):
+        for kind, payload in run_events(plan, execute, cancelled=cancelled, wrap=wrap, read=read, stored=stored):
             if trial is not None and kind == "step_finished" and payload.get("nodeId") in reads:
                 trial.settled[payload["nodeId"]] = {
                     "status": payload.get("status"), "said": payload.get("stderrTail") or payload.get("skipReason") or "",

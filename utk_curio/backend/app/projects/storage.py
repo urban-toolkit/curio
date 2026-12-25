@@ -948,12 +948,26 @@ def _sync(descriptor: int) -> None:
 # Saved outputs: where each one is read
 # ---------------------------------------------------------------------------
 
+def _made_elsewhere(dir_name: str, node_id: str, dataflow_id: str) -> bool:
+    """Whether *dir_name*, a dataset's folder, holds the saved output of a node
+    *node_id* of another dataflow than *dataflow_id*, as the one a copy of a
+    dataflow is made from."""
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+
+    kind, made_on, made_by = computed_dataset_id(node_id, dataflow_id).split(".")
+    named = dir_name.partition("@")[0].split(".")
+    return len(named) == 3 and (named[0], named[2]) == (kind, made_by) and named[1] != made_on
+
+
 def _installed_file_for_node(
     user_key: str,
     spec: Optional[dict],
     node_id: str,
+    *,
+    dataflow_id: Optional[str] = None,
 ) -> Optional[Path]:
-    """Resolve an installed dataset file for *node_id* from ``spec.dataflow.datasets``."""
+    """Resolve an installed dataset file for *node_id* from ``spec.dataflow.datasets``,
+    with *dataflow_id* leaving out what the node itself made on another dataflow."""
     if not spec or not node_id:
         return None
     dataflow = spec.get("dataflow") if isinstance(spec, dict) else None
@@ -975,6 +989,8 @@ def _installed_file_for_node(
             continue
         dir_name = ds_ref.get("dirName")
         if not dir_name:
+            continue
+        if dataflow_id and _made_elsewhere(str(dir_name), node_id, dataflow_id):
             continue
         try:
             installed_dir = dataset_dir(user_key, dir_name)
@@ -1024,16 +1040,19 @@ def installed_dataset_file_for_node(
     user_key: str,
     spec: Optional[dict],
     node_id: str,
+    dataflow_id: Optional[str] = None,
 ) -> Optional[Path]:
-    """The installed dataset file *node_id* reads, or ``None``.
+    """The installed dataset file *node_id* of *dataflow_id* reads, or ``None``.
 
     Public name for the resolver :func:`_durable_source_for` uses. The dataset
     installers call it to tell "this node's output IS a dataset the account
     already holds" from "this node computed something new". The first needs no
     computed copy: a reload restores its output from the very dataset the node
     reads, so installing one would leave the user with two rows for one file.
+    What the node made on the dataflow this one is a copy of, which came with
+    the copy, is none it reads: what it computes here is new.
     """
-    return _installed_file_for_node(user_key, spec, node_id)
+    return _installed_file_for_node(user_key, spec, node_id, dataflow_id=dataflow_id)
 
 
 def _durable_source_for(

@@ -539,8 +539,7 @@ def test_a_name_that_is_no_result_of_the_step_is_answered_with_no_output(
     client, user_and_token, sandbox, monkeypatch,
 ):
     """One that is gone, another node's, and one another dataflow of hers
-    keeps, as the one this is a copy of does: nothing runs, and nothing is kept
-    or told anew. Nor is a result past its days answered with, whose rows the
+    keeps: nothing runs, and nothing is kept or told anew. Nor is a result past its days answered with, whose rows the
     canvas sends then, unless it is the step's last."""
     user, token = user_and_token
     others = _around_the_gpu(client, token)[1]

@@ -716,16 +716,16 @@ const FlowProvider = ({
                 // scenario's levers) runs in the browser, once no server run
                 // is going.
                 playNodesUpTo: runsOnServer
-                    ? (target: string | readonly string[]) => {
+                    ? (target: string | readonly string[], options?: { fresh?: boolean }) => {
                         if (typeof target === "string") {
-                            void serverRun.startRun(target);
+                            void serverRun.startRun(target, options);
                         } else if (serverRun.serverRunActive) {
                             showToast(
                                 "A run is already in progress. Wait for it to finish, or cancel it with the stop button.",
                                 "info",
                             );
                         } else {
-                            playNodesUpTo(target);
+                            playNodesUpTo(target, options);
                         }
                     }
                     : playNodesUpTo,

@@ -65,6 +65,8 @@ jest.mock("../../TrillGenerator", () => ({ TrillGenerator: { generateTrill: jest
 jest.mock("../../NotebookConvertor", () => ({ trillToNotebook: jest.fn(), serializeNotebook: jest.fn() }));
 jest.mock("../../api/projectsApi", () => ({ projectsApi: { list: jest.fn().mockResolvedValue([]) } }));
 jest.mock("../../registry/projectPackagesStore", () => ({ getCurrentProjectPackagesList: () => [] }));
+jest.mock("../../providers/packages/useEnsureWorkflowDeps", () => ({ useEnsureWorkflowDeps: () => jest.fn() }));
+jest.mock("../../registry/packageRegistryBootstrap", () => ({ refreshPackageRegistry: jest.fn() }));
 
 import UpMenu from "../../components/menus/top/UpMenu";
 import { CHANGE_REFUSED_MESSAGE } from "../../providers/collab/docProvider";

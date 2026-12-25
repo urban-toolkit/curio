@@ -560,6 +560,7 @@ def install_catalog_helpers(
     model_weights: dict | None = None,
     tiles: dict | None = None,
     tiles_base: str | None = None,
+    accounts: list | None = None,
 ) -> None:
     """Put the catalog helpers into one execution's *namespace*.
 
@@ -574,10 +575,12 @@ def install_catalog_helpers(
     *output_names* a list that gets each name given there
     (``collections.make_collection_helpers``). *tiles* are the map tiles linked
     for the run (``staging.stage_source_tiles``), in folders below
-    *tiles_base*.
+    *tiles_base*. *accounts* are those whose files the run opens: a file a
+    dataset names in another is opened in theirs (``own_files.owned``).
     """
     from utk_curio.sandbox.util.collections import make_collection_helpers
     from utk_curio.sandbox.util.models import make_model_folder
+    from utk_curio.sandbox.util.own_files import owned
 
     known_formats = {str(k): dict(v) for k, v in (formats or {}).items() if isinstance(v, dict)}
     collection_helpers = make_collection_helpers(
@@ -622,10 +625,10 @@ def install_catalog_helpers(
             path, entry = bundle_part(path, part, dataset_id)
             dataset_id = f"{dataset_id} ({part})"
             if bounds is None:
-                return read_bundle_part(path, entry)
+                return owned(read_bundle_part(path, entry), accounts)
             info = {"format": _format_of(path, entry.get("format"))}
         if bounds is None:
-            return read_dataset(path, info.get("format"), layer_type=info.get("layerType"))
+            return owned(read_dataset(path, info.get("format"), layer_type=info.get("layerType")), accounts)
         fmt = _format_of(path, info.get("format"))
         if fmt != "geotiff":
             raise ValueError(
