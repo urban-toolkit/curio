@@ -177,6 +177,12 @@ export const authApi = {
     return apiFetch("/api/auth/signout", { method: "POST" });
   },
 
+  /** End the sign-in *token*, which another has replaced in this browser: a
+   *  guest's, whose work an account has now. */
+  async signoutOf(token: string): Promise<void> {
+    await fetch(`${BACKEND_URL}/api/auth/signout`, { method: "POST", headers: requestHeaders(token) });
+  },
+
   getMe(): Promise<UserData> {
     return apiFetch("/api/auth/me");
   },

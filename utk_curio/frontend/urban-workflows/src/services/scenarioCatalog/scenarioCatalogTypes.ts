@@ -4,7 +4,7 @@ import type { GraphPreview } from "../../api/projectsApi";
 export interface ScenarioProjectRef {
   id: string;
   name: string;
-  /** Seeded from Curio's examples. */
+  /** One of Curio's dataflows, which every account's catalog lists. */
   isExample: boolean;
   updatedAt: string;
 }

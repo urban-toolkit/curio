@@ -3,12 +3,16 @@ import CSS from "csstype";
 import { useUserContext } from "../../providers/UserProvider";
 import { AuthFormHeading } from "./AuthFormHeading";
 import { AltAuthBox } from "./AltAuthBox";
+import { GuestCopyNote } from "./GuestCopyNote";
+import { useGuestCopy } from "../../hook/useGuestCopy";
 import { useNavigate, Link } from "react-router-dom";
 
 export const SignInForm: React.FC = () => {
   const { signin, signinGuest, allowGuest, skipProjectPage } =
     useUserContext();
   const entryRoute = skipProjectPage ? "/dataflow" : "/projects";
+  // A guest's work on one of Curio's dataflows, which comes along.
+  const guest = useGuestCopy();
   const navigate = useNavigate();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -19,9 +23,10 @@ export const SignInForm: React.FC = () => {
     e.preventDefault();
     setError(null);
     setSubmitting(true);
+    const opens = guest.opensAfter(entryRoute);
     try {
       await signin(identifier, password);
-      navigate(entryRoute);
+      navigate(await opens());
     } catch (err: any) {
       setError(err.body?.error || err.message || "Sign in failed.");
     } finally {
@@ -38,8 +43,10 @@ export const SignInForm: React.FC = () => {
     <div style={formContainerStyle}>
       <AuthFormHeading
         title="Sign in"
-        subtitle="Enter your username or email to continue."
-      />
+        subtitle={guest.copy ? undefined : "Enter your username or email to continue."}
+      >
+        {guest.copy && <GuestCopyNote name={guest.copy.name} />}
+      </AuthFormHeading>
 
       <form onSubmit={handleSubmit} style={formStyle}>
         <div style={fieldGroupStyle}>
@@ -75,11 +82,12 @@ export const SignInForm: React.FC = () => {
         </button>
       </form>
 
-      <AltAuthBox showGuest={allowGuest} onGuest={handleGuest} />
+      {/* Another guest sign-in would be another guest's, with no copy. */}
+      <AltAuthBox showGuest={allowGuest && !guest.copy} onGuest={handleGuest} />
 
       <p style={footerStyle}>
         Don't have an account?{" "}
-        <Link to="/auth/signup" style={linkStyle}>
+        <Link to="/auth/signup" state={guest.state} style={linkStyle}>
           Create account
         </Link>
       </p>

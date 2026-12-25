@@ -20,6 +20,7 @@ import React from 'react';
 import { render, act, screen, fireEvent, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 
+/** One of Curio's, then the account's own, each as the server lists it. */
 const PROJECTS = [
   {
     id: 'p1',
@@ -28,7 +29,8 @@ const PROJECTS = [
     description: 'Sensor readings',
     thumbnail_accent: 'sky',
     spec_revision: 4,
-    last_opened_at: '2026-02-01T10:00:00Z',
+    owner: 'curio',
+    last_opened_at: null,
     created_at: '2026-01-01T10:00:00Z',
     updated_at: '2026-02-02T10:00:00Z',
     graph_preview: { nodes: [{ id: 'a', type: 't', x: 0, y: 0 }], edges: [] },
@@ -45,6 +47,7 @@ const PROJECTS = [
     description: null,
     thumbnail_accent: 'mint',
     spec_revision: 1,
+    owner: 'you',
     last_opened_at: null,
     created_at: '2026-01-05T10:00:00Z',
     updated_at: '2026-01-06T10:00:00Z',
@@ -52,6 +55,14 @@ const PROJECTS = [
     categories: { source: null, auto: { tags: ['Autark'], data_type: [] }, hand: {} },
   },
 ];
+
+/** The first as the account's own, a copy of it for one: no source of Curio's. */
+const MINE = {
+  ...PROJECTS[0],
+  owner: 'you',
+  last_opened_at: '2026-02-01T10:00:00Z',
+  categories: { ...PROJECTS[0].categories, source: null },
+};
 
 const mockUpdate = jest.fn();
 
@@ -161,12 +172,13 @@ describe('projects filtering', () => {
     await renderPage();
 
     expect(railButton('All dataflows').textContent).toBe('All dataflows2');
-    expect(railButton('Your dataflows').textContent).toBe('Your dataflows1');
+    expect(railButton('Curio').textContent).toBe('Curio1');
+    expect(railButton('Test User').textContent).toBe('Test User (you)1');
     const labels = Array.from(
       screen.getByRole('complementary', { name: 'Filter dataflows' }).querySelectorAll('.railLabel'),
     ).map((l) => l.textContent);
     // Sections with nothing in them are left out: no dataflow has a complexity.
-    expect(labels).toEqual(['By source', 'Tags', 'Data type', 'City', 'Topic']);
+    expect(labels).toEqual(['By user', 'By source', 'Tags', 'Data type', 'City', 'Topic']);
     expect(railButton('Examples').textContent).toBe('Examples1');
     expect(railButton('Autark').textContent).toBe('Autark1');
     expect(railButton('Sensors').textContent).toBe('Sensors1');
@@ -199,10 +211,10 @@ describe('projects filtering', () => {
       fireEvent.click(railButton('Vega-Lite'));
     });
     expect(cardIds(container)).toEqual(['p1']);
-    // Your dataflows stays on the rail with a count of 0; p1 ships with Curio.
-    expect(railButton('Your dataflows').textContent).toBe('Your dataflows0');
+    // The account stays on the rail with a count of 0; p1 is Curio's.
+    expect(railButton('Test User').textContent).toBe('Test User (you)0');
     await act(async () => {
-      fireEvent.click(railButton('Your dataflows'));
+      fireEvent.click(railButton('Test User'));
     });
     expect(screen.getByText('No dataflows match the current filters.')).toBeTruthy();
 
@@ -371,6 +383,9 @@ describe('project card selection', () => {
 });
 
 describe('projects detail drawer', () => {
+  // On a dataflow of the account's own: Curio's offer less (projectsByUser.test.tsx).
+  beforeEach(() => stubProjects([MINE, PROJECTS[1]]));
+
   test('the first project is selected so the drawer arrives populated', async () => {
     const { getByRole } = await renderPage();
 
@@ -420,7 +435,8 @@ describe('projects detail drawer', () => {
     const { container } = await renderPage();
 
     expect(screen.getByText('Dataflow details')).toBeTruthy();
-    expect(container.querySelector('.drawerCategoryBadge')?.textContent).toBe('Rev 4');
+    const badges = Array.from(container.querySelectorAll('.drawerCategoryBadge')).map((b) => b.textContent);
+    expect(badges).toEqual(['Yours', 'Rev 4']);
   });
 
   test('clicking a card moves the selection', async () => {
@@ -480,35 +496,36 @@ describe('projects detail drawer', () => {
     expect(getByRole('button', { name: 'Open dataflow' })).toBeTruthy();
   });
 
-  test('a seeded example offers no Delete on either surface', async () => {
-    // Curio put it in the list; the user did not, and cannot take it back out.
-    // The same rule the Data Catalog applies to shared-catalog datasets, and it
-    // matters more here: since #270 a deleted example is never re-seeded, so
-    // the mis-click had no undo. The server refuses the request too.
-    mockList.mockResolvedValue([{ ...PROJECTS[0], id: 'ex1', is_example: true }]);
+  test("one of Curio's offers nothing that would change it, on either surface", async () => {
+    // Curio's own account owns it: the person opens it and copies it, and
+    // cannot rename it, set its categories or take it out of the list. The
+    // server refuses those requests too.
+    mockList.mockResolvedValue([PROJECTS[0]]);
     const { container, queryByRole, getByRole } = await renderPage();
+    const changes = ['Rename', 'Edit categories', 'Duplicate', 'Delete'];
 
     // The drawer, open on the only card.
-    expect(queryByRole('button', { name: 'Delete' })).toBeNull();
-    // Everything else it could always do.
-    for (const label of ['Rename', 'Duplicate']) {
+    for (const label of changes) expect(queryByRole('button', { name: label })).toBeNull();
+    for (const label of ['Open dataflow', 'Copy to my account']) {
       expect(getByRole('button', { name: label })).toBeTruthy();
     }
 
     // And the right-click menu, which renders the same list.
-    const card = container.querySelector('[data-project-id="ex1"]') as HTMLElement;
+    const card = container.querySelector('[data-project-id="p1"]') as HTMLElement;
     await act(async () => {
       fireEvent.contextMenu(card);
     });
-    expect(queryByRole('menuitem', { name: 'Delete' })).toBeNull();
-    expect(getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+    for (const label of changes) expect(queryByRole('menuitem', { name: label })).toBeNull();
+    for (const label of ['Open dataflow', 'Copy to my account']) {
+      expect(getByRole('menuitem', { name: label })).toBeTruthy();
+    }
   });
 
   test('the drawer lists the categories, and Edit categories saves the hand-set ones', async () => {
     const { container, getByRole } = await renderPage();
 
     const info = Array.from(container.querySelectorAll('.infoRow')).map((r) => r.textContent);
-    expect(info).toEqual(expect.arrayContaining(['SourceExamples', 'CityChicago', 'TopicSensors']));
+    expect(info).toEqual(expect.arrayContaining(['SourceYour dataflow', 'CityChicago', 'TopicSensors']));
 
     await act(async () => {
       fireEvent.click(getByRole('button', { name: 'Edit categories' }));

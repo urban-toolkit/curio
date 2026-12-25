@@ -297,6 +297,10 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
     const [projectSavedAt, setProjectSavedAt] = useState<Date | null>(null);
     const [nodeExecStatus, setNodeExecStatus] = useState<Record<string, "stale" | "executed" | "errored">>({});
     const [viewerMode, setViewerMode] = useState<"owner" | "shared">("owner");
+    // Whether the dataflow is one Curio ships, which its own account owns (a
+    // load's ``owner``): an account opens it from its link, ``shared``, and a
+    // hosted guest as its ``owner``, on the guest's own copy.
+    const [ownedByCurio, setOwnedByCurio] = useState<boolean>(false);
 
     // True only while ``loadParsedTrill`` replays a persisted dataflow onto the
     // canvas. That replay drives the very same ``onConnect`` a user drag does -
@@ -1569,9 +1573,10 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         if (dirtyGenerationRef.current === dirtyAtSend) setProjectDirty(false);
     }, [reactFlow]);
 
-    // ``copyOf``: the dataflow the copy is made from, whose results the copy
-    // gets for each node still showing one that it saves.
-    const saveAsNewProject = useCallback(async (name: string, copyOf?: string | null) => {
+    // Make a copy of the dataflow as this tab holds it, the canvas left as it
+    // is. ``copyOf``: the dataflow the copy is made from, whose results the
+    // copy gets for each node still showing one that it saves.
+    const makeCopy = useCallback(async (name: string, copyOf?: string | null) => {
         if (blockGuestSaves) {
             throw new Error("Guest users cannot save projects");
         }
@@ -1606,6 +1611,18 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
             outputs: outputRefs,
             ...(copyOf ? { copy_of: copyOf, results } : {}),
         });
+        return { detail, spec, sent };
+    }, [workflowNameRef, reactFlow, deps.outputsRef, deps.emittedForInputRef, blockGuestSaves, defaultSaveOutputDataset]);
+
+    /** The copy *makeCopy* makes, for a caller that opens it by loading it. */
+    const saveCopy = useCallback(
+        async (name: string, copyOf?: string | null) => (await makeCopy(name, copyOf)).detail,
+        [makeCopy],
+    );
+
+    /** The copy *makeCopy* makes, which the canvas is from then on. */
+    const saveAsNewProject = useCallback(async (name: string, copyOf?: string | null) => {
+        const { detail, spec, sent } = await makeCopy(name, copyOf);
         syncDatasetsFromSavedSpec(detail.spec);
         setServerCategories(detail.categories ?? {});
         projectIdRef.current = detail.id;
@@ -1621,6 +1638,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         setProjectSavedAt(new Date());
         setProjectDirty(false);
         setViewerMode("owner");
+        setOwnedByCurio(false);
         // Re-pin the package store to the copy, as createDataflow does. Without it the store still names the ORIGINAL dataflow,
         // so the copy's palette and every lockfile write from it would be
         // filtered by, and applied to, the dataflow it was copied from.
@@ -1628,7 +1646,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
             ?.packages;
         setCurrentProject(detail.id, Array.isArray(copiedPackages) ? copiedPackages : []);
         return detail;
-    }, [workflowNameRef, setWorkflowName, reactFlow, deps.outputsRef, deps.emittedForInputRef, blockGuestSaves, syncDatasetsFromSavedSpec, defaultSaveOutputDataset]);
+    }, [makeCopy, setWorkflowName, syncDatasetsFromSavedSpec]);
 
     const loadProject = useCallback(async (id: string, options?: LoadOptions) => {
         const result = await projectsApi.get(id, options);
@@ -1649,6 +1667,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         setProjectDirty(false);
         setProjectSavedAt(project.updated_at ? new Date(project.updated_at) : null);
         setViewerMode("owner");
+        setOwnedByCurio(result.owner === "curio");
         setServerCategories(project.categories ?? {});
 
         const execStatus: Record<string, "stale" | "executed"> = {};
@@ -1666,8 +1685,11 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
     const loadSharedProject = useCallback(async (id: string, options?: LoadOptions) => {
         const result = await projectsApi.getShared(id, options);
         leftBeforeItAnswered(options);
-        // Opened from its link: the canvas names the dataflow itself.
-        nameDataflow(id, null);
+        // Opened from its link: the canvas names the dataflow itself, and
+        // joins its room unless it is one of Curio's, which has none for an
+        // account.
+        const curios = result.owner === "curio";
+        nameDataflow(id, null, !curios);
         const { project, outputs } = result;
 
         // Deliberately leave projectId=null: this dataflow is not "open for
@@ -1681,6 +1703,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         setProjectDirty(false);
         setProjectSavedAt(null);
         setViewerMode("shared");
+        setOwnedByCurio(curios);
         setServerCategories(project.categories ?? {});
 
         const execStatus: Record<string, "stale" | "executed"> = {};
@@ -1715,6 +1738,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         setNodeExecStatus({});
         setDataflowDatasets([]);
         setViewerMode("owner");
+        setOwnedByCurio(false);
     }, [setWorkflowName, setWorkflowDescription, setAutoRunQuietly, noteLoadedDataflow]);
 
     // Both marks return the SAME state object when the node is already in the
@@ -1797,6 +1821,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         projectSavedAt,
         nodeExecStatus,
         viewerMode,
+        ownedByCurio,
         // A load that brought nodes frames them a frame or more after it
         // lands; a drop made while the dataflow opened waits for that view.
         loadFitPending: fitViewOnLoad,
@@ -1821,6 +1846,7 @@ export function useWorkflowOperations(deps: WorkflowOperationsDeps) {
         setScenarios,
         saveDataflow,
         saveDashboardLayout,
+        saveCopy,
         saveAsNewProject,
         ensureProjectId,
         recordOutputs,

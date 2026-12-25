@@ -158,15 +158,17 @@ def test_a_seeded_example_offers_no_way_to_delete_it(
     card.wait_for(state="visible", timeout=30000)
     card.click()
 
-    # The detail drawer, open on the selected example.
-    expect(page.get_by_role("button", name="Rename", exact=True)).to_be_visible(
+    # The detail drawer, open on the selected example: opened and copied, and
+    # nothing that would change it for everyone.
+    expect(page.get_by_role("button", name="Copy to my account", exact=True)).to_be_visible(
         timeout=20000
     )
-    expect(page.get_by_role("button", name="Delete", exact=True)).to_have_count(0)
+    expect(page.get_by_role("button", name="Open dataflow", exact=True)).to_be_visible()
+    for change in ("Rename", "Edit categories", "Duplicate", "Delete"):
+        expect(page.get_by_role("button", name=change, exact=True)).to_have_count(0)
 
     # And the right-click menu, which renders the same list.
     card.click(button="right")
     menu = page.get_by_role("menu", name="Dataflow actions")
     expect(menu).to_be_visible(timeout=10000)
-    expect(menu.get_by_role("menuitem", name="Rename")).to_be_visible()
-    expect(menu.get_by_role("menuitem", name="Delete")).to_have_count(0)
+    expect(menu.get_by_role("menuitem")).to_have_text(["Open dataflow", "Copy to my account"])

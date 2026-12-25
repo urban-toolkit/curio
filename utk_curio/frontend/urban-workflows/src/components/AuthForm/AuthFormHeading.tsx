@@ -4,13 +4,16 @@ import CSS from "csstype";
 interface Props {
   title: string;
   subtitle?: string;
+  /** What the page says in place of a subtitle. */
+  children?: React.ReactNode;
 }
 
-export const AuthFormHeading: React.FC<Props> = ({ title, subtitle }) => {
+export const AuthFormHeading: React.FC<Props> = ({ title, subtitle, children }) => {
   return (
     <div style={containerStyle}>
       <h2 style={titleStyle}>{title}</h2>
       {subtitle && <p style={subtitleStyle}>{subtitle}</p>}
+      {children}
     </div>
   );
 };

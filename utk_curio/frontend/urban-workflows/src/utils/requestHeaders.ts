@@ -17,8 +17,8 @@
  * (`services/dataflowReads.ts`). Any other page names none: the projects, a
  * catalog, the monitor.
  *
- * A hosted guest's canvas of a dataflow its account owns, an example, works
- * on the guest's own copy of it, which the server keeps on the process the
+ * A hosted guest's canvas of one of Curio's dataflows, an example, works on
+ * the guest's own copy of it, which the server keeps on the process the
  * copy's own id names (`collaboration/owner_guard.py`). The canvas's load of
  * the dataflow answers with that id (`copy_id`, `nameDataflow`), and from then
  * on the canvas names the copy wherever it would name the dataflow: in every
@@ -28,7 +28,9 @@
  * waits for it: `ProjectLoader` marks a hosted guest's load
  * (`awaitDataflowName`), and the socket opens once the name is known
  * (`dataflowNameKnown`). An account's load is not marked, as its answer names
- * no copy: its socket opens at once, apart from the load. The guest's
+ * no copy: its socket opens at once, apart from the load. That of a dataflow
+ * which may be one of Curio's (`mayBeCurios`) is: an account joins no room of
+ * Curio's, and the answer says whose it is (`joinsRoom`). The guest's
  * dashboard of the dataflow names the copy the same way, once its load
  * answers with the copy's id, or, on a page served with its data, as soon as
  * `ProjectLoader` starts, from that data: its viewer runs are kept on the
@@ -89,6 +91,8 @@ export function pageDashboard(): string | null {
 /** Each dataflow a canvas or a dashboard loaded whose load, or whose page's
  *  data, answered with a hosted guest's own copy of it, and that copy's id. */
 const copies = new Map<string, string>();
+/** Each dataflow whose load answered that this page joins no room of it. */
+const roomless = new Set<string>();
 /** The dataflow whose load the canvas waits on for the id it names it by. */
 let awaited: string | null = null;
 const listeners = new Set<() => void>();
@@ -103,11 +107,22 @@ function changed(): void {
   }
 }
 
+/** A UUID made from a name, version 5. */
+const MADE_FROM_A_NAME = /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** Whether *dataflow* may be one of Curio's, by its id: those Curio ships have
+ *  ids made from their files' names (`projects/seed.py`), and a dataflow an
+ *  account makes has a random one, version 4. Its load says whose it is. */
+export function mayBeCurios(dataflow: string): boolean {
+  return MADE_FROM_A_NAME.test(dataflow);
+}
+
 /**
- * A hosted guest's canvas starts loading *dataflow* (`ProjectLoader`): until
- * the load answers with the id the dataflow is named by (`nameDataflow`), or
- * ends (`releaseDataflowName`), its room's socket waits (`dataflowNameKnown`).
- * What the page already knew of the dataflow's name stays meanwhile.
+ * A canvas whose load of *dataflow* names it, or says that it has no room to
+ * join, starts that load (`ProjectLoader`): until the load answers
+ * (`nameDataflow`), or ends (`releaseDataflowName`), its room's socket waits
+ * (`dataflowNameKnown`). What the page already knew of the dataflow's name
+ * stays meanwhile.
  */
 export function awaitDataflowName(dataflow: string): void {
   if (awaited === dataflow) return;
@@ -118,15 +133,25 @@ export function awaitDataflowName(dataflow: string): void {
 /**
  * The load of *dataflow* answered, or a dashboard's page read the data it
  * was served with: from now on the canvas or the dashboard names it *copy*, a
- * hosted guest's own copy of it, or, with none, the dataflow itself.
+ * hosted guest's own copy of it, or, with none, the dataflow itself. *joins*
+ * is whether the canvas joins its room, which an account's does not of one of
+ * Curio's.
  */
-export function nameDataflow(dataflow: string, copy?: string | null): void {
+export function nameDataflow(dataflow: string, copy?: string | null, joins = true): void {
   const before = copies.get(dataflow);
+  const joined = joinsRoom(dataflow);
   if (copy) copies.set(dataflow, copy);
   else copies.delete(dataflow);
+  if (joins) roomless.delete(dataflow);
+  else roomless.add(dataflow);
   const waited = awaited === dataflow;
   if (waited) awaited = null;
-  if (waited || before !== (copy || undefined)) changed();
+  if (waited || joined !== joins || before !== (copy || undefined)) changed();
+}
+
+/** Whether the canvas joins the room of *dataflow*, as far as its loads said. */
+export function joinsRoom(dataflow: string): boolean {
+  return !roomless.has(dataflow);
 }
 
 /** The load of *dataflow* ended without naming it, or the page left it: its
@@ -137,8 +162,8 @@ export function releaseDataflowName(dataflow: string): void {
   changed();
 }
 
-/** Whether the canvas knows the id *dataflow* is named by: no load of it is
- *  in flight whose answer may name a copy. */
+/** Whether the canvas knows the id *dataflow* is named by, and whether it has a
+ *  room to join: no load of it is in flight whose answer may say either. */
 export function dataflowNameKnown(dataflow: string): boolean {
   return awaited !== dataflow;
 }
@@ -154,6 +179,7 @@ export function subscribeDataflowNames(listener: () => void): () => void {
 /** Forget every dataflow's name, as a page that starts: for tests. */
 export function resetDataflowNames(): void {
   copies.clear();
+  roomless.clear();
   awaited = null;
 }
 

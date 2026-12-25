@@ -97,6 +97,30 @@
   background: #ffffff;
 }
 
+/* On one of Curio's dataflows the title is a row of its own, below the message
+   and the dock (AgentDock.module.css `.dockBelowMessage`): beside the message,
+   a long name ran under it. The rail of tools starts on that row, so the title
+   starts past it: the rail's 50px and 112px (nodes/ToolsMenu.module.css), and
+   16px between them. */
+.workflowNameContainerBelowMessage {
+  margin-top: 96px;
+  left: 178px;
+}
+
+.workflowNameContainerBelowMessage .workflowNameStyle {
+  max-width: max(6em, calc(100vw - 178px - 16px));
+}
+
+/* The notebook view has no rail, and its band starts at the top bar all the
+   same. */
+.workflowNameContainerBelowMessage.workflowNameContainerNotebook {
+  left: 50px;
+}
+
+.workflowNameContainerBelowMessage.workflowNameContainerNotebook::before {
+  top: -96px;
+}
+
 /* The catalog pages' page title (CatalogBrowseLayout.module.css `.titleRow h1`).
    One line, cut short with an ellipsis where it would run under the agents'
    dock on its row, as a node's title is cut in its header
@@ -152,4 +176,42 @@
   font-weight: 500;
   z-index: 1000;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+/* On one of Curio's dataflows, the same banner with a button (CuriosMessage):
+   one line where the window has the room, which ends 50px under the top bar.
+   The bar's menus and the tools' panel open over it, since a hosted guest
+   edits the canvas under it. */
+.curiosMessage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 14px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  padding: 6px 8px 6px 14px;
+  z-index: 90;
+}
+
+.curiosMessageButton {
+  min-height: 28px;
+  border: 0;
+  border-radius: var(--curio-radius-sm);
+  background: #7A5A00;
+  color: #ffffff;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: var(--curio-font-size-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.curiosMessageButton:hover:not(:disabled) {
+  filter: brightness(0.88);
+}
+
+.curiosMessageButton:disabled {
+  opacity: 0.6;
+  cursor: default;
 }

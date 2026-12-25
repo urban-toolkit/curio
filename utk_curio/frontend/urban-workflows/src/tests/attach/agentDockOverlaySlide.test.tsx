@@ -32,7 +32,7 @@ jest.mock("../../components/agents/attach/AgentChatPanel", () => ({
 }));
 
 jest.mock("../../components/agents/attach/AgentDock", () => ({
-  AgentDock: () => <div data-testid="dock" />,
+  AgentDock: (props: any) => <div data-testid="dock" data-below-message={String(Boolean(props.belowMessage))} />,
 }));
 jest.mock("../../components/agents/attach/useAgentCanvasMutations", () => ({
   useAgentCanvasMutations: () => undefined,
@@ -49,10 +49,12 @@ jest.mock("reactflow", () => ({
   useStoreApi: () => ({ getState: () => mockFlowState, subscribe: () => () => undefined }),
 }));
 let mockWorkflowGoal = "";
+let mockOwnedByCurio = false;
 const mockSetWorkflowGoal = jest.fn();
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     projectId: "p1",
+    ownedByCurio: mockOwnedByCurio,
     workflowGoal: mockWorkflowGoal,
     setWorkflowGoal: mockSetWorkflowGoal,
     workflowNameRef: { current: "wf" },
@@ -251,6 +253,22 @@ describe("AgentDockOverlay chat presentation", () => {
     const latest = panelProps[panelProps.length - 1];
     await act(async () => { latest.onExitComplete(); });
     expect(screen.queryByTestId("chat-probe")).toBeNull();
+  });
+});
+
+// A hosted guest has agents on one of Curio's dataflows, whose message has the
+// top middle of the canvas, where the dock is on any other dataflow.
+describe("AgentDockOverlay puts the dock under the message of one of Curio's dataflows", () => {
+  afterEach(() => { mockOwnedByCurio = false; });
+
+  it.each([
+    ["under it on one of Curio's", true],
+    ["at the top on any other", false],
+  ])("%s", (_where, ownedByCurio) => {
+    mockOwnedByCurio = ownedByCurio;
+    mockCtx.mockReturnValue(ctx([A], null));
+    render(<AgentDockOverlay />);
+    expect(screen.getByTestId("dock")).toHaveAttribute("data-below-message", String(ownedByCurio));
   });
 });
 
