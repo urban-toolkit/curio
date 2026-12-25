@@ -1470,6 +1470,26 @@ def test_an_end_lands_on_the_end_of_its_bridge_and_not_on_a_corner_nearer_it(tmp
     assert (_corners(out, "s0"), answer["after"]["counts"]["part"]) == (_corners(table, "s0"), 0)
 
 
+def test_a_line_that_comes_back_to_the_end_of_its_bridge_lands_beside_it(tmp_path):
+    """It starts there, and would lie on itself, there and back, with both its
+    ends at that one."""
+    table = _lines([(50, 0), (90, 0)], [(50, 0), (50, 10), (51, 0.5)], bridge=["yes", None])
+    answer, _settings, out = _mended(tmp_path, table, _snap("s1", "s0"))
+
+    assert _corners(out, "s1") == [pytest.approx(_at(*point), abs=1e-6) for point in ((50, 0), (50, 10), (51, 0))]
+    assert set(answer["after"]["counts"].values()) == {0}
+
+
+def test_a_bridge_that_starts_on_a_line_drawn_twice_starts_on_its_twin_once_that_goes(tmp_path):
+    """Straight below its start, on the part of the street that lies there, and
+    not at the end of a part nearest it, where a fix before cut the street."""
+    table = _lines([(0, 0), (100, 0)], [(10, 1), (60, 1)], [(60, 1), (60, 40)], [(30, -20), (30, 20)], bridge=[None, None, "yes", None])
+    answer, _settings, out = _mended(tmp_path, table, _split("s0", "s3"), _remove("s1", "s0"))
+
+    assert _corners(out, "s2")[0] == _corners(out, "new-11")[1] == pytest.approx(_at(60, 0), abs=1e-6)
+    assert set(answer["after"]["counts"].values()) == {0}
+
+
 def test_the_parts_of_a_line_cut_on_its_bridge_stay_on_the_bridge(tmp_path):
     """For the fixes after it in the call, and for the check of what the node
     hands on: a street passes below one of them."""
@@ -2345,6 +2365,23 @@ def test_a_call_by_kinds_stops_before_the_nodes_code_is_full(tmp_path):
     answer, _settings, _out = _every(tmp_path, table, *FOUR, most=most, editor=held)
     assert (_numbers(answer), answer["byKinds"]["full"]) == ([waits, 0, 0, 0, 0, waits], True)
     assert _numbers(_every(tmp_path, table, *FOUR, most=4 * most, editor=held)[0]) == [waits, 0, waits, 0, 0, 0]
+
+
+def test_a_fix_that_would_cut_lines_off_takes_no_room_in_the_nodes_code(tmp_path):
+    """The code has no room for all three removals, as many as go where the
+    closed line is not there. The first would cut it off, so it is not made,
+    and the two after it are."""
+    from utk_curio.sandbox.util.feature_edits_code import edit_features_code
+
+    others = {f"s{at}": line for at, line in enumerate(RING) if at != 2}
+    _answer, settings, _out = _mended(
+        tmp_path, _lines(*others.values(), ids=list(others)), *(_remove(line, "s0") for line in ("s1", "s3", "s5")))
+    room = len(edit_features_code(settings, 1, [])) - 1
+
+    answer, _settings, _out = _every(tmp_path, _lines(*RING), "duplicate", most=room)
+
+    assert ([made["line"] for made in answer["fixes"]], _numbers(answer)) == (["s3", "s5"], [3, 0, 2, 0, 1, 0])
+    assert answer["byKinds"]["full"] is False
 
 
 def test_the_places_of_a_call_that_has_every_sort_of_them_add_up(tmp_path):
