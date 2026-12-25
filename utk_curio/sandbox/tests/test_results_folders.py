@@ -13,7 +13,8 @@ under its own session alone.
 - A keep that fails leaves no folder, and one that adds to a result leaves
   that as it was.
 - The sweep takes old folders no kept run holds, by the folder's own time. One
-  it cannot remove is in no other's way, and goes later.
+  it cannot remove, or an account whose folders it cannot list, is in no
+  other's way, and goes later.
 - A run's own files, a Data Export's among them, are in the folder from the
   start.
 - A raster in a folder of Curio's gets a second name in the folder of the run
@@ -511,6 +512,25 @@ def test_a_result_that_cannot_be_removed_keeps_no_other_from_going_and_goes_late
         assert _read(ids[stuck], stuck) == [1]
 
     assert parsers.forget_made_before(LATER) == 1 and not _folder(stuck).exists()
+
+
+def test_an_account_whose_results_cannot_be_listed_keeps_no_others_from_the_sweep(state, monkeypatch):
+    from utk_curio.sandbox.util import parsers
+
+    anas, bens = _session(), _session(BEN)
+    _keep([1], anas)
+    _keep([2], bens)
+    listed = Path.iterdir
+
+    def refused(path):
+        if path.parts[-2:] == (ANA, "results"):
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES))
+        return listed(path)
+
+    monkeypatch.setattr(Path, "iterdir", refused)
+
+    assert parsers.forget_made_before(LATER) == 1
+    assert [_folder(session).exists() for session in (anas, bens)] == [True, False]
 
 
 # ---------------------------------------------------------------------------

@@ -247,10 +247,16 @@ def forget_older(cutoff_ms, keep=()) -> int:
 
 
 def _folders(parent) -> list:
-    """The folders in *parent*, no link followed; none when it is not there."""
+    """The folders in *parent*, no link followed; none when it is not there, or
+    cannot be listed, which the log says: the other accounts' are swept."""
     if parent.is_symlink() or not parent.is_dir():
         return []
-    return [entry for entry in parent.iterdir() if entry.is_dir() and not entry.is_symlink()]
+    try:
+        return [entry for entry in parent.iterdir() if entry.is_dir() and not entry.is_symlink()]
+    except OSError as error:
+        print(f"[results] {parent.parent.name}/{parent.name} could not be swept: {error.strerror}",
+              file=sys.__stderr__, flush=True)
+        return []
 
 
 # -- a copy -----------------------------------------------------------------------
