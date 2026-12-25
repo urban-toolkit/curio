@@ -14,7 +14,9 @@
  * joins, which the server keeps on the process the copy's id names: a
  * dataflow a hosted guest's canvas is loading gets its socket once its load
  * has answered with the id the page names it by (``dataflowNameKnown``), and
- * a socket the room refused opens again when that id changes.
+ * a socket the room refused opens again when that id changes. An account on
+ * one of Curio's dataflows joins no room, and opens no socket
+ * (``joinsRoom``): its canvas is that tab's alone.
  *
  * Identity is anchored in the backend Bearer token sent through the
  * Socket.IO ``auth`` handshake. We never trust user-supplied identity
@@ -72,6 +74,7 @@ import { collabSocketTarget } from "../utils/collabSocketTarget";
 import {
     dataflowName,
     dataflowNameKnown,
+    joinsRoom,
     socketQuery,
     subscribeDataflowNames,
 } from "../utils/requestHeaders";
@@ -679,7 +682,8 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
     // load answers with the id the page names it by (``dataflowNameKnown``):
     // the guest's copy is kept on the process its own id names, and a socket
     // that named the dataflow would reach another. The id changing, the
-    // socket opens again by the new one.
+    // socket opens again by the new one. A dataflow with no room to join has
+    // none, and loses the one it opened before its load said so.
     useEffect(() => {
         if (!configLoaded) return;
         const reconcile = () => {
@@ -687,7 +691,7 @@ export const CollaborationProvider: React.FC<{ children: React.ReactNode }> = ({
             const prevId = projectIdRef.current;
             projectIdRef.current = nextId;
             if (nextId !== prevId) refusedProjectRef.current = undefined;
-            if (!nextId) {
+            if (!nextId || !joinsRoom(nextId)) {
                 closeSocket();
                 return;
             }

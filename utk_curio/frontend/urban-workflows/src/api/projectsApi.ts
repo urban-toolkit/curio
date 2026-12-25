@@ -174,6 +174,10 @@ export interface LoadResponse {
    *  from then on (`utils/requestHeaders.ts`). Null or absent for anyone
    *  else, and on the link's read (`getShared`). */
   copy_id?: string | null;
+  /** `curio` for one of Curio's dataflows, which a hosted guest opens as its
+   *  own (`get`) and an account from its link (`getShared`); absent for any
+   *  other. */
+  owner?: DataflowOwner;
 }
 
 export interface ListParams {
