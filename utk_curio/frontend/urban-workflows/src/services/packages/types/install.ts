@@ -33,6 +33,12 @@ export interface InstallResponse {
    * package's node names the package's own id in its place.
    */
   copiedModel?: string;
+  /**
+   * Save as package node only: the packages the saved node needs that the
+   * account lacked, which the shared catalog added with it. For a node of
+   * someone else's dataflow.
+   */
+  broughtPackages?: { dirName: string; name: string }[];
 }
 
 /** Response from ``factory/publish-catalog`` (fixture write). */

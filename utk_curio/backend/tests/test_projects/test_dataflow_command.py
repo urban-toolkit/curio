@@ -240,10 +240,12 @@ def _ran(status: str, /, **step) -> dict:
 
 @pytest.mark.parametrize("ended, code, said", [
     (_ran("succeeded", status="ok", stdoutTail="✓ 3 rows\n"), 0, "Roofs: done\n  ✓ 3 rows\n"),
+    (_ran("succeeded", status="ok", reusedMadeAt="2026-12-24T15:12:00Z"), 0,
+     "Roofs: done, with the stored result of 2026-12-24T15:12:00Z\n"),
     (_ran("failed", status="error", stderrTail="Traceback\nValueError"), 1, "Roofs: failed\n  Traceback\n  ValueError\n"),
     (_ran("succeeded", status="browser"), 3, "Roofs: ready, open the canvas to see it\n"),
     (_ran("needs_canvas", status="waiting", skipReason="Waits for the canvas."), 3, "Roofs: Waits for the canvas.\n"),
-], ids=["done", "failed", "to-see", "waiting"])
+], ids=["done", "with-its-stored-result", "failed", "to-see", "waiting"])
 def test_a_runs_exit_code_says_how_it_ended(scripted, typed, monkeypatch, ended, code, said):
     sys.stdout.reconfigure(encoding="cp1252")  # as a pipe is on Windows
     monkeypatch.setattr(dataflow, "time", SimpleNamespace(sleep=lambda seconds: None))
@@ -251,6 +253,14 @@ def test_a_runs_exit_code_says_how_it_ended(scripted, typed, monkeypatch, ended,
     canvas = "Canvas: http://localhost:8080/dataflow/an-id\n" if code == 3 else ""
     assert typed("run", "roofs", "Roofs") == (code, said + canvas)
     assert asked[0] == ("POST", "/api/projects/an-id/runs", {"target": "a"})
+
+
+@pytest.mark.parametrize("node, sent", [(["Roofs"], {"target": "a", "fresh": True}), ([], {"fresh": True})],
+                         ids=["a-node", "every-node"])
+def test_a_fresh_run_asks_for_the_code_to_run_though_nothing_changed(scripted, typed, node, sent):
+    asked = scripted({"/api/projects/an-id/runs": _ran("succeeded", status="ok")})
+    assert typed("run", "roofs", *node, "--fresh") == (0, "Roofs: done\n")
+    assert asked == [("POST", "/api/projects/an-id/runs", sent)]
 
 
 def test_ctrl_c_stops_the_run(scripted, typed, monkeypatch):

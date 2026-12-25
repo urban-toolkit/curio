@@ -447,7 +447,7 @@ def _auto_install_computed_outputs(
         # kept, so a reload restores it through ``_installed_file_for_node``,
         # but installing it would mint a second copy of a file the account
         # already holds, titled after this node. Keep the ref, skip the copy.
-        if storage.installed_dataset_file_for_node(user_key, spec, node_id) is not None:
+        if storage.installed_dataset_file_for_node(user_key, spec, node_id, dataflow_id) is not None:
             continue
 
         try:
@@ -1197,7 +1197,10 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     saved output, copied from its owner's Data Catalog
     (:func:`_saved_outputs_to_copy`, :func:`_copy_saved_outputs`); any other
     output, a result the copied dataflow shows among them, whoever ran it, is
-    installed as a save installs one.
+    installed as a save installs one. Before the saved outputs come the
+    packages and the datasets the copied one lists
+    (:func:`_bring_what_it_lists`), and after them a record of each result it
+    shows *user* (:func:`_bring_results`).
 
     The new dataflow keeps the history it carries, imported when its doc
     first opens, or, copying a dataflow whose history *user* may read
@@ -1300,7 +1303,9 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
     # Copied once the new dataflow is committed: a copy waits for the copied
     # dataflow's spec lock, and none is waited for holding a write (#909).
     copied: List[OutputRef] = []
-    not_copied: Optional[str] = None
+    not_copied: list = [*defaults_not_copied]
+    if data.copy_of:
+        not_copied += _bring_what_it_lists(ukey, data.copy_of, project_id)
     if copied_from is not None:
         from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
 
@@ -1313,7 +1318,8 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
         except FilesNotCopied as refused:
             # The files the outputs need could not be copied: no output came,
             # and the copy's answer says why once, for the toast it shows.
-            reason = not_copied = str(refused)
+            reason = str(refused)
+            not_copied.append(reason)
         except Exception:  # noqa: BLE001 - as an install, a copy never blocks the create
             logger.exception("The saved outputs of %s could not be copied into %s", source_id, project_id)
         brought = {ref.node_id for ref in copied}
@@ -1321,11 +1327,15 @@ def save_project(user, data: ProjectCreate, *, sign_in: Optional[str] = None,
             {"node_id": node_id, "filename": filename, "reason": reason}
             for node_id, filename in to_copy.items() if node_id not in brought
         )
+    if data.copy_of:
+        not_copied += _bring_results(
+            user, data.copy_of, project_id, persisted_refs + copied, sent={ref.node_id for ref in persisted_refs},
+        )
     return _to_detail(project, spec=effective_spec, outputs=persisted_refs + copied,
                       dataset_install_warnings=install_warnings,
                       spec_revision=storage.spec_revision(ukey, project_id),
                       categories=_categories(user, project_id, effective_spec),
-                      files_not_copied=_said_together([*defaults_not_copied, not_copied]))
+                      files_not_copied=_said_together(not_copied))
 
 
 @owner_calls.operation("projects.write-created")
@@ -2817,9 +2827,10 @@ def reconcile_guest_projects(user) -> int:
 
 def duplicate_project(user, project_id: str) -> ProjectDetail:
     """A copy of *project_id* under a new id, with every saved output its
-    source can still read (:func:`_copy_saved_outputs`). Where their files
-    cannot be copied, the copy has none of them, and its answer says why
-    (``files_not_copied``), as Save a copy's does."""
+    source can still read (:func:`_copy_saved_outputs`) and each result it
+    shows (:func:`_bring_results`). Where their files cannot be copied, the
+    copy has none of them, and its answer says why (``files_not_copied``), as
+    Save a copy's does."""
     import dataclasses
 
     from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
@@ -2837,13 +2848,106 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
         thumbnail_accent=src.thumbnail_accent or "peach",
     )
     created = save_project(user, create_data, history_from=(ukey, project_id))
+    not_copied = [created.files_not_copied, *_bring_what_it_lists(ukey, project_id, created.id)]
+    copied: List[OutputRef] = []
     try:
         copied = _copy_saved_outputs(ukey, project_id, target_key=ukey, target_id=created.id, target_name=new_name)
     except FilesNotCopied as refused:
-        return dataclasses.replace(
-            created, outputs=[], files_not_copied=_said_together([created.files_not_copied, str(refused)]),
+        not_copied.append(str(refused))
+    not_copied += _bring_results(user, project_id, created.id, copied)
+    return dataclasses.replace(created, outputs=copied, files_not_copied=_said_together(not_copied))
+
+
+def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
+    """Bring into the account *ukey* what *copy_id*, the copy it just made of
+    the dataflow *source_id* of another account, lists: the packages the
+    shared catalog holds (``packages.service.add_shared_packages``), then each
+    dataset *source_id*'s owner put in it (``installed.listed_by_the_owner``)
+    that the copy names, with the files Curio had downloaded of a collection
+    (``editor_requests.copy_for_a_copy``), and the shared catalog's. Before
+    the copy gets its results, whose keys hold the packages of the account and
+    the file of each dataset. Best effort, as the copy is made by then: the
+    words of each dataset whose files could not be copied, or that the account
+    has in another version. A copy the owner made lists what the account has
+    already. Either copy first gets its record of what its owner put in it
+    (``owner_uses.copied``)."""
+    from utk_curio.backend.app.collaboration import owner_uses
+    from utk_curio.backend.app.datasets.application.editor_requests import copy_for_a_copy
+    from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
+    from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
+    from utk_curio.backend.app.datasets.seed import ensure_dataflow_datasets_installed
+    from utk_curio.backend.app.packages.service import add_shared_packages
+    from utk_curio.backend.app.projects.models import Project
+
+    source = db.session.get(Project, source_id)
+    owner_key = _owner_user_dir_key(source) if source is not None else ukey
+    try:
+        owner_uses.copied(ukey, copy_id, owner_key, source_id)
+    except Exception:  # noqa: BLE001 - it is then recorded as a dataflow made anew is
+        logger.exception("What the owner of %s put in it could not be recorded on its copy %s", source_id, copy_id)
+    if owner_key == ukey:
+        return []
+    refused: List[str] = []
+    try:
+        add_shared_packages(ukey, copy_id)
+    except Exception:  # noqa: BLE001 - the copy then says which package it misses
+        logger.exception("The packages of %s could not be brought into its copy %s", source_id, copy_id)
+    try:
+        spec = storage.read_spec(ukey, copy_id)
+        listed = listed_by_the_owner(owner_key, source_id) & listed_by_the_owner(owner_key, source_id, spec=spec)
+        for dataset_id in sorted(listed):
+            try:
+                refused += filter(None, [copy_for_a_copy(owner_key, ukey, dataset_id)])
+            except FilesNotCopied as error:
+                logger.warning("The dataset %s of %s could not be copied", dataset_id, source_id, exc_info=True)
+                refused.append(str(error))
+        refused += ensure_dataflow_datasets_installed(ukey, spec)
+    except Exception:  # noqa: BLE001 - the copy then says which dataset it misses
+        logger.exception("The datasets of %s could not be brought into its copy %s", source_id, copy_id)
+    return refused
+
+
+def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *, sent=frozenset()) -> List[str]:
+    """Give *copy_id*, the copy *user* just made of the dataflow *source_id*,
+    a record of its own of each result that one shows them
+    (``reopen.copy_results``), once its saved outputs *saved* are recorded,
+    those of the nodes *sent* named by its request. The files the rows of a
+    result name, in the runs' folders of the members whose runs made it, come
+    into *user*'s account first (``carry.bring``). Best effort, as the copy is
+    made by then: the words of each result left out as its files could not be
+    copied."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.runs import kept, reopen
+
+    refused: List[str] = []
+    ukey = _user_dir_key(user)
+    try:
+        source = db.session.get(Project, source_id)
+        if source is None:
+            return refused
+        members, name = kept.members_keys(source_id), source.name
+        left: list = []
+
+        def bring(runs) -> bool:
+            # A result names the folders of those it was made from too.
+            if any(each <= runs for each in left):
+                return False
+            try:
+                carry.bring(members, ukey, [], name=name, runs=runs)
+            except carry.FilesNotCopied as error:
+                left.append(runs)
+                refused.append(str(error))
+                return False
+            return True
+
+        reopen.copy_results(
+            user, source, copy_id, storage.read_spec(ukey, copy_id) or {}, saved, sent=sent, bring=bring,
         )
-    return dataclasses.replace(created, outputs=copied)
+    except Exception:  # noqa: BLE001 - the copy then makes them again
+        logger.exception("The results of %s could not be brought into its copy %s", source_id, copy_id)
+        db.session.rollback()
+    return refused
 
 
 def _copy_saved_outputs(

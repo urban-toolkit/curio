@@ -198,15 +198,16 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
     }
   }, [named, readName, input, sourceName]);
 
+  // The result is current when the node's last run succeeded with the code,
+  // widgets and selections it holds now (useNodeState stamps the run key).
+  const isCurrent = () => outputCode === 'success' && outputPath != null
+    && (data as { executedCode?: string }).executedCode === runKeyOf(
+      nodeState.code ?? '', (data as any).widgets, (data as any).selections,
+    );
+
   const onClick = useCallback(() => {
     if (busy || pending || !wired) return;
-    // The result is current when the node's last run succeeded with the code,
-    // widgets and selections it holds now (useNodeState stamps the run key).
-    const current = outputCode === 'success' && outputPath != null
-      && (data as { executedCode?: string }).executedCode === runKeyOf(
-        nodeState.code ?? '', (data as any).widgets, (data as any).selections,
-      );
-    if (current) {
+    if (outputPath && isCurrent()) {
       void download(outputPath);
       return;
     }
@@ -217,8 +218,9 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
     playNodesUpTo(data.nodeId);
   }, [busy, pending, wired, outputCode, outputPath, data, nodeState.code, download, playNodesUpTo]);
 
-  // The run a click started: download the file it wrote once it is over. A
-  // run that ends without a new result of this node's hands out nothing.
+  // The run a click started: download the file it wrote once it is over, or
+  // the one an earlier run wrote, when the node used that result. A run that
+  // did not reach this node leaves it as it was and hands out nothing.
   useEffect(() => {
     if (!pending) return;
     if (isRunActive) {
@@ -228,7 +230,7 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
     if (!sawRunRef.current || outputCode === 'exec') return;
     sawRunRef.current = false;
     setPending(false);
-    if (outputCode === 'success' && outputPath && outputPath !== pathBeforeRef.current) {
+    if (outputCode === 'success' && outputPath && (outputPath !== pathBeforeRef.current || isCurrent())) {
       void download(outputPath);
     } else if (outputCode === 'error') {
       setStatus({ text: 'Could not export: the node failed.', error: true });

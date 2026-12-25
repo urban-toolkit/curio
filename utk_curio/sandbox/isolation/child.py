@@ -63,7 +63,7 @@ import sys
 from utk_curio.common.node_code_environment import duckdb_spills_in
 from utk_curio.common.redaction import redact_cut, redact_lines
 from utk_curio.sandbox.isolation import node_cgroups, seccomp_filter
-from utk_curio.sandbox.util import input_names
+from utk_curio.sandbox.util import input_names, own_files
 from utk_curio.sandbox.util.secrets import make_curio_secret, shape_secrets
 from utk_curio.sandbox.util.user_code import compile_user_code
 
@@ -529,20 +529,25 @@ def _add_overlay_to_path(overlay_dir):
 NOT_STAGED = "a raster this input holds is read from the file staged for it"
 
 
-def _staged_raster(scratch_dir, name):
+def _staged_raster(scratch_dir, name, accounts=()):
     """The raster the parent staged in *scratch_dir* as *name*
-    (``staging._stage_inline``), opened: a file in that directory."""
+    (``staging._stage_inline``), opened: a file in that directory, for
+    *accounts* as :func:`rebuild_input` opens one."""
     from utk_curio.sandbox.reads import geo_open
 
     folder = os.path.realpath(scratch_dir)
     path = os.path.realpath(os.path.join(folder, name))
     if os.path.dirname(path) != folder or not os.path.isfile(path):
         raise KeyError(NOT_STAGED)
-    return geo_open.raster(path)
+    return geo_open.raster(own_files.own_raster(path, accounts, folder))
 
 
-def rebuild_input(spec, scratch_dir):
+def rebuild_input(spec, scratch_dir, accounts=()):
     """Turn a parent-authored input spec back into the object user code expects.
+
+    A raster that reads files of an account other than *accounts*, those whose
+    files the run or the read opens, is opened with theirs
+    (``own_files.own_raster``).
 
     The parent is trusted here (see the asymmetry note in ``protocol.py``), so
     this parses without validation. Reading happens from the scratch directory
@@ -583,7 +588,7 @@ def rebuild_input(spec, scratch_dir):
         refs = spec.get("refs")
         if refs is None:
             return read_stored(value)
-        return read_stored(value, lambda index, _elem: rebuild_input(refs[index], scratch_dir))
+        return read_stored(value, lambda index, _elem: rebuild_input(refs[index], scratch_dir, accounts))
 
     if kind == "inline":
         # An element an 'outputs' input holds itself, such as the envelope of
@@ -595,7 +600,9 @@ def rebuild_input(spec, scratch_dir):
 
         with open(os.path.join(scratch_dir, spec["file"]), encoding="utf-8") as handle:
             value = json.load(handle)
-        return read_element(value, raster_from=lambda envelope: _staged_raster(scratch_dir, envelope["data"]))
+        return read_element(
+            value, raster_from=lambda envelope: _staged_raster(scratch_dir, envelope["data"], accounts),
+        )
 
     if kind == "dataframe":
         import pandas as pd
@@ -625,15 +632,16 @@ def rebuild_input(spec, scratch_dir):
     if kind == "raster":
         from utk_curio.sandbox.reads import geo_open
 
-        return geo_open.raster(os.path.join(scratch_dir, spec["file"]))
+        path = os.path.join(scratch_dir, spec["file"])
+        return geo_open.raster(own_files.own_raster(path, accounts, scratch_dir))
 
     if kind == "sequence":
-        items = [rebuild_input(item, scratch_dir) for item in spec["items"]]
+        items = [rebuild_input(item, scratch_dir, accounts) for item in spec["items"]]
         return tuple(items) if spec.get("container") == "tuple" else items
 
     if kind == "mapping":
         return {
-            key: rebuild_input(item, scratch_dir)
+            key: rebuild_input(item, scratch_dir, accounts)
             for key, item in spec["items"].items()
         }
 
@@ -1004,6 +1012,8 @@ def run_node(request, namespace_factory):
 
     scratch_dir = request["scratch_dir"]
     code = request["code"]
+    # Those whose files the run opens (util/own_files.py).
+    accounts = request.get("accounts") or ()
     # dev/116: taken OUT of the request before anything else runs, so no later
     # traceback, dump or manifest can carry the values.
     secrets = shape_secrets(request.pop("secrets", None))
@@ -1053,6 +1063,7 @@ def run_node(request, namespace_factory):
                 # The map tiles the parent linked, under the scratch directory.
                 tiles=request.get("tiles") or {},
                 tiles_base=scratch_dir,
+                accounts=accounts,
             )
 
             # Code that still reads `arg` or `input`, or holds a chip spelled
@@ -1091,8 +1102,7 @@ def run_node(request, namespace_factory):
             # not hold reads the file Curio ships, as in-process.
             exec(compile_user_code(code, os.getcwd()), namespace)
 
-            argument = rebuild_input(request.get("input") or {"kind": "none"},
-                                     scratch_dir)
+            argument = rebuild_input(request.get("input") or {"kind": "none"}, scratch_dir, accounts)
             # A raster an Autark node handed on arrives as a rasterio dataset,
             # written into the scratch directory, where a raster it returns
             # is collected from too.
@@ -1111,7 +1121,9 @@ def run_node(request, namespace_factory):
             if missing:
                 raise RuntimeError(missing)
 
-            result = namespace["userCode"](**inputs)
+            # A file an input names in another account opens in the run's own,
+            # where it holds it, as in process.
+            result = namespace["userCode"](**own_files.owned(inputs, accounts))
             output_descriptor = serialize_output(result, scratch_dir, numbers=NOT_KEPT_NOW)
             ok = True
     except (TableNotWritten, RasterNotWhole) as unwritten:

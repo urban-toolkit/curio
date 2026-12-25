@@ -26,7 +26,7 @@ import logging
 import uuid
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable
+from typing import AbstractSet, Iterable
 
 from utk_curio.backend.app.common.safe_paths import is_within, validate_component
 from utk_curio.backend.app.execution.code_references import normalize_widgets
@@ -66,23 +66,54 @@ def _starter_object(canonical_id: str, name: str, code: str) -> dict:
     }
 
 
-def generate_package_starters(user_key: str) -> list[dict]:
+def generate_package_starters(
+    user_key: str, *, owners: packages_project_packages.OwnersPackages | None = None,
+) -> list[dict]:
     """Return ``Starter`` objects for every installed package of *user_key*.
 
     At most one starter per template: the template's optional ``source`` file,
     or, for a model package's template without one, its model's default cell.
 
-    The whole read — enumeration, manifests, source files — is one snapshot
-    under the per-user seed lock (memo dev/99): the returned starters carry
-    the code as text, so nothing here outlives the lock as a live path.
+    With *owners*, the packages a dataflow uses of its owner's, who invited
+    *user_key* to edit it (``node_exec.owners_packages_for``), those
+    *user_key* has no copy of give theirs too, from her store. A package the
+    account holds gives its own copy's.
+
+    The whole read of a store (enumeration, manifests, source files) is one
+    snapshot under its per-user seed lock (memo dev/99): the returned starters
+    carry the code as text, so nothing here outlives the lock as a live path.
     """
     with package_seed_lock(user_key, shared=True):
-        return _generate_unlocked(user_key)
+        out = _generate_unlocked(user_key)
+    if owners is not None:
+        try:
+            out += _owners_starters(user_key, owners)
+        except Exception as exc:  # noqa: BLE001 - the account's own starters still answer
+            log.warning("Could not read the starters of the packages dataflow %s uses: %s", owners.project_id, exc)
+    return out
 
 
-def _generate_unlocked(user_key: str) -> list[dict]:
+def _owners_starters(user_key: str, owners: packages_project_packages.OwnersPackages) -> list[dict]:
+    """The starters of the packages in *owners* that *user_key* has no copy
+    of. What the dataflow uses and what the account holds are read before the
+    owner's store is locked: each takes a store's lock."""
+    lacked = {
+        dir_name for dir_name in owners.used
+        if not packages_store_reads._is_installed_in_user_store(user_key, dir_name)
+    }
+    if not lacked:
+        return []
+    with package_seed_lock(owners.store_key, shared=True):
+        return _generate_unlocked(owners.store_key, only=lacked)
+
+
+def _generate_unlocked(user_key: str, only: AbstractSet[str] | None = None) -> list[dict]:
+    """The starters of *user_key*'s packages, or of those in *only*, their
+    ``<packageId>@<major>``. Called under the store's lock."""
     out: list[dict] = []
     for package_path in list_user_packages(user_key):
+        if only is not None and package_path.name not in only:
+            continue
         try:
             manifest = load_package_manifest(package_path)
         except ManifestError as exc:

@@ -244,6 +244,9 @@ _LISTED = {
         "an add of the packages an imported package or a downloaded model needs: a failed add takes back the "
         "copies it made before it raises (_copy_from_catalog), each with its libraries or their entry in the "
         "record, and the failure is reported",
+    ("application/workflow_deps.py", "add_shared_packages", frozenset({"_ensure_user_store_install"})):
+        "an add of a package the account lacks, its files alone, with no library put in place: a failed add takes "
+        "back the copies it made before it raises (_copy_from_catalog)",
 }
 #: The take-backs the record names as its reach, and the writer each calls.
 _THE_REACH = {

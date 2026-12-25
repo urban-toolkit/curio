@@ -44,8 +44,10 @@ the colour its code names and returns the row it derived, as
   no room at its lowest write, answers with its status, in words that end
   with the reason and name no path, and keeps nothing of itself, and so do a
   publish, an Apply of a folder and Save a copy into another account whose
-  runs' folders alone find no room; the owner's save of an invited editor's
-  result keeps its table then, and says the same;
+  runs' folders alone find no room, and that Save a copy for a dataset, a
+  collection's cached files or a result of the dataflow it copies; the
+  owner's save of an invited editor's result keeps its table then, and says
+  the same;
 - an add of all the layers of a group whose second layer finds no room
   leaves the first layer's folder the store held, its manifest cut short, as
   it was; and an add of the first layer alone that starts while the group's
@@ -219,13 +221,13 @@ def _photos(client, token) -> tuple:
     return dataset["id"], index[index["kind"] == "image"]["file_id"].iloc[0], index
 
 
-def _draw(client, draw, token, project_id, colour) -> dict:
+def _draw(client, draw, token, project_id, colour, *, saved=True) -> dict:
     """A Play of Draw in *colour* on the dataflow *project_id*, its output
-    saved as the canvas saves it by default: the row it derived."""
+    *saved* to the Data Catalog or not: the row it derived."""
     body = {
         "code": f"    # node draw\n    # colour {colour}\n    return input_0\n",
         "nodeType": CODE, "nodeId": "draw", "dataflowId": project_id,
-        "input": {"path": "", "dataType": "str"}, "saveOutputDataset": True,
+        "input": {"path": "", "dataType": "str"}, "saveOutputDataset": saved,
     }
     resp = client.post("/processPythonCode", data=json.dumps(body), headers=auth_headers(token))
     assert resp.status_code == 200, resp.get_data(as_text=True)
@@ -1235,6 +1237,100 @@ def _save_a_copy_into_another_account(client, people, draw, full):
                            left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
 
 
+def _save_a_copy_as_shared(client, token: str, project_id: str) -> SimpleNamespace:
+    """Save a copy of *project_id* as a tab open on its link sends it, as the
+    account of *token*: the answer's status and the copy."""
+    shared = client.get(f"/api/projects/{project_id}/shared")
+    assert shared.status_code == 200, shared.get_data(as_text=True)
+    resp = client.post("/api/projects", data=json.dumps({
+        "name": "Bob's street (copy)", "copy_of": project_id, "outputs": [], "spec": shared.get_json()["spec"],
+    }), headers=auth_headers(token))
+    return SimpleNamespace(status=resp.status_code, copy=resp.get_json(silent=True) or {})
+
+
+def _save_a_copy_that_lists(client, people, dataset_id: str, full, *folders) -> SimpleNamespace:
+    """alice saves a copy of bob's dataflow, which lists *dataset_id* of his
+    own store, where *folders* have no room: the copy is made, and her account
+    holds no copy, row, cached file or run's folder of the dataset after."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    project_id = create_project(client, people.tokens["bob"], name="Bob's street")
+    _add(client, people.tokens["bob"], project_id, dataset_id)
+    alices = _key(people.alice)
+    cached = media_dirs.media_work_root(alices) / "objects" / dataset_id
+    full.fill(*folders)
+
+    saved = _save_a_copy_as_shared(client, people.tokens["alice"], project_id)
+
+    left = [what for what, there in (
+        ("her copy", dataset_dir(alices, f"{dataset_id}@1").exists()),
+        ("its row", index_repo.get_by_dir(alices, f"{dataset_id}@1") is not None),
+        ("a file of it in her media cache", cached.is_dir() and any(cached.iterdir())),
+        ("a run's folder", not _no_run_folder(people.alice)),
+    ) if there]
+    return SimpleNamespace(status=saved.status, said=str(saved.copy.get("files_not_copied") or ""),
+                           left=left + _strays(user_datasets_dir(alices), media_dirs.media_work_root(alices)))
+
+
+def _save_a_copy_of_a_listed_dataset(client, people, draw, full):
+    """The dataset is the output another dataflow of bob's saved: her store
+    receives its folder, and her media folder its runs' folders."""
+    from utk_curio.backend.app.datasets.infrastructure.storage import user_datasets_dir
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    overlays = _computed(_bobs_overlays_with_counts(client, people, draw))
+    alices = _key(people.alice)
+    return _save_a_copy_that_lists(
+        client, people, overlays, full, user_datasets_dir(alices), media_dirs.media_work_root(alices),
+    )
+
+
+def _save_a_copy_of_a_listed_collection(client, people, draw, full):
+    """The dataset is a collection whose file bob's media cache holds, as a
+    bucket's cache keeps one: her media cache receives the file."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    collection_id = _photos(client, people.tokens["bob"])[0]
+    his = media_dirs.media_work_root(_key(people.bob)) / "objects" / collection_id
+    his.mkdir(parents=True, exist_ok=True)
+    (his / "0.png").write_bytes(_png(COLOURS["red"]))
+    return _save_a_copy_that_lists(
+        client, people, collection_id, full, media_dirs.media_work_root(_key(people.alice)),
+    )
+
+
+def _save_a_copy_of_a_result(client, people, draw, full):
+    """alice saves a copy of bob's dataflow, where his run of Draw kept its
+    output and saved it to no Data Catalog: her media folder receives the
+    run's folder, and holds none of it after, nor does the copy show the
+    output."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    name = "Bob's street"
+    made = client.post("/api/projects", data=json.dumps({"name": name, "outputs": [], "spec": {"dataflow": {
+        "name": name, "nodes": [{"id": "draw", "type": CODE, "content": "return input_0"}], "edges": [],
+    }}}), headers=auth_headers(people.tokens["bob"]))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    project_id = made.get_json()["id"]
+    _draw(client, draw, people.tokens["bob"], project_id, "red", saved=False)
+    alices = _key(people.alice)
+    full.fill(media_dirs.media_work_root(alices))
+
+    saved = _save_a_copy_as_shared(client, people.tokens["alice"], project_id)
+
+    opened = client.get(f"/api/projects/{saved.copy.get('id')}?results=last",
+                        headers=auth_headers(people.tokens["alice"]))
+    assert opened.status_code == 200, opened.get_data(as_text=True)
+    left = [what for what, there in (
+        ("the output, shown", bool(opened.get_json()["outputs"])),
+        ("a run's folder", not _no_run_folder(people.alice)),
+    ) if there]
+    return SimpleNamespace(status=saved.status, said=str(saved.copy.get("files_not_copied") or ""),
+                           left=left + _strays(media_dirs.media_work_root(alices)))
+
+
 def _a_save_of_an_editors_result(client, people, draw, full):
     """bob, who may edit alice's dataflow, ran Draw red there, and she saves
     it with his result: her store holds its table, which the save records,
@@ -1521,6 +1617,10 @@ ACTIONS = {
     "save-a-copy-own-account": (_save_a_copy_into_its_own_account, 201),
     "save-a-copy-another-account": (_save_a_copy_into_another_account, 201),
     "save-a-copy-another-account-runs-folders": (_with_room_in_the_store(_save_a_copy_into_another_account), 201),
+    "save-a-copy-listed-dataset": (_save_a_copy_of_a_listed_dataset, 201),
+    "save-a-copy-listed-dataset-runs-folders": (_with_room_in_the_store(_save_a_copy_of_a_listed_dataset), 201),
+    "save-a-copy-listed-collection": (_save_a_copy_of_a_listed_collection, 201),
+    "save-a-copy-result-runs-folders": (_save_a_copy_of_a_result, 201),
     "save-an-editors-result-runs-folders": (_a_save_of_an_editors_result, 200),
     "duplicate": (_a_duplicate, 201),
     "unpublish": (_an_unpublish, 503),

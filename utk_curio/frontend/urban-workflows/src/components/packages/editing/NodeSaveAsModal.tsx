@@ -23,9 +23,11 @@ import {
   normalizeTemplateLabel,
   saveAsWouldReplaceByLabel,
 } from "../../../utils/palettePackageFactoryDraft";
+import type { CanvasTemplateConfig } from "../../../utils/canvasTemplateConfig";
 import { getFlowNodeCanonicalType } from "../../../utils/flowNodeCanonicalType";
 import { tryGetNodeDescriptor } from "../../../registry/nodeRegistry";
 import { NodeTemplateId } from "../../../registry/types";
+import { inWords } from "../../editing/widgets/monacoCodeReferences";
 import styles from "./NodeSaveAsModal.module.css";
 
 function packageLabelsForSectionKey(sectionKey: string): string[] {
@@ -42,19 +44,29 @@ function packageLabelsForSectionKey(sectionKey: string): string[] {
 export function NodeSaveAsModal({
   show,
   nodeId,
+  settings,
   onClose,
 }: {
   show: boolean;
   nodeId: string;
+  /** What Node settings was given for the package alone, over the node's own.
+   *  Read on someone else's dataflow only, where the node is not written. */
+  settings?: { title?: string; packageTemplateConfig: CanvasTemplateConfig };
   onClose: () => void;
 }) {
   const { getNode } = useReactFlow();
   const { getStarters } = useStarterContext();
   const { showToast } = useToastContext();
-  const { ensureProjectId, updateDataNode } = useFlowContext();
+  const { ensureProjectId, updateDataNode, viewerMode } = useFlowContext();
+  // Its owner's account lacks the package this account saves, and could not
+  // draw a node of it: the node stays as it is, whoever saves it.
+  const someoneElses = viewerMode === "shared";
   const hostedGuest = useHostedGuest();
   const [busy, setBusy] = useState(false);
   const [busyKind, setBusyKind] = useState<"save" | "export" | null>(null);
+  // Why the server refused a save that only the dataflow's owner can help
+  // with, cut at the package names it holds: every second part is one.
+  const [refusal, setRefusal] = useState<readonly string[] | null>(null);
 
   const { options: packageOptions, registryKey } = useWritablePackageOptions();
 
@@ -68,15 +80,24 @@ export function NodeSaveAsModal({
   // modal's whole lifetime: every edit just made in Node settings was dropped
   // from the saved package. Selecting off the store fixes that and keeps the
   // draft honest if the node changes again while the modal is open.
+  // On someone else's dataflow onSave writes nothing on the node: what it was
+  // given comes as `settings`, and is laid over the node here. On one's own the
+  // node holds it, and `settings` counts for nothing: it can be from before
+  // File > Save a copy, which makes the open canvas one's own.
   //
   // The `show` guard matters for cost as much as correctness: this modal is
   // rendered once per canvas node, and returning a stable null for the closed
   // ones keeps them from re-rendering on every store change.
-  const canvasNode = useStore(
+  const nodeAsItIs = useStore(
     useCallback(
       (s: any) => (show ? s.nodeInternals.get(nodeId) ?? null : null),
       [show, nodeId],
     ),
+  );
+  const given = someoneElses ? settings : undefined;
+  const canvasNode = useMemo(
+    () => (nodeAsItIs && given ? { ...nodeAsItIs, data: { ...nodeAsItIs.data, ...given } } : nodeAsItIs),
+    [nodeAsItIs, given],
   );
 
   const nodeLabel = useMemo(() => {
@@ -108,19 +129,27 @@ export function NodeSaveAsModal({
   if (shownBefore !== show) {
     setShownBefore(show);
     setChosen(null);
+    setRefusal(null);
   }
   const defaultTargetKey = packageOptions[0]?.sectionKey ?? SAVE_AS_NEW_PACK;
   const defaultName = `${nodeLabel} package`;
   const targetKey = chosen?.targetKey ?? defaultTargetKey;
   const newPackageName = chosen?.name ?? defaultName;
 
+  // A refusal was of what the dialog held: it goes with a change here.
   const chooseTarget = useCallback(
-    (key: string) => setChosen((was) => ({ targetKey: key, name: was?.name ?? defaultName })),
+    (key: string) => {
+      setRefusal(null);
+      setChosen((was) => ({ targetKey: key, name: was?.name ?? defaultName }));
+    },
     [defaultName],
   );
 
   const typeName = useCallback(
-    (name: string) => setChosen((was) => ({ targetKey: was?.targetKey ?? defaultTargetKey, name })),
+    (name: string) => {
+      setRefusal(null);
+      setChosen((was) => ({ targetKey: was?.targetKey ?? defaultTargetKey, name }));
+    },
     [defaultTargetKey],
   );
 
@@ -179,6 +208,7 @@ export function NodeSaveAsModal({
     if (!canvasNode || busy) return;
     setBusy(true);
     setBusyKind("save");
+    setRefusal(null);
     try {
       // A hosted guest saves no package, which would be every guest's: it is
       // told to sign in before anything is made, a dataflow included.
@@ -190,7 +220,7 @@ export function NodeSaveAsModal({
       if (!built) return;
       const { draft, replace, replacedExistingKind } = built;
 
-      const result = await installDraftToProject(buildFactoryInstallEnvelope(draft, replace), ensureProjectId);
+      const result = await installDraftToProject(buildFactoryInstallEnvelope(draft, replace), someoneElses ? null : ensureProjectId);
       // The build DERIVES dependencies.python from this node's source, so a
       // body containing `import rasterio` produces a rasterio declaration.
       // Until the install started honouring it, "Save and install" could
@@ -205,10 +235,11 @@ export function NodeSaveAsModal({
       // changed by its id through the canvas's own state, with its data as it
       // is now: never React Flow's setNodes, which would make React Flow's
       // copy of the nodes, a commit behind the canvas, the canvas's whole list
-      // (`selectOnly` in utils/focusDatasetNodes.ts).
+      // (`selectOnly` in utils/focusDatasetNodes.ts). Someone else's node is
+      // not rebound.
       const matchNorm = normalizeTemplateLabel(nodeLabel);
       const isSaved = (k: { label: string }) => normalizeTemplateLabel(k.label) === matchNorm;
-      const newKind = result.package.templates.find(isSaved);
+      const newKind = someoneElses ? undefined : result.package.templates.find(isSaved);
       const now = newKind ? getNode(nodeId) : undefined;
       if (newKind && now) {
         // "" for a node saved with no source, such as a Simple View, which
@@ -226,28 +257,28 @@ export function NodeSaveAsModal({
           ...(copied ? { modelRefs: [{ id: result.package.packageId, name: result.package.name }] } : {}),
         });
       }
+      const brought = inWords((result.broughtPackages ?? []).map((pkg) => pkg.name));
+      const saved = someoneElses
+        ? `Saved "${nodeLabel}" to ${result.package.name}, in your account${brought ? `, with ${brought}, which it needs` : ""}. `
+          + "The node on this dataflow stays as it is."
+        : replacedExistingKind
+          ? `Replaced "${nodeLabel}" in the package.`
+          : `Added "${nodeLabel}" as a new kind in the package.`;
       // ONE verdict for one save. The dependency notice already says the save
       // happened ("Saved <node>, but ..."), so pairing it with a green
       // "Added ..." tells the user it worked and then that it did not - and
       // now that an error toast persists, both sit on screen together.
-      showToast(
-        withRestartNotice(
-          depNotice ??
-            (replacedExistingKind
-              ? `Replaced "${nodeLabel}" in the package.`
-              : `Added "${nodeLabel}" as a new kind in the package.`),
-          result.restartRecommended,
-        ),
-        depNotice ? "error" : "success",
-      );
+      showToast(withRestartNotice(depNotice ?? saved, result.restartRecommended), depNotice ? "error" : "success");
       onClose();
     } catch (err) {
-      showToast((err as Error)?.message ?? "Save As failed.", "error");
+      const parts = (err as { body?: { errorParts?: string[] } } | null)?.body?.errorParts;
+      if (parts) setRefusal(parts);
+      else showToast((err as Error)?.message ?? "Save As failed.", "error");
     } finally {
       setBusy(false);
       setBusyKind(null);
     }
-  }, [buildDraft, busy, canvasNode, ensureProjectId, getNode, hostedGuest, nodeId, nodeLabel, onClose, showToast, targetKey, updateDataNode]);
+  }, [buildDraft, busy, canvasNode, ensureProjectId, getNode, hostedGuest, nodeId, nodeLabel, onClose, showToast, someoneElses, targetKey, updateDataNode]);
 
   // Export the same draft as a .curio.zip without installing it. Shares the
   // `busy` flag with Save so the two can never run concurrently, and leaves
@@ -308,6 +339,12 @@ export function NodeSaveAsModal({
             <p className={styles.hint}>Adds this node as a new kind in the selected package.</p>
           )}
         </PackageTargetPicker>
+
+        {refusal ? (
+          <p className={styles.refusal} role="alert">
+            {refusal.map((part, i) => (i % 2 === 1 ? <strong key={i}>{part}</strong> : part))}
+          </p>
+        ) : null}
 
         <div className={styles.footer}>
           <button type="button" className={styles.ghostBtn} disabled={busy} onClick={onClose}>

@@ -33,7 +33,8 @@ class OutputRead:
     account whose run made it, for a result of the dataflow, else None;
     *last* is whether it is one the dataflow's runs kept, *private* whether
     nobody else reads that one: a saved key of the person's made it, and
-    *owners_own* whether the dataflow's owner ran it or saved it."""
+    *owners_own* whether the dataflow's owner ran it or saved it, on the
+    dataflow this one is a copy of too."""
 
     file_name: str
     session: str
@@ -97,7 +98,9 @@ def output_read(user, project_id: str, file_name: str, *, sign_in: Optional[str]
         made_by=made_by,
         last=entry is not None,
         private=entry is not None and entry.private_to is not None,
-        owners_own=saved is not None or (entry is not None and entry.made_by == kept.MADE_BY_OWNER),
+        owners_own=saved is not None or (
+            entry is not None and entry.made_by in (kept.MADE_BY_OWNER, kept.MADE_BY_COPIER)
+        ),
     )
 
 

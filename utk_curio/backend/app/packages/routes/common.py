@@ -43,7 +43,7 @@ def _error(message: str, status: int = 400) -> tuple[Response, int]:
 
 
 def _packages_error(exc: PackageServiceError):
-    return jsonify({"error": str(exc)}), exc.status
+    return jsonify({"error": str(exc), **exc.extra}), exc.status
 
 
 def _map_package_errors(fn):

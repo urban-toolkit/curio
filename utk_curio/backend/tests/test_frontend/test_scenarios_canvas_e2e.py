@@ -55,6 +55,7 @@ from .utils import (
     save_dataflow,
     scenario_card_button,
     scenario_part,
+    set_node_code,
     stub_login_and_enter_workflow,
     wait_for_node_run_to_end,
     wait_for_node_settled,
@@ -342,8 +343,11 @@ def test_a_branch_duplicated_as_a_scenario_collapses_runs_and_expands(
     executed = sent.stop()
     assert executed == [], f"the reopened map was drawn after {executed} ran, not from its restored input"
 
-    # 6. Collapsed once more, Run scenario runs its levers, the restored loader
-    # is reused, and the map runs inside the hidden box, its canvas made there.
+    # 6. Its lever's code changed and collapsed once more, Run scenario runs its
+    # levers, the restored loader is reused, and the map runs inside the hidden
+    # box, its canvas made there.
+    frame_nodes(page, [scale_copy])
+    set_node_code(page, scale_copy, SCALE_CODE.replace("* 2", "* 3"))
     collapse_scenario(page, copy_id)
     open_in_project_tab(page)
     sent = SandboxRuns(page, session["token"], session["project"]["id"])

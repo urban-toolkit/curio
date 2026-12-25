@@ -37,7 +37,7 @@ import {
   withPackageStarter,
 } from '../adapters/node';
 import { packagesApi } from '../services/packages';
-import type { PackagePayload } from '../services/packages';
+import type { NeededPackage, PackagePayload } from '../services/packages';
 import { getToken } from '../utils/authApi';
 import { requestHeaders } from '../utils/requestHeaders';
 import {
@@ -136,6 +136,9 @@ interface RawPackage {
   /** Not this account's: the owner's copy of a package the open dataflow,
    *  another account's, uses ({@link packagesOfTheOpenedDataflow}). */
   ownersCopy?: boolean;
+  /** On such a copy: every module its nodes can import, by name, with the
+   *  package that ships it. */
+  importableModules?: Record<string, NeededPackage>;
   createdAt?: string;
   createdAtMs?: number | string;
   /** Epoch ms when the package manifest was last written on disk (API diagnostic). */
@@ -288,7 +291,7 @@ function buildDescriptor(pkg: RawPackage, template: RawPackageTemplate, order: n
           }
         : {}),
       ...(pkg.readOnly === true ? { readOnly: true } : {}),
-      ...(pkg.ownersCopy === true ? { ownersCopy: true } : {}),
+      ...(pkg.ownersCopy === true ? { ownersCopy: true, importableModules: pkg.importableModules } : {}),
       ...(typeof pkg.createdAt === 'string' && pkg.createdAt.trim()
         ? { createdAt: pkg.createdAt.trim() }
         : {}),

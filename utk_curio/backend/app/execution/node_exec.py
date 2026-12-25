@@ -70,10 +70,12 @@ class NodeRun:
     # guest it serves (runs/viewer.py). Any other run is given a folder of its
     # own by _execute.
     kept_media: str | None = None
-    # A request of the browser's Run All (``reuseKept``): a kept run whose key
-    # holds an output the dataflow's runs kept of its node answers with it and
-    # runs nothing, as a dashboard viewer's step does (:func:`_reused`). A
-    # Play's request never says so, and always runs.
+    # What the browser says in every request of its runs but one told to run its
+    # node again (``reuseKept``; Shift+click): a node whose key holds an output
+    # the dataflow's runs kept of it answers with it and runs nothing, as a
+    # dashboard viewer's step does, for the owner and her editors
+    # (:func:`_reused`) and for whoever only has the dataflow's link
+    # (:func:`_shown_by_link`).
     reuse_kept: bool = False
     # Step 5.11: what the runs that made the outputs this run reads had read,
     # by output name, as a run on the server knows them of its own steps,
@@ -445,6 +447,17 @@ def _reader_on(user, dataflow_id: str | None, *, keeps: bool = False) -> str | N
     return kept.reader_of(user, project)
 
 
+def _only_by_its_link(user, dataflow_id: str | None) -> bool:
+    """Whether *user* reads the dataflow *dataflow_id* by its link alone,
+    being neither its owner nor an editor she invited (:func:`_reader_on`).
+    False where that cannot be asked."""
+    try:
+        return _reader_on(user, dataflow_id) is not None and _reader_on(user, dataflow_id, keeps=True) is None
+    except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
+        print(f"[node_exec] who runs on dataflow {dataflow_id} could not be told: {e.__class__.__name__}", flush=True)
+        return False
+
+
 def resolve_kept_inputs(
     user, names: list[str], dataflow_id: str | None, saved_inputs: dict, *, kept_on: str | None,
 ) -> dict:
@@ -727,9 +740,10 @@ def _what_it_read(user, run: NodeRun, names, *, owners, journal_on, dataset_ids=
     collections it was handed, with what the runs that made the outputs it
     reads (*names*) had read, as the run on the server it is a step of knows
     them (``NodeRun.input_reads``), else as the dataflow's journal records
-    them: its owner's store's (*owners*' for an editor she invited), on the
-    dataflow or a hosted guest's copy of it (*journal_on*). None, not known,
-    when an output it reads was made by a run that says nothing of it."""
+    them, its owner's store's (*owners*' for an editor she invited), or the
+    output kept of it does, on the dataflow or a hosted guest's copy of it
+    (*journal_on*). None, not known, when an output it reads was made by a run
+    that says nothing of it."""
     from utk_curio.backend.app.execution import run_text, runtime_journal
 
     store = owners.store_key if owners is not None else exec_user_key(user)
@@ -968,8 +982,10 @@ def _step_key_of(
     The one key a kept run keeps under (:func:`_keep_run_output`) and a
     request that may reuse looks up (:func:`_reused`). With it, what makes
     that output (``kept.made_from``), *made* what made its inputs. A run that
-    stores what a browser made (``NodeRun.result_of``) is keyed by that, its
-    own code, and told by the step that made it."""
+    stores what a browser made (``NodeRun.result_of``) is keyed by that alone,
+    its own code, whatever the packages and datasets there are, so it is
+    stored once in a copy of the dataflow too, and told by the step that made
+    it."""
     from utk_curio.backend.app.projects.services import _user_dir_key
     from utk_curio.backend.app.runs import kept
 
@@ -982,8 +998,9 @@ def _step_key_of(
     datasets = kept.datasets_read(made_by.code, run.dataflow_id, user, paths=dataset_paths)
     text = f"{step.node_type} {made_by.code}"
     packages = kept.packages_key(kept.packages_fingerprint(owner), kept.own_packages(text, runner, owners))
+    reads = {"packages": packages, "datasets": datasets} if step is run else {"packages": "", "datasets": {}}
     return (
-        kept.call_key(call, packages=packages, node_type=step.node_type, datasets=datasets),
+        kept.call_key(call, node_type=step.node_type, **reads),
         kept.made_from(
             made_by, packages=kept.packages_named(text, owner, runner),
             node_type=step.node_type, datasets=datasets, made=made,
@@ -993,12 +1010,13 @@ def _step_key_of(
 
 def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
                      language: str, used_keys: bool, dataset_paths: dict | None,
-                     names=(), saved=None, media_dir: str | None = None, owners=None) -> None:
+                     names=(), saved=None, media_dir: str | None = None, owners=None, reads=None) -> None:
     """Keep the output of a kept run (:func:`_kept_run`) on the dataflow it
     keeps on, under the key a viewer's run of the same step computes
     (:func:`_step_key_of`), or forget its session when it made none. Whoever
     opens the dataflow reads it, but one the runner's saved keys made, or
-    anything it read, which is the runner's alone. It names its
+    anything it read, which is the runner's alone. It says what its run read
+    (*reads*, :func:`_what_it_read`). It names its
     run's own folder, *media_dir*, whose files count in its size, and the
     folders the outputs it read name (*names*, the saved ones among them
     *saved*, ``kept.folders_named_by``), since its rows may hand on theirs.
@@ -1025,7 +1043,7 @@ def _keep_run_output(user, run: NodeRun, kept_run: _KeptRun, output, *,
             kept_on, run.node_id, key, kept_run.session_id, output,
             private_to=private_to, made_by=kept_run.made_by, made_from=made_from,
             media_folders=folders,
-            media_bytes=_run_folder_bytes(user, media_dir),
+            media_bytes=_run_folder_bytes(user, media_dir), reads=reads,
         )
     except Exception as e:  # noqa: BLE001 - the run's reply goes out either way
         print(f"[node_exec] could not keep the output of node {run.node_id}: "
@@ -1397,7 +1415,7 @@ def answer_from_kept(user, run: NodeRun, reply: dict, *, language: str,
 
 
 def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=None) -> dict | None:
-    """The reply of a request of a Run All (``NodeRun.reuse_kept``), or of one
+    """The reply of a request that may reuse (``NodeRun.reuse_kept``), or of one
     that stores what a browser made (``NodeRun.result_of``), a kept
     run (:func:`_kept_run`), whose key (:func:`_step_key_of`) holds an output
     a run of the owner's or of an editor's kept of its node on the dataflow it
@@ -1423,6 +1441,47 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
     except Exception as e:  # noqa: BLE001 - such a request runs its node
         print(f"[node_exec] reused no kept output of node {run.node_id}: {e.__class__.__name__}", flush=True)
         return None
+
+
+def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
+    """:func:`_reused` for someone who only has the dataflow's link
+    (:func:`_only_by_its_link`), whose own runs keep nothing: the output a run
+    of its owner's or of an editor's kept of the node under the key the
+    owner's run of it has, which whoever opens the dataflow reads. It is left
+    as it was found, so their run never decides which result the dataflow
+    opens with, and one that saves its output saves none here, as no run of
+    theirs on the dataflow does. None when the node must run: when nothing is
+    kept so, for an input that holds a value of its own, which no key holds,
+    and for an output that names files its run derived, which the nodes below
+    could not open (:func:`_names_files_closed_to`)."""
+    from utk_curio.backend.app.runs import kept
+
+    try:
+        if not run.node_id or kept.holds_inline(run.input):
+            return None
+        key, _ = _step_key_of(_dataflow_row(user, run.dataflow_id).owner, run, language=language)
+        reply = kept.kept_reply(run.dataflow_id, key, node_id=run.node_id, touch=False)
+        if reply is None or _names_files_closed_to(user, run.dataflow_id, reply):
+            return None
+        return answer_from_kept(user, run, reply, language=language)
+    except Exception as e:  # noqa: BLE001 - such a request runs its node
+        print(f"[node_exec] showed no kept output of node {run.node_id}: {e.__class__.__name__}", flush=True)
+        return None
+
+
+def _names_files_closed_to(user, dataflow_id: str, reply: dict) -> bool:
+    """Whether the kept output *reply* gives (``kept.kept_reply``) names files
+    a run of a member of *dataflow_id* derived, which a run of *user*, who has
+    its link alone, may not open: where each account's node code runs as a
+    system account of its own, only the dataflow's members have each other's
+    runs' folders opened to their runs (:func:`_whose_files_it_reads`)."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    if media_dirs.account_uid_of(exec_user_key(user)) is None:
+        return False
+    folders = kept.folders_named_by(dataflow_id, [reply["output"].get("path"), *reply["artifactIds"]])
+    return bool(media_dirs.holders(kept.members_keys(dataflow_id), folders))
 
 
 def _stopped(run: NodeRun) -> bool:
@@ -1475,13 +1534,22 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # What a run of an editor the owner invited reads from her store: her
     # packages, which its key holds (:func:`_step_key_of`).
     owners = owners_packages_for(user, run.dataflow_id)
-    # A request of a Run All whose key holds what the dataflow's runs kept
+    # A request that may reuse, whose key holds what the dataflow's runs kept,
     # runs nothing, as a dashboard viewer's step (:func:`_reused`), nor does
     # one that would store again the rows a browser made before.
+    reused = None
+    by_link = _only_by_its_link(user, run.dataflow_id)
     if (run.reuse_kept or run.result_of) and kept_run is not None:
         reused = _reused(user, run, access, language=language, owners=owners)
-        if reused is not None:
-            return reused, 200
+    elif run.reuse_kept and by_link:
+        reused = _shown_by_link(user, run, language=language)
+    if reused is not None:
+        return reused, 200
+    if by_link:
+        # What it computes is theirs and of no dataflow: beside its inputs,
+        # found above, it reads what any run of theirs does.
+        run = replace(run, dataflow_id=None)
+        step = run.result_of or run
     if run.stored_as:
         # There are no rows here to store. A run that is not kept, as one below
         # a node that ran before the dataflow's first save, stored them under
@@ -1696,11 +1764,20 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     if not (isinstance(output, dict) and output.get("path")):
         # No output: no row names what the run derived.
         _forget_run_folder(run, user_key, media_dir)
+    # What the run read, which decides who else reads what it printed. A run
+    # handed a saved key of its runner's read what only they may: not known.
+    run_reads = None if exec_secrets else _what_it_read(
+        user, run, access.names, owners=owners, journal_on=journal_on,
+        dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
+    )
     if kept_run is not None:
         _keep_run_output(
             user, run, kept_run, output, language=language,
             used_keys=bool(exec_secrets), dataset_paths=dataset_paths,
             names=access.names, saved=saved_inputs, media_dir=media_dir, owners=owners,
+            # What a browser made rests on what its own code loads too, which
+            # nothing here knows.
+            reads=run_reads if step is run else None,
         )
 
     t3 = time.perf_counter()
@@ -1715,12 +1792,6 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
 
     installed_dataset, dataset_diagnostic = _install_output(user, run, visitor, output, tag=tag)
 
-    # What the run read, which decides who else reads what it printed. A run
-    # handed a saved key of its runner's read what only they may: not known.
-    run_reads = None if exec_secrets else _what_it_read(
-        user, run, access.names, owners=owners, journal_on=journal_on,
-        dataset_ids=list(dataset_paths or {}), collection_ids=list(collections or {}),
-    )
     if not sandbox_refused:
         record_runtime_outcome(
             user,

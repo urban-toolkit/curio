@@ -27,7 +27,8 @@
   computes), so nothing below it can run until a tab does; ``missing`` is a node whose type names a package's
   template that no installed package provides (a type written wrong, a node of
   a package only another account's store holds): the canvas cannot run it
-  either, so a run fails it, naming the type as the canvas's card for it does
+  either, so a run answers it with the result a run kept of it, which a copy of
+  a dataflow brings, or fails it, naming the type as the canvas's card for it does
   (:func:`missing_type_message`), and skips what it feeds. A node is what its
   template's declared ``behavior`` says (``projects/template_grammars``),
   never what its type is named.

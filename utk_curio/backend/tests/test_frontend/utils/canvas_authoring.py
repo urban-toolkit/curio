@@ -1481,11 +1481,15 @@ _PLAY_ACKNOWLEDGED_JS = r"""(nodeId) => {
 }"""
 
 
-def play_node(page, node_id: str, *, max_attempts: int = 3) -> None:
+def play_node(page, node_id: str, *, again: bool = False, max_attempts: int = 3) -> None:
     """Click *play* on one node and confirm execution actually started.
 
     Note this runs the node's not-yet-successful ancestors too
     (``playNodesUpTo``), so playing the tail of a chain is enough to run it.
+
+    A node nothing changed in uses its stored result, and its output panel
+    says so in place of what its code prints. With *again* the click holds
+    Shift, which runs the node's code whatever is stored.
 
     We don't use ``play_btn.click(force=True)`` - ``force=True`` skips
     actionability checks so React Flow's transformed viewport, pointer
@@ -1510,7 +1514,7 @@ def play_node(page, node_id: str, *, max_attempts: int = 3) -> None:
     for _ in range(max_attempts):
         try:
             play_btn.wait_for(state="visible", timeout=10000)
-            play_btn.dispatch_event("click")
+            play_btn.dispatch_event("click", {"shiftKey": again})
             try:
                 page.wait_for_function(
                     _PLAY_ACKNOWLEDGED_JS, arg=node_id, timeout=20000

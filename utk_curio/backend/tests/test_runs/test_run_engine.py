@@ -412,6 +412,45 @@ class TestNodesTheServerDoesNotRun:
         assert finished["kept"]["status"] == "ok"
         assert outcome(events) == {"status": "failed", "ok": 2, "failed": 1, "skipped": 1, "waiting": 0}
 
+    @pytest.mark.parametrize("found", ["its result", "nothing", "no lookup"])
+    def test_a_node_no_installed_package_provides_answers_with_the_result_a_run_kept_of_it(self, found):
+        # A copy of a dataflow brings the results its original's own packages
+        # made. The node that made one cannot run, and what it feeds reads its
+        # result; with none, or none that can be looked up, it fails as above.
+        from utk_curio.backend.app.execution.run_engine import plan_run, run_events
+
+        unknown = "their.package/keep-rows@1"
+        reply = {"stdout": [], "stderr": "", "output": {"path": "art-kept", "dataType": "dataframe"},
+                 "reused": {"madeAt": "2026-12-24T15:12:00"}}
+        asked = []
+
+        def stored(step, code, input_ref):
+            asked.append((step.node_id, code, input_ref))
+            if found == "no lookup":
+                raise RuntimeError("the database is away")
+            return reply if found == "its result" else None
+
+        recorder = Recorder()
+        plan = plan_run(spec(
+            [node("a"), node("unknown", unknown, "return input_0", title="Keep the rows"), node("below")],
+            [edge("a", "unknown"), edge("unknown", "below")],
+        ))
+        events = list(run_events(plan, recorder, stored=stored))
+        finished = {p["nodeId"]: p for kind, p in events if kind == "step_finished"}
+
+        # Asked with the code and the input its run would have been sent, and never run.
+        assert asked == [("unknown", "    return input_0\n", {"path": "art-a", "dataType": "dataframe"})]
+        assert "unknown" not in recorder.calls
+        if found == "its result":
+            assert (finished["unknown"]["status"], finished["unknown"]["reply"]) == ("ok", reply)
+            assert finished["unknown"]["output"] == reply["output"]
+            assert recorder.calls["below"]["input"] == {"path": "art-kept", "dataType": "dataframe"}
+            assert outcome(events) == {"status": "succeeded", "ok": 3, "failed": 0, "skipped": 0, "waiting": 0}
+        else:
+            assert finished["unknown"]["stderrTail"] == f"No installed package provides {unknown}"
+            assert finished["below"]["status"] == "skipped"
+            assert outcome(events) == {"status": "failed", "ok": 1, "failed": 1, "skipped": 1, "waiting": 0}
+
     def test_a_name_that_starts_with_at_fails_its_node_whatever_widget_another_node_holds(self):
         # A node whose code names [!! @factor !!] fails before the sandbox, the
         # name being no widget's, though a node no package provides holds a

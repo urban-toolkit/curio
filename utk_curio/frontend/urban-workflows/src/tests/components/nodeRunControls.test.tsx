@@ -38,6 +38,27 @@ describe("the run controls", () => {
     expect(p.onPlay).toHaveBeenCalledTimes(1);
   });
 
+  test("Play uses the kept result, and Shift+click runs the node's code again, as its tooltip says", () => {
+    const p = props();
+    const { container } = render(<NodeRunControls {...p} part="play" />);
+    fireEvent.click(play(container)!);
+    expect(p.onPlay).toHaveBeenLastCalledWith(false);
+
+    // Held back, or a Shift+click would select the page's text up to it. The
+    // field someone typed in lets go all the same, which writes its value.
+    const { getByRole } = render(<input />);
+    getByRole("textbox").focus();
+    expect(fireEvent.mouseDown(play(container)!, { shiftKey: true })).toBe(false);
+    expect(getByRole("textbox")).not.toHaveFocus();
+    fireEvent.click(play(container)!, { shiftKey: true });
+
+    expect(p.onPlay).toHaveBeenLastCalledWith(true);
+    expect(play(container)!.getAttribute("aria-label")).toMatch(/^Run this node \((Ctrl|Cmd)\+Enter\)$/);
+    expect(play(container)!.getAttribute("data-tooltip")).toBe(
+      `${play(container)!.getAttribute("aria-label")}. Shift+click runs its code again though nothing changed.`,
+    );
+  });
+
   test("in a node's header: the status alone, and the toggle alone, with no second Play", () => {
     const status = render(<NodeRunControls {...props({ output: { code: "error", content: "x" } })} part="status" />);
     expect(play(status.container)).toBeNull();

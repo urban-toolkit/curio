@@ -1,4 +1,4 @@
-"""A Run All reuses what its steps kept, as a dashboard visitor's step does
+"""A run reuses what its steps kept, as a dashboard visitor's step does
 (dataflow audit step 6, step 9).
 
 A dashboard viewer's step builds its key (``kept.step_call``,
@@ -6,9 +6,11 @@ A dashboard viewer's step builds its key (``kept.step_call``,
 and, when one is there, answers with it and runs nothing. The reused output
 keeps its names, so the steps below it key the same and are reused too. The
 owner's and an invited editor's runs on the server ask the same, of what any
-of their runs kept of the same node, unless the run was asked for that
-node: a Play's node, the nodes of an automatic run. A request of the
-browser's Run All asks it too, saying ``reuseKept``.
+of their runs kept of the same node, the node a Play is of and those of an
+automatic run among them, unless the run is told to compute them again
+(``fresh``: Shift+click on Run this node). A request of a run in the browser
+asks it too, saying ``reuseKept``, that of someone who only has the
+dataflow's link among them.
 
 - two Run Alls with nothing changed: the second sends the sandbox no node run,
   keeps no new output, replaces none, writes no folder, and each of its steps
@@ -17,8 +19,10 @@ browser's Run All asks it too, saying ``reuseKept``.
   it, and reuses the ones above;
 - 60 days on, a Run All of the owner's or an editor's reuses each node's last
   result, and runs only a node that changed since;
-- a Play runs its node and reuses the nodes above it that it runs; so does an
-  automatic run of named nodes;
+- a Play of a node nothing changed computes nothing, nor does an automatic run
+  of named nodes, whose widget value set back shows that value's result; told
+  to compute them again, each computes those nodes and reuses the ones above,
+  and a Run All told so computes every node;
 - a Run All of the owner's or of any editor's reuses what any of them ran, an
   editor's first one all of it, whoever has the dataset a node reads, one
   that comes with Curio among them, and the
@@ -27,8 +31,9 @@ browser's Run All asks it too, saying ``reuseKept``.
 - a page left open keeps the result it shows when someone else runs its node
   again; once one is gone, a Play below it reads the node's last result, and
   one only the page's tab has is reused as it is;
-- a Play on a copy, its owner's Duplicate or another account's Save a copy,
-  runs its node alone, on the outputs the copy brought;
+- a Play told to compute again, on a copy, its owner's Duplicate or another
+  account's Save a copy, runs its node alone, on the outputs the copy brought
+  (``test_copies_bring_results.py`` has every other run of a copy);
 - a reused output is saved as a run's is: a Save turned on since the first
   run, or a node played with other code in between and set back, whose
   reused output the dataflow saves again over the newer one, through the
@@ -38,13 +43,19 @@ browser's Run All asks it too, saying ``reuseKept``.
 - a reused step counts no node run and adds no runtime journal entry;
 - the key a step looks up is the key its run kept, for a node that reads a
   dataset, a layer group or a collection, a JavaScript node and an Autark
-  node that only loads data;
+  node that only loads data; a collection's loader runs again once files of it
+  are downloaded;
 - ``/processPythonCode`` with ``reuseKept`` runs a node once and answers the
   second request, the owner's or an editor's, from what it kept; without it,
   it runs twice; with it, a
   replaced output is not reused, nor one past its 7 days that is not its
   node's last, and a JavaScript node that saves reuses no output its run did
   not save;
+- the same request of someone who only has the link is answered from what the
+  owner's or an editor's runs kept for whoever opens the dataflow, never from
+  what a saved key or a dashboard visitor's run made, and changes nothing of
+  which result the dataflow opens with; one that computes reads the shared
+  catalog as any run of theirs does;
 - an input that holds its value itself, as a Data Pool of several sources
   hands its layers on, keys none of it: a request with ``reuseKept`` runs
   its node again when the value changes, and a run on the server answers no
@@ -374,7 +385,7 @@ def _open(client, token, project_id, *, shared=False) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# A Run All reuses; the nodes a run is asked for run
+# A run reuses; the nodes it is told to compute again run
 # ---------------------------------------------------------------------------
 
 def test_a_second_run_all_with_nothing_changed_runs_nothing_and_keeps_nothing_new(client, user_and_token, sandbox):
@@ -450,18 +461,56 @@ def test_a_run_all_reuses_each_nodes_last_result_however_old_it_is(client, peopl
     assert changed["read"] != first["read"]
 
 
+@pytest.mark.parametrize("who", ["alice", "bob"], ids=["owner", "editor"])
 @pytest.mark.parametrize("asked", [{"target": "read"}, {"targets": ["read"]}], ids=["play", "automatic-run"])
-def test_the_node_a_run_is_asked_for_runs_and_the_nodes_above_it_reuse(client, user_and_token, sandbox, asked):
-    """A Play always runs its node, though its key holds an output: that is
-    how a node that reads what its key cannot see gets a fresh result. So
-    does an automatic run, which names the nodes a widget's change made
-    stale. The nodes above them, which the run needs and the canvas sent no
-    output of, reuse what was kept."""
+def test_a_play_of_a_node_nothing_changed_uses_its_result(client, people, sandbox, asked, who):
+    """The owner's rule of 2026-12-24: every run uses the stored results, the
+    node it is asked for among them."""
+    project_id = _alices(client, people, *_chain())
+    first = _run(client, people.tokens["alice"], project_id)
+
+    asked_run = _run(client, people.tokens[who], project_id, **asked)
+
+    assert sandbox.sent() == list(CHAIN), "the run computed a node nothing changed"
+    assert asked_run["status"] == "succeeded", asked_run
+    assert _outputs(asked_run) == _outputs(first) and all(_reused(asked_run).values()), asked_run
+
+
+def _with_a_widget(value):
+    """load returns the value of its widget n, and read reads it."""
+    widget = {"name": "n", "type": "number", "default": 1, "value": value}
+    return [_node("load", "return [!! n !!]", metadata={"widgets": [widget]}), _node("read")], [_edge("load", "read")]
+
+
+def test_an_automatic_run_on_a_value_used_before_shows_that_values_results(client, user_and_token, sandbox):
+    """A slider moved and moved back: the nodes its change made stale are
+    asked for each time, and the second time nothing is computed."""
+    _user, token = user_and_token
+    project_id = _create(client, token, *_with_a_widget(1))
+    first = _outputs(_run(client, token, project_id))
+    _resave(client, token, project_id, *_with_a_widget(2))
+    moved = _outputs(_run(client, token, project_id, targets=["load", "read"]))
+    assert sandbox.sent() == ["load", "read"] * 2 and not set(moved.values()) & set(first.values()), moved
+    _resave(client, token, project_id, *_with_a_widget(1))
+
+    back = _run(client, token, project_id, targets=["load", "read"])
+
+    assert sandbox.sent() == ["load", "read"] * 2, "the run computed again what the value had made"
+    assert _outputs(back) == first and all(_reused(back).values()), back
+
+
+@pytest.mark.parametrize("asked", [{"target": "read"}, {"targets": ["read"]}], ids=["play", "automatic-run"])
+def test_the_node_a_run_is_told_to_compute_again_runs_and_the_nodes_above_it_reuse(client, user_and_token, sandbox, asked):
+    """Told so (``fresh``: Shift+click on Run this node), a run computes the
+    node it is asked for though its key holds an output: that is how a node
+    that reads what its key cannot see gets a fresh result. The nodes above
+    it, which the run needs and the canvas sent no output of, reuse what was
+    kept."""
     _user, token = user_and_token
     project_id = _create(client, token, *_chain())
     first = _run(client, token, project_id)
 
-    asked_run = _run(client, token, project_id, **asked)
+    asked_run = _run(client, token, project_id, **asked, fresh=True)
 
     assert sandbox.sent() == [*CHAIN, "read"], "the run did not run exactly the node it was asked for"
     assert _outputs(asked_run)["read"] != _outputs(first)["read"]
@@ -472,8 +521,20 @@ def test_the_node_a_run_is_asked_for_runs_and_the_nodes_above_it_reuse(client, u
     assert all(_reused(asked_run)[node] for node in ("load", "draw"))
 
 
+def test_a_run_all_told_to_compute_again_runs_every_node(client, user_and_token, sandbox):
+    """``curio dataflow run <folder> --fresh``: with no node named, all of them."""
+    _user, token = user_and_token
+    project_id = _create(client, token, *_chain())
+    first = _outputs(_run(client, token, project_id))
+
+    again = _run(client, token, project_id, fresh=True)
+
+    assert sandbox.sent() == [*CHAIN, *CHAIN]
+    assert not set(_outputs(again).values()) & set(first.values()) and not any(_reused(again).values()), again
+
+
 def test_a_rerun_by_someone_else_leaves_the_result_a_page_is_open_on(client, people, sandbox):
-    """bob runs load again with nothing changed. The sweeps of the hours
+    """bob computes load again with nothing changed. The sweeps of the hours
     after leave the result alice's run made, which the pages opened before
     his run show. Her own rerun takes her own result's place."""
     from utk_curio.backend.app.runs import kept
@@ -487,10 +548,10 @@ def test_a_rerun_by_someone_else_leaves_the_result_a_page_is_open_on(client, peo
         return {entry.output_path for entry in _kept(project_id) if entry.node_id == "load"}
 
     hers = _outputs(_run(client, alice, project_id))["load"]
-    his = _outputs(_run(client, bob, project_id, target="load"))["load"]
+    his = _outputs(_run(client, bob, project_id, target="load", fresh=True))["load"]
     assert left_hours_later() == {hers, his}, "bob's rerun took alice's result from the pages open on it"
 
-    hers_again = _outputs(_run(client, alice, project_id, target="load"))["load"]
+    hers_again = _outputs(_run(client, alice, project_id, target="load", fresh=True))["load"]
     assert left_hours_later() == {his, hers_again}
 
 
@@ -527,7 +588,7 @@ def test_a_play_on_a_page_whose_result_is_gone_reads_the_nodes_last_one(
     access.add_editor(people.alice, project_id, "dave")
     shown = {"path": _outputs(_run(client, people.tokens[who], project_id))["load"], "dataType": "dataframe"}
     days_on(8)
-    last = _outputs(_run(client, people.tokens["dave"], project_id, target="load"))["load"]
+    last = _outputs(_run(client, people.tokens["dave"], project_id, target="load", fresh=True))["load"]
     days_on(8, hours=2)
     kept.prune()
     assert shown["path"] not in {entry.output_path for entry in _kept(project_id)}
@@ -668,7 +729,7 @@ def test_a_play_on_a_copy_runs_its_node_alone_on_the_outputs_the_copy_brought(st
     opened = _open(client, token, copy_id)
     assert opened == made
 
-    played = _run(client, token, copy_id, target="read", reuse={
+    played = _run(client, token, copy_id, target="read", fresh=True, reuse={
         node: {"path": opened[node], "dataType": "dataframe"} for node in ("load", "draw")
     })
 
@@ -681,8 +742,9 @@ def test_a_play_on_a_copy_runs_its_node_alone_on_the_outputs_the_copy_brought(st
 # A reused output is saved as a run's is
 # ---------------------------------------------------------------------------
 
+@pytest.mark.parametrize("asked", [{}, {"target": "draw"}], ids=["run-all", "play"])
 def test_a_reused_output_whose_save_was_turned_on_since_is_installed_and_recorded(
-    client, user_and_token, sandbox, saved,
+    client, user_and_token, sandbox, saved, asked,
 ):
     _user, token = user_and_token
     project_id = _create(client, token, *_chain())
@@ -690,9 +752,9 @@ def test_a_reused_output_whose_save_was_turned_on_since_is_installed_and_recorde
     assert "draw" not in {node for node, _artifact in saved.recorded}
     _resave(client, token, project_id, *_chain(saveOutputDataset=True))
 
-    _run(client, token, project_id)
+    _run(client, token, project_id, **asked)
 
-    assert sandbox.sent() == list(CHAIN), "the Run All ran draw again for its Save"
+    assert sandbox.sent() == list(CHAIN), "the run computed draw again for its Save"
     assert ("draw", first["draw"]) in saved.recorded, f"draw's reused output was not recorded: {saved.recorded}"
     assert ("draw", first["draw"]) in saved.installed, f"draw's reused output was not installed: {saved.installed}"
 
@@ -917,8 +979,32 @@ def test_the_key_a_step_looks_up_is_the_key_its_run_kept(client, user_and_token,
     assert _reused(second)["step"] is not None
 
 
+@pytest.mark.parametrize("asked", [{}, {"target": "step"}], ids=["run-all", "run-this-node"])
+def test_a_loader_computes_again_once_its_collections_files_are_downloaded(
+    client, user_and_token, sandbox, tmp_path, monkeypatch, asked,
+):
+    """Its rows named none of them until then. A file still on its way, or a
+    second run after the download, changes nothing."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    user, token = user_and_token
+    node, _ = _a_collection(client, token, tmp_path, monkeypatch)
+    project_id = _create(client, token, [node])
+    _run(client, token, project_id)
+    coming = media_dirs.media_work_root(str(user.id)) / "objects" / SURVEY / "photo.jpg.part"
+    coming.parent.mkdir(parents=True, exist_ok=True)
+    coming.write_bytes(b"half a photo")
+    _run(client, token, project_id, **asked)
+    assert sandbox.sent() == ["step"]
+
+    coming.rename(coming.with_suffix(""))
+    for _again in range(2):
+        _run(client, token, project_id, **asked)
+        assert sandbox.sent() == ["step", "step"], "the loader's rows do not name the files downloaded since"
+
+
 # ---------------------------------------------------------------------------
-# A request of the browser's Run All
+# A request of a run in the browser
 # ---------------------------------------------------------------------------
 
 def _post(client, token, project_id, *, reuse, path="/processPythonCode", save=False, code=None, input_ref="",
@@ -955,8 +1041,109 @@ def test_a_request_that_may_reuse_runs_its_node_once_and_answers_the_second_from
     assert counted.count("node.python") == 1, counted
 
 
+def _last_used(project_id) -> dict:
+    """``{output: when it was last used}`` of what *project_id* keeps, read anew."""
+    from utk_curio.backend.extensions import db
+
+    db.session.rollback()
+    return {entry.output_path: entry.used_at for entry in _kept(project_id)}
+
+
+@pytest.mark.parametrize("ran_by, saves", [("alice", False), ("bob", False), ("alice", True)],
+                         ids=["the-owners", "an-editors", "the-owners-of-a-node-that-saves"])
+def test_someone_who_only_has_the_link_uses_the_dataflows_result(client, people, sandbox, counted, ran_by, saves):
+    """What the page shows them is what their runs use. Their run leaves it as
+    it was found, so it never decides what the dataflow opens with, and saves
+    nothing in their Data Catalog, as before."""
+    project_id = _alices(client, people, [_node("a", "return 1")])
+    made = _outputs(_run(client, people.tokens[ran_by], project_id))["a"]
+    before = _last_used(project_id)
+
+    shown = _post(client, people.tokens["dave"], project_id, reuse=True, save=saves)
+
+    assert sandbox.sent() == ["a"], "a run by its link computed a node nothing changed"
+    assert shown["output"]["path"] == made and (shown.get("reused") or {}).get("madeAt"), shown
+    assert shown["installedDataset"] is None, shown
+    assert counted.count("node.python") == 1, counted
+    assert _last_used(project_id) == before, "their run changed which result the dataflow keeps as its last"
+
+
+def test_a_run_by_the_link_computes_what_changed_since_the_dataflow_last_ran(client, people, sandbox):
+    """alice changed the node and has not run it: dave's run computes it, in
+    his own tab alone, so hers computes it too. On the code she used before,
+    his run shows that code's result."""
+    alice, dave = people.tokens["alice"], people.tokens["dave"]
+    project_id = _alices(client, people, [_node("a", "return 1")])
+    first = _outputs(_run(client, alice, project_id))["a"]
+    _resave(client, alice, project_id, [_node("a", "return 2")])
+
+    his = _post(client, dave, project_id, reuse=True, code="    # node a\n    return 2\n")
+
+    assert sandbox.sent() == ["a", "a"] and not his.get("reused"), his
+    last = _outputs(_run(client, alice, project_id))["a"]
+    assert sandbox.sent() == ["a", "a", "a"] and last != his["output"]["path"]
+    before = _last_used(project_id)
+    assert _post(client, dave, project_id, reuse=True)["output"]["path"] == first
+    assert sandbox.sent() == ["a", "a", "a"]
+    assert _last_used(project_id) == before and _open(client, alice, project_id) == {"a": last}
+
+
+@pytest.mark.parametrize("call, dataset_id, sent_in", [
+    ("curio_load_data", "data.cityofchicago.neighborhoods", "dataset_paths"),
+    ("curio_load_collection", SURVEY, "collections"),
+], ids=["a-dataset", "a-collection"])
+def test_a_run_by_the_link_reads_what_the_shared_catalog_holds(
+    client, people, sandbox, monkeypatch, call, dataset_id, sent_in,
+):
+    """dave's account holds no copy of it, and nobody ran the node: his run
+    reads it as one on a dataflow of his own does."""
+    from utk_curio.backend.app.discovery.infrastructure import storage as discovery_storage
+
+    monkeypatch.setenv(discovery_storage.ENV_ROOT, str(REPO / "discovery"))
+    project_id = _alices(client, people, [_node("a", f'return {call}("{dataset_id}")')])
+
+    _post(client, people.tokens["dave"], project_id, reuse=True,
+          code=f'    # node a\n    return {call}("{dataset_id}")\n')
+
+    assert set(sandbox.bodies["a"][sent_in]) == {dataset_id}
+
+
+@pytest.mark.parametrize("not_theirs", [
+    {"private_to": "owner"}, {"private_to": "account:1"}, {"made_by": "viewer"}, {"node_id": "b"},
+], ids=["made-with-the-owners-key", "made-with-an-editors-key", "a-dashboard-visitors", "another-nodes"])
+def test_a_run_by_the_link_never_gets_a_result_the_page_does_not_show_them(client, people, sandbox, not_theirs):
+    """guard: only what whoever opens the dataflow reads."""
+    from utk_curio.backend.app.runs.models import KeptStepOutput
+    from utk_curio.backend.extensions import db
+
+    project_id = _alices(client, people, [_node("a", "return 1")])
+    _run(client, people.tokens["alice"], project_id)
+    db.session.query(KeptStepOutput).filter_by(project_id=project_id).update(not_theirs)
+    db.session.commit()
+
+    shown = _post(client, people.tokens["dave"], project_id, reuse=True)
+
+    assert sandbox.sent() == ["a", "a"] and not shown.get("reused"), shown
+
+
+def test_a_run_by_the_link_computes_a_node_whose_input_holds_its_value(client, people, sandbox):
+    """guard: a key holds only the names an input reads."""
+    from utk_curio.backend.app.runs import kept
+
+    alice, dave = people.tokens["alice"], people.tokens["dave"]
+    project_id = _alices(client, people, [_node("a")])
+    code = "    # node a\n    return input_0\n"
+    with pytest.MonkeyPatch.context() as before:
+        before.setattr(kept, "holds_inline", lambda raw: False)
+        _post(client, alice, project_id, reuse=False, code=code, input_ref=_holding(1))
+    assert [entry.node_id for entry in _kept(project_id)] == ["a"]
+    assert not _post(client, dave, project_id, reuse=True, code=code, input_ref=_holding(2)).get("reused")
+    assert sandbox.sent() == ["a", "a"]
+
+
 def test_a_request_without_the_flag_runs_its_node_every_time(client, user_and_token, sandbox):
-    """guard: a Play's request always runs."""
+    """guard: the request of a play told to run its node again (Shift+click)
+    never says it may reuse, and always runs."""
     _user, token = user_and_token
     project_id = _create(client, token, [_node("a", "return 1")])
     _post(client, token, project_id, reuse=False)

@@ -692,9 +692,9 @@ def test_a_reload_restores_the_output_each_run_recorded(
     and its outputs replaced the dataflow's (``_merge_outputs``): the output
     went back out. No tab saves the dataflow now. Read off the saved outputs
     the load's own response lists for the
-    dataflow (``project.outputs``): the owner's canvas also shows each node's
-    last kept result (``?results=last``), which hid it there, but a shared
-    link, a duplicate and the dashboard read only the saved outputs.
+    dataflow (``project.outputs``): a canvas also shows each node's last kept
+    result (``?results=last``), the owner's, a shared link's and a copy's
+    alike, which hid it there.
     """
 
     page.emulate_media(reduced_motion="reduce")

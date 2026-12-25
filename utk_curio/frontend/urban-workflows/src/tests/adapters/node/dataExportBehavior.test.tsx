@@ -331,6 +331,38 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
       expect(triggerBlobDownload).toHaveBeenCalledTimes(1);
     });
 
+    test.each([
+      ['uses its kept result: downloads the file that names', true],
+      ['is stopped before it reaches the node: hands out nothing', false],
+    ])('after a failed run, a click whose run %s', async (_what, reaches) => {
+      // The node wrote art-1, then failed: the flow still holds that output. A
+      // run with nothing changed since gives it back, under the same name.
+      mockEdges = WIRED;
+      wroteFile('art-1', 'trees.csv');
+      serves({ ok: true });
+      const { data, nodeState } = exportNode(true, { stale: true });
+      const failed = { ...nodeState, output: { code: 'error', content: 'Traceback', outputType: '' } } as UseNodeStateReturn;
+      const { result, rerender } = mount(data, failed);
+      const button = downloadButton(result);
+      await act(async () => { button.click(); });
+      expect(mockPlayNodesUpTo).toHaveBeenCalledWith('node-1');
+
+      mockIsRunActive = true;
+      await act(async () => { rerender({ data, nodeState: failed }); });
+      // As useNodeState stamps a result with the code it was made by.
+      if (reaches) (data as any).executedCode = runKeyOf(CODE, undefined, undefined);
+      mockIsRunActive = false;
+      await act(async () => { rerender({ data, nodeState }); });
+
+      if (reaches) {
+        await waitFor(() => expect(triggerBlobDownload).toHaveBeenCalledWith(FILE, 'trees.csv'));
+        expect(askedFor()).toEqual([expect.stringMatching(/\/output-file\?fileName=art-1$/)]);
+      } else {
+        expect(controls(result).textContent).toContain('Could not export: the run did not reach this node.');
+        expect(triggerBlobDownload).not.toHaveBeenCalled();
+      }
+    });
+
     test('a result older than the node\'s code or widgets runs again before it downloads', async () => {
       mockEdges = WIRED;
       wroteFile('art-1', 'trees.csv');

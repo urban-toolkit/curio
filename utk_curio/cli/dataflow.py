@@ -276,9 +276,11 @@ def _push(args):
 def _run(args):
     folder, told = Path(args.folder), set()
     dataflow = _all_pushed(folder)
-    target = {"target": _node(_graph(folder), args.node)["id"]} if args.node else {}
+    asked = {"target": _node(_graph(folder), args.node)["id"]} if args.node else {}
+    if args.fresh:
+        asked["fresh"] = True
     ask = _signed_in(args)
-    run = ask("POST", f"/api/projects/{dataflow}/runs", target)
+    run = ask("POST", f"/api/projects/{dataflow}/runs", asked)
     try:
         while True:
             for step in run["steps"]:
@@ -286,6 +288,8 @@ def _run(args):
                     continue
                 told.add(step["nodeId"])
                 outcome = OUTCOMES.get(step["status"]) or step["skipReason"] or step["status"]
+                if step.get("reusedMadeAt"):
+                    outcome += f", with the stored result of {step['reusedMadeAt']}"
                 said = filter(None, (f"{step['label']}: {outcome}", step["stdoutTail"], step["stderrTail"]))
                 print("\n".join(said).rstrip().replace("\n", "\n  "), flush=True)
             if run["status"] not in ("queued", "running"):
@@ -359,7 +363,10 @@ def _parser(prefix):
             "folder", "source", "target")
     command("push", _push, "Send what changed in the folder to Curio.", "folder")
     command("run", _run, "Run the dataflow, or one node and those it reads from, and follow it. Exits with 0 when "
-            "done, 1 when it failed or was stopped, 3 when nodes are left for the canvas.", "folder", "node?")
+            "done, 1 when it failed or was stopped, 3 when nodes are left for the canvas.", "folder", "node?").add_argument(
+        "--fresh", action="store_true",
+        help="run the code of the node, or of every node, though nothing changed (without it, an unchanged node "
+             "uses its stored result)")
     command("output", _output, "Show the first rows a node returned.", "folder", "node")
     return parser
 

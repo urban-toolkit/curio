@@ -1,11 +1,11 @@
 /**
- * A Run All's node requests say `reuseKept`, so the backend answers a node
- * whose key holds what its maker's runs kept without running it, as a
- * dashboard visitor's step is answered (dataflow audit step 6, step 9). The
- * nodes a run is asked for, a Play's node among them, always run: their
- * requests say nothing of reuse, while the nodes above them that the play
- * runs may reuse. A run that ends, a node it skips and a cancelled run leave
- * no mark behind, so a later Play runs.
+ * A run's node requests say `reuseKept`, so the backend answers a node whose
+ * key holds what the dataflow's runs kept without running it, as a dashboard
+ * visitor's step is answered (dataflow audit step 6, step 9): those of a Run
+ * All, and a Play's node with the nodes above it that the play runs. The node
+ * a Shift+click asks to compute again says nothing of reuse, while the nodes
+ * above it may reuse. A run that ends, a node it skips and a cancelled run
+ * leave no mark behind, so a later Shift+click computes.
  *
  * These tests drive the REAL FlowProvider as runAllRelease.test.tsx does,
  * and post each node's request as both interpreters post it
@@ -172,7 +172,7 @@ async function signalDone(id: string, failed = false) {
   await flush();
 }
 
-describe("a Run All's requests may reuse what was kept; the nodes a run is asked for run", () => {
+describe("a run's requests may reuse what was kept, but the node a Shift+click asks to compute again", () => {
   test("every node a Run All runs says reuseKept", async () => {
     await seedChain();
     await act(async () => { api.runAllNodes(); });
@@ -183,9 +183,19 @@ describe("a Run All's requests may reuse what was kept; the nodes a run is asked
     expect(await requestOf('B')).toMatchObject({ reuseKept: true });
   });
 
-  test("a Play's node says nothing of reuse, and the node above it that the play runs may reuse", async () => {
+  test.each([['one node', 'B'], ['several', ['A', 'B']]])("every node a Play of %s runs says reuseKept", async (_what, target) => {
     await seedChain();
-    await act(async () => { api.playNodesUpTo('B'); });
+    await act(async () => { api.playNodesUpTo(target); });
+    await flush();
+
+    expect(await requestOf('A')).toMatchObject({ reuseKept: true });
+    await signalDone('A');
+    expect(await requestOf('B')).toMatchObject({ reuseKept: true });
+  });
+
+  test("the node a Shift+click plays says nothing of reuse, and the node above it that the play runs may reuse", async () => {
+    await seedChain();
+    await act(async () => { api.playNodesUpTo('B', { fresh: true }); });
     await flush();
 
     expect(await requestOf('A')).toMatchObject({ reuseKept: true });
@@ -213,7 +223,7 @@ describe("a Run All's requests may reuse what was kept; the nodes a run is asked
     expect(await requestOf('A')).not.toHaveProperty('reuseKept');
   });
 
-  test('a Play on a canvas opened after one left mid-run is not answered from what was kept', async () => {
+  test('a Shift+click on a canvas opened after one left mid-run is not answered from what was kept', async () => {
     const leave = await seedChain();
     await act(async () => { api.runAllNodes(); });
     await flush();
@@ -222,7 +232,7 @@ describe("a Run All's requests may reuse what was kept; the nodes a run is asked
     await act(async () => { leave(); });
 
     await seedChain();
-    await act(async () => { api.playNodesUpTo('A'); });
+    await act(async () => { api.playNodesUpTo('A', { fresh: true }); });
     await flush();
 
     expect(await requestOf('A')).not.toHaveProperty('reuseKept');

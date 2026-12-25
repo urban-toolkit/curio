@@ -143,7 +143,7 @@ REACH = {
     (MEDIA_DIRS, "forget_run_folder"): "the removal of a run's folder the sweep found old",
     (MEDIA_DIRS, "forget_gone_runs_thumbnails"): "the sweep of the thumbnails of gone runs",
     (MEDIA_DIRS, "_forget_gone_in"): "one account's thumbnails of gone runs",
-    (MEDIA_DIRS, "_runs_there"): "the look-up of the runs' folders an account's thumbnails name",
+    (MEDIA_DIRS, "runs_there"): "the look-up of the runs' folders an account's thumbnails, or its outputs, name",
     (MEDIA_DIRS, "kept_bytes"): "the walk that sizes a run's folder",
     (CACHE, "cached_count"): "the count of a collection's cached files",
     (CACHE, "used_bytes"): "the size of an account's cached files",

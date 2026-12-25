@@ -21,13 +21,16 @@ import type { FactoryInstallEnvelope } from "../../utils/palettePackageFactoryDr
  * de-dupes concurrent callers and toasts on failure itself. Saving into an
  * already INSTALLED package that this project's lockfile does not list needs
  * the same step.
+ *
+ * On someone else's dataflow `ensureProjectId` is null: only its owner saves
+ * it and changes its packages, so the package goes to this account alone.
  */
 export async function installDraftToProject(
   envelope: FactoryInstallEnvelope,
-  ensureProjectId: () => Promise<string | null>,
+  ensureProjectId: (() => Promise<string | null>) | null,
 ): Promise<InstallResponse> {
   const result = await packagesApi.factoryInstall(envelope);
-  const scopedProjectId = await ensureProjectId();
+  const scopedProjectId = ensureProjectId ? await ensureProjectId() : null;
   if (scopedProjectId) {
     const projResult = await packagesApi.installToProject(scopedProjectId, result.package.dirName);
     setCurrentProjectPackages(projResult.packages);

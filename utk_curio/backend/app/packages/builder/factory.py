@@ -41,6 +41,16 @@ A draft looks like::
       "savedFrom": "ai.utk.uhvi@1",  # optional; the other package that node is of,
                               # whose functions its code may call
                               # (application/factory_install.py)
+      "ownersModules": {      # optional; for a node of someone else's dataflow,
+                              # the modules a node of that package can import
+                              # there, each with the package that ships it
+        "uhvi_grid": { "package": "ai.utk.uhvi@1", "name": "UHVI" }
+      },
+      "ownersModels": {       # optional; and the owner's models its code loads,
+                              # by the id it names each by, with who serves the
+                              # weights of one that Curio downloads
+        "ai.utk.trees": { "package": "ai.utk.trees@1", "name": "Trees", "weightsFrom": "..." }
+      },
       "readme": "...",        # optional; goes to README.md
       "license_text": "..."   # optional; goes to LICENSE
     }
@@ -358,6 +368,10 @@ class BuiltArchive:
     path: Path
     #: The id of the model the package copied (:class:`ModelSource`), if any.
     copied_model: str | None = None
+    #: The packages the shared catalog adds with the package's install, for a
+    #: node of someone else's dataflow (``application/factory_install.py``):
+    #: each one's name, by its ``<packageId>@<major>``.
+    brought: dict[str, str] = field(default_factory=dict)
 
 
 def rename_model_calls(code: str, from_id: str, to_id: str) -> str:

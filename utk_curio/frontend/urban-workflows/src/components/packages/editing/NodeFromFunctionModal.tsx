@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ModalShell from "../../ModalShell";
 import {
   packagesApi,
@@ -13,6 +13,8 @@ import {
 import { useStarterContext } from "../../../providers/StarterProvider";
 import { useToastContext } from "../../../providers/ToastProvider";
 import { useFlowContext } from "../../../providers/FlowProvider";
+import { useCollab } from "../../../providers/CollaborationProvider";
+import { canvasRole, type CanvasRole, type RoomRole } from "../../../providers/collab/participants";
 import { installDraftToProject } from "../../../providers/packages/installDraftToProject";
 import { hostedGuestSignInNote, useHostedGuest } from "../../apiSettings/useHostedGuest";
 import {
@@ -74,6 +76,18 @@ function valueText(value: unknown): string {
   return typeof value === "string" ? value : JSON.stringify(value);
 }
 
+/** What the toast says of a node added to the package *name*. On someone
+ *  else's dataflow that package is in this account alone, but for one the
+ *  dataflow has already, which is not *isNew*. */
+function addedText(nodeLabel: string, name: string, role: CanvasRole, isNew: boolean): string {
+  if (role === "owner") return `Added "${nodeLabel}" to ${name}. Drag it from the Node Catalog in the Tools panel.`;
+  const added = `Added "${nodeLabel}" to ${name}, in your account.`;
+  if (!isNew) return added;
+  return role === "editor"
+    ? `${added} To use it on this dataflow, press Add to project in the Node Catalog, which asks the owner.`
+    : `${added} This dataflow does not have ${name}.`;
+}
+
 /**
  * New node from a Python function (SCOUT's Compute Catalog, the Curio way).
  *
@@ -81,7 +95,8 @@ function valueText(value: unknown): string {
  * a widget, a fixed value, an input or its default; Curio writes a template
  * whose code imports the function and calls it with those references, and
  * adds it to a package the way Save as package node does: the same
- * destination picker, the same draft builder, the same install.
+ * destination picker, the same draft builder, the same install. On someone
+ * else's dataflow the package goes to this account alone.
  */
 export function NodeFromFunctionModal({
   show,
@@ -95,7 +110,11 @@ export function NodeFromFunctionModal({
 }) {
   const { getStarters } = useStarterContext();
   const { showToast } = useToastContext();
-  const { ensureProjectId } = useFlowContext();
+  const { ensureProjectId, viewerMode } = useFlowContext();
+  // The last role the room named: while the connection is down it names none.
+  const named = useRef<RoomRole | null>(null);
+  named.current = useCollab().role ?? named.current;
+  const role = canvasRole(viewerMode, { role: named.current });
   const hostedGuest = useHostedGuest();
   const { options: packageOptions } = useWritablePackageOptions();
 
@@ -217,12 +236,12 @@ export function NodeFromFunctionModal({
         replace = true;
       }
       const draft = buildFunctionInstallDraft({ written, target, getStarters });
-      const result = await installDraftToProject(buildFactoryInstallEnvelope(draft, replace), ensureProjectId);
+      const result = await installDraftToProject(buildFactoryInstallEnvelope(draft, replace), role === "owner" ? ensureProjectId : null);
       const nodeLabel = written.template.label;
       const depNotice = dependencyFailureNotice(`Saved ${nodeLabel}`, result);
       showToast(
         withRestartNotice(
-          depNotice ?? `Added "${nodeLabel}" to ${result.package.name}. Drag it from the Node Catalog in the Tools panel.`,
+          depNotice ?? addedText(nodeLabel, result.package.name, role, target.kind === "new"),
           result.restartRecommended,
         ),
         depNotice ? "error" : "success",
@@ -234,7 +253,7 @@ export function NodeFromFunctionModal({
     } finally {
       setBusy(false);
     }
-  }, [busy, choice, ensureProjectId, getStarters, hostedGuest, label, newPackageName, onClose, onSaved, params, showToast, targetKey]);
+  }, [busy, choice, ensureProjectId, getStarters, hostedGuest, label, newPackageName, onClose, onSaved, params, role, showToast, targetKey]);
 
   if (!show) return null;
 

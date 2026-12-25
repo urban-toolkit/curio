@@ -41,7 +41,9 @@ export function nodeChangeFor(
   switch (event.status) {
     case "ok":
     case "error":
-      if (step && step.role !== "run") return null;
+      // A node whose package is not installed is ok when the run found the
+      // result a run kept of it.
+      if (step && step.role !== "run" && !(step.role === "missing" && event.status === "ok")) return null;
       return {
         kind: "result",
         reply: event.reply ?? replyFromTails(event),

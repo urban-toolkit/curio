@@ -133,6 +133,22 @@ def dependency_modules(user_key: str, package_deps: object) -> dict[str, str]:
     return modules
 
 
+def importable_modules(
+    user_key: str, dir_name: str, manifest, majors_by_pkg: dict[str, list[int]],
+) -> dict[str, dict[str, str]]:
+    """The modules a node of the package at *dir_name* can import, by name:
+    the ``<packageId>@<major>`` that ships each and that package's name
+    (``{"package", "name"}``), its own and those of the packages it depends
+    on (:func:`_module_sources`). Called under the store lock."""
+    manifests = {dir_name: manifest}
+    modules: dict[str, dict[str, str]] = {}
+    for source in _module_sources(user_key, dir_name, manifest, majors_by_pkg):
+        shipper = _shipper(Path(source["root"]).parent, manifests)
+        for name in source["names"]:
+            modules.setdefault(name, {"package": shipper["package"], "name": shipper["name"]})
+    return modules
+
+
 def dependency_module_names(user_key: str, package_deps: object) -> frozenset[str]:
     """The names of :func:`dependency_modules`: a template of the dependent
     package imports them, so nobody installs them with pip."""

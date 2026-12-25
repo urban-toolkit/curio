@@ -155,8 +155,11 @@ class KeptStepOutput(db.Model):
     in, its inputs, the owner's packages and the datasets the code reads, and
     Curio's version. Its artifacts carry a session of their own
     (``common/kept_sessions.py``), which the sandbox forgets when the entry
-    goes. *made_by* says whose run made it, the dataflow's owner's, an
-    editor's or a viewer's; whoever opens the dataflow reads it all the same.
+    goes, unless another names it: a copy of a dataflow has an entry of its
+    own for each result the original shows, of the same artifacts
+    (``kept.keep_copies``). *made_by* says whose run made it, the dataflow's
+    owner's, an editor's or a viewer's, or that it came with a copy;
+    whoever opens the dataflow reads it all the same.
     One a person's saved keys made is *private_to* that person, and one built
     on a result a viewer's browser sent to that run: only its tab reads it.
     Deleting the project deletes its entries.
@@ -181,7 +184,9 @@ class KeptStepOutput(db.Model):
     # one whoever opens the dataflow reads.
     private_to = db.Column(db.String(64), nullable=True)
     # Whose run made it: "owner", "viewer" (``kept.MADE_BY_*``), or an
-    # editor's account (``kept.account_private``).
+    # editor's account (``kept.account_private``). One that came with the
+    # dataflow, a copy of another, says whether whoever copied it made it
+    # ("copier") or anyone else ("copy").
     made_by = db.Column(db.String(16), nullable=False, default="viewer")
     # The folders of the runs before it whose files its rows may name (JSON):
     # those the kept outputs it read name (``kept.folders_named_by``). Its own
@@ -193,6 +198,12 @@ class KeptStepOutput(db.Model):
     # by which a reopened dataflow tells whether anything changed since. Empty
     # for a viewer's, and for one kept before outputs recorded it.
     made_from = db.Column(db.String(64), nullable=True)
+    # What the run that made it had read (JSON), as a run's step records it
+    # (:attr:`DataflowRunStep.reads`): who reads what a run on this output
+    # prints rests on it (``runtime_journal.reads_of_outputs``). Empty, not
+    # known, for one a saved key or a browser made, for a viewer's, and for one
+    # kept before outputs recorded it. It names datasets, so no page is sent it.
+    reads = db.Column(db.Text, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=naive_utc_now)
     used_at = db.Column(db.DateTime, nullable=False, default=naive_utc_now)
     # When a later run of the same step replaced it (``kept.keep``), or None.

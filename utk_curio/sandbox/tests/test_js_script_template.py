@@ -8,7 +8,7 @@ import json
 
 #: Each placeholder of the template, as the template writes it.
 PLACEHOLDERS = (
-    "__DYNAMIC_IMPORTS__", "__INPUTS_JSON__", "__INPUT_PARAMS__", "__INPUT_ARGS__",
+    "__DYNAMIC_IMPORTS__", "__INPUTS_JSON__", "__OWN_FILES__", "__INPUT_PARAMS__", "__INPUT_ARGS__",
     "__OVERPASS_USER_AGENT__", "__USER_CODE__",
 )
 
