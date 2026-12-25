@@ -218,6 +218,7 @@ def test_the_local_users_run_on_the_server_is_curios_own(client, local, sandbox,
     its starter reads all of it: what a node printed among it."""
     from utk_curio.backend.app.execution.run_text import WITHHELD
     from utk_curio.backend.tests.test_runs.test_run_routes import _auth, _events, _start
+    from utk_curio.common.kept_sessions import account_of
 
     project_id = _curios(client, [_node("load", "return 1"), _node("save", saveOutputDataset=True)],
                          [_edge("load", "save")])
@@ -226,8 +227,9 @@ def test_the_local_users_run_on_the_server_is_curios_own(client, local, sandbox,
 
     assert run["status"] == "succeeded", run
     assert _whose(sandbox, "load", "save") == dict.fromkeys(("load", "save"), curios_key())
-    assert {entry.node_id for entry in _kept(project_id)} == {"load", "save"}
-    assert len(_results_in(curios_key())) == 2 and _results_in(GUEST_KEY) == set()
+    assert {entry.node_id: account_of(entry.session_id) for entry in _kept(project_id)} == dict.fromkeys(
+        ("load", "save"), curios_key(),
+    )
     assert [node for node, _name in saved.recorded] == ["save"]
     followed = [event for kind, event in _events(client, local, run["id"]) if kind == "step_finished"]
     assert [event["status"] for event in followed] == ["ok", "ok"]
