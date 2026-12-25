@@ -405,7 +405,8 @@ export type AutkBehaviorOptions = {
     /**
      * The saved dataflow whose canvas the node is on, which keeps what a run
      * of it loads and computes as the node's last result (autkHandOn
-     * `handOnOutput`): none on a canvas never saved, or one that is watched.
+     * `handOnOutput`), or, on a watched canvas, is only told which step made
+     * it: none on a canvas never saved.
      */
     dataflowId?: string | null;
 };
