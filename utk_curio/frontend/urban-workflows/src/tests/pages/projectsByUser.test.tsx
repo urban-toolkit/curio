@@ -195,6 +195,7 @@ describe("the rail's By user", () => {
 
     expect(railButton("Ana Costa (you)").textContent).toBe("Ana Costa (you)1");
     expect(railButton("Curio")).toBeUndefined();
+    expect(screen.getByText("Your dataflows. Open one to keep working on it, or start a new one.")).toBeTruthy();
   });
 
   test("a new account lands on All dataflows, with Curio's on the page", async () => {

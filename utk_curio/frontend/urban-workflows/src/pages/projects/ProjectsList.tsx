@@ -483,7 +483,9 @@ const ProjectsList: React.FC = () => {
             iconTitle="Dataflows"
             title="Projects"
             count={filtered.length}
-            intro="Your dataflows and Curio's. Open one to see its results, or start a new one."
+            intro={listState.status === "loading" || curioShips
+              ? "Your dataflows and Curio's. Open one to see its results, or start a new one."
+              : "Your dataflows. Open one to keep working on it, or start a new one."}
             viewTools={
               <>
                 <select
