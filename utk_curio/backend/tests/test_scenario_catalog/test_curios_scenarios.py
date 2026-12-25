@@ -9,12 +9,27 @@ the plan says to copy the dataflow first."""
 
 from __future__ import annotations
 
+import errno
+import json
+import os
+from pathlib import Path
+
 import pytest
 
 from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
-from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
 from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+from utk_curio.backend.app.discovery.infrastructure import media_dirs
+from utk_curio.backend.app.projects import storage
 from utk_curio.backend.tests._support.curio_account import curios_key, signed_in_as_curio
+from utk_curio.backend.tests.test_datasets.test_published_derived_files import (  # noqa: F401 - draw and people are fixtures
+    CODE,
+    COLOURS,
+    _png,
+    _rows,
+    draw,
+    people,
+)
 from utk_curio.backend.tests.test_scenario_catalog.test_copy import (
     BASELINE,
     _copied_data,
@@ -95,6 +110,89 @@ def test_a_scenario_of_curios_drops_into_the_accounts_dataflow_with_its_saved_ou
     ]
     # Curio's own saved outputs stay where they were.
     assert _copied_data(curios_key(), "load", source) == "id,height\n1,10\n"
+
+
+def _with_an_overlay(client) -> str:
+    """A dataflow of Curio's whose scenario, Baseline, reads the overlay its
+    loader drew, in its run's folder of Curio's media folder, and saved the
+    row of (``test_published_derived_files.draw``): its id."""
+    _account, token = signed_in_as_curio()
+    played = client.post("/processPythonCode", data=json.dumps({
+        "code": "    # node load\n    # colour red\n    return input_0\n", "nodeType": CODE, "nodeId": "load",
+        "input": {"path": "", "dataType": "str"}, "saveOutputDataset": False,
+    }), headers=_headers(token))
+    assert played.status_code == 200, played.get_data(as_text=True)
+    made = client.post("/api/projects", data=json.dumps({
+        "name": "Shadows", "spec": _spec("Shadows", [BASELINE]),
+        "outputs": [{"node_id": "load", "filename": played.get_json()["output"]["path"], "data_type": "dataframe"}],
+    }), headers=_headers(token))
+    assert made.status_code == 201, made.get_data(as_text=True)
+    return made.get_json()["id"]
+
+
+def _the_files_row(user_key: str, node_id: str, project_id: str) -> dict:
+    """The one row of the saved output of *node_id* in *project_id*."""
+    folder = dataset_dir(user_key, f"{computed_dataset_id(node_id, project_id)}@1")
+    [row] = _rows(folder / load_dataset_manifest(folder).data_file)
+    return row
+
+
+def test_a_scenario_of_curios_drops_with_the_files_its_saved_rows_name(client, people, draw):  # noqa: F811
+    """The drop copies the run's folder the row names into the account's media
+    folder, and points the copied row at its own copy of the file."""
+    source = _with_an_overlay(client)
+    token, key = people.tokens["alice"], str(people.alice.id)
+    target = _create(client, token, "Elsewhere", _spec("Elsewhere", [], nodes=[_node("mine")], edges=[]))
+
+    dropped = _copy(client, token, source, target, [{"source": "load", "node": "loader-1"}])
+
+    assert dropped.status_code == 200, dropped.get_data(as_text=True)
+    for owner, node, project in ((key, "loader-1", target), (curios_key(), "load", source)):
+        path = Path(_the_files_row(owner, node, project)["path"])
+        assert path.is_relative_to(media_dirs.media_work_root(owner)), (owner, path)
+        assert path.read_bytes() == _png(COLOURS["red"]), (owner, path)
+
+
+#: The drops of a scenario of Curio's whose files find no room, by the ids
+#: ``test_dataset_copies_go_through_carry.py`` names them by.
+FULL_MEDIA_DROPS = ("scenario-drop-runs-folders",)
+
+
+@pytest.mark.parametrize("drop", FULL_MEDIA_DROPS)
+def test_a_drop_of_curios_whose_files_find_no_room_says_why_and_keeps_nothing(
+    client, people, draw, monkeypatch, drop,  # noqa: F811
+):
+    """The account's store has room for the saved output's table, and its
+    media folder none for the folder its row names. The drop answers 409 in
+    its own words, with the reason, and the account holds no copy of the
+    output, no row of it and no file. The fault was met: a drop that wrote
+    nothing where the disk is full proves nothing."""
+    from utk_curio.backend.app.datasets.repositories import index as index_repo
+    from utk_curio.backend.tests._support.full_disk import NoRoom
+
+    source = _with_an_overlay(client)
+    token, key = people.tokens["alice"], str(people.alice.id)
+    target = _create(client, token, "Elsewhere", _spec("Elsewhere", [], nodes=[_node("mine")], edges=[]))
+    store, runs = user_datasets_dir(key), media_dirs.media_work_root(key) / "kept"
+
+    def held() -> tuple:
+        folders = sorted(each.name for each in store.iterdir() if each.is_dir()) if store.is_dir() else []
+        return folders, sorted(row.dir_name for row in index_repo.list_for_user(key))
+
+    before = held()
+    full = NoRoom(monkeypatch).fill(media_dirs.media_work_root(key))
+
+    dropped = _copy(client, token, source, target, [{"source": "load", "node": "loader-1"}])
+
+    assert full.failed, "the drop wrote no file where the disk had no room"
+    assert dropped.status_code == 409, dropped.get_data(as_text=True)
+    assert dropped.get_json()["error"] == (
+        f"The saved output of load in Shadows could not be copied: {os.strerror(errno.ENOSPC)}. Try again in a moment."
+    )
+    assert held() == before
+    assert not runs.is_dir() or list(runs.iterdir()) == []
+    recorded = (storage.read_manifest(key, target) or {}).get("outputs") or []
+    assert [entry for entry in recorded if entry.get("node_id") == "loader-1"] == []
 
 
 def test_a_scenario_whose_context_curio_did_not_save_says_to_copy_the_dataflow(client, user_and_token, curios, mine):

@@ -2,10 +2,11 @@
 
 A Curio started with ``--deploy`` lets visitors in as hosted guests: each
 visit signs in to the shared guest's account (``POST /api/auth/signin/guest``),
-a session of its own, and its gallery lists the account's examples
-(``GET /api/projects``). A guest's edits, plays and agents work on a copy of
-the example of its own, made on its first change (``projects/visitor_copies.py``),
-so a workshop of guests on one example never meets each other's work.
+a session of its own, and its gallery lists the examples, which Curio's own
+account owns (``GET /api/projects``). A guest's edits, plays and agents work
+on a copy of the example of its own, made on its first change
+(``projects/visitor_copies.py``), so a workshop of guests on one example never
+meets each other's work.
 
 Each guest of a tier does what a guest's page does (:class:`GuestVisit`):
 

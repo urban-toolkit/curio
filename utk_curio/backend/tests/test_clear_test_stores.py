@@ -53,6 +53,23 @@ def test_removes_the_stores_a_freed_id_would_inherit(curio_tree):
     assert not (curio_tree / ".curio" / "test" / "source-tiles").exists()
 
 
+def test_keeps_the_store_of_the_account_a_reset_leaves_in_place(curio_tree):
+    """Curio's own account stays, its row and its store, with the dataflows a
+    start put there; every other account's store goes, and so does what the
+    accounts share."""
+    users = curio_tree / ".curio" / "test" / "users"
+    curios = users / "12" / "projects" / "an-example"
+    curios.mkdir(parents=True)
+    (curios / "spec.json").write_text("{}")
+
+    cleared = clear_test_stores("12")
+
+    assert sorted(cleared) == ["agents-catalog", "skills-catalog", "source-tiles", "users"]
+    assert [tree.name for tree in users.iterdir()] == ["12"]
+    assert (curios / "spec.json").is_file()
+    assert not (curio_tree / ".curio" / "test" / "agents-catalog").exists()
+
+
 def test_leaves_the_rest_of_the_test_tree_alone(curio_tree):
     clear_test_stores()
 
