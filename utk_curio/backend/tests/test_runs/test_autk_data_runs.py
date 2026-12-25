@@ -7,7 +7,9 @@ the node's own run in the browser does (``autkGrammarBehavior`` and
 - that JavaScript posted to the sandbox's ``/execJs`` with no input and no
   dataset of its own, and tried once more when it fails;
 - its output, the sandbox's layer list, recorded in the dataflow as the canvas
-  saves it, so a node below a Data Pool reads the layers from it.
+  saves it, so a node below a Data Pool reads the layers from it;
+- a node saved into a package of the account's own the same, its output kept
+  for the next run.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``; the compiler is
 the one the frontend build ships. ``runs`` is imported inside each test, so a
@@ -19,6 +21,8 @@ import json
 from pathlib import Path
 
 import pytest
+
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, hold_own_package
 
 REPO = Path(__file__).resolve().parents[4]
 EXAMPLE_06 = REPO / "docs" / "examples" / "06-back-bay-road-sunlight.json"
@@ -181,6 +185,38 @@ def test_example_06s_loader_runs_on_the_server_as_the_browser_runs_it(client, us
     for compute in ("whatif-baseline-compute", "whatif-modified-compute"):
         assert steps[compute]["role"] == "browser", steps[compute]
     assert run["status"] == "needs_canvas", run["status"]
+
+
+def test_example_06s_loader_saved_into_a_package_of_ones_own_loads_once(client, user_and_token, sandbox):
+    """As a node of the account's own package, example 06's loader posts the
+    same code. The dataflow opens with what it loaded, and a second run with
+    nothing changed reuses that and loads nothing."""
+    from utk_curio.common.autk_data_compiler import compile_data_spec
+
+    user, token = user_and_token
+    content = _node_content(json.loads(EXAMPLE_06.read_text(encoding="utf-8"))["dataflow"], "whatif-data")
+    hold_own_package(user, content)
+    project_id = _create(client, token, {
+        "name": "My Back Bay",
+        "nodes": [{"id": "mine", "type": OWN_AUTARK, "content": content}],
+        "edges": [],
+    })
+
+    (first,) = _run(client, token, project_id)["steps"]
+    assert (first["role"], first["status"]) == ("run", "ok"), first
+    assert (first["outputPath"], first["outputType"], first["reusedMadeAt"]) == (LAYERS, "list", None), first
+    (load,) = sandbox.bodies("/execJs")
+    assert load["code"] == compile_data_spec(content)
+    assert load["nodeType"] == OWN_AUTARK
+
+    opened = client.get(f"/api/projects/{project_id}", query_string={"results": "last"}, headers=_auth(token))
+    assert opened.status_code == 200, opened.get_data(as_text=True)
+    assert [(ref["node_id"], ref["filename"]) for ref in opened.get_json()["outputs"]] == [("mine", LAYERS)]
+
+    (second,) = _run(client, token, project_id)["steps"]
+    assert len(sandbox.bodies("/execJs")) == 1, "the second run loaded the data again"
+    assert (second["status"], second["outputPath"]) == ("ok", LAYERS), second
+    assert second["reusedMadeAt"], second
 
 
 def test_example_34s_loader_builds_its_heatmap_on_the_server_as_the_browser_does(
