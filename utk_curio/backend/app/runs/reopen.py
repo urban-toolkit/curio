@@ -32,6 +32,7 @@ opens with them and its runs use them.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 
 from utk_curio.backend.app.runs import kept
 
@@ -101,16 +102,19 @@ class _Steps:
             packages=TemplateGrammars.for_account(user_key),
         )
         self.kinds = ("run", "missing", "browser") if browser else ("run", "missing")
-        self.sent, codes = {}, {}
+        # The code of each node as a run sends it, and the call that run
+        # makes, on no input yet.
+        self.sent, self.calls = {}, {}
         for node_id, step in self.plan.steps.items():
             if step.role not in self.kinds:
                 continue
             try:
                 self.sent[node_id] = sent_code(self.plan, step)
-                # An Autark document is keyed by the JavaScript it compiles to.
-                codes[node_id] = kept.step_call(self.plan, step, self.sent[node_id], None).code
+                # An Autark document is keyed by the JavaScript it compiles to, once.
+                self.calls[node_id] = kept.step_call(self.plan, step, self.sent[node_id], None)
             except Exception:  # noqa: BLE001 - a node whose code does not resolve or compile is not keyed
                 self.sent.pop(node_id, None)
+        codes = {node_id: call.code for node_id, call in self.calls.items()}
         self.datasets = _datasets_by_node(codes, project_id, owner)
         self.packages = kept.packages_key(kept.packages_fingerprint(user_key))
         # An editor's step may name packages of his own.
@@ -139,7 +143,7 @@ class _Steps:
                 if node_id in self.sent and (
                     input_ref is not None or reads_no_input(step) or not self.plan.spec.upstream_nodes(node_id)
                 ):
-                    call = kept.step_call(self.plan, step, self.sent[node_id], input_ref)
+                    call = replace(self.calls[node_id], input=input_ref)
                     read = self.datasets[node_id]
                     key = kept.call_key(call, packages=self.packages, node_type=step.node_type, datasets=read)
                     now = kept.made_from(

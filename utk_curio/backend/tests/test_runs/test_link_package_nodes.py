@@ -23,7 +23,9 @@ whom she invited, and a dashboard's steps are as before.
 
 Their tab posts a run as the canvas does. With depth's it tells the server of
 the runs it made above it (``ranHere``: each request as it was sent, with the
-name of the output it gave), followed back from depth's input.
+name of the output it gave), followed back from depth's input. A run of an
+Autark loader goes by its document (``loads``), in place of the code the page
+compiled it to, whose text is never the server's.
 
 The sandbox is a stand-in behind both of the backend's HTTP sessions with it
 (``execution/sandbox_client.py`` and
@@ -45,6 +47,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, OWN_PACKAGE, hold_own_package
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 from utk_curio.backend.tests.test_runs.test_copies_bring_results import _import, _made_with_alices_key
 from utk_curio.backend.tests.test_runs.test_editor_packages import (  # noqa: F401 - flow is a fixture
@@ -96,6 +99,20 @@ EDGES = [_edge("rain", "clean"), _edge("clean", "depth")]
 AREAS = "data.cityofchicago.neighborhoods"
 #: What a node's code says of its name, which no request to the sandbox holds.
 NODE_MARK = re.compile(r"(?:#|//) node (\S+)")
+#: An Autark document that only loads data, its rows in it: one well, whose
+#: note is the name the stand-in reads in the code the document compiles to.
+WELLS = {"data": [{
+    "type": "geojson", "outputTableName": "wells", "coordinateFormat": "EPSG:4326",
+    "geojsonObject": {"type": "FeatureCollection", "features": [{
+        "type": "Feature", "geometry": {"type": "Point", "coordinates": [-87.64, 41.87]},
+        "properties": {"note": "# node wells "},
+    }]},
+}]}
+#: The same with a heatmap of the table the node above hands it.
+DENSITY = {"data": [*WELLS["data"], {
+    "type": "heatmap", "joinDataRef": "input_0", "outputTableName": "density", "near": {"distance": 400},
+    "grid": {"rows": 2, "columns": 3},
+}]}
 
 
 class _Answer:
@@ -218,6 +235,17 @@ def _loading(call: str) -> tuple[list, list]:
     return [load, _nodes()[-1]], [_edge("load", "depth")]
 
 
+def _below_rain(node: dict) -> tuple[list, list]:
+    """rain, *node* below it, and depth, which reads what *node* makes."""
+    rain, _clean, depth = _nodes()
+    return [rain, node, depth], [_edge("rain", node["id"]), _edge(node["id"], "depth")]
+
+
+def _wells(document=WELLS, node_type=GRAMMAR) -> dict:
+    """``wells``, an Autark loader of *document*."""
+    return {"id": "wells", "type": node_type, "content": json.dumps(document)}
+
+
 def _ran(client, flow, pid) -> dict:
     """alice's Run All of *pid*: ``{node: the output it made}``."""
     run = _run(client, flow.tokens["alice"], pid)
@@ -311,24 +339,33 @@ class Tab:
         reply = resp.get_json()
         output = (reply.get("output") or {}).get("path") or ""
         if output:
-            told_of = ("code", "nodeType", "nodeId", "input", "inputSlots", "resultOf")
+            told_of = ("code", "nodeType", "nodeId", "input", "inputSlots", "resultOf", "loads")
             self.ran.append({
                 **{key: body[key] for key in told_of if key in body},
-                # What a browser made goes by its step, without its rows.
-                **({"code": ""} if "resultOf" in body else {}),
+                # What a browser made goes by its step, without its rows, and a loader by its document.
+                **({"code": ""} if "resultOf" in body or "loads" in body else {}),
                 "output": output, "language": "javascript" if script else "python",
             })
         return SimpleNamespace(reply=reply, output=output, asked=self.sandbox.asked[before:])
 
-    def draw(self, node: str, reads: str) -> SimpleNamespace:
+    def draw(self, node: str, reads: str, *, node_type=GRAMMAR) -> SimpleNamespace:
         """The tab stores what its browser made of the Autark step *node* on
         the output *reads* (``persistLayersToBackend``)."""
         return self.run(
             node, code=f"// # node {node}\nconst __wrapper = [1, 2];\nreturn __wrapper;", node_type=GRAMMAR,
             script=True, again=True, nodeType="AUTK_GRAMMAR", resultOf={
-                "nodeType": f"{GRAMMAR}@1", "code": json.dumps(PASSES),
+                "nodeType": f"{node_type}@1", "code": json.dumps(PASSES),
                 "input": {"path": reads, "dataType": "dataframe"}, "inputSlots": [0],
             },
+        )
+
+    def load(self, reads=(), *, document=WELLS, node_type=GRAMMAR, again=False) -> SimpleNamespace:
+        """The tab runs the Autark loader ``wells`` (``runDataInBackend``), of
+        *document*, on what *reads* names, with the code the page's own bundle
+        compiled the document to. It names no circle."""
+        return self.run(
+            "wells", reads, code="// # node wells\nconst a=[];return a", node_type=node_type, script=True,
+            again=again, inputSlots=None, loads=json.dumps(document),
         )
 
     def _above(self, input_ref) -> list[dict]:
@@ -535,6 +572,86 @@ def test_the_runs_of_this_tab_are_followed_through_every_node_between(client, fl
     _shows(answer, hers)
     if between == "two-circles":
         _needs(tab.run("depth", read[::-1]), "changed")
+
+
+@pytest.mark.parametrize("since", ["curio-was-updated", "a-shift-click"])
+def test_a_loader_above_that_ran_again_is_told_by_the_document_it_loaded(client, flow, sandbox, monkeypatch, since):
+    """The page posts the code its own bundle compiles the document to, which
+    is never the server's text. The server compiles the document itself, once
+    for the request, and another document is a change."""
+    from utk_curio.common import autk_data_compiler
+
+    hers = _alices(client, flow, [_wells(), _nodes()[-1]], [_edge("wells", "depth")])
+    if since == "curio-was-updated":
+        monkeypatch.setattr("utk_curio.__version__", "99.0.0")
+    tab = Tab(client, flow, sandbox, hers.pid)
+    loaded = tab.load(again=since == "a-shift-click")
+    assert loaded.asked == ["/execJs"] and loaded.output != hers.made["wells"], loaded
+    assert sandbox.bodies["wells"]["code"].endswith("const a=[];return a"), "the page's code is not what ran"
+
+    compiled: list[str] = []
+    compiles = autk_data_compiler.compile_data_spec
+    monkeypatch.setattr(autk_data_compiler, "compile_data_spec",
+                        lambda document: compiled.append(document) or compiles(document))
+    _shows(tab.run("depth", [loaded.output]), hers)
+    assert compiled == [json.dumps(WELLS)], "one request compiled the document more than once"
+
+    pumps = {"data": [{**WELLS["data"][0], "outputTableName": "pumps"}]}
+    _needs(tab.run("depth", [tab.load(document=pumps, again=True).output]), "changed")
+
+
+@pytest.mark.parametrize("document, hours, shows", [(DENSITY, 3, True), (DENSITY, 6, False), (WELLS, 6, True)],
+                         ids=["reads-its-input", "whose-input-changed", "reads-none-of-its-input"])
+def test_a_loader_above_is_told_by_the_tables_of_its_input_it_reads_too(
+    client, flow, sandbox, monkeypatch, document, hours, shows,
+):
+    """After a new version of Curio, so carol's Run All makes each node anew.
+    A document that reads no table of the node above it loads on no input."""
+    hers = _alices(client, flow, *_below_rain(_wells(document)))
+    monkeypatch.setattr("utk_curio.__version__", "99.0.0")
+    tab = Tab(client, flow, sandbox, hers.pid)
+    rain = tab.run("rain", code=_rain(hours))
+    loaded = tab.load([rain.output] if document is DENSITY else [], document=document)
+    assert (rain.asked, loaded.asked) == (["/exec"], ["/execJs"]), "nothing ran above depth"
+
+    answer = tab.run("depth", [loaded.output])
+
+    if shows:
+        _shows(answer, hers)
+    else:
+        _needs(answer, "changed")
+
+
+@pytest.mark.parametrize("above", ["a-loader", "a-step-of-the-browsers"])
+def test_an_autark_node_of_her_package_above_that_ran_again_needs_nothing_of_it(
+    client, flow, sandbox, monkeypatch, above,
+):
+    """carol's account lacks the package the Autark node was saved into, which
+    a run of the node uses nothing of."""
+    hold_own_package(flow.people.alice)
+    hers_type = OWN_AUTARK.removesuffix("@1")
+    node = _wells(node_type=hers_type) if above == "a-loader" else {
+        "id": "gpu", "type": hers_type, "content": json.dumps(PASSES),
+    }
+    hers = _alices(client, flow, *_below_rain(node), packages=[TOOLS_DIR, OWN_PACKAGE], ran=False)
+
+    def run_all(who: str):
+        """Every node, in order, in *who*'s tab: what depth read, and its answer."""
+        tab = Tab(client, flow, sandbox, hers.pid, who)
+        rained = tab.run("rain").output
+        made = tab.load(node_type=hers_type) if above == "a-loader" else tab.draw("gpu", rained, node_type=hers_type)
+        return made.output, tab.run("depth", [made.output])
+
+    if above == "a-loader":
+        hers.made = _ran(client, flow, hers.pid)
+    else:
+        hers.made = {"depth": run_all("alice")[1].output}
+    monkeypatch.setattr("utk_curio.__version__", "99.0.0")
+
+    read, answer = run_all("carol")
+
+    assert read and read not in hers.made.values(), "the Autark node did not run in carol's tab"
+    _shows(answer, hers)
 
 
 def test_the_stored_result_shows_though_its_rows_name_files_alices_run_derived(client, flow, sandbox, monkeypatch):

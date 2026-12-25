@@ -116,12 +116,18 @@ class NodeRun:
     # gave (:func:`parse_ran_here`), for a node of a package only the
     # dataflow's owner has (``link_package_nodes.py``).
     ran_here: dict = field(default_factory=dict, repr=False, compare=False)
+    # The document an Autark node that only loads data ran, when the page of
+    # someone who only has the dataflow's link compiled it to ``code``: that
+    # text is never the server's compiler's, by which the dataflow's results
+    # are told (:func:`as_compiled_here`). None for any other run.
+    loads: str | None = field(default=None, repr=False)
 
     @classmethod
     def from_request_json(cls, body: dict, *, started_by: Asker | None = None) -> "NodeRun":
         save_output_dataset = body.get('saveOutputDataset', CURIO_DEFAULT_SAVE_NODE_OUTPUT)
         if isinstance(save_output_dataset, str):
             save_output_dataset = save_output_dataset.strip().lower() not in ('0', 'false', 'no', 'off')
+        loads = body.get('loads')
         run = cls(
             code=body['code'],
             node_type=body['nodeType'],
@@ -134,6 +140,7 @@ class NodeRun:
             reuse_kept=body.get('reuseKept') is True,
             started_by=started_by,
             ran_here=parse_ran_here(body.get('ranHere')),
+            loads=loads if isinstance(loads, str) else None,
         )
         step = body.get('resultOf')
         if not isinstance(step, dict) or not isinstance(step.get('code'), str):
@@ -160,7 +167,7 @@ def parse_input_slots(raw) -> tuple[int, ...] | None:
 #: sends (``MAX_RAN_HERE`` in ``utils/nodeRunRequest.ts``).
 MAX_RAN_HERE = 200
 #: What such a run was asked for with, as its own request said it.
-_ASKED_WITH = ('code', 'nodeType', 'nodeId', 'input', 'inputSlots', 'resultOf')
+_ASKED_WITH = ('code', 'nodeType', 'nodeId', 'input', 'inputSlots', 'resultOf', 'loads')
 
 
 def parse_ran_here(raw) -> dict:
@@ -1008,6 +1015,16 @@ def what_made(run: NodeRun, *, language: str) -> tuple[NodeRun, object]:
     return run, kept.StepCall(code=run.code, engine=language, input=run.input, slots=run.input_slots)
 
 
+def as_compiled_here(run: NodeRun) -> NodeRun:
+    """*run* with the code the dataflow's own runs post of it: the document it
+    loads (``NodeRun.loads``) as the server compiles it (``kept.step_call``),
+    or *run* itself when it names none. Only to look a result up: what runs is
+    the code the page posted. Raises ``AutkCompileError``."""
+    from utk_curio.common.autk_data_compiler import compile_data_spec
+
+    return run if run.loads is None else replace(run, code=compile_data_spec(run.loads))
+
+
 def _step_key_of(
     user, run: NodeRun, *, language: str, owners=None, dataset_paths: dict | None = None, made: dict | None = None,
     stores=(),
@@ -1491,6 +1508,7 @@ def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
     opens with, and one that saves its output saves none here, as no run of
     theirs on the dataflow does. None when the node must run: when nothing is
     kept so, for an input that holds a value of its own, which no key holds,
+    for an Autark document that does not compile (:func:`as_compiled_here`),
     and for an output that names files its run derived, which the nodes below
     could not open (:func:`_names_files_closed_to`)."""
     from utk_curio.backend.app.runs import kept
@@ -1498,7 +1516,8 @@ def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
     try:
         if not run.node_id or kept.holds_inline(run.input):
             return None
-        key, _ = _step_key_of(_dataflow_row(user, run.dataflow_id).owner, run, language=language)
+        owner = _dataflow_row(user, run.dataflow_id).owner
+        key, _ = _step_key_of(owner, as_compiled_here(run), language=language)
         reply = kept.kept_reply(run.dataflow_id, key, node_id=run.node_id, touch=False)
         if reply is None or _names_files_closed_to(user, run.dataflow_id, reply):
             return None

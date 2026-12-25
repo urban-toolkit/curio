@@ -56,7 +56,8 @@ dataflow's link among them.
   what a saved key or a dashboard visitor's run made, nor with a result whose
   rows name files their runs may not open, and changes nothing of
   which result the dataflow opens with; one that computes reads the shared
-  catalog as any run of theirs does;
+  catalog as any run of theirs does; and an Autark loader's is told by its
+  document, since the page compiles that with a bundle of its own;
 - an input that holds its value itself, as a Data Pool of several sources
   hands its layers on, keys none of it: a request with ``reuseKept`` runs
   its node again when the value changes, and a run on the server answers no
@@ -86,6 +87,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from utk_curio.backend.tests._support.own_autark_package import OWN_AUTARK, hold_own_package
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import auth_headers
 
 CODE = "curio.builtin/python-computation"
@@ -1087,6 +1089,55 @@ def test_a_run_by_the_link_computes_what_changed_since_the_dataflow_last_ran(cli
     assert _post(client, dave, project_id, reuse=True)["output"]["path"] == first
     assert sandbox.sent() == ["a", "a", "a"]
     assert _last_used(project_id) == before and _open(client, alice, project_id) == {"a": last}
+
+
+#: The code the page posts of an Autark loader: its own bundle compiles the
+#: document, so the text is never the one the server's compiler gives.
+PAGES_CODE = "const a=[];return a"
+
+
+def _load(client, token, project_id, document, node_type=AUTARK):
+    """A run of the Autark loader ``a`` in the page, on the canvas of someone
+    who only has the dataflow's link (``runDataInBackend``)."""
+    resp = client.post("/processJavaScriptCode", data=json.dumps({
+        "code": PAGES_CODE, "loads": document, "nodeType": node_type, "nodeId": "a", "dataflowId": project_id,
+        "input": "", "inputTypes": [], "saveOutputDataset": False, "reuseKept": True,
+    }), headers=auth_headers(token))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return resp.get_json()
+
+
+@pytest.mark.parametrize("node_type", [AUTARK, OWN_AUTARK], ids=["curios-own", "of-the-owners-package"])
+def test_a_run_by_the_link_shows_the_result_of_an_autark_loader_nothing_changed_in(client, people, sandbox, node_type):
+    """The request names the document as well, which the server compiles
+    itself, as it does for the dataflow's own runs."""
+    hold_own_package(people.alice)
+    document = json.dumps(ROADS)
+    project_id = _alices(client, people, [{"id": "a", "type": node_type, "content": document}])
+    made = _outputs(_run(client, people.tokens["alice"], project_id))["a"]
+    assert len(sandbox.sent()) == 1, sandbox.sent()
+
+    # The same document laid out otherwise loads the same.
+    for text in (document, json.dumps(ROADS, indent=2)):
+        shown = _load(client, people.tokens["dave"], project_id, text, node_type)
+        assert len(sandbox.sent()) == 1, "a run by its link loaded a document nothing changed in"
+        assert shown["output"]["path"] == made and (shown.get("reused") or {}).get("madeAt"), shown
+
+
+@pytest.mark.parametrize("document", [
+    json.dumps({"data": [{**ROADS["data"][0], "autoLoadLayers": {"layers": ["water"]}}]}),
+    json.dumps({"data": [{"type": "join", "tableRootName": "table_osm_roads", "joinDataRef": "table_osm_surface"}]}),
+], ids=["changed", "does-not-compile"])
+def test_a_run_by_the_link_loads_an_autark_document_no_run_of_the_dataflow_loaded(client, people, sandbox, document):
+    """guard: with the code the page sent."""
+    project_id = _alices(client, people, [{"id": "a", "type": AUTARK, "content": json.dumps(ROADS)}])
+    made = _outputs(_run(client, people.tokens["alice"], project_id))["a"]
+
+    his = _load(client, people.tokens["dave"], project_id, document)
+
+    assert len(sandbox.sent()) == 2 and not his.get("reused"), his
+    assert his["output"]["path"] not in ("", made), his
+    assert sandbox.bodies["autk-grammar"]["code"] == PAGES_CODE
 
 
 @pytest.mark.parametrize("call, dataset_id, sent_in", [

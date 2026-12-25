@@ -13,9 +13,10 @@ Nothing changed when a run of the dataflow's made the result from the very
 input this one has (:func:`_made_from_its_input`), or when this run is its node
 as the dataflow opens (:class:`_AsItOpens`): each input is then what the node
 above it opens with, or what a run of this tab made of that node as the
-dataflow has it. The page tells of those runs (``NodeRun.ran_here``). That is
-text: it only chooses between a result the person may read already and the
-package.
+dataflow has it. The page tells of those runs (``NodeRun.ran_here``), of an
+Autark loader by the document it loaded, since the page compiles that with a
+bundle of its own (``NodeRun.loads``). That is text: it only chooses between a
+result the person may read already and the package.
 """
 from __future__ import annotations
 
@@ -194,24 +195,22 @@ class _AsItOpens:
             "artifactIds": [result.filename], "reused": {"madeAt": _produced_at(result.filename)},
         }
 
-    def _call(self, node_id: str) -> tuple:
-        """The step of *node_id*, and the call a run of it now makes."""
-        step = self.steps.plan.steps[node_id]
-        return step, kept.step_call(self.steps.plan, step, self.steps.sent[node_id], None)
-
     def _is_the_step(self, node_id: str, run: NodeRun, language: str) -> bool:
         """Whether *run*, in *language*, was asked for as *node_id* is now: its
         type, its engine, its code with its values written in and its wired
-        circles."""
+        circles. An Autark loader's code is the one its document compiles to
+        here (``node_exec.as_compiled_here``), the dataflow's own compiled
+        already."""
         from utk_curio.backend.app.packages.service import canonical_template_id
 
         if node_id not in self.steps.sent:
             return False
-        step, call = self._call(node_id)
+        step, call = self.steps.plan.steps[node_id], self.steps.calls[node_id]
+        if step.autk_data:
+            own = run.loads == self.steps.sent[node_id]
+            run = replace(run, code=call.code) if own else node_exec.as_compiled_here(run)
         ran, asked = node_exec.what_made(run, language=language)
-        # A page asks for every Autark document that only loads data as Curio's own node.
-        same_type = step.autk_data or canonical_template_id(ran.node_type) == canonical_template_id(step.node_type)
-        return same_type and (
+        return canonical_template_id(ran.node_type) == canonical_template_id(step.node_type) and (
             (asked.engine, asked.code, tuple(asked.slots or ())) == (call.engine, call.code, tuple(call.slots or ()))
         )
 
@@ -239,11 +238,12 @@ class _AsItOpens:
     def _reads_the_same(self, node_id: str) -> bool:
         """Whether a run of *node_id* in *user*'s account reads what one of the
         dataflow's does: the packages its type and its code name, and the
-        datasets it loads. A saved key is its account's own."""
+        datasets it loads. An Autark node runs with nothing of the package its
+        type names. A saved key is its account's own."""
         from utk_curio.backend.app.users.connection_keys import secret_names
 
-        step, call = self._call(node_id)
-        text = f"{step.node_type} {call.code}"
+        step, call = self.steps.plan.steps[node_id], self.steps.calls[node_id]
+        text = call.code if step.autk_data or step.role == "browser" else f"{step.node_type} {call.code}"
         theirs = kept.packages_named(text, node_exec.exec_user_key(self.user))
         return (
             not secret_names(call.code) and theirs == kept.packages_named(text, *self.steps.stores)
