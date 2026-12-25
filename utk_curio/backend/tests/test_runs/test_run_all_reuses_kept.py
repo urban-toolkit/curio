@@ -53,7 +53,8 @@ dataflow's link among them.
   not save;
 - the same request of someone who only has the link is answered from what the
   owner's or an editor's runs kept for whoever opens the dataflow, never from
-  what a saved key or a dashboard visitor's run made, and changes nothing of
+  what a saved key or a dashboard visitor's run made, nor with a result whose
+  rows name files their runs may not open, and changes nothing of
   which result the dataflow opens with; one that computes reads the shared
   catalog as any run of theirs does;
 - an input that holds its value itself, as a Data Pool of several sources
@@ -1124,6 +1125,40 @@ def test_a_run_by_the_link_never_gets_a_result_the_page_does_not_show_them(clien
     shown = _post(client, people.tokens["dave"], project_id, reuse=True)
 
     assert sandbox.sent() == ["a", "a"] and not shown.get("reused"), shown
+
+
+def _each_account_runs_as_its_own(monkeypatch) -> None:
+    """From now on each account's node code runs as a system account of its
+    own, as on a hosted Curio. Each is this process's here, so that it opens
+    the folders the test's runs leave."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    monkeypatch.setenv("CURIO_ISOLATION", "fork")
+    monkeypatch.setattr(media_dirs, "account_uid_of", lambda _user_key: os.getuid())
+
+
+@pytest.mark.parametrize("derives", [True, False], ids=["it-names-one", "it-names-none"])
+def test_a_run_by_the_link_computes_a_node_whose_result_names_files_closed_to_it(
+    client, people, sandbox, monkeypatch, derives,
+):
+    """guard: where each account's node code runs as a system account of its
+    own, dave's runs open no file that alice's derived. The nodes below would
+    read a result whose rows name one, so his run computes it. The same node
+    whose result names no such file is answered with it."""
+    _each_account_runs_as_its_own(monkeypatch)
+    body = "# derive\nreturn 1" if derives else "return 1"
+    project_id = _alices(client, people, [_node("a", body)])
+    made = _outputs(_run(client, people.tokens["alice"], project_id))["a"]
+    posted = "".join(f"    {line}\n" for line in f"# node a\n{body}".split("\n"))
+
+    his = _post(client, people.tokens["dave"], project_id, reuse=True, code=posted)
+
+    if derives:
+        assert sandbox.sent() == ["a", "a"] and not his.get("reused"), his
+        assert his["output"]["path"] != made
+    else:
+        assert sandbox.sent() == ["a"] and his.get("reused"), his
+        assert his["output"]["path"] == made
 
 
 def test_a_run_by_the_link_computes_a_node_whose_input_holds_its_value(client, people, sandbox):

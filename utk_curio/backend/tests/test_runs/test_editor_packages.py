@@ -13,7 +13,8 @@ never invited.
 A run of bob's on alice's dataflow, a play, a run on the server or one an
 agent makes, runs the package node with the modules of alice's copy and the
 model with her weights, as her own run does. Rasterization and the second model stay
-hers: bob's runs get neither. erin's and carol's runs get nothing of her store.
+hers: bob's runs get neither. erin's and carol's runs get nothing of her store,
+and the package node does not run for them (``test_link_package_nodes.py``).
 The agents bob drives hold the skills of the dataflow's packages. Nothing is
 added to bob's store, and he cannot publish, export or remove her package.
 
@@ -201,15 +202,16 @@ def sandbox(monkeypatch):
     return state
 
 
-def _play(client, flow, sandbox, who: str, node_id: str) -> dict:
+def _play(client, flow, sandbox, who: str, node_id: str) -> dict | None:
     """*who*'s play of the node *node_id* of alice's dataflow: what it sent the
-    sandbox."""
+    sandbox, None when it sent nothing."""
+    before = len(sandbox.sent)
     resp = client.post("/processPythonCode", json={
         "code": _code(node_id), "nodeType": NODES[node_id][0], "dataflowId": flow.pid,
         "input": {"path": "", "dataType": "str"}, "saveOutputDataset": False,
     }, headers=_auth(flow.tokens[who]))
     assert resp.status_code == 200, resp.get_data(as_text=True)
-    return sandbox.sent[-1]
+    return sandbox.sent[-1] if len(sandbox.sent) > before else None
 
 
 def _server_run(client, flow, sandbox, who: str, *node_ids: str) -> dict:
@@ -275,12 +277,13 @@ def test_her_package_node_imports_her_copys_modules_for_her_and_the_editor_she_i
     """A play of the node of alice's package, which her dataflow's lockfile
     names, imports the module her copy ships, for alice and for bob, whose
     store does not hold the package. erin, whom she took off her editors, and
-    carol, never invited, get nothing of her store, as before."""
-    handed = {who: _play(client, flow, sandbox, who, "helpers").get("package_modules")
-              for who in ("alice", "bob", "erin", "carol")}
+    carol, never invited, get nothing of her store: their play of it sends the
+    sandbox nothing."""
+    played = {who: _play(client, flow, sandbox, who, "helpers") for who in ("alice", "bob", "erin", "carol")}
 
     hers = {"root": _sources(flow.key, TOOLS_DIR), "names": ["flood_helpers"]}
-    assert handed == {"alice": hers, "bob": hers, "erin": None, "carol": None}
+    assert {who: played[who].get("package_modules") for who in ("alice", "bob")} == {"alice": hers, "bob": hers}
+    assert (played["erin"], played["carol"]) == (None, None)
 
 
 def test_the_model_her_dataflow_uses_runs_from_her_store_for_her_and_the_editor_she_invited_only(
@@ -556,10 +559,10 @@ def test_an_editors_runs_of_her_dataflow_name_her_node_libraries_after_his_own(c
     """Under fork isolation each account's node libraries, a package's Python
     dependencies among them, are a folder of its own. bob's play and his run
     on the server of alice's dataflow name hers, for the sandbox to read after
-    his own (``library_keys``). alice's runs, erin's and carol's name no one
-    else's, as before."""
-    named = {who: _play(client, flow, sandbox, who, "helpers").get("library_keys")
-             for who in ("alice", "bob", "erin", "carol")}
+    his own (``library_keys``). alice's runs name no one else's, nor do
+    erin's and carol's, of a node of Curio's own."""
+    plays = (("alice", "helpers"), ("bob", "helpers"), ("erin", "flood"), ("carol", "flood"))
+    named = {who: _play(client, flow, sandbox, who, node_id).get("library_keys") for who, node_id in plays}
     assert named == {"alice": None, "bob": [flow.key], "erin": None, "carol": None}
 
     sandbox.bodies.clear()
