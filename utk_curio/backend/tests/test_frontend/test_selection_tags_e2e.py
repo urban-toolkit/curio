@@ -462,9 +462,11 @@ def test_a_brush_reaches_a_python_node_through_a_selection_tag(
     _wait_for_tag_state(page, COUNTER_ID, "picked", "Nothing selected", "After the reopen and the chart's redraw")
     # That run may have started from the ids saved before the chart was drawn:
     # the emptied tag made the counting node stale, so running the node below
-    # runs it again, now with no ids.
-    play_node(page, READER_ID)
+    # takes the counting node's result with no ids. Both may have run so
+    # already, so each is told to run its code again, which prints.
+    play_node(page, READER_ID, again=True)
     _wait_for_output(page, READER_ID, "<<R 0>>", "After the reopen, below the counting node")
+    play_node(page, COUNTER_ID, again=True)
     _wait_for_output(page, COUNTER_ID, "<<N 0 []>>", "After the reopen, in the counting node")
     save_dataflow(page)
     reopened = api_json(f"{current_server}/api/projects/{project_id}", session["token"])["spec"]

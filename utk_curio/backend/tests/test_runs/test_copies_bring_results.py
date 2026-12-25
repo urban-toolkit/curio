@@ -276,7 +276,7 @@ def test_a_copy_whose_nodes_save_their_outputs_uses_them_and_saves_none_twice(st
     copy_id = _copy(client, people, project_id, by, outputs=[
         {"node_id": node, "filename": name, "data_type": "dataframe"} for node, name in made.items()
     ])
-    store = _folder(getattr(people, by), "any").parent
+    store = _folder(getattr(people, by), "computed.any").parent
 
     def saved() -> set:
         return {folder.name for folder in store.iterdir() if folder.name.startswith("computed.")}

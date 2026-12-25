@@ -584,8 +584,9 @@ def _run_thread(
     # an editor's, kept an output of its node under its key. The nodes a run is
     # asked to compute again do not.
     maker = kept.MADE_BY_OWNER if records_outputs else kept.account_private(user_id)
-    asked = {plan.target_node_id, *plan.target_node_ids} - {None}
-    computes = (asked or set(plan.steps)) if fresh else set()
+    computes: set = set()
+    if fresh:
+        computes = ({plan.target_node_id, *plan.target_node_ids} - {None}) or set(plan.steps)
     reuse_packages: dict = {}
     # What each step's run read, by the output it made (step 5.11): a step
     # reads what the steps before it made, which an editor's run journals

@@ -51,6 +51,7 @@ from .utils import (
     frame_nodes,
     node_execution_timeout_ms,
     node_locator,
+    play_node,
     read_node_output_text,
     require_owner_view,
     run_all_and_wait,
@@ -151,14 +152,11 @@ def _run_this_node(page, node_id: str, *, again: bool = False) -> None:
     """Press Run this node on *node_id*, with Shift held when *again*, wait
     for the run it started, on the server or in the page, to end, and check the
     node ended Done. A node that uses its stored result may show no run."""
-    wait_for_run_guard_released(page, timeout_ms=60000)
-    play = node_locator(page, node_id).locator("svg.fa-circle-play")
-    play.wait_for(state="visible", timeout=10000)
     with page.expect_response(
         lambda reply: reply.request.method == "POST" and reply.url.endswith(("/runs", "/processPythonCode")),
         timeout=node_execution_timeout_ms(NODE_TYPE),
     ) as started:
-        play.dispatch_event("click", {"shiftKey": again})
+        play_node(page, node_id, again=again)
     assert started.value.ok, f"the run of {node_id} was refused: {started.value.status}"
     wait_for_run_guard_released(page, timeout_ms=node_execution_timeout_ms(NODE_TYPE))
     wait_for_node_done(page, node_id, node_type=NODE_TYPE, timeout_ms=60000)
