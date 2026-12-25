@@ -1,4 +1,4 @@
-"""A dataflow's declared package dependencies on load: which are not ready (missing from the store, a declared library gone, or installed-but-unimportable), and installing them into the store — libraries follow the package. And the packages a copy of another account's dataflow brings.
+"""A dataflow's declared package dependencies on load: which are not ready (missing from the store, a declared library gone, or installed-but-unimportable), and installing them into the store, their libraries with them. And the packages a copy of another account's dataflow brings.
 
 Application layer of the packages package (memo dev/143, B2-b): lifted out of ``routes.py`` so handlers
 parse, call and serialize and carry no rules; every function keeps its body.
