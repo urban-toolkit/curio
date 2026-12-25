@@ -43,7 +43,8 @@ dataflow's link among them.
 - a reused step counts no node run and adds no runtime journal entry;
 - the key a step looks up is the key its run kept, for a node that reads a
   dataset, a layer group or a collection, a JavaScript node and an Autark
-  node that only loads data;
+  node that only loads data; a collection's loader runs again once files of it
+  are downloaded;
 - ``/processPythonCode`` with ``reuseKept`` runs a node once and answers the
   second request, the owner's or an editor's, from what it kept; without it,
   it runs twice; with it, a
@@ -53,7 +54,8 @@ dataflow's link among them.
 - the same request of someone who only has the link is answered from what the
   owner's or an editor's runs kept for whoever opens the dataflow, never from
   what a saved key or a dashboard visitor's run made, and changes nothing of
-  which result the dataflow opens with;
+  which result the dataflow opens with; one that computes reads the shared
+  catalog as any run of theirs does;
 - an input that holds its value itself, as a Data Pool of several sources
   hands its layers on, keys none of it: a request with ``reuseKept`` runs
   its node again when the value changes, and a run on the server answers no
@@ -977,6 +979,30 @@ def test_the_key_a_step_looks_up_is_the_key_its_run_kept(client, user_and_token,
     assert _reused(second)["step"] is not None
 
 
+@pytest.mark.parametrize("asked", [{}, {"target": "step"}], ids=["run-all", "run-this-node"])
+def test_a_loader_computes_again_once_its_collections_files_are_downloaded(
+    client, user_and_token, sandbox, tmp_path, monkeypatch, asked,
+):
+    """Its rows named none of them until then. A file still on its way, or a
+    second run after the download, changes nothing."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+
+    user, token = user_and_token
+    node, _ = _a_collection(client, token, tmp_path, monkeypatch)
+    project_id = _create(client, token, [node])
+    _run(client, token, project_id)
+    coming = media_dirs.media_work_root(str(user.id)) / "objects" / SURVEY / "photo.jpg.part"
+    coming.parent.mkdir(parents=True, exist_ok=True)
+    coming.write_bytes(b"half a photo")
+    _run(client, token, project_id, **asked)
+    assert sandbox.sent() == ["step"]
+
+    coming.rename(coming.with_suffix(""))
+    for _again in range(2):
+        _run(client, token, project_id, **asked)
+        assert sandbox.sent() == ["step", "step"], "the loader's rows do not name the files downloaded since"
+
+
 # ---------------------------------------------------------------------------
 # A request of a run in the browser
 # ---------------------------------------------------------------------------
@@ -1023,18 +1049,21 @@ def _last_used(project_id) -> dict:
     return {entry.output_path: entry.used_at for entry in _kept(project_id)}
 
 
-@pytest.mark.parametrize("ran_by", ["alice", "bob"], ids=["the-owners", "an-editors"])
-def test_someone_who_only_has_the_link_uses_the_dataflows_result(client, people, sandbox, counted, ran_by):
+@pytest.mark.parametrize("ran_by, saves", [("alice", False), ("bob", False), ("alice", True)],
+                         ids=["the-owners", "an-editors", "the-owners-of-a-node-that-saves"])
+def test_someone_who_only_has_the_link_uses_the_dataflows_result(client, people, sandbox, counted, ran_by, saves):
     """What the page shows them is what their runs use. Their run leaves it as
-    it was found, so it never decides what the dataflow opens with."""
+    it was found, so it never decides what the dataflow opens with, and saves
+    nothing in their Data Catalog, as before."""
     project_id = _alices(client, people, [_node("a", "return 1")])
     made = _outputs(_run(client, people.tokens[ran_by], project_id))["a"]
     before = _last_used(project_id)
 
-    shown = _post(client, people.tokens["dave"], project_id, reuse=True)
+    shown = _post(client, people.tokens["dave"], project_id, reuse=True, save=saves)
 
     assert sandbox.sent() == ["a"], "a run by its link computed a node nothing changed"
     assert shown["output"]["path"] == made and (shown.get("reused") or {}).get("madeAt"), shown
+    assert shown["installedDataset"] is None, shown
     assert counted.count("node.python") == 1, counted
     assert _last_used(project_id) == before, "their run changed which result the dataflow keeps as its last"
 
@@ -1059,6 +1088,26 @@ def test_a_run_by_the_link_computes_what_changed_since_the_dataflow_last_ran(cli
     assert _last_used(project_id) == before and _open(client, alice, project_id) == {"a": last}
 
 
+@pytest.mark.parametrize("call, dataset_id, sent_in", [
+    ("curio_load_data", "data.cityofchicago.neighborhoods", "dataset_paths"),
+    ("curio_load_collection", SURVEY, "collections"),
+], ids=["a-dataset", "a-collection"])
+def test_a_run_by_the_link_reads_what_the_shared_catalog_holds(
+    client, people, sandbox, monkeypatch, call, dataset_id, sent_in,
+):
+    """dave's account holds no copy of it, and nobody ran the node: his run
+    reads it as one on a dataflow of his own does."""
+    from utk_curio.backend.app.discovery.infrastructure import storage as discovery_storage
+
+    monkeypatch.setenv(discovery_storage.ENV_ROOT, str(REPO / "discovery"))
+    project_id = _alices(client, people, [_node("a", f'return {call}("{dataset_id}")')])
+
+    _post(client, people.tokens["dave"], project_id, reuse=True,
+          code=f'    # node a\n    return {call}("{dataset_id}")\n')
+
+    assert set(sandbox.bodies["a"][sent_in]) == {dataset_id}
+
+
 @pytest.mark.parametrize("not_theirs", [
     {"private_to": "owner"}, {"private_to": "account:1"}, {"made_by": "viewer"}, {"node_id": "b"},
 ], ids=["made-with-the-owners-key", "made-with-an-editors-key", "a-dashboard-visitors", "another-nodes"])
@@ -1077,11 +1126,8 @@ def test_a_run_by_the_link_never_gets_a_result_the_page_does_not_show_them(clien
     assert sandbox.sent() == ["a", "a"] and not shown.get("reused"), shown
 
 
-def test_a_run_by_the_link_computes_a_node_whose_input_holds_its_value_or_whose_output_it_saves(
-    client, people, sandbox,
-):
-    """guard: a key holds only the names an input reads, and a node whose
-    output is saved to dave's own Data Catalog makes it there."""
+def test_a_run_by_the_link_computes_a_node_whose_input_holds_its_value(client, people, sandbox):
+    """guard: a key holds only the names an input reads."""
     from utk_curio.backend.app.runs import kept
 
     alice, dave = people.tokens["alice"], people.tokens["dave"]
@@ -1092,10 +1138,7 @@ def test_a_run_by_the_link_computes_a_node_whose_input_holds_its_value_or_whose_
         _post(client, alice, project_id, reuse=False, code=code, input_ref=_holding(1))
     assert [entry.node_id for entry in _kept(project_id)] == ["a"]
     assert not _post(client, dave, project_id, reuse=True, code=code, input_ref=_holding(2)).get("reused")
-
-    _post(client, alice, project_id, reuse=False)
-    assert not _post(client, dave, project_id, reuse=True, save=True).get("reused")
-    assert sandbox.sent() == ["a"] * 4
+    assert sandbox.sent() == ["a", "a"]
 
 
 def test_a_request_without_the_flag_runs_its_node_every_time(client, user_and_token, sandbox):

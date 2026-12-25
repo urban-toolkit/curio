@@ -288,6 +288,8 @@ def _run(args):
                     continue
                 told.add(step["nodeId"])
                 outcome = OUTCOMES.get(step["status"]) or step["skipReason"] or step["status"]
+                if step.get("reusedMadeAt"):
+                    outcome += f", with the stored result of {step['reusedMadeAt']}"
                 said = filter(None, (f"{step['label']}: {outcome}", step["stdoutTail"], step["stderrTail"]))
                 print("\n".join(said).rstrip().replace("\n", "\n  "), flush=True)
             if run["status"] not in ("queued", "running"):

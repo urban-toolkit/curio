@@ -44,8 +44,12 @@ describe("the run controls", () => {
     fireEvent.click(play(container)!);
     expect(p.onPlay).toHaveBeenLastCalledWith(false);
 
-    // Held back, or a Shift+click would select the page's text up to it.
+    // Held back, or a Shift+click would select the page's text up to it. The
+    // field someone typed in lets go all the same, which writes its value.
+    const { getByRole } = render(<input />);
+    getByRole("textbox").focus();
     expect(fireEvent.mouseDown(play(container)!, { shiftKey: true })).toBe(false);
+    expect(getByRole("textbox")).not.toHaveFocus();
     fireEvent.click(play(container)!, { shiftKey: true });
 
     expect(p.onPlay).toHaveBeenLastCalledWith(true);

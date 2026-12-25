@@ -63,6 +63,7 @@ last, and removes the map tiles the runs fetched that long ago
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -255,7 +256,9 @@ def _file_identity(path: str) -> list:
 
 def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = None) -> dict:
     """``{dataset id: identity}`` of the datasets *code* reads: re-importing a
-    dataset under the same id changes its identity. *paths* are those a run
+    dataset under the same id changes its identity, and so does a download of
+    a collection's files (:func:`_downloaded`), whose rows then name them.
+    *paths* are those a run
     resolved (``node_exec.resolve_dataset_paths``), which its output is kept
     by. Without them, as a lookup asks, each is *user*'s, or that of the member
     of the dataflow who has it (``node_exec.resolve_members_datasets``)."""
@@ -270,7 +273,25 @@ def datasets_read(code: str, project_id: str, user, *, paths: Optional[dict] = N
         # progress is told when that is over (``left_out_files.downloading``).
         with left_out_files.downloading():
             paths = node_exec.resolve_members_datasets(ids, project_id, user, {})
-    return {dataset_id: _file_identity(str(path)) for dataset_id, path in sorted(paths.items())}
+    owner = _media_owner(project_id) if project_id and paths else None
+    return {
+        dataset_id: [*_file_identity(str(path)), *_downloaded(dataset_id, owner)]
+        for dataset_id, path in sorted(paths.items())
+    }
+
+
+def _downloaded(dataset_id: str, user_key: Optional[str]) -> list:
+    """How many files of the collection *dataset_id* the media folder of
+    *user_key* holds, and their bytes: the dataflow's owner's, as the rest of
+    a step's key, so whoever runs it looks up one key. Empty for none, as for
+    any other dataset."""
+    from utk_curio.backend.app.discovery.application import cache_collection
+
+    count = 0
+    if user_key:
+        with contextlib.suppress(cache_collection.FolderBeingHandedOver):
+            count, size = cache_collection.cached_count(user_key, dataset_id)
+    return [count, size] if count else []
 
 
 def input_identity(raw) -> dict:

@@ -73,7 +73,13 @@ export function NodeRunControls({
                     flexShrink: 0,
                 }}
                 // A Shift+click also selects the page's text up to the pointer.
-                onMouseDown={(event) => { if (event.shiftKey) event.preventDefault(); }}
+                // Held back, it leaves a field the focus, and with it a value
+                // the node has not taken yet: the field lets go here.
+                onMouseDown={(event) => {
+                    if (!event.shiftKey) return;
+                    event.preventDefault();
+                    (document.activeElement as HTMLElement | null)?.blur();
+                }}
                 onClick={(event) => onPlay(event.shiftKey)}
             />
         );

@@ -102,14 +102,17 @@ export function useCode(): IUseCode {
 
             const restored = restoredOutputs?.[node.id];
             if (restored !== undefined) {
-                // The same content a run shows (CodeEditor), and the source
-                // playNodesUpTo compares against to tell a valid result.
-                nodeMeta.output = { code: "success", content: restoredLine(restored) };
-                nodeMeta.executedCode = runKeyOf(node.content, nodeMeta.widgets, nodeMeta.selections);
-                // One something changed since is shown too, and a play runs its node again.
-                if (options?.outOfDate?.has(node.id)) {
-                    nodeMeta.output.runKey = nodeMeta.executedCode = OUT_OF_DATE;
-                }
+                // The source playNodesUpTo compares against to tell a valid
+                // result. One something changed since is shown too, and a play
+                // runs its node again.
+                nodeMeta.executedCode = options?.outOfDate?.has(node.id)
+                    ? OUT_OF_DATE
+                    : runKeyOf(node.content, nodeMeta.widgets, nodeMeta.selections);
+                // The same content a run shows (CodeEditor), with that source,
+                // so a run that is refused puts it back as it was.
+                nodeMeta.output = {
+                    code: "success", content: restoredLine(restored), runKey: nodeMeta.executedCode,
+                };
             }
             // A map that only draws its input makes no result of its own.
             if (opensWithResults) nodeMeta.opensWith = autkOnlyDrawsItsInputString(node.content) ? "" : restored ?? "";

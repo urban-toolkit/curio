@@ -2848,7 +2848,7 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
         thumbnail_accent=src.thumbnail_accent or "peach",
     )
     created = save_project(user, create_data, history_from=(ukey, project_id))
-    not_copied = [created.files_not_copied]
+    not_copied = [created.files_not_copied, *_bring_what_it_lists(ukey, project_id, created.id)]
     copied: List[OutputRef] = []
     try:
         copied = _copy_saved_outputs(ukey, project_id, target_key=ukey, target_id=created.id, target_name=new_name)
@@ -2867,8 +2867,11 @@ def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
     (``editor_requests.copy_for_a_copy``), and the shared catalog's. Before
     the copy gets its results, whose keys hold the packages of the account and
     the file of each dataset. Best effort, as the copy is made by then: the
-    words of each dataset whose files could not be copied. A copy the owner
-    made lists what the account has already."""
+    words of each dataset whose files could not be copied, or that the account
+    has in another version. A copy the owner made lists what the account has
+    already. Either copy first gets its record of what its owner put in it
+    (``owner_uses.copied``)."""
+    from utk_curio.backend.app.collaboration import owner_uses
     from utk_curio.backend.app.datasets.application.editor_requests import copy_for_a_copy
     from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
     from utk_curio.backend.app.datasets.repositories.installed import listed_by_the_owner
@@ -2878,6 +2881,10 @@ def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
 
     source = db.session.get(Project, source_id)
     owner_key = _owner_user_dir_key(source) if source is not None else ukey
+    try:
+        owner_uses.copied(ukey, copy_id, owner_key, source_id)
+    except Exception:  # noqa: BLE001 - it is then recorded as a dataflow made anew is
+        logger.exception("What the owner of %s put in it could not be recorded on its copy %s", source_id, copy_id)
     if owner_key == ukey:
         return []
     refused: List[str] = []
@@ -2890,7 +2897,7 @@ def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
         listed = listed_by_the_owner(owner_key, source_id) & listed_by_the_owner(owner_key, source_id, spec=spec)
         for dataset_id in sorted(listed):
             try:
-                copy_for_a_copy(owner_key, ukey, dataset_id)
+                refused += filter(None, [copy_for_a_copy(owner_key, ukey, dataset_id)])
             except FilesNotCopied as error:
                 logger.warning("The dataset %s of %s could not be copied", dataset_id, source_id, exc_info=True)
                 refused.append(str(error))
@@ -2920,11 +2927,16 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
         if source is None:
             return refused
         members, name = kept.members_keys(source_id), source.name
+        left: list = []
 
         def bring(runs) -> bool:
+            # A result names the folders of those it was made from too.
+            if any(each <= runs for each in left):
+                return False
             try:
                 carry.bring(members, ukey, [], name=name, runs=runs)
             except carry.FilesNotCopied as error:
+                left.append(runs)
                 refused.append(str(error))
                 return False
             return True

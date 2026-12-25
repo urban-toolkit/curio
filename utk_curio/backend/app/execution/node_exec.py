@@ -447,6 +447,17 @@ def _reader_on(user, dataflow_id: str | None, *, keeps: bool = False) -> str | N
     return kept.reader_of(user, project)
 
 
+def _only_by_its_link(user, dataflow_id: str | None) -> bool:
+    """Whether *user* reads the dataflow *dataflow_id* by its link alone,
+    being neither its owner nor an editor she invited (:func:`_reader_on`).
+    False where that cannot be asked."""
+    try:
+        return _reader_on(user, dataflow_id) is not None and _reader_on(user, dataflow_id, keeps=True) is None
+    except Exception as e:  # noqa: BLE001 - a run never fails on this lookup
+        print(f"[node_exec] who runs on dataflow {dataflow_id} could not be told: {e.__class__.__name__}", flush=True)
+        return False
+
+
 def resolve_kept_inputs(
     user, names: list[str], dataflow_id: str | None, saved_inputs: dict, *, kept_on: str | None,
 ) -> dict:
@@ -1433,26 +1444,44 @@ def _reused(user, run: NodeRun, access: _InputAccess, *, language: str, owners=N
 
 
 def _shown_by_link(user, run: NodeRun, *, language: str) -> dict | None:
-    """:func:`_reused` for someone who only has the dataflow's link, whose own
-    runs keep nothing: the output a run of its owner's or of an editor's kept
-    of the node under the key the owner's run of it has, which whoever opens
-    the dataflow reads. It is left as it was found, so their run never decides
-    which result the dataflow opens with. None when the node must run: when
-    nothing is kept so, for an input that holds a value of its own, which no
-    key holds, and for an output saved in their own Data Catalog."""
+    """:func:`_reused` for someone who only has the dataflow's link
+    (:func:`_only_by_its_link`), whose own runs keep nothing: the output a run
+    of its owner's or of an editor's kept of the node under the key the
+    owner's run of it has, which whoever opens the dataflow reads. It is left
+    as it was found, so their run never decides which result the dataflow
+    opens with, and one that saves its output saves none here, as no run of
+    theirs on the dataflow does. None when the node must run: when nothing is
+    kept so, for an input that holds a value of its own, which no key holds,
+    and for an output that names files its run derived, which the nodes below
+    could not open (:func:`_names_files_closed_to`)."""
     from utk_curio.backend.app.runs import kept
 
     try:
-        if not run.node_id or run.save_output_dataset or kept.holds_inline(run.input):
-            return None
-        if _reader_on(user, run.dataflow_id) is None or _reader_on(user, run.dataflow_id, keeps=True) is not None:
+        if not run.node_id or kept.holds_inline(run.input):
             return None
         key, _ = _step_key_of(_dataflow_row(user, run.dataflow_id).owner, run, language=language)
         reply = kept.kept_reply(run.dataflow_id, key, node_id=run.node_id, touch=False)
-        return None if reply is None else answer_from_kept(user, run, reply, language=language)
+        if reply is None or _names_files_closed_to(user, run.dataflow_id, reply):
+            return None
+        return answer_from_kept(user, run, reply, language=language)
     except Exception as e:  # noqa: BLE001 - such a request runs its node
         print(f"[node_exec] showed no kept output of node {run.node_id}: {e.__class__.__name__}", flush=True)
         return None
+
+
+def _names_files_closed_to(user, dataflow_id: str, reply: dict) -> bool:
+    """Whether the kept output *reply* gives (``kept.kept_reply``) names files
+    a run of a member of *dataflow_id* derived, which a run of *user*, who has
+    its link alone, may not open: where each account's node code runs as a
+    system account of its own, only the dataflow's members have each other's
+    runs' folders opened to their runs (:func:`_whose_files_it_reads`)."""
+    from utk_curio.backend.app.discovery.infrastructure import media_dirs
+    from utk_curio.backend.app.runs import kept
+
+    if media_dirs.account_uid_of(exec_user_key(user)) is None:
+        return False
+    folders = kept.folders_named_by(dataflow_id, [reply["output"].get("path"), *reply["artifactIds"]])
+    return bool(media_dirs.holders(kept.members_keys(dataflow_id), folders))
 
 
 def _stopped(run: NodeRun) -> bool:
@@ -1509,12 +1538,17 @@ def _execute(user, session_token, run: NodeRun, *, language: str) -> tuple[dict,
     # runs nothing, as a dashboard viewer's step (:func:`_reused`), nor does
     # one that would store again the rows a browser made before.
     reused = None
+    by_link = _only_by_its_link(user, run.dataflow_id)
     if (run.reuse_kept or run.result_of) and kept_run is not None:
         reused = _reused(user, run, access, language=language, owners=owners)
-    elif run.reuse_kept:
+    elif run.reuse_kept and by_link:
         reused = _shown_by_link(user, run, language=language)
     if reused is not None:
         return reused, 200
+    if by_link:
+        # What it computes is theirs and of no dataflow: beside its inputs,
+        # found above, it reads what any run of theirs does.
+        run = replace(run, dataflow_id=None)
     if run.stored_as:
         # There are no rows here to store. A run that is not kept, as one below
         # a node that ran before the dataflow's first save, stored them under

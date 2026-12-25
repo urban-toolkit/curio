@@ -34,7 +34,8 @@ session, so a play or a save installs it as a run's output is installed.
   through no dataflow, each account reads its own alone;
 - where each account's node code runs as a system account of its own, a run
   of the owner's or of an editor's opens the files another's result names,
-  and one of someone who has only the link does not;
+  and one of someone who has only the link does not, so theirs makes such a
+  result anew;
 - Save a copy into another account brings the files its outputs name, those
   it saved and those its runs kept, an editor's copy and a copy by someone
   who has only the link alike; and the owner's save of an editor's result
@@ -45,6 +46,7 @@ and each test fails on its own.
 """
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import logging
@@ -165,16 +167,19 @@ def sandbox(monkeypatch, survey):
     return state
 
 
-def _play(client, sandbox, token, project_id, colour, *, save=False, node="draw"):
+def _play(client, sandbox, token, project_id, colour, *, save=False, node="draw", reuse=False):
     """A Play of Draw in *colour*, as the canvas posts one, on the dataflow
     *project_id*, or on a canvas not saved yet with none: the row it derived,
     the artifact its output is and its reply. *node* is another node with
-    Draw's code."""
+    Draw's code. With *reuse* it may use a stored result, whose row is the
+    last derived."""
     body = {
         "code": f"    # node draw\n    # colour {colour}\n    return input_0\n",
         "nodeType": CODE, "nodeId": node,
         "input": {"path": "", "dataType": "str"}, "saveOutputDataset": save,
     }
+    if reuse:
+        body["reuseKept"] = True
     if project_id:
         body["dataflowId"] = project_id
     resp = client.post("/processPythonCode", data=json.dumps(body), headers=auth_headers(token))
@@ -802,6 +807,27 @@ def test_a_members_run_is_given_the_files_of_another_members_result(
 
     folder = _kept_of(drawn.row["image_url"])
     assert did == [*(("opened", keys[who], [folder]) for who in opened), ("ran for", [keys[who] for who in named])]
+
+
+@pytest.mark.parametrize("apart", [True, False], ids=["each-account-apart", "all-accounts-as-one"])
+def test_a_run_by_the_link_draws_files_of_its_own_where_it_may_not_open_the_owners(
+    client, people, sandbox, monkeypatch, apart,
+):
+    """alice drew the red overlay, and carol, who has only the link, runs the
+    same node. Where each account's node code runs as a system account of its
+    own, the nodes below could not open alice's file in carol's runs: hers
+    draws it anew, in her own account. Elsewhere it uses alice's result."""
+    from utk_curio.backend.tests._support import folder_links
+
+    project_id = _alices(client, people)
+    with folder_links.confined(monkeypatch) if apart else contextlib.nullcontext():
+        hers = _play(client, sandbox, people.tokens["alice"], project_id, "red")
+        shown = _play(client, sandbox, people.tokens["carol"], project_id, "red", reuse=True)
+
+    assert bool(shown.reply.get("reused")) is not apart, shown.reply
+    assert (shown.artifact == hers.artifact) is not apart
+    drawn_by = people.carol if apart else people.alice
+    assert f"/users/{drawn_by.id}/" in Path(shown.row["path"]).as_posix(), shown.row["path"]
 
 
 def _what_runs_are_given(monkeypatch) -> list:

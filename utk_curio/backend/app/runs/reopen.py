@@ -306,6 +306,9 @@ def copy_results(user, project, copy_id: str, spec: dict, saved: list, *, sent=f
             outputs[node_id] = {"path": now}
             made[now] = now
     kept.keep_copies(copy_id, [(entry_id, record) for _how, entry_id, _folders, record in taken.values()])
+    # Once more: a folder *user* held for another copy alone may have gone
+    # with that one before these records named it.
+    bring(set().union(*(folders for _how, _entry_id, folders, _record in taken.values())))
 
 
 def shown_outputs(

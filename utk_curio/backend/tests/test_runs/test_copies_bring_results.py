@@ -20,6 +20,7 @@ unless a test invites them to edit it.
 """
 from __future__ import annotations
 
+import errno
 import io
 import json
 import time
@@ -69,12 +70,12 @@ COPIES = pytest.mark.parametrize("by", ["alice", "bob"], ids=["duplicate", "anot
 IN_BLUE = "# drawn in blue now\nreturn input_0"
 
 
-def _copy(client, people, project_id, by, *, shown=None, outputs=(), naming=()) -> str:
+def _copy(client, people, project_id, by, *, shown=None, outputs=(), naming=(), told=None) -> str:
     """The copy *by* makes of *project_id*: alice's Duplicate, or the Save a
     copy of a tab open on its link, which sends the dataflow as the tab holds
     it, *shown* its nodes and edges when *by* changed them there, *naming*
     the datasets the tab adds to those it lists, and the outputs of the nodes
-    that save theirs."""
+    that save theirs. *told*, a list, takes what the answer says did not come."""
     token = people.tokens[by]
     if by == "alice":
         made = client.post(f"/api/projects/{project_id}/duplicate", headers=auth_headers(token))
@@ -87,6 +88,8 @@ def _copy(client, people, project_id, by, *, shown=None, outputs=(), naming=()) 
             "name": "Reopen (copy)", "spec": spec, "outputs": list(outputs), "copy_of": project_id,
         }), headers=auth_headers(token))
     assert made.status_code == 201, made.get_data(as_text=True)
+    if told is not None:
+        told.append(made.get_json().get("files_not_copied"))
     return made.get_json()["id"]
 
 
@@ -314,10 +317,41 @@ def test_a_copy_brings_each_dataset_its_original_lists(client, people, sandbox):
     assert read.is_relative_to(his) and read.read_bytes() == TREES
 
 
-def test_a_dataset_its_original_does_not_list_does_not_come(client, people, sandbox):
+@pytest.mark.parametrize("rows_differ", [True, False], ids=["other-rows", "the-same-rows"])
+def test_a_dataset_the_copier_has_already_stays_and_the_copy_says_when_it_is_another_version(
+    client, people, sandbox, rows_differ,
+):
+    """bob's first copy brought it, and his first copy goes on loading it.
+    alice wrote it again since: his second copy shows her result all the
+    same."""
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+
+    alice, bob = people.tokens["alice"], people.tokens["bob"]
+    trees = _import(client, alice, "trees.csv")
+    project_id = _create(client, alice, [_node("load", content=_loading(trees))])
+    _listed(client, alice, project_id, trees)
+    _copy(client, people, project_id, "bob")
+    hers, his = _folder(people.alice, trees), _folder(people.bob, trees)
+    rows, name = load_dataset_manifest(hers).data_file, load_dataset_manifest(hers).name
+    (hers / rows).write_bytes(TREES + b"3,ash\n" if rows_differ else TREES)
+    manifest = json.loads((hers / "manifest.json").read_text("utf-8"))
+    (hers / "manifest.json").write_text(json.dumps({**manifest, "updatedAt": "2027-01-01T00:00:00Z"}), "utf-8")
+    made, told = _outputs(_run(client, alice, project_id)), []
+
+    copy_id = _copy(client, people, project_id, "bob", told=told)
+
+    said = f"Your account already has another version of {name}, and the copy loads that one."
+    assert told == [said if rows_differ else None]
+    assert (his / rows).read_bytes() == TREES
+    assert _opens(client, bob, copy_id) == (made, [])
+
+
+@pytest.mark.parametrize("of_her_duplicate", [False, True], ids=["a-copy-of-it", "a-copy-of-its-owners-duplicate"])
+def test_a_dataset_its_original_does_not_list_does_not_come(client, people, sandbox, of_her_duplicate):
     """Three datasets of alice's, each named in the copy bob saves: one an
     editor's tab wrote into her dataflow, one that tab took out, which she
-    had added, and one bob's own tab names."""
+    had added, and one bob's own tab names. Her Duplicate lists none of them
+    either."""
     from utk_curio.backend.app.collaboration import dataflow_docs
     from utk_curio.backend.app.projects import access
 
@@ -330,6 +364,8 @@ def test_a_dataset_its_original_does_not_list_does_not_come(client, people, sand
         str(people.alice.id), project_id, dataflow_docs.person(str(people.dave.id), "edit"),
     ) as spec:
         spec["dataflow"]["datasets"] = [_ref(written)]
+    if of_her_duplicate:
+        project_id = _copy(client, people, project_id, "alice")
 
     copy_id = _copy(client, people, project_id, "bob", naming=[_ref(taken_out), _ref(named)])
 
@@ -529,6 +565,49 @@ def test_a_result_that_goes_while_the_copy_is_made_does_not_come(client, people,
     _run(client, alice, copy_id)
     assert sandbox.sent() == [*CHAIN, "draw", "read"], sandbox.sent()
     assert _open(client, alice, copy_id)["load"] == made["load"]
+
+
+def test_the_files_of_a_result_that_do_not_fit_are_copied_once(client, people, sandbox, monkeypatch):
+    """read hands on the rows of draw, so its result names draw's files too:
+    neither comes, the copy says so once, and load's does."""
+    from utk_curio.backend.app.datasets.install import carry
+    from utk_curio.backend.app.runs import kept
+
+    project_id, made = _ran(client, people)
+    [draws] = [kept.folders_of(entry) for entry in _kept(project_id) if entry.node_id == "draw"]
+    bring, tried, told = carry.bring, [], []
+
+    def with_no_room_for_draws(*args, runs=(), name, **kwargs):
+        if draws <= set(runs):
+            tried.append(runs)
+            raise carry.FilesNotCopied(name, OSError(errno.ENOSPC, "full"))
+        bring(*args, runs=runs, name=name, **kwargs)
+
+    monkeypatch.setattr(carry, "bring", with_no_room_for_draws)
+    copy_id = _copy(client, people, project_id, "bob", told=told)
+
+    assert len(tried) == 1 and told[0] and told[0].count("could not be copied") == 1, (tried, told)
+    assert _open(client, people.tokens["bob"], copy_id) == {"load": made["load"]}
+
+
+def test_files_bobs_first_copy_held_come_again_when_it_goes_while_his_second_is_made(
+    client, people, sandbox, monkeypatch,
+):
+    from utk_curio.backend.app.runs import kept
+
+    project_id, _made = _ran(client, people)
+    first = _copy(client, people, project_id, "bob")
+    keep = kept.keep_copies
+
+    def once_the_first_went(*args):
+        kept.forget_dataflows([first])
+        assert _holders() == {str(people.alice.id)}
+        keep(*args)
+
+    monkeypatch.setattr(kept, "keep_copies", once_the_first_went)
+    _copy(client, people, project_id, "bob")
+
+    assert _holders() == {str(people.alice.id), str(people.bob.id)}
 
 
 # ---------------------------------------------------------------------------

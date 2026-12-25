@@ -33,6 +33,7 @@ Apply copies one (:func:`copy_for_a_copy`).
 
 from __future__ import annotations
 
+import filecmp
 import functools
 import logging
 import os
@@ -58,6 +59,9 @@ ITEMS = "datasets"
 #: What the owner is told who asks herself.
 OWNERS_OWN = "You own this dataflow: add the dataset to it with Add to project."
 NOT_FOUND = "Dataset not found"
+#: What a copy of a dataflow says of a dataset it lists that the account holds
+#: already, with other rows (:func:`copy_for_a_copy`).
+OTHER_VERSION = "Your account already has another version of {name}, and the copy loads that one."
 #: An editor's pick on a Dataset Finder's card may ask her for a dataset of
 #: her own (``projects/editor_requests.ask``'s ``owners_own``).
 ASKS_FOR_THE_OWNERS_OWN = True
@@ -283,25 +287,44 @@ def apply(flow, request: dict[str, Any]) -> dict[str, Any]:
                                  "name": request.get("datasetName") or item.get("title")}}
 
 
-def copy_for_a_copy(from_key: str, to_key: str, dataset_id: str) -> None:
+def copy_for_a_copy(from_key: str, to_key: str, dataset_id: str) -> str | None:
     """Copy the dataset *dataset_id*, which a dataflow of the account
     *from_key* lists, into the store of *to_key*, whose copy of that dataflow
     lists it too (``projects/services._bring_what_it_lists``), as an Apply
     copies one (:func:`_copy_dataset`). One the shared catalog holds is every
-    account's, and its cached files come. Raises ``carry.FilesNotCopied``,
-    whose words name the dataset and say why, where it cannot."""
+    account's, and its cached files come. One the account holds already stays
+    as it is, since its other dataflows load it: returns the words that say so
+    where the two are not the same. Raises ``carry.FilesNotCopied``, whose
+    words name the dataset and say why, where it cannot copy it."""
     from utk_curio.backend.app.datasets.install import carry
 
     folders, collection = _own_folders(from_key, dataset_id)
     name = (folders[0].title if folders else None) or dataset_id
+    dir_names = [row.dir_name for row in folders]
     try:
-        _copy_dataset(
-            from_key, to_key, dataset_id, [row.dir_name for row in folders], name=name, collection=collection,
-        )
+        other = not collection and any(_holds_another(from_key, to_key, dir_name) for dir_name in dir_names)
+        _copy_dataset(from_key, to_key, dataset_id, dir_names, name=name, collection=collection)
     except carry.FilesNotCopied:
         raise
     except Exception as error:
         raise carry.FilesNotCopied(name, error) from error
+    return OTHER_VERSION.format(name=name) if other else None
+
+
+def _holds_another(from_key: str, to_key: str, dir_name: str) -> bool:
+    """Whether the store *to_key* holds the dataset folder *dir_name* with
+    other files than the store *from_key* does, by when each was last written
+    and, where that differs, by what the files hold."""
+    from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest
+    from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
+
+    theirs, own = dataset_dir(from_key, dir_name), dataset_dir(to_key, dir_name)
+    if not (own / "manifest.json").is_file():
+        return False
+    if load_dataset_manifest(own).updated_at == load_dataset_manifest(theirs).updated_at:
+        return False
+    files = [str(path.relative_to(theirs)) for path in (theirs / "data").rglob("*") if path.is_file()]
+    return bool(sum(filecmp.cmpfiles(theirs, own, files, shallow=False)[1:], []))
 
 
 def _copy_dataset(

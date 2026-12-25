@@ -341,7 +341,8 @@ def test_an_input_the_rule_cannot_look_into_is_left_as_it_came(tmp_path):
         deep = deep.pop()
 
 
-def test_only_the_files_a_mosaic_reads_of_another_account_move(tmp_path):
+@pytest.mark.parametrize("name", ["in_0.vrt", "00_raster.tif"], ids=["as-it-was-made", "a-part-of-a-saved-output"])
+def test_only_the_files_a_mosaic_reads_of_another_account_move(tmp_path, name):
     """In a copy beside the staged file, which stays as it is."""
     from utk_curio.sandbox.util.own_files import own_raster, staged_as
 
@@ -351,7 +352,7 @@ def test_only_the_files_a_mosaic_reads_of_another_account_move(tmp_path):
         '<VRTDataset>\r\n<Description>{0}</Description><SourceFilename relativeToVRT="0" shared="0">{1}</SourceFilename>'
         "<SourceFilename>{2}</SourceFilename>\u00e9</VRTDataset>"
     )
-    staged = tmp_path / "in_0.vrt"
+    staged = tmp_path / name
     staged.write_bytes(text.format(escape(theirs), escape(theirs), escape(alone)).encode("utf-8"))
     before = staged.read_bytes()
 
@@ -362,5 +363,7 @@ def test_only_the_files_a_mosaic_reads_of_another_account_move(tmp_path):
     assert copy != str(staged) and staged_as(copy) == str(staged) == staged_as(str(staged))
     for accounts in (["7"], ["9"], ["8", "7"], []):
         assert own_raster(str(staged), accounts, str(tmp_path)) == str(staged)
-    geotiff = str(tmp_path / "in_0.tif")
-    assert own_raster(geotiff, ["8"], str(tmp_path)) == geotiff
+    geotiff = tmp_path / "in_1.tif"
+    geotiff.write_bytes(b"II*\0" + staged.read_bytes())
+    for raster in (geotiff, tmp_path / "missing.tif"):
+        assert own_raster(str(raster), ["8"], str(tmp_path)) == str(raster)

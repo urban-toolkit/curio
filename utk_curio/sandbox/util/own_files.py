@@ -113,12 +113,22 @@ def _own_rows(table, accounts) -> None:
         table["path"] = pd.Series(values, index=column.index, dtype=kind)
 
 
+def _is_virtual(path: str) -> bool:
+    """Whether the raster at *path* is a GDAL virtual one, by how it starts:
+    the parts of a saved output are all named ``.tif``."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read(64).lstrip().startswith(b"<VRTDataset")
+    except OSError:
+        return False  # its open says why
+
+
 def own_raster(path: str, accounts, folder: str) -> str:
     """Where a run or a read that opens the files of *accounts* opens the
     raster staged for it at *path*: there, or, for a virtual raster that reads
     files of another account which they hold, at a copy of it written in
     *folder*, which reads theirs."""
-    if not accounts or not path.lower().endswith(".vrt"):
+    if not accounts or not _is_virtual(path):
         return path
 
     def own(source):

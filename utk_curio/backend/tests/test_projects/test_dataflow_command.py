@@ -240,10 +240,12 @@ def _ran(status: str, /, **step) -> dict:
 
 @pytest.mark.parametrize("ended, code, said", [
     (_ran("succeeded", status="ok", stdoutTail="✓ 3 rows\n"), 0, "Roofs: done\n  ✓ 3 rows\n"),
+    (_ran("succeeded", status="ok", reusedMadeAt="2026-12-24T15:12:00Z"), 0,
+     "Roofs: done, with the stored result of 2026-12-24T15:12:00Z\n"),
     (_ran("failed", status="error", stderrTail="Traceback\nValueError"), 1, "Roofs: failed\n  Traceback\n  ValueError\n"),
     (_ran("succeeded", status="browser"), 3, "Roofs: ready, open the canvas to see it\n"),
     (_ran("needs_canvas", status="waiting", skipReason="Waits for the canvas."), 3, "Roofs: Waits for the canvas.\n"),
-], ids=["done", "failed", "to-see", "waiting"])
+], ids=["done", "with-its-stored-result", "failed", "to-see", "waiting"])
 def test_a_runs_exit_code_says_how_it_ended(scripted, typed, monkeypatch, ended, code, said):
     sys.stdout.reconfigure(encoding="cp1252")  # as a pipe is on Windows
     monkeypatch.setattr(dataflow, "time", SimpleNamespace(sleep=lambda seconds: None))
