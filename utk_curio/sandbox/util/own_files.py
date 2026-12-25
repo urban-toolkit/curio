@@ -62,6 +62,15 @@ def own_path(path: str, accounts) -> str:
     return path
 
 
+def for_node(inputs_json: str, user_key, library_keys=None) -> dict:
+    """What the wrapper of a JavaScript node (``util/js_wrapper.mjs``) needs to
+    do as :func:`owned` does, in the process its code runs in: the accounts of
+    its run (:func:`accounts_of`), none where *inputs_json*, what it is given,
+    names no such file, and what the path of one is."""
+    accounts = accounts_of(user_key, library_keys) if "media" in inputs_json else []
+    return {"accounts": accounts, "path": _OF_AN_ACCOUNT.pattern}
+
+
 def owned(value, accounts):
     """*value*, the inputs of a run by their names or what a dataset its code
     loads holds, with each path in it where :func:`own_path` says: a text that

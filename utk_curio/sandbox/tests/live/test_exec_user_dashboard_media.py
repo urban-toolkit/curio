@@ -249,8 +249,20 @@ print("ROW " + json.dumps(row))
 return row
 '''
 
+#: The same, in JavaScript.
+READS_JAVASCRIPT = '''const path = input_0[0].path;
+const held = require('crypto').createHash('sha256').update(require('fs').readFileSync(path)).digest('hex');
+const row = { path, sha256: held, uid: process.getuid() };
+console.log('ROW ' + JSON.stringify(row));
+return row;
+'''
 
-def test_a_run_on_a_copy_opens_the_file_that_came_with_it_as_the_system_account_of_its_owner():
+
+@pytest.mark.parametrize("route, node_type, code", [
+    ("/processPythonCode", CODE, _as_played(READS_CODE)),
+    ("/processJavaScriptCode", "curio.builtin/js-computation", READS_JAVASCRIPT),
+], ids=["python", "javascript"])
+def test_a_run_on_a_copy_opens_the_file_that_came_with_it_as_the_system_account_of_its_owner(route, node_type, code):
     owner, other = ({"Authorization": f"Bearer {_sign_up()}"} for _ in range(2))
     project_id = _dashboard(owner["Authorization"].removeprefix("Bearer "), "draw", DRAW_CODE, [_shade_widget()])
     made = _play(owner, project_id, "draw", DRAW_CODE.replace("[!! shade !!]", '"red"'))["output"]["path"]
@@ -265,8 +277,8 @@ def test_a_run_on_a_copy_opens_the_file_that_came_with_it_as_the_system_account_
     assert [(output["node_id"], output["filename"]) for output in opened] == [("draw", made)], opened
 
     def reads() -> dict:
-        return _the_row_printed(_json("POST", "/processPythonCode", {
-            "code": _as_played(READS_CODE), "nodeType": CODE, "nodeId": "reads", "dataflowId": copy_id,
+        return _the_row_printed(_json("POST", route, {
+            "code": code, "nodeType": node_type, "nodeId": "reads", "dataflowId": copy_id,
             "input": {"path": made, "dataType": "dataframe"},
         }, other))
 

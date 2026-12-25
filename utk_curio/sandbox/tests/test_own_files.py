@@ -52,6 +52,15 @@ NAMING = {
     "several values": (lambda path: (3, pd.DataFrame({"path": [path]})), "input_0[1]['path'].iloc[0]"),
 }
 
+#: A JavaScript node's code that says what its input is, and what the one file
+#: that names holds.
+JAVASCRIPT = r"""
+const given = JSON.stringify(input_0);
+console.log(given);
+console.log(require('fs').readFileSync(JSON.parse(/"[^"]*tree\.txt"/.exec(given)[0]), 'utf8'));
+return 1;
+"""
+
 
 def _in(folder, key, place) -> Path:
     """The file at *place* of the media folder of the account *key*, its
@@ -135,6 +144,40 @@ def test_a_run_opens_the_files_of_the_accounts_the_backend_names_with_its_own(fo
         "an editor of the copy": "of 8", "an editor of the original": "of 7",
         "an account that holds none": "of 7", "no account": "of 7",
     }
+
+
+def test_a_javascript_run_opens_its_own_file_where_an_input_names_another_accounts(folder):
+    """Wherever its input names it, as a Python run does, and for an editor of
+    the copy the copy's file. The rest of what it is given is as it was."""
+    from utk_curio.sandbox.app import app
+    from utk_curio.sandbox.util.parsers import save_to_duckdb
+
+    theirs, own = _held(folder, "7", WRITTEN), _held(folder, "8", WRITTEN)
+    outputs = {kind: save_to_duckdb(make(theirs), session_id="mine") for kind, (make, _path) in NAMING.items()}
+
+    def given(name, key, **body):
+        """What a run for the account *key* is given, and reads in the file
+        that names, wherever it names it."""
+        with app.test_client().post("/execJs", json={
+            "code": JAVASCRIPT, "file_path": name, "nodeType": "curio.builtin/js-computation", "dataType": "",
+            "input_slots": [0], "session_id": "mine", "save_dataset": False, "user_key": key, **body,
+        }) as response:
+            reply = json.loads(response.get_data(as_text=True))
+        assert reply["stderr"] == "", reply["stderr"]
+        return reply["stdout"]
+
+    for kind, name in outputs.items():
+        as_it_was, read = given(name, "7")
+        moved = as_it_was.replace(json.dumps(theirs), json.dumps(own))
+        assert moved != as_it_was, (kind, as_it_was)
+        assert {
+            "the original's": read, "the copy's": given(name, "8"),
+            "an editor of the copy": given(name, "9", library_keys=["8"]),
+            "an account that holds none": given(name, "9"),
+        } == {
+            "the original's": "of 7", "the copy's": [moved, "of 8"], "an editor of the copy": [moved, "of 8"],
+            "an account that holds none": [as_it_was, "of 7"],
+        }, kind
 
 
 def test_a_run_opens_its_own_file_where_a_dataset_it_loads_names_another_accounts(folder):
