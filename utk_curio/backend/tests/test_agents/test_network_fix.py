@@ -1449,8 +1449,8 @@ def test_a_hosted_guest_mends_the_network_of_their_own_copy_alone(client, db, ex
 KINDS = ["end", "crossing", "touch", "duplicate"]
 WALL = {"lines": ["b1"], "why": "ends at a wall"}
 #: What an answer ends with once its fixes landed in the node Walks.
-LANDED = ("Everyone in the dataflow sees the fixes, and the user can undo one or all of them from this chat. The maps Walks "
-          "feeds draw them already. The other nodes below it take them at its next run, or with Commit edits on it.")
+LANDED = ("Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once. The maps Walks feeds "
+          "draw them already. The other nodes below it take them at its next run, or with Commit edits on it.")
 #: Why a place stays, as the sandbox answers it and as the agent reads it.
 WHYS = [
     ({**SNAP, "why": "shared-id", "id": "a1", "count": 2},
@@ -1468,7 +1468,7 @@ WHYS = [
     ({"fix": "remove", "line": "e2", "to": "a1", "why": "cuts-off", "lines": ["h1", "h2"], "count": 1302},
      "e2, drawn twice with a1 (mending it would cut off lines that are joined to the rest now: h1, h2 and 1,300 more)"),
     ({"fix": "remove", "line": "e3", "to": "a1", "why": "removes-too-much", "percent": 35, "most": 10, "lines": 4, "mostLines": 3},
-     "e3, drawn twice with a1 (its removal would bring the agent's to 35% of the network, and the most is 10%, or 3 lines)"),
+     "e3, drawn twice with a1 (with it the agent would have removed 35% of the network, and the most is 10%, or 3 lines)"),
 ]
 
 
@@ -1521,7 +1521,9 @@ def _by_kinds(numbers, did=None, lines=8, parts=(0, 0), others=None, columns=(),
         "after": {"lines": now, "counts": {**dict.fromkeys(KINDS, 0), **(others or {}), "part": are}}}
 
 
-@pytest.mark.parametrize("kinds, answer, edits, unfit, said", [
+#: Answers of the sandbox, and the sentences the agent reads of each: *kinds*,
+#: the *answer*, its *edits*, the entries of left that name no place, *said*.
+ANSWERS = [
     pytest.param(KINDS, _by_kinds([58, 16, 74, 0, 0, 0], {"snap-end": 4, "corner": 32, "split": 8, "near-duplicate": 29}, 4522,
                                   (156, 156)), 106, [], [
         "73 fixes in Walks, in 106 edits: 4 moved a line's end onto another line, 32 gave a line a corner where others end, "
@@ -1564,7 +1566,10 @@ def _by_kinds(numbers, did=None, lines=8, parts=(0, 0), others=None, columns=(),
         f"Not mended, 1 place: {WHYS[1][1]}."], id="none-mended"),
     pytest.param(KINDS, _by_kinds([0] * 6, parts=(1, 1)), 0, [], [
         "nothing changed: the check finds no place of these kinds.", "Cut off from the rest, as before: 1 part."], id="no-place"),
-])
+]
+
+
+@pytest.mark.parametrize("kinds, answer, edits, unfit, said", ANSWERS)
 def test_an_answer_by_kinds_is_sentences_whose_numbers_add_up(kinds, answer, edits, unfit, said):
     """Each is there when it has something to tell, for one or for many, so
     that no total is left for a model to work out."""

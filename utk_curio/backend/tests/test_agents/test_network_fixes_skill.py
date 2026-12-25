@@ -1,6 +1,7 @@
 """The skill on networks of lines, ``skills/network-fixes/SKILL.md``, gives each
-kind of problem the fix of ``network.fix`` that mends it, the order a call asks
-for its fixes in, and how far a join and an agent's removals go.
+kind of problem the fix of ``network.fix`` that mends it, the one call that
+mends every place of some kinds, and how far it, a join and an agent's removals
+go.
 
 Each is held here to the fixes the sandbox's own read makes
 (``_map_networks.answered``), which the tool writes, on the walks of the
@@ -127,14 +128,16 @@ def test_the_fix_the_skill_gives_each_kind_takes_its_problem_away(tmp_path):
             assert after == {**before, kind: before[kind] - 1}, way
 
 
-def test_the_order_the_skill_gives_the_fixes_leaves_no_stub_and_no_fix_of_a_line_that_is_gone(tmp_path):
+def test_the_one_call_the_skill_asks_for_leaves_no_stub_and_no_fix_of_a_line_that_is_gone(tmp_path):
     """Here w05 goes a metre past w01 at a slant, which a check names twice, as
     an end near w01 and as a crossing with it. The snap mends both, and a split
-    asked for first cuts off the piece past w01."""
+    asked for first cuts off the piece past w01. A call by the two kinds, the
+    other places of them left, snaps it."""
     from shapely.geometry import LineString
 
     said = _section("Mending with network.fix")
-    assert "Ask for all of them in one call: the snaps, then the splits, the joins and the removals." in said
+    assert ("Make one call with kinds, the keys of the kinds asked for: Curio mends every place of them itself, on the lines as "
+            "each fix leaves them, and you write no ids.") in said
 
     walks = _walks(_case(4)[1])
     metres = walks.to_crs("EPSG:26916")
@@ -151,6 +154,11 @@ def test_the_order_the_skill_gives_the_fixes_leaves_no_stub_and_no_fix_of_a_line
         assert status == 200, answer
         left.append((answer["after"]["lines"], answer["after"]["counts"]["duplicate"]))
     assert left == [(len(past), 1), (len(past) + 2, 2)]
+    status, answer = _answered(tmp_path, past, fix={
+        "by": FIXER, "kinds": ["end", "crossing"], "left": [["w11"], ["w10"], ["w05", "w06"]]})
+    assert status == 200, answer
+    assert (answer["after"]["lines"], answer["after"]["counts"]["duplicate"]) == left[0]
+    assert (len(answer["fixes"]), answer["byKinds"]["mended"], answer["byKinds"]["left"]) == (1, 2, 3)
 
     gone = [{"fix": "remove", "line": "w07", "to": "w02"}, {"fix": "snap", "line": "w05", "to": "w07"}]
     status, answer = _fixed(tmp_path, walks, *gone)
@@ -158,29 +166,37 @@ def test_the_order_the_skill_gives_the_fixes_leaves_no_stub_and_no_fix_of_a_line
 
 
 def test_the_skill_names_how_far_a_join_goes_and_the_most_a_call_fixes_and_an_agent_removes():
+    """The most fixes a call names by ids is the tool's own to say."""
+    from utk_curio.backend.app.agents.application import tools
     from utk_curio.sandbox.reads import networks
     from utk_curio.sandbox.util import network_fix
 
     said = _section("Mending with network.fix")
     assert "5 metres gives it 25, the longest there is." in said
     assert (5 * network_fix.JOIN_TIMES, network_fix.JOIN_MOST) == (25, 25)
-    assert "may take 3 lines, or more while they stay within a tenth of its length." in said
+    assert ("may take 3 lines, or more while they stay within a tenth of its length: say how the user removes the others by "
+            "hand.") in said
     assert (networks.MOST_LINES_REMOVED, networks.MOST_REMOVED) == (3, 0.1)
-    assert f"A call makes at most {networks.MOST_FIXES}: with more, ask for the first {networks.MOST_FIXES} in that order" in said
-    assert "After three such calls for one message, stop" in said
+    assert (f"A call stops at {networks.MOST_BY_KINDS} fixes: when places are still to mend, ask the user whether to go on, and "
+            "then make the same call again.") in said
+    for text in (tools.REGISTRY["network.fix"].description, json.dumps(tools.native_tools(["network.fix"], []))):
+        assert f"at most {networks.MOST_BY_KINDS} fixes" in text
+        assert re.search(rf"\b1 to {networks.MOST_FIXES}\b", text)
 
 
-def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the_answer_alone():
+def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the_answer_alone(tmp_path):
     """A cut-off part may hold hundreds of lines. A model's server says nothing
     while the model writes a call, and a minute of silence ends the chat, so no
-    text asks for the ids of them all."""
+    text asks for the ids of them all. The tool's answer has how many places a
+    kind left out of kinds has, and the skill has the agent tell all of it."""
     from utk_curio.backend.app.agents.application import tools
+    from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import grader_truth
 
     briefly = "one or two ids, however many lines a cut-off part has"
     said = _section("Mending with network.fix")
     assert f"In left, name each single place you leave and why, by {briefly}." in said
-    assert "A whole kind that the user asks you to leave stays out of the call: say in your answer" in said
+    assert "A whole kind that the user asks you to leave stays out of kinds." in said
     for text in (tools.REGISTRY["network.fix"].description, json.dumps(tools.native_tools(["network.fix"], []))):
         assert briefly in text
 
@@ -188,6 +204,12 @@ def test_a_place_a_call_leaves_is_named_by_a_line_or_two_and_a_whole_kind_in_the
     [left] = [call["arguments"]["left"] for call in grader_truth.read(evals).golden(case.id).calls
               if call["tool"] == "network.fix"]
     assert left and all(len(place["lines"]) <= 2 for place in left)
+
+    status, answer = _answered(tmp_path, _walks(case), fix={"by": FIXER, "kinds": ["end", "touch"]})
+    assert status == 200, answer
+    assert ("Of the kinds not asked for, the check finds these now: crossings with no shared corner: 2, lines drawn twice: 1. "
+            "Cut off from the rest, as before: 1 part.") in network_fixes.by_kinds(answer, ["end", "touch"], 5, "Walks, mended", [])
+    assert "The answer to kinds is written for the user: tell them all of it, its numbers as they stand." in said
 
 
 def _texts() -> dict[str, str]:
@@ -271,13 +293,28 @@ def test_the_checks_of_an_answers_words_fail_a_tools_and_pass_the_screens(case_i
     assert passed == list(SCREENS_WORDS)
 
 
+def test_an_agent_can_tell_its_user_the_answer_of_a_call_by_kinds_as_it_stands():
+    """Each sentence is in the words of the screen, as the evaluation that
+    mends holds an answer, but for those that say what the agent does itself."""
+    from utk_curio.backend.app.agents.evaluation import checks
+    from utk_curio.backend.tests.test_agents.test_network_fix import ANSWERS, LANDED
+
+    its_own = ("Ask the user whether to go on", "Tell the user to run the node", "so leave them out of your answer")
+    words = [check for check in _case(4)[1].checks if check.kind == "reply"]
+    sentences = {LANDED, *(sentence for case in ANSWERS for sentence in case.values[-1])}
+    fail = [sentence for sentence in sentences
+            if not all(checks.passes(check, checks.RunRecord(reply=sentence)) for check in words)]
+    assert words and [sentence for sentence in fail if not any(one in sentence for one in its_own)] == []
+
+
 def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects_what_is_left(tmp_path):
-    """The call's fixes, made on the walks and written into the Map Editor's
-    code under the tool's labels, are the code the answer's change holds, to
-    the centimetre: a coordinate's last digits are those of the machine that
-    moves the walks to longitude and latitude. The check after them finds the
-    places its call leaves, and the answer selects their walks, by the problems,
-    which the sandbox finds again in that code. Its card's lines are the tool's."""
+    """The fixes of the call's kinds, made on the walks and written into the Map
+    Editor's code under the tool's labels, are the code the answer's change
+    holds, to the centimetre: a coordinate's last digits are those of the
+    machine that moves the walks to longitude and latitude. A check of it finds
+    the places the call leaves, and with no check of its own the answer selects
+    their walks, by the problems, which the sandbox finds again in that code.
+    Its card's lines are the tool's, and so are the numbers it tells."""
     from utk_curio.backend.app.agents.domain import network_fixes
     from utk_curio.backend.app.agents.evaluation import grader_truth
     from utk_curio.sandbox.util.feature_edits_code import (
@@ -295,11 +332,15 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     assert change["before"] == _content(case, "walks-mended")
     walks, held = _walks(case), read_edit_features_code(change["before"])
     status, answer = _answered(tmp_path, walks, held["settings"], fix={
-        "by": FIXER, "fixes": call["fixes"], "tolerance": call["tolerance"]})
+        "by": FIXER, "kinds": call["kinds"], "left": [place["lines"] for place in call["left"]], "tolerance": call["tolerance"]})
     assert status == 200, answer
+    assert (set(call["kinds"]), answer["byKinds"]["unfit"]) == (set(network_fixes.MENDED), [])
+    assert [one["tool"] for one in golden.calls] == ["network.check", "node.output.read", "network.fix", "view.select"]
 
     [card] = [card for card in golden.changes["cards"] if card["tool"] == "network.fix"]
+    assert card["summary"] == network_fixes.summary(len(answer["fixes"]), "Walks, mended")
     assert card["lines"] == network_fixes.lines({
+        "did": network_fixes.did(fix["kind"] for fix in answer["fixes"]),
         "fixes": [{"title": network_fixes.title(fix), "status": "applied"} for fix in answer["fixes"]],
         "left": call["left"]})
 
@@ -317,6 +358,10 @@ def test_the_golden_answer_of_the_fix_holds_the_code_its_call_writes_and_selects
     before, after = _checked(tmp_path, walks, held["settings"]), _checked(tmp_path, walks, written["settings"])
     assert re.match(r"I fixed (\d+) of the (\d+) places ", golden.reply).groups() == (
         str(len(before["problems"]) - len(after["problems"])), str(len(before["problems"])))
+    assert f"The {len(answer['fixes'])} fixes are in Walks, mended, as {len(edits)} edits " in golden.reply
+    more, fewer = (sum(len(fix[which]) for fix in answer["fixes"]) for which in ("added", "removed"))
+    assert (f"The network has {answer['after']['lines']} walks now, where it had {answer['before']['lines']}: {more} more from "
+            f"the cuts and {fewer} fewer from the removals.") in golden.reply
     assert len(call["left"]) == len(after["problems"])
     [selected] = [call["arguments"] for call in golden.calls if call["tool"] == "view.select"]
     assert selected == {"nodeId": "walks-map", "layer": after["layer"], "problems": {"tolerance": after["tolerance"]}}

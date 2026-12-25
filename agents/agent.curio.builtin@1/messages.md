@@ -3257,7 +3257,7 @@ mending it would cut off lines that are joined to the rest now: {lines}
 
 ## network-fix.place-removes-too-much
 
-its removal would bring the agent's to {percent}% of the network, and the most is {most}%, or {most_lines} lines
+with it the agent would have removed {percent}% of the network, and the most is {most}%, or {most_lines} lines
 
 ## network-fix.place-too-far
 
@@ -3349,7 +3349,7 @@ The check finds no place for these entries of left, so leave them out of your an
 
 ## network-fix.landed
 
-Everyone in the dataflow sees the fixes, and the user can undo one or all of them from this chat. The maps {editor} feeds draw them already. The other nodes below it take them at its next run, or with Commit edits on it.
+Everyone in the dataflow sees the fixes, and each can be undone from this chat, or all at once. The maps {editor} feeds draw them already. The other nodes below it take them at its next run, or with Commit edits on it.
 
 ## network-fix.summary
 
