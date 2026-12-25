@@ -4,8 +4,9 @@ Ana's dataflow has a node of Flood tools, a package of her own whose one node
 has a widget. Bob, whom she invited to edit the dataflow, has no copy of that
 package:
 
-1. He drags its node from the Packages palette: the new node opens with the
-   code and the widget it opens with on Ana's canvas.
+1. He drags its node from the Packages palette, once with Ana's tab open and
+   once with it closed: the new node opens with the code and the widget it
+   opens with on Ana's canvas. With her tab open, both tabs hold the code once.
 2. He saves Ana's node into a package of his own. The package is in his account
    alone, and the node stays hers: it is of her package in his tab, in hers and
    on the server, with the settings and the widget's value it had, and her
@@ -38,6 +39,7 @@ from .utils import (
     drag_to_canvas,
     node_locator,
     open_tools_palette,
+    read_node_code,
     wait_for_changes_kept,
     wait_for_node_code,
 )
@@ -130,9 +132,12 @@ def _held(flow, username: str) -> set[str]:
     return {row["dirName"] for row in rows}
 
 
-def test_a_new_node_of_the_owners_package_opens_with_its_code_and_widget_for_her_editor(shared):
-    flow, _ana, bob = shared
+@pytest.mark.parametrize("anas_tab", ["open", "closed"])
+def test_a_new_node_of_the_owners_package_opens_with_its_code_and_widget_for_her_editor(shared, anas_tab):
+    flow, ana, bob = shared
     assert FLOOD_DIR not in _held(flow, flow.editor), "Bob's account has Ana's package"
+    if anas_tab == "closed":
+        ana.close()
     open_tools_palette(bob, "packages")
     tiles = _package_anchor(bob, FLOOD_DIR)
     _expand_package(tiles)
@@ -140,6 +145,16 @@ def test_a_new_node_of_the_owners_package_opens_with_its_code_and_widget_for_her
     assert canvas_node_type(bob, node).startswith(DEPTH)
     wait_for_node_code(bob, node, CODE)
     assert bob.evaluate(_WIDGETS_JS, node) == [["limit", 2]]
+
+    if anas_tab == "open":
+        # An open tab whose account has the package writes a new node's code
+        # too: a moment after both tabs hold it, each holds it once.
+        wait_for_node_code(ana, node, CODE)
+        wait_for_editors_changes_kept(bob, ana)
+        bob.wait_for_timeout(2000)
+        for page in (ana, bob):
+            assert read_node_code(page, node) == CODE
+            assert page.evaluate(_WIDGETS_JS, node) == [["limit", 2]]
 
 
 def test_the_owners_node_stays_hers_when_her_editor_saves_it_into_a_package_of_his_own(
