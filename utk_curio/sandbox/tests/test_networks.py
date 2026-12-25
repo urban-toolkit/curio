@@ -465,6 +465,8 @@ def _counted(answer):
     pytest.param({"osm_id": [1, 2], "level": ["0", "1"]}, ["level"], id="corridors-on-two-floors"),
     pytest.param({"osm_id": [1, 2], "layer": [None, -1]}, ["layer"], id="a-layer-below-the-ground"),
     pytest.param({"bridge": [None, 1.0]}, ["bridge"], id="a-column-of-1-with-gaps"),
+    pytest.param({"bridge": ["F", "T"], "tunnel": ["F", "F"]}, ["bridge"], id="the-T-and-F-of-a-shapefile"),
+    pytest.param({"bridge": [None, "yes"], "tunnel": ["no", "building_passage"]}, ["bridge"], id="a-tunnel-that-neither-is"),
     pytest.param({"osm_id": [1, 2], "other_tags": [None, '"bridge"=>"yes","layer"=>"1"']}, ["layer", "bridge"],
                  id="the-other_tags-of-an-upload"),
     pytest.param({"osm_id": [1, 2], "bridge": [None, None],
@@ -472,7 +474,7 @@ def _counted(answer):
 ])
 def test_lines_on_different_levels_do_not_cross(tmp_path, columns, tags):
     """Nor does one join the other there: with nothing else to join them they
-    are two parts."""
+    are two parts. The columns told are those that say another thing of each."""
     answer = _checked(tmp_path, _lines(ALONG, PAST, **columns))
 
     assert _counted(answer) == ({"part": 1}, (1, 0, 0, tags))

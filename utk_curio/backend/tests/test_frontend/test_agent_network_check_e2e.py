@@ -259,6 +259,6 @@ def test_a_street_on_a_bridge_does_not_cross_the_expressway_below_it_in_the_road
     assert answer["summary"] == (
         "At a tolerance of 3 m, the check found 9 problems in 13 of the 179 lines (lines drawn twice: 1, parts cut off from "
         "the rest: 8). Not counted, since the two lines are on different levels, such as a bridge over a street, by their "
-        "layer, bridge, tunnel: crossings: 4, ends: 0, lines beside each other: 0. Parts cut off from the rest that reach "
-        "the edge of the data, where the network may go on outside it: 8 of 8. Ends near no other line, not at the "
-        "network's edge: 35. Checked on the dataflow's last results.")
+        "layer, bridge: crossings: 4, ends: 0, lines beside each other: 0. Parts cut off from the rest that reach the edge "
+        "of the data, where the network may go on outside it: 8 of 8. Ends near no other line, not at the network's edge: "
+        "35. Checked on the dataflow's last results.")

@@ -591,9 +591,10 @@ _OTHER_TAG = r'"((?:[^"\\]|\\.)*)"=>"((?:[^"\\]|\\.)*)"'
 
 def _levels(table, kept) -> tuple:
     """``(levels, tags)``: the level each of the lines *kept* names is on
-    (``network_check.Level``), and the tags some of them hold that tell it. A
-    tag is a column of *table*, or else read out of its column ``other_tags``;
-    ``layer`` and ``level`` count only beside a column ``osm_id``."""
+    (``network_check.Level``), and the tags that do not tell the same of them
+    all. A tag is a column of *table*, or else read out of its column
+    ``other_tags``; ``layer`` and ``level`` count only beside a column
+    ``osm_id``."""
     from utk_curio.sandbox.util import network_check
 
     columns, nothing = [str(label) for label in table.columns], [""] * int(kept.sum())
@@ -613,7 +614,7 @@ def _levels(table, kept) -> tuple:
     }
     lines = list(zip(*told.values()))
     levels = {tags: network_check.Level.of(*tags) for tags in set(lines)}
-    return [levels[tags] for tags in lines], [tag for tag, values in told.items() if any(values)]
+    return [levels[tags] for tags in lines], [tag for tag, says in zip(told, zip(*levels.values())) if len(set(says)) > 1]
 
 
 def _network(layers: MapLayers, ask) -> tuple:
