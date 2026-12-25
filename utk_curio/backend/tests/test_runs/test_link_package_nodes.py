@@ -774,6 +774,22 @@ def test_it_says_whether_the_shared_catalog_has_the_package(client, flow, sandbo
     _needs(tab.run("depth", [clean.output]), "no-result", source)
 
 
+@pytest.mark.parametrize("major, listed", [(None, False), (1, True), (2, False)],
+                         ids=["not-in-it", "in-it", "another-major"])
+def test_the_list_of_the_dataflows_packages_says_whether_the_catalog_has_each(client, flow, catalog, major, listed):
+    """The canvas reads it there for a node whose package has a backend of its
+    own, which asks the server to run nothing."""
+    hers = _alices(client, flow, ran=False)
+    if major is not None:
+        _published(flow, catalog, major)
+
+    resp = client.get(f"/api/packages/dataflows/{hers.pid}", headers=auth_headers(flow.tokens["carol"]))
+
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    [row] = [row for row in resp.get_json()["packages"] if row["dirName"] == TOOLS_DIR]
+    assert row.get("inCatalog") is listed, row
+
+
 @pytest.mark.parametrize("in_the_catalog", [False, True], ids=["only-alice-has-it", "the-catalog-has-it"])
 def test_a_hosted_guest_is_told_to_sign_in_whoever_has_the_package(
     client, db, flow, sandbox, catalog, monkeypatch, in_the_catalog,
