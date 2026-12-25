@@ -364,6 +364,12 @@ def _needs(answer, why: str, source: str = "owner", *, package: dict = FLOOD) ->
     }, answer.reply
 
 
+def _runs(counted: list[str]) -> list[str]:
+    """What the monitor *counted* but the web requests: runs of nodes and of
+    dataflows."""
+    return [key for key in counted if key != "request"]
+
+
 # ---------------------------------------------------------------------------
 # With nothing changed, its stored result
 # ---------------------------------------------------------------------------
@@ -372,12 +378,12 @@ def _needs(answer, why: str, source: str = "owner", *, package: dict = FLOOD) ->
 def test_someone_with_only_the_link_gets_the_stored_result_when_nothing_changed(client, flow, sandbox, counted, who):
     """guard: it is left as it was found, and counts as no run."""
     hers = _alices(client, flow)
-    before, ran = _last_used(hers.pid), list(counted)
+    before, ran = _last_used(hers.pid), _runs(counted)
 
     _shows(Tab(client, flow, sandbox, hers.pid, who).run("depth", [hers.made["clean"]]), hers)
 
     assert _last_used(hers.pid) == before, "their run changed which result the dataflow keeps as its last"
-    assert counted == ran
+    assert _runs(counted) == ran
 
 
 @pytest.mark.parametrize("saves", [False, True], ids=["as-it-is", "with-save-on"])
@@ -556,11 +562,11 @@ def test_a_node_nobody_ran_says_which_package_it_needs(client, flow, sandbox, co
     hers = _alices(client, flow, ran=False)
     tab = Tab(client, flow, sandbox, hers.pid, who)
     clean = tab.run("clean", [tab.run("rain").output])
-    ran = list(counted)
+    ran = _runs(counted)
 
     _needs(tab.run("depth", [clean.output]), "no-result")
 
-    assert counted == ran, "it counted as a run"
+    assert _runs(counted) == ran, "it counted as a run"
     assert runtime_journal.read_record(_key(getattr(flow.people, who)), hers.pid, "depth") is None
 
 
