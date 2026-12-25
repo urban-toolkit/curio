@@ -3595,23 +3595,9 @@ describe('Behavior hooks — NodeBehaviorHook contract conformance', () => {
           + 'at map.flowData, which Curio does not run yet.',
       ],
       [
-        'a map whose flows draw arrows between its regions',
-        {
-          map: {
-            regions: [
-              { name: 'West', color: '#1f77b4', ring: [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]] },
-              { name: 'East', color: '#d62728', ring: [[-87.63, 41.87], [-87.62, 41.87], [-87.62, 41.88], [-87.63, 41.87]] },
-            ],
-            flows: [{ name: 'West to east', color: '#6d28d9', from: 'West', to: 'East', a: [-87.635, 41.873], b: [-87.625, 41.873] }],
-            layerRefs: [{ dataRef: 'input_0' }],
-          },
-        },
-        'This spec uses "flows" (their arrows lie over the map, not on it) at map, which Curio does not run yet.',
-      ],
-      [
         'a map whose showUi turns its selection editor on',
         { map: { showUi: { selection: true }, layerRefs: [{ dataRef: 'input_0' }] } },
-        'This spec uses "selection" (what a person draws with it lies over the map, not on it) at map.showUi, '
+        'This spec uses "selection" (Curio does not keep what a person draws with it) at map.showUi, '
           + 'which Curio does not run yet.',
       ],
       [

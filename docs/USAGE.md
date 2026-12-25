@@ -2217,8 +2217,9 @@ nine colors of a style of its own, each `#rrggbb`: `background`, `surface`,
 `highlightColor` colors the features the map draws as picked, `#5dade2` by
 default, and the drawing tools of a Map Editor node that edits it;
 `invalidValueColor` colors the features whose value the map cannot color,
-`#ffffff` by default. Each map has its own. `"showUi": false` hides the map's
-menu of layers and its legend, and an object sets each apart:
+`#ffffff` by default. Each map has its own. A picked area is as see-through as
+its layer's `opacity` makes it, up to one half. `"showUi": false` hides the
+map's menu of layers and its legend, and an object sets each apart:
 `{"legend": false}` hides the legend alone.
 
 ```json
@@ -2432,9 +2433,14 @@ geometry; trips from a table a compute pass writes do not run. `origin` and
 `destination` name the columns of each trip's `[longitude, latitude]`, in
 degrees. The map draws the first `limit` of those trips, 2500 by default.
 
-The arrows between regions (`flows`), the map's own editor of regions
-(`"showUi": {"selection": true}`) and a trip summary's charts (`tripSummary`)
-do not run.
+`flows` draws arrows between the regions. Each has a `name` no region or other
+flow has, a `color`, the names of the region it leaves and the one it enters
+(`from` and `to`), and the points its arrow starts and ends at (`a` and `b`),
+each a `[longitude, latitude]`. With `flows`, `flowData` draws only the trips
+that start in a flow's `from` region and end in its `to` region.
+
+The map's own editor of regions (`"showUi": {"selection": true}`) and a trip
+summary's charts (`tripSummary`) do not run.
 
 ```json
 {
@@ -2445,6 +2451,10 @@ do not run.
        "ring": [[-87.64, 41.875], [-87.63, 41.875], [-87.63, 41.885], [-87.64, 41.885], [-87.64, 41.875]]},
       {"name": "East", "color": "#ad501f",
        "ring": [[-87.62, 41.875], [-87.61, 41.875], [-87.61, 41.885], [-87.62, 41.885], [-87.62, 41.875]]}
+    ],
+    "flows": [
+      {"name": "West to east", "color": "#d4148c", "from": "West", "to": "East",
+       "a": [-87.635, 41.88], "b": [-87.615, 41.88]}
     ],
     "flowData": {"dataRef": "trips", "origin": ["ox", "oy"], "destination": ["dx", "dy"]},
     "layerRefs": [{"dataRef": "input_0"}]
@@ -2506,8 +2516,7 @@ labels, `axisLabels` the axes' titles in the order of `axis`, and `selection`
 the rows drawn selected, by their positions among the rows the plot draws,
 from 0; the map layers the plot links to light the same rows. A `density` plot
 of groups, whose `axis` names the groups first, takes the titles of its values
-and of its density, such as `["Riders", "Density"]`: without them, the groups'
-column names the axis of the values.
+and of its density, such as `["Riders", "Density"]`.
 
 ```json
 {

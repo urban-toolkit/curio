@@ -248,8 +248,8 @@ _AUTK_MAP_PLACEMENT_JS = """(id) => {
 }"""
 
 # What is drawn in SVG over an Autark map: each svg beside its canvas that holds
-# an element, by its class and what it holds. autk-map lays its own there, empty
-# over a map of regions; the icons of its buttons are deeper in the page.
+# an element, by its class and what it holds. autk-map lays none there; the
+# icons of its buttons are deeper in the page.
 _AUTK_MAP_SVG_OVER_JS = """(id) => {
     const canvas = document.getElementById('autk-grammar-map-' + id);
     if (!canvas) return [];

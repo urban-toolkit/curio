@@ -363,6 +363,9 @@
               { "name": "West", "color": "#126a82", "ring": [[-87.501, 41.879], [-87.49, 41.879], [-87.49, 41.882], [-87.501, 41.882], [-87.501, 41.879]] },
               { "name": "East", "color": "#ad501f", "ring": [[-87.49, 41.879], [-87.478, 41.879], [-87.478, 41.882], [-87.49, 41.882], [-87.49, 41.879]] }
             ],
+            "flows": [
+              { "name": "West to east", "color": "#d4148c", "from": "West", "to": "East", "a": [-87.4955, 41.8805], "b": [-87.484, 41.8805] }
+            ],
             "flowData": { "dataRef": "lines", "origin": ["x", "rank"], "destination": ["x", "rank"], "limit": 2 },
             "layerRefs": [
               { "dataRef": "lines", "title": "Roads", "layerType": "roads", "widthScale": 2 },
