@@ -75,21 +75,33 @@ def _create(client, token, name, spec, outputs, **extra) -> dict:
     return resp.get_json()
 
 
-def _kept_by(db, project_id, node_id, art_id, session, key, *, private_to=None):
+def _kept_by(db, project_id, node_id, art_id, session, step, *, private_to=None):
     """*art_id*, made in the kept session *session*, kept for the runs of
-    *project_id*'s owner under the step key *key*, for whoever opens it, or
-    for *private_to* alone."""
+    *project_id*'s owner as a run of *step* keeps it (:func:`_steps_of`), for
+    whoever opens it, or for *private_to* alone."""
     from utk_curio.backend.app.runs import kept
     from utk_curio.backend.app.runs.models import KeptStepOutput, naive_utc_now
 
     now = naive_utc_now()
+    key, made_from = step
     db.session.add(KeptStepOutput(
-        project_id=project_id, node_id=node_id, step_key=key, session_id=session,
+        project_id=project_id, node_id=node_id, step_key=key, made_from=made_from, session_id=session,
         output=json.dumps({"path": art_id, "dataType": "dataframe"}), output_path=art_id,
         artifact_ids=json.dumps([art_id]), private_to=private_to, made_by=kept.MADE_BY_OWNER,
         created_at=now, used_at=now,
     ))
     db.session.commit()
+
+
+def _steps_of(user, project_id, spec) -> dict:
+    """``{node: (the key a run of it on *project_id*, *user*'s, keeps its output
+    under, and what makes that output)}``, none of the nodes of *spec* reading
+    another."""
+    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.app.runs.reopen import _Steps
+
+    steps = _Steps(user, _user_dir_key(user), project_id, spec, browser=True)
+    return {node: (key, made_from) for node, _step, key, made_from in steps.told({}, {})}
 
 
 def _forget_the_store():
@@ -247,19 +259,21 @@ def test_a_copy_brings_the_results_the_dataflows_runs_kept(client, db, user_and_
 
     sandbox_reads.every_call_answered_here(monkeypatch)
     alice, token = user_and_token
-    made = {}
+    name = "A copy of what Bob's runs kept"
+    spec = _spec(name, *NODES, "kept-node", "keyed-node")
+    for node in spec["dataflow"]["nodes"]:
+        node["content"] = f"return '{node['id']}'"
+    steps, made = _steps_of(bobs.user, bobs.id, spec), {}
     for node, rows, private_to in (
         ("table-node", {"zone": ["Bob's kept zone"]}, None), ("kept-node", {"zone": ["Bob's unsaved zone"]}, None),
         ("keyed-node", {"zone": ["Bob's keyed zone"]}, "owner"),
     ):
         session = new_session_id()
         made[node] = _stored(pd.DataFrame(rows), session)
-        _kept_by(db, bobs.id, node, made[node], session, node, private_to=private_to)
-    name = "A copy of what Bob's runs kept"
+        _kept_by(db, bobs.id, node, made[node], session, steps[node], private_to=private_to)
 
     copy = _create(
-        client, token, name, _spec(name, *NODES, "kept-node", "keyed-node"),
-        [_ref(node, artifact) for node, artifact in made.items()], copy_of=bobs.id,
+        client, token, name, spec, [_ref(node, artifact) for node, artifact in made.items()], copy_of=bobs.id,
     )
 
     assert (_outputs(copy), _warnings(copy)) == (["kept-node", "table-node"], {"keyed-node": MISSING})

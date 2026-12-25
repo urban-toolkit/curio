@@ -314,7 +314,8 @@ def datasets(client, example, tmp_path, monkeypatch):
     """The example ships with a Data Catalog dataset, which the guest
     account's store holds once a visitor opened it, and the store holds a file
     someone uploaded too. Both are in place, and each visitor has opened the
-    example again, before anything is measured. The upload's id."""
+    example again, with its Data Catalog, whose first listing marks the store,
+    before anything is measured. The upload's id."""
     catalog = tmp_path / "catalog"
     folder = catalog / SHIPPED_DIR
     (folder / "data").mkdir(parents=True)
@@ -339,6 +340,7 @@ def datasets(client, example, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CURIO_NO_AUTH", False)
     for token in (VISITOR_A, VISITOR_B):
         _open(client, token, example)
+        assert _listed_as_installed(client, token, example, SHIPPED)
     return uploaded.get_json()["id"]
 
 

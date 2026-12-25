@@ -212,7 +212,7 @@ def test_whoever_opens_the_dataflow_downloads_the_file_a_result_names(client, pe
     """A Data Export's Download, of a file bob's run wrote. On her duplicate,
     which shows that result while no run of its own made one, alice still
     downloads it, from the copy of it her duplicate has in her account."""
-    project_id = _alices(client, people)
+    project_id = _alices(client, people, [_node("a")])
     _play(client, people.tokens["bob"], project_id, "a")
     session = sandbox["runs"]["a"]["session_id"]
 
