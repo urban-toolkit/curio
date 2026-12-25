@@ -189,7 +189,7 @@ On a dataflow you were invited to edit, or that you opened with only its link, *
 A node there can call functions of a package, or load a model, that the dataflow's owner has and you do not. Its copy needs that package, and holds none of its functions and no weights of the model:
 
 - When the shared catalog has the package, the save adds it to your account too, with its Python libraries: *Saved "Depth" to My tools, in your account, with Flood tools, which it needs. The node on this dataflow stays as it is.*
-- When only the owner has it, nothing is saved. The dialog stays open and says which package it is and what to ask the owner for.
+- When only the owner has it, nothing is saved, and the dialog stays open and says what to do: *This node calls functions of Flood tools, which only this dataflow's owner has, so a copy would not run. Ask them to export the package for you, import it on the Node Catalog page, then save again.*
 
 **Export** in the same dialog downloads the copy in both cases. An account that imports it needs the package ([Importing](#importing)).
 

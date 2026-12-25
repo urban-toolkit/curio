@@ -225,17 +225,23 @@ describe("the message of a save", () => {
 });
 
 describe("a save refused for what only the dataflow's owner has", () => {
-  const WHY = [
+  /** What the server says, cut at each name it holds. */
+  const ASKS_FOR_THE_PACKAGE = [
     "This node calls functions of ", "Flood tools",
-    ", which only this dataflow's owner has, so a copy would not run.",
+    ", which only this dataflow's owner has, so a copy would not run. "
+      + "Ask them to export the package for you, import it on the Node Catalog page, then save again.",
+  ];
+  const ASKS_FOR_BOTH = [
+    "This node needs ", "Flood tools", " and ", "Street trees",
+    ", which only this dataflow's owner has, so a copy would not run. "
+      + "Ask them to export the package and the model for you, import both, then save again.",
   ];
 
-  /** The dialog after its save into a new package was refused, the server's
-   *  text cut at the name it holds. */
-  async function refused() {
-    const error = WHY.join("");
+  /** The dialog after its save into a new package was refused with *why*. */
+  async function refused(why = ASKS_FOR_THE_PACKAGE) {
+    const error = why.join("");
     mockFactoryInstall.mockRejectedValueOnce(
-      Object.assign(new Error(error), { status: 409, body: { error, errorParts: WHY } }),
+      Object.assign(new Error(error), { status: 409, body: { error, errorParts: why } }),
     );
     const dialog = openDialog();
     fireEvent.change(destination(), { target: { value: "__save_as_new__" } });
@@ -245,11 +251,14 @@ describe("a save refused for what only the dataflow's owner has", () => {
     return { ...dialog, box };
   }
 
-  test("says why over the dialog's buttons, the name in bold, and the dialog stays with what was typed", async () => {
-    const { box, onClose } = await refused();
+  test.each<[string, string[], string[]]>([
+    ["the package", ASKS_FOR_THE_PACKAGE, ["Flood tools"]],
+    ["the package and the model", ASKS_FOR_BOTH, ["Flood tools", "Street trees"]],
+  ])("says to ask for %s over the dialog's buttons, each name in bold, and the dialog stays with what was typed", async (_what, why, names) => {
+    const { box, onClose } = await refused(why);
 
-    expect(box.textContent).toBe(WHY.join(""));
-    expect(Array.from(box.querySelectorAll("strong"), (name) => name.textContent)).toEqual(["Flood tools"]);
+    expect(box.textContent).toBe(why.join(""));
+    expect(Array.from(box.querySelectorAll("strong"), (name) => name.textContent)).toEqual(names);
     expect(box.compareDocumentPosition(saveButton()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(nameField()).toHaveValue("My flood tools");
     expect(onClose).not.toHaveBeenCalled();

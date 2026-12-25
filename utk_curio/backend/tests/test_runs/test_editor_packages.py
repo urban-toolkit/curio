@@ -29,9 +29,11 @@ hers, or with that of his own copy of the package, when his account has one.
 A node of hers can be saved into a package of one's own, by bob and by carol,
 who has the dataflow's link alone. The copy names the package whose functions
 it calls and the model it loads, which come with the save when the shared
-catalog has them; a save that needs what only alice has is refused, unless
-the package it goes into named it already. A model whose weights Curio
-downloads, and a hosted guest, are refused as on a dataflow of one's own.
+catalog has them. A save that needs what only alice has is refused, unless
+the package it goes into named it already: the refusal says to ask her to
+export it, and once that is imported the same save lands. A model whose
+weights Curio downloads, and a hosted guest, are refused as on a dataflow of
+one's own.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``, and an agent's run
 reaches a fake behind ``runner._http_exec``. The module is here, beside the
@@ -40,6 +42,7 @@ from threads of its own (``conftest.py``).
 """
 from __future__ import annotations
 
+import io
 import json
 import shutil
 from pathlib import Path
@@ -1228,6 +1231,97 @@ def test_a_save_refused_for_what_only_she_has_cuts_its_text_at_each_name(client,
     body = resp.get_json()
     assert "".join(body["errorParts"]) == body["error"]
     assert body["errorParts"][1::2] == [FLOOD_MODEL]
+
+
+#: What the refusal of a save says, by what only alice has of what the node needs.
+REFUSALS = {
+    "package": (
+        "This node calls functions of Flood tools, which only this dataflow's owner has, so a copy would not run. "
+        "Ask them to export the package for you, import it on the Node Catalog page, then save again."
+    ),
+    "model": (
+        "This node loads Street trees, which only this dataflow's owner has, so a copy would not run. "
+        "Ask them to export the model for you, import it on the Model Catalog page, then save again."
+    ),
+    "both": (
+        "This node needs Flood tools and Street trees, which only this dataflow's owner has, so a copy would not run. "
+        "Ask them to export the package and the model for you, import both, then save again."
+    ),
+}
+
+
+@pytest.mark.parametrize("only_she_has", list(REFUSALS))
+def test_a_save_refused_for_what_only_she_has_says_what_to_ask_her_for(client, flow, catalog, only_she_has):
+    """bob's copy of a node that calls alice's package, loads her model, or
+    does both, is refused with what the node needs and how to get it."""
+    from utk_curio.backend.app.packages.application.factory_install import install_draft
+    from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+
+    model = Path(_folder(flow.key, f"{FLOOD_MODEL}@1"))
+    manifest = json.loads((model / "manifest.json").read_text(encoding="utf-8"))
+    _write(model, {"manifest.json": json.dumps({**manifest, "name": "Street trees"})})
+    draft = _draft(client, flow, "bob", "flood" if only_she_has == "model" else "helpers")
+    if only_she_has == "both":
+        source = draft["sources"]["depth"]
+        source["code"] = f'model = curio_load_model("{FLOOD_MODEL}")\n{source["code"]}'
+    with pytest.raises(PackageServiceError) as refused:
+        install_draft(_key(flow.people.bob), draft, replace=False)
+    assert (refused.value.status, str(refused.value)) == (409, REFUSALS[only_she_has])
+
+
+def test_the_refusal_of_a_save_that_needs_several_of_hers_names_them_all():
+    """Several packages, several models, and more than two of both kinds."""
+    from utk_curio.backend.app.packages.application.factory_install import OwnersPackage, _only_the_owner_has
+
+    def says(packages: str, models: str) -> str:
+        return str(_only_the_owner_has([
+            *(OwnersPackage(f"ai.test.{name.lower()}@1", name, modules=frozenset({"m"})) for name in packages),
+            *(OwnersPackage(f"ai.test.{name.lower()}@1", name, is_model=True) for name in models),
+        ]))
+
+    hers = "which only this dataflow's owner has, so a copy would not run."
+    assert says("AB", "") == (
+        f"This node calls functions of A and B, {hers} "
+        "Ask them to export the packages for you, import them on the Node Catalog page, then save again."
+    )
+    assert says("", "AB") == (
+        f"This node loads A and B, {hers} "
+        "Ask them to export the models for you, import them on the Model Catalog page, then save again."
+    )
+    assert says("AB", "C") == (
+        f"This node needs A, B and C, {hers} "
+        "Ask them to export the packages and the model for you, import them all, then save again."
+    )
+
+
+@pytest.mark.parametrize("node_id, needed", [
+    pytest.param("helpers", TOOLS_DIR, id="package"),
+    pytest.param("flood", f"{FLOOD_MODEL}@1", id="model"),
+])
+def test_a_refused_save_lands_once_he_imported_what_she_exported_for_him(client, flow, catalog, node_id, needed):
+    """bob does what the refusal says: alice exports what only she has, he
+    imports it into his account, and the same save lands. His copy is what
+    her own save of that node makes."""
+    from utk_curio.backend.app.packages.application.factory_install import install_draft
+    from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+
+    key = _key(flow.people.bob)
+    draft = _draft(client, flow, "bob", node_id)
+    with pytest.raises(PackageServiceError) as refused:
+        install_draft(key, draft, replace=False)
+    assert refused.value.status == 409
+
+    exported = client.get(f"/api/packages/{needed}/archive", headers=_auth(flow.tokens["alice"]))
+    assert exported.status_code == 200, exported.get_data(as_text=True)
+    imported = client.post(
+        "/api/packages/upload", data={"file": (io.BytesIO(exported.data), f"{needed}.curio.zip")},
+        headers=_auth(flow.tokens["bob"]), content_type="multipart/form-data",
+    )
+    assert imported.status_code == 201, imported.get_data(as_text=True)
+
+    his, _ = install_draft(key, draft, replace=False)
+    hers, _ = install_draft(flow.key, _draft(client, flow, "alice", node_id), replace=False)
+    assert (his.manifest.kind, _dependencies(his)) == (hers.manifest.kind, _dependencies(hers))
 
 
 def test_a_save_into_a_package_that_needs_her_model_already_lands_and_says_what_is_missing(client, flow, catalog):
