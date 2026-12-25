@@ -152,6 +152,15 @@ def _imported_of(names: Iterable[str], source: object) -> list[str]:
     return [name for name in names if scan_imports_for_filename(filename, text, frozenset({name})) != imports]
 
 
+def _modules_it_has(user_key: str, draft: dict) -> dict[str, str]:
+    """The modules the node *draft* saves can import with no other package
+    named, each with the package that ships it: those of the installed package
+    it is saved into, and of the packages the draft names."""
+    manifest = draft["manifest"]
+    target = f"{manifest.get('id')}@{(manifest.get('compatibility') or {}).get('major')}"
+    return packages_python_modules.dependency_modules(user_key, {**_packages_named(draft), target: "*"})
+
+
 def depending_on_the_packages_it_calls(user_key: str, draft: dict) -> dict:
     """*draft*, with the packages whose functions its node's code calls among
     its ``dependencies.packages``: of the modules a node of its package
@@ -168,10 +177,7 @@ def depending_on_the_packages_it_calls(user_key: str, draft: dict) -> dict:
     saved_from, manifest, sources = draft.get("savedFrom"), draft.get("manifest"), draft.get("sources")
     if not isinstance(saved_from, str) or not isinstance(manifest, dict) or not isinstance(sources, dict):
         return draft
-    dependencies = manifest.get("dependencies") or {}
-    named = dependencies.get("packages") or {}
-    target = f"{manifest.get('id')}@{(manifest.get('compatibility') or {}).get('major')}"
-    already = packages_python_modules.dependency_modules(user_key, {**named, target: "*"})
+    already = _modules_it_has(user_key, draft)
     there = {
         name: dir_name
         for name, dir_name in packages_python_modules.dependency_modules(user_key, {saved_from: "*"}).items()
@@ -186,11 +192,11 @@ def owners_packages_it_needs(user_key: str, draft: dict, existing_dir: Path | No
     owner has, and that neither the draft nor *existing_dir*, the installed
     package it is saved into, names yet: each that ships a function its code
     calls, of the modules a node of its package can import on that dataflow
-    (``ownersModules``), and each model it loads that *user_key*'s store lacks
-    (``ownersModels``). A node of a package the account has a copy of calls
-    that copy's functions (:func:`depending_on_the_packages_it_calls`). None
-    for a draft that lists nothing of an owner's, as one of the account's own
-    dataflow does not."""
+    (``ownersModules``) but those the copy has (:func:`_modules_it_has`), and
+    each model it loads that *user_key*'s store lacks (``ownersModels``). A
+    node of a package the account has a copy of calls that copy's functions
+    (:func:`depending_on_the_packages_it_calls`). None for a draft that lists
+    nothing of an owner's, as one of the account's own dataflow does not."""
     modules = _owners_packages_listed(draft, "ownersModules")
     models = _owners_packages_listed(draft, "ownersModels")
     sources, saved, saved_from = draft.get("sources"), draft.get("saved"), draft.get("savedFrom")
@@ -198,6 +204,8 @@ def owners_packages_it_needs(user_key: str, draft: dict, existing_dir: Path | No
         return []
     if not isinstance(saved_from, str) or packages_store_reads._is_installed_in_user_store(user_key, saved_from):
         modules = {}
+    already = _modules_it_has(user_key, draft)
+    modules = {name: package for name, package in modules.items() if name not in already}
     # A draft laid over an installed package holds that package's other
     # templates too, whose needs their own saves named.
     its_sources = [sources[saved]] if isinstance(saved, str) and saved in sources else list(sources.values())

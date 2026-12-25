@@ -1348,6 +1348,28 @@ def test_a_save_into_a_package_that_needs_her_model_already_lands_and_says_what_
     assert {folder.name for folder in list_user_packages(key)} == {COPIES_DIR}
 
 
+def test_a_save_into_a_package_that_ships_the_module_the_node_imports_needs_no_package_of_hers(client, flow, catalog):
+    """bob's package ships a module of its own by the name of the one alice's
+    node imports, and neither his account nor the shared catalog has her
+    package. His save of the node into that package lands and names no
+    package: the copy is handed the module of his package."""
+    from utk_curio.backend.app.packages.repositories.store import user_packages_dir
+    from utk_curio.backend.app.packages.service import modules_for_node
+
+    key = _key(flow.people.bob)
+    draft = _draft(client, flow, "bob", "helpers")
+    _write(user_packages_dir(key) / COPIES_DIR, {
+        "manifest.json": json.dumps(draft["manifest"]),
+        "sources/depth.py": "return 2\n",
+        "sources/flood_helpers.py": "def depth(value):\n    return value * 3\n",
+    })
+
+    resp = _save(client, flow, "bob", {**draft, "replace": True})
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    assert resp.get_json()["package"]["dependencies"]["packages"] == {}
+    assert modules_for_node(key, f"{COPIES}/depth") == {"root": _sources(key, COPIES_DIR), "names": ["flood_helpers"]}
+
+
 def test_a_copy_of_a_node_that_names_a_model_her_dataflow_does_not_use_needs_no_package(client, flow, catalog):
     """A node's code names alice's second model, which her dataflow does not
     use: bob's canvas is told nothing of that model, and his copy is saved as
