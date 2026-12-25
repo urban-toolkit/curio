@@ -182,7 +182,9 @@ def store_sandbox_artifact_at(value, ms: int, node_id: str = "test-node") -> str
 def stored_artifact_file(art_id: str) -> Path:
     """The file the store wrote for the artifact *art_id*, where the writer
     puts it: ``artifacts/<id>.parquet`` for a table, ``artifacts/<id>.json.zlib``
-    for a JSON value. Fails the test unless there is exactly one."""
+    for a JSON value, or a file of the same name in an account's result. Fails
+    the test unless there is exactly one."""
+    from utk_curio.common.kept_sessions import RESULTS, accounts_folder
     from utk_curio.sandbox.util import parsers
 
     shared = parsers._shared_data_dir()
@@ -191,5 +193,6 @@ def stored_artifact_file(art_id: str) -> Path:
         for rel in (parsers._stored_artifact_rel_path(art_id), parsers._json_artifact_rel_path(art_id))
         if (shared / rel).is_file()
     ]
+    files += accounts_folder().glob(f"*/{RESULTS}/*/{art_id}.*")
     assert len(files) == 1, f"the store holds {files} for the artifact {art_id}"
     return files[0]

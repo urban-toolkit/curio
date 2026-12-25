@@ -226,11 +226,12 @@ def _prune_sink_node_dataset_refs(spec: Optional[dict], user_key: Optional[str] 
 def _drop_live_output_refs(spec: Optional[dict]) -> None:
     """Drop the ``dataflow.datasets`` refs of a new dataflow's *spec* that name
     a live output: by its URI (``curio://outputs/<id>``), or by a ``path`` in
-    the store's folder. A create keeps the refs its client sent, and such a
-    ref would read the output it names whichever account made it. Nothing in
-    Curio writes one: a node's output joins a dataflow as a dataset of the
-    account's Data Catalog."""
+    the store's folder or an account's result. A create keeps the refs its
+    client sent, and such a ref would read the output it names whichever
+    account made it. Nothing in Curio writes one: a node's output joins a
+    dataflow as a dataset of the account's Data Catalog."""
     from utk_curio.backend.app.common.safe_paths import is_within
+    from utk_curio.sandbox.util import results
 
     dataflow = spec.get("dataflow") if isinstance(spec, dict) else None
     refs = dataflow.get("datasets") if isinstance(dataflow, dict) else None
@@ -247,7 +248,7 @@ def _drop_live_output_refs(spec: Optional[dict]) -> None:
         if not isinstance(path, str) or not path:
             return False
         try:
-            return is_within(Path(path), store)
+            return is_within(Path(path), store) or results.session_of(Path(path).resolve()) is not None
         except (OSError, ValueError):  # no file to read either
             return True
 

@@ -2,7 +2,8 @@
 
 A new dataflow keeps the dataset refs its spec sends (Save a copy, a file's
 import), and a ref may name a live output: by its ``curio://outputs/<id>``
-URI, or by the store file its ``path`` names. The Data Catalog's routes read
+URI, or by the file its ``path`` names, the store's or one of an account's
+result. The Data Catalog's routes read
 such a URI only under the caller's sign-in (#1150). Node code's
 ``curio_load_data``, the agents, the Scenario Catalog and discovery build the
 catalog with no sign-in, and read it whichever account made it; a ``path``
@@ -73,16 +74,17 @@ def _kept_by(db, project_id, node_id, art_id, session):
     db.session.commit()
 
 
-@pytest.fixture(params=["their sign-in", "their kept run"])
+@pytest.fixture(params=["their sign-in", "their kept run", "their account"])
 def theirs(request, client, db):
     """A table of the other account's: made in their sign-in, or by a kept run
-    of their dataflow, whose session reads what every kept run made."""
+    of their dataflow, whose session reads what every kept run made in the
+    store, or names their account, whose result holds it."""
     from utk_curio.common.kept_sessions import new_session_id
 
-    _bob, bob_token = _other_account(db)
+    bob, bob_token = _other_account(db)
     if request.param == "their sign-in":
         return _table(bob_token, zone=SECRET)
-    session = new_session_id()
+    session = new_session_id(str(bob.id) if request.param == "their account" else None)
     art_id = _table(session, zone=SECRET)
     _kept_by(db, create_project(client, bob_token, name="Bob's dataflow"), "bob-node", art_id, session)
     return art_id
@@ -97,7 +99,7 @@ def _by_uri(dataset_id, art_id):
 
 
 def _by_path(dataset_id, art_id):
-    """A ref naming the live output *art_id* by the file the store holds for it."""
+    """A ref naming the live output *art_id* by the file that holds it."""
     return {
         "id": dataset_id, "origin": "imported", "format": "parquet", "title": dataset_id,
         "path": str(stored_artifact_file(art_id)),
@@ -169,25 +171,23 @@ def test_node_code_reads_no_output_of_another_account_through_a_carried_ref(
 
 def test_node_code_still_reads_the_accounts_own_outputs_through_an_old_ref(client, db, user_and_token, monkeypatch):
     """Made in an earlier sign-in of the account, by a kept run of its
-    dataflow, or with no session at all."""
+    dataflow, in the store or in the account's folder, or with no session at
+    all."""
     from utk_curio.common.kept_sessions import new_session_id
 
     user, token = user_and_token
     project_id = create_project(client, token, name="Old refs")
     earlier = _table(_sign_in(db, user, "alice-token-earlier"))
-    session = new_session_id()
-    kept = _table(session)
-    _kept_by(db, project_id, "kept-node", kept, session)
-    untagged = store_sandbox_artifact(pd.DataFrame({"n": [1, 2]}))
-    _carrying(user, project_id, [
-        _by_uri("computed.earlier", earlier), _by_uri("computed.kept", kept), _by_uri("computed.untagged", untagged),
-    ])
+    made = {"computed.earlier": earlier, "computed.untagged": store_sandbox_artifact(pd.DataFrame({"n": [1, 2]}))}
+    for name, account in (("kept", None), ("result", str(user.id))):
+        session = new_session_id(account)
+        made[f"computed.{name}"] = _table(session)
+        _kept_by(db, project_id, f"{name}-node", made[f"computed.{name}"], session)
+    _carrying(user, project_id, [_by_uri(dataset_id, art_id) for dataset_id, art_id in made.items()])
 
-    paths = _paths_node_code_gets(
-        client, token, project_id, ["computed.earlier", "computed.kept", "computed.untagged"], monkeypatch,
-    )
+    paths = _paths_node_code_gets(client, token, project_id, list(made), monkeypatch)
 
-    assert set(paths) == {"computed.earlier", "computed.kept", "computed.untagged"}
+    assert set(paths) == set(made)
 
 
 # -- The Data Catalog -----------------------------------------------------------
