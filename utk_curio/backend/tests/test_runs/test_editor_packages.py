@@ -23,6 +23,13 @@ his call of her package's backend runs her copy; his agent judges a node's
 imports by the modules his runs get, and lists, checks and reads the packages
 and models his runs can use, his own among them, and nothing else of hers; and
 his runs name her node libraries for an isolated sandbox to read after his own.
+A new node of her package starts on his canvas with the code it starts with on
+hers.
+
+A node of hers can be saved into a package of one's own, by bob and by carol,
+who has the dataflow's link alone. The copy names the package whose functions
+it calls and the model it loads, which come with the save when the shared
+catalog has them; a save that needs what only alice has is refused.
 
 The sandbox is a fake behind ``node_exec.sandbox_request``, and an agent's run
 reaches a fake behind ``runner._http_exec``. The module is here, beside the
@@ -929,3 +936,227 @@ def test_an_editors_agent_lists_the_model_she_dropped_onto_a_node_and_his_run_lo
     assert _play(client, flow, sandbox, "bob", "flood").get("models") == {
         FLOOD_MODEL: _folder(flow.key, f"{FLOOD_MODEL}@1"),
     }
+
+
+# ---------------------------------------------------------------------------
+# What a new node of her package starts with on the editor's canvas
+# ---------------------------------------------------------------------------
+
+def _starters(client, flow, who: str, dataflow_id: str | None = None) -> dict:
+    """What a new node of each template starts with on *who*'s canvas of the
+    dataflow *dataflow_id*, or of none: its starter's name and code, by the
+    template's id."""
+    resp = client.get("/starters", query_string={"dataflowId": dataflow_id} if dataflow_id else None,
+                      headers=_auth(flow.tokens[who]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    return {starter["type"]: (starter["name"], starter["code"]) for starter in resp.get_json()}
+
+
+def test_a_new_node_of_her_package_starts_with_its_code_for_the_editor_she_invited_only(client, flow):
+    """A new node of alice's package and one of her model start on bob's
+    canvas of her dataflow with the code they start with on hers: the file her
+    package ships, and the cell Curio writes for her model. bob gets nothing
+    of Rasterization and her second model, which the dataflow does not use,
+    and nothing of hers when he names no dataflow. erin, whom she took off her
+    editors, and carol, never invited, get nothing either. Nothing is added to
+    bob's store."""
+    from utk_curio.backend.app.packages.repositories.store import list_user_packages
+
+    hers = _starters(client, flow, "alice")
+    assert hers[f"{TOOLS}/depth@1"] == ("depth", "return 1\n")
+    used = (f"{TOOLS}/depth@1", f"{FLOOD_MODEL}/run@1")
+    assert _starters(client, flow, "bob", flow.pid) == {node_type: hers[node_type] for node_type in used}
+
+    assert _starters(client, flow, "bob") == {}
+    assert _starters(client, flow, "erin", flow.pid) == {}
+    assert _starters(client, flow, "carol", flow.pid) == {}
+    assert list_user_packages(_key(flow.people.bob)) == []
+
+
+def test_a_new_node_of_hers_with_a_widget_starts_with_it_and_the_code_that_reads_it_for_her_editor(client, flow):
+    """The template of alice's package declares a widget, and its code reads
+    it: bob's canvas of her dataflow gets the code, and is listed the widget."""
+    folder = Path(_folder(flow.key, TOOLS_DIR))
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest["templates"][0]["widgets"] = [{"name": "limit", "type": "number", "label": "Limit", "default": 2}]
+    _write(folder, {"manifest.json": json.dumps(manifest), "sources/depth.py": "return [!! limit !!]\n"})
+
+    assert _starters(client, flow, "bob", flow.pid).get(f"{TOOLS}/depth@1") == ("depth", "return [!! limit !!]\n")
+    resp = client.get(f"/api/packages/dataflows/{flow.pid}", headers=_auth(flow.tokens["bob"]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    (template,) = next(row for row in resp.get_json()["packages"] if row["dirName"] == TOOLS_DIR)["templates"]
+    assert [(widget["name"], widget["default"]) for widget in template["widgets"]] == [("limit", 2)]
+
+
+# ---------------------------------------------------------------------------
+# A node of hers saved into a package of someone else's own
+# ---------------------------------------------------------------------------
+
+#: The package a node of alice's is saved into, in the account of whoever saves it.
+COPIES = "ai.test.copies"
+COPIES_DIR = f"{COPIES}@1"
+
+
+@pytest.fixture()
+def catalog(tmp_curio, monkeypatch) -> Path:
+    """The shared catalog, which holds nothing yet."""
+    folder = tmp_curio / "catalog"
+    folder.mkdir()
+    monkeypatch.setenv("CURIO_PACKAGES_ROOT", str(folder))
+    return folder
+
+
+def _published(flow, catalog: Path, dir_name: str, *, major: int = 1) -> Path:
+    """Put alice's package *dir_name* in the shared catalog, as its version
+    *major*, and return its folder there."""
+    folder = catalog / f"{dir_name.rsplit('@', 1)[0]}@{major}"
+    shutil.copytree(_folder(flow.key, dir_name), folder)
+    manifest = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    manifest.update(version=f"{major}.0.0", compatibility={"major": major})
+    _write(folder, {"manifest.json": json.dumps(manifest)})
+    return folder
+
+
+def _draft(client, flow, who: str, node_id: str) -> dict:
+    """What Save as package node sends when *who* saves the node *node_id* of
+    alice's dataflow into the new package COPIES: a template, the node's code
+    and the package it is of. A canvas that is not alice's sends too what it
+    was listed of her packages: the modules a node of that one can import, and
+    her models."""
+    node_type, code = NODES[node_id]
+    package_id, template_id = node_type.split("/")
+    draft = {
+        "manifest": {
+            "id": COPIES, "version": "1.0.0", "name": "Copies", "publisher": "Test", "license": "MIT",
+            "compatibility": {"major": 1}, "dependencies": {"packages": {}, "python": {}, "js": {}},
+            "templates": [{
+                "id": template_id, "label": "Copy", "category": "computation", "engine": "python", "editor": "code",
+                "behavior": "code", "hasCode": True, "inputPorts": [],
+                "outputPorts": [{"types": ["JSON"], "cardinality": "1"}], "source": f"sources/{template_id}.py",
+            }],
+        },
+        "sources": {template_id: {"filename": f"{template_id}.py", "code": code}},
+        "savedFrom": f"{package_id}@1",
+    }
+    if who == "alice":
+        return draft
+    resp = client.get(f"/api/packages/dataflows/{flow.pid}", headers=_auth(flow.tokens[who]))
+    assert resp.status_code == 200, resp.get_data(as_text=True)
+    listed = {row["dirName"]: row for row in resp.get_json()["packages"]}
+    return {
+        **draft,
+        "ownersModules": listed.get(draft["savedFrom"], {}).get("importableModules") or {},
+        "ownersModels": {
+            row["packageId"]: {"package": dir_name, "name": row["name"]}
+            for dir_name, row in listed.items() if row["kind"] == "model"
+        },
+    }
+
+
+def _dependencies(built) -> dict:
+    """What the package *built* from a draft declares it needs."""
+    manifest = built.manifest
+    return {"packages": manifest.package_deps, "python": manifest.python_deps, "js": manifest.js_deps}
+
+
+@pytest.mark.parametrize("who", ["bob", "carol"])
+def test_a_copy_of_her_node_needs_her_package_as_her_own_copy_does_and_the_catalog_brings_it(
+    client, flow, catalog, who,
+):
+    """bob, whom alice invited, and carol, who has the link alone, each save
+    her node into a package of their own. The copy names alice's package,
+    whose function its code calls, and needs what her own copy of the node
+    needs. The shared catalog has the package, which comes into their account
+    with the save, and the copy's node imports the function from there."""
+    from utk_curio.backend.app.packages.application.factory_install import install_draft
+    from utk_curio.backend.app.packages.application.store_install import install_what_it_needs
+    from utk_curio.backend.app.packages.service import modules_for_node
+
+    _published(flow, catalog, TOOLS_DIR)
+    key = _key(getattr(flow.people, who))
+    built, _ = install_draft(key, _draft(client, flow, who, "helpers"), replace=False)
+    named = dict(built.manifest.package_deps)
+    assert named == {TOOLS_DIR: "*"}
+    hers, _ = install_draft(flow.key, _draft(client, flow, "alice", "helpers"), replace=False)
+    assert _dependencies(built) == _dependencies(hers)
+
+    install_what_it_needs(key, built.manifest)
+    assert modules_for_node(key, f"{COPIES}/depth") == {"root": _sources(key, TOOLS_DIR), "names": ["flood_helpers"]}
+
+
+@pytest.mark.parametrize("who, catalog_has", [
+    ("bob", "no-copy"),
+    ("bob", "a-copy-without-the-function"),
+    ("bob", "another-major"),
+    ("carol", "no-copy"),
+])
+def test_a_copy_of_her_node_is_refused_when_only_she_has_the_function_it_calls(
+    client, flow, catalog, who, catalog_has,
+):
+    """The shared catalog has no copy of alice's package, one that ships
+    without the function's module, or another major of it: the save is
+    refused, and nothing lands in the account of whoever made it."""
+    from utk_curio.backend.app.packages.application.factory_install import install_draft
+    from utk_curio.backend.app.packages.domain.errors import PackageServiceError
+    from utk_curio.backend.app.packages.repositories.store import list_user_packages
+
+    if catalog_has == "a-copy-without-the-function":
+        (_published(flow, catalog, TOOLS_DIR) / "sources" / "flood_helpers.py").unlink()
+    elif catalog_has == "another-major":
+        _published(flow, catalog, TOOLS_DIR, major=2)
+    key = _key(getattr(flow.people, who))
+    draft = _draft(client, flow, who, "helpers")
+    with pytest.raises(PackageServiceError) as refused:
+        install_draft(key, draft, replace=False)
+    assert refused.value.status == 409
+    assert list_user_packages(key) == []
+
+
+@pytest.mark.parametrize("who", ["bob", "carol"])
+def test_an_exported_copy_of_her_node_names_her_package_as_her_own_export_does(client, flow, catalog, who):
+    """Export of that copy names alice's package too, and is not refused,
+    though the shared catalog has no copy of it."""
+    from utk_curio.backend.app.packages.application.factory_install import build_draft_for_download
+
+    built, cleanup = build_draft_for_download(
+        _key(getattr(flow.people, who)), _draft(client, flow, who, "helpers"),
+    )
+    cleanup()
+    named = dict(built.manifest.package_deps)
+    assert named == {TOOLS_DIR: "*"}
+    hers, cleanup = build_draft_for_download(flow.key, _draft(client, flow, "alice", "helpers"))
+    cleanup()
+    assert _dependencies(built) == _dependencies(hers)
+
+
+@pytest.mark.parametrize("who", ["bob", "carol"])
+def test_a_copy_of_the_node_that_loads_her_model_needs_the_model_and_the_catalog_brings_it(
+    client, flow, catalog, who,
+):
+    """The copy of the node alice dropped her model onto names the model's
+    package among its needs and holds none of its weights. The shared catalog
+    has the model, which comes into the account with the save."""
+    from utk_curio.backend.app.packages.repositories.store import list_user_packages, package_dir
+
+    _published(flow, catalog, f"{FLOOD_MODEL}@1")
+    resp = client.post("/api/packages/factory/install", json=_draft(client, flow, who, "flood"),
+                       headers=_auth(flow.tokens[who]))
+    assert resp.status_code == 201, resp.get_data(as_text=True)
+    saved = resp.get_json()["package"]
+    assert saved["dependencies"]["packages"] == {f"{FLOOD_MODEL}@1": "*"}
+    assert saved["kind"] == "node"
+    key = _key(getattr(flow.people, who))
+    assert not (package_dir(key, COPIES_DIR) / "models").exists()
+    assert {folder.name for folder in list_user_packages(key)} == {COPIES_DIR, f"{FLOOD_MODEL}@1"}
+
+
+@pytest.mark.parametrize("who", ["bob", "carol"])
+def test_a_copy_of_the_node_that_loads_her_model_is_refused_when_only_she_has_the_model(client, flow, catalog, who):
+    """The shared catalog has no copy of alice's model: the save is refused,
+    and nothing lands in the account of whoever made it."""
+    from utk_curio.backend.app.packages.repositories.store import list_user_packages
+
+    resp = client.post("/api/packages/factory/install", json=_draft(client, flow, who, "flood"),
+                       headers=_auth(flow.tokens[who]))
+    assert resp.status_code == 409, resp.get_data(as_text=True)
+    assert list_user_packages(_key(getattr(flow.people, who))) == []
