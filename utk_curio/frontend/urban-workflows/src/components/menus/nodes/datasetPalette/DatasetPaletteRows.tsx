@@ -11,16 +11,19 @@ import {
   layerGroupFormat,
   DatasetCatalogItem,
   datasetDisplayTitle,
+  datasetSource,
   datasetSubtitle,
   datasetProvenanceLabel,
   shownFormat,
   type DatasetPaletteGroup,
 } from "../../../../services/datasetCatalog";
 import {
+  absoluteDate,
   datasetCountCompact as datasetCount,
   relativeTimeOrEmpty as relativeTime,
 } from "../../../datasets/catalog/datasetDetailHelpers";
 import packageStyles from "../toolsMenuPackagePalette/ToolsMenuPackagePalette.module.css";
+import { PaletteRowMeta } from "../PaletteRowMeta";
 import { paletteItemAttrs } from "../toolsPaletteDismiss";
 import rowStyles from "./DatasetPaletteRows.module.css";
 
@@ -51,11 +54,18 @@ export function breakableId(text: string | null | undefined): React.ReactNode {
 
 export const DatasetRow = memo(function DatasetRow({
   dataset,
+  here,
+  exactTime = false,
 }: {
   dataset: DatasetCatalogItem;
+  /** The dataflow the list is of. What another one saved says which one. */
+  here?: string | null;
+  /** Another row beside it reads the same (`datasetLookAlikes`): it says the
+   *  day and the time, not how long ago. */
+  exactTime?: boolean;
 }) {
   const count = datasetCount(dataset);
-  const time = relativeTime(dataset.updatedAt);
+  const time = exactTime ? absoluteDate(dataset.updatedAt) : relativeTime(dataset.updatedAt);
   const metaParts = [count, time].filter(Boolean).join(" · ");
   const tooltipParts = [datasetDisplayTitle(dataset), metaParts].filter(Boolean);
   const format = shownFormat(dataset);
@@ -69,7 +79,7 @@ export const DatasetRow = memo(function DatasetRow({
   const { openDatasetDetails } = useDatasetDetails();
 
   const selectOnCanvas = useCallback(
-    (e: React.MouseEvent) => {
+    (e: React.SyntheticEvent) => {
       e.stopPropagation();
       e.preventDefault();
       // A node is linked when it references this dataset by any means:
@@ -88,20 +98,20 @@ export const DatasetRow = memo(function DatasetRow({
 
   return (
     <div
-      className={packageStyles.packageKindRow}
+      className={`${packageStyles.packageKindRow} ${packageStyles.rowDrags}`}
       data-dataset-id={dataset.id}
       data-tooltip={tooltipParts.join(" · ")}
+      {...paletteItemAttrs("datasets", dataset.id)}
+      draggable
+      onDragStart={(event) => {
+        writeDatasetDragData(event.dataTransfer, beginDatasetDrag(dataset));
+      }}
+      onDragEnd={() => endDatasetDrag()}
     >
       <div
         className={`${packageStyles.packageKindRowDrag} ${rowStyles.datasetRowDrag}`}
-        {...paletteItemAttrs("datasets", dataset.id)}
-        draggable
-        // An icon and a format chip: the drag handle is named for what it does.
+        // An icon and a format chip: named for what dragging the row does.
         aria-label={`Drag ${datasetDisplayTitle(dataset)} onto the canvas`}
-        onDragStart={(event) => {
-          writeDatasetDragData(event.dataTransfer, beginDatasetDrag(dataset));
-        }}
-        onDragEnd={() => endDatasetDrag()}
       >
         <FontAwesomeIcon
           icon={faDatabase}
@@ -111,9 +121,11 @@ export const DatasetRow = memo(function DatasetRow({
           {DATASET_FORMAT_LABEL[format]}
         </span>
       </div>
-      <button type="button" className={packageStyles.packageKindRowMeta} onClick={selectOnCanvas}>
+      <PaletteRowMeta className={packageStyles.packageKindRowMeta} onPress={selectOnCanvas}>
         <span className={rowStyles.datasetRowTitle}>{datasetDisplayTitle(dataset)}</span>
-        <span className={rowStyles.datasetRowId}>{breakableId(datasetSubtitle(dataset))}</span>
+        <span className={rowStyles.datasetRowId}>
+          {datasetSource(dataset, here) ?? breakableId(datasetSubtitle(dataset))}
+        </span>
 
         <div className={rowStyles.rowMeta}>
           <span className={packageStyles.packageKindCategoryChip}>
@@ -123,11 +135,10 @@ export const DatasetRow = memo(function DatasetRow({
           {metaParts ? <span className={rowStyles.rowMetaText}>{metaParts}</span> : null}
           <DatasetConnectionBadge dataset={dataset} className={rowStyles.connBadge} />
         </div>
-      </button>
+      </PaletteRowMeta>
       {/* The rail sits beside the code editor, so this is where someone
-          writing a node needs the reference. It is outside the meta button
-          because that button selects the dataset's nodes on the canvas
-          (#206). */}
+          writing a node needs the reference. It is outside the row's own
+          button, which selects the dataset's nodes on the canvas (#206). */}
       <CopyButton
         value={datasetReferenceCode(dataset)}
         label="Copy dataset reference"
@@ -144,10 +155,10 @@ export const DatasetRow = memo(function DatasetRow({
 });
 
 /**
- * Collapsible parent row for a multilayer OSM PBF import. The header is not
- * draggable (it represents the whole import); expanding it reveals the
- * individual layer datasets, each an ordinary - still draggable - {@link
- * DatasetRow}. Grouping is computed upstream by ``groupDatasetsForPalette``.
+ * Collapsible parent row for a multilayer OSM PBF import. Its header drags the
+ * whole import; expanding it reveals the individual layer datasets, each a
+ * {@link DatasetRow}, which drags alone. Grouping is computed upstream by
+ * ``groupDatasetsForPalette``.
  */
 export const DatasetGroupRow = memo(function DatasetGroupRow({
   group,
@@ -177,7 +188,7 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
   // datasetSource is the group id), or a layer's producer. Mirrors the single
   // DatasetRow highlight so the parent behaves consistently.
   const selectOnCanvas = useCallback(
-    (e: React.MouseEvent) => {
+    (e: React.SyntheticEvent) => {
       e.stopPropagation();
       e.preventDefault();
       const linkIds = [group.groupId, ...group.members.map((m) => m.id)];
@@ -196,20 +207,20 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
   return (
     <div className={rowStyles.groupBlock} data-osm-group-id={group.groupId}>
       {/* The tooltip is the header's, so an expanded member shows its own, and
-          the drag handle, the nearer target, says what dragging it does. */}
+          the icon's box, the nearer target, says what dragging it does. */}
       <div
-        className={rowStyles.groupHeader}
+        className={`${rowStyles.groupHeader} ${packageStyles.rowDrags}`}
         data-dataset-id={group.groupId}
         data-tooltip={`${group.title} · ${formatLabel} · ${layerCount} layer${layerCount === 1 ? "" : "s"}`}
+        {...paletteItemAttrs("datasets", group.groupId)}
+        draggable
+        onDragStart={(event) => {
+          writeDatasetDragData(event.dataTransfer, beginDatasetDragWith(dragPayload));
+        }}
+        onDragEnd={() => endDatasetDrag()}
       >
         <div
           className={`${packageStyles.packageKindRowDrag} ${rowStyles.datasetRowDrag} ${rowStyles.groupIconBox}`}
-          {...paletteItemAttrs("datasets", group.groupId)}
-          draggable
-          onDragStart={(event) => {
-            writeDatasetDragData(event.dataTransfer, beginDatasetDragWith(dragPayload));
-          }}
-          onDragEnd={() => endDatasetDrag()}
           aria-label={`Drag to add all ${layerCount} layer${layerCount === 1 ? "" : "s"} as one dataset`}
           data-tooltip={`Drag to add all ${layerCount} layer${layerCount === 1 ? "" : "s"} as one dataset`}
         >
@@ -223,17 +234,13 @@ export const DatasetGroupRow = memo(function DatasetGroupRow({
         </div>
         {/* Meta area highlights linked nodes (like a single row); the caret
             button owns expand/collapse so the two actions don't conflict. */}
-        <button
-          type="button"
-          className={rowStyles.groupMetaButton}
-          onClick={selectOnCanvas}
-        >
+        <PaletteRowMeta className={rowStyles.groupMetaButton} onPress={selectOnCanvas}>
           <span className={packageStyles.packageKindRowLabel}>{group.title}</span>
           <div className={rowStyles.rowMeta}>
             <span className={packageStyles.packageKindCategoryChip}>Imported</span>
             {time ? <span className={rowStyles.rowMetaText}>{time}</span> : null}
           </div>
-        </button>
+        </PaletteRowMeta>
         <button
           type="button"
           className={rowStyles.groupCaretButton}

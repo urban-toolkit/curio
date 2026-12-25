@@ -534,11 +534,12 @@ def test_the_models_dropdown_lists_only_the_dataflows_models_and_a_row_drops_as_
     expect(panel.get_by_text("Add or import a model to use it here.", exact=True)).to_have_count(0)
     expect(_models_trigger(page)).to_have_text(re.compile(r"^\s*1\s*Model Catalog\s*$"))
 
-    # Its row dropped on the canvas: the node, with no Add asked for.
+    # Its row dropped on the canvas, taken by its icon: the node, with no Add
+    # asked for. (test_drawer_mouse_drags_e2e.py takes rows by their names.)
     installs = _record_installs(page)
     before = _node_ids(page)
-    grip = panel.locator(f'[data-model-id="{model_id}"] [draggable="true"]')
-    drop = drag_with_the_mouse_onto_canvas(page, grip, at=_right_of_the_palette(page))
+    icon = panel.locator(f'[data-model-id="{model_id}"] [data-tooltip="Drag onto a node that runs a model"]')
+    drop = drag_with_the_mouse_onto_canvas(page, icon, at=_right_of_the_palette(page))
     assert drop["onCanvas"], f"the row's drop landed on {drop['droppedOn']}, not on the canvas"
     node = _new_node(page, before)
     assert (canvas_node_type(page, node) or "").startswith(f"{model_id}/{template}"), canvas_node_type(page, node)

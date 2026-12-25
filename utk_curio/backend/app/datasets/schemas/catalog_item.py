@@ -41,6 +41,8 @@ class CatalogItem(TypedDict, total=False):
     producerNodeType: str | None
     producerDataflowId: str | None
     producerDataflowName: str | None
+    # The caller's own dataflow that saved it: ``id``, ``name``, ``deleted``.
+    fromDataflow: dict[str, Any] | None
     consumerNodeIds: list[str]
     consumerNodeCount: int
 

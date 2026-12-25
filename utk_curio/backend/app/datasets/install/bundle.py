@@ -33,6 +33,7 @@ from utk_curio.backend.app.datasets.domain.manifest import (
 )
 from utk_curio.backend.app.datasets.domain.constants import (
     FORMAT_TO_EXTENSION,
+    OWN_PUBLISHER,
     SANDBOX_DATATYPE_TO_FORMAT,
 )
 from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
@@ -506,7 +507,7 @@ def install_computed_bundle_for_node(
         version="1.0.0",
         format="bundle",
         description=f"Multi-part computed output ({part_count} items).",
-        publisher="User",
+        publisher=OWN_PUBLISHER,
         license="",
         tags=["bundle", "computed"],
         data_file="data/bundle.json",

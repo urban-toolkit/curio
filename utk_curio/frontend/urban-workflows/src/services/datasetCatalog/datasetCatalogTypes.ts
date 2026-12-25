@@ -310,6 +310,10 @@ export interface DatasetCatalogItem {
    * the dataflow the details page was opened from. */
   producerDataflowId?: string | null;
   producerDataflowName?: string | null;
+  /** The account's own dataflow whose node saved this output, by the name it has
+   * now, or the one it had once it was deleted. None for any other dataset, one
+   * someone published among them. */
+  fromDataflow?: { id: string; name: string | null; deleted: boolean } | null;
   /** Upstream inputs (producer nodes / input datasets) feeding the producing
    * node, persisted as lineage on computed datasets. Each entry is
    * ``{ nodeId, nodeType? }`` and/or ``{ datasetId }``. */
@@ -643,6 +647,42 @@ export function datasetSubtitle(
     return stripDataFileExtension(dataset.fileName);
   }
   return displayed; // preserves null/undefined when there is no store folder
+}
+
+/**
+ * The line a saved output shows in place of {@link datasetSubtitle}: the
+ * dataflow it comes from, whose copies save outputs of the same name. Never cut
+ * where it shows, since the name of a copy differs only at its end. Null for
+ * any other dataset, and for an output of *here*, the dataflow that lists it.
+ */
+export function datasetSource(
+  dataset: Pick<DatasetCatalogItem, "fromDataflow">,
+  here?: string | null,
+): string | null {
+  const from = dataset.fromDataflow;
+  if (!from || from.id === here) return null;
+  if (!from.name) return from.deleted ? "From a deleted dataflow" : null;
+  return `From ${from.name}${from.deleted ? " (deleted)" : ""}`;
+}
+
+/**
+ * The ids of the datasets of *listed* that would read the same: outputs of one
+ * name from dataflows of one name, as two copies of an example are. Each says
+ * the day and the time it was saved, which tells them apart. *here* as for
+ * {@link datasetSource}.
+ */
+export function datasetLookAlikes(
+  listed: readonly DatasetCatalogItem[],
+  here?: string | null,
+): ReadonlySet<string> {
+  const byText = new Map<string, string[]>();
+  for (const dataset of listed) {
+    const source = datasetSource(dataset, here);
+    if (!source) continue;
+    const text = JSON.stringify([datasetDisplayTitle(dataset), source]);
+    byText.set(text, [...(byText.get(text) ?? []), dataset.id]);
+  }
+  return new Set(Array.from(byText.values()).filter((ids) => ids.length > 1).flat());
 }
 
 /** True when the dataset is listed in the committed catalog (``hub``) or marked published from a project. */

@@ -219,13 +219,8 @@ def _expand_package(anchor) -> None:
 
 
 def _template_row(anchor, label):
-    """The palette row for one kind, located by its visible label.
-
-    ``data-pkg-template-id`` sits on the drag grip while the label lives in the
-    grip's sibling button, so the row wrapper is what carries both. Returning the
-    wrapper is enough: ``drag_to_canvas`` resolves the ``[draggable]`` inside it.
-    """
-    return anchor.locator("div:has(> [data-pkg-template-id])").filter(has_text=label)
+    """The palette row for one kind, located by its visible label."""
+    return anchor.locator("[data-pkg-template-id]").filter(has_text=label)
 
 
 # ---------------------------------------------------------------------------

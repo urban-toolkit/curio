@@ -31,7 +31,7 @@ from utk_curio.backend.app.datasets.domain.code_refs import (
     node_code,
 )
 from utk_curio.backend.app.datasets.domain.computed import ComputedDatasetIndexer
-from utk_curio.backend.app.datasets.domain.constants import SUPPORTED_SUFFIXES, is_layer_group_id
+from utk_curio.backend.app.datasets.domain.constants import OWN_PUBLISHER, SUPPORTED_SUFFIXES, is_layer_group_id
 from utk_curio.backend.app.datasets.domain.layer_group import (
     build_layer_group_item,
     collapse_layer_groups,
@@ -259,6 +259,7 @@ class CatalogListing:
             item["inAllProjects"] = item.get("id") in in_all
 
         items = dedupe_items(items)
+        self._name_their_dataflows(items)
 
         # A computed dataset published to the hub keeps the title captured at
         # publish time (often the raw generated filename). When browsing from a
@@ -380,6 +381,7 @@ class CatalogListing:
                 item for item in items
                 if needle in " ".join([
                     item.get("title") or "",
+                    (item.get("fromDataflow") or {}).get("name") or "",
                     item.get("description") or "",
                     item.get("sourceLabel") or "",
                     item.get("path") or "",
@@ -445,6 +447,36 @@ class CatalogListing:
             if self._paths._contained_path(path_value) is None:
                 item["path"] = None
         return refs
+
+    def _name_their_dataflows(self, items: list[dict[str, Any]]) -> None:
+        """Say of each output that a dataflow of the caller's own saved which
+        one (``fromDataflow``), by the name it has now: the output's record
+        holds the one it had as it was saved. An output outlives its dataflow,
+        so one whose dataflow was deleted says so, by the name in its record. A
+        dataset that an account published says nothing of its dataflow,
+        whoever holds a copy of it."""
+        made = [item for item in items if item.get("producerDataflowId")]
+        if self.user is None or not made:
+            return
+        from utk_curio.backend.app.datasets.repositories import index as index_repo
+        from utk_curio.backend.app.projects import repositories as projects_repo
+        from utk_curio.backend.app.projects import visitor_copies
+
+        names = projects_repo.names_for_user(self.user.id)
+        # Read once, and only when a dataflow is none of the caller's now.
+        rows: dict[str, Any] | None = None
+        for item in made:
+            dataflow_id = item["producerDataflowId"]
+            name, deleted = names.get(dataflow_id), False
+            if name is None:
+                if rows is None:
+                    rows = index_repo.safe_sync_rows_by_dir(self._paths._user_key())
+                row = rows.get(item.get("dirName"))
+                if row is None or row.publisher != OWN_PUBLISHER:
+                    continue
+                # A hosted guest's copy of a dataflow is no row, deleted or not.
+                name, deleted = item.get("producerDataflowName"), not visitor_copies.a_visitors(dataflow_id)
+            item["fromDataflow"] = {"id": dataflow_id, "name": name, "deleted": deleted}
 
     def _prefer_user_store_computed_title(
         self, items: list[dict[str, Any]], user_key: str

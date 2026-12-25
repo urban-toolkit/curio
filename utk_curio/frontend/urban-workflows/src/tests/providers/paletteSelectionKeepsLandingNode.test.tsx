@@ -214,7 +214,7 @@ const RowOfTheCanvasType: React.FC = () => {
 describe("a palette row selects its nodes as another tab's node lands on the canvas", () => {
     test("a dataset's row: the node that lands stays, and the dataset's node is the selection", async () => {
         await open(<DatasetRow dataset={SUMS} />);
-        const row = document.querySelector<HTMLElement>(`[data-dataset-id="${SUMS.id}"] button`);
+        const row = screen.getByText(SUMS.title).closest<HTMLElement>('[role="button"]');
         expect(row).not.toBeNull();
         const forced = clickAsANodeLands(row!);
 
@@ -226,7 +226,7 @@ describe("a palette row selects its nodes as another tab's node lands on the can
 
     test("a package's row: the node that lands stays, and the row's nodes are the selection", async () => {
         await open(<RowOfTheCanvasType />);
-        const row = screen.getByText(PACKAGE_ROW).closest("button");
+        const row = screen.getByText(PACKAGE_ROW).closest<HTMLElement>('[role="button"]');
         expect(row).not.toBeNull();
         const forced = clickAsANodeLands(row!);
 

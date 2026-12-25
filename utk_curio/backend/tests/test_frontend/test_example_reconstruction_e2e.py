@@ -286,11 +286,8 @@ class TestPaletteShowsWhatWasProvisioned:
             f'#packages-palette [data-pkg-palette-coords~="{UI_TEST_PACKAGE}"]'
         )
         expect(package).to_have_count(1, timeout=45000)
-        # The package's kinds are rows inside its accordion; the grip carries
-        # data-pkg-template-id and the label sits beside it.
-        row = package.locator("div:has(> [data-pkg-template-id])").filter(
-            has_text=UI_TEST_NODE_LABEL
-        )
+        # The package's kinds are rows inside its accordion.
+        row = package.locator("[data-pkg-template-id]").filter(has_text=UI_TEST_NODE_LABEL)
         expect(row).to_have_count(1, timeout=15000)
 
 

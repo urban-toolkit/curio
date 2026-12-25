@@ -364,10 +364,23 @@
     min-height: 45px;
 }
 
+/* A row that drags, all of it, in each of the four lists. The picture a browser
+   takes along holds the row alone, so while it is pressed it has the panel's
+   colour under its light text. */
+.rowDrags {
+    border-radius: 4px;
+    cursor: grab;
+}
+
+.rowDrags:active {
+    background-color: #1E1F23;
+    cursor: grabbing;
+}
+
+/* The box of a row's icon. */
 .packageKindRowDrag {
     width: 45px;
     flex-shrink: 0;
-    cursor: grab;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -432,10 +445,6 @@
     pointer-events: none;
 }
 
-.packageKindRowDrag:active {
-    cursor: grabbing;
-}
-
 .packageKindRowMeta {
     flex: 1;
     display: flex;
@@ -451,6 +460,8 @@
     cursor: pointer;
     padding: 4px 6px;
     text-align: left;
+    /* A press on selected text would drag the text, not the row. */
+    user-select: none;
 }
 
 .packageKindRowMeta:hover {

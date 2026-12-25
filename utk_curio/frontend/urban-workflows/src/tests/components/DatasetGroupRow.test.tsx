@@ -161,11 +161,12 @@ describe("DatasetGroupRow", () => {
     expect(getByTooltip(document.body, "Expand chicago_loop: OSM PBF import with 3 layers")).toBe(toggle);
   });
 
-  test("the parent has a draggable handle for the full multilayer dataset", () => {
-    const { container } = render(<DatasetGroupRow group={group()} />);
-    const handle = container.querySelector('[draggable="true"]');
-    expect(handle).not.toBeNull();
-    expect(handle).toHaveAttribute("data-tooltip", expect.stringMatching(/all 3 layers/));
+  test("the parent drags the full multilayer dataset, by any part of its header", () => {
+    render(<DatasetGroupRow group={group()} />);
+    const header = screen.getByText("chicago_loop").closest('[draggable="true"]');
+    expect(header).toHaveAttribute("data-dataset-id", "osm.x1");
+    // Its icon's box is the part that says so.
+    expect(header!.firstElementChild).toHaveAttribute("data-tooltip", expect.stringMatching(/all 3 layers/));
   });
 
   test("clicking the parent meta highlights nodes linked to the group or any layer", async () => {
@@ -199,14 +200,15 @@ describe("DatasetGroupRow", () => {
     expect(screen.getByText("chicago_loop (lines)")).toBeInTheDocument();
     expect(screen.getByText("chicago_loop (multipolygons)")).toBeInTheDocument();
 
-    // Each member layer sits in the group's labelled region and is draggable.
+    // Each member layer sits in the group's labelled region and drags alone, by
+    // any part of its row: the group's header is not around it.
     const region = screen.getByRole("group", { name: "chicago_loop layers" });
-    const draggables = within(region).getAllByText(/chicago_loop \(/);
-    expect(draggables.length).toBe(3);
-    for (const anchor of within(region).getAllByRole("button")) {
-      // The drag handle carries the draggable attribute on the row.
-      // (Presence of the member rows is the key assertion here.)
-      expect(anchor).toBeInTheDocument();
+    const names = within(region).getAllByText(/chicago_loop \(/);
+    expect(names.length).toBe(3);
+    for (const [index, name] of names.entries()) {
+      const row = name.closest('[draggable="true"]');
+      expect(row).toHaveAttribute("data-dataset-id", group().members[index].id);
+      expect(row!.parentElement!.closest('[draggable="true"]')).toBeNull();
     }
 
     expect(

@@ -26,7 +26,7 @@ from utk_curio.backend.app.datasets.domain.manifest import (
 )
 from utk_curio.backend.app.common.record_clock import utc_now
 from utk_curio.backend.app.common.safe_paths import PathTraversalError, validate_component
-from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, TIFF_SIGNATURES
+from utk_curio.backend.app.datasets.domain.constants import NETCDF_SIGNATURES, OWN_PUBLISHER, TIFF_SIGNATURES
 from utk_curio.backend.app.datasets.domain.onnx_model import is_onnx_model
 from utk_curio.backend.app.datasets.infrastructure import storage
 from utk_curio.backend.app.datasets.infrastructure.catalog_utils import title_from_filename
@@ -974,7 +974,7 @@ def install_computed_file_for_node(
         version="1.0.0",
         format=fmt,
         description=f"{fmt.upper()} dataset computed by a dataflow node.",
-        publisher="User",
+        publisher=OWN_PUBLISHER,
         license="",
         tags=[fmt, "computed"],
         data_file=data_file,
@@ -1118,7 +1118,7 @@ def install_computed_file(
         version="1.0.0",
         format=fmt,
         description=f"{fmt.upper()} dataset computed by a dataflow node.",
-        publisher="User",
+        publisher=OWN_PUBLISHER,
         license="",
         tags=[fmt, "computed"],
         data_file=f"data/{safe_filename}",
@@ -1383,7 +1383,7 @@ def _install_imported(
             version="1.0.0",
             format=fmt,
             description=description or f"{fmt.upper()} dataset imported by the user.",
-            publisher="User",
+            publisher=OWN_PUBLISHER,
             license="",
             tags=[fmt, "imported"] if tags is None else list(tags),
             data_file=f"data/{safe_filename}",

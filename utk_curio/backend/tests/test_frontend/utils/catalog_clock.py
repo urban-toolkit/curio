@@ -57,6 +57,12 @@ def start_catalog_calendar(context, backend_url: str, *, stopped: bool = False) 
     _set_record_clock(backend_url, "POST", body)
 
 
+def stand_record_clock_at(backend_url: str, moment: datetime) -> None:
+    """Make the backend's record clock stand at *moment*, for a test marked
+    ``catalog_calendar`` that makes several records, each at a time it says."""
+    _set_record_clock(backend_url, "POST", {"now": moment.isoformat(), "stopped": True})
+
+
 def stop_catalog_calendar(backend_url: str) -> None:
     """Put the backend's record clock back on the system clock."""
     _set_record_clock(backend_url, "DELETE")

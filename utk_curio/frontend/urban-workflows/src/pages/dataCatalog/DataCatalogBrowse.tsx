@@ -10,6 +10,7 @@ import {
   DatasetShownFormat,
   DatasetSortMode,
   datasetCatalogApi,
+  datasetLookAlikes,
   facetImportedTotal,
   notifyDatasetCatalogRefresh,
   useDatasetCatalog,
@@ -154,6 +155,7 @@ export const DataCatalogBrowse: React.FC = () => {
         : catalog.items,
     [catalog.items, scope, defaults],
   );
+  const lookAlikes = useMemo(() => datasetLookAlikes(visibleItems), [visibleItems]);
 
   const reloadDefaults = useCallback(async () => {
     try {
@@ -408,6 +410,7 @@ export const DataCatalogBrowse: React.FC = () => {
               onSelect={() => setSelectedId(dataset.id)}
               onViewDetails={() => viewDetails(dataset)}
               inAllProjects={defaults.has(dataset.id)}
+              exactTime={lookAlikes.has(dataset.id)}
               onContextMenu={(e) => {
                 e.preventDefault();
                 // Select first: the menu acts on this dataset, so the drawer
