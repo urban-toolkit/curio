@@ -1,22 +1,27 @@
 """A hosted guest's own copy of a dataflow, which its agents work on.
 
 Every hosted guest (a guest on a Curio started with ``--deploy``) signs in to
-one account, the shared guest's, which owns the shared examples. An agent's
-work is kept in the dataflow it works on: its attachment, its chat, the changes
-it makes. So one guest's agents wrote the example they opened, and the next
-guest to open it met that work, until the next start put the examples back.
+one account, the shared guest's, and opens the same dataflows, Curio's
+(:func:`every_guest_opens`). An agent's work is kept in the dataflow it works
+on: its attachment, its chat, the changes it makes. So one guest's agents wrote
+the example they opened, and the next guest to open it met that work.
 
 Now a hosted guest's agents work on a copy of the dataflow of its own
-(:func:`for_request`): the dataflow as it was when they first needed it, beside
-the account's dataflows, under an id made from the guest's sign-in and the
-dataflow's id. A sign-in is one visitor's, so the copy stays theirs through a
+(:func:`for_request`): the dataflow as it was when they first needed it, under
+an id made from the guest's sign-in and the dataflow's id. The copy is the
+guests' account's, whose store holds it (:class:`Copy`), never the copied
+dataflow's owner's, so whatever code a guest puts in it runs as a guest's. A
+sign-in is one visitor's, so the copy stays theirs through a
 reload, unlike a socket's participant id, which changes with every tab and
 reconnect. Every agent request of that guest reads and writes the copy, Solve
 and later turns included, and the guest's canvas of the dataflow opens it
 (:func:`canvas_spec`), so the guest sees what their agents did there. A copy has
 no row in the account's list of dataflows, so no gallery shows it. The copies
-go when the server starts (:func:`drop_all`), as the shared examples are put
-back then.
+go when the server starts (:func:`drop_all`).
+
+What a guest may copy is what every guest opens, and nothing else: another
+account's dataflow, which a guest opens by its link, is neither copied nor
+changed for one.
 
 What the guest does to the dataflow themselves lands there too: a play's
 output is kept on the copy and its outcome recorded in the copy's runtime
@@ -52,8 +57,9 @@ served: in their requests, on a run's thread, and through a signed link. No
 guest's page, route or signed link reads another's, and they go when the
 server starts too. Node code reaches every guest's: the hosted guests' runs
 all run as one system account (``isolation/accounts.py``'s ``VISITORS``), and
-their Python works in the one folder that holds them. The steps of an
-example's own dashboard write in the account's media folder instead, and
+their Python works in the one folder that holds them. The steps of the
+dashboard of a dataflow every guest opens run as its owner, Curio, write in
+that account's media folder instead, and
 their kept outputs serve every visitor; the steps of a guest's own copy's or
 new dataflow's dashboard derive in that guest's own folder, as their plays do.
 
@@ -269,15 +275,25 @@ def media_visitor(user_key: Optional[str]) -> Optional[str]:
     *user_key*, holds the folders of the runs that derive files now
     (``media_dirs.derived_root``): in the shared guest account's, on a Curio
     started with ``--deploy``, the visitor the request or the run serves
-    (:func:`served_visitor`). None for any other store; without
+    (:func:`served_visitor`). None for any other store, Curio's among them,
+    where the steps of the dashboards of its own dataflows derive; without
     ``--deploy``, where the shared guest is the one local user; and for a
-    run that serves no visitor, as an example's dashboard's step serves none,
-    whose folder is the account's (``exec_collections.media_dir_for``)."""
+    run that serves no visitor, whose folder is the account's
+    (``exec_collections.media_dir_for``)."""
     from utk_curio.backend import config
 
     if user_key != GUEST_KEY or config.CURIO_NO_AUTH:
         return None
     return served_visitor()
+
+
+def reading_visitor(user_key: Optional[str]) -> Optional[str]:
+    """The hosted guest whose own folder a read of a run's folder looks in
+    first (``media._run_folder_candidates``): the one served now for the
+    guests' store (:func:`media_visitor`), or, whatever store *user_key* the
+    read is made for, the one a signed link names (:func:`serving_visitor`),
+    as a link to what a dashboard of Curio's shows names the guest who asked."""
+    return media_visitor(user_key) or _VISITOR.get()
 
 
 def added_by(name: Optional[str]) -> Optional[str]:
@@ -301,17 +317,58 @@ def _has_copy(own: str) -> bool:
         return False
 
 
+def every_guest_opens(project) -> bool:
+    """Whether *project*, a dataflow's row, is one every hosted guest opens as
+    its own and none changes, each working on a copy of it: one of Curio's
+    (``capabilities.is_curio``), or one the guests' own account owns, as a
+    local user of this Curio left it before a start with ``--deploy``. Its
+    owner is asked, never its id alone: another account's dataflow is not one,
+    nor is a copy (:class:`Copy`) or a dataflow that is gone."""
+    from utk_curio.backend.app.users.capabilities import is_curio, is_shared_guest
+
+    if project is None or isinstance(project, Copy):
+        return False
+    return is_curio(project.owner) or is_shared_guest(project.owner)
+
+
+def _dataflow(project_id: str):
+    """The row of the dataflow *project_id*, or ``None``."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.extensions import db
+
+    return db.session.get(Project, project_id)
+
+
+def copied_spec(project_id: str) -> Optional[dict]:
+    """The dataflow *project_id* as it is now, for a hosted guest's copy of
+    it: read in its owner's store, which is not the guests' for one of
+    Curio's. ``None`` for one no guest may copy (:func:`every_guest_opens`),
+    and with no spec."""
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+
+    project = _dataflow(project_id)
+    if not every_guest_opens(project):
+        return None
+    spec = dataflow_docs.read(_owner_user_dir_key(project), project_id)
+    return spec if isinstance(spec, dict) else None
+
+
 def _make(project_id: str, own: str) -> None:
     """Copy the dataflow *project_id*, as it is now and without its history,
-    as *own*, once. A visitor's copy or new dataflow is never copied: it is
-    that visitor's alone, and a new dataflow copies none."""
-    if project_id.startswith(NEW) or is_copy(project_id):
+    as *own*, once, in the guests' store, with the datasets of the shared
+    catalog it lists, which a guest who changed it before opening it on a
+    canvas has not there yet. One no guest may copy is not copied
+    (:func:`every_guest_opens`): another account's, or a visitor's copy or new
+    dataflow, which is that visitor's alone."""
+    from utk_curio.backend.app.datasets.seed import ensure_dataflow_datasets_installed
+
+    if project_id.startswith(NEW) or is_copy(project_id) or not every_guest_opens(_dataflow(project_id)):
         return
     with storage.spec_write_lock(GUEST_KEY, own):
         if _has_copy(own):
             return
-        spec = dataflow_docs.read(GUEST_KEY, project_id)
-        if not isinstance(spec, dict):
+        spec = copied_spec(project_id)
+        if spec is None:
             return
         # Named a copy before it holds a spec, so one cut short is dropped too.
         (storage.project_dir(GUEST_KEY, own) / VISITOR_FILE).write_text(
@@ -319,6 +376,8 @@ def _make(project_id: str, own: str) -> None:
         )
         copied = {key: value for key, value in spec.items() if key not in storage.HISTORY_KEYS}
         dataflow_docs.create(GUEST_KEY, own, copied, dataflow_docs.by_curio(GUEST_KEY, "copy"))
+    # Once the spec lock is let go: an install takes locks of its own.
+    ensure_dataflow_datasets_installed(GUEST_KEY, copied)
 
 
 def for_request(user, project_id: str, *, make: bool = True, sign_in: Optional[str] = None) -> str:
@@ -330,7 +389,8 @@ def for_request(user, project_id: str, *, make: bool = True, sign_in: Optional[s
     copy already, as an agent's tool names it, or its own new dataflow, is
     that dataflow itself, never a copy of it. Another visitor's copy or new
     dataflow is not found (``NotFoundError``): it is never read, written or
-    copied for this one."""
+    copied for this one. Another account's dataflow, which the guest opens by
+    its link, is *project_id* itself: no copy of it is made."""
     if not copies_for(user):
         return project_id
     sign_in = sign_in or _sign_in()
@@ -381,7 +441,7 @@ def spec_of(own: str) -> Optional[dict]:
 
 def dashboard_copy_id(project_id: str) -> Optional[str]:
     """The id the dashboard of *project_id* names for the visitor who asks: a
-    hosted guest's own copy of a dataflow their account owns, made or not yet
+    hosted guest's own copy of a dataflow every guest opens, made or not yet
     (:func:`own_copy_id`), the one their canvas of it names. The page names it
     in every request once its data or its load answers with it (``copy_id``,
     ``src/utils/requestHeaders.ts``); the dashboard's viewer runs are that
@@ -393,21 +453,19 @@ def dashboard_copy_id(project_id: str) -> Optional[str]:
     request's is read here, when it sends one."""
     from flask import has_request_context
 
-    from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.users.dependencies import get_current_user
-    from utk_curio.backend.extensions import db
 
     if not project_id or not has_request_context():
         return None
     user = get_current_user()
     if not copies_for(user):
         return None
-    return own_copy_id(user, db.session.get(Project, project_id))
+    return own_copy_id(user, _dataflow(project_id))
 
 
 def dashboard_copy(project_id: str) -> Optional[str]:
     """The copy the dashboard of *project_id* shows and runs for the visitor
-    who asks: a hosted guest's own copy of a dataflow their account owns, once
+    who asks: a hosted guest's own copy of a dataflow every guest opens, once
     they have one (:func:`dashboard_copy_id`, made). None is made here: a
     visitor who only looks makes none. ``None`` for anyone else: a guest with
     no copy, every other visitor of the dashboard's link, an account, and
@@ -509,18 +567,12 @@ def is_own_copy(sign_in: Optional[str], own: str) -> bool:
 
 
 def rename(user, project_id: str, name: str) -> Optional[dict]:
-    """Name the hosted guest's own copy of *project_id*, a dataflow the
-    account owns, *name*: its ``dataflow.name``, the copy made now when there
-    is none. The dataflow's row keeps its name, which every guest's gallery
-    lists. The copy's spec as the guest's canvas opens it, or ``None`` for
-    anyone else, and for a dataflow the account does not own."""
-    from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.extensions import db
-
-    if not copies_for(user):
-        return None
-    project = db.session.get(Project, project_id)
-    if project is None or project.user_id != getattr(user, "id", None):
+    """Name the hosted guest's own copy of *project_id*, a dataflow every
+    guest opens (:func:`every_guest_opens`), *name*: its ``dataflow.name``, the
+    copy made now when there is none. The dataflow's row keeps its name, which
+    every guest's gallery lists. The copy's spec as the guest's canvas opens
+    it, or ``None`` for anyone else, and for another account's dataflow."""
+    if not copies_for(user) or not every_guest_opens(_dataflow(project_id)):
         return None
     own = for_request(user, project_id, make=True)
     if own == project_id:
@@ -539,8 +591,8 @@ def drop_all() -> int:
     datasets they downloaded go too, each with what Curio made from its
     files, once the account's folder is its own (``user_store.drop_uploads``),
     and so do the files their nodes derived and the visitors' lists of their
-    new dataflows. The home backend does when it starts, as it puts the
-    shared examples back."""
+    new dataflows. The home backend does when it starts, once Curio's
+    dataflows are back as shipped."""
     from utk_curio.backend.app.common.user_storage import user_key_segment, users_base
     from utk_curio.backend.app.runs import kept
 
@@ -618,15 +670,17 @@ _rooms_lock = threading.Lock()
 class Copy:
     """A hosted guest's copy of a dataflow, or its own new dataflow, read as
     the room reads a dataflow's row (``collaboration/events.py``): it has no
-    row, so its owner is the account that owns the dataflow it copies, the
-    shared guest's, and its one member is the sign-in its id names
-    (:func:`is_room_of`)."""
+    row, so its owner is the account every hosted guest signs in to
+    (:func:`guest_account`), whose store holds it, and its one member is the
+    sign-in its id names (:func:`is_room_of`). Never the owner of the dataflow
+    it copies: what is done for a copy's owner, a dashboard's runs of its code
+    among it, is done for the guests, and never for Curio."""
 
     #: The copy's id (:func:`copy_id`).
     id: str
     #: The dataflow it copies, or ``new:<uuid>`` for a new dataflow.
     copies: str
-    #: Its owner, the account that owns the dataflow it copies.
+    #: Its owner, the shared guest's account.
     user_id: int
     owner: object
 
@@ -647,9 +701,10 @@ def _source(own: str) -> Optional[str]:
         return _rooms.get(own)
 
 
-def _guest_account():
+def guest_account():
     """The shared guest's account, which every hosted guest signs in to and
-    which owns their new dataflows. Read, never made: ``None`` with none."""
+    which owns their copies and their new dataflows. Read, never made:
+    ``None`` with none."""
     from utk_curio.backend.app.users.repositories import user_by_username
     from utk_curio.backend.config import CURIO_SHARED_GUEST_USERNAME
 
@@ -657,30 +712,55 @@ def _guest_account():
     return user if user is not None and user.is_guest else None
 
 
+def _row_of(own: str, source: str) -> Optional[Copy]:
+    """The visitor's *own*, a copy of *source* or its new dataflow, owned by
+    the guests' account, or ``None`` when there is no such account."""
+    account = guest_account()
+    return Copy(id=own, copies=source, user_id=account.id, owner=account) if account is not None else None
+
+
 def as_row(own: str) -> Optional[Copy]:
     """The copy *own* as the room reads a dataflow's row (:class:`Copy`), or
     ``None`` when *own* is no copy a room or a request made, or the dataflow
-    it copies is gone. A visitor's new dataflow is owned by the shared
-    guest's account, and is one only once it has its spec."""
-    from utk_curio.backend.app.projects.models import Project
-    from utk_curio.backend.extensions import db
-
+    it copies is gone. A visitor's new dataflow is one only once it has its
+    spec."""
     source = _source(own)
-    if source is not None and source.startswith(NEW):
-        account = _guest_account() if _has_copy(own) else None
-        if account is None:
-            return None
-        return Copy(id=own, copies=source, user_id=account.id, owner=account)
-    project = db.session.get(Project, source) if source else None
-    if project is None:
+    if source is None:
         return None
-    return Copy(id=own, copies=project.id, user_id=project.user_id, owner=project.owner)
+    there = _has_copy(own) if source.startswith(NEW) else every_guest_opens(_dataflow(source))
+    return _row_of(own, source) if there else None
+
+
+def own_copy(user, project, *, make: bool = False, sign_in: Optional[str] = None) -> Optional[Copy]:
+    """The own copy of *project*, a dataflow every guest opens, of the hosted
+    guest signed in as *sign_in*, else the request's, read as a row is
+    (:class:`Copy`): once the guest has one, or made now with *make*. ``None``
+    for anyone else, for another account's dataflow, with no copy, and for one
+    that could not be made."""
+    own = own_copy_id(user, project, sign_in=sign_in)
+    if own is None:
+        return None
+    if make and not _has_copy(own):
+        _make(project.id, own)
+    return _row_of(own, project.id) if _has_copy(own) else None
+
+
+def worked_on(user, project, *, sign_in: Optional[str] = None) -> tuple[str, str]:
+    """``(key, id)`` of the dataflow *user* works on when they open *project*,
+    a dataflow's row, for a reader of its files: the hosted guest's own copy,
+    once there is one (:func:`own_copy`), in the guests' store, else *project*
+    itself, in its owner's."""
+    from utk_curio.backend.app.projects.services import _owner_user_dir_key
+
+    row = own_copy(user, project, sign_in=sign_in) or project
+    return _owner_user_dir_key(row), row.id
 
 
 def own_copy_id(user, project, *, sign_in: Optional[str] = None) -> Optional[str]:
-    """The id of the own copy of *project*, a dataflow the guest's account
-    owns, of the hosted guest signed in as *sign_in*, else the request's:
-    made or not yet (:func:`copy_id`), and nothing is made here. It is the id
+    """The id of the own copy of *project*, a dataflow every guest opens
+    (:func:`every_guest_opens`), of the hosted guest signed in as *sign_in*,
+    else the request's: made or not yet (:func:`copy_id`), and nothing is made
+    here. It is the id
     the guest's canvas of *project* names in its requests and its room's
     socket once its load answers with it (``projects/routes.py``,
     ``src/utils/requestHeaders.ts``), and its dashboard of *project* once its
@@ -691,9 +771,7 @@ def own_copy_id(user, project, *, sign_in: Optional[str] = None) -> Optional[str
     plays, its agents and its dashboard's viewer runs. ``None`` for anyone
     else, for another account's dataflow, for a copy itself, and with no
     sign-in."""
-    if isinstance(project, Copy) or not copies_for(user):
-        return None
-    if project is None or getattr(project, "user_id", None) != getattr(user, "id", None):
+    if not copies_for(user) or not every_guest_opens(project):
         return None
     sign_in = sign_in or _sign_in()
     return copy_id(sign_in, project.id) if sign_in else None
@@ -701,17 +779,16 @@ def own_copy_id(user, project, *, sign_in: Optional[str] = None) -> Optional[str
 
 def room_for(user, project, sign_in: Optional[str]) -> Optional[Copy]:
     """The copy whose room the tab of a hosted guest signed in as *sign_in*
-    joins for *project*, a dataflow the guest's account owns: the guest's
-    own copy of it (:func:`own_copy_id`), made or not yet. Nothing is
-    written: the copy is made on the guest's first change (:func:`make`).
-    ``None`` for anyone else, for another account's dataflow, and for a copy
-    itself."""
+    joins for *project*, a dataflow every guest opens: the guest's own copy
+    of it (:func:`own_copy_id`), made or not yet. Nothing is written: the copy
+    is made on the guest's first change (:func:`make`). ``None`` for anyone
+    else, for another account's dataflow, and for a copy itself."""
     own = own_copy_id(user, project, sign_in=sign_in) if sign_in else None
     if own is None:
         return None
     with _rooms_lock:
         _rooms[own] = project.id
-    return Copy(id=own, copies=project.id, user_id=project.user_id, owner=project.owner)
+    return _row_of(own, project.id)
 
 
 def is_room_of(sign_in: Optional[str], project) -> bool:

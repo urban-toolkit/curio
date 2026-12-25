@@ -798,7 +798,7 @@ class _KeptRun:
 
 @dataclass(frozen=True)
 class _Visitor:
-    """A hosted guest's play of a dataflow their account owns, an example,
+    """A hosted guest's play of a dataflow every guest opens, one of Curio's,
     and the guest's own copy of it (``projects/visitor_copies.py``), or None
     when none could be made; or of the guest's own new dataflow, itself."""
 
@@ -807,7 +807,8 @@ class _Visitor:
 
 def _hosted_guests_play(user, session_token: str | None, run: NodeRun) -> _Visitor | None:
     """The play of a hosted guest, signed in as *session_token*, of a
-    dataflow their account owns, which every hosted guest opens as its own:
+    dataflow every hosted guest opens as its own, one of Curio's
+    (``visitor_copies.every_guest_opens``):
     its output is kept on the guest's own copy of the dataflow, made now, and
     its outcome recorded in the copy's runtime journal, which the guest's
     agents read; it joins no Data Catalog, which every guest's lists. None
@@ -840,7 +841,7 @@ def _hosted_guests_play(user, session_token: str | None, run: NodeRun) -> _Visit
         project = db.session.get(Project, run.dataflow_id)
         if project is None:
             return _Visitor(copy=None)
-        if project.user_id != getattr(user, "id", None):
+        if not visitor_copies.every_guest_opens(project):
             return None
     except Exception:  # noqa: BLE001 - a run never fails on this lookup
         return None

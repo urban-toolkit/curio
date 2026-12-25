@@ -103,8 +103,7 @@ def feeding_a_node(project_id: str, node_id: str, file_name: str, *, token: Opti
         shown = services.dashboard_as_shown(project_id)
     except NotFoundError:
         raise _not_found() from None
-    owner = services._owner_user_dir_key(row)
-    makers = makers_above(shown["spec"], node_id, TemplateGrammars.for_account(owner))
+    makers = makers_above(shown["spec"], node_id, TemplateGrammars.for_account(_packages_of(project_id)))
     holding = shown.get("holding")
     try:
         entry = viewer.dashboard_output(project_id, file_name, token)
@@ -118,7 +117,14 @@ def feeding_a_node(project_id: str, node_id: str, file_name: str, *, token: Opti
         maker = next((ref.get("node_id") for ref in shown["outputs"] if ref.get("filename") == file_name), None)
     if maker is None or maker not in makers:
         raise _why_not(project_id, file_name, held=maker is not None, makers=makers)
-    return services.CardOutput(project_id, file_name, maker, owner, row.user_id, entry)
+    return services.on_a_card(row, file_name, maker, entry)
+
+
+def _packages_of(project_id: str) -> str:
+    """The key of the store whose packages say what the nodes of
+    *project_id*'s dashboard are, as the visitor who asks sees it
+    (``services._page_row``)."""
+    return services._owner_user_dir_key(services._page_row(project_id))
 
 
 def _why_not(project_id: str, file_name: str, *, held: bool, makers: set) -> NotHandedOn:
@@ -156,7 +162,7 @@ def to_make_again(project_id: str, file_names) -> set:
             rasters = {name for name, _part in rasters_named_by(output)} if output.entry is None else ()
             if any(_is_gone(project_id, output.node_id, name) for name in rasters):
                 spec = services.dashboard_as_shown(project_id)["spec"]
-                again |= _way_up(spec, output.node_id, TemplateGrammars.for_account(output.owner))[1]
+                again |= _way_up(spec, output.node_id, TemplateGrammars.for_account(_packages_of(project_id)))[1]
         except (NotFoundError, NotHandedOn):
             continue  # no card reads it, or what it names is not known now
     return again

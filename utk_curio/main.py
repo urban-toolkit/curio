@@ -206,7 +206,8 @@ def main():
     parser.add_argument(
         "--with-examples", action="store_true", default=False,
         help=(
-            "Seed example projects from docs/examples/ on startup (sets "
+            "Give Curio's own account the dataflows of docs/examples/ on startup, "
+            "which everyone opens and copies (sets "
             "CURIO_SEED_EXAMPLES=1), and download what they need that is not on this "
             "machine, their models' weights included, several GB, while Curio runs."
         ),

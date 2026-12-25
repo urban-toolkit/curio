@@ -2519,8 +2519,8 @@ def create(user_key: str, project_id: str, spec: dict, actor: Actor) -> Live:
     (:attr:`_OpenDoc.unmade`) is made from that doc (:func:`_made_from_its_doc`),
     so the tabs that hold it sync on.
 
-    In a process that does not own the dataflow (``owner_guard.py``), as
-    signup's examples are made in one process for every process's dataflows,
+    In a process that does not own the dataflow (``owner_guard.py``), as when
+    a create's request reached another than the one its new dataflow is for,
     the files are written and no doc is kept: the owner builds the doc when it
     first opens it, or, holding one open, carries the file in as a write
     outside its doc (:func:`_catch_up`).
@@ -3666,13 +3666,16 @@ def _encoded_states(rows) -> bytes:
 def _copied(project, user_key: str) -> Optional[dict]:
     """For a hosted guest's copy with no spec and no open doc (``visitor_copies.Copy``):
     the dataflow it copies as it is now, without its history, which its doc
-    is built from in memory. Read before any doc's lock is held. ``None`` for
-    any other dataflow."""
+    is built from in memory, read in its owner's store
+    (``visitor_copies.copied_spec``), where the copy's own is *user_key*'s.
+    Read before any doc's lock is held. ``None`` for any other dataflow."""
+    from utk_curio.backend.app.projects import visitor_copies
+
     source = getattr(project, "copies", None)
     if not source or _has_spec(user_key, project.id) or _open_entry(project.id, user_key) is not None:
         return None
-    spec = read(user_key, source)
-    return _writable(spec) if isinstance(spec, dict) else None
+    spec = visitor_copies.copied_spec(source)
+    return _writable(spec) if spec is not None else None
 
 
 def _start(sid: str, me: dict, project_id: str, message: bytes, held_id) -> dict:

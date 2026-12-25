@@ -24,6 +24,8 @@ from utk_curio.backend.app.projects import storage
 from utk_curio.backend.app.projects import visitor_copies
 from utk_curio.backend.app.projects.shipped import shipped_dataflows
 from utk_curio.backend.app.projects.schemas import (
+    OWNER_CURIO,
+    OWNER_YOU,
     OutputRef,
     ProjectCreate,
     ProjectDetail,
@@ -270,6 +272,35 @@ def _owner_user_dir_key(project) -> str:
     if owner and owner.is_guest and owner.username == CURIO_SHARED_GUEST_USERNAME:
         return storage._GUEST_KEY
     return str(project.user_id)
+
+
+def _owner_named(user, project) -> Optional[str]:
+    """Whose *project* is to *user*, as every answer names it
+    (``ProjectSummary.owner``): ``curio``, one of the dataflows Curio ships
+    (``capabilities.is_curio``), or ``you``. ``None`` for another account's."""
+    from utk_curio.backend.app.users.capabilities import is_curio
+
+    if is_curio(project.owner):
+        return OWNER_CURIO
+    return OWNER_YOU if user is not None and project.user_id == user.id else None
+
+
+def _opened_as_own(user, project_id: str):
+    """The row of the dataflow *project_id*, which *user* opens as their own:
+    one they own, or, for a hosted guest, one every guest opens
+    (``visitor_copies.every_guest_opens``), Curio's among them, whose changes
+    go to a copy of the guest's. Not found for anyone else, an account that
+    opens one of Curio's among them, which opens it by its link
+    (:func:`load_shared_project`)."""
+    from utk_curio.backend.app.projects.models import Project
+
+    project = db.session.get(Project, project_id)
+    if project is not None and (
+        project.user_id == user.id
+        or (visitor_copies.copies_for(user) and visitor_copies.every_guest_opens(project))
+    ):
+        return project
+    raise repo.NotFoundError(f"Project {project_id} not found")
 
 
 #: What a guest who may not save is told, the words the page shows when its
@@ -566,7 +597,8 @@ def _extract_graph_preview(spec: Optional[dict], lookup) -> Optional[dict]:
 
 
 def _categories(user, project_id: str, spec, *, sources=None, lookup=None) -> dict:
-    """``categories`` for one project: its source, and what its spec says.
+    """``categories`` for one project: its source, which only one Curio ships
+    has, and what its spec says.
 
     *sources* and *lookup* let a listing compute the shipped-id map and read
     each package and dataset manifest once for every row. The lookup reads
@@ -577,7 +609,7 @@ def _categories(user, project_id: str, spec, *, sources=None, lookup=None) -> di
     from utk_curio.backend.app.projects.seed import shipped_sources
 
     if sources is None:
-        sources = shipped_sources(user) if user is not None else {}
+        sources = shipped_sources()
     if lookup is None:
         lookup = ManifestLookup(_user_dir_key(user) if user is not None else None)
     return categories_for(spec, sources.get(project_id), lookup)
@@ -656,12 +688,20 @@ def updated_at_of(p) -> str:
     return stamp.isoformat() if stamp else ""
 
 
+def _last_opened(p, owner: Optional[str]) -> Optional[str]:
+    """When whoever asks last opened the dataflow *p*: its row's, which its
+    owner's opens write. ``None`` for one of Curio's (*owner*), whose own
+    account's opens are no one's who asks."""
+    return p.last_opened_at.isoformat() if p.last_opened_at and owner != OWNER_CURIO else None
+
+
 def _to_summary(
-    p, graph_preview=None, spec_revision=None, is_example=False, categories=None, scenario_list=None,
+    p, graph_preview=None, spec_revision=None, owner=OWNER_YOU, categories=None, scenario_list=None,
 ) -> ProjectSummary:
     """*spec_revision* keeps one meaning for the field across the API (memo
     dev/124): how many times the spec has been written, background writes
-    included. ``None`` falls back to the column."""
+    included. ``None`` falls back to the column. *owner* says whose it is to
+    whoever asks (:func:`_owner_named`)."""
     return ProjectSummary(
         id=p.id,
         name=p.name,
@@ -669,11 +709,11 @@ def _to_summary(
         description=p.description,
         thumbnail_accent=p.thumbnail_accent or "peach",
         spec_revision=spec_revision if spec_revision is not None else p.spec_revision,
-        last_opened_at=p.last_opened_at.isoformat() if p.last_opened_at else None,
+        last_opened_at=_last_opened(p, owner),
         created_at=p.created_at.isoformat() if p.created_at else "",
         updated_at=updated_at_of(p),
         graph_preview=graph_preview,
-        is_example=is_example,
+        owner=owner,
         categories=categories or {},
         scenarios=scenario_list or [],
     )
@@ -681,14 +721,15 @@ def _to_summary(
 
 def _to_detail(
     p, spec=None, outputs=None, dataset_install_warnings=None, spec_revision=None,
-    categories=None, files_not_copied=None,
+    categories=None, files_not_copied=None, owner=OWNER_YOU,
 ) -> ProjectDetail:
     """*spec_revision* is the project's write counter (memo dev/124) — the
     number a client holds as its basis, which counts every write rather than
     only client saves. ``None`` falls back to the database column, for a
     caller that has no user key to read the counter with. *files_not_copied*
     says which files could not be copied and why: a copy's outputs, or a
-    dataset an open or a create copies into the store."""
+    dataset an open or a create copies into the store. *owner* says whose it
+    is to whoever asks (:func:`_owner_named`)."""
     return ProjectDetail(
         id=p.id,
         name=p.name,
@@ -696,9 +737,10 @@ def _to_detail(
         description=p.description,
         thumbnail_accent=p.thumbnail_accent or "peach",
         spec_revision=spec_revision if spec_revision is not None else p.spec_revision,
-        last_opened_at=p.last_opened_at.isoformat() if p.last_opened_at else None,
+        last_opened_at=_last_opened(p, owner),
         created_at=p.created_at.isoformat() if p.created_at else "",
         updated_at=updated_at_of(p),
+        owner=owner,
         folder_path=p.folder_path,
         spec=spec,
         outputs=outputs or [],
@@ -1750,7 +1792,8 @@ def mutate_dataflow_datasets(user, project_id: str, mutate, *, cleanup: bool = F
 
     A hosted guest's change is made to their own copy of the dataflow
     (``visitor_copies.py``), made on this first write, and writes no row: the
-    dataflow and its row stay as every other guest opens them. *cleanup* is
+    dataflow and its row stay as every other guest opens them, and nothing is
+    written where the copy cannot be made. *cleanup* is
     a write for another of the account's actions, a deleted dataset's refs
     cleared out of every dataflow that held it, which writes the dataflow
     itself, as :func:`update_project`'s *cleanup* does. The guest's agents
@@ -1761,10 +1804,10 @@ def mutate_dataflow_datasets(user, project_id: str, mutate, *, cleanup: bool = F
     if visitor_copies.own_copy_source(user, project_id) is not None:
         mutated = storage.mutate_dataflow_datasets(ukey, project_id, mutate)
         return mutated[0] if mutated is not None else None
-    project = repo.get_for_user(project_id, user.id)
-    own = project_id if cleanup else visitor_copies.for_request(user, project_id, make=True)
-    if own != project_id:
-        mutated = storage.mutate_dataflow_datasets(ukey, own, mutate)
+    project = repo.get_for_user(project_id, user.id) if cleanup else _opened_as_own(user, project_id)
+    if not cleanup and visitor_copies.copies_for(user):
+        own = visitor_copies.own_copy(user, project, make=True)
+        mutated = storage.mutate_dataflow_datasets(ukey, own.id, mutate) if own is not None else None
         return mutated[0] if mutated is not None else None
     result = storage.mutate_dataflow_datasets(ukey, project_id, mutate)
     if result is None:
@@ -1883,17 +1926,20 @@ def _left_with(user, project, ukey: str, spec, readable: list, *, kept_on: Optio
 def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
     """The owner's dataflow, its spec and the outputs it opens with: its saved
     outputs, or, with *last_results*, each node's last result
-    (:func:`_left_with`). A hosted guest who has a copy of the
-    dataflow of their own (``visitor_copies.py``) opens that copy, with the
-    results their plays kept on it, and opens its own new dataflow
+    (:func:`_left_with`). A hosted guest opens a dataflow every guest opens,
+    Curio's, as their own (:func:`_opened_as_own`): once they have a copy of it
+    (``visitor_copies.py``), that copy, with the
+    results their plays kept on it. It opens its own new dataflow too
     (:func:`_load_kept`); another visitor's is not found.
 
-    ``copy_id`` is, for a hosted guest on a dataflow its account owns, the id
+    ``copy_id`` is, for a hosted guest on a dataflow every guest opens, the id
     of the guest's own copy of it, made or not yet, which nothing here makes
     (``visitor_copies.own_copy_id``): the id the guest's canvas names in its
     requests and its room's socket from then on, and the guest's dashboard in
     its requests, so they reach the process the copy belongs to. ``None`` for
-    anyone else and for a new dataflow."""
+    anyone else and for a new dataflow.
+
+    ``owner`` is ``curio`` for one of Curio's, and left out for any other."""
     from utk_curio.backend.app.datasets.seed import (
         ensure_dataflow_datasets_installed,
     )
@@ -1901,36 +1947,42 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
 
     if visitor_copies.own_new(user, project_id) is not None:
         return _load_kept(user, project_id, last_results=last_results)
-    project = repo.get_for_user(project_id, user.id)
+    project = _opened_as_own(user, project_id)
 
-    ukey = _user_dir_key(user)
+    # The dataflow and its saved outputs are its owner's, and what the reader
+    # needs beside them is in the reader's store: one and the same, but for a
+    # hosted guest on one of Curio's.
+    ukey, reader_key = _owner_user_dir_key(project), _user_dir_key(user)
     # Defense in depth: a user who has projects from before the builtin-seed
     # fix still needs builtin in their store to render the palette.
-    ensure_user_packages_initialized(ukey)
-    # Same argument for datasets: the startup seeder only covers ``guest``, so a
-    # real user opening a seeded example needs the datasets its
-    # ``dataflow.datasets`` refs name copied into their own store, or the Data
+    ensure_user_packages_initialized(reader_key)
+    # Same argument for datasets: a user opening a copy of an example needs the
+    # datasets its ``dataflow.datasets`` refs name copied into their own store,
+    # or the Data
     # palette renders dirName-titled placeholders instead of real rows. Scoped to
     # this spec's refs, so opening a project never copies data it does not use.
     # Before the outputs are restored: one a node reads from such a dataset is
     # restored from it. One whose files could not be copied is left out, and
     # the answer says why (``files_not_copied``), as a copy's does.
-    not_copied = ensure_dataflow_datasets_installed(ukey, storage.read_spec(ukey, project_id))
+    not_copied = ensure_dataflow_datasets_installed(reader_key, storage.read_spec(ukey, project_id))
     spec, readable, _missing = _saved_outputs(ukey, project_id)
     spec = _without_history(_with_effective_packages(spec, ukey, project_id))
 
     # After the spec lock: a thread holding a database write may not wait for
     # it (#909).
-    repo.touch_last_opened(project_id, user.id)
+    if project.user_id == user.id:
+        repo.touch_last_opened(project_id, user.id)
     db.session.commit()
-    own = visitor_copies.canvas_spec(user, project_id)
+    copy = visitor_copies.own_copy(user, project)
+    own = visitor_copies.spec_of(copy.id) if copy is not None else None
     opened = own if own is not None else spec
     shown = readable
-    if last_results:
-        shown = _left_with(
-            user, project, ukey, opened, readable,
-            kept_on=visitor_copies.for_request(user, project_id, make=False) if own is not None else None,
-        )
+    if last_results and own is not None:
+        # The copy's results, planned and keyed as the guest's plays key them:
+        # as the guests' account's, whose the copy is.
+        shown = _left_with(user, copy, reader_key, opened, readable, kept_on=copy.id)
+    elif last_results:
+        shown = _left_with(user, project, ukey, opened, readable)
     elif own is not None:
         # A dashboard that loads its own data (no ``results=last``) shows a
         # hosted guest's copy with the saved outputs that hold for it, as the
@@ -1939,18 +1991,32 @@ def load_project(user, project_id: str, *, last_results: bool = False) -> dict:
 
         holding = made_as_saved(ukey, project_id, spec, own)
         shown = [ref for ref in readable if ref.node_id in holding]
-    detail = _to_detail(
+    owner = _owner_named(user, project)
+    detail = _for_its_reader(_to_detail(
         project, spec=spec, outputs=readable,
         spec_revision=storage.spec_revision(ukey, project_id),
         categories=_categories(user, project_id, opened),
-        files_not_copied=_said_together(not_copied),
-    )
+        files_not_copied=_said_together(not_copied), owner=owner,
+    ), user, project)
     return {
         "project": visitor_copies.with_spec(detail, own) if own is not None else detail,
         "spec": opened,
         "outputs": [_output_ref_dict(r) for r in shown],
         "copy_id": visitor_copies.own_copy_id(user, project),
+        **_curios(owner),
     }
+
+
+def _curios(owner: Optional[str]) -> dict:
+    """What a load's answer adds for one of Curio's dataflows, by *owner*
+    (:func:`_owner_named`): ``{"owner": "curio"}``, and nothing for another."""
+    return {"owner": owner} if owner == OWNER_CURIO else {}
+
+
+def _for_its_reader(detail: ProjectDetail, user, project) -> ProjectDetail:
+    """*detail* of *project* as *user* reads it: the folder its files are in is
+    named to its owner alone, as a link's reader is not told it."""
+    return detail if project.user_id == user.id else dataclasses.replace(detail, folder_path="")
 
 
 def _load_kept(user, own: str, *, last_results: bool) -> dict:
@@ -2000,7 +2066,8 @@ def load_shared_project(project_id: str, *, user=None, last_results: bool = Fals
 
     ``missing_outputs`` are the saved outputs the manifest lists that have no
     file left to read (``_saved_outputs``): a dashboard that needs one says to
-    try again rather than draw its tile empty.
+    try again rather than draw its tile empty. ``owner`` is ``curio`` for one
+    of Curio's dataflows, and left out for any other.
     """
     project, ukey = _opened_by_link(project_id)
     spec, readable, missing = _saved_outputs(ukey, project_id)
@@ -2015,10 +2082,12 @@ def load_shared_project(project_id: str, *, user=None, last_results: bool = Fals
     spec = strip_agent_state(spec)
     spec = _without_history(_with_effective_packages(spec, ukey, project_id))
 
+    # Whoever opens a link is told no more of its owner than that it is Curio's.
+    owner = _owner_named(None, project)
     detail = _to_detail(
         project, spec=spec, outputs=readable,
         spec_revision=storage.spec_revision(ukey, project_id),
-        categories=_categories(project.owner, project_id, spec),
+        categories=_categories(project.owner, project_id, spec), owner=owner,
     )
     # Don't leak server filesystem layout to shared-link visitors.
     detail.folder_path = ""
@@ -2029,6 +2098,7 @@ def load_shared_project(project_id: str, *, user=None, last_results: bool = Fals
         "spec": spec,
         "outputs": [_output_ref_dict(r) for r in shown],
         "missing_outputs": [_output_ref_dict(r) for r in missing],
+        **_curios(owner),
     }
 
 
@@ -2172,13 +2242,14 @@ def _dashboard_registry(project_id: str) -> dict:
 
     Read from the project OWNER's store, because that is whose packages the
     dataflow was authored against, and a visitor holding a link may have no
-    store of their own.
+    store of their own. A hosted guest's own copy is the guests' account's
+    (:func:`_page_row`).
     """
     from utk_curio.backend.app.packages.application import catalog as packages_catalog
     from utk_curio.backend.app.packages.application import starters as packages_starters
     from utk_curio.backend.app.packages.application import seeding as packages_seeding
 
-    project = _dashboard_row(project_id)
+    project = _page_row(project_id)
     if project is None:
         return {"packages": [], "starters": []}
     ukey = _owner_user_dir_key(project)
@@ -2226,6 +2297,16 @@ def _dashboard_row(project_id: str):
 
     project = db.session.get(Project, project_id)
     return project if project is not None else visitor_copies.dashboard_new(project_id)
+
+
+def _page_row(project_id: str):
+    """The row of the dataflow the dashboard of *project_id* shows the visitor
+    who asks, whose owner's packages say what its nodes are: a hosted guest's
+    own copy, once they have one (``visitor_copies.dashboard_copy``), which is
+    the guests' account's, else :func:`_dashboard_row`'s."""
+    own = visitor_copies.dashboard_copy(project_id)
+    row = visitor_copies.as_row(own) if own is not None else None
+    return row if row is not None else _dashboard_row(project_id)
 
 
 def _visitors_new_dataflow(project_id: str) -> Optional[dict]:
@@ -2320,7 +2401,7 @@ def build_standalone_dashboard(
     the page of their own new dataflow is theirs alone too
     (:func:`_visitors_new_dataflow`): for anyone else it is not found.
 
-    ``copy_id`` is, for a hosted guest on a dataflow their account owns, the
+    ``copy_id`` is, for a hosted guest on a dataflow every guest opens, the
     id of the guest's own copy of it, made or not yet, as the dataflow's load
     answers it (:func:`load_project`, ``visitor_copies.dashboard_copy_id``):
     the page names it in every request from then on, so its viewer runs reach
@@ -2336,12 +2417,13 @@ def build_standalone_dashboard(
 
     loaded = dashboard_as_shown(project_id)
     detail = loaded["project"]
-    # The dataflow's nodes are what the owner's packages declare, and its
-    # outputs are read for her account, as the dashboard's own steps run
+    # The dataflow's saved outputs are read for its owner's account, a hosted
+    # guest's copy's among them, as the dashboard's own steps run
     # (``runs/viewer_routes._reader_of``). A dataflow of no row names no
     # owner: its outputs are read for no account, as its viewer's outputs
-    # are then (``runs/viewer.page_reader``).
-    project = _dashboard_row(project_id)
+    # are then (``runs/viewer.page_reader``). And the page's nodes are what
+    # the packages of its own dataflow's owner declare (:func:`_page_row`).
+    project, page = _dashboard_row(project_id), _page_row(project_id)
     owner_key = _owner_user_dir_key(project) if project is not None else None
     reader = read_account(owner_key, dataflow_id=project_id, viewers_step=True)
 
@@ -2361,7 +2443,7 @@ def build_standalone_dashboard(
             "generatedAt": datetime.now(timezone.utc).isoformat(),
         },
         limit_bytes=limit_bytes if limit_bytes is not None else DEFAULT_PAYLOAD_LIMIT_BYTES,
-        packages=TemplateGrammars.for_account(owner_key),
+        packages=TemplateGrammars.for_account(_owner_user_dir_key(page) if page is not None else None),
     )
     body = payload.to_dict()
     body["registry"] = registry if registry is not None else _dashboard_registry(project_id)
@@ -2392,7 +2474,9 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
     token): one built on what a page sent (``private_to``) could name any of
     the owner's files, so it has none. Its rows are read as the page reads
     them, and every media URL in them counts (``collections.media_refs``).
-    Each link reads its file as the dataflow's owner does, through the
+    Each link reads its file as the account whose output it is does
+    (:class:`CardOutput`), the dataflow's owner, or the guests' for what a
+    run of a hosted guest's own copy made, through the
     dataflow (``media.sign``), one a run derived in that run's own folder
     (``kept``), an editor's among them, and, for a hosted guest who asks, as
     that visitor (*visitor*). Raises
@@ -2420,7 +2504,9 @@ def dashboard_media_links(project_id: str, file_name: str, files, *, visitor: Op
 class CardOutput:
     """The output *file_name* of the node *node_id*, which a tile pinned to
     *project_id*'s dashboard reads (:func:`card_output`): *owner* is the
-    storage key of the dataflow's owner and *owner_id* their account's id,
+    storage key of the account whose output it is and *owner_id* that
+    account's id, the dataflow's owner's, or the guests' for one a run of a
+    hosted guest's own copy made (:func:`on_a_card`),
     and *entry* what a run of the dashboard kept (``runs/kept.py``), or None
     for one of the dataflow's saved outputs."""
 
@@ -2454,8 +2540,8 @@ def card_output(project_id: str, file_name: str, *, token: Optional[str] = None)
     if project is None or not file_name:
         raise repo.NotFoundError("No such output on this dashboard.")
     loaded = dashboard_as_shown(project_id)
-    owner = _owner_user_dir_key(project)
-    tiles_read = dashboard_source_node_ids(loaded["spec"], TemplateGrammars.for_account(owner))
+    packages = TemplateGrammars.for_account(_owner_user_dir_key(_page_row(project_id)))
+    tiles_read = dashboard_source_node_ids(loaded["spec"], packages)
     entry = None
     saved = next((ref for ref in loaded["outputs"] if ref.get("filename") == file_name), None)
     if saved is None:
@@ -2466,7 +2552,23 @@ def card_output(project_id: str, file_name: str, *, token: Optional[str] = None)
     node_id = saved.get("node_id") if entry is None else entry.node_id
     if node_id not in tiles_read:
         raise repo.NotFoundError(_NO_TILE_READS_IT)
-    return CardOutput(project_id, file_name, node_id, owner, project.user_id, entry)
+    return on_a_card(project, file_name, node_id, entry)
+
+
+def on_a_card(project, file_name: str, node_id: str, entry=None) -> CardOutput:
+    """The output *file_name* of *node_id* that a tile of *project*'s dashboard
+    reads, with whose it is: the account that owns the dataflow a run kept
+    *entry* on, a hosted guest's own copy among them, which is the guests'
+    account's and never that of the dataflow it copies, else the owner of
+    *project*, who saved it. What a guest's own code wrote in its rows so
+    opens the files the guests' account may read, and no other's. Raises
+    :class:`NotFoundError` for one kept on a copy that is gone."""
+    row = project
+    if entry is not None and entry.project_id != project.id:
+        row = visitor_copies.as_row(entry.project_id)
+        if row is None:
+            raise repo.NotFoundError("No such output on this dashboard.")
+    return CardOutput(project.id, file_name, node_id, _owner_user_dir_key(row), row.user_id, entry)
 
 
 def _card_output_rows(output: CardOutput) -> dict:
@@ -2517,45 +2619,48 @@ def _kept_output_envelope(file_name: str, session_id: str, *, account, owners=()
 # ---------------------------------------------------------------------------
 
 def list_projects(user, sort: str = "last_opened") -> List[ProjectSummary]:
-    # The examples are seeded per user at sign-up; this back-fills anyone who
-    # registered before that shipped, so the gallery is never empty under
-    # ``--deploy`` (#200). Idempotent behind a marker file, so an example the user
-    # deleted on purpose is not resurrected on the next listing. Imported here
-    # rather than at module scope: ``seed`` imports this module for
-    # ``_is_shared_guest`` / ``_user_dir_key``.
+    """*user*'s gallery: the account's own dataflows and Curio's
+    (``projects/seed.py``), which it lists and copies none of, each saying
+    whose it is (``ProjectSummary.owner``). By recent activity the account's
+    own come first, then Curio's as a fresh gallery has them, its test
+    dataflows last; by name or by date, all together
+    (``repositories.list_with_curios``). A hosted guest's own new dataflows
+    lead it (:func:`_kept_summaries`)."""
     from utk_curio.backend.app.projects.categories import ManifestLookup
-    from utk_curio.backend.app.projects.seed import (
-        ensure_user_examples_seeded,
-        shipped_sources,
-    )
+    # Imported here rather than at module scope: ``seed`` imports this module
+    # for ``_user_dir_key``.
+    from utk_curio.backend.app.projects.seed import SOURCE_TEST, shipped_sources
+    from utk_curio.backend.app.users.repositories import curio_account
 
-    import dataclasses
-
-    ensure_user_examples_seeded(user)
-    projects = repo.list_for_user(user.id, sort=sort)
+    curio = curio_account()
+    projects = repo.list_with_curios(user.id, curio.id if curio is not None else None, sort=sort)
     # Once for the whole listing: the map is read off ``docs/examples/``, and
-    # every row below is checked against it so the page knows which cards may
-    # not offer Delete and where each one came from.
-    sources = shipped_sources(user)
-    ukey = _user_dir_key(user)
-    lookup = ManifestLookup(ukey)
+    # says of each of Curio's rows below where it came from.
+    sources = shipped_sources()
+    if sort not in ("name", "created"):
+        projects.sort(key=lambda p: p.user_id != user.id and sources.get(p.id) == SOURCE_TEST)
+    # Each owner's packages and datasets, their manifests read once.
+    lookups = {ukey: ManifestLookup(ukey) for ukey in {_user_dir_key(user), *map(_owner_user_dir_key, projects)}}
     # A hosted guest's own new dataflows, which have no rows, come first.
-    summaries = _kept_summaries(user, sources=sources, lookup=lookup)
+    summaries = _kept_summaries(user, sources=sources, lookup=lookups[_user_dir_key(user)])
     sign_in = visitor_copies.current_sign_in() if visitor_copies.copies_for(user) else None
     dropped_stale_row = False
     for p in projects:
+        ukey, owner = _owner_user_dir_key(p), _owner_named(user, p)
         spec = storage.read_spec(ukey, p.id)
         if spec is None:
             # Spec file is gone — remove the stale DB row so the list stays
-            # in sync with the filesystem (files are the source of truth).
-            repo.delete_project_row(p.id, user.id)
-            dropped_stale_row = True
+            # in sync with the filesystem (files are the source of truth). One
+            # of Curio's is only left out: the next start puts it back.
+            if owner != OWNER_CURIO:
+                repo.delete_project_row(p.id, user.id)
+                dropped_stale_row = True
             continue
         summary = _to_summary(
-            p, graph_preview=_extract_graph_preview(spec, lookup),
+            p, graph_preview=_extract_graph_preview(spec, lookups[ukey]),
             spec_revision=storage.spec_revision(ukey, p.id),
-            is_example=p.id in sources,
-            categories=_categories(user, p.id, spec, sources=sources, lookup=lookup),
+            owner=owner,
+            categories=_categories(user, p.id, spec, sources=sources, lookup=lookups[ukey]),
             scenario_list=scenarios.scenario_summaries(spec),
         )
         # A hosted guest's card of a dataflow every guest opens is named as
@@ -2592,7 +2697,7 @@ def _renames_only(data: ProjectUpdate) -> bool:
 
 
 def rename_for_visitor(user, project_id: str, data: ProjectUpdate) -> Optional[ProjectDetail]:
-    """A hosted guest's rename of a dataflow their account owns: their own
+    """A hosted guest's rename of a dataflow every guest opens: their own
     copy's name (``visitor_copies.rename``), answered with the dataflow as
     their canvas opens it. The row, which every guest's gallery lists, keeps
     its name. ``None`` for any other PUT, and for anyone else, whose save
@@ -2602,20 +2707,20 @@ def rename_for_visitor(user, project_id: str, data: ProjectUpdate) -> Optional[P
     spec = visitor_copies.rename(user, project_id, data.name.strip())
     if spec is None:
         return None
-    project = repo.get_for_user(project_id, user.id)
-    ukey = _user_dir_key(user)
+    project = _opened_as_own(user, project_id)
+    ukey = _owner_user_dir_key(project)
     detail = _to_detail(
         project, spec=spec, outputs=_output_refs_from_manifest(storage.read_manifest(ukey, project_id)),
         spec_revision=storage.spec_revision(ukey, project_id),
-        categories=_categories(user, project_id, spec),
+        categories=_categories(user, project_id, spec), owner=_owner_named(user, project),
     )
-    return visitor_copies.with_spec(detail, spec)
+    return visitor_copies.with_spec(_for_its_reader(detail, user, project), spec)
 
 
 def update_for_visitor(user, project_id: str, data: ProjectUpdate) -> Optional[ProjectDetail]:
     """A hosted guest's PUT of a dataflow it works on: its own new
     dataflow's name or categories (:func:`_change_kept`), or the name of its
-    own copy of a dataflow its account owns (:func:`rename_for_visitor`). A
+    own copy of a dataflow every guest opens (:func:`rename_for_visitor`). A
     dataflow with no row that is not the guest's own is not found
     (``NotFoundError``), before anything refuses it. ``None`` for anyone
     else, and for any other PUT, which :func:`update_project` makes or
@@ -2677,7 +2782,7 @@ def rename_shared_dataflow(user, project_id: str, name) -> dict:
     if project is None:
         raise repo.NotFoundError(f"Project {project_id} not found")
     if access.room_role(user, project) not in access.EDIT_ROLES:
-        raise ProjectError(RENAME_WATCHER_REFUSAL, 403)
+        raise ProjectError(access.watcher_refusal(project, RENAME_WATCHER_REFUSAL), 403)
     # The dataflow's name, through its one writer, before the row: the lock
     # before any database write (#909).
     with dataflow_docs.writing(_owner_user_dir_key(project), project_id,
@@ -2695,6 +2800,10 @@ def rename_shared_dataflow(user, project_id: str, name) -> dict:
 # Delete
 # ---------------------------------------------------------------------------
 
+#: What a hosted guest is told who would delete a dataflow every guest opens.
+GUEST_DELETE_REFUSAL = "Guest users cannot delete dataflows"
+
+
 def delete_project(user, project_id: str) -> None:
     """Delete a project outright — the row and its on-disk tree.
 
@@ -2703,21 +2812,16 @@ def delete_project(user, project_id: str) -> None:
     state that merely read as the cautious one. The confirm dialog is what
     makes deletion deliberate.
 
-    An example Curio seeded is refused outright. The UI does not offer Delete
-    for one, and this is the half that holds when the request does not come
-    from the UI - the same posture the Data Catalog takes towards a dataset
-    that came from the shared catalog. It matters more here than it reads: the
-    per-account marker added in #270 means a deleted example is never seeded
-    again, so there was no way back from the mis-click.
+    Its owner alone deletes it: one Curio ships is not found for anyone else
+    (``projects/seed.py``), and a hosted guest, whose account is every
+    guest's, deletes none of what that account owns.
     """
-    from utk_curio.backend.app.projects.seed import is_example_project
     from utk_curio.backend.app.runs import kept
+    from utk_curio.backend.app.users.capabilities import is_hosted_guest
 
     repo.get_for_user(project_id, user.id)  # 404s before anything is touched
-    if is_example_project(user, project_id):
-        raise ProjectError(
-            "Example dataflows ship with Curio and cannot be deleted.", 403
-        )
+    if is_hosted_guest(user):
+        raise ProjectError(GUEST_DELETE_REFUSAL, 403)
     # The row's delete takes its kept outputs; what their runs derived goes
     # with them, each from the media folder its run derived in (an invited
     # editor's from his), read while the row still says whose it is. Its saved
@@ -2737,11 +2841,15 @@ def reconcile_guest_projects(user) -> int:
     """Re-import guest projects from the filesystem that are missing from the DB.
 
     Called at server startup so a DB wipe doesn't orphan existing project files.
-    Also migrates projects from orphaned numeric user directories (created before
-    the guest-key change) into the guest directory.
+    Without ``--deploy``, where the guest is the one local user, it also
+    migrates projects from orphaned numeric user directories (created before
+    the guest-key change) into the guest directory. On a Curio with accounts
+    such a directory is an account's, whose dataflows are no guest's.
     Returns the number of projects re-imported.
     """
+    from utk_curio.backend import config
     from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.projects.seed import _an_examples_id
     from utk_curio.backend.app.users.models import User as UserModel
 
     ukey = _user_dir_key(user)
@@ -2750,9 +2858,11 @@ def reconcile_guest_projects(user) -> int:
     # Migrate projects from orphaned numeric user dirs into the guest dir.
     # A numeric dir is "orphaned" when no User row with that id exists anymore
     # (e.g. after a DB wipe). We move the project subdirectories so the main
-    # reconcile pass below can find and import them.
+    # reconcile pass below can find and import them. A dataflow Curio ships,
+    # Curio's or the copy each account was given, stays: the start puts
+    # Curio's back.
     guest_projects_dir = users_base / ukey / "projects"
-    if users_base.exists():
+    if users_base.exists() and config.CURIO_NO_AUTH:
         for user_dir in users_base.iterdir():
             if not user_dir.is_dir() or not user_dir.name.isdigit():
                 continue
@@ -2764,7 +2874,7 @@ def reconcile_guest_projects(user) -> int:
             guest_projects_dir.mkdir(parents=True, exist_ok=True)
             for proj_entry in old_projects.iterdir():
                 dest = guest_projects_dir / proj_entry.name
-                if not dest.exists():
+                if not dest.exists() and not _an_examples_id(proj_entry.name):
                     try:
                         shutil.move(str(proj_entry), str(dest))
                     except Exception:
@@ -2830,11 +2940,15 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
     source can still read (:func:`_copy_saved_outputs`) and each result it
     shows (:func:`_bring_results`). Where their files cannot be copied, the
     copy has none of them, and its answer says why (``files_not_copied``), as
-    Save a copy's does."""
-    import dataclasses
-
+    Save a copy's does. *project_id* is *user*'s own, or one of Curio's
+    (:func:`_copy_of_curios`): another account's is not found."""
     from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.users.capabilities import is_curio
 
+    src = db.session.get(Project, project_id)
+    if src is not None and src.user_id != user.id and is_curio(src.owner):
+        return _copy_of_curios(user, src)
     src = repo.get_for_user(project_id, user.id)
     ukey = _user_dir_key(user)
     spec = storage.read_spec(ukey, project_id)
@@ -2856,6 +2970,24 @@ def duplicate_project(user, project_id: str) -> ProjectDetail:
         not_copied.append(str(refused))
     not_copied += _bring_results(user, project_id, created.id, copied)
     return dataclasses.replace(created, outputs=copied, files_not_copied=_said_together(not_copied))
+
+
+def _copy_of_curios(user, src) -> ProjectDetail:
+    """A copy of *src*, one of Curio's dataflows, in *user*'s account: what
+    File > Save a copy makes of the dataflow its link opens
+    (:func:`save_project`'s ``copy_of``), its saved outputs and its results
+    with it. A hosted guest, who saves none, is refused before anything is
+    made."""
+    _assert_guest_can_save(user)
+    shared = load_shared_project(src.id)
+    return save_project(user, ProjectCreate(
+        name=f"{src.name} (copy)",
+        spec=shared["spec"],
+        outputs=[OutputRef(**ref) for ref in shared["outputs"]],
+        description=src.description,
+        thumbnail_accent=src.thumbnail_accent or "peach",
+        copy_of=src.id,
+    ))
 
 
 def _bring_what_it_lists(ukey: str, source_id: str, copy_id: str) -> List[str]:
@@ -3054,7 +3186,7 @@ def _history_of(user, project_id: str, *, clears: bool = False, make: bool = Fal
     alone, and clearing it the owner's (``access.room_role``). A watcher is
     refused, as is anyone for a dataflow that is gone.
 
-    A hosted guest's history of a dataflow its account owns is its own copy's
+    A hosted guest's history of a dataflow every guest opens is its own copy's
     (``visitor_copies.py``), whose room it owns: a change to it makes the copy
     when there is none (*make*), and a read of a copy not made yet is ``None``
     for the dataflow, which has none of its own yet. The history of a hosted
@@ -3068,12 +3200,12 @@ def _history_of(user, project_id: str, *, clears: bool = False, make: bool = Fal
         if visitor_copies.own_new(user, project_id) is not None:
             return project_id, _user_dir_key(user), access.OWNER
         raise repo.NotFoundError(f"Project {project_id} not found")
-    if visitor_copies.copies_for(user) and project.user_id == user.id:
-        own = visitor_copies.for_request(user, project_id, make=make)
-        return (own if own != project_id else None), _owner_user_dir_key(project), access.OWNER
+    if visitor_copies.copies_for(user) and visitor_copies.every_guest_opens(project):
+        copy = visitor_copies.own_copy(user, project, make=make)
+        return (copy.id if copy is not None else None), _user_dir_key(user), access.OWNER
     role = access.room_role(user, project)
     if role not in access.EDIT_ROLES:
-        raise ProjectError(HISTORY_WATCHER_REFUSAL, 403)
+        raise ProjectError(access.watcher_refusal(project, HISTORY_WATCHER_REFUSAL), 403)
     if clears and role != access.OWNER:
         raise ProjectError(HISTORY_CLEAR_REFUSAL, 403)
     return project_id, _owner_user_dir_key(project), role
@@ -3233,8 +3365,8 @@ def dataflow_categories(project_id: str, *, user=None) -> dict:
     its own new dataflow, which no one else opens."""
     if user is not None and visitor_copies.own_new(user, project_id) is not None:
         return _categories(user, project_id, visitor_copies.spec_of(project_id))
-    project, ukey = _opened_by_link(project_id)
-    shown = visitor_copies.for_request(user, project_id, make=False) if user is not None else project_id
+    project, _ukey = _opened_by_link(project_id)
+    ukey, shown = visitor_copies.worked_on(user, project)
     spec = _without_history(_with_effective_packages(dataflow_docs.read(ukey, shown), ukey, shown))
     return _categories(project.owner, project_id, spec)
 

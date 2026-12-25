@@ -353,14 +353,18 @@ def remove_unused_package(user_key: str, dir_name: str) -> None:
 
 
 def uninstall_from_project(
-    user_key: str, project_id: str, dir_name: str, *,
+    user_key: str, project_id: str, dir_name: str, *, reads: tuple[str, str] | None = None,
     lands_on: Callable[[str], str] | None = None, prunes: bool = True,
 ) -> dict:
     """Drop *dir_name* from *project_id*'s lockfile and run the prune sweep.
     Refused, 409, while a node on the canvas uses it or another package of
     the lockfile needs it (``package_dependencies.refuse_while_needed``).
 
-    *lands_on*, given *project_id*, names the dataflow whose lockfile the
+    *reads*, ``(store key, id)``, is the dataflow the caller works on, whose
+    canvas and lockfile are read: *project_id* in the caller's store, or for a
+    hosted guest their own copy of it, once there is one, else the dataflow in
+    its owner's (``routes/common.project_read``). *lands_on*, given
+    *project_id*, names the dataflow whose lockfile the
     removal writes, asked once the removal is allowed and changes the
     lockfile, as :func:`install_to_project` asks it. Without *prunes* the
     store and its defaults stay as they are: a hosted guest's store is every
@@ -380,7 +384,8 @@ def uninstall_from_project(
     # the next read, so a "successful" uninstall here was a permanent no-op
     # that reported success — the drawer showed the package installed again
     # on every reload with no explanation. Name the count instead.
-    spec = projects_storage.read_spec(user_key, project_id)
+    read_key, read_id = reads or (user_key, project_id)
+    spec = projects_storage.read_spec(read_key, read_id)
     # A node type or a model ref that names no major means the account's copy
     # of the package. With none there, it means the one being removed.
     majors = packages_store_reads._installed_majors_by_pkg(user_key)
@@ -395,7 +400,7 @@ def uninstall_from_project(
             409,
         )
 
-    current = get_project_lockfile(user_key, project_id)
+    current = get_project_lockfile(read_key, read_id)
     if dir_name in current:
         # An add puts a package's needs in the lockfile beside it: each stays
         # while the lockfile names what needs it.

@@ -1,5 +1,6 @@
-"""Where the Scenario Catalog reads from: the account's projects, and the
-outputs they saved to its Data Catalog. Nothing of its own is stored."""
+"""Where the Scenario Catalog reads from: the account's projects and Curio's
+(``projects/seed.py``), and the outputs they saved to their owner's Data
+Catalog. Nothing of its own is stored."""
 from __future__ import annotations
 
 import logging
@@ -43,22 +44,43 @@ class CopiedOutputs:
 
 
 def project_summaries(user) -> list:
-    """The account's project summaries, as the Projects page lists them: each
-    carries its scenarios and its graph preview."""
+    """The project summaries the account's Projects page lists, its own and
+    Curio's: each carries its scenarios and its graph preview."""
     from utk_curio.backend.app.projects import services
 
     return services.list_projects(user)
 
 
+def is_curios(summary) -> bool:
+    """Whether *summary* (:func:`project_summaries`) is of one of Curio's."""
+    from utk_curio.backend.app.projects.schemas import OWNER_CURIO
+
+    return summary.owner == OWNER_CURIO
+
+
+def listed_project(user, project_id: str) -> tuple[Any, dict, bool]:
+    """``(row, spec, is_example)`` for one of the projects the account's
+    catalog lists: one of its own (:func:`owned_project`) or one of Curio's.
+    What it saved is in the store of its owner, ``row.owner``."""
+    from utk_curio.backend.app.projects.models import Project
+    from utk_curio.backend.app.users.capabilities import is_curio
+    from utk_curio.backend.extensions import db
+
+    row = db.session.get(Project, project_id)
+    if row is not None and is_curio(row.owner):
+        return _as_opened(user, row)
+    return owned_project(user, project_id)
+
+
 def owned_project(user, project_id: str) -> tuple[Any, dict, bool]:
-    """``(row, spec, is_example)`` for one of the account's projects: for a
+    """``(row, spec, is_example)`` for one of the projects the account opens
+    as its own (``projects.services._opened_as_own``): for a
     hosted guest, the spec of its own copy of it, once it has one
     (``projects/visitor_copies.py``), and its own new dataflow, read as a
     row. Another account's project, another guest's new dataflow, or one
     whose spec is gone, is not found."""
     from utk_curio.backend.app.projects import repositories, storage, visitor_copies
-    from utk_curio.backend.app.projects.seed import is_example_project
-    from utk_curio.backend.app.projects.services import _user_dir_key
+    from utk_curio.backend.app.projects.services import _opened_as_own, _user_dir_key
 
     own = visitor_copies.own_new(user, project_id)
     if own is not None:
@@ -67,13 +89,22 @@ def owned_project(user, project_id: str) -> tuple[Any, dict, bool]:
             raise ProjectNotFound(project_id)
         return visitor_copies.new_row(own, spec), spec, False
     try:
-        row = repositories.get_for_user(project_id, user.id)
+        return _as_opened(user, _opened_as_own(user, project_id))
     except repositories.NotFoundError as exc:
         raise ProjectNotFound(project_id) from exc
-    spec = storage.read_spec(_user_dir_key(user), visitor_copies.for_request(user, project_id, make=False))
+
+
+def _as_opened(user, row) -> tuple[Any, dict, bool]:
+    """``(row, spec, is_example)`` of *row* as *user*'s canvas opens it: a
+    hosted guest's own copy of it, once it has one. Not found without a
+    spec."""
+    from utk_curio.backend.app.projects import storage, visitor_copies
+    from utk_curio.backend.app.users.capabilities import is_curio
+
+    spec = storage.read_spec(*visitor_copies.worked_on(user, row))
     if spec is None:
-        raise ProjectNotFound(project_id)
-    return row, spec, is_example_project(user, project_id)
+        raise ProjectNotFound(row.id)
+    return row, spec, is_curio(row.owner)
 
 
 def updated_at(row) -> str:
@@ -93,7 +124,7 @@ def graph_preview(user, spec: dict) -> dict | None:
 
 
 def saved_outputs(user, project_id: str) -> dict[str, dict]:
-    """``{datasetId: item}`` for the outputs *project_id* saved."""
+    """``{datasetId: item}`` for the outputs *project_id*, *user*'s, saved."""
     from utk_curio.backend.app.datasets.service import DatasetCatalogService
 
     return {item["id"]: item for item in DatasetCatalogService(user).list_dataflow_outputs(project_id)}
@@ -164,10 +195,11 @@ def output_refs(user, project_id: str) -> dict[str, Any]:
 
 
 def copy_outputs(
-    user, source_id: str, spec: dict, pairs: list[tuple[str, str]], *, target_id: str, target_name: str,
+    user, project, spec: dict, pairs: list[tuple[str, str]], *, target_id: str, target_name: str,
 ) -> CopiedOutputs:
     """Copy the saved output of each ``(source, node)`` pair's *source* in
-    *source_id*, whose spec is *spec*, to *node* in *target_id*, and record
+    *project*, *user*'s own or one of Curio's, whose spec is *spec*, to *node*
+    in *user*'s *target_id*, and record
     each copy as its node's saved output in *target_id*, so the target's
     canvas reads it in place before any save (``storage.saved_output_file``).
 
@@ -178,8 +210,10 @@ def copy_outputs(
        saved output, and a whole copy of each computed one in a staging folder
        (``copy.stage_computed_copy``). Nothing is written to the database.
     2. Under the target's lock: each staged copy takes its place and is indexed
-       (``copy.place_staged_copy``), then the target's manifest records the
-       copies that are readable (``storage.record_outputs``).
+       (``copy.place_staged_copy``), what the rows of Curio's name beyond their
+       tables comes into the account too (``carry.bring``), then the target's
+       manifest records the copies that are readable
+       (``storage.record_outputs``).
 
     The source may be the target, and two drops each way between two projects
     never wait for each other. The caller holds no spec lock and no uncommitted
@@ -188,28 +222,29 @@ def copy_outputs(
     staged copy that never took its place is removed, as is each copy this
     drop placed before one could not be (``copy.forget_placed``).
     """
+    from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.datasets.install import copy as dataset_copy
     from utk_curio.backend.app.datasets.install.carry import FilesNotCopied
     from utk_curio.backend.app.datasets.install.installer import InstallerError
     from utk_curio.backend.app.projects import storage
 
-    ukey = user_key(user)
+    ukey, source_key, source_id = user_key(user), user_key(project.owner), project.id
     staged: list[tuple[str, str, Any]] = []
     dataset_ids: dict[str, str] = {}
     refs: list = []
     source = ""
     try:
-        with storage.spec_write_lock(ukey, source_id):
-            restorable = output_refs(user, source_id)
+        with storage.spec_write_lock(source_key, source_id):
+            restorable = output_refs(project.owner, source_id)
             for source, node in pairs:
-                saved = saved_output(user, source_id, spec, source)
+                saved = saved_output(project.owner, source_id, spec, source)
                 if saved is None:
                     raise OutputGone(source)
                 if not saved["computed"]:
                     dataset_ids[node] = saved["datasetId"]
                     continue
                 staged.append((source, node, dataset_copy.stage_computed_copy(
-                    ukey, saved["dirName"], target_key=ukey,
+                    source_key, saved["dirName"], target_key=ukey,
                     node_id=node, dataflow_id=target_id, dataflow_name=target_name,
                 )))
                 ref = restorable.get(source)
@@ -223,6 +258,7 @@ def copy_outputs(
                     result = dataset_copy.place_staged_copy(ukey, copy)
                     placed.append(result.dest)
                     dataset_ids[node] = result.manifest.id
+                carry.bring([source_key], ukey, placed, name=project.name)
                 restored = storage.readable_saved_outputs(ukey, target_id, refs)
                 storage.record_outputs(ukey, target_id, [_manifest_entry(ref) for ref in restored])
             except Exception:

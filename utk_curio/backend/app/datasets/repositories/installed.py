@@ -115,13 +115,17 @@ class InstalledDatasetRepository:
         return list(self._listed)
 
     def _dataflow_store(self, dataflow_id: str) -> tuple[Any, str]:
-        """The dataflow *dataflow_id* and the key of its owner's store, which
-        holds its spec and the datasets it lists, for its owner and for an
+        """The dataflow *dataflow_id* and the key of the store that holds the
+        datasets it lists: its owner's, for its owner and for an
         editor the owner invited. ``access.agents_role`` says which: it tells
-        the owner by account first, as the agents' routes do, so a hosted
-        guest keeps the examples its account owns. A hosted guest's own copy
-        of one, which its agents' tools name by its id and which has no row,
-        is read as its own (``visitor_copies.own_copy_source``), by the
+        the owner by account first, as the agents' routes do. For a hosted
+        guest, on a dataflow every guest opens as its own
+        (``visitor_copies.every_guest_opens``), one of Curio's among them, it
+        is the guests' store, where opening it puts them
+        (``projects.services.load_project``) and where the guest's own copy of
+        it lists them. That copy, which its agents' tools name by its id and
+        which has no row, is read as its own
+        (``visitor_copies.own_copy_source``), by the
         request's sign-in alone. Anyone else is told the dataflow is not
         found, but with :attr:`for_anyone`."""
         if self.user is None:
@@ -129,22 +133,26 @@ class InstalledDatasetRepository:
         from utk_curio.backend.app.projects import access, visitor_copies
         from utk_curio.backend.app.projects.models import Project
         from utk_curio.backend.app.projects.repositories import NotFoundError
-        from utk_curio.backend.app.projects.services import _owner_user_dir_key
+        from utk_curio.backend.app.projects.services import _owner_user_dir_key, _user_dir_key
         from utk_curio.backend.extensions import db
 
         project = db.session.get(Project, dataflow_id)
         if project is None and visitor_copies.own_copy_source(self.user, dataflow_id) is not None:
             project = visitor_copies.as_row(dataflow_id)
+        if not self.for_anyone and visitor_copies.copies_for(self.user) and visitor_copies.every_guest_opens(project):
+            return project, _user_dir_key(self.user)
         if project is None or not (self.for_anyone or access.agents_role(self.user, project) in access.EDIT_ROLES):
             raise NotFoundError(f"Project {dataflow_id} not found")
         return project, _owner_user_dir_key(project)
 
     def _project_spec_and_manifest(self, dataflow_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
         from utk_curio.backend.app.projects import storage
+        from utk_curio.backend.app.projects.services import _owner_user_dir_key
 
-        project, store_key = self._dataflow_store(dataflow_id)
-        spec = storage.read_spec(store_key, project.id) or {}
-        manifest = storage.read_manifest(store_key, project.id) or {}
+        project, _store_key = self._dataflow_store(dataflow_id)
+        owner_key = _owner_user_dir_key(project)
+        spec = storage.read_spec(owner_key, project.id) or {}
+        manifest = storage.read_manifest(owner_key, project.id) or {}
         return spec, manifest
 
     def _dataflow_refs(self, dataflow_id: str) -> tuple[str, list[dict[str, Any]]]:
@@ -157,12 +165,14 @@ class InstalledDatasetRepository:
         with no folder is read only within the read roots
         (``CatalogListing._ref_paths_in_the_read_roots``). A hosted guest's
         are those of their own copy of the dataflow, once they have one
-        (``projects/visitor_copies.py``)."""
+        (``visitor_copies.worked_on``), but with :attr:`for_anyone`, which
+        reads the dataflow whoever opens it."""
         from utk_curio.backend.app.projects import storage, visitor_copies
         from utk_curio.backend.app.projects.services import _user_dir_key
 
         project, store_key = self._dataflow_store(dataflow_id)
-        spec = storage.read_spec(store_key, visitor_copies.for_request(self.user, project.id, make=False)) or {}
+        read_in = (store_key, project.id) if self.for_anyone else visitor_copies.worked_on(self.user, project)
+        spec = storage.read_spec(*read_in) or {}
         dataflow = spec.get("dataflow") if isinstance(spec, dict) else {}
         refs = dataflow.get("datasets", []) if isinstance(dataflow, dict) else []
         refs = [r for r in refs if isinstance(r, dict)]

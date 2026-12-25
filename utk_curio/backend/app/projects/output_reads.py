@@ -59,12 +59,14 @@ def output_read(user, project_id: str, file_name: str, *, sign_in: Optional[str]
     *file_name* on the dataflow *project_id*, as their canvas reads it:
     under the kept session that made it when a run of the dataflow kept it,
     whoever ran it (``kept.dataflow_entry``; a hosted guest's plays keep on
-    their own copy of it, ``visitor_copies.py``), else under *sign_in*, with
+    their own copy of it, ``visitor_copies.py``, which is asked first), else
+    under *sign_in*, with
     the file of the saved output it names. A result of the dataflow, one of
     these two, is read as the run that made it read: for its account, the
     dataflow's owner's for a saved one, so whoever opens the dataflow sees
     what it rests on, as a VRT rests on other files, and no more than that
-    account opens. What else the person's own runs made opens none of the
+    account opens; one kept on a hosted guest's copy, for the guests' account,
+    whoever owns the dataflow it copies. What else the person's own runs made opens none of the
     owner's files, but an editor's. A hosted guest's own new dataflow has no
     saved output, and its plays keep theirs on it. Raises ``NotFoundError``
     for a dataflow that is not there."""
@@ -81,10 +83,13 @@ def output_read(user, project_id: str, file_name: str, *, sign_in: Optional[str]
         return OutputRead(file_name, entry.session_id if entry is not None else (sign_in or read_alone()), None,
                           last=entry is not None)
     saved = services.saved_output_of(project_id, file_name)
-    entry = kept.dataflow_entry(
-        visitor_copies.for_request(user, project_id, make=False), file_name, kept.reader_of(user, project),
-    )
-    made_by, owners = services._owner_user_dir_key(project), []
+    entry, row = None, project
+    for each in filter(None, (visitor_copies.own_copy(user, project, sign_in=sign_in), project)):
+        entry = kept.dataflow_entry(each.id, file_name, kept.reader_of(user, each))
+        if entry is not None:
+            row = each
+            break
+    made_by, owners = services._owner_user_dir_key(row), []
     if entry is not None:
         made_by = kept.editors_key(entry.made_by, entry.private_to) or made_by
         owners = kept.read_owners(entry)
@@ -165,13 +170,17 @@ class NodeOutput:
 class ShownTo:
     """What the dataflow shows one person, as their canvas opens it
     (``runs/reopen.py``): the *owner* whose store its results are keyed
-    from, *dataflow*, the dataflow its stored outputs are read on, *saved*,
+    from, *dataflow*, the dataflow its stored outputs are read on, *planned*,
+    the one whose packages a run of it takes, *saved*,
     its saved outputs, and *terms*, what ``last_results`` takes of the
     person: who they are to its results and, for a hosted guest, their copy,
-    which keeps their plays' results."""
+    which keeps their plays' results. For such a copy *owner* is the guests'
+    account and *planned* the copy itself; its outputs are read on the
+    dataflow it copies."""
 
     owner: object
     dataflow: str
+    planned: str
     saved: list
     terms: dict
 
@@ -180,7 +189,8 @@ def shown_to(user, user_key: str, project_id: str) -> ShownTo:
     """What the dataflow *project_id* that *user_key* stores shows *user*
     (:class:`ShownTo`): each node's last result, whoever ran it, else its
     saved output, and with no *user* those everyone sees. A hosted guest's
-    copy, which has no dataflow row, is read on the dataflow it copies. Raises
+    copy, which has no dataflow row, is read on the dataflow it copies, whose
+    saved outputs are in its owner's store. Raises
     ``NotFoundError`` for a dataflow that is not there. ``node.output.read``,
     ``node.check`` and ``dataflow.try`` ask it, the one rule for the results
     an agent's reads and tries start from."""
@@ -190,14 +200,18 @@ def shown_to(user, user_key: str, project_id: str) -> ShownTo:
 
     source = visitor_copies.own_copy_source(user, project_id)
     if source is not None and visitor_copies.is_new(project_id):
-        return ShownTo(user, project_id, [], {"member": kept.OWNER_ONLY, "kept_on": project_id})
+        return ShownTo(user, project_id, project_id, [], {"member": kept.OWNER_ONLY, "kept_on": project_id})
     dataflow = source or project_id
     project = db.session.get(Project, dataflow)
     if project is None:
         raise NotFoundError(f"Project {dataflow} not found")
-    _spec, saved, _missing = services._saved_outputs(user_key, dataflow)
-    terms = {"member": kept.reader_of(user, project), "kept_on": project_id if source is not None else None}
-    return ShownTo(project.owner, dataflow, list(saved), terms)
+    _spec, saved, _missing = services._saved_outputs(
+        user_key if source is None else services._owner_user_dir_key(project), dataflow,
+    )
+    if source is not None:
+        return ShownTo(user, dataflow, project_id, list(saved), {"member": kept.OWNER_ONLY, "kept_on": project_id})
+    terms = {"member": kept.reader_of(user, project), "kept_on": None}
+    return ShownTo(project.owner, dataflow, dataflow, list(saved), terms)
 
 
 def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, *,
@@ -212,7 +226,7 @@ def node_output(user, user_key: str, project_id: str, spec: dict, node_id: str, 
 
     to = shown_to(user, user_key, project_id)
     handing_on = node_id if given else None
-    outputs, roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved,
+    outputs, roles = shown_outputs(to.owner, user_key, to.planned, spec, to.saved,
                                    handing_on=handing_on, **to.terms)
     return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), to.dataflow)
 
@@ -226,7 +240,7 @@ def node_input(user, user_key: str, project_id: str, spec: dict, node_id: str) -
     from utk_curio.backend.app.runs.reopen import shown_outputs
 
     to = shown_to(user, user_key, project_id)
-    outputs, roles = shown_outputs(to.owner, user_key, to.dataflow, spec, to.saved, fed=node_id, **to.terms)
+    outputs, roles = shown_outputs(to.owner, user_key, to.planned, spec, to.saved, fed=node_id, **to.terms)
     return NodeOutput(node_id, outputs.get(node_id), roles.get(node_id), to.dataflow)
 
 

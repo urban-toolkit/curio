@@ -277,7 +277,8 @@ def _dataflow_for_runs(user, project_id: str):
     """``(project, role, owner's storage key)`` of the dataflow *project_id*
     names, for *user* to run it or list their runs of it: its owner, or an
     editor the owner invited (``access.agents_role``, the rule the dataflow's
-    agents ask). Anyone else is told the dataflow is not found. The dataflow,
+    agents ask). Anyone else is told the dataflow is not found, or, for one of
+    Curio's, to copy it (``access.watcher_refusal``). The dataflow,
     its templates and its labels are read under the owner's key."""
     from utk_curio.backend.app.projects import access
     from utk_curio.backend.app.projects.models import Project
@@ -286,7 +287,7 @@ def _dataflow_for_runs(user, project_id: str):
     project = db.session.get(Project, project_id)
     role = access.agents_role(user, project) if project is not None else access.WATCHER
     if role not in access.EDIT_ROLES:
-        raise RunError("Dataflow not found.", 404)
+        raise RunError(access.watcher_refusal(project, "Dataflow not found."), 404)
     return project, role, _owner_user_dir_key(project)
 
 

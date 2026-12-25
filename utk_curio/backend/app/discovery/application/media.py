@@ -374,23 +374,26 @@ def _run_folder_candidates(service, kept: str):
     """``(store, folders)``: where the run's folder *kept* may be, as the
     folders below a media folder, in the order it is looked for, each given
     as it is asked for. In the reader's own first: a hosted guest's in their
-    own folder, then the account's, where an example's dashboard's steps
-    derive for every visitor; never another visitor's. Then, read through a
+    own folder, whoever's store the read is made for
+    (``visitor_copies.reading_visitor``), then the account's, where the steps
+    of a dashboard of its own derive for every visitor; never another
+    visitor's. Then, read through a
     dataflow, in that of each account whose runs may have made its results
     (``kept.members_keys``), whoever reads it: a folder's name is a secret
     of its run (``media_dirs.kept_media_name``), which only the rows of its
     results tell."""
+    from utk_curio.backend.app.common.user_storage import GUEST_KEY
     from utk_curio.backend.app.projects import visitor_copies
     from utk_curio.backend.app.runs import kept as kept_outputs
 
     try:
         folders = media_dirs.derived_names(kept=kept)
-        visitor = visitor_copies.media_visitor(service.user_key)
+        visitor = visitor_copies.reading_visitor(service.user_key)
         visitors = media_dirs.derived_names(visitor, kept=kept) if visitor else None
     except ValueError:
         raise ResourceNotFound(f"{kept!r} is not the name of a run's folder") from None
     if visitors:
-        yield service.user_key, visitors
+        yield GUEST_KEY, visitors
     yield service.user_key, folders
     # Asked only on a miss: the canvas names its dataflow on every read.
     for store in kept_outputs.members_keys(service.dataflow_id) if service.dataflow_id else ():
