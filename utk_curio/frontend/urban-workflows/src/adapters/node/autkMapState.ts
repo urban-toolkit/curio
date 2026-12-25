@@ -511,8 +511,7 @@ export function drawnTilesOf(map: any): DrawnTiles | null {
         selected,
         ready: Number(stats?.readyTiles ?? 0),
         missing: Number(stats?.missingTiles ?? 0),
-        // A tile that came is drawn, and counted, by the map's next frame. Until then autk-map keeps its layer marked.
-        settled: selected > 0 && stats.idle === true && layer._dataIsDirty !== true,
+        settled: selected > 0 && stats.idle === true,
     };
 }
 

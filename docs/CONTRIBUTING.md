@@ -525,8 +525,9 @@ cases or to `null`. See
 
 Autark documents are validated against the JSON Schema that autk-grammar
 publishes. `utk_curio/backend/app/agents/schemas/autk-grammar.v1.json` is a
-byte-for-byte copy of the released file, and `autk-grammar.v1.source.json`
-records where it came from, its version and its digest. To move to a new
+byte-for-byte copy of the file in the autk-grammar the frontend installs, and
+`autk-grammar.v1.source.json` records where it came from, its version and its
+digest. To move to a new
 release:
 
 ```bash
@@ -534,12 +535,14 @@ release:
 python scripts/sync_autk_schema.py --version <version>
 ```
 
-`--from PATH` vendors a local build of that version instead.
+`--tarball PATH` vendors the schema of a packed autk-grammar in the repository
+instead, such as one of the frontend's `vendor/autark/`, and `--from PATH` a
+local build's.
 `test_autk_schema_vendored.py` checks the copy against its record in the
 backend suite, and that the record names the autk-grammar the frontend's
 lockfile installs. The weekly `autk-schema` workflow runs
 `python scripts/sync_autk_schema.py --check`, which compares the copy with
-the release on npm. A release that adds
+the release on npm, or the tarball, that the record names. A release that adds
 or drops a top-level family needs it in `families` of
 `src/contracts/autkGrammar.json` too: `test_shared_constants.py` fails until
 the file lists the schema's families, and Jest until `FAMILY_KIND` in

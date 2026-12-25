@@ -163,9 +163,10 @@ def test_the_reply_schema_lets_no_reply_write_a_refused_key(flavor, monkeypatch)
 RING = [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]]
 LAYERS = [{"dataRef": "input_0"}]
 
-#: A map that writes the two keys autk-map draws over the map, which a node
-#: refuses, beside what a node runs of the same objects.
-DRAWN_OVER_THE_MAP = {
+#: A map that turns on autk-map's own editor of its regions, which a node
+#: refuses, beside what a node runs of the same objects: the regions, the arrow
+#: of a flow between them, and the trips that go along it.
+MAP_WITH_THE_EDITOR = {
     "map": {
         "showUi": {"menu": False, "selection": True},
         "regions": [
@@ -180,38 +181,63 @@ DRAWN_OVER_THE_MAP = {
     },
 }
 
-#: The words the grammar's schema has for those two keys.
-_DRAWN_OVER_WORDS = re.compile(r"\bflows\b|selection editor", re.IGNORECASE)
+#: The words the grammar's schema has for that editor.
+_EDITOR_WORDS = re.compile(r"selection editor|selection: true", re.IGNORECASE)
 
 
 @pytest.mark.parametrize("flavor", ["closed", "strict"])
-def test_the_reply_schema_offers_no_flows_and_no_selection_editor(flavor):
-    """With the file's own rules: a reply can write neither key, one that does
-    loses them alone, and no words of the schema tell of either."""
+def test_the_reply_schema_offers_no_selection_editor_and_keeps_the_flows(flavor):
+    """With the file's own rules: a reply cannot turn the editor on, one that
+    does loses that key alone, its regions and flows kept whole, and no words
+    of the schema tell of the editor."""
+    import jsonschema
+
     from utk_curio.backend.app.agents.application import reply_schemas as rs
     from utk_curio.backend.app.agents.domain import contracts
 
-    assert _DRAWN_OVER_WORDS.search(json.dumps(contracts.load_autk_schema()))
+    assert _EDITOR_WORDS.search(json.dumps(contracts.load_autk_schema()))
     reply = rs.autk_reply_schema(rs.FLAVOR_CLOSED if flavor == "closed" else rs.FLAVOR_STRICT)
     assert [where for rule in contracts.AUTK_NOT_RUN_YET for where in _written(reply.schema, rule)] == []
-    encoded, dropped = reply.encode(DRAWN_OVER_THE_MAP)
-    assert sorted(dropped) == ["$.map.flows", "$.map.showUi.selection"]
-    kept = {key: value for key, value in DRAWN_OVER_THE_MAP["map"].items() if key != "flows"}
-    assert json.loads(reply.decode(json.dumps(encoded))) == {"map": {**kept, "showUi": {"menu": False}}}
-    said = _DRAWN_OVER_WORDS.search(json.dumps(reply.schema))
+    encoded, dropped = reply.encode(MAP_WITH_THE_EDITOR)
+    assert dropped == ["$.map.showUi.selection"]
+    jsonschema.Draft202012Validator(reply.schema).validate(encoded)
+    assert json.loads(reply.decode(json.dumps(encoded))) == {
+        "map": {**MAP_WITH_THE_EDITOR["map"], "showUi": {"menu": False}},
+    }
+    said = _EDITOR_WORDS.search(json.dumps(reply.schema))
     assert said is None, said
 
 
-def test_the_autark_skill_tells_of_no_flows_and_no_selection_editor():
+def test_the_autark_skill_tells_of_no_selection_editor():
     from utk_curio.backend.tests._support.prompt_files import prompt_text
 
-    said = _DRAWN_OVER_WORDS.search(prompt_text("autark/SKILL.md"))
+    said = _EDITOR_WORDS.search(prompt_text("autark/SKILL.md"))
     assert said is None, said
+
+
+#: The one color in which autk-map 5.0.0 draws the arrow of every flow, whatever
+#: its ``color``, as the grammar's schema says.
+_ONE_ARROW_COLOR = "0f172a"
+
+
+@pytest.mark.parametrize("flavor", ["closed", "strict"])
+def test_the_reply_schema_says_that_an_arrow_takes_its_flows_color(flavor):
+    """The autk-map a node draws with gives an arrow its flow's ``color``
+    (vendor/autark/README.md), so the agents read that, and not the one color
+    the grammar's schema tells of."""
+    from utk_curio.backend.app.agents.application import reply_schemas as rs
+    from utk_curio.backend.app.agents.domain import contracts
+
+    color = contracts.load_autk_schema()["definitions"]["NamedFlowSpec"]["properties"]["color"]
+    assert _ONE_ARROW_COLOR in color["description"]
+    said = json.dumps(rs.autk_reply_schema(rs.FLAVOR_CLOSED if flavor == "closed" else rs.FLAVOR_STRICT).schema)
+    assert _ONE_ARROW_COLOR not in said
+    assert "Color of the flow's arrow" in said
 
 
 @pytest.mark.parametrize("document, refused", [
-    pytest.param({"map": {"regions": [{"color": "#126a82", "ring": RING}], "layerRefs": LAYERS}}, "flows",
-                 id="a-region-without-a-name"),
+    pytest.param({"map": {"flows": [{"name": "West to east", "from": "West", "to": "East", "a": RING[0], "b": RING[1]}],
+                          "layerRefs": LAYERS}}, _ONE_ARROW_COLOR, id="a-flow-without-a-color"),
     pytest.param({"map": {"regions": {"name": "West"}, "layerRefs": LAYERS}}, "selection",
                  id="regions-that-are-no-list"),
     pytest.param({"map": {"showUi": {"layers": False}, "layerRefs": LAYERS}}, "selection",
@@ -221,7 +247,8 @@ def test_the_autark_skill_tells_of_no_flows_and_no_selection_editor():
 ])
 def test_the_document_check_names_no_key_or_value_a_node_refuses(document, refused, monkeypatch):
     """A document the schema refuses is told what is wrong by the schema the
-    agents read, where the grammar's own names what a node refuses."""
+    agents read, where the grammar's own names what a node refuses, or the one
+    color of arrows that the autk-map of a node does not draw in."""
     from utk_curio.backend.app.agents.domain import contracts
     from utk_curio.backend.app.agents.domain import document_validation as dv
 
@@ -233,15 +260,19 @@ def test_the_document_check_names_no_key_or_value_a_node_refuses(document, refus
     assert refused in dv.validate(AUTK, json.dumps(document))["detail"]
 
 
-@pytest.mark.parametrize("key", ["flows", "params"])
-def test_the_document_check_refuses_a_refused_key_written_null(key):
+@pytest.mark.parametrize("written, told", [
+    pytest.param({"params": None}, "map.params: None is not of type 'array'", id="params"),
+    pytest.param({"flowData": {**MAP_WITH_THE_EDITOR["map"]["flowData"], "tripSummary": None}},
+                 "map.flowData.tripSummary: None is not of type 'object'", id="tripSummary"),
+])
+def test_the_document_check_refuses_a_refused_key_written_null(written, told):
     """The grammar's own schema says whether a document is one, and it holds
     the key: a map whose key is null is no map of the grammar's."""
     from utk_curio.backend.app.agents.domain import document_validation as dv
 
-    verdict = dv.validate(AUTK, json.dumps({"map": {key: None, "layerRefs": LAYERS}}))
+    verdict = dv.validate(AUTK, json.dumps({"map": {**written, "layerRefs": LAYERS}}))
     assert verdict["status"] == dv.STATUS_INVALID, verdict
-    assert verdict["detail"].startswith(f"map.{key}: None is not of type 'array'"), verdict
+    assert verdict["detail"].startswith(told), verdict
 
 
 @pytest.mark.parametrize("flavor", ["closed", "strict"])

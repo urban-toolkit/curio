@@ -7,7 +7,8 @@ with a plot and an export read. Here are:
 
 - the blocks, still selected once the dataflow ran and once it is opened again,
   when no node asks for a run;
-- a box over dots of the plot, which lights their lines on the map;
+- the plot beside the network's map, its axes' titles whole, and a box over some of its dots, which lights their
+  lines on the map;
 - the walk between two places, which keeps to the network, and a walk to another;
 - the dashboard, for a visitor with no sign-in;
 - the file that the Data Export downloads;
@@ -88,6 +89,8 @@ BLOCKS = sorted(next(node for node in FLOW["nodes"] if node["id"] == EXTRACT)["m
 WALK_TO, LOGAN = "Walk to", "Logan Monument"
 #: The dots that the walkthrough draws its box over have this many labels or more.
 MANY = 8
+#: The titles of the axes of the plot beside the network's map.
+AXIS_TITLES = json.loads(next(node for node in FLOW["nodes"] if node["id"] == NETWORK_MAP)["content"])["plot"]["axisLabels"]
 
 # ---------------------------------------------------------------------------
 # The walkthrough's numbers
@@ -233,6 +236,17 @@ _DOTS_JS = """(plot) => [...document.querySelectorAll(plot + ' circle.autkMark')
 })"""
 
 
+# How far each title of a plot's axes reaches past the edge of the plot, in the plot's own pixels: none where 0 or less.
+_TITLES_PAST_JS = """(plot) => {
+    const svg = document.querySelector(plot + ' svg'), edge = svg.getBoundingClientRect();
+    return Object.fromEntries([...svg.querySelectorAll('.axis-label')].map((title) => {
+        const box = title.getBoundingClientRect();
+        const past = Math.max(edge.left - box.left, box.right - edge.right, edge.top - box.top, box.bottom - edge.bottom);
+        return [title.textContent, past * svg.clientWidth / edge.width];
+    }));
+}"""
+
+
 def _box_over(dots: list, inside: list[bool], area: dict) -> tuple[tuple[float, float], tuple[float, float]]:
     """Two corners of a box in a plot's *area* that holds the *dots* which are *inside*,
     all above the others: right of them, midway to the highest dot outside, and
@@ -254,6 +268,10 @@ def test_a_box_over_the_dots_with_most_labels_lights_their_lines_on_the_map_and_
         assert_autark_map_drawn(page, NETWORK_MAP, timeout=120000)
         assert_autark_plot_drawn(page, NETWORK_MAP)
         plot = f"#autk-grammar-plot-{NETWORK_MAP}"
+        # Drawn on the canvas zoomed out to the whole dataflow, in Autark's own margins, each title still shows whole.
+        titles = page.evaluate(_TITLES_PAST_JS, plot)
+        assert set(titles) == set(AXIS_TITLES) and max(titles.values()) <= 0, (
+            f"the titles of the plot's axes reach these pixels past its edges: {titles}")
         dots, area = page.evaluate(_DOTS_JS, plot), brush_area(page, plot)
         assert area and len(dots) == len(rows), f"the plot draws {len(dots)} dots for {len(rows)} lines"
 

@@ -110,7 +110,7 @@ Each entry of "{layers}" also takes:
 
 ## plot-keys
 
-Every mark takes these: "color" names the column its marks are colored by. Numbers take "colorMapInterpolator", a sequential or diverging "interpolate" scheme of the map's list, from the lowest value to the highest, or over "colorMapRange" ([low, high]), or between percentiles with "normalization" ({"mode": "percentile", "lowerPercentile": 5, "upperPercentile": 95}). Categories take "categoricalColorMapInterpolator", a "scheme" of that list, in the order of "colorMapDomain" when it is given. "tickFormats" holds the d3-format specifiers of the x and y tick labels, such as [",d", ".1f"]; "axisLabels" titles the axes in the order of "axis", and a "density" plot of groups needs it, its values' title first; "selection" lists the rows drawn selected, by their positions among the rows the plot draws, from 0. "markColor" and "highlightColor", as "#rrggbb", color the marks no value colors and the selected ones. autk-plot keeps one of each for the whole page, for every plot of every node, and each node's run sets them, back to autk-plot's own when its plots set none: give every plot of a dataflow the same "markColor" and "highlightColor", or none.
+Every mark takes these: "color" names the column its marks are colored by. Numbers take "colorMapInterpolator", a sequential or diverging "interpolate" scheme of the map's list, from the lowest value to the highest, or over "colorMapRange" ([low, high]), or between percentiles with "normalization" ({"mode": "percentile", "lowerPercentile": 5, "upperPercentile": 95}). Categories take "categoricalColorMapInterpolator", a "scheme" of that list, in the order of "colorMapDomain" when it is given. "tickFormats" holds the d3-format specifiers of the x and y tick labels, such as [",d", ".1f"]; "axisLabels" titles the axes in the order of "axis", or, on a "density" plot, its numbers and then their density; "selection" lists the rows drawn selected, by their positions among the rows the plot draws, from 0. "markColor" and "highlightColor", as "#rrggbb", color the marks no value colors and the selected ones. autk-plot keeps one of each for the whole page, for every plot of every node, and each node's run sets them, back to autk-plot's own when its plots set none: give every plot of a dataflow the same "markColor" and "highlightColor", or none.
 
 ## elements
 
@@ -130,15 +130,15 @@ The "id" of the map.
 
 ## regions
 
-Named regions drawn on the map. With "flowData", a trip matches when either of its ends lies in a region, on its boundary included. A run refuses them in a CRS autk-core does not support.
+Named regions drawn on the map. With "flowData" and no "flows", a trip matches when either of its ends lies in a region, on its boundary included. A run refuses them in a CRS autk-core does not support.
 
-## region-name
+## flow-color
 
-Name of the region, unique among the names of the map's "regions".
+Color of the flow's arrow, `#rrggbb`.
 
 ## flow-data
 
-Trips of a table, drawn as points at the origins and destinations of the trips the map's "regions" match, in two layers of the map, "flow-origins" and "flow-destinations", which no other layer may take. Without regions it draws no points. A run refuses it in a CRS autk-core does not support.
+Trips of a table, drawn as points at the origins and destinations of the trips the map's "regions" and "flows" match, in two layers of the map, "flow-origins" and "flow-destinations", which no other layer may take. Without either it draws no points. A run refuses it in a CRS autk-core does not support.
 
 ## map-ui
 

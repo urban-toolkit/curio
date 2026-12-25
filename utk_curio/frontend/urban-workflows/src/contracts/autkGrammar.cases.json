@@ -288,14 +288,14 @@
       "says": "This spec uses \"tripSummary\" (its charts show beside the map, in a part of the page an Autark node does not have) at map[1].flowData, which Curio does not run yet."
     },
     {
-      "name": "a map's flows are not run yet",
+      "name": "the arrows a map's flows draw between its regions are run",
       "spec": { "map": { "regions": [{ "name": "West", "color": "#1f77b4", "ring": [[-87.64, 41.87], [-87.63, 41.87], [-87.63, 41.88], [-87.64, 41.87]] }, { "name": "East", "color": "#ff7f0e", "ring": [[-87.62, 41.87], [-87.61, 41.87], [-87.61, 41.88], [-87.62, 41.87]] }], "flows": [{ "name": "West to east", "color": "#2ca02c", "from": "West", "to": "East", "a": [-87.635, 41.875], "b": [-87.615, 41.875] }], "layerRefs": [{ "dataRef": "input_0" }] } },
-      "says": "This spec uses \"flows\" (their arrows lie over the map, not on it) at map, which Curio does not run yet."
+      "says": null
     },
     {
       "name": "the selection editor of a second map is not run yet",
       "spec": { "map": [{ "id": "a", "showUi": false, "layerRefs": [{ "dataRef": "input_0" }] }, { "id": "b", "showUi": { "menu": false, "selection": true }, "layerRefs": [{ "dataRef": "input_0" }] }] },
-      "says": "This spec uses \"selection\" (what a person draws with it lies over the map, not on it) at map[1].showUi, which Curio does not run yet."
+      "says": "This spec uses \"selection\" (Curio does not keep what a person draws with it) at map[1].showUi, which Curio does not run yet."
     },
     {
       "name": "the trips a second map's flowData reads from a table a pass writes are not run yet",

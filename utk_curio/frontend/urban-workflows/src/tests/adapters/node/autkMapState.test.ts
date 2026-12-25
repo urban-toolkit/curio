@@ -520,10 +520,9 @@ describe("the map tiles under a map's layers (`basemap`)", () => {
     });
     const settled = { ...loading, readyTiles: 5, fallbackTiles: 0, missingTiles: 1, idle: true };
     expect(mapDrawingOf(tiledMap("Photo", { isSkip: true }, settled).grammar)!.tiles).toMatchObject({ shown: false, missing: 1, settled: true });
-    // The last tiles came, and the map draws them, and counts them, at its next frame.
-    const undrawn = tiledMap("Photo", {}, { ...loading, readyTiles: 4, fallbackTiles: 2, missingTiles: 0, idle: true });
-    Object.assign(undrawn.map.layerManager.layers[0], { _dataIsDirty: true });
-    expect(mapDrawingOf(undrawn.grammar)!.tiles).toMatchObject({ selected: 6, ready: 4, missing: 0, settled: false });
+    // The last tiles came, and autk-map is idle once its next frame has drawn them.
+    const undrawn = { ...loading, readyTiles: 4, fallbackTiles: 2, missingTiles: 0, idle: false };
+    expect(mapDrawingOf(tiledMap("Photo", {}, undrawn).grammar)!.tiles).toMatchObject({ selected: 6, ready: 4, missing: 0, settled: false });
     // A map asks for no tile before it draws its first frame.
     const unseen = { zoom: null, selectedTiles: 0, readyTiles: 0, missingTiles: 0, idle: true };
     expect(mapDrawingOf(tiledMap("Photo", {}, unseen).grammar)!.tiles).toMatchObject({ zoom: null, selected: 0, settled: false });

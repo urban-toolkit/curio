@@ -20,8 +20,7 @@
   "notRunYet": [
     { "in": "map[]", "key": "params", "what": "\"params\" (their controls show beside the map, in a part of the page an Autark node does not have)" },
     { "in": "map[].flowData", "key": "tripSummary", "what": "\"tripSummary\" (its charts show beside the map, in a part of the page an Autark node does not have)" },
-    { "in": "map[]", "key": "flows", "what": "\"flows\" (their arrows lie over the map, not on it)" },
-    { "in": "map[].showUi", "key": "selection", "what": "\"selection\" (what a person draws with it lies over the map, not on it)" },
+    { "in": "map[].showUi", "key": "selection", "what": "\"selection\" (Curio does not keep what a person draws with it)" },
     { "in": "links[]", "key": "action", "value": "filter", "what": "a link's \"action\": \"filter\" (an Autark node's link lights on the map what the plot selects, and hides nothing)" }
   ],
   "notRunYetKey": "This spec uses {what}{at}, which Curio does not run yet.",

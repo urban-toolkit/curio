@@ -932,7 +932,7 @@ AUTK_NODE_WORDS: dict[tuple[str, str], str] = {
     ("CameraSpec", "fitBounds"): "camera-fit-bounds",
     ("UrbanSpec", "links"): "links", ("LinkSpec", ""): "links",
     ("LinkSpec", "action"): "links-action", ("LinkSpec", "target"): "links-target",
-    ("MapSpec", "regions"): "regions", ("NamedRegionSpec", "name"): "region-name",
+    ("MapSpec", "regions"): "regions", ("NamedFlowSpec", "color"): "flow-color",
     ("MapSpec", "flowData"): "flow-data", ("MapUiSpec", ""): "map-ui",
     ("MapSpec", "basemap"): "basemap", ("BasemapSpec", ""): "basemap",
     ("BasemapSpec", "source"): "basemap-source", ("BasemapPreset", ""): "basemap-preset",

@@ -11,6 +11,10 @@ objects and from the grammar's (``window.__curio_mapDrawing``):
   them (``widthScale``), and the same stops twice, ``pointSize`` 120 in ground
   meters and in the map's planar units (``pointSizeUnits``). Its camera fits
   it on its layers (``camera.fitBounds``), which keeps the node's framing;
+- a map of the same regions with a flow from the west to the east (``flows``):
+  its arrow is in the map's own canvas, a line of a few pixels from its tail
+  to its head, in the flow's color, and of the trips it holds those that go
+  from the one region to the other alone;
 - three maps of three towers, each picked from the start, each measuring them
   by its ``buildingAnalysis``: the heights of the picked towers
   (``summary``), the share of the first tower's view that each other tower
@@ -29,9 +33,9 @@ objects and from the grammar's (``window.__curio_mapDrawing``):
   (``smoothingSigma``): the plain one counts them in one cell, and the
   smoothed one spreads them over the cells around it, no cell as high.
 
-Three of the maps are then compared with their baselines, close-ups of their
-nodes: the one of regions and trips, the one that scores a tower's windows and
-the one on elevation tiles.
+Four of the maps are then compared with their baselines, close-ups of their
+nodes: the one of regions and trips, the one of a flow, the one that scores a
+tower's windows and the one on elevation tiles.
 
 The maps need WebGPU, so this test runs on CI's GPU job.
 
@@ -49,7 +53,9 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from .test_photo_tiles_map_e2e import _canvas_shows
 from .utils import (
+    MapView,
     assert_autark_map_drawn,
     autark_map_framing,
     play_node,
@@ -124,6 +130,23 @@ TRIP_MAP = {
             {"dataRef": "stops", "title": "Planar stops", "pointSize": STOP_SIZE, "pointSizeUnits": "planar",
              "color": "#f0c419"},
         ],
+    },
+}
+
+#: A flow from the west to the east, whose arrow goes from the middle of the one region to that of the other, in a
+#: color nothing else of its map has, and the trips that go along it.
+ARROW, ARROW_ENDS = (212, 20, 140), ((-87.635, 41.880), (-87.615, 41.880))
+FLOW = {"name": "West to east", "color": "#d4148c", "from": "West", "to": "East",
+        "a": list(ARROW_ENDS[0]), "b": list(ARROW_ENDS[1])}
+ALONG_THE_FLOW = [1, 2]
+FLOW_MAP = {
+    "data": [AREA, LANES, next(source for source in TRIP_MAP["data"] if source["outputTableName"] == "trips")],
+    "map": {
+        "camera": {"fitBounds": True},
+        "regions": REGIONS,
+        "flows": [FLOW],
+        "flowData": {"dataRef": "trips", "origin": ["ox", "oy"], "destination": ["dx", "dy"]},
+        "layerRefs": [AREA_SURFACE, {"dataRef": "lanes", "title": "Roads", "layerType": "roads"}],
     },
 }
 
@@ -350,6 +373,70 @@ def test_a_map_holds_the_trips_its_regions_hold_and_draws_roads_wider_and_points
     assert framing is None, f"{framing} (camera.fitBounds)"
     _no_node_error(errors)
     save_node_closeup(page, CLOSEUP_STEM, trips, test_name="regions_and_trips", sweep_toasts=True, still=True)
+
+
+def _off_the_arrow(canvas, view: MapView) -> list[str]:
+    """What is wrong with the flow's arrow on *canvas*, the pixels of its map, seen as *view* says: its shaft is a line
+    of 2 to 4 pixels between its ends, and near its end the two sides of its head stand apart."""
+    import numpy as np
+    from pyproj import Transformer
+
+    to_web = Transformer.from_crs("EPSG:4326", "EPSG:3857", always_xy=True).transform
+    (tail, row), (head, _) = (view.pixel(*to_web(*end)) for end in ARROW_ENDS)
+    its_color = np.abs(canvas.astype(int) - ARROW).max(axis=-1) < 48
+    around = np.s_[max(0, int(row) - 12):int(row) + 13]
+
+    def rows(column: float) -> list[int]:
+        return np.flatnonzero(its_color[around, int(column)]).tolist()
+
+    told = []
+    # Between the regions, so on the ground alone, and in each of them.
+    for along in (0.2, 0.4, 0.5, 0.6, 0.8):
+        seen = rows(tail + along * (head - tail))
+        if not 1 <= len(seen) <= 5 or seen[-1] - seen[0] >= 5:
+            told.append(f"{along:.0%} of the way from its tail to its head it takes the rows {seen} of 25")
+    # The head opens 14 px back from the tip, 0.45 rad to each side.
+    seen = rows(head - 8)
+    if not seen or seen[-1] - seen[0] < 6:
+        told.append(f"8 px before its tip its head takes the rows {seen} of 25")
+    beyond = rows(head + 12)
+    if beyond:
+        told.append(f"12 px past its tip it takes the rows {beyond} of 25")
+    return told
+
+
+def test_a_map_draws_the_arrow_of_a_flow_and_holds_the_trips_that_go_along_it(
+    app_frontend: "FrontendPage",
+    current_server: str,
+    page,
+):
+    flow = "flow-map"
+    errors = _open(page, app_frontend, current_server, "Autark Flow", [_node(flow, 120, 40, FLOW_MAP)])
+    # Drawn, with nothing in SVG over it (``assert_autark_map_drawn``).
+    _drawn(page, flow, "a map of a flow between two regions")
+
+    # The regions and the flow, each a named selection of its name and color.
+    drawn = _drawing(page, flow, lambda d: len(d.get("namedSelections") or []) == 3, "three named selections")
+    named = {selection["name"]: str(selection["color"]).lower() for selection in drawn["namedSelections"]}
+    assert named == {place["name"]: place["color"] for place in (*REGIONS, FLOW)}, f"the map's selections are {named}"
+    # Of the trips, those that start in the west and end in the east.
+    drawn = _drawing(page, flow, lambda d: d.get("flowRows") is not None, "the trips the flow holds (flowData)")
+    assert drawn["flowRows"] == ALONG_THE_FLOW, (
+        f"the flow holds the trips {drawn['flowRows']}, not those from the west to the east, {ALONG_THE_FLOW}"
+    )
+    for ends in ("flow-origins", "flow-destinations"):
+        assert _layer(drawn, ends).get("points") == len(ALONG_THE_FLOW), (
+            f"the map draws {_layer(drawn, ends).get('points')} points as {ends}, not one for each trip of the flow"
+        )
+
+    # The arrow, in the map's own canvas.
+    def wrong(canvas) -> list[str]:
+        views = page.evaluate(_VIEWS_JS, flow)
+        return _off_the_arrow(canvas, MapView.standing(views[0], canvas.shape[1], canvas.shape[0]))
+
+    _canvas_shows(page, flow, wrong, "the arrow of the flow (flows)")
+    _no_node_error(errors)
+    save_node_closeup(page, CLOSEUP_STEM, flow, test_name="flow", sweep_toasts=True, still=True)
 
 
 def test_each_building_analysis_measures_the_towers_picked_from_the_start(

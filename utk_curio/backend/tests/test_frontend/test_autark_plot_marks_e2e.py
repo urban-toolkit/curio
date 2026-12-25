@@ -16,8 +16,9 @@ draws one plot of them, read back from the plot's own elements. The marks
   16 pixels, with a line at 50 riders (``annotations``);
 - a density chart of each kind's riders, its curves 24 points from 10 riders
   below the fewest to 10 above the most (``density``'s ``bandwidth`` and
-  ``points``), its axes titled (``axisLabels``): untitled, each takes the name
-  of its column of ``axis`` in order, so the kind would name the riders' axis;
+  ``points``), its axes titled (``axisLabels``), and the same chart with no
+  titles of its own: the riders' axis takes the name of their column, not that
+  of the kinds, and the other reads ``value``;
 - a pie chart of each zone's riders (``binning-1d``'s ``sum``), the three
   busiest kept and the rest gathered in one slice (``topK``, ``others``);
 - a donut chart of the kinds of the rides of 20 riders or more (``filter``).
@@ -37,7 +38,8 @@ And the keys 5.7.4 adds to the marks that take them:
 - a table of the bus zones (``filter`` of ``in``), its riders written with
   one decimal (``columnFormats``).
 
-Each plot is then compared with its baseline, a close-up of its node.
+Each plot but the untitled one is then compared with its baseline, a close-up
+of its node.
 
 The plots are drawn by Autark nodes, which need WebGPU, so this test runs on
 CI's GPU job.
@@ -114,6 +116,7 @@ DENSITY = {
     "dataRef": "rides", "mark": "density", "axis": ["kind", "riders", "@transform"], "title": "Riders of each kind",
     "axisLabels": ["Riders", "Density"], "transform": {"preset": "density", "options": {"bandwidth": 10, "points": 24}},
 }
+UNTITLED_DENSITY = {key: value for key, value in DENSITY.items() if key != "axisLabels"}
 #: The riders' ends, 10 and 100, a bandwidth past them.
 DENSITY_FROM, DENSITY_TO = 0, 110
 PIE = {
@@ -327,7 +330,8 @@ def test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them(
 ):
     plots = {"rides-hexbin": HEXBIN, "rides-boxplot": BOXPLOT, "rides-bubble": BUBBLE,
              "rides-density": DENSITY, "rides-pie": PIE, "rides-donut": DONUT}
-    errors = _open(page, app_frontend, current_server, "Autark Plot Marks", plots)
+    untitled = "rides-density-untitled"
+    errors = _open(page, app_frontend, current_server, "Autark Plot Marks", {**plots, untitled: UNTITLED_DENSITY})
 
     # Hexagons of 20 pixels, which hold the eight rides between them.
     drawn = _plot(page, "rides-hexbin", lambda d: len(d["marks"]) >= 2, "the rides in hexagons")
@@ -378,6 +382,12 @@ def test_each_mark_5_7_4_adds_draws_the_rides_as_its_transform_shapes_them(
     assert kinds == {"bus", "rail"} and abs(min(xs) - DENSITY_FROM) < 0.01 and abs(max(xs) - DENSITY_TO) < 0.01, (
         f"the curves of {sorted(kinds)} run from {min(xs)} to {max(xs)} riders, not a bandwidth of 10 past the riders' "
         f"ends, {DENSITY_FROM} to {DENSITY_TO} (density's bandwidth)"
+    )
+    # With no titles of its own, its x axis is the riders', whatever column groups them, and its y axis their density.
+    drawn = _plot(page, untitled, lambda d: d["curves"] == 2, "the same curves, untitled")
+    _titled(drawn, UNTITLED_DENSITY)
+    assert drawn["axisTitles"] == ["riders", "value"], (
+        f"a density chart of groups titles its x and y axes {drawn['axisTitles']}, not riders and value"
     )
 
     # A slice of each of the three busiest zones, and one of the rest.
