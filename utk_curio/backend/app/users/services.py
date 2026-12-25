@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import logging
-
 from sqlalchemy.exc import IntegrityError
 
 from utk_curio.backend.extensions import commit_with_retry, db
-from utk_curio.backend.app.users.models import User
+from utk_curio.backend.app.users.models import CURIO_TYPE, User
 from utk_curio.backend.app.users.schemas import (
     AuthOut,
     SignInIn,
@@ -23,9 +21,6 @@ from utk_curio.backend.config import (
     CURIO_SHARED_GUEST_NAME,
     CURIO_SHARED_GUEST_USERNAME,
 )
-
-
-logger = logging.getLogger(__name__)
 
 
 class AuthError(Exception):
@@ -81,12 +76,34 @@ def _shared_guest_user() -> User:
     )
 
 
+#: The username of Curio's own account, which sign-up refuses whatever its
+#: case, and the one it has where a person's account already holds that name:
+#: no sign-up makes it (``schemas.USERNAME_RE``).
+CURIO_USERNAME = "curio"
+_CURIO_OTHER_USERNAME = "curio-examples"
+
+
+def ensure_curio_account() -> User:
+    """Curio's own account, made when there is none: the owner of the
+    dataflows Curio ships (``projects/seed.py``), which a start with
+    ``--with-examples`` makes. It has no password, so nobody signs in to it
+    (:func:`signin_password`), and it is no guest: it has its own store, as an
+    account's, under its id. Found by its marker, never by its name."""
+    account = repo.curio_account()
+    if account is not None:
+        return account
+    held = repo.user_by_username(CURIO_USERNAME) is not None
+    return repo.create_user(
+        username=_CURIO_OTHER_USERNAME if held else CURIO_USERNAME, name="Curio", type=CURIO_TYPE,
+    )
+
+
 def signup(data: SignUpIn) -> AuthOut:
     errors = data.validate()
     if errors:
         raise AuthError("; ".join(errors))
 
-    if repo.user_by_identifier(data.username):
+    if data.username.lower() == CURIO_USERNAME or repo.user_by_identifier(data.username):
         raise AuthError("Username already taken.", 409)
 
     if data.email and repo.user_by_identifier(data.email.strip()):
@@ -103,22 +120,11 @@ def signup(data: SignUpIn) -> AuthOut:
     except IntegrityError:
         db.session.rollback()
         raise AuthError("Username or email already taken.", 409)
-    # The agents every account has by default, before its examples, so each
-    # example gets them as it is seeded. Never raises.
+    # The agents every account has by default. Never raises. No dataflow comes
+    # with them: the account's gallery lists Curio's (projects/seed.py).
     from utk_curio.backend.app.projects.services import seed_default_agents
 
     seed_default_agents(user)
-    # A new account lands on an empty gallery otherwise: the examples were
-    # seeded to the shared guest only, and listing is a plain owner filter, so
-    # under ``--deploy`` nobody with an account ever saw them (#200). Best-effort
-    # - a failed seed must never cost the user their sign-up, and
-    # ``list_projects`` back-fills on the next listing anyway.
-    from utk_curio.backend.app.projects.seed import ensure_user_examples_seeded
-
-    try:
-        ensure_user_examples_seeded(user)
-    except Exception:
-        logger.exception("Seeding examples at sign-up failed for %s", user.username)
     return _auth_out(user)
 
 
@@ -166,6 +172,11 @@ def patch_me(user: User, data: UserPatchIn) -> UserOut:
         holder = repo.user_by_identifier(data.email.strip())
         if holder is not None and holder.id != user.id:
             raise AuthError("Email already registered.", 409)
+
+    # An account's type is its own to write, but this one is what Curio finds
+    # its own account by, whose code runs for everyone who opens its dataflows.
+    if data.type == CURIO_TYPE:
+        raise AuthError("That type is Curio's own account's.", 400)
 
     if data.source_keys is not None:
         _save_source_keys(user, data.source_keys)

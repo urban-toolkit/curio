@@ -93,6 +93,23 @@ def test_no_account_gives_itself_curios_marker(client, db):
     assert other.status_code == 200 and other.get_json()["type"] == "expert"
 
 
+def test_an_account_that_gave_itself_the_type_before_is_a_persons(client, db):
+    """``PATCH /api/auth/me`` took any type before, and a Curio that starts on
+    this version may hold such an account. It has a password, which Curio's
+    never has."""
+    from utk_curio.backend.app.users import security
+    from utk_curio.backend.app.users.capabilities import is_curio
+    from utk_curio.backend.app.users.models import User
+    from utk_curio.backend.app.users.repositories import curio_account as found
+
+    person = User(username="mallory", name="Curio", password_hash=security.hash_password(PASSWORD), type="curio")
+    db.session.add(person)
+    db.session.commit()
+
+    assert found() is None and is_curio(person) is False
+    assert curio_account().id != person.id
+
+
 def test_the_monitor_counts_the_accounts_people_hold(client, db):
     from utk_curio.backend.app.monitor import stats
     from utk_curio.backend.app.users.models import User

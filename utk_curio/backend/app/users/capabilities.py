@@ -31,6 +31,19 @@ def is_shared_guest(user) -> bool:
     )
 
 
+def is_curio(user) -> bool:
+    """Whether *user* is Curio's own account, which owns the dataflows Curio
+    ships (``users.services.ensure_curio_account``): told by its marker, as
+    ``repositories.curio_account`` finds it, so an account a person named
+    ``curio``, or gave that type, is not it."""
+    from utk_curio.backend.app.users.models import CURIO_TYPE
+
+    return bool(
+        user is not None and getattr(user, "type", None) == CURIO_TYPE
+        and not getattr(user, "password_hash", None) and not getattr(user, "is_guest", False)
+    )
+
+
 def is_hosted_guest(user) -> bool:
     """A guest on a Curio started with ``--deploy``, an account every visitor shares.
 
