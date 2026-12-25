@@ -209,7 +209,7 @@ def node_role(
             or declares_behavior(node.get("type"), _FORWARD_BEHAVIORS, _FORWARD_TYPES, packages)
             or grammar_id_of(str(node.get("type") or ""), templates) == VEGA_LITE):
         return "forward"
-    if is_autk_data_node(node):
+    if is_autk_data_node(node, packages):
         return "run"
     node_type = node.get("type")
     if is_package_node_type(node_type) and not _provided(node_type, templates, packages):
