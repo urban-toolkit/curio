@@ -2150,6 +2150,16 @@ def test_a_place_left_whose_kind_the_fixes_change_is_still_left(tmp_path, lines,
     assert (answer["byKinds"]["stay"], answer["byKinds"]["leftMended"]) == ([[0, ids] for ids in rows], [])
 
 
+def test_a_place_left_comes_back_once_where_its_lines_are_in_a_part_cut_off_too(tmp_path):
+    """The longest line is far from the three others."""
+    table = _lines([(0, 0), (100, 0)], [(20, -30), (20, 30)], [(60, -30), (60, 30)], [(-400, -400), (2000, -400)])
+
+    answer, _settings, _out = _every(tmp_path, table, "crossing", left=[["s0", "s2"]])
+
+    assert (answer["after"]["counts"]["part"], _numbers(answer)) == (1, [2, 0, 1, 1, 0, 0])
+    assert answer["byKinds"]["stay"] == [[0, ["new-11", "s2"]]]
+
+
 def test_an_entry_of_left_comes_back_once_for_each_set_of_ids_and_not_once_its_place_is_gone(tmp_path):
     """The second line crosses the street twice, on either side of the third,
     where the street is cut. The last line's end is short of one alone, whose

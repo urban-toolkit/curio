@@ -1008,8 +1008,9 @@ class _ByKinds:
         with contextlib.suppress(ValueError):  # Code the node would not read back is refused when it is written.
             self._written += len(edit_features_code(layers.settings, len(layers._circles), []))
         #: The lines each entry of ``left`` names, by their places in the
-        #: layer.
+        #: layer; and the entries that named a place other than a part.
         self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
+        self._no_part: set = set()
         #: The lines no removal takes, both of each pair an entry names that the
         #: first check found drawn twice, each with those entries; and of each
         #: line that would go at a place that is left, the key of that place.
@@ -1032,7 +1033,8 @@ class _ByKinds:
         """Keep the places the check finds now, of the kinds asked (*_places*):
         each its key, its problem and whether it is left, in the order a round
         takes them. An entry of ``left`` names a problem when each of its lines
-        is one of the problem's, not only the line a part is nearest to.
+        is one of the problem's, not only the line a part is nearest to; and a
+        part only when it named no other place.
 
         Neither line of a pair that an entry names as drawn twice goes in this
         call, nor any part of it (*_safe*). The check names the line that would
@@ -1055,7 +1057,10 @@ class _ByKinds:
             key = ("left", pair | own & set().union(*self._left[by[0]])) if by else (kind, pair)
             if kind == "duplicate" and by:
                 key = self._goes_at.setdefault(goes, key)
-            if by and kind != "part":
+            if kind == "part":
+                by = [at for at in by if at not in self._no_part]
+            elif by:
+                self._no_part.update(by)
                 self._left_now.append((key, own, kind, by))
             for at in by:
                 self._stay.setdefault(at, {})[self._ids_now(at, problem)] = None
