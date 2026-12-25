@@ -153,6 +153,10 @@ ELSEWHERE = {
         1, "makes a result's folder for the file the output of a run in a process of its own names, moved in "
         "before the keep of that output",
     ),
+    ("backend/app/common/user_storage.py", "clear_test_stores", RESULT): (
+        1, "the reset of a test rig, which removes the results of the one account whose folder it leaves, Curio's own; "
+        "it writes none",
+    ),
     ("sandbox/app/api.py", "artifact_sessions_copy", RESULT): (
         1, "the route a copy of a dataflow gets its results by, each kept whole or not at all by results.copy",
     ),

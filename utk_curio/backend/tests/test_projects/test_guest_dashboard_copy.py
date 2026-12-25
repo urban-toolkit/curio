@@ -34,7 +34,7 @@ import pytest
 from utk_curio.backend import config
 from utk_curio.backend.app.common.user_storage import GUEST_KEY
 from utk_curio.backend.app.runs.models import KeptStepOutput
-from utk_curio.backend.tests._support.curio_account import curios_dataflow, hosted_guests
+from utk_curio.backend.tests._support.curio_account import CURIO_TOKEN, curios_dataflow, hosted_guests
 from utk_curio.backend.tests.test_datasets.computed_test_helpers import (
     auth_headers,
     store_sandbox_artifact,
@@ -408,9 +408,10 @@ def test_a_hosted_guests_own_upload_reaches_their_dashboards_runs_alone(client, 
     example, _saved = dashboard
     uploaded = _import(client, VISITOR_A)
     # Each visitor's Data Catalog lists the store once, as their canvases do,
-    # before anything is measured: a store's first listing marks it (as
-    # test_guest_store_leaks.py's tests measure).
-    for token in (VISITOR_A, VISITOR_B):
+    # and Curio's its own, before anything is measured: a store's first listing
+    # marks it (as test_guest_store_leaks.py's tests measure), and a step of
+    # these runs looks for its result as Curio's run makes it.
+    for token in (VISITOR_A, VISITOR_B, CURIO_TOKEN):
         _listing(client, token, dataflowId=example)
     before = _example(example)
     reading = f'# node shade\nrows = curio_load_data("{uploaded}")\nreturn [!! period !!]'

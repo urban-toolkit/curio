@@ -176,9 +176,9 @@ class _Steps:
                     if input_ref is not None:
                         outputs[node_id] = input_ref
                     continue
-                yield node_id, step, *self.tell(node_id, outputs, made)
+                yield node_id, step, *self.keyed(node_id, outputs, made)
 
-    def tell(self, node_id: str, outputs: dict, made: dict) -> tuple[Optional[str], Optional[str]]:
+    def keyed(self, node_id: str, outputs: dict, made: dict) -> tuple[Optional[str], Optional[str]]:
         """The key and what makes the output of *node_id*, whose turn it is
         (:meth:`told`)."""
         from utk_curio.backend.app.execution.run_engine import node_input, reads_no_input
@@ -296,7 +296,7 @@ def _results(
         entry, how = mine.of(key, now)
         there = now
         if below:
-            key_there, there = under.steps.tell(node_id, outputs, made_there)
+            key_there, there = under.steps.keyed(node_id, outputs, made_there)
             if entry is None:
                 entry, how = theirs.of(key_there, there)
         if entry is None and ref is not None and not (

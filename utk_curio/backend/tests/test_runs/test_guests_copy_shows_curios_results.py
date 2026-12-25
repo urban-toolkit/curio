@@ -139,6 +139,19 @@ def _page_runs_every_node(client, token, project_id, nodes) -> dict:
     return made
 
 
+def _notes_a_run(client, token: str, project_id: str, node: dict) -> list:
+    """The page of *token* notes a run of *node*, as it does for each chart,
+    table or map it draws: the code of each run the node's history then
+    lists."""
+    path = f"/api/projects/{project_id}/history/nodes/{node['id']}"
+    noted = client.post(f"{path}/runs", headers=auth_headers(token), data=json.dumps({
+        "code": node["content"], "inputs": ["DATAFRAME"], "outputs": ["DATAFRAME"],
+    }))
+    assert noted.status_code == 201, noted.get_data(as_text=True)
+    listed = client.get(path, headers=auth_headers(token)).get_json()["entries"]
+    return [entry["code"] for entry in listed if entry["outputs"] == ["DATAFRAME"]]
+
+
 # -- Run All, and a node the guest changed -----------------------------------
 
 @pytest.mark.parametrize("lost", [False, True], ids=["as-stored", "with-no-common-store"])
@@ -150,8 +163,10 @@ def test_a_guests_run_all_uses_curios_results_and_makes_no_copy(
     if lost:
         _lose_the_common_store()
 
+    nodes = every_kind()[0]
     assert _opens(client, VISITOR_A, project_id) == (made, [])
-    assert _page_runs_every_node(client, VISITOR_A, project_id, every_kind()[0]) == made
+    assert _page_runs_every_node(client, VISITOR_A, project_id, nodes) == made
+    assert _notes_a_run(client, VISITOR_A, project_id, nodes[-1]) == []
 
     assert computed() == ran, "a guest's run computed a node nothing changed"
     assert not _has_a_copy(VISITOR_A, project_id)
@@ -173,6 +188,7 @@ def test_a_node_a_guest_changed_computes_on_curios_results_and_is_kept_in_the_gu
     assert computed()[len(ran):] == ["looks"]
     assert now == {**made, "looks": now["looks"]} and now["looks"] != made["looks"]
     assert _value(client, VISITOR_A, project_id, now["looks"]) == ["again", *SEEN]
+    assert _notes_a_run(client, VISITOR_A, project_id, changed["looks"]) == [changed["looks"]["content"]]
     assert _opens(client, VISITOR_A, project_id) == (now, [])
     assert [entry.node_id for entry in _kept(own)] == ["looks"] and len(_results_in(GUEST_KEY)) == 1
     assert (_as_kept(project_id), _results_in(curio)) == (stored, folders)
@@ -294,14 +310,16 @@ def test_what_else_a_guests_browser_makes_is_kept_on_their_copy(client, around_t
 # -- Their dashboard, their agents and their Data Catalog --------------------
 
 def test_the_dashboard_of_a_guests_copy_uses_curios_results(client, hosted, computed, every_kind):  # noqa: F811
-    """The tile's node is the one the guest changed, and reads every kind of
-    result: it alone computes, as a guest's run, and is kept on their copy."""
+    """The tile's chart draws the node the guest changed, which reads every
+    kind of result: that node alone computes, as a guest's run, and is kept on
+    their copy."""
     from utk_curio.backend.app.execution.node_exec import plain_value
     from utk_curio.backend.app.runs import kept, viewer
     from utk_curio.backend.extensions import db
 
     nodes, edges = every_kind()
-    nodes[-1]["dashboardPinned"] = True
+    nodes.append({"id": "chart", "type": "curio.builtin/vis-vega", "content": "{}", "dashboardPinned": True})
+    edges.append(_edge("looks", "chart"))
     project_id, _made = _curio_ran(client, hosted, (nodes, edges))
     own = guest_writes(VISITOR_A, project_id, looks=f"# node looks\n{LOOKS_AGAIN}")
     ran, stored = computed(), _as_kept(project_id)
@@ -339,18 +357,29 @@ def test_a_guests_agents_read_curios_results_on_their_copy(client, chain):
     assert (read.last, read.made_by) == (True, curios_key())
 
 
-def test_an_agents_try_on_a_guests_copy_reads_curios_results_and_the_guests(client, hosted, computed):  # noqa: F811
+@pytest.mark.parametrize("load", ["a-result", "a-saved-output"])
+def test_an_agents_try_on_a_guests_copy_reads_curios_results_and_the_guests(
+    client, hosted, computed, load,  # noqa: F811
+):
     """It tries mix with Period set to Month: draw runs again on what load
-    made, Curio's result, then on what the guest's load made."""
+    made, Curio's result, or its saved output once that result is gone, then
+    on what the guest's load made."""
     from utk_curio.backend.app.agents.application import dataflow_tries
     from utk_curio.backend.app.projects import visitor_copies
+    from utk_curio.backend.app.runs import kept
     from utk_curio.backend.tests.test_runs.test_runs_on_a_copy import CODES, MONTH, ORIGINALS, _spec
 
     dataflow = _spec()["dataflow"]
     for node in dataflow["nodes"]:
         if node["id"] in CODES:
             node["content"] = f"# node {node['id']}\n{node['content']}"
-    project_id, _made = _curio_ran(client, hosted, (dataflow["nodes"], dataflow["edges"]))
+    project_id, made = _curio_ran(client, hosted, (dataflow["nodes"], dataflow["edges"]))
+    if load == "a-saved-output":
+        saved = client.put(f"/api/projects/{project_id}", headers=auth_headers(hosted), data=json.dumps({
+            "outputs": [{"node_id": "load", "filename": made["load"], "data_type": "dataframe"}],
+        }))
+        assert saved.status_code == 200, saved.get_data(as_text=True)
+        assert kept.forget_node(project_id, "load") == 1
     own = guest_writes(VISITOR_A, project_id, below="# node below\nreturn len(input_0)")
     theirs = "# node load\nreturn pd.DataFrame({'n': [7, 8]})"
 
