@@ -3112,13 +3112,14 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
     files its rows name, in the runs' folders of the members whose runs made
     it, come there too (``carry.bring``). Best effort, as the copy is made by
     then: the words of each result left out as its files could not be
-    copied."""
+    copied, or of what stopped them all, a sandbox that does not answer among
+    it."""
     from utk_curio.backend.app.datasets.install import carry
     from utk_curio.backend.app.projects.models import Project
     from utk_curio.backend.app.runs import kept, reopen
 
     refused: List[str] = []
-    ukey = _user_dir_key(user)
+    ukey, name = _user_dir_key(user), "the dataflow"
     try:
         dataflow = db.session.get(Project, source_id)
         if dataflow is None:
@@ -3145,9 +3146,10 @@ def _bring_results(user, source_id: str, copy_id: str, saved: List[OutputRef], *
             copier=kept.OWNER_ONLY if guests is not None else None,
         ):
             refused.append(carry.files_not_copied(name))
-    except Exception:  # noqa: BLE001 - the copy then makes them again
+    except Exception as error:  # noqa: BLE001 - the copy then makes them again
         logger.exception("The results of %s could not be brought into its copy %s", source_id, copy_id)
         db.session.rollback()
+        refused.append(carry.files_not_copied(name, error))
     return refused
 
 

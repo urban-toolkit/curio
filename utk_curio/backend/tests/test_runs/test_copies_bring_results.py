@@ -546,6 +546,25 @@ def test_a_result_made_with_a_saved_key_comes_with_its_owners_copy_alone(client,
     assert sandbox.sent() == [*CHAIN, "draw", "read"]
 
 
+@COPIES
+def test_a_copy_says_so_when_the_sandbox_copies_no_result(client, people, sandbox, monkeypatch, by):
+    """The copy is made by then, and computes its nodes."""
+    from utk_curio.backend.app.execution.sandbox_client import SandboxTransportError, timeout_words
+    from utk_curio.backend.app.runs import kept
+
+    words, told = timeout_words("/artifact-sessions/copy", kept.SESSIONS_COPY_TIMEOUT), []
+    project_id, _made = _ran(client, people)
+
+    def out_of_time(_copies):
+        raise SandboxTransportError({"message": words}, 504)
+
+    monkeypatch.setattr(kept, "copy_sessions", out_of_time)
+    copy_id = _copy(client, people, project_id, by, told=told)
+
+    assert told == [f"The files of Reopen could not be copied: {words}"]
+    assert _open(client, people.tokens[by], copy_id) == {}
+
+
 def test_a_result_that_goes_before_its_files_are_copied_does_not_come(client, people, sandbox, monkeypatch):
     """The sandbox has forgotten its files by then: the copy says one did not
     come, and computes it."""

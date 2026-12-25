@@ -409,8 +409,8 @@ def test_a_file_in_an_accounts_result_is_compared_by_its_place_in_its_runs_folde
 
 
 def test_a_raster_a_result_gave_a_name_of_its_own_is_compared_by_its_bytes(shared_data, monkeypatch):
-    """A raster a node opened from another of Curio's folders is kept in the
-    result under its output's id, which says nothing of what it holds."""
+    """A raster a run in a process of its own returned is kept in the result
+    under its output's id, which says nothing of what it holds."""
     opened = "/app/.curio/users/3/datasets/heights@1/data/heights.tif"
     sandbox = _Sandbox(rows={
         "hers": {"kind": "raster", "value_str": f"{RESULT}/{KEPT}.tif"},

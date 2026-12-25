@@ -625,6 +625,9 @@ def test_the_file_is_served_to_a_session_that_may_read_the_output_and_no_other(c
 
 
 def test_a_file_outside_the_folder_of_the_run_that_made_the_output_is_refused(client, tmp_path):
+    """The texts are kept as a run in a process of its own hands them over: that
+    code may not open what it names."""
+    from utk_curio.sandbox.util import staging
     from utk_curio.sandbox.util.output_files import run_output_dir
 
     secret = tmp_path / "secret.csv"
@@ -634,7 +637,7 @@ def test_a_file_outside_the_folder_of_the_run_that_made_the_output_is_refused(cl
 
     # A path anywhere else, into another run's folder, or climbing out of its own.
     for value in (str(secret), str(parks), f"../{other}/parks.csv"):
-        art_id = _stored(value)
+        art_id = staging.persist_output({"kind": "str", "value": value}, node_id=EXPORT_TYPE, session_id="alice")
         _wrote(art_id, "trees.csv")
         assert _answer(client, art_id) == (403, "outside"), value
 
@@ -643,6 +646,21 @@ def test_a_file_outside_the_folder_of_the_run_that_made_the_output_is_refused(cl
     run_output_dir(linked).mkdir(parents=True)
     os.symlink(secret, run_output_dir(linked) / "link.csv")
     assert _answer(client, linked) == (403, "outside")
+
+
+def test_another_runs_file_that_a_run_in_process_returns_the_path_of_is_served_as_its_own(client, tmp_path):
+    """Once that run's output is gone too. A file elsewhere stays there."""
+    from utk_curio.sandbox.util.parsers import forget_session_artifacts
+
+    secret = tmp_path / "secret.csv"
+    secret.write_text("secret\n", encoding="utf-8")
+    parks = _wrote(_stored("parks.csv", "bob"), "parks.csv")
+
+    handed_on, elsewhere = _stored(str(parks)), _stored(str(secret))
+    forget_session_artifacts(["bob"])
+
+    assert not parks.exists() and _answer(client, handed_on) == (200, TREES_CSV)
+    assert _answer(client, elsewhere) == (403, "outside") and secret.stat().st_nlink == 1
 
 
 def test_an_output_that_names_no_file_or_one_that_is_gone_says_so(client):

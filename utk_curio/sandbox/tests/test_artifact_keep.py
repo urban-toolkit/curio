@@ -19,8 +19,9 @@ statement or a path built of pieces it does not see is no write it finds.
 What a run of an account's dataflow makes, the keep puts in a folder of that
 account instead, through ``util/results.py``, the one module that writes there.
 So each naming of such a folder, and each call of the functions that make one,
-add to it or copy one, is made in that module, in the keep, or in a function
-:data:`ELSEWHERE` lists. What the folders hold is ``test_results_folders.py``'s.
+add to it, copy one or give a file a second name in one, is made in that module,
+in the keep, or in a function :data:`ELSEWHERE` lists. What the folders hold is
+``test_results_folders.py``'s.
 
 Each place that keeps an output is tested here too, a step of its keep
 failing: a table's write, a dict's or a list's JSON, a bundle's part, and the
@@ -81,9 +82,9 @@ HANDS_THE_FOLDER = "python_raster_dir"
 
 #: The functions that name the folder of an account's result
 #: (``common/kept_sessions.py``), and those of ``util/results.py``, called
-#: through it, that make one, add to it, or copy one.
+#: through it, that make one, add to it, copy one, or give a file a second name.
 NAMES_A_RESULT = ("results_folder", "accounts_folder")
-WRITES_A_RESULT = ("make", "add", "copy")
+WRITES_A_RESULT = ("make", "add", "copy", "second_name")
 
 #: The one place, by its module and its class: what the scan finds in it is
 #: its own.
@@ -132,7 +133,8 @@ ELSEWHERE = {
     ),
     ("sandbox/app/worker.py", "execute_code", FILE): (
         1, "a run in this process rebuilds each Autark raster of its input there, one file for each content, "
-        "named by every row that returns it, which the sweep removes once nothing uses it",
+        "of which the keep of an output that returns it makes a second name, and which the sweep removes once "
+        "nothing uses it",
     ),
     ("sandbox/util/catalog_helpers.py", "install_catalog_helpers.raster_output_file", FILE): (
         1, "a window of a raster a run in this process reads, with no folder of its own to write it in, is "
@@ -199,6 +201,7 @@ FORMS = {
     "result-made": (RESULT, "def f(session):\n    return results.make(session)\n"),
     "result-added-to": (RESULT, "def f(session, rows):\n    results.add(session, rows)\n"),
     "result-copied": (RESULT, "def f(ids, session, to):\n    return results.copy(ids, session, to)\n"),
+    "second-name-in-a-result": (RESULT, "def f(path, name):\n    results.second_name(path, name)\n"),
 }
 
 

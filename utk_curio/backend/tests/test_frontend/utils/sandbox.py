@@ -205,9 +205,9 @@ _PATH_KINDS = ("str", "raster")
 #: folder, so of two such paths only the file's place in its run's folder is
 #: compared (:func:`_same_file_of_a_run`).
 _IN_A_RESULT = re.compile(r"/users/(?:guest|[1-9][0-9]{0,15})/results/[0-9a-f]{32}(?=/)")
-#: What a raster is called in a result that gave it a second name, as one the
-#: node opened from another of Curio's folders gets
-#: (``sandbox/util/results.raster_of_curios``): it is compared by its bytes.
+#: What a raster is called in the result of a run in a process of its own, its
+#: output's id (``sandbox/util/staging.persist_output``), which says nothing of
+#: what it holds: it is compared by its bytes.
 _SECOND_NAME = re.compile(_IN_A_RESULT.pattern + r"/[0-9]{1,20}_[0-9a-f]{8}\.\w+$")
 #: A run's own folder of the files it derives: each run writes a frame, a
 #: clip or an overlay in ``<media>/kept/<name>/`` (``media_dirs.derived_root``),
