@@ -1939,11 +1939,15 @@ def describe_session_artifacts(session_ids) -> dict:
     """``{session id: {"bytes", "ids"}}``: the artifacts each session made, by
     id, and how many bytes they hold, the files they were written to, the file
     the store keeps a raster in among them, the files their runs wrote
-    (``output_files``) and the values their rows keep."""
+    (``output_files``) and the values their rows keep; those of an account's
+    result as its folder tells them (``results.describe``)."""
     from utk_curio.sandbox.util.output_files import folder_bytes
 
     session_ids = list(session_ids)
-    described = {session_id: {"bytes": 0, "ids": []} for session_id in session_ids}
+    described = {
+        session_id: {"bytes": 0, "ids": []} if account_of(session_id) is None else results.describe(session_id)
+        for session_id in session_ids
+    }
     if not session_ids:
         return described
     init_db()
@@ -1991,14 +1995,16 @@ def _rasters_still_named(con, files) -> set:
 def forget_session_artifacts(session_ids) -> int:
     """Delete every artifact the sessions made: its row, the file the store
     wrote its value to or keeps its raster in, and the folder of the files its
-    run wrote, unless a remaining row names that raster or a file there. A
-    raster's map tiles go with its file (``app/map_tiles.py``). Returns how
-    many rows went."""
+    run wrote, unless a remaining row names that raster or a file there; an
+    account's result with its folder (``results.forget``). A raster's map
+    tiles go with its file (``app/map_tiles.py``). Returns how many outputs
+    went."""
     from utk_curio.sandbox.util.output_files import folders_named_by, forget_run_output
 
     session_ids = list(session_ids)
     if not session_ids:
         return 0
+    forgotten = sum(results.forget(session) for session in session_ids if account_of(session) is not None)
     init_db()
     con = get_connection()
     try:
@@ -2019,7 +2025,7 @@ def forget_session_artifacts(session_ids) -> int:
                 path.unlink()
         if str(art_id) not in named:
             forget_run_output(str(art_id))
-    return len(rows)
+    return forgotten + len(rows)
 
 
 #: An artifact id: the millisecond it was made, then a random part (``_make_id``).
@@ -2094,7 +2100,7 @@ def forget_made_before(cutoff_ms, keep=()) -> int:
     run's artifacts (``common/kept_sessions.py``) go with their entries, so
     they are left a day longer (:data:`_KEPT_MARGIN_MS`), and then go too, but
     those of the sessions *keep*, whose entries outlive that. Returns how many
-    rows went.
+    outputs went.
 
     - An artifact goes with its row: by the time in its id, and a part of a
       tuple, list or dict output by its whole output's, so a bundle goes whole.
@@ -2122,6 +2128,8 @@ def forget_made_before(cutoff_ms, keep=()) -> int:
       reads there (:data:`_UNREAD_TOP_FILE`, :data:`_LEFTOVER_BUNDLES`), a
       table :func:`save_dataset_parquet` writes among them, once their time
       is past the cutoff.
+    - A result in an account's folder goes whole, by its folder's own time and
+      as late as a kept run's rows (``results.forget_older``).
     """
     init_db()
     con = get_connection()
@@ -2239,7 +2247,7 @@ def forget_made_before(cutoff_ms, keep=()) -> int:
                 shutil.rmtree(folder, ignore_errors=True)
         with contextlib.suppress(OSError):
             bundles.rmdir()
-    return len(going)
+    return len(going) + results.forget_older(cutoff_ms - _KEPT_MARGIN_MS, keep)
 
 
 def save_dataset_parquet(output, kind):
