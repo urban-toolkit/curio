@@ -3275,6 +3275,10 @@ the end of {line} that can move is {metres} m from {to}, past the tolerance of {
 
 That mended {mended} places: the {found} of these kinds that the check found, and {came_up} that came up as the fixes changed the lines.
 
+## network-fix.mended-some
+
+There were {places} places: the {found} of these kinds that the check found, and {came_up} that came up as the fixes changed the lines. The fixes mended {mended} of them.
+
 ## network-fix.mended-found
 
 That mended {mended} of the {places} of these kinds that the check found.

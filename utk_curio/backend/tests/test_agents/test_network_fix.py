@@ -1537,7 +1537,8 @@ ANSWERS = [
         "That mended the 1 place of these kinds that the check found.", "Nothing of these kinds is left."], id="the-only-one"),
     pytest.param(KINDS, _by_kinds([3, 1, 3, 1, 0, 0], {"split": 1}, parts=(3, 1), columns=["tags", "notes"]), 4, [], [
         "1 fix in Walks, in 4 edits: 1 cut two lines where they cross.",
-        "That mended 3 of 4 places: the 3 of these kinds that the check found, and 1 that came up as the fixes changed the lines.",
+        "There were 4 places: the 3 of these kinds that the check found, and 1 that came up as the fixes changed the lines. The "
+        "fixes mended 3 of them.",
         "2 of them needed no fix of their own, since others mended them too.",
         "The network has 10 lines now, where it had 8: 2 more from the cuts.", "Left as they are, as asked: 1 place.",
         "Cut off from the rest: 1 part, where there were 3 parts, since the fixes joined the others.",

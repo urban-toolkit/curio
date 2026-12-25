@@ -250,9 +250,11 @@ def by_kinds(answer: dict, kinds: list, edits: int, editor: str, unfit: list) ->
         places and not fixes and agent_text.message("network-fix.none-mended", places=_many(places, "place")),
         fixes and agent_text.message("network-fix.by-kinds", summary=summary(len(fixes), editor),
                                      edits=_many(edits, "edit"), kinds=did(fix["kind"] for fix in fixes)),
-        fixes and told["cameUp"] and agent_text.message(
-            "network-fix.mended", mended=f"{mended:,}" if mended == places else f"{mended:,} of {places:,}",
-            found=f"{told['found']:,}", came_up=f"{told['cameUp']:,}"),
+        fixes and told["cameUp"] and mended == places and agent_text.message(
+            "network-fix.mended", mended=f"{mended:,}", found=f"{told['found']:,}", came_up=f"{told['cameUp']:,}"),
+        fixes and told["cameUp"] and mended < places and agent_text.message(
+            "network-fix.mended-some", places=f"{places:,}", found=f"{told['found']:,}", came_up=f"{told['cameUp']:,}",
+            mended=f"{mended:,}"),
         fixes and not told["cameUp"] and mended < places and agent_text.message(
             "network-fix.mended-found", mended=f"{mended:,}", places=_many(places, "place")),
         fixes and not told["cameUp"] and mended == places and agent_text.message(
