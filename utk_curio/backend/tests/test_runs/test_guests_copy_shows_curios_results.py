@@ -44,7 +44,6 @@ from utk_curio.backend.tests.test_runs.test_reopen_shows_last_results import (
     _swept_later,
 )
 from utk_curio.backend.tests.test_runs.test_results_in_account_folders import (  # noqa: F401 - computed and every_kind
-    KINDS,
     LOOKS_AGAIN,
     SEEN,
     _lose_the_common_store,
