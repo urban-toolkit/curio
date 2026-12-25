@@ -1223,7 +1223,7 @@ jobs:
   examples-dev:
     needs: deploy-dev
     runs-on: [self-hosted, utk, gpu]
-    timeout-minutes: 180
+    timeout-minutes: 60
     permissions: {}
     env:
       CONTAINER: curio-dev
@@ -1246,7 +1246,7 @@ jobs:
           # The stack by its container's id, which a later deploy's has not.
           stack="$(docker inspect -f '{{.Id}}' "$CONTAINER")"
           python3 -m venv "$RUNNER_TEMP/examples"
-          "$RUNNER_TEMP/examples/bin/pip" install --quiet playwright
+          "$RUNNER_TEMP/examples/bin/pip" install --quiet --disable-pip-version-check playwright
           failed=0
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           echo "=== on the server ===" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -1267,7 +1267,7 @@ jobs:
   examples-stable:
     needs: deploy-stable
     runs-on: [self-hosted, utk, gpu]
-    timeout-minutes: 180
+    timeout-minutes: 60
     permissions: {}
     env:
       CONTAINER: curio
