@@ -1614,6 +1614,24 @@ def test_a_call_by_kinds_lands_as_one_change_with_a_row_for_each_fix(app, client
     assert NOTE in _node(flow)["content"] and NOTE not in text + json.dumps([card, change])
 
 
+def test_a_place_left_is_kept_by_the_ids_its_lines_have_after_the_call(app, client, flow):
+    """The cut at c1 gives the half of a1 that e1 runs beside an id of its
+    own. The next call, which reads the place in the change or in the line the
+    chat keeps, leaves it too, and one by the ids of the first mends it."""
+    beside = {"lines": ["e1", "a1"], "why": "run side by side on purpose"}
+    _played(client, flow, _network())
+
+    _status, _text, [card] = _fix(app, flow, {"nodeId": "map", "kinds": KINDS, "left": [beside]})
+
+    [change], now = _changes(flow), {**beside, "lines": ["e1", "new-11"]}
+    assert (change["left"], card["network"]["left"]) == ([now], [now])
+    assert card["lines"][-1] == "left as they are: e1 and new-11 run side by side on purpose"
+    status, _text, cards = _fix(app, flow, {"nodeId": "map", "kinds": KINDS, "left": change["left"]})
+    assert (status, cards, len(_changes(flow))) == ("ok", [], 1)
+    _status, _text, [card] = _fix(app, flow, {"nodeId": "map", "kinds": KINDS, "left": [beside]})
+    assert [fix["title"] for fix in card["network"]["fixes"]] == ["Removed e1, drawn twice with new-11"]
+
+
 def test_the_fixes_of_a_call_by_kinds_are_undone_one_at_a_time_or_all_at_once(app, client, flow):
     """As those of a call that names each are, each with a row of its own."""
     _played(client, flow, _network())

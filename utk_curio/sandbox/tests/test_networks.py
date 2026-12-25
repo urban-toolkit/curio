@@ -2036,9 +2036,10 @@ def test_a_kind_asked_alone_has_its_places_mended_and_no_other(tmp_path, kind, d
     assert answer["after"]["counts"] == {**answer["before"]["counts"], kind: 0}
 
 
-@pytest.mark.parametrize("entry", [["s1", "s0"], ["s1"]], ids=["by-both-its-lines", "by-one"])
-def test_a_place_left_stays_once_another_fix_cut_its_line(tmp_path, entry):
-    """The end is near a part of the street with an id of its own by then."""
+@pytest.mark.parametrize("entry, now", [(["s1", "s0"], ["s1", "new-11"]), (["s1"], ["s1"])], ids=["by-both-its-lines", "by-one"])
+def test_a_place_left_stays_once_another_fix_cut_its_line(tmp_path, entry, now):
+    """The end is near a part of the street with an id of its own by then, and
+    the answer gives the entry back by the ids its lines have."""
     table = _lines([(0, 0), (100, 0)], [(80, 2), (80, 40)], [(30, -20), (30, 40)])
 
     answer, settings, _out = _every(tmp_path, table, "end", "crossing", left=[entry])
@@ -2046,18 +2047,59 @@ def test_a_place_left_stays_once_another_fix_cut_its_line(tmp_path, entry):
     assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["split"], [2, 0, 1, 1, 0, 0])
     [still] = _checked(tmp_path, table, editor={"settings": settings, "circles": 1})["problems"]
     assert (still["kind"], still["line"], still["to"]) == ("end", "s1", "new-11")
+    assert answer["byKinds"]["stay"] == [[0, now]]
     assert _numbers(_every(tmp_path, table, "end", "crossing")[0]) == [2, 0, 2, 0, 0, 0]
+
+
+def test_a_place_left_stays_in_the_next_call_by_the_ids_the_first_one_gives_back(tmp_path, monkeypatch):
+    """The first call stops once it cut the street, whose crossing with the
+    last line, one the user asked to leave, is on a part with an id of its own
+    then. By the ids that call was given, the next one mends it."""
+    from utk_curio.sandbox.reads import networks
+
+    table, left = _lines([(0, 0), (100, 0)], *([(x, -20), (x, 20)] for x in (30, 50, 80))), [["s0", "s3"]]
+    with monkeypatch.context() as patched:
+        patched.setattr(networks, "MOST_BY_KINDS", 1)
+        first, settings, _out = _every(tmp_path, table, "crossing", left=left)
+    assert (_numbers(first), first["byKinds"]["stay"]) == ([3, 0, 1, 1, 0, 1], [[0, ["new-11", "s3"]]])
+    held = {"settings": settings, "circles": 1}
+
+    again, settings, _out = _every(
+        tmp_path, table, "crossing", left=[lines for _at, lines in first["byKinds"]["stay"]], editor=held)
+
+    assert (_numbers(again), again["byKinds"]["unfit"]) == ([2, 0, 1, 1, 0, 0], [])
+    [still] = _checked(tmp_path, table, editor={"settings": settings, "circles": 1})["problems"]
+    assert (still["kind"], still["line"], still["to"]) == ("crossing", "s3", "new-14")
+    assert again["byKinds"]["stay"] == [[0, ["new-14", "s3"]]]
+    old, _settings, _out = _every(tmp_path, table, "crossing", left=left, editor=held)
+    assert (_numbers(old), old["byKinds"]["unfit"]) == ([2, 0, 2, 0, 0, 0], [0])
+
+
+def test_an_entry_of_left_comes_back_once_for_each_set_of_ids_and_as_it_was_given_when_its_place_is_gone(tmp_path):
+    """The second line crosses the street twice, on either side of the third,
+    where the street is cut. The last line's end is short of one alone, whose
+    own end moves away."""
+    table = _lines([(0, 0), (100, 0)], [(20, -10), (20, 10), (80, 10), (80, -10)], [(50, -20), (50, 5)],
+                   [(200, 0), (300, 0)], [(250, 1.5), (230, 40)], [(252, 3.2), (280, 40), (300, 0)])
+
+    answer, _settings, _out = _every(tmp_path, table, "end", "crossing", left=[["s0", "s1"], ["s5", "s4"], ["nowhere"]])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == (["snap-end", "split"], [5, 0, 3, 2, 0, 0])
+    assert answer["byKinds"]["stay"] == [[0, ["s0", "s1"]], [0, ["new-11", "s1"]], [1, ["s5", "s4"]]]
+    assert answer["byKinds"]["unfit"] == [2]
 
 
 def test_an_entry_of_left_that_names_no_place_is_told_by_its_place_in_the_list(tmp_path):
     """One may name a part, by a line of it, and a place of a kind the call
     does not ask for. An entry names a place when each of its lines is one of
-    its own."""
+    its own. The others come back as they were given, since no fix cut a line
+    of theirs."""
     left = [["s3", "s9"], ["s8"], ["s7", "s2"], ["s5", "s0"], ["nowhere"], ["s1"]]
 
     answer, _settings, _out = _every(tmp_path, _table(_unsound()), "end", left=left)
 
     assert answer["byKinds"]["unfit"] == [0, 4]
+    assert answer["byKinds"]["stay"] == [[at, left[at]] for at in (1, 2, 3, 5)]
     assert _numbers(answer) == [2, 0, 1, 1, 0, 0]
 
 

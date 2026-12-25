@@ -304,11 +304,12 @@ def _worked_out(user_key: str, project_id: str, loop_ctx: dict, spec: dict, name
     edits, held = answer.pop("edits"), answer.pop("editor")
     said, kept = redaction.redact_tree(answer, found.keys), {}
     if kinds:
-        unfit = said["byKinds"]["unfit"]
-        told = network_fixes.by_kinds(said, kinds, sum(map(len, edits)), found.editor, [left[at] for at in unfit])
+        unfit = [left[at] for at in said["byKinds"]["unfit"]]
+        told = network_fixes.by_kinds(said, kinds, sum(map(len, edits)), found.editor, unfit)
         if not edits:
             return {"answer": told}
-        left = [one for at, one in enumerate(left) if at not in unfit]
+        # By the ids their lines have now, which the next call names them by.
+        left = [{**left[at], "lines": list(map(network_fixes.named, ids))} for at, ids in said["byKinds"]["stay"]]
         kept = {"did": network_fixes.did(fix["kind"] for fix in answer["fixes"])}
     code = _composed(named, found, answer["fixes"], edits, held, by)
     titles = [network_fixes.title(fix) for fix in said["fixes"]]

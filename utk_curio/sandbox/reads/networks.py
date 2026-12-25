@@ -1005,9 +1005,10 @@ class _ByKinds:
         with contextlib.suppress(ValueError):  # Code the node would not read back is refused when it is written.
             self._written += len(edit_features_code(layers.settings, len(layers._circles), []))
         #: The lines each entry of ``left`` names, by their places in the
-        #: layer, and the entries that name a place some check found.
+        #: layer; and for each entry that named a place some check found, the
+        #: different ids its lines have in those it names now.
         self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
-        self._fitted: set = set()
+        self._stay: dict = {}
         self._look()
         self._first, self._came_up = len(self._places), 0
 
@@ -1025,16 +1026,25 @@ class _ByKinds:
         lines is one of the problem's, not only the line a part is nearest to."""
         from utk_curio.sandbox.util import network_check
 
-        self._places, order = [], [*MENDED_BY]
+        self._places, self._stay, order = [], {at: {} for at in self._stay}, [*MENDED_BY]
         for problem in self.found["problems"]:
             pair = frozenset(self.lines[problem[name]].of for name in ("line", "to") if name in problem)
             own = {self.lines[line].of for line in network_check.lines_in([problem])}
-            fit = {at for at, entry in enumerate(self._left)
-                   if any(map(own.intersection, entry)) and all(map((own | pair).intersection, entry))}
-            self._fitted |= fit
+            fit = [at for at, entry in enumerate(self._left)
+                   if any(map(own.intersection, entry)) and all(map((own | pair).intersection, entry))]
+            for at in fit:
+                self._stay.setdefault(at, {})[self._ids_now(at, problem)] = None
             if problem["kind"] in self._ask["kinds"]:
                 self._places.append(((problem["kind"], pair), problem, bool(fit)))
         self._places.sort(key=lambda place: order.index(place[0][0]))
+
+    def _ids_now(self, at, problem) -> tuple:
+        """The ids the lines of the entry *at* of ``left`` have in *problem*, a
+        place it names, in the entry's order: each the one it gives while a
+        line there has it, else that of the part of that line there."""
+        there = [self.lines[line] for line in (problem["line"], *problem.get("lines", ()), problem.get("to", problem["line"]))]
+        now = [[line.id for line in there if line.of in places] for places in self._left[at]]
+        return tuple(given if given in ids else ids[0] for given, ids in zip(self._ask["left"][at], now))
 
     def _round(self) -> bool:
         """Mend each place there is but those left and those set aside, up to
@@ -1135,8 +1145,11 @@ class _ByKinds:
         ``found`` and those that ``cameUp`` since; of them all, how many are
         ``mended``, ``left`` as asked, ``notMended``, the first with ``why``
         each, by the fix it takes, and ``waiting``, the node's code being
-        ``full`` or not; and the entries of ``left``, by their places in it,
-        that name no problem a check found (``unfit``)."""
+        ``full`` or not; and of the entries of ``left``, by their places in it,
+        those that name no problem a check found (``unfit``) and, for the next
+        call, each other one with the ids its lines have now (``stay``): once
+        for each different set of them, and as it was given when its place is
+        gone."""
         ids, whys = [line.id for line in self.lines], {**self._why, **self._aside}
         left = sum(left for *_, left in self._places)
         why = [{**_fix_of(problem, ids), **whys[key]} for key, problem, left in self._places if not left and key in whys]
@@ -1144,7 +1157,8 @@ class _ByKinds:
             "found": self._first, "cameUp": self._came_up, "mended": self._first + self._came_up - len(self._places),
             "left": left, "notMended": len(why), "why": why[:NOT_MENDED_NAMED],
             "waiting": len(self._places) - left - len(why), "full": self._full,
-            "unfit": [at for at in range(len(self._left)) if at not in self._fitted],
+            "unfit": [at for at in range(len(self._left)) if at not in self._stay],
+            "stay": [[at, [*now]] for at in sorted(self._stay) for now in self._stay[at] or [self._ask["left"][at]]],
         }
 
 
