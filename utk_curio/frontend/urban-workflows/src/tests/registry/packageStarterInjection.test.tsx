@@ -452,11 +452,12 @@ function exportPack(): ShippedPack {
   };
 }
 
-/** The starter injection on a Data Export node with *data*: every code it
- *  offers the editor, and the node's data after. Run alone, as the node's own
- *  behavior (`dataExportBehavior`) reads a canvas this suite does not hold. */
-function dropExport(data: Record<string, unknown>) {
-  const [desc] = registerPackageTemplates([exportPack()]);
+/** The starter injection on a Data Export node of *pack* with *data*: every
+ *  code it offers the editor, and the node's data after. Run alone, as the
+ *  node's own behavior (`dataExportBehavior`) reads a canvas this suite does
+ *  not hold. */
+function dropExport(data: Record<string, unknown>, pack: ShippedPack = exportPack()) {
+  const [desc] = registerPackageTemplates([pack]);
   const node: Record<string, unknown> = { nodeType: desc.id, ...data };
   const nodeState = { code: typeof data.code === 'string' ? data.code : '' } as unknown as UseNodeStateReturn;
   const offered: Array<string | undefined> = [];
@@ -502,6 +503,21 @@ describe('Curio\'s Data Export, as the repository ships it', () => {
     const code = 'path = curio_output_file("trees.parquet")\ninput_0.to_parquet(path)\nreturn path\n';
     const { offered } = dropExport({ code, widgets: FILE_NAME });
     expect(offered.filter((offer) => offer !== undefined)).toEqual([]);
+  });
+
+  // A package that only the dataflow's owner has is drawn from her copy in the
+  // tab of an editor she invited (`ownersCopy`).
+  test('a fresh drop in the tab of an editor who lacks its package opens with its starter and its widgets', () => {
+    const { offered, node } = dropExport({}, { ...exportPack(), ownersCopy: true });
+    expect(offered).toContain(readExportStarter());
+    expect(node.widgets).toEqual(WIDGETS);
+  });
+
+  test('a node saved with no code stays as it was saved in that tab', () => {
+    const { offered, node } = dropExport({ code: '' }, { ...exportPack(), ownersCopy: true });
+    expect(offered.filter((offer) => offer !== undefined)).toEqual([]);
+    expect(node.widgets).toBeUndefined();
+    expect(node.defaultCode).toBeUndefined();
   });
 });
 

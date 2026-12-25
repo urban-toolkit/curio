@@ -5,7 +5,8 @@
  * starters the tab asked for arrive. When they arrive after the node's editor
  * is on screen, the editor is already waiting for the node's code
  * (`useYMonacoBinding`). However the two tabs' changes meet, the node holds
- * its starter once.
+ * its starter once. What a person types into the node, a node saved with no
+ * code and Ctrl+Z over typing work as in one tab.
  *
  * Each tab is the two hooks of a code editor, as `CodeEditor` uses them: the
  * starter is written into the editor by `useMonacoExternalValue`. y-monaco is
@@ -66,6 +67,7 @@ const STARTER = "return [!! limit !!] * 2\n";
 function emptyEditor() {
   let shown = "";
   const listeners = new Set<() => void>();
+  const actions: { id: string; run: () => void }[] = [];
   const model = {
     getValue: () => shown,
     setValue: (next: string) => {
@@ -81,10 +83,15 @@ function emptyEditor() {
     getModel: () => model,
     getValue: model.getValue,
     setValue: model.setValue,
-    addAction: () => ({ dispose() {} }),
+    addAction: (action: { id: string; run: () => void }) => {
+      actions.push(action);
+      return { dispose() {} };
+    },
     onDidFocusEditorText: () => ({ dispose() {} }),
     onDidBlurEditorText: () => ({ dispose() {} }),
     hasTextFocus: () => false,
+    /** A person presses Ctrl+Z in the editor. */
+    undo: () => actions.find((action) => action.id === "curio.undoOwnTyping")!.run(),
   };
 }
 
@@ -116,17 +123,19 @@ afterEach(() => {
   providers = [];
 });
 
-/** The dataflow the node was just dropped on, as every tab holds it: the node
- *  has no code. */
-function justDropped(): Uint8Array {
+/** The dataflow as every tab holds it, its node with *code* or with none. */
+function dataflowWith(code: { content?: string }): Uint8Array {
   const doc = new Y.Doc();
   dataflowToDoc({
     name: "Two tabs",
-    nodes: [{ id: NODE, type: "ai.test.flood-tools/depth", x: 0, y: 0 }],
+    nodes: [{ id: NODE, type: "ai.test.flood-tools/depth", x: 0, y: 0, ...code }],
     edges: [],
   }, doc, "doc-two-tabs");
   return Y.encodeStateAsUpdate(doc);
 }
+
+/** The dataflow the node was just dropped on: the node has no code. */
+const justDropped = () => dataflowWith({});
 
 /** A tab of *dataflow*, the node's editor on screen, its starter yet to come. */
 async function openTab(dataflow: Uint8Array) {
@@ -147,8 +156,11 @@ async function openTab(dataflow: Uint8Array) {
   );
   const view = render(tree());
   await settle();
+  /** The node's code in the tab's doc, as the doc keeps it. */
+  const code = () => (provider.doc.getMap("nodes").get(NODE) as Y.Map<unknown>).get("content");
   return {
     sent,
+    code,
     async starterArrives() {
       view.rerender(tree(STARTER));
       await settle();
@@ -159,10 +171,18 @@ async function openTab(dataflow: Uint8Array) {
         await settle();
       }
     },
+    /** A person types until the editor holds *next*. */
+    async types(next: string) {
+      act(() => editor.setValue(next));
+      await settle();
+    },
+    async undoes() {
+      act(() => editor.undo());
+      await settle();
+    },
     /** The node's code in the tab's doc and in its editor. */
     holds() {
-      const node = provider.doc.getMap("nodes").get(NODE) as Y.Map<unknown>;
-      return { doc: String(node.get("content")), editor: editor.getValue() };
+      return { doc: String(code()), editor: editor.getValue() };
     },
   };
 }
@@ -182,5 +202,54 @@ test("a new node whose starter reaches two tabs late holds it once in both", asy
   await bob.takes(ana.sent.splice(0));
 
   expect(ana.holds()).toEqual({ doc: STARTER, editor: STARTER });
+  expect(bob.holds()).toEqual({ doc: STARTER, editor: STARTER });
+});
+
+test("a new node whose starter lands in both tabs before either hears of the other holds it once too", async () => {
+  const dataflow = justDropped();
+  const ana = await openTab(dataflow);
+  const bob = await openTab(dataflow);
+
+  await ana.starterArrives();
+  await bob.starterArrives();
+  const hers = ana.sent.splice(0);
+  await ana.takes(bob.sent.splice(0));
+  await bob.takes(hers);
+
+  expect(ana.holds()).toEqual({ doc: STARTER, editor: STARTER });
+  expect(bob.holds()).toEqual({ doc: STARTER, editor: STARTER });
+});
+
+test("the first thing a person types into an empty node is its code, and Ctrl+Z takes it back", async () => {
+  const bob = await openTab(justDropped());
+
+  await bob.types("rows = 1\n");
+  expect(bob.holds()).toEqual({ doc: "rows = 1\n", editor: "rows = 1\n" });
+
+  await bob.undoes();
+  expect(bob.holds()).toEqual({ doc: "", editor: "" });
+});
+
+test("a node saved with no code keeps its own text, which a starter goes into and Ctrl+Z empties", async () => {
+  const bob = await openTab(dataflowWith({ content: "" }));
+  const saved = bob.code();
+  expect(saved).toBeInstanceOf(Y.Text);
+
+  await bob.starterArrives();
+  expect(bob.holds()).toEqual({ doc: STARTER, editor: STARTER });
+  expect(bob.code()).toBe(saved);
+
+  await bob.undoes();
+  expect(bob.holds()).toEqual({ doc: "", editor: "" });
+});
+
+test("Ctrl+Z after typing over a starter that came late puts the starter back, and goes no further", async () => {
+  const bob = await openTab(justDropped());
+  await bob.starterArrives();
+  await bob.types(`${STARTER}# mine\n`);
+  expect(bob.holds().doc).toBe(`${STARTER}# mine\n`);
+
+  await bob.undoes();
+  await bob.undoes();
   expect(bob.holds()).toEqual({ doc: STARTER, editor: STARTER });
 });

@@ -12,6 +12,8 @@ import "@testing-library/jest-dom";
  * The harness is nodeSaveAsProjectScope.test.tsx's.
  */
 const mockStore: { nodeInternals: Map<string, any> } = { nodeInternals: new Map() };
+/** `shared` for someone else's dataflow. */
+const mockDataflow: { viewerMode?: "shared" } = {};
 const mockEnsureProjectId = jest.fn();
 const mockShowToast = jest.fn();
 const mockInstallToProject = jest.fn();
@@ -30,7 +32,7 @@ jest.mock("../../providers/ToastProvider", () => ({
   useToastContext: () => ({ showToast: mockShowToast }),
 }));
 jest.mock("../../providers/FlowProvider", () => ({
-  useFlowContext: () => ({ ensureProjectId: mockEnsureProjectId }),
+  useFlowContext: () => ({ ...mockDataflow, ensureProjectId: mockEnsureProjectId }),
 }));
 jest.mock("../../registry", () => ({
   getPaletteNodeTypes: () => [],
@@ -118,6 +120,7 @@ const NODE_ID = "n1";
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockDataflow.viewerMode = undefined;
   mockStore.nodeInternals = new Map([
     [NODE_ID, {
       id: NODE_ID,
@@ -163,6 +166,17 @@ describe("a hosted guest", () => {
     expect(mockEnsureProjectId).not.toHaveBeenCalled();
     expect(mockFactoryInstall).not.toHaveBeenCalled();
     expect(mockInstallToProject).not.toHaveBeenCalled();
+  });
+
+  test("is told the same on someone else's dataflow, before the server is asked for anything", async () => {
+    mockDataflow.viewerMode = "shared";
+
+    await saveAs(HOSTED_GUEST);
+
+    await waitFor(() =>
+      expect(mockShowToast).toHaveBeenCalledWith("Sign in to save nodes as packages.", "warning"),
+    );
+    expect(mockFactoryInstall).not.toHaveBeenCalled();
   });
 });
 
