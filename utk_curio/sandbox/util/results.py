@@ -332,6 +332,16 @@ def _run_files(folder, art_id) -> dict:
 
 # -- a raster of another place ------------------------------------------------------
 
+def _curios_folders() -> tuple:
+    """Curio's own folders a raster can be in: the state folder, the accounts'
+    among what it holds, the store's, and the one node code writes in."""
+    from utk_curio.sandbox.isolation import exec_folders
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    data = _shared_data_dir()
+    return state_folder(), data, exec_folders.scratch_base(data)
+
+
 def raster_of_curios(name):
     """The file at *name*, from which a run in this process opened a raster,
     when the result that keeps the raster needs a name of its own for it: one in
@@ -340,14 +350,13 @@ def raster_of_curios(name):
     itself (``child._one_file_of``). None for a file of a person's own, which is
     never copied, whatever its size, and for a raster of several files, which
     reads where they are together."""
-    from utk_curio.sandbox.isolation import child, exec_folders
+    from utk_curio.sandbox.isolation import child
     from utk_curio.sandbox.reads import geo_open
-    from utk_curio.sandbox.util.parsers import _shared_data_dir
 
-    data = _shared_data_dir()
     path = os.path.realpath(os.path.join(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd()), name))
-    curios = (state_folder(), data, exec_folders.scratch_base(data))
-    if not os.path.isfile(path) or not any(Path(path).is_relative_to(os.path.realpath(each)) for each in curios):
+    if not os.path.isfile(path) or not any(
+        Path(path).is_relative_to(os.path.realpath(each)) for each in _curios_folders()
+    ):
         return None
     try:
         with geo_open.raster(path) as dataset:
