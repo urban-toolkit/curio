@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ModalShell from "../../ModalShell";
 import {
   packagesApi,
@@ -14,7 +14,7 @@ import { useStarterContext } from "../../../providers/StarterProvider";
 import { useToastContext } from "../../../providers/ToastProvider";
 import { useFlowContext } from "../../../providers/FlowProvider";
 import { useCollab } from "../../../providers/CollaborationProvider";
-import { canvasRole, type CanvasRole } from "../../../providers/collab/participants";
+import { canvasRole, type CanvasRole, type RoomRole } from "../../../providers/collab/participants";
 import { installDraftToProject } from "../../../providers/packages/installDraftToProject";
 import { hostedGuestSignInNote, useHostedGuest } from "../../apiSettings/useHostedGuest";
 import {
@@ -111,7 +111,10 @@ export function NodeFromFunctionModal({
   const { getStarters } = useStarterContext();
   const { showToast } = useToastContext();
   const { ensureProjectId, viewerMode } = useFlowContext();
-  const role = canvasRole(viewerMode, useCollab());
+  // The last role the room named: while the connection is down it names none.
+  const named = useRef<RoomRole | null>(null);
+  named.current = useCollab().role ?? named.current;
+  const role = canvasRole(viewerMode, { role: named.current });
   const hostedGuest = useHostedGuest();
   const { options: packageOptions } = useWritablePackageOptions();
 
