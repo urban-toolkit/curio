@@ -112,7 +112,13 @@ export function useStepOutcomes({
         markNodeErroredRef.current(nodeId);
         setNodes((nds) => nds.map((node) =>
             node.id === nodeId
-                ? { ...node, data: { ...node.data, skipExec: (node.data.skipExec ?? 0) + 1, skipReason: reason } }
+                ? {
+                    ...node,
+                    data: {
+                        ...node.data,
+                        skipExec: (node.data.skipExec ?? 0) + 1, skipReason: reason, skipNeedsPackage: false,
+                    },
+                }
                 : node,
         ));
     };

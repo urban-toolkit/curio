@@ -183,6 +183,23 @@ def _store_of_node(user_key: str | None, node_type: object, project_id: str | No
     return user_key
 
 
+def package_a_link_lacks(user_key: str | None, node_type: object, owners) -> dict | None:
+    """The package a node of *node_type* is of, when the dataflow uses it from
+    its owner's store (*owners*, ``project_packages.OwnersPackages``) and a
+    run of *user_key*'s, who has the dataflow's link alone, finds no copy of it
+    in their own: ``{"package", "kind", "name", "version"}`` (:func:`_shipper`)
+    with ``inCatalog``, whether the shared catalog holds it at its major. None
+    for any other node."""
+    if _node_dir_name(user_key, node_type, None) is not None:
+        return None
+    dir_name = _node_dir_name(owners.store_key, node_type, owners.project_id)
+    if not owners.uses(dir_name):
+        return None
+    with package_seed_lock(owners.store_key, shared=True):
+        package = _shipper(package_dir(owners.store_key, dir_name), {})
+    return {**package, "inCatalog": dir_name in packages_dependencies.catalog()}
+
+
 def modules_for_node(
     user_key: str | None, node_type: object, project_id: str | None = None, *, owners=None,
     direct_only: bool = False,

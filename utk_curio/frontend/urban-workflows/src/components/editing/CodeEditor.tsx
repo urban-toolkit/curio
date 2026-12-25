@@ -4,7 +4,7 @@ import "bootstrap/dist/css/bootstrap.min.css";
 import { NodeTemplateId } from "../../registry/types";
 // A JavaScript node runs on the JavaScript interpreter, a package's too: on
 // the Python one the sandbox raises a SyntaxError on its source.
-import { runsJavaScript } from "../../registry/declaredNodes";
+import { runsJavaScript, storedResultOnly } from "../../registry/declaredNodes";
 
 // Editor
 import Editor, { Monaco } from "@monaco-editor/react";
@@ -15,6 +15,7 @@ import { getCurrentProjectId } from "../../registry/projectPackagesStore";
 import { agentsDataflowId } from "../../services/agents/agentEditors";
 import { shouldSaveOutputOnRun } from "../../utils/saveOutputDataset";
 import { executionResultOutput } from "../../utils/executionResult";
+import { restoredLine } from "../../utils/restoredOutputs";
 import { runKeyOf } from "../../utils/references/runKeys";
 import { registerRunNodeAction } from "./runNodeMonacoAction";
 import { MissingModuleNotice, type InstallState } from "./MissingModuleNotice";
@@ -34,6 +35,7 @@ import {
 import { usePackageBackendRun } from "../../hook/usePackageBackendRun";
 import { useGrammarInputState } from "../../hook/useGrammarInputState";
 import { upstreamErroredMessage } from "../../utils/nodeEmptyState";
+import { NEEDS_PACKAGE, NOT_RUN } from "../../utils/nodeRunStatus";
 import { wiredInputSlots } from "../../utils/inputSlots";
 import { ICodeData } from "../../types";
 import { ReferenceStrip } from "./widgets/WidgetTag";
@@ -175,13 +177,17 @@ function CodeEditor({
         dashboardOn,
     } = useFlowContext();
     const collab = useCollab();
+    const role = canvasRole(viewerMode, collab);
+    // Whether a run gives the node's stored result, or the package it needs,
+    // and never runs its code.
+    const resultOnly = storedResultOnly(nodeType, role);
     // What the node's code can call, for the header's Functions: read as a
     // run of the node would import it, on the dataflow its runs are of. Only
     // where the code is edited: the dashboard page mounts every node of the
     // dataflow, and its tiles' code is read-only, so there it reads nothing.
     const nodeFunctions = useNodeFunctions(
         nodeType && !dashboardOn ? String(nodeType) : null,
-        agentsDataflowId(canvasRole(viewerMode, collab), projectId, getCurrentProjectId()),
+        agentsDataflowId(role, projectId, getCurrentProjectId()),
     );
     const headerFunctions = useMemo(
         () => (nodeFunctions.state === "ready" ? functionGroups(nodeFunctions.functions) : []),
@@ -364,10 +370,23 @@ function CodeEditor({
         }
     }, [output.code]);
 
+    // The line that names the file of the node's last result, which stays,
+    // grayed, once the node needs a package or a run left it out for one.
+    const lastResultRef = useRef("");
+    if (output.code === "success" && typeof output.content === "string") {
+        const at = output.content.lastIndexOf(restoredLine(""));
+        lastResultRef.current = at < 0 ? "" : output.content.slice(at);
+    }
+
     /** A run's reply on the node; a success carries *runKey*, the key the run was sent with. */
     const processExecutionResult = (result: any, runKey: string) => {
         // The same rule a step of a run on the server goes through (useServerRun).
-        const { shown, artifact } = executionResultOutput(result);
+        const { shown, artifact } = executionResultOutput(result, resultOnly);
+        if (shown.code === NEEDS_PACKAGE) {
+            // Nothing ran and nothing failed: the node tells the runner (UniversalNode).
+            setOutputCallback({ ...shown, content: lastResultRef.current });
+            return;
+        }
         setOutputCallback(shown.code === "success" ? { ...shown, runKey } : shown);
         if (artifact) {
             // outputCallback → applyNewOutput, which centrally auto-installs +
@@ -458,7 +477,12 @@ function CodeEditor({
             wiredSlotsRef.current,
             // While the run waits, how far what the node reads has downloaded
             // on its first use, as a run on the server says it (useServerRun).
-            (message: string) => setOutputCallback({ code: "exec", content: message }),
+            // The JavaScript interpreter takes a browser's step there, which a
+            // node's own code is none of.
+            interpreter === data.jsInterpreter
+                ? undefined
+                : (message: string) => setOutputCallback({ code: "exec", content: message }),
+            ...(resultOnly ? [true] : []),
         );
     }, [replacedCodeDirty]);
 
@@ -532,12 +556,15 @@ function CodeEditor({
 
     const execLabel = output.code === "exec" ? "[*]:" : execCount > 0 ? `[${execCount}]:` : "[ ]:";
     // A running node says what its run does when the run says so, such as
-    // how far its weights have downloaded on their first use.
+    // how far its weights have downloaded on their first use. One a run left
+    // out shows its last result: its outcome line says why it was not run.
+    const said = output.code === NOT_RUN ? lastResultRef.current : output.content;
     const outputText = output.code === "exec"
         ? (typeof output.content === "string" && output.content ? output.content : "Running...")
-        : typeof output.content === "string" && output.content
-            ? output.content
+        : typeof said === "string" && said
+            ? said
             : "No output yet";
+    const outOfDate = output.code === NEEDS_PACKAGE || output.code === NOT_RUN;
 
     return (
         <div
@@ -622,18 +649,27 @@ function CodeEditor({
                     padding: "4px 8px",
                     // A failed node's error line (NodeOutcomeStrip) sits over
                     // the bottom of the node on the canvas, 8px off its edge
-                    // and a text line tall. This box ends above that line, so
+                    // and a text line tall, as does the line of a node a run
+                    // left out. This box ends above that line, so
                     // none of the output runs under it or shows in the thin
                     // band between it and the node's edge, and the last line
                     // scrolls clear of it. In a notebook cell the line sits
                     // under the box, and a dashboard tile shows none.
-                    ...(output.code === "error" && !inCell && !dashboardOn ? { marginBottom: "28px" } : {}),
-                    // In a notebook cell the output takes its own height.
+                    ...((output.code === "error" || output.code === NOT_RUN) && !inCell && !dashboardOn
+                        ? { marginBottom: "28px" }
+                        : {}),
+                    // In a notebook cell the output takes its own height. On
+                    // the canvas the one of a node that needs a package does
+                    // too, up to 60% of the node's body, and the code gives
+                    // it up: how to get the package comes last in its words.
                     ...(inCell ? { flex: "none", maxHeight: `${NOTEBOOK_OUTPUT_MAX}px`, padding: "6px 8px 0" } : {}),
+                    ...(output.code === NEEDS_PACKAGE && !inCell && !dashboardOn
+                        ? { flex: "0 1 auto", maxHeight: "60%" }
+                        : {}),
                     fontSize: "11px",
                     fontFamily: "var(--curio-font-mono)",
                     whiteSpace: "pre-wrap",
-                    color: output.code === "error" ? "#c0392b" : "#333",
+                    color: output.code === "error" ? "#c0392b" : outOfDate ? "#8b8b93" : "#333",
                     userSelect: "text",
                     cursor: "text",
                 }}

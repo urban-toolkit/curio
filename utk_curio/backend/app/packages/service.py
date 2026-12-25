@@ -51,7 +51,11 @@ from utk_curio.backend.app.packages.application.libraries import (
     user_library_import_failure,
 )
 from utk_curio.backend.app.packages.application.prune import prune_unreferenced_packages
-from utk_curio.backend.app.packages.application.python_modules import module_index, modules_for_node
+from utk_curio.backend.app.packages.application.python_modules import (
+    module_index,
+    modules_for_node,
+    package_a_link_lacks,
+)
 from utk_curio.backend.app.packages.application.seeding import (
     seed_dev_packages,
     ensure_user_packages_initialized,
@@ -226,6 +230,7 @@ __all__ = [
     "prune_unreferenced_packages",
     "module_index",
     "modules_for_node",
+    "package_a_link_lacks",
     "ResolverError",
     "ensure_user_packages_initialized",
     "seed_spec_with_defaults",

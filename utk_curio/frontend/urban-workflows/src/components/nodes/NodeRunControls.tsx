@@ -7,6 +7,7 @@ import { Spinner } from "react-bootstrap";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
 import { faCirclePlay } from "@fortawesome/free-solid-svg-icons";
 import { ICodeData } from "../../types";
+import { NEEDS_PACKAGE, NOT_RUN } from "../../utils/nodeRunStatus";
 import { RUN_NODE_SHORTCUT_LABEL } from "../canvasKeyBindings";
 import { SaveOutputToggle } from "./SaveOutputToggle";
 
@@ -22,6 +23,9 @@ export interface NodeRunControlsProps {
     onSaveOutputChange: (next: boolean) => void;
     /** *fresh*, a Shift+click: compute the node again though nothing changed. */
     onPlay: (fresh: boolean) => void;
+    /** Play never runs the node's code here (`storedResultOnly` in
+     *  registry/declaredNodes), so its tooltip offers no run of it. */
+    storedResultOnly?: boolean;
 }
 
 /** Play's size in the header. */
@@ -41,6 +45,7 @@ export function NodeRunControls({
     saveOutput,
     onSaveOutputChange,
     onPlay,
+    storedResultOnly = false,
 }: NodeRunControlsProps) {
     if (part === "play") {
         return disablePlay ? null : isLoading ? (
@@ -65,7 +70,7 @@ export function NodeRunControls({
                 // "how do I run this" (#223). The
                 // same words name the icon.
                 aria-label={PLAY_LABEL}
-                data-tooltip={PLAY_TOOLTIP}
+                data-tooltip={storedResultOnly ? PLAY_LABEL : PLAY_TOOLTIP}
                 style={{
                     cursor: "pointer",
                     fontSize: `${HEADER_PLAY_PX}px`,
@@ -118,6 +123,14 @@ export function NodeRunControls({
             ) : output.code == "error" ? (
                 <span style={{ color: "red" }}>
                     Error
+                </span>
+            ) : output.code == NEEDS_PACKAGE ? (
+                <span style={{ color: "var(--curio-warning-text)" }}>
+                    Needs a package
+                </span>
+            ) : output.code == NOT_RUN ? (
+                <span style={{ color: "var(--curio-text-secondary)" }}>
+                    Not run
                 </span>
             ) : (
                 ""

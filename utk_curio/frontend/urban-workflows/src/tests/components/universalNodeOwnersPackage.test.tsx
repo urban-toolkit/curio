@@ -7,14 +7,15 @@
  * its node as "No installed package provides ...": the registry was built
  * from their own stores alone. A canvas opened from the dataflow's link now
  * also lists the packages the dataflow uses from her store, read-only
- * (`GET /api/packages/dataflows/<id>`), and draws their nodes. bob's runs use
- * her copy, so his node has its Play; erin's runs read none of her packages,
- * so hers has none, but for a node that runs with nothing of its package: a
- * chart, a map, a Simple View or a Data Pool alice saved as her package's draws
- * from its input in erin's page as the built-in one does. A package the account
- * holds stays its own copy, and alice's canvas of her own dataflow asks for
- * nothing more. The registry also keeps the packages that listing gave, one
- * with no node among them, for the catalog drawer.
+ * (`GET /api/packages/dataflows/<id>`), and draws their nodes, each with its
+ * Play. bob's runs use her copy. erin's read none of her packages: a chart, a
+ * map, a Simple View or a Data Pool alice saved as her package's needs nothing
+ * of it, and draws from its input in erin's page as the built-in one does, and
+ * for a node with code to run her page asks the server, which answers with its
+ * stored result or with what it needs (`watcherPackageNodes.test.tsx`). A
+ * package the account holds stays its own copy, and alice's canvas of her own
+ * dataflow asks for nothing more. The registry also keeps the packages that
+ * listing gave, one with no node among them, for the catalog drawer.
  *
  * Drives the real registry through `refreshPackageRegistry`, as ProjectLoader
  * calls it once a dataflow opened from its link has loaded
@@ -75,13 +76,15 @@ jest.mock("../../components/UnresolvedNode", () => ({
 }));
 jest.mock("../../components/agents/attach/NodeAgentBadges", () => ({ NodeAgentBadges: () => null }));
 jest.mock("../../components/nodes/NodeOutcomeStrip", () => ({ NodeOutcomeStrip: () => null }));
-// What a node's Play, or its own draw, runs, and a node's word that it is done.
+// What a node's Play, or its own draw, runs, the outcome it shows, and its word
+// that it is done.
 const mockSendCode = jest.fn();
+const mockSetOutput = jest.fn();
 const mockDone = jest.fn();
 jest.mock("../../hook/useNodeState", () => ({
   useNodeState: (data: any) => ({
     output: { code: "", content: "" },
-    setOutput: () => {},
+    setOutput: mockSetOutput,
     code: data.code ?? "",
     setCode: () => {},
     sendCode: mockSendCode,
@@ -177,6 +180,12 @@ const SAVED = {
 /** The type of the node she saved as *name*. */
 const savedAs = (name: keyof typeof SAVED) => `${TOOLS}/${name}@1`;
 
+/** A node whose spec her package's own behavior reads. */
+const SPEC = `${TOOLS}/spec@1`;
+const SPEC_ROW = {
+  ...DEPTH_ROW, id: SPEC, templateId: "spec", label: "spec", editor: "grammar", hasGrammar: true, grammarId: "flood",
+};
+
 /** alice's package as the package listings give it. */
 const FLOOD_TOOLS = {
   packageId: TOOLS,
@@ -191,6 +200,7 @@ const FLOOD_TOOLS = {
   dirName: TOOLS_DIR,
   templates: [
     DEPTH_ROW,
+    SPEC_ROW,
     ...Object.entries(SAVED).map(([templateId, kept]) => ({
       ...DEPTH_ROW, ...kept, id: `${TOOLS}/${templateId}@1`, templateId, label: templateId,
     })),
@@ -244,6 +254,7 @@ afterEach(() => {
   clearCurrentProject();
   mockApiFetch.mockReset();
   mockSendCode.mockReset();
+  mockSetOutput.mockReset();
   mockDone.mockReset();
 });
 
@@ -263,12 +274,12 @@ describe("alice's dataflow, opened from its link by an account that does not hol
     expect(play(container)).not.toBeNull();
   });
 
-  test("a watcher's canvas draws it too, with no Play", async () => {
+  test("a watcher's canvas draws it too, with its Play", async () => {
     await open([], { fromItsLink: true });
     const { container, queryByTestId } = await draw("shared", "watcher");
 
     expect(queryByTestId("unresolved-node")).toBeNull();
-    expect(play(container)).toBeNull();
+    expect(play(container)).not.toBeNull();
   });
 });
 
@@ -313,21 +324,22 @@ describe("her packages as the catalog drawer reads them from the registry", () =
 
 describe("a node alice saved as her package's, on a watcher's canvas", () => {
   test.each([
-    ["chart", true],
-    ["map", true],
-    ["table", true],
-    ["pool", true],
-    // Its code may call what her package adds, which a watcher's runs do not read.
-    ["retouch", false],
-    ["counts", false],
-    ["steps", false],
-  ] as const)("%s: has its Play when it runs with nothing of her package", async (name, hasPlay) => {
+    "chart",
+    "map",
+    "table",
+    "pool",
+    // Its code may call what her package adds, which a watcher's runs do not
+    // read: its Play shows its stored result, or what it needs.
+    "retouch",
+    "counts",
+    "steps",
+  ] as const)("%s: has its Play", async (name) => {
     await open([], { fromItsLink: true });
     const { container, queryByTestId } = await draw("shared", "watcher", { nodeType: savedAs(name) });
 
     expect(tryGetNodeDescriptor(savedAs(name))?.package?.ownersCopy).toBe(true);
     expect(queryByTestId("unresolved-node")).toBeNull();
-    expect(play(container) !== null).toBe(hasPlay);
+    expect(play(container)).not.toBeNull();
   });
 
   test("a chart draws from the rows that reach it", async () => {
@@ -348,6 +360,46 @@ describe("a node alice saved as her package's, on a watcher's canvas", () => {
     });
     expect(mockSendCode).toHaveBeenCalledTimes(1);
     expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("a run asks for a node with code to run, rather than counting it as done", async () => {
+    await open([], { fromItsLink: true });
+    const steps = { nodeId: "n1", nodeType: savedAs("steps"), input: "" };
+    const { rerender } = await draw("shared", "watcher", steps);
+    await act(async () => {
+      rerender(<UniversalNode data={{ ...steps, triggerExec: 1 }} isConnectable />);
+    });
+    expect(mockSendCode).toHaveBeenCalledTimes(1);
+    expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("a run says which package a node with an interface of its own needs, when it has no result", async () => {
+    await open([], { fromItsLink: true });
+    const depth = { nodeId: "n1", nodeType: DEPTH, input: "" };
+    const { rerender } = await draw("shared", "watcher", depth);
+    await act(async () => {
+      rerender(<UniversalNode data={{ ...depth, triggerExec: 1 }} isConnectable />);
+    });
+    expect(mockSetOutput).toHaveBeenCalledWith(expect.objectContaining({
+      code: "needs-package",
+      missingModule: expect.objectContaining({
+        package: { id: TOOLS, kind: "node", name: "Flood tools" }, why: "no-result", from: "owner",
+      }),
+    }));
+    expect(mockSendCode).not.toHaveBeenCalled();
+    expect(mockDone).not.toHaveBeenCalled();
+  });
+
+  test("guard: a spec that only her package's behavior reads has no Play, and a run goes past it", async () => {
+    await open([], { fromItsLink: true });
+    const spec = { nodeId: "n1", nodeType: SPEC, input: "" };
+    const { container, rerender } = await draw("shared", "watcher", spec);
+    expect(play(container)).toBeNull();
+    await act(async () => {
+      rerender(<UniversalNode data={{ ...spec, triggerExec: 1 }} isConnectable />);
+    });
+    expect(mockSendCode).not.toHaveBeenCalled();
+    expect(mockDone).toHaveBeenCalledWith("n1");
   });
 
   test("an invited editor's canvas gives each of them its Play", async () => {

@@ -7,6 +7,9 @@
  * each one the reason instead (`skipExec`, `skipReason`), and the node shows it
  * as its outcome. It is never run for it.
  *
+ * A node above it that needs a package only the dataflow's owner has did not
+ * fail, so neither did this one (`skipNeedsPackage`): it was not run.
+ *
  * Also pinned here: the node's terminal output tells the runner whether it
  * failed, which is what lets the runner stop below a chart or a map as well as
  * below a code node; and a step of a run on the server reaches the node through
@@ -19,6 +22,11 @@ import { act, render } from "@testing-library/react";
 const mockSendCode = jest.fn();
 const mockSetOutput = jest.fn();
 const mockSignalNodeExecDone = jest.fn();
+const mockMarkNodeStale = jest.fn();
+/** The outcome the node hands its header. */
+const mockShown = jest.fn();
+/** What the node's behavior gives it: a Data Pool's, the output it shows. */
+let mockBehavior: Record<string, unknown> = {};
 
 jest.mock("reactflow", () => ({
   Handle: () => null,
@@ -26,7 +34,10 @@ jest.mock("reactflow", () => ({
   useUpdateNodeInternals: () => () => undefined,
 }));
 jest.mock("../../components/styles", () => ({
-  NodeContainer: ({ children }: any) => <div>{children}</div>,
+  NodeContainer: ({ children, output }: any) => {
+    mockShown(output);
+    return <div>{children}</div>;
+  },
 }));
 jest.mock("../../components/editing/NodeEditor", () => {
   const React = require("react");
@@ -54,7 +65,7 @@ jest.mock("../../registry/nodeRegistry", () => {
       handles: [],
       editor: {},
       container: {},
-      useNodeBehavior: () => ({}),
+      useNodeBehavior: () => mockBehavior,
     },
   };
   return {
@@ -91,6 +102,7 @@ jest.mock("../../hook/useNodeState", () => {
 jest.mock("../../providers/FlowProvider", () => ({
   useFlowContext: () => ({
     signalNodeExecDone: mockSignalNodeExecDone,
+    markNodeStale: mockMarkNodeStale,
     dashboardOn: false,
     edges: [],
     isRunActive: true,
@@ -127,6 +139,7 @@ async function mount(nodeData: any) {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockBehavior = {};
 });
 
 describe("a node the run did not run (#603)", () => {
@@ -149,6 +162,40 @@ describe("a node the run did not run (#603)", () => {
     });
 
     expect(mockSendCode).not.toHaveBeenCalled();
+  });
+});
+
+describe("a node the run did not run, because a node above it needs a package", () => {
+  const NEEDS = '"Depth", the node feeding this one, needs a package. Open it to see which.';
+  const LEFT_OUT = { skipExec: 1, skipReason: NEEDS, skipNeedsPackage: true };
+
+  test("says so as no failure, and its last result is out of date", async () => {
+    const utils = await mount(data());
+
+    await act(async () => {
+      utils.rerender(<UniversalNode data={data(LEFT_OUT)} isConnectable />);
+    });
+
+    expect(mockSetOutput.mock.calls).toEqual([[{ code: "not-run", content: NEEDS }]]);
+    expect(mockMarkNodeStale).toHaveBeenCalledWith("n1");
+    expect(mockSendCode).not.toHaveBeenCalled();
+  });
+
+  test("says so over the output a Data Pool owns, until the pool has another", async () => {
+    mockBehavior = { outputOverride: { code: "success", content: "its rows" } };
+    const utils = await mount(data());
+
+    await act(async () => {
+      utils.rerender(<UniversalNode data={data(LEFT_OUT)} isConnectable />);
+    });
+    expect(mockShown).toHaveBeenLastCalledWith({ code: "not-run", content: NEEDS });
+
+    const others = { code: "success", content: "other rows" };
+    mockBehavior = { outputOverride: others };
+    await act(async () => {
+      utils.rerender(<UniversalNode data={data(LEFT_OUT)} isConnectable />);
+    });
+    expect(mockShown).toHaveBeenLastCalledWith(others);
   });
 });
 

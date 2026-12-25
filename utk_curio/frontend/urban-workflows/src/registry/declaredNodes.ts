@@ -15,6 +15,7 @@
  * Pure, with no React and no provider.
  */
 import { NodeType } from '../constants';
+import type { CanvasRole } from '../providers/collab/participants';
 import { isCuriosBehavior } from './behaviorRegistry';
 import { tryGetNodeDescriptor } from './nodeRegistry';
 
@@ -92,11 +93,24 @@ const DRAWN_IN_THE_PAGE: ReadonlySet<string> = new Set(['vega', 'autk-grammar', 
  * Whether a node of *nodeType* runs with nothing of its package: Curio's own
  * behavior draws it, or hands its input on, in the page, from what the
  * dataflow holds. A node of any other behavior runs code its package may add
- * modules, libraries or a backend to.
+ * modules, libraries or a backend to. The server tells the two apart alike
+ * (`DRAWN_IN_THE_PAGE` in `execution/link_package_nodes.py`).
  */
 export function runsWithoutItsPackage(nodeType: string | null | undefined): boolean {
   const behavior = declaredBehavior(nodeType);
   return behavior !== undefined && DRAWN_IN_THE_PAGE.has(behavior) && isCuriosBehavior(behavior);
+}
+
+/**
+ * Whether the code of a node of *nodeType* never runs for a tab that is *role*
+ * on the open dataflow: the tab watches, and the node needs a package only the
+ * dataflow's owner has. Its Play shows the node's stored result, or says which
+ * package it needs.
+ */
+export function storedResultOnly(nodeType: string | null | undefined, role: CanvasRole): boolean {
+  return role === 'watcher' && !!nodeType
+    && tryGetNodeDescriptor(nodeType)?.package?.ownersCopy === true
+    && !runsWithoutItsPackage(nodeType);
 }
 
 /**

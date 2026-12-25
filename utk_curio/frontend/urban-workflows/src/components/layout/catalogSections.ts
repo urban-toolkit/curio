@@ -52,8 +52,13 @@ export const CATALOG_SECTIONS: ReadonlyArray<AppSection> = [
   { name: "Scenario Catalog", shortName: "Scenario", kind: "scenario", path: "/catalog/scenarios", end: false, onCanvas: true },
 ];
 
-/** The catalog a package of *kind* is added from, by the bars' name for it:
- *  the Model Catalog for a model package, the Node Catalog for any other. */
+/** The catalog a package of *kind* is added from: the Model Catalog for a
+ *  model package, the Node Catalog for any other. */
+export function packageCatalog(kind: string): AppSection {
+  return kind === "model" ? MODEL_CATALOG : NODE_CATALOG;
+}
+
+/** That catalog by the bars' name for it. */
 export function packageCatalogName(kind: string): string {
-  return (kind === "model" ? MODEL_CATALOG : NODE_CATALOG).name;
+  return packageCatalog(kind).name;
 }

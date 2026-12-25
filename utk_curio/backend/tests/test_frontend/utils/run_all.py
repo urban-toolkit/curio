@@ -338,14 +338,17 @@ def wait_for_server_part_to_end(page, token: str, project_id: str, *,
 def _reached_the_sandbox(request) -> bool:
     """Whether the node run *request* posted reached the sandbox: its reply
     reused nothing (a request of a Run All may be answered with what the
-    node's last run kept, ``reused``). A request with no reply to read counts
-    as sent."""
+    node's last run kept, ``reused``), and does not say which package the node
+    needs in place of running it (``missingModule``, ``package-needed``). A
+    request with no reply to read counts as sent."""
     try:
         response = request.response()
         reply = response.json() if response is not None else {}
     except Exception:  # noqa: BLE001 - a reply that cannot be read counts as a run
         return True
-    return not (isinstance(reply, dict) and reply.get("reused"))
+    if not isinstance(reply, dict):
+        return True
+    return not reply.get("reused") and (reply.get("missingModule") or {}).get("reason") != "package-needed"
 
 
 class SandboxRuns:
@@ -357,12 +360,15 @@ class SandboxRuns:
     and each step a new run on the server executed (role ``run``, ended
     ``ok`` or ``error``, with no ``reusedMadeAt``: a step that reused what
     its node's last run kept sent the sandbox nothing). Without a *token* and
-    *project_id* only the page is read. After :meth:`stop`, ``server_steps``
-    holds every step of those runs, as the runs API gives it.
+    *project_id* only the page is read. With *javascript*, the page's
+    ``/processJavaScriptCode`` posts are read as well, an Autark node's load
+    among them. After :meth:`stop`, ``server_steps`` holds every step of those
+    runs, as the runs API gives it.
     """
 
-    def __init__(self, page, token: str | None = None, project_id: str | None = None):
+    def __init__(self, page, token: str | None = None, project_id: str | None = None, *, javascript: bool = False):
         self._page = page
+        self._posts = ("/processPythonCode", "/processJavaScriptCode") if javascript else ("/processPythonCode",)
         self._backend = backend_url_of(page)
         self._token = token
         self._project_id = project_id
@@ -372,7 +378,7 @@ class SandboxRuns:
         page.on("request", self._record)
 
     def _record(self, request) -> None:
-        if request.method != "POST" or not request.url.endswith("/processPythonCode"):
+        if request.method != "POST" or not request.url.endswith(self._posts):
             return
         try:
             body = json.loads(request.post_data or "{}")

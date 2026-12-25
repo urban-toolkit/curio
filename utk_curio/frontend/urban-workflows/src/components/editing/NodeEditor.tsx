@@ -26,6 +26,7 @@ import { useFlowContext } from "../../providers/FlowProvider";
 import { useNotebookViewContext } from "../../providers/flow/notebookViewContext";
 import { useProvenanceDrawerOptional } from "../../providers/provenanceDrawerContext";
 import { resolveInitialEditorTab } from "../../utils/canvasTemplateConfig";
+import { NEEDS_PACKAGE } from "../../utils/nodeRunStatus";
 import { resolveNodeDisplayLabel } from "../../utils/palettePackageFactoryDraft";
 import { notebookOutputBox } from "../../utils/notebookLayout";
 import { useNodeHeaderSlot } from "./nodeHeaderSlot";
@@ -565,6 +566,12 @@ function NodeEditor({
 
         contentComponentBypass.current = true;
     }, [contentComponent]);
+
+    // Which package a node needs is said under its code: a run that ends so
+    // shows it, whichever tab it was asked for on.
+    useEffect(() => {
+        if (output?.code === NEEDS_PACKAGE && code) setActiveTab("code");
+    }, [output]);
 
     useEffect(() => {
         setDefaultCode(defaultValue);

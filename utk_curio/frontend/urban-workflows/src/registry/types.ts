@@ -65,9 +65,10 @@ export interface NodePackageMeta {
   /** When true, the package is not this account's: the canvas of another
    *  account's dataflow, opened from its link, draws its nodes from the
    *  owner's copy (`GET /api/packages/dataflows/<id>`). An invited editor's
-   *  runs use that copy; a watcher's canvas has no Play for its nodes, but
-   *  those that run without their package (`runsWithoutItsPackage`). */
+   *  runs use that copy; a watcher's never do (`storedResultOnly`). */
   ownersCopy?: boolean;
+  /** On such a package: whether the shared catalog has it at this major. */
+  inCatalog?: boolean;
   /** On such a package: every module a node of it can import, by name, with
    *  the package that ships it. A copy of the node needs those its code calls. */
   importableModules?: Record<string, NeededPackage>;

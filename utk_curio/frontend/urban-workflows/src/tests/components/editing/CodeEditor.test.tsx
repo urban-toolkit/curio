@@ -129,6 +129,7 @@ jest.mock("../../../utils/palettePackageFactoryDraft", () => ({
 
 import CodeEditor from "../../../components/editing/CodeEditor";
 import { SCROLLBAR_PX } from "../../../components/editing/nodeEditorScrolling";
+import { NotebookViewContext } from "../../../providers/flow/notebookViewContext";
 import { clearPackageNodes } from "../../../registry/nodeRegistry";
 import { forgetNodeFunctions } from "../../../services/packages/nodeFunctions";
 import { packagesApi } from "../../../services/packages/packagesApi";
@@ -140,13 +141,16 @@ const lastEditor = () => __editors[__editors.length - 1];
 
 const SAVED_CODE = "import pandas as pd\ndf = pd.DataFrame()";
 
-function renderCodeEditor(defaultValue: string | undefined, opts: { readOnly?: boolean } = {}) {
+function renderCodeEditor(
+    defaultValue: string | undefined,
+    opts: { readOnly?: boolean; output?: any; wrapper?: React.ComponentType<any> } = {},
+) {
     const sendCodeToWidgets = jest.fn();
     const floatCode = jest.fn();
     const props = (dv: string | undefined) => ({
         setOutputCallback: jest.fn(),
         data: { nodeId: "n1", input: "", inputTypes: [], outputCallback: jest.fn() },
-        output: { code: "", content: "" },
+        output: opts.output ?? { code: "", content: "" },
         nodeType: "curio.builtin/python-computation@1" as any,
         replacedCode: "",
         sendCodeToWidgets,
@@ -155,7 +159,7 @@ function renderCodeEditor(defaultValue: string | undefined, opts: { readOnly?: b
         defaultValue: dv,
         floatCode,
     });
-    const view = render(<CodeEditor {...props(defaultValue)} />);
+    const view = render(<CodeEditor {...props(defaultValue)} />, { wrapper: opts.wrapper });
     return {
         sendCodeToWidgets,
         floatCode,
@@ -478,6 +482,39 @@ describe("CodeEditor's look", () => {
         expect(lastEditor().props.options.lineNumbers).toBeUndefined();
         expect(outputBox().style.backgroundColor).toBe("rgb(247, 247, 247)");
         expect(outputBox().style.borderTop).toContain("solid");
+    });
+
+    // Which package a node needs, said under its last result, and how to get it.
+    const DONE = { code: "success", content: "Saved to file: depth-1" };
+    const NEEDS = {
+        code: "needs-package",
+        content: "Saved to file: depth-1",
+        missingModule: {
+            module: "", distribution: null, installable: false, reason: "package-needed", detail: null,
+            package: { id: "ai.test.flood-tools", kind: "node", name: "Flood tools" }, why: "changed", from: "owner",
+        },
+    };
+    type Wrapper = React.FC<{ children?: React.ReactNode }>;
+    const InACell: Wrapper = ({ children }) => (
+        <NotebookViewContext.Provider value={{ on: true, laneX: new Map(), cellWidth: 900, reveal: () => true }}>
+            {children}
+        </NotebookViewContext.Provider>
+    );
+
+    test("on the canvas, the output of a node that needs a package is as tall as its words, up to 60% of the node's body", () => {
+        renderCodeEditor(SAVED_CODE, { output: NEEDS });
+        expect(outputBox()).toHaveTextContent("It needs Flood tools");
+        expect(outputBox().style.maxHeight).toBe("60%");
+    });
+
+    test.each<[string, object, boolean, Wrapper | undefined, string]>([
+        ["any other output on the canvas", DONE, false, undefined, ""],
+        ["such an output on a dashboard tile", NEEDS, true, undefined, ""],
+        ["such an output in a notebook cell", NEEDS, false, InACell, "320px"],
+    ])("guard: %s keeps the height it had", (_which, output, dashboardOn, wrapper, height) => {
+        mockFlow.dashboardOn = dashboardOn;
+        renderCodeEditor(SAVED_CODE, { output, wrapper });
+        expect(outputBox().style.maxHeight).toBe(height);
     });
 });
 

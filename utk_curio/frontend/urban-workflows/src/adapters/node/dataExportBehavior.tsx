@@ -8,6 +8,7 @@ import { resolveNodeDisplayLabel } from '../../utils/palettePackageFactoryDraft'
 import { triggerBlobDownload } from '../../services/packages';
 import { exportDownloadName } from '../../utils/dataExportTarget';
 import { exportParts, type ExportPart } from '../../utils/dataExportParts';
+import { NEEDS_PACKAGE } from '../../utils/nodeRunStatus';
 import { nodeSettingWriter } from '../../utils/nodeSettingsWriters';
 import { runKeyOf } from '../../utils/references/runKeys';
 import { DataExportPartPicker } from './DataExportPartPicker';
@@ -234,6 +235,9 @@ export const useDataExportBehavior: NodeBehaviorHook = (data, nodeState) => {
       void download(outputPath);
     } else if (outputCode === 'error') {
       setStatus({ text: 'Could not export: the node failed.', error: true });
+    } else if (outputCode === NEEDS_PACKAGE) {
+      // The node says which package it needs, under its code.
+      setStatus(null);
     } else {
       setStatus({ text: 'Could not export: the run did not reach this node.', error: true });
     }
