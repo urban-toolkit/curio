@@ -12,7 +12,6 @@ jest.mock("../../services/datasetCatalog", () => ({
   datasetCatalogApi: { preview: (...args: unknown[]) => mockPreview(...args) },
   DATASET_FORMAT_LABEL: { csv: "CSV" },
 }));
-jest.mock("../../utils/parsing", () => ({ shortenString: (s: string) => s }));
 
 import React from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";

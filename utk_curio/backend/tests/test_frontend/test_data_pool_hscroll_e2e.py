@@ -14,9 +14,9 @@ Worse, it *absorbed* the x overflow, so the outer ``overflow: auto`` div never
 got a scrollbar of its own.
 
 Secondary, same root: nothing set a min-width on ``<Table>``. MUI's
-``width: 100%`` with ``table-layout: auto``, plus ``shortenString`` truncating
-cells to 15 characters, means the browser squeezes every column toward
-min-content instead of overflowing - the crushed columns in the screenshot.
+``width: 100%`` with ``table-layout: auto``, plus the short cells of that time,
+means the browser squeezes every column toward min-content instead of
+overflowing - the crushed columns in the screenshot.
 
 This is the x-axis twin of ``test_data_pool_scroll_e2e.py`` and exists for the
 same reason that one does: the unit tests
@@ -63,7 +63,7 @@ SCROLLER = '[data-curio-datapool-scroll="true"]'
 
 # Comfortably more columns than a 525px-wide node can show, so "the grid
 # overflows horizontally" is not a marginal judgement call. Long-ish names so
-# each column has real min-content width even after `shortenString`.
+# each column has real min-content width.
 COLUMN_COUNT = 40
 ROW_COUNT = 5
 
