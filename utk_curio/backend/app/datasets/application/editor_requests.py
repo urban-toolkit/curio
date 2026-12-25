@@ -422,12 +422,14 @@ def _copy(from_key: str, to_key: str, dir_name: str, *, held: frozenset[Path]) -
     store *to_key*, whole or not at all, and index it there, with the files
     its rows need (``carry.into_account``), the collections among them under
     the install locks its caller holds, *held* their folders; None when that
-    store holds it already. The copy's record leaves out the dataflow that
-    saved it, which is the other account's, by its id and its name. Raises
-    when the first store no longer holds it, and, having taken the copy back,
-    when its folder or the files its rows need cannot be copied, in words that
-    say so and name no path (``carry.files_not_copied``), or where the
-    collections changed before its caller took the locks (``carry.NotHeld``)."""
+    store holds it already. The copy's record leaves out the id of the dataflow
+    that saved it, the other account's, which the listing would take for one of
+    this account's, deleted (``CatalogListing._name_their_dataflows``). The
+    dataflow's name stays, for the details' Lineage tab. Raises when the first
+    store no longer holds it, and, having taken the copy back, when its folder
+    or the files its rows need cannot be copied, in words that say so and name
+    no path (``carry.files_not_copied``), or where the collections changed
+    before its caller took the locks (``carry.NotHeld``)."""
     from utk_curio.backend.app.datasets.domain.manifest import ManifestError, load_dataset_manifest
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir, user_datasets_dir
     from utk_curio.backend.app.datasets.install import carry
@@ -445,10 +447,10 @@ def _copy(from_key: str, to_key: str, dir_name: str, *, held: frozenset[Path]) -
         return None
     name = manifest.name or dir_name
     record = {}
-    if manifest.producer_dataflow_id or manifest.producer_dataflow_name:
+    if manifest.producer_dataflow_id:
         record = {
             "ignore": lambda folder, _names: ["manifest.json"] if Path(folder) == source else [],
-            "manifest": dataclasses.replace(manifest, producer_dataflow_id=None, producer_dataflow_name=None),
+            "manifest": dataclasses.replace(manifest, producer_dataflow_id=None),
         }
     staging = target.with_name(f".{dir_name}.{uuid.uuid4().hex[:8]}.copy")
     try:

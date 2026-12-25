@@ -453,10 +453,9 @@ class CatalogListing:
         one (``fromDataflow``), by the name it has now: the output's record
         holds the one it had as it was saved. An output outlives its dataflow,
         so one whose dataflow was deleted says so, by the name in its record. A
-        dataset that another account published says nothing of its dataflow, nor
-        does a copy of an output that another account's dataflow saved: the
-        name in its record (``producerDataflowName``), which the details'
-        Lineage tab shows, is left out."""
+        dataset that an account published says nothing of its dataflow,
+        whoever holds a copy of it, and neither does a copy of an output that
+        another account's dataflow saved."""
         made = [item for item in items if item.get("producerDataflowId")]
         if self.user is None or not made:
             return
@@ -477,7 +476,6 @@ class CatalogListing:
             if name is None:
                 row = rows.get(item.get("dirName"))
                 if dataflow_id in others or row is None or row.publisher != OWN_PUBLISHER:
-                    item["producerDataflowName"] = None
                     continue
                 # A hosted guest's copy of a dataflow is no row, deleted or not.
                 name, deleted = item.get("producerDataflowName"), not visitor_copies.a_visitors(dataflow_id)

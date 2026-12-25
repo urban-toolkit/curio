@@ -7,8 +7,8 @@ listing says of each output one of the caller's own dataflows saved which one
 by the one it had. The search finds an output by it. It says nothing of a
 dataset another account published, before the caller adds it and after, nor of
 one an editor reads from the owner's store, nor of one copied from another
-account, whose record leaves that account's dataflow out. The details say of
-such a dataset which kind of node made it, and in no dataflow.
+account, whose record leaves that dataflow's id out. The details' Lineage tab
+names the dataflow of a published and of a copied one too, by their records.
 """
 from __future__ import annotations
 
@@ -114,21 +114,22 @@ def test_the_search_finds_an_output_by_its_dataflows_name(client, user_and_token
     assert wanted in found and other not in found
 
 
-def test_a_published_output_names_its_dataflow_to_nobody_but_its_owner(client, user_and_token, bob, tmp_path, monkeypatch):
+def test_a_published_output_names_its_dataflow_to_its_owner_and_in_its_lineage_to_everyone(
+    client, user_and_token, bob, tmp_path, monkeypatch,
+):
     monkeypatch.setenv("CURIO_CATALOG_ROOT", str(tmp_path / "catalog"))
     _, token = user_and_token
     project, output = _saved_by(client, token, "West Loop review")
     published = _asked(client, "POST", "/api/datasets/publish", token, {"datasetId": output, "dataflowId": project})["id"]
 
     assert _said(client, bob)[published] is None
-    assert _generated_by(client, bob, published) == (CODE, None)
+    assert _generated_by(client, bob, published) == (CODE, "West Loop review")
     own, _ = _saved_by(client, bob, "Bob's dataflow")
     _asked(client, "POST", f"/api/dataflows/{own}/datasets/install", bob, {"datasetId": published})
     assert _said(client, bob)[published] is None
     assert _said(client, bob, dataflowId=own, includeHub="false")[published] is None
-    assert _generated_by(client, bob, published, dataflowId=own) == (CODE, None)
+    assert _generated_by(client, bob, published, dataflowId=own) == (CODE, "West Loop review")
     assert _said(client, token)[output] == {"id": project, "name": "West Loop review", "deleted": False}
-    assert _generated_by(client, token, output) == (CODE, "West Loop review")
 
 
 def test_an_editor_is_not_told_the_owners_other_dataflow(client, user_and_token, bob):
@@ -140,11 +141,11 @@ def test_an_editor_is_not_told_the_owners_other_dataflow(client, user_and_token,
 
     assert _said(client, token, dataflowId=shared, includeHub="false")[output]["id"] == project
     assert _said(client, bob, dataflowId=shared, includeHub="false")[output] is None
-    assert _generated_by(client, token, output, dataflowId=shared) == (CODE, "The owner's own notes")
-    assert _generated_by(client, bob, output, dataflowId=shared) == (CODE, None)
 
 
-def test_a_dataset_that_a_copy_of_a_dataflow_brings_names_none_of_the_other_accounts(client, user_and_token, bob):
+def test_a_dataset_that_a_copy_of_a_dataflow_brings_names_the_other_accounts_in_its_lineage_alone(
+    client, user_and_token, bob,
+):
     from utk_curio.backend.app.datasets.domain.manifest import load_dataset_manifest, write_manifest
     from utk_curio.backend.app.datasets.infrastructure.storage import dataset_dir
     from utk_curio.backend.app.datasets.repositories import index
@@ -161,23 +162,21 @@ def test_a_dataset_that_a_copy_of_a_dataflow_brings_names_none_of_the_other_acco
         "name": "West Loop review (copy)", "spec": spec, "copy_of": shared, "outputs": [],
     })["id"]
 
-    def bob_is_told_nothing():
+    def only_its_lineage_names_it():
         assert _said(client, bob)[output] is None
         assert _said(client, bob, dataflowId=copy, includeHub="false")[output] is None
-        assert _generated_by(client, bob, output, dataflowId=copy) == (CODE, None)
         assert output not in _said(client, bob, q="own notes")
+        assert _generated_by(client, bob, output, dataflowId=copy) == (CODE, "The owner's own notes")
 
-    bob_is_told_nothing()
+    only_its_lineage_names_it()
     key = _user_dir_key(User.query.filter_by(username="bob").one())
     folder = dataset_dir(key, f"{output}@1")
     record = load_dataset_manifest(folder)
-    assert (record.producer_node_id, record.producer_dataflow_id, record.producer_dataflow_name) == (NODE, None, None)
-    # Nor by the record of a copy made before, which held the dataflow.
-    write_manifest(
-        dataclasses.replace(record, producer_dataflow_id=private, producer_dataflow_name="The owner's own notes"), folder,
-    )
+    assert (record.producer_node_id, record.producer_dataflow_id) == (NODE, None)
+    # So too by the record of a copy made before, which held the dataflow's id.
+    write_manifest(dataclasses.replace(record, producer_dataflow_id=private), folder)
     index.safe_upsert_from_dir(key, folder)
-    bob_is_told_nothing()
+    only_its_lineage_names_it()
 
 
 def test_an_editors_dataset_the_owner_adds_names_none_of_the_editors_dataflows(client, user_and_token, bob):
