@@ -1,0 +1,254 @@
+"""The results of an account's dataflows, each in a folder of its own.
+
+A run of a saved dataflow by its owner or an editor keeps what it makes in a
+folder of the account its session names (``common/kept_sessions.py``), and
+nothing of it in the store every other output is in. The folder holds:
+
+- the file of each output that has one, named after its id as the store names
+  its own: ``<id>.parquet``, ``<id>.json.zlib``, ``<id>.tif``;
+- ``outputs/<id>/``: the files the run wrote for its output
+  (``util/output_files.py``);
+- ``record.json``: what the store keeps in rows, each output by its id with its
+  kind and its value, or its file by its name in the folder. It is written last,
+  whole at once and synced to the disk: a folder without one holds no result.
+
+Nothing in the folder says where the folder is, so a copy of a result is another
+folder with the same files, each a second name of one, and either goes without
+the other. Only this server reads and writes there: node code's accounts reach
+none of it (``isolation/hardening.py``), and a run in a process of its own is
+handed a link of a file (``util/staging.py``), so every account may read the
+files, and none their folder.
+
+``parsers.ArtifactKeep`` writes a result, ``parsers.stored_row`` reads an output
+of one, and the ``/artifact-sessions`` routes tell, copy and remove them
+(``app/api.py``). ``test_results_folders.py`` holds what each does.
+"""
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import shutil
+import threading
+from collections import OrderedDict
+from pathlib import Path
+
+from utk_curio.common.kept_sessions import (
+    PREFIX,
+    RESULTS,
+    account_of,
+    accounts_folder,
+    is_kept_session,
+    results_folder,
+)
+from utk_curio.common.state_folder import state_folder
+
+RECORD = "record.json"
+#: The format of a record. One of another format is read as none.
+FORMAT = 1
+
+FOLDER_MODE, FILE_MODE = 0o700, 0o644
+
+#: What of the records read last is held, at most, by the bytes of their files:
+#: a list of many tables reads its record once for each.
+HELD_BYTES = 32 * 1024 ** 2
+
+_lock = threading.Lock()
+#: The records held, by their path: what tells that one changed, and its rows.
+_held: OrderedDict = OrderedDict()
+
+
+# -- a result -------------------------------------------------------------------
+
+def make(session) -> Path:
+    """The folder of the result *session* names, made when it is not there."""
+    folder = results_folder(session)
+    folder.parent.parent.mkdir(parents=True, exist_ok=True)
+    for made in (folder.parent, folder):
+        made.mkdir(mode=FOLDER_MODE, exist_ok=True)
+    return folder
+
+
+def row(art_id, session):
+    """The output *art_id* of the result *session* names, as the store gives a
+    row: ``(kind, value_int, value_float, value_str, value_json, blob)``, its
+    file's path in *value_str*. None when that result has no such output, and
+    for a session that names no account."""
+    if account_of(session) is None:
+        return None
+    folder = results_folder(session)
+    held = _rows_in(folder).get(art_id)
+    if held is None:
+        return None
+    text = str(folder / held["file"]) if "file" in held else held.get("str")
+    return held["kind"], held.get("int"), held.get("float"), text, held.get("json"), None
+
+
+def add(session, rows, files=()) -> None:
+    """Add to the result *session* names the *rows* a keep made
+    (``parsers.ArtifactKeep.row``), whose *files* are in its folder. The record
+    is replaced whole, so one that cannot be written leaves the result as it
+    was."""
+    folder = make(session)
+    held = dict(_rows_in(folder))
+    for art_id, node_id, kind, _session, v_int, v_float, v_str, v_json in rows:
+        held[art_id] = {"node": node_id, **_kept(kind, v_int, v_float, v_str, v_json, _name_in(folder, v_str))}
+    for path in files:
+        if os.lstat(path).st_nlink == 1:  # else it is a second name of a file that is not only this result's
+            os.chmod(path, FILE_MODE)
+    _write(folder, held)
+
+
+def _kept(kind, v_int, v_float, v_str, v_json, file) -> dict:
+    """An output as the record holds it: *file*, its file's name in the folder,
+    in place of its text *v_str*, when it has one."""
+    held = {"kind": kind, "int": v_int, "float": v_float, "json": v_json}
+    held.update({"str": v_str} if file is None else {"file": file})
+    return {name: value for name, value in held.items() if value is not None}
+
+
+def _name_in(folder, text):
+    """The name in *folder* of the file whose path is *text*; None for any other
+    text."""
+    start = f"{folder}{os.sep}"
+    if not isinstance(text, str) or not text.startswith(start) or os.path.normpath(text) != text:
+        return None
+    return text[len(start):]
+
+
+def _rows_in(folder) -> dict:
+    """The rows of the record in *folder*, by their output's id; none when it
+    has no record. They are shared: a caller changes a copy."""
+    path = str(folder / RECORD)
+    try:
+        with open(path, "rb") as handle:
+            status = os.fstat(handle.fileno())
+            mark = status.st_ino, status.st_mtime_ns, status.st_size
+            with _lock:
+                if path in _held and _held[path][0] == mark:
+                    _held.move_to_end(path)
+                    return _held[path][1]
+            text = handle.read()
+    except (FileNotFoundError, NotADirectoryError):
+        return {}
+    try:
+        record = json.loads(text)
+        rows = record["rows"] if record["format"] == FORMAT else {}
+    except (ValueError, KeyError, TypeError):
+        return {}
+    with _lock:
+        _held[path] = mark, rows
+        _held.move_to_end(path)
+        over = sum(held[0][2] for held in _held.values()) - HELD_BYTES
+        while over > 0:
+            over -= _held.popitem(last=False)[1][0][2]
+    return rows
+
+
+def _write(folder, rows) -> None:
+    """Write the record of *rows* in *folder*, whole at once."""
+    part = folder / f".{RECORD}"
+    try:
+        with open(part, "w", encoding="utf-8") as handle:
+            json.dump({"format": FORMAT, "rows": rows}, handle)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(part, FILE_MODE)
+        os.replace(part, folder / RECORD)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+# -- what they take, and what goes ------------------------------------------------
+
+def describe(session) -> dict:
+    """``{"bytes", "ids"}`` of the result *session* names: what its files take,
+    its record among them, and the ids of its outputs."""
+    folder = results_folder(session)
+    rows = _rows_in(folder)
+    return {"bytes": _bytes_of(folder) if rows else 0, "ids": list(rows)}
+
+
+def _bytes_of(folder) -> int:
+    total = 0
+    for path in _files_in(folder):
+        with contextlib.suppress(OSError):
+            total += path.stat().st_size
+    return total
+
+
+def _files_in(folder):
+    """Each file in *folder*, every level down. A link is no file."""
+    for root, _folders, names in os.walk(folder):
+        for name in names:
+            path = Path(root, name)
+            if path.is_file() and not path.is_symlink():
+                yield path
+
+
+def forget(session) -> int:
+    """Remove the result *session* names, and return how many outputs it had."""
+    folder = results_folder(session)
+    rows = _rows_in(folder)
+    with contextlib.suppress(FileNotFoundError, NotADirectoryError):
+        (folder / RECORD).unlink()  # what a removal that stops leaves is no result
+    shutil.rmtree(folder, ignore_errors=True)
+    return len(rows)
+
+
+def forget_unfinished(session) -> None:
+    """Remove the folder *session* names when it has no record: a keep that
+    failed leaves nothing."""
+    folder = results_folder(session)
+    if not (folder / RECORD).is_file():
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def forget_older(cutoff_ms, keep=()) -> int:
+    """Remove each result, every account's, whose folder nothing changed since
+    *cutoff_ms*, but those of the sessions *keep*, and return how many outputs
+    went. A copy is as old as its folder, whatever its outputs' ids say. What a
+    server that stopped left with no record goes as late. A folder of another
+    name is left."""
+    from utk_curio.sandbox.util.parsers import _older_than
+
+    held, went = set(keep), 0
+    for account in _folders(accounts_folder()):
+        for folder in _folders(account / RESULTS):
+            session = f"{PREFIX}{folder.name}.{account.name}"
+            if is_kept_session(session) and session not in held and _older_than(folder, cutoff_ms):
+                went += forget(session)
+    return went
+
+
+def _folders(parent) -> list:
+    """The folders in *parent*, no link followed; none when it is not there."""
+    if parent.is_symlink() or not parent.is_dir():
+        return []
+    return [entry for entry in parent.iterdir() if entry.is_dir() and not entry.is_symlink()]
+
+
+# -- a raster of another place ------------------------------------------------------
+
+def raster_of_curios(name):
+    """The file at *name*, from which a run in this process opened a raster,
+    when the result that keeps the raster needs a name of its own for it: one in
+    a folder of Curio's, an account's, the store's or node code's, whose dataset,
+    result or run may go before the result does, and that holds the raster by
+    itself (``child._one_file_of``). None for a file of a person's own, which is
+    never copied, whatever its size, and for a raster of several files, which
+    reads where they are together."""
+    from utk_curio.sandbox.isolation import child, exec_folders
+    from utk_curio.sandbox.reads import geo_open
+    from utk_curio.sandbox.util.parsers import _shared_data_dir
+
+    data = _shared_data_dir()
+    path = os.path.realpath(os.path.join(os.environ.get("CURIO_LAUNCH_CWD", os.getcwd()), name))
+    curios = (state_folder(), data, exec_folders.scratch_base(data))
+    if not os.path.isfile(path) or not any(Path(path).is_relative_to(os.path.realpath(each)) for each in curios):
+        return None
+    try:
+        with geo_open.raster(path) as dataset:
+            return Path(path) if child._one_file_of(dataset) is not None else None
+    except Exception:  # noqa: BLE001 - one that does not open again is kept as it was named
+        return None
