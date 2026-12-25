@@ -114,27 +114,8 @@ export function nodesToRunUpTo(
         }
     }
     targets.forEach(id => ancestorIds.add(id));
-    return { ancestorIds, willRun: outOfDateAmong(ancestorIds, targets, currentNodes, currentEdges, emittedForInput) };
-}
 
-/** The nodes whose output a play below them would reuse as it is, which a copy of the dataflow takes along. */
-export function upToDateNodes(
-    currentNodes: Node[], currentEdges: Edge[], emittedForInput: Map<string, Emitted>,
-): Set<string> {
-    const all = new Set(currentNodes.map(n => n.id));
-    const outOfDate = outOfDateAmong(all, [], currentNodes, currentEdges, emittedForInput);
-    return new Set([...all].filter(id => !outOfDate.has(id)));
-}
-
-/** Those of the nodes *among* that must run again: *targets*, and each whose output cannot be reused. */
-function outOfDateAmong(
-    among: ReadonlySet<string>,
-    targets: readonly string[],
-    currentNodes: Node[],
-    currentEdges: Edge[],
-    emittedForInput: Map<string, Emitted>,
-): Set<string> {
-    // Which of them actually need to run again.
+    // Which ancestors actually need to run again.
     //
     // "It succeeded once" is not enough: a node whose code has changed since
     // that run holds an artifact its current source would not produce, and
@@ -155,19 +136,19 @@ function outOfDateAmong(
     // A chart, a pool or a map of its input hands the data on as it came, so
     // its own code changes no result below it.
     const handsOn = new Set(currentNodes.filter(isPassThroughNode).map(n => n.id));
-    const amongNodes = currentNodes.filter(n => among.has(n.id));
-    const amongEdges = currentEdges.filter(
-        e => among.has(e.source) && among.has(e.target)
+    const ancestorNodes = currentNodes.filter(n => ancestorIds.has(n.id));
+    const ancestorEdges = currentEdges.filter(
+        e => ancestorIds.has(e.source) && ancestorIds.has(e.target)
     );
     const willRun = new Set<string>();
-    const levels = computeTopologicalLevels(amongNodes, amongEdges);
+    const ancestorLevels = computeTopologicalLevels(ancestorNodes, ancestorEdges);
     // computeTopologicalLevels drops anything inside a cycle. Those nodes
     // still have to be judged, or a cycle upstream of the target would
     // silently remove it from the run.
-    const levelled = new Set(levels.flat());
+    const levelled = new Set(ancestorLevels.flat());
     const decisionOrder = [
-        ...levels,
-        amongNodes.filter(n => !levelled.has(n.id)).map(n => n.id),
+        ...ancestorLevels,
+        ancestorNodes.filter(n => !levelled.has(n.id)).map(n => n.id),
     ];
     for (const level of decisionOrder) {
         for (const nodeId of level) {
@@ -193,7 +174,7 @@ function outOfDateAmong(
                 made.size !== madeNow.size ||
                 [...madeNow].some(([what, key]) => made.get(what) !== key && !handsOn.has(what))
             );
-            const upstreamRerunning = amongEdges.some(
+            const upstreamRerunning = ancestorEdges.some(
                 e => e.target === nodeId && willRun.has(e.source)
             );
             if (
@@ -207,5 +188,21 @@ function outOfDateAmong(
             }
         }
     }
-    return willRun;
+    return { ancestorIds, willRun };
+}
+
+/**
+ * The nodes whose output can be reused as it is, which a copy of the dataflow
+ * takes along: those that a play of a node fed by every one of them would not
+ * run again.
+ */
+export function upToDateNodes(
+    currentNodes: Node[], currentEdges: Edge[], emittedForInput: Map<string, Emitted>,
+): Set<string> {
+    const fed: Node = { id: "\u0000fed-by-all", position: { x: 0, y: 0 }, data: {} };
+    const feeding = currentNodes.map(n => ({ id: `${n.id}${fed.id}`, source: n.id, target: fed.id }));
+    const { willRun } = nodesToRunUpTo(
+        fed.id, [...currentNodes, fed], [...currentEdges, ...feeding], emittedForInput,
+    );
+    return new Set(currentNodes.map(n => n.id).filter(id => !willRun.has(id)));
 }
