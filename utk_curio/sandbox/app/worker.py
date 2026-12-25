@@ -571,7 +571,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
 
     output_session: the session the output is stored under, *session_id* when
                 not given: a kept run's own, when it reads its input in the
-                caller's.
+                caller's. One that names an account has the output, and the
+                files the run writes for it, in that account's folder
+                (``util/results.py``).
 
     save_dataset: changes nothing for a Python node, whose saved output is its
                 artifact's own file, linked by the Data Catalog. Kept so this
@@ -660,7 +662,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
         # The id the output is stored as, and the folder of the files the run
         # returns, named after it (util/output_files.py): made when the code
         # first writes there, removed when the run stores no output.
-        art_id = _make_id()
+        art_id, made_in = _make_id(), output_session or session_id
         # Where each DuckDB database the code opens spills, in a folder of its
         # own named for the database.
         node_duckdb_base = _node_duckdb_base()
@@ -698,7 +700,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                     media_dir=media_dir,
                     models=models,
                     model_weights=model_weights,
-                    output_dir=str(output_files.run_output_dir(art_id)),
+                    output_dir=str(output_files.run_output_dir(art_id, made_in)),
                     tiles=staged_tiles,
                     tiles_base=tiles_dir,
                     accounts=accounts,
@@ -781,8 +783,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 # it. A saved output is this artifact's own file, which the
                 # Data Catalog links (``bundle.install_node_output``), so a
                 # run with Save on writes nothing else.
-                result_path = save_to_duckdb(output, node_id=node_type, session_id=output_session or session_id,
-                                             art_id=art_id)
+                result_path = save_to_duckdb(output, node_id=node_type, session_id=made_in, art_id=art_id)
 
                 result = {'path': result_path, 'dataType': out_kind}
                 t_save = time.perf_counter()
@@ -810,7 +811,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 if run_dir:
                     cleanup_scratch(run_dir)
             if not result['path']:
-                output_files.forget_run_output(art_id)
+                output_files.forget_run_output(art_id, made_in)
             # The connection stays open. It used to be dropped here so the
             # backend could open the file read-only between runs, which made
             # the handle's lifetime a negotiation between two processes: the

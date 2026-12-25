@@ -809,6 +809,13 @@ class ArtifactKeep:
     it is. The outermost keep holds the store's connection while it lasts
     (``db.connection_in_use``), so the store's sweep leaves the folders
     DuckDB spills in.
+
+    A keep whose tag is a session that names an account
+    (``kept_sessions.account_of``) keeps the output in the folder of that
+    account's result instead, and never opens the store: its files are made
+    there, and its rows go in the folder's record as it ends
+    (``results.add``). One that fails takes the folder with it, but for a
+    result an earlier keep left there, which stays as it was.
     """
 
     #: The one statement that adds a row, its reader tag among its values.
@@ -819,6 +826,7 @@ class ArtifactKeep:
 
     def __init__(self, tag=None):
         self._tag = tag
+        self._in_an_account = account_of(tag) is not None
         self._outer = None
         self._hold = None
         self._files = []
@@ -831,10 +839,11 @@ class ArtifactKeep:
             self._outer, self._files, self._rows = outer, outer._files, outer._rows
             self._mark = (len(self._files), len(self._rows))
             return self
-        self._hold = connection_in_use()
+        self._hold = contextlib.nullcontext() if self._in_an_account else connection_in_use()
         self._hold.__enter__()
         try:
-            init_db()
+            if not self._in_an_account:
+                init_db()
         except BaseException as error:
             # Whatever stopped the open, the store's connection is held no
             # longer; a stop that is no error is raised again as it is.
@@ -872,11 +881,33 @@ class ArtifactKeep:
         """The file in the store's artifacts folder that keeps *art_id*,
         named after it with *suffix*, its folder made: ``(name, path)``, the
         name its row keeps and its path. The keep's caller writes it there,
-        or moves it in; it goes if the keep fails."""
-        name = _stored_artifact_rel_path(art_id, suffix)
-        path = _resolve_stored_artifact_path(name, create_parent=True)
+        or moves it in; it goes if the keep fails. In an account's result, a
+        file of its folder, which its row names by its path."""
+        if self._in_an_account:
+            path = results.make(self._tag) / f"{art_id}{suffix}"
+            name = str(path)
+        else:
+            name = _stored_artifact_rel_path(art_id, suffix)
+            path = _resolve_stored_artifact_path(name, create_parent=True)
         self._files.append(path)
         return name, path
+
+    def raster(self, art_id, name):
+        """The file the row of the raster *art_id* names, which this process
+        opened from *name*: that one. In an account's result, one of Curio's
+        own that may go before the result does gets a second name in its
+        folder (``results.raster_of_curios``)."""
+        source = results.raster_of_curios(name) if self._in_an_account else None
+        if source is None:
+            return name
+        folder = results.make(self._tag).resolve()
+        if source.is_relative_to(folder):
+            return str(results.make(self._tag) / source.relative_to(folder))
+        from utk_curio.sandbox.util.staging import _link_or_copy
+
+        second_name, path = self.file(art_id, source.suffix or ".tif")
+        _link_or_copy(source, path)
+        return second_name
 
     def json_file(self, art_id, handle):
         """Write the JSON *handle* reads into the file that keeps the dict or
@@ -910,6 +941,9 @@ class ArtifactKeep:
         """Write the keep's rows in one transaction, or none of them."""
         if not self._rows:
             return
+        if self._in_an_account:
+            results.add(self._tag, self._rows, self._files)
+            return
         con = get_connection()
         con.execute("BEGIN TRANSACTION")
         try:
@@ -936,6 +970,8 @@ class ArtifactKeep:
             taken += [str(path), spill_folder_beside(path)]
         del self._files[files:]
         del self._rows[rows:]
+        if self._in_an_account and self._outer is None:
+            results.forget_unfinished(self._tag)
         return taken
 
 
@@ -1090,7 +1126,7 @@ def save_to_duckdb(value, node_id=None, session_id=None, art_id=None):
             from utk_curio.sandbox.reads import geo_open
 
             geo_open.refuse_cut_geotiff(value)
-            keep.row(art_id, 'raster', node_id=node_id, value_str=value.name)
+            keep.row(art_id, 'raster', node_id=node_id, value_str=keep.raster(art_id, value.name))
 
         else:
             raise cannot_hand_on(value)

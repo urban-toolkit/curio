@@ -1077,8 +1077,9 @@ def artifact_sessions_store():
     deeper than the store writes it, a list or dict past its walk or a geo
     table's ``metadata`` (``codec.NESTED_TOO_DEEP_TO_WRITE``,
     ``codec.METADATA_NESTED_TOO_DEEP``), is refused with 400, in JSON that
-    says so, and nothing of it is kept."""
-    from utk_curio.common.kept_sessions import is_kept_session
+    says so, and nothing of it is kept. A page's value goes in no account, so
+    neither does a session that names one."""
+    from utk_curio.common.kept_sessions import account_of, is_kept_session
     from utk_curio.sandbox.util.codec import (
         METADATA_NESTED_TOO_DEEP, NESTED_TOO_DEEP_TO_WRITE, TableNotWritten, detect_kind,
     )
@@ -1086,7 +1087,7 @@ def artifact_sessions_store():
 
     body = request.get_json(silent=True) or {}
     session_id = body.get('sessionId')
-    if not is_kept_session(session_id):
+    if not is_kept_session(session_id) or account_of(session_id) is not None:
         abort(400, "only a kept run's sessions can be named")
     value = body.get('value')
     if not isinstance(value, dict):
