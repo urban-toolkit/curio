@@ -1,10 +1,11 @@
 """Playwright E2E: ``scripts/examples_in_browser.py``, which has Chrome run what
 the server leaves of the dataflows Curio ships once a deploy ran them.
 
-``interaction-autark`` leaves one node, an Autark node that computes on the
-GPU. The script's page runs it as Curio's own account, and whoever opens the
-dataflow then finds its result beside those of the nodes the server ran. How
-the command runs them on the server is ``test_runs/test_examples_command.py``'s.
+``interaction-autark`` leaves an Autark node that computes on the GPU, and the
+pool, the map and the plot below it. The script's page runs them as Curio's own
+account, and whoever opens the dataflow then finds the computed result beside
+those of the nodes the server ran. How the command runs them on the server is
+``test_runs/test_examples_command.py``'s.
 
 Run::
 
@@ -44,9 +45,10 @@ def test_a_page_runs_what_the_server_left_and_whoever_opens_the_dataflow_finds_i
     as_shipped = ask("GET", f"/api/projects/{row['id']}")["spec"]
 
     [(_row, run, _seconds, wrong)] = examples._ended(ask, [row])
-    assert wrong == [] and examples.left_in(run)
-    assert [step["nodeId"] for step in run["steps"] if step["status"] in examples.LEFT] == ["ia-compute"]
-    assert script.not_stored(ask, row, run) == examples.left_in(run)
+    assert wrong == []
+    left = [step for step in run["steps"] if step["status"] in examples.LEFT]
+    assert [step["nodeId"] for step in left] == ["ia-compute", "ia-pool", "ia-map", "ia-plot"]
+    assert script.not_stored(ask, row, run) == [left[0]["label"]], "only the node that computes makes a result"
 
     page.context.add_cookies([{"name": "session_token", "value": token, "url": frontend_server}])
     assert script.run_in(page, ask, row, frontend_server) == []
