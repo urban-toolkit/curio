@@ -7,7 +7,8 @@ listing says of each output one of the caller's own dataflows saved which one
 by the one it had. The search finds an output by it. It says nothing of a
 dataset another account published, before the caller adds it and after, nor of
 one an editor reads from the owner's store, nor of one copied from another
-account, whose record leaves that account's dataflow out.
+account, whose record leaves that account's dataflow out. The details say of
+such a dataset which kind of node made it, and in no dataflow.
 """
 from __future__ import annotations
 
@@ -46,6 +47,13 @@ def _said(client, token, **query) -> dict:
     listed = client.get("/api/datasets/catalog", query_string=query, headers=auth_headers(token))
     assert listed.status_code == 200, listed.get_data(as_text=True)
     return {item["id"]: item["fromDataflow"] for item in listed.get_json()["items"]}
+
+
+def _generated_by(client, token, dataset_id, **query) -> tuple[str | None, str | None]:
+    """What the details' Lineage tab says made the dataset *dataset_id*: the
+    kind of its node, and the name of the dataflow that node is in."""
+    item = client.get(f"/api/datasets/{dataset_id}", query_string=query, headers=auth_headers(token)).get_json()
+    return item["producerNodeType"], item["producerDataflowName"]
 
 
 def _asked(client, method, url, token, body=None):
@@ -113,11 +121,14 @@ def test_a_published_output_names_its_dataflow_to_nobody_but_its_owner(client, u
     published = _asked(client, "POST", "/api/datasets/publish", token, {"datasetId": output, "dataflowId": project})["id"]
 
     assert _said(client, bob)[published] is None
+    assert _generated_by(client, bob, published) == (CODE, None)
     own, _ = _saved_by(client, bob, "Bob's dataflow")
     _asked(client, "POST", f"/api/dataflows/{own}/datasets/install", bob, {"datasetId": published})
     assert _said(client, bob)[published] is None
     assert _said(client, bob, dataflowId=own, includeHub="false")[published] is None
+    assert _generated_by(client, bob, published, dataflowId=own) == (CODE, None)
     assert _said(client, token)[output] == {"id": project, "name": "West Loop review", "deleted": False}
+    assert _generated_by(client, token, output) == (CODE, "West Loop review")
 
 
 def test_an_editor_is_not_told_the_owners_other_dataflow(client, user_and_token, bob):
@@ -129,6 +140,8 @@ def test_an_editor_is_not_told_the_owners_other_dataflow(client, user_and_token,
 
     assert _said(client, token, dataflowId=shared, includeHub="false")[output]["id"] == project
     assert _said(client, bob, dataflowId=shared, includeHub="false")[output] is None
+    assert _generated_by(client, token, output, dataflowId=shared) == (CODE, "The owner's own notes")
+    assert _generated_by(client, bob, output, dataflowId=shared) == (CODE, None)
 
 
 def test_a_dataset_that_a_copy_of_a_dataflow_brings_names_none_of_the_other_accounts(client, user_and_token, bob):
@@ -151,6 +164,7 @@ def test_a_dataset_that_a_copy_of_a_dataflow_brings_names_none_of_the_other_acco
     def bob_is_told_nothing():
         assert _said(client, bob)[output] is None
         assert _said(client, bob, dataflowId=copy, includeHub="false")[output] is None
+        assert _generated_by(client, bob, output, dataflowId=copy) == (CODE, None)
         assert output not in _said(client, bob, q="own notes")
 
     bob_is_told_nothing()
