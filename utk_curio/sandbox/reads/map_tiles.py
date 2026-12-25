@@ -234,14 +234,18 @@ def _only_rasters(files) -> None:
 
 def _described(dataset, folder) -> dict:
     """The description of the raster *dataset*, one source, with its credit and
-    the ``file`` it was opened from: the path this read has it at, and its size
-    and time before any cell of it was read."""
+    the ``file`` it was opened from: the path it was staged for this read at
+    (``own_files.staged_as``), and that file's size and time before any cell of
+    it was read."""
+    from utk_curio.sandbox.util import own_files
+
     bands, dtype = _drawn_bands(dataset)
     if dataset.crs is None or dataset.transform.is_identity:
         raise RasterRefused(422, "not-placed", "it has no georeferencing, so it has no place on a map")
     sources.refuse_too_large(dataset.width, dataset.height, len(bands), dtype)
     path = _file_of(dataset)
-    seen = os.stat(path)
+    staged = own_files.staged_as(path)
+    seen = os.stat(staged)
     _sources_open(dataset)
     own = _own_levels(dataset, path, bands)
     built = sources.needs_levels(dataset.width, dataset.height, own)
@@ -253,7 +257,7 @@ def _described(dataset, folder) -> dict:
     _place(source, folder)
     if not built:
         source["range"] = _range_of(source, _coarsest_read(source), folder, raster=path)
-    file = {"path": path, "size": seen.st_size, "mtimeNs": seen.st_mtime_ns}
+    file = {"path": staged, "size": seen.st_size, "mtimeNs": seen.st_mtime_ns}
     return {"source": source, "credit": _credit_of(dataset), "file": file}
 
 

@@ -66,7 +66,7 @@ from utk_curio.sandbox.util.parsers import (
 from utk_curio.sandbox import reads as _own_reads
 from utk_curio.sandbox.reads import geo_open
 from utk_curio.sandbox.reads.geo_open import ReadInAChild
-from utk_curio.sandbox.util import envelopes
+from utk_curio.sandbox.util import envelopes, own_files
 
 
 def _saved_paths_of_read(art_id):
@@ -1649,12 +1649,14 @@ def exec():
     # Isolated mode gives each user their own work directory, so a node's
     # relative reads and writes land somewhere that persists and belongs to
     # them. The backend is the only component that knows who is logged in; it
-    # sends the storage key, not a name, and only the isolated path uses it.
+    # sends the storage key, not a name.
     user_key = request.json.get('user_key') or None
     # The other accounts whose node libraries an isolated run reads after the
     # user's own: the dataflow owner's, for a run of an editor she invited.
-    # Shaped by the isolated path (supervisor.library_keys), which alone uses it.
+    # Shaped where they are used (supervisor.library_keys).
     library_keys = request.json.get('library_keys') or None
+    # Those of all these accounts whose files a run opens, on both paths.
+    accounts_read = own_files.accounts_of(user_key, library_keys)
     # A run of the shared guest account that is a hosted guest's, as the
     # backend alone decides (exec_collections.visitors_run): the isolated path
     # runs it as the hosted guests' own system account. Only true counts, as
@@ -1753,6 +1755,7 @@ def exec():
             models=models, dataset_formats=dataset_formats, package_modules=package_modules,
             input_slots=input_slots, saved_paths=saved_paths, imports_session=imports_session,
             **output_session,
+            **({"accounts": accounts_read} if accounts_read else {}),
             **({"model_weights": model_weights} if model_weights else {}),
             **({"tiles": tiles} if tiles else {}),
         )

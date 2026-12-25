@@ -490,6 +490,7 @@ def build_exec_request(
     input_slots=None,
     model_weights=None,
     tiles=None,
+    accounts=None,
 ):
     """Assemble the request the parent hands to the zygote.
 
@@ -517,6 +518,9 @@ def build_exec_request(
     modules beside its templates (#468): ``root`` is the folder they were
     staged into, relative to ``scratch_dir``, which the child makes importable
     for the run. None for every other node.
+
+    ``accounts`` are the storage keys of the accounts whose files the run
+    opens, its own first (``util/own_files.py``).
 
     ``wall_timeout`` is enforced by the zygote, not by the parent. The zygote is
     the child's parent process, so while it holds an unreaped child the pid
@@ -550,6 +554,7 @@ def build_exec_request(
         # "calls": {call_key: [[tile id, ending or None], ...]}}}.
         "tiles": dict(tiles or {}),
         "media_dir": str(media_dir) if media_dir else None,
+        "accounts": list(accounts or []),
         "session_imports": list(session_imports or []),
         "limits": dict(limits or {}),
         "wall_timeout": wall_timeout,
@@ -560,7 +565,8 @@ def build_exec_request(
     }
 
 
-def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, limits=None, wall_timeout=None):
+def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, limits=None, wall_timeout=None,
+                       accounts=None):
     """Assemble the request of a read's child (``sandbox/reads``), which the
     zygote takes as it takes a node run's: a place at the memory budget
     *limits* names, *wall_timeout* as its deadline, *work_dir* the folder it
@@ -569,9 +575,12 @@ def build_read_request(*, kind, inputs, options, scratch_dir, work_dir=None, lim
     (the input specs above, ``{"kind": "staged-file", "file": ...}`` for a
     file staged with the files read beside it, and ``{"kind": "held-file",
     "held": ...}`` for a file the read takes open, its place among the
-    descriptors the request is sent with), and its *options*, plain JSON."""
+    descriptors the request is sent with), its *options*, plain JSON, and
+    the *accounts* whose files it opens (``util/own_files.py``)."""
     return {
-        "read": {"kind": kind, "inputs": list(inputs), "options": dict(options or {})},
+        "read": {
+            "kind": kind, "inputs": list(inputs), "options": dict(options or {}), "accounts": list(accounts or []),
+        },
         "scratch_dir": str(scratch_dir),
         "work_dir": str(work_dir) if work_dir else None,
         "limits": dict(limits or {}),

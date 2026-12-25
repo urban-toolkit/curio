@@ -551,7 +551,7 @@ def _put_back_the_environment(environment):
 def execute_code(code, file_path, node_type, data_type, launch_dir=None, session_id=None, save_dataset=True,
                  dataset_paths=None, secrets=None, collections=None, media_dir=None, models=None,
                  dataset_formats=None, package_modules=None, input_slots=None, saved_paths=None,
-                 imports_session=None, model_weights=None, tiles=None, output_session=None):
+                 imports_session=None, model_weights=None, tiles=None, output_session=None, accounts=None):
     """
     Execute user code in-process using pre-loaded library globals.
 
@@ -613,6 +613,11 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     input_slots: the wired circles, in circle order: the value on circle k is
                 the code's ``input_k`` (``util/input_names.py``).
 
+    accounts:   the accounts whose files the run opens
+                (``own_files.accounts_of``): a file its inputs, or a dataset
+                it loads, name in another account's media folder is opened in
+                that of one of these that holds it.
+
     Returns {'stdout': [str, ...], 'stderr': str, 'output': {'path': str, 'dataType': str}}
     """
     import io as _io
@@ -626,7 +631,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
     from utk_curio.sandbox.isolation.supervisor import cleanup_scratch
     from utk_curio.sandbox.reads import ReadRefused
     from utk_curio.sandbox.util.package_modules import importable
-    from utk_curio.sandbox.util import input_names, output_files
+    from utk_curio.sandbox.util import input_names, output_files, own_files
     from utk_curio.sandbox.util.codec import RasterNotWhole, TableNotWritten, detect_kind
     from utk_curio.sandbox.util.parsers import _make_id, load_artifact, save_to_duckdb
     from utk_curio.sandbox.util.staging import TilesNotStaged
@@ -696,6 +701,7 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                     output_dir=str(output_files.run_output_dir(art_id)),
                     tiles=staged_tiles,
                     tiles_base=tiles_dir,
+                    accounts=accounts,
                 )
                 # Code that still reads `arg` or `input`, or holds a chip spelled
                 # [!! input 0 !!], is told what to write instead, rather than
@@ -763,8 +769,9 @@ def execute_code(code, file_path, node_type, data_type, launch_dir=None, session
                 if missing:
                     raise RuntimeError(missing)
 
-                # Run user code.
-                output = ns['userCode'](**inputs)
+                # Run user code, its inputs' files opened in the run's own
+                # accounts where they hold them.
+                output = ns['userCode'](**own_files.owned(inputs, accounts))
                 t_code = time.perf_counter()
 
                 # Classify output (dev/120: classified, never refused by node name).

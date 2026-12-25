@@ -232,7 +232,9 @@ def execute_isolated(
     their nodes and by nobody else's. *library_keys*
     (``supervisor.library_keys``) name the other accounts whose overlays the
     run reads too, read-only, after the user's own: the dataflow owner's, for
-    a run of an editor she invited, which the backend alone decides.
+    a run of an editor she invited, which the backend alone decides. A file an
+    input names in any other account is opened in one of these, where it holds
+    it (``util/own_files.py``).
 
     *package_modules* (``{"root", "names"}``, or a list of them, #468) are
     the modules the node's package ships beside its templates, and those of
@@ -273,7 +275,7 @@ def execute_isolated(
     (``supervisor.prepare_visitors_work_dir``).
     """
     from utk_curio.sandbox.isolation import accounts
-    from utk_curio.sandbox.util import output_files, staging
+    from utk_curio.sandbox.util import output_files, own_files, staging
     from utk_curio.sandbox.util.codec import TableNotWritten
     from utk_curio.sandbox.util.parsers import _make_id, _shared_data_dir
 
@@ -375,6 +377,7 @@ def execute_isolated(
             secrets=secrets,
             input_slots=input_slots,
             tiles=staged_tiles,
+            accounts=own_files.accounts_of(user_key, library_keys),
         )
         if identity is not None:
             request["identity"] = identity

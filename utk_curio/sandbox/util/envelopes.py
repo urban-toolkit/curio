@@ -8,6 +8,7 @@ import math
 import os
 
 from utk_curio.sandbox.util.codec import _json_safe_value
+from utk_curio.sandbox.util.own_files import staged_as
 
 
 def envelope_json(data) -> str:
@@ -121,9 +122,10 @@ def _finite_walk(value):
 
 def stored_name(path, names, folder):
     """The name a read in the server gives the raster read from *path*, when
-    *path* is a file staged for it in *folder*: ``names[<that file's name>]``
+    *path* is a file staged for it in *folder*, or the copy opened in its
+    place (``own_files.own_raster``): ``names[<that file's name>]``
     (``staging.stage_input``). None for any other path."""
-    staged = os.path.basename(path)
+    staged = os.path.basename(staged_as(path))
     if staged in names and os.path.dirname(os.path.realpath(path)) == os.path.realpath(folder):
         return names[staged]
     return None
