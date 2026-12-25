@@ -985,10 +985,10 @@ class _ByKinds:
     A place is one an earlier check found when both are of one kind and of the
     same lines of the layer, those its ``line`` and ``to`` are, or are parts of
     (its *key*). One that is left is the same place whatever its kind is by
-    then, and one of a line drawn twice whatever runs beside it (:meth:`_look`).
-    The node's code takes edits up to the call's ``most`` characters, its
-    comment lines left out, each under the label its ``labels`` give the kind
-    of the fix."""
+    then, and one of an end or of a line drawn twice whatever is beside it
+    (:meth:`_look`). The node's code takes edits up to the call's ``most``
+    characters, its comment lines left out, each under the label its ``labels``
+    give the kind of the fix."""
 
     def __init__(self, layers: MapLayers, ask, lines: _Lines, network, found, mending_of, removed, editor):
         from utk_curio.sandbox.util import network_check
@@ -1012,9 +1012,11 @@ class _ByKinds:
         self._left = [[{*first._named(line_id)[0]} for line_id in entry] for entry in ask.get("left") or []]
         self._no_part: set = set()
         #: The lines no removal takes, both of each pair an entry names that the
-        #: first check found drawn twice, each with those entries; and of each
-        #: line that would go at a place that is left, the key of that place.
-        self._safe, self._goes_at = {}, {}
+        #: first check found drawn twice, each with those entries; of each line
+        #: that would go at a place that is left, the key of that place; and of
+        #: each end that is left, by its line and where it is, the key of its
+        #: place and the entries that name it.
+        self._safe, self._goes_at, self._ends = {}, {}, {}
         self._look()
         self._safe = {line: by for _key, lines, kind, by in self._left_now if kind == "duplicate" for line in lines}
         self._first, self._came_up = len(self._places), 0
@@ -1038,11 +1040,11 @@ class _ByKinds:
 
         Neither line of a pair that an entry names as drawn twice goes in this
         call, nor any part of it (*_safe*). The check names the line that would
-        go beside the longest one it runs along, which can be another once lines
-        were cut: it is left there too, by the same entry and as the same place.
-        *_stay* has the ids of the lines of each place left, by the entry, and
-        *_left_now* its key, its lines, its kind and its entries, but for a
-        part's."""
+        go beside the longest one it runs along, and an end beside the nearest,
+        which can be another once lines were cut: what is left there stays left,
+        by the same entry and as the same place. *_stay* has the ids of the
+        lines of each place left, by the entry, and *_left_now* its key, its
+        lines, its kind and its entries, but for a part's."""
         from utk_curio.sandbox.util import network_check
 
         self._places, self._stay, self._left_now, order = [], {}, [], [*MENDED_BY]
@@ -1057,6 +1059,8 @@ class _ByKinds:
             key = ("left", pair | own & set().union(*self._left[by[0]])) if by else (kind, pair)
             if kind == "duplicate" and by:
                 key = self._goes_at.setdefault(goes, key)
+            elif kind == "end" and (by or (goes, *problem["at"]) in self._ends):
+                key, by = self._ends.setdefault((goes, *problem["at"]), (key, by))
             if kind == "part":
                 by = [at for at in by if at not in self._no_part]
             elif by:
@@ -1108,7 +1112,7 @@ class _ByKinds:
                 full = written > self._ask.get("most", math.inf)
                 if full:
                     break
-                after.append((mending.lines, mending.gone, mending.gone_metres, written))
+                after.append((self._in_order(mending), mending.gone, mending.gone_metres, written))
             looked.append((len(mending.fixes), key, why))
 
         kept, cut_off = self._hold_together([lines for lines, *_ in after])
@@ -1128,6 +1132,16 @@ class _ByKinds:
         self._look()
         self._came_up += sum((Counter(key for key, *_ in self._places) - there).values())
         return kept > 0 or bool(cut_off)
+
+    def _in_order(self, mending) -> list:
+        """The lines of *mending*, in a call that leaves places as the node
+        hands them on, the parts of cut lines last. Of two lines as near, or of
+        one length, a check names the first, and the next call has to find a
+        place that is left by the lines this one names."""
+        if not self._left:
+            return mending.lines
+        last = {line_id: at for at, line_id in enumerate(mending.part_of)}
+        return sorted(mending.lines, key=lambda line: last.get(line.id, -1))
 
     def _past_the_most(self, mending, problem) -> Optional[dict]:
         """Why a line drawn twice stays: with it, the agent's removals would be

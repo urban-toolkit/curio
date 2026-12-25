@@ -2123,6 +2123,26 @@ def test_two_lines_left_as_drawn_twice_both_stay_whatever_they_run_beside_once_o
     assert {"s0", "s1"} < set(out["segment_id"])
 
 
+@pytest.mark.parametrize("lines, entry, did, numbers, row", [
+    pytest.param([[(0, 0), (100, 0)], [(100, 0), (100, 80)], [(102, -1), (140, -40)], [(30, -30), (30, 30)]],
+                 ["s2", "s0"], "split", [2, 0, 1, 1, 0, 0], ["s2", "s1"], id="once-the-one-it-was-named-by-is-cut"),
+    pytest.param([[(99, 1.5), (60, 40)], [(0, 0), (100, 0)], [(102, -1), (140, -40)]],
+                 ["s2", "s1"], "snap-end", [3, 0, 2, 1, 0, 0], ["s2", "s0"], id="once-an-earlier-line-ends-there-too"),
+])
+def test_an_end_left_beside_the_corner_of_two_lines_stays_whichever_of_them_a_check_names(
+        tmp_path, lines, entry, did, numbers, row):
+    """Both are as near, and a check names the first, the part of a cut line
+    being the last. The next call takes the place as this one says."""
+    table = _lines(*lines)
+
+    answer, settings, _out = _every(tmp_path, table, *FOUR, left=[entry])
+
+    assert ([made["kind"] for made in answer["fixes"]], _numbers(answer)) == ([did], numbers)
+    assert (answer["byKinds"]["stay"], answer["byKinds"]["leftMended"]) == ([[0, row]], [])
+    again, _settings, _out = _every(tmp_path, table, *FOUR, left=[row], editor={"settings": settings, "circles": 1})
+    assert (again["fixes"], _numbers(again), again["byKinds"]["stay"]) == ([], [1, 0, 0, 1, 0, 0], [[0, row]])
+
+
 def test_a_place_left_that_the_fix_of_another_mends_is_told_as_mended_and_not_as_left(tmp_path):
     """The short line goes, drawn twice with the one that crosses the street,
     and the end that lay on it moves onto the corner that one has there. The
