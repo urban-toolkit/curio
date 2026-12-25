@@ -191,30 +191,62 @@ def _free_port(port: int, *, raise_on_failure: bool, total_timeout: float = 10.0
         )
 
 
-def _truncate_sqlite(db_path: str, tables: tuple) -> None:
-    """Delete all rows from *tables* in the sqlite file at *db_path*.
+def _curios_id(conn) -> int | None:
+    """The id of Curio's own account in the sqlite file *conn* opened, by its
+    marker (``users/repositories.curio_account``), or None with none."""
+    from utk_curio.backend.app.users.models import CURIO_TYPE
+
+    try:
+        found = conn.execute(
+            'SELECT id FROM "user" WHERE type = ? AND password_hash IS NULL AND NOT is_guest ORDER BY id', (CURIO_TYPE,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        # Table doesn't exist yet, or holds no account.
+        return None
+    return found[0] if found else None
+
+
+def _truncate_sqlite(db_path: str, tables: tuple) -> int | None:
+    """Delete all rows from *tables* in the sqlite file at *db_path*, but for
+    Curio's own account and the dataflows it ships, which the stack's start
+    made and ``/api/testing/reset-db`` leaves in place too; that account's id,
+    or None with none.
 
     Silently skips a missing file or a missing table so the fixture stays
     resilient to partially-bootstrapped DBs.
     """
+    from utk_curio.backend.app.projects.seed import shipped_sources
+
     if not os.path.isfile(db_path):
-        return
+        return None
     conn = sqlite3.connect(db_path)
     try:
         conn.execute("PRAGMA foreign_keys = OFF")
+        curios = _curios_id(conn)
+        stays = {}
+        if curios is not None:
+            ids = sorted(shipped_sources())
+            stays = {
+                "user": ("id = ?", (curios,)),
+                # A stand-in a test gave it goes.
+                "project": (f"user_id = ? AND id IN ({', '.join('?' * len(ids))})", (curios, *ids)),
+            }
         for table in tables:
+            which, values = stays.get(table, ("0", ()))
             try:
-                conn.execute(f'DELETE FROM "{table}"')
+                conn.execute(f'DELETE FROM "{table}" WHERE NOT ({which})', values)
             except sqlite3.OperationalError:
                 # Table doesn't exist yet (e.g. fresh session, pre-migration)
                 continue
         conn.commit()
+        return curios
     finally:
         conn.close()
 
 
-def _clear_test_stores() -> None:
-    """Delete the per-user files the truncate above would otherwise orphan.
+def _clear_test_stores(keep: int | None) -> None:
+    """Delete the per-user files the truncate above would otherwise orphan,
+    but those of the account *keep*, whose row it left.
 
     The same call ``/api/testing/reset-db`` makes; it refuses any root that is
     not ``.curio/test/``. Best-effort: a store that cannot be removed must not
@@ -223,7 +255,7 @@ def _clear_test_stores() -> None:
     try:
         from utk_curio.backend.app.common.user_storage import clear_test_stores
 
-        clear_test_stores()
+        clear_test_stores(keep=str(keep) if keep is not None else None)
     except Exception as exc:  # pragma: no cover - diagnostics only
         print(f"[fixtures] could not clear test user stores: {exc}")
 
@@ -616,13 +648,13 @@ def _clean_db(request, test_db_paths) -> None:
     if env_flags.flag("CURIO_E2E_USE_EXISTING"):
         _reset_db_via_http(_e2e_backend_base_url())
     else:
-        _truncate_sqlite(test_db_paths["sqla"], _SQLA_MUTABLE_TABLES)
+        curios = _truncate_sqlite(test_db_paths["sqla"], _SQLA_MUTABLE_TABLES)
         # The same clear ``/api/testing/reset-db`` does above, and for the same
         # reason: truncating ``user`` frees ids that SQLite reissues from 1, so
         # a store left on disk is handed to the next account a test creates
         # (#308). Done on the files rather than over HTTP because this fixture
         # also runs before the stack is up.
-        _clear_test_stores()
+        _clear_test_stores(curios)
 
 
 @pytest.fixture(scope="session")
