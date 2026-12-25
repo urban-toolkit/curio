@@ -1256,8 +1256,8 @@ def artifacts_readable():
     under; the answer lists the ids one of them may read
     (``parsers.readable_artifacts``). The backend asks before it reads or
     installs an output a request names, and, for a reader with no sign-in,
-    an output its account vouches for. A kept run's session reads what every
-    kept run made, so it reads only the ids it is named for."""
+    an output its account vouches for. A kept run's session could read what
+    every kept run made in the store, so it reads only the ids it is named for."""
     from utk_curio.common.kept_sessions import is_kept_session
     from utk_curio.sandbox.util.parsers import readable_artifacts
 

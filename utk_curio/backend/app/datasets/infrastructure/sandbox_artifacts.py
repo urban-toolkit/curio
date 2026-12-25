@@ -193,8 +193,8 @@ def readable(reads: dict, sessions=()) -> set[str]:
     is not among them, though a read under none reads any row. One read under
     a list reads a row that carries no session, so an empty list reads only
     such a row. Nor is an id with no row, nor any the sandbox does not answer
-    for. A kept run's session goes only in a read's own list: it reads what
-    every kept run made."""
+    for. A kept run's session goes only in a read's own list: one that names no
+    account reads what every kept run made that is in the store."""
     asked: dict = {}
     for art_id, own in reads.items():
         if isinstance(own, str):
@@ -299,8 +299,8 @@ def made_by_a_kept_run(art_id: str) -> bool:
     """Whether the store's artifact *art_id* was made by a kept run, any
     dataflow's and any maker's (``common/kept_sessions.py``). True as well
     when the sandbox cannot say: a caller deciding whether a name may reach
-    a kept session, which reads every kept run's artifacts, takes an unknown
-    for one."""
+    a kept session takes an unknown for one. What is in an account's result is
+    none of the store's."""
     if not art_id:
         return False
     from utk_curio.common.kept_sessions import is_kept_session

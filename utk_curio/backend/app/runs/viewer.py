@@ -955,8 +955,8 @@ def _tab_result_problem(value, handed_on: Callable[[str], bool]) -> Optional[str
     """What is wrong with a page's result of a browser step, or None: it is
     one layer or several, as an Autark node hands its layers on, each the
     layer itself. A layer named by an output's id is refused: the steps below
-    read the result in a kept session, which reads what any kept run made,
-    and the sandbox reads each output such a result names
+    read the result in a kept session, which reads what any dashboard's run
+    made, and the sandbox reads each output such a result names
     (``worker._expand_outputs_wrapper``). So is a Python node's raster, which
     a layer holds by its name (``stored_inputs.python_rasters``), but one that
     is the layer itself (``stored_inputs.raster_place``) and that *handed_on*

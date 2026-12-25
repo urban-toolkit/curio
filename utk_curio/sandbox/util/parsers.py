@@ -1165,8 +1165,8 @@ def readable_artifacts(reads, sessions=()) -> list:
     none reads any row. One read under a list reads a row that carries no
     session whatever the list holds, so an empty list reads only such a row.
     An id with no row is never among them. A kept run's session among
-    *sessions* reads nothing: it would read what every kept run made, so it
-    reads only the ids it is named for."""
+    *sessions* reads nothing: it could read what every kept run made in the
+    store, so it reads only the ids it is named for."""
     shared = [session for session in sessions or () if session and not is_kept_session(session)]
     asked, found = {}, []
     for art_id, own in reads.items():

@@ -370,8 +370,8 @@ def _foreign_wrapped(dataflow_id: str | None, wrapped: list[str] | None, saved_i
     a saved output of the dataflow nor held by any output kept on
     *dataflow_id* (``kept.project_entry``), the dataflow the step keeps on: a
     hosted guest's own copy on that guest's dashboard (``NodeRun.kept_on``).
-    Such a session reads what any kept run made,
-    and has no other session to run in. A wrapper the sandbox could not
+    Such a session reads what any other like it made, another dashboard's
+    step, and has no other session to run in. A wrapper the sandbox could not
     describe (*wrapped* None) is not held against the step: the dataflow's
     owner wrote the code, and cannot make the sandbox leave a question
     unanswered."""

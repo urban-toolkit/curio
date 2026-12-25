@@ -740,8 +740,9 @@ def readable_by_account(user_id, names) -> set:
     it. Each is read under every sign-in of the account
     (:func:`account_sign_ins`) and, when the runs of a dataflow the account
     owns or edits kept it, under the kept session that made it, for that
-    artifact alone (:func:`read_session`), since a kept run's session reads
-    what every kept run made. A row that carries no session is read, as every
+    artifact alone (:func:`read_session`), since a kept run's session that
+    names no account reads what every kept run made that is in the sandbox's
+    store. A row that carries no session is read, as every
     session reads one. One another account made elsewhere is not among them,
     nor one nothing vouches for."""
     from utk_curio.backend.app.datasets.infrastructure import sandbox_artifacts
