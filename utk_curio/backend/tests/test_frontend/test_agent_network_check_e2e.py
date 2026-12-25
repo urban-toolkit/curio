@@ -19,7 +19,13 @@ hand on. Her chat shows the check's card, a row for each of the five kinds, and
 the maps of both tabs light the ten lines and no other, over the badge that says
 whose selection it is.
 
-It fails without a WebGPU adapter, so it runs on test-gpu (runner_split.py).
+In a second dataflow the lines are roads: an Autark node loads them from an
+extract of OpenStreetMap that comes with Curio, and another draws them. South
+Racine Avenue crosses the Eisenhower Expressway there, on a bridge. Autark hands
+on each road's tags, so the check counts no crossing at the four places where
+their lines cross, and says so.
+
+Both fail without a WebGPU adapter, so they run on test-gpu (runner_split.py).
 """
 
 from __future__ import annotations
@@ -30,7 +36,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from .test_agent_view_select_e2e import EDITOR_NAME, OWNER_NAME, Dataflow, badge_of
+from .test_agent_view_select_e2e import EDITOR_NAME, OWNER_NAME, Dataflow, _edge, _node, badge_of
 from .test_map_edits_e2e import EDIT_TYPE, MAP_TYPE, NOTE, RUN_MS, _assert_framed, _wait_for_lit
 from .test_map_network_tools_e2e import _at
 from .utils import captured_agent_prompts, require_webgpu, run_all_and_wait, save_node_closeup
@@ -93,6 +99,22 @@ MAP_SPEC = json.dumps({"map": {"layerRefs": [
     {"dataRef": "[!! input_0:input_0 !!]", "title": "Sidewalks", "isPick": True, "selectFields": [KEY]},
 ]}}, indent=2)
 
+#: The second dataflow: the node that loads the roads of a box of the West Loop, and the map of them.
+ROADS, ROAD_MAP = "check-roads", "check-road-map"
+ROADS_SPEC = json.dumps({"data": [{
+    "type": "osm", "pbfFileUrl": "docs/examples/data/west_loop.osm.pbf",
+    "queryArea": {"bbox": [-87.6593, 41.8746, -87.6548, 41.8836]},
+    "outputTableName": "table_osm", "autoLoadLayers": {"layers": ["roads"]},
+}]}, indent=2)
+ROAD_MAP_SPEC = json.dumps({"map": {"layerRefs": [
+    {"dataRef": "[!! input_0:table_osm_roads !!]", "title": "Roads", "isPick": True, "selectFields": ["osm_id"]},
+]}}, indent=2)
+#: The card's rows for the roads, and what each counts.
+ROAD_ROWS = {
+    "Ends that stop short": 0, "Crossings with no shared corner": 0, "Ends on a line with no corner there": 0,
+    "Lines drawn twice": 1, "Parts cut off from the rest": 8,
+}
+
 
 def _spec() -> dict:
     """The loader feeding the Map Editor, which feeds the map, the two linked."""
@@ -118,6 +140,15 @@ def _spec() -> dict:
             {"id": f"i-{EDIT}-{MAP}", "type": "Interaction", "source": EDIT, "target": MAP,
              "sourceHandle": "in/out", "targetHandle": "in/out"},
         ],
+    }}
+
+
+def _roads_spec() -> dict:
+    """The Autark node that loads the roads, feeding the map of them."""
+    return {"dataflow": {
+        "name": "The Network Fixer checks roads", "task": "", "description": "", "packages": [], "datasets": [],
+        "nodes": [_node(ROADS, MAP_TYPE, 0, 0, ROADS_SPEC), _node(ROAD_MAP, MAP_TYPE, 700, 0, ROAD_MAP_SPEC)],
+        "edges": [_edge(ROADS, ROAD_MAP)],
     }}
 
 
@@ -201,3 +232,33 @@ def test_the_network_fixer_checks_a_network_and_every_tabs_map_lights_its_lines(
     panel.get_by_role("button", name="Close chat").click()
     expect(panel).to_be_hidden(timeout=10000)
     save_node_closeup(ana, FRAMES, MAP, test_name="lit-lines", still=True, sweep_toasts=True)
+
+
+def test_a_street_on_a_bridge_does_not_cross_the_expressway_below_it_in_the_roads_autark_loads(dataflow):
+    ana = dataflow.person(dataflow.owner, OWNER_NAME, spec=_roads_spec())
+    dataflow.attach_agent()
+    dataflow.open(ana, "owner", (ROADS, ROAD_MAP))
+    require_webgpu(ana)
+    run_all_and_wait(ana, timeout_ms=RUN_MS)
+    _assert_framed(ana, ROAD_MAP)
+
+    panel = dataflow.ask(ana, "Check the roads.", _call("network.check", {"nodeId": ROAD_MAP}),
+                         "One road is drawn twice, and eight parts are cut off at the edge of the data.")
+
+    # Her card counts no crossing.
+    check = panel.locator("[data-curio-network-check]")
+    expect(check).to_be_visible(timeout=90000)
+    expect(check).to_contain_text("Network check: 9 problems in 13 lines")
+    for row, count in ROAD_ROWS.items():
+        expect(check.get_by_role("listitem").filter(has_text=row)).to_have_text(re.compile(rf"\D{count}$"))
+
+    # The model read the roads by the name and the id Autark gives them, and what their tags set aside.
+    answer = _answer_read(dataflow)
+    assert {key: answer[key] for key in ("nodeId", "layer", "key", "selects")} == {
+        "nodeId": ROAD_MAP, "layer": "table_osm_roads", "key": "osm_id", "selects": "osm_id"}
+    assert answer["summary"] == (
+        "At a tolerance of 3 m, the check found 9 problems in 13 of the 179 lines (lines drawn twice: 1, parts cut off from "
+        "the rest: 8). Not counted, since the two lines are on different levels, such as a bridge over a street, by their "
+        "layer, bridge, tunnel: crossings: 4, ends: 0, lines beside each other: 0. Parts cut off from the rest that reach "
+        "the edge of the data, where the network may go on outside it: 8 of 8. Ends near no other line, not at the "
+        "network's edge: 35. Checked on the dataflow's last results.")
