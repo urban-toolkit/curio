@@ -337,6 +337,8 @@ async function runs(start: () => void) {
   await flush();
 }
 
+/** What the canvas holds of a node. */
+const dataOf = (id: string): any => api.nodes.find((each) => each.id === id)!.data;
 const nodeOf = (id: string) => screen.getByTestId(`node-${id}`);
 const header = (id: string) => screen.getByTestId(`header-${id}`);
 const play = (id: string) => header(id).querySelector("svg.fa-circle-play");
@@ -508,8 +510,10 @@ describe("a node of the owner's package, for someone with only the dataflow's li
       await runs(() => api.runAllNodes());
 
       expect(textOf(header("own"))).toBe(then);
-      expect(api.nodes.find(({ id }) => id === "own")!.data.output.content).toBe(stored ? `Saved to file: ${stored}` : "");
-      expect(asked("after")).toHaveLength(ranBelow);
+      expect(dataOf("own").output.content).toBe(stored ? `Saved to file: ${stored}` : "");
+      // The node below is reached, and asks for its result once it has one to read.
+      expect(dataOf("after").triggerExec ?? 0).toBe(ranBelow);
+      expect(asked("after")).toHaveLength(stored ? 1 : 0);
     });
   });
 
@@ -527,7 +531,7 @@ describe("a node of the owner's package, for someone with only the dataflow's li
 
     expect(words("own")).toBeNull();
     expect(textOf(header("own"))).toBe("");
-    expect(asked("after")).toHaveLength(1);
+    expect(dataOf("after").triggerExec).toBe(1);
     expect(mockInvokeBackend).not.toHaveBeenCalled();
   });
 });
