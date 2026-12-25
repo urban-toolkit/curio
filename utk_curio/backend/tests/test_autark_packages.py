@@ -1,7 +1,7 @@
 """Curio takes every Autark package from npm, each at one exact release, but
-autk-db and autk-map, which it takes from the tarballs in
-``utk_curio/frontend/urban-workflows/vendor/autark/`` (whose README says how
-each was packed) until Autark releases their changes.
+autk-db, autk-map, autk-plot and autk-grammar, which it takes from the tarballs
+in ``utk_curio/frontend/urban-workflows/vendor/autark/`` (whose README says how
+each was packed) until their releases hold their changes.
 
 The frontend's tree takes autk-grammar, autk-compute, autk-core, autk-db,
 autk-map and autk-plot; the repo root's tree, which the sandbox's Node and the
@@ -11,16 +11,29 @@ Autark packages autk-grammar depends on. Each tree's lockfile holds one copy
 of each, from the registry, but those the tree vendors, each from its tarball.
 Both trees vendor autk-db 5.0.0-curio.1, release 5.0.0 with
 urban-toolkit/autark#161 (``destroy()`` ends a database's DuckDB-Wasm worker at
-once), which autk-grammar's data adapter uses too. The frontend's vendors
-autk-map 5.0.0-curio.3 as well, release 5.0.0 with urban-toolkit/autark#162 (a
-map's tiles can be selected), urban-toolkit/autark#163 (a tile's address can
-name the tile by its edges, ``{bbox-epsg-3857}``) and
-urban-toolkit/autark#174 (a raster is colored once, as it is drawn, each of its
-distinct values once), which autk-grammar's map adapter uses too; the repo
-root's draws no map, and holds the 5.0.0 from npm that autk-grammar depends on.
-An npm override in each tree gives autk-grammar the copy the tree vendors. No
-package.json installs another package from a file or overrides another Autark
-package, and the frontend keeps no other Autark package of its own.
+once), which autk-grammar's data adapter uses too. The frontend's vendors three
+more:
+
+- autk-map 5.0.0-curio.4, release 5.0.0 with urban-toolkit/autark#162 (a map's
+  tiles can be selected), urban-toolkit/autark#163 (a tile's address can name
+  the tile by its edges, ``{bbox-epsg-3857}``), urban-toolkit/autark#174 (a
+  raster is colored once, as it is drawn, each of its distinct values once) and
+  urban-toolkit/autark#175 (the map draws its arrows itself, thin lines stay
+  whole on terrain, the ground shows through a lit area, and ``idle`` waits for
+  the last map tiles to be drawn);
+- autk-plot 5.0.0-curio.1, release 5.0.0 with autk-plot's changes of
+  urban-toolkit/autark#175 (axis titles in their place at any scale of the
+  page, and brushes on parallel coordinates that take what they cover);
+- autk-grammar 5.7.5-curio.1, release 5.7.5 with urban-toolkit/autk-grammar#55
+  (a density plot of groups titles its axes by its numbers and their density),
+  whose maps and plots use that autk-map and that autk-plot.
+
+The repo root's tree draws no map and no plot: it takes autk-grammar 5.7.5 from
+npm, and holds the 5.0.0 of autk-map and autk-plot from npm that autk-grammar
+depends on. An npm override in each tree gives autk-grammar the copies the tree
+vendors. No package.json installs another package from a file or overrides
+another Autark package, and the frontend keeps no other Autark package of its
+own.
 
 The Autark packages, all but autk-grammar, which is released on its own, are
 one release, 5.0.0, and 4.1.0 or later: from 4.1.0 on, autk-map draws a
@@ -89,17 +102,21 @@ GRAMMAR = "autk-grammar"
 #: The one release of every Autark package but autk-grammar, in both trees.
 AUTARK_VERSION = "5.0.0"
 
-#: The one release of autk-grammar, in both trees: it drives autk-map and
-#: autk-db by their Autark 5 names, takes ``AUTARK_VERSION`` through
-#: its range (``^5.0.0``), and its maps' ``showUi`` takes an object.
+#: The one release of autk-grammar, in both trees, the frontend's a build of it
+#: with one change (``VENDORED``): it drives autk-map and autk-db by their
+#: Autark 5 names, takes ``AUTARK_VERSION`` through its range (``^5.0.0``), and
+#: its maps' ``showUi`` takes an object.
 GRAMMAR_VERSION = "5.7.5"
 
-#: The Autark packages Curio vendors until Autark releases their changes:
-#: autk-db 5.0.0-curio.1, release 5.0.0 with urban-toolkit/autark#161, and
-#: autk-map 5.0.0-curio.3, release 5.0.0 with urban-toolkit/autark#162,
-#: urban-toolkit/autark#163 and urban-toolkit/autark#174. For each its tarball
-#: in ``VENDOR``, its version, its npm integrity, and the dependencies of its
-#: 5.0.0 on npm, which it keeps.
+#: The Autark packages Curio vendors until their releases hold their changes:
+#: autk-db 5.0.0-curio.1, release 5.0.0 with urban-toolkit/autark#161; autk-map
+#: 5.0.0-curio.4, release 5.0.0 with urban-toolkit/autark#162,
+#: urban-toolkit/autark#163, urban-toolkit/autark#174 and
+#: urban-toolkit/autark#175; autk-plot 5.0.0-curio.1, release 5.0.0 with
+#: autk-plot's changes of urban-toolkit/autark#175; and autk-grammar
+#: 5.7.5-curio.1, release 5.7.5 with urban-toolkit/autk-grammar#55. For each its
+#: tarball in ``VENDOR``, its version, its npm integrity, and the dependencies
+#: of its release on npm, which it keeps.
 VENDORED = {
     "autk-db": {
         "tarball": "urban-toolkit-autk-db-5.0.0-curio.1.tgz",
@@ -117,9 +134,9 @@ VENDORED = {
         },
     },
     "autk-map": {
-        "tarball": "urban-toolkit-autk-map-5.0.0-curio.3.tgz",
-        "version": "5.0.0-curio.3",
-        "integrity": "sha512-lgnxWq1u51yzBBKY0Qlo2ShkpCmowfkoL4ebrsBt2tWWaE5HlmB+0zlJIEX92OhWWt+PUOB0JbufOivB241RZA==",
+        "tarball": "urban-toolkit-autk-map-5.0.0-curio.4.tgz",
+        "version": "5.0.0-curio.4",
+        "integrity": "sha512-UjX8jEwpTW1H75llWmGfOTJokwe4NbYuWPIewYkIEPTBHlQtiR9z3OyVBMy2XVHvHF+GdO2lOnhun7pKCaVjbA==",
         "dependencies": {
             "@kninnug/constrainautor": "^4.1.0",
             "@types/geojson": "^7946.0.16",
@@ -127,11 +144,36 @@ VENDORED = {
             "d3": "^7.9.0",
         },
     },
+    "autk-plot": {
+        "tarball": "urban-toolkit-autk-plot-5.0.0-curio.1.tgz",
+        "version": "5.0.0-curio.1",
+        "integrity": "sha512-LL4nWIDHwHPVnxVKtiDj0NIclSG7ATN0vqLUGExmUJyHay6k4BpyEYJvQg1arEh5KSljiEL3hNmL6kjGXoFAyQ==",
+        "dependencies": {
+            "@types/d3": "^7.4.3",
+            "@types/geojson": "^7946.0.16",
+            "@urban-toolkit/autk-core": "5.0.0",
+            "d3": "^7.9.0",
+        },
+    },
+    "autk-grammar": {
+        "tarball": "urban-toolkit-autk-grammar-5.7.5-curio.1.tgz",
+        "version": "5.7.5-curio.1",
+        "integrity": "sha512-qo8nY5Cu3UIkgZ71wzpafdUxIAueaMQi33cvVs9M44koeK4pR/RM+WMqKYAE0diqT5Bp6DfbNRBycSjaQfVyGw==",
+        "dependencies": {
+            "@types/geojson": "^7946.0.16",
+            "@urban-toolkit/autk-compute": "^5.0.0",
+            "@urban-toolkit/autk-core": "^5.0.0",
+            "@urban-toolkit/autk-db": "^5.0.0",
+            "@urban-toolkit/autk-map": "^5.0.0",
+            "@urban-toolkit/autk-plot": "^5.0.0",
+        },
+    },
 }
 
-#: The vendored packages each tree installs. The repo root's draws no map.
+#: The vendored packages each tree installs. The repo root's draws no map and
+#: no plot, and of autk-grammar it reads the data entry alone.
 VENDORED_IN = {
-    "frontend": ("autk-db", "autk-map"),
+    "frontend": ("autk-db", "autk-grammar", "autk-map", "autk-plot"),
     "repo root": ("autk-db",),
 }
 
@@ -241,6 +283,21 @@ def _release(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("-")[0].split("."))
 
 
+def _grammar_in(tree: str) -> tuple[str, str]:
+    """The autk-grammar *tree*'s package.json takes and the one its lockfile
+    takes, each by its release: the tarball a tree vendors, and its version,
+    stand for the release they are a build of. Any other reads as written."""
+    root, _packages = TREES[tree]
+    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
+    entries = _read(root / "package-lock.json")["packages"]
+    version = entries.get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    if GRAMMAR not in VENDORED_IN[tree]:
+        return spec, version
+    build = VENDORED[GRAMMAR]["version"]
+    release = build.split("-")[0]
+    return release if spec == _spec(tree, GRAMMAR) else spec, release if version == build else version
+
+
 def _autark_copies(entries: dict) -> dict[str, list[str]]:
     """Each Autark package a lockfile's *entries* hold, with the path of each
     copy, wherever npm put it: an entry is a package's copy when its path ends
@@ -281,10 +338,11 @@ def test_nothing_but_the_vendored_packages_installs_from_a_file_or_overrides_an_
     """npm installs every package of each tree from the registry but those the
     tree vendors: no package.json names another ``file:`` spec, none overrides
     another Autark package, and the override of each gives autk-grammar the
-    copy the tree names. No lockfile entry is a link, and none but theirs is a
-    file."""
+    copy the tree names. autk-grammar's own takes none, since no package depends
+    on it. No lockfile entry is a link, and none but theirs is a file."""
     root, _packages = TREES[tree]
     vendored = sorted(f"@urban-toolkit/{name}" for name in VENDORED_IN[tree])
+    given = [name for name in vendored if name != f"@urban-toolkit/{GRAMMAR}"]
     manifest = _read(root / "package.json")
     from_files = {
         name: spec
@@ -298,8 +356,8 @@ def test_nothing_but_the_vendored_packages_installs_from_a_file_or_overrides_an_
     overridden = sorted(
         name for name in _override_keys(manifest.get("overrides")) if name.startswith("@urban-toolkit/")
     )
-    assert overridden == vendored, f"the {tree} package.json overrides {overridden}, not {vendored}"
-    for name in vendored:
+    assert overridden == given, f"the {tree} package.json overrides {overridden}, not {given}"
+    for name in given:
         assert manifest["overrides"][name] == f"${name}", (
             f"the {tree} package.json overrides {name} with {manifest['overrides'][name]!r}, not the copy it names"
         )
@@ -351,7 +409,8 @@ def test_the_lockfile_takes_one_copy_of_each_from_the_registry_but_those_it_vend
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_the_autark_packages_are_one_release_whose_maps_draw_on_demand(tree):
     """Every Autark package but autk-grammar is one release, each vendored one
-    that release with changes of its own."""
+    that release with changes of its own, as the vendored autk-grammar is its
+    own release."""
     root, _packages = TREES[tree]
     entries = _read(root / "package-lock.json")["packages"]
     versions = {
@@ -361,7 +420,10 @@ def test_the_autark_packages_are_one_release_whose_maps_draw_on_demand(tree):
         for path in paths
     }
     assert versions, f"the {tree} lockfile holds no Autark package but autk-grammar"
+    assert VENDORED[GRAMMAR]["version"].split("-")[0] == GRAMMAR_VERSION
     for name in VENDORED_IN[tree]:
+        if name == GRAMMAR:
+            continue
         path, version = f"node_modules/@urban-toolkit/{name}", VENDORED[name]["version"]
         assert versions.get(path) == version, f"the {tree} lockfile has {name} {versions.get(path)}, not {version}"
         versions[path] = version.split("-")[0]
@@ -407,9 +469,7 @@ def test_the_grammar_loads_the_sources_and_draws_the_plot_keys_curio_uses(tree):
     """Both trees take autk-grammar 5.2.0 or later: the frontend's loader and
     plots, and the sandbox's loader of a run on the server, which imports its
     data entry."""
-    root, _packages = TREES[tree]
-    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
-    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    spec, version = _grammar_in(tree)
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_SOURCES_AND_PLOTS_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, which does not load sql, update and drop sources or "
@@ -424,9 +484,7 @@ def test_the_grammar_draws_the_map_keys_and_runs_the_camera_and_compute_keys_cur
     """Both trees take autk-grammar 5.4.0 or later: its map, camera and compute
     keys, which a node's run draws and its agents write, and the sandbox's
     loader, which imports its data entry, of the same release."""
-    root, _packages = TREES[tree]
-    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
-    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    spec, version = _grammar_in(tree)
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_MAPS_CAMERA_AND_COMPUTE_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, which does not draw a map's terrain, its picked and hidden "
@@ -442,9 +500,7 @@ def test_the_grammar_keeps_pass_results_and_runs_sources_after_compute(tree):
     result in autk-db and runs its sources after compute, and both loaders, the
     sandbox's of the same release, load a section's sources after compute after
     the others, through its ``dataPhases``."""
-    root, _packages = TREES[tree]
-    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
-    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    spec, version = _grammar_in(tree)
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_WRITE_BACK_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, which does not keep a pass's result in autk-db "
@@ -462,9 +518,7 @@ def test_the_grammar_packs_every_polygon_of_a_building_part(tree):
     ``ring``, ``geometry.coordinates.0``). Their roads are bound by the
     geometry itself (``seg: "geometry"``), which autk-compute reads line by
     line, so the ring alone needs 5.6.0."""
-    root, _packages = TREES[tree]
-    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
-    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    spec, version = _grammar_in(tree)
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_EVERY_POLYGON_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, whose batched passes pack a building part of several "
@@ -479,8 +533,7 @@ def test_the_grammar_gives_the_host_calls_curio_makes():
     a compute step runs a document's steps on its own database
     (``createComputeSteps``), and the e2e tests read what a run handed each map
     layer (``mapLayer``'s ``collection``)."""
-    spec = _read(FRONTEND / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
-    version = _read(FRONTEND / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    spec, version = _grammar_in("frontend")
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_HOST_CALLS_RELEASE, (
             f"the frontend {what} takes autk-grammar {held!r}, which takes no adapters of a host's own "
@@ -496,9 +549,7 @@ def test_the_grammar_draws_true_color_and_reads_a_zoom_as_a_web_maps(tree):
     node's map draws a raster's three bands in true color (``rgbBands``) and
     stands its eye where a web map's zoom level puts it, and an ``osm`` source
     reads its tag sets from an extract too."""
-    root, _packages = TREES[tree]
-    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
-    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    spec, version = _grammar_in(tree)
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_TRUE_COLOR_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, which draws no raster in true color (rgbBands), reads "
@@ -513,9 +564,7 @@ def test_the_grammar_takes_the_keys_people_select_a_basemaps_tiles_by(tree):
     """Both trees take autk-grammar 5.7.5 or later, the same release: a node's
     basemap says that people select its tiles (``isPick``), which are selected
     as the map is drawn (``pickedComps``), and their zoom (``pickZoom``)."""
-    root, _packages = TREES[tree]
-    spec = _read(root / "package.json")["dependencies"].get(f"@urban-toolkit/{GRAMMAR}", "")
-    version = _read(root / "package-lock.json")["packages"].get(f"node_modules/@urban-toolkit/{GRAMMAR}", {}).get("version", "")
+    spec, version = _grammar_in(tree)
     for what, held in (("package.json", spec), ("lockfile", version)):
         assert re.fullmatch(r"\d+\.\d+\.\d+", held) and _release(held) >= GRAMMAR_TILE_PICKS_RELEASE, (
             f"the {tree} {what} takes autk-grammar {held!r}, whose basemaps take no isPick, pickedComps or pickZoom: "
@@ -570,11 +619,11 @@ def test_a_vendored_tarball_is_the_package_and_integrity_the_lockfiles_name(name
 
 
 @pytest.mark.parametrize("name", sorted(VENDORED))
-def test_a_vendored_package_keeps_the_dependencies_of_its_5_0_0(name):
-    """A vendored package is its release 5.0.0 with changes of its code alone,
-    so it depends on what 5.0.0 depends on, autk-db on the same DuckDB-Wasm,
-    and each tree's lockfile installs those, for the repo root's autk-map as
-    npm's own 5.0.0 names them."""
+def test_a_vendored_package_keeps_the_dependencies_of_its_release(name):
+    """A vendored package is its release with changes of its code alone, so it
+    depends on what that release depends on, autk-db on the same DuckDB-Wasm,
+    and each tree's lockfile installs those, for the repo root's autk-map,
+    autk-plot and autk-grammar as npm's own releases name them."""
     dependencies = VENDORED[name]["dependencies"]
     assert _manifest_in(VENDOR / VENDORED[name]["tarball"])["dependencies"] == dependencies
     for tree, (root, _packages) in TREES.items():

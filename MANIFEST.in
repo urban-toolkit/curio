@@ -73,8 +73,9 @@ prune utk_curio/sandbox/tests
 # carries, the constants the frontend shares with the backend
 # (utk_curio/common/shared_constants.py), and the autk-db tarball the
 # repository's package.json installs the sandbox's Node.js packages from
-# (vendor/autark/README.md). Not its source, nor the tarball the page alone is
-# built with, autk-map's: a pip install never builds the page.
+# (vendor/autark/README.md). Not its source, nor the tarballs the page alone is
+# built with, autk-map's, autk-plot's and autk-grammar's: a pip install never
+# builds the page.
 recursive-include utk_curio/frontend/urban-workflows/dist *
 include utk_curio/frontend/urban-workflows/src/assets/fonts/*-OFL.txt
 recursive-include utk_curio/frontend/urban-workflows/src/contracts *
