@@ -42,10 +42,16 @@ from utk_curio.backend.tests.test_runs.test_run_all_reuses_kept import (  # noqa
     CHAIN,
     REPO,
     TREES,
+    _a_collection,
+    _a_dataset,
+    _a_javascript_node,
+    _a_layer_group,
+    _an_autark_load,
     _chain,
     _folders,
     _install_a_package,
     _kept,
+    _listed,
     _made_at,
     _node,
     _open,
@@ -112,13 +118,6 @@ def _import(client, token, name: str) -> str:
 
 def _loading(dataset_id: str) -> str:
     return f'# node load\nreturn curio_load_data("{dataset_id}")'
-
-
-def _list(client, token, project_id, dataset_id):
-    """Add to project."""
-    added = client.post(f"/api/dataflows/{project_id}/datasets/install",
-                        data=json.dumps({"datasetId": dataset_id}), headers=auth_headers(token))
-    assert added.status_code == 200, added.get_data(as_text=True)
 
 
 def _ref(dataset_id: str) -> dict:
@@ -248,6 +247,48 @@ def test_a_result_is_used_though_what_made_it_stayed_with_its_owner(client, peop
     assert sandbox.sent() == ran
 
 
+@COPIES
+@pytest.mark.parametrize("make", [_a_dataset, _a_layer_group, _a_collection, _a_javascript_node, _an_autark_load],
+                         ids=["dataset", "layer-group", "collection", "javascript", "autark-load"])
+def test_every_kind_of_step_uses_its_result_in_a_copy(client, people, sandbox, tmp_path, monkeypatch, make, by):
+    """Each kind whose key is built from something else than its code and its
+    inputs: what a copy records it under is what the copy's run looks up."""
+    alice = people.tokens["alice"]
+    node, dataset_id = make(client, alice, tmp_path, monkeypatch)
+    project_id = _create(client, alice, [node])
+    if dataset_id:
+        _listed(client, alice, project_id, dataset_id)
+    made = _outputs(_run(client, alice, project_id))
+
+    copy_id = _copy(client, people, project_id, by)
+
+    assert _opens(client, people.tokens[by], copy_id) == (made, [])
+    assert _outputs(_run(client, people.tokens[by], copy_id)) == made
+    assert len(sandbox.sent()) == 1, "the copy's Run All computed the step again"
+
+
+@COPIES
+def test_a_copy_whose_nodes_save_their_outputs_uses_them_and_saves_none_twice(stored, client, people, by):
+    from utk_curio.backend.app.datasets.install.installer import computed_dataset_id
+
+    nodes, edges = _chain()
+    project_id, made = _ran(client, people, [{**node, "saveOutputDataset": True} for node in nodes], edges)
+    copy_id = _copy(client, people, project_id, by, outputs=[
+        {"node_id": node, "filename": name, "data_type": "dataframe"} for node, name in made.items()
+    ])
+    store = _folder(getattr(people, by), "any").parent
+
+    def saved() -> set:
+        return {folder.name for folder in store.iterdir() if folder.name.startswith("computed.")}
+
+    came = saved()
+    assert came >= {f"{computed_dataset_id(node, copy_id)}@1" for node in CHAIN}
+    assert _opens(client, people.tokens[by], copy_id) == (made, [])
+    assert _outputs(_run(client, people.tokens[by], copy_id)) == made
+    assert stored.sent() == list(CHAIN), "the copy's Run All computed a node again"
+    assert saved() == came
+
+
 # ---------------------------------------------------------------------------
 # The datasets it lists and the packages it uses come too
 # ---------------------------------------------------------------------------
@@ -258,7 +299,7 @@ def test_a_copy_brings_each_dataset_its_original_lists(client, people, sandbox):
     alice, bob = people.tokens["alice"], people.tokens["bob"]
     trees = _import(client, alice, "trees.csv")
     project_id = _create(client, alice, [_node("load", content=_loading(trees))])
-    _list(client, alice, project_id, trees)
+    _listed(client, alice, project_id, trees)
     made = _outputs(_run(client, alice, project_id))
 
     copy_id = _copy(client, people, project_id, "bob")
@@ -283,7 +324,7 @@ def test_a_dataset_its_original_does_not_list_does_not_come(client, people, sand
     alice = people.tokens["alice"]
     written, taken_out, named = (_import(client, alice, name) for name in ("a.csv", "b.csv", "c.csv"))
     project_id = _create(client, alice, [_node("load")])
-    _list(client, alice, project_id, taken_out)
+    _listed(client, alice, project_id, taken_out)
     access.add_editor(people.alice, project_id, "dave")
     with dataflow_docs.writing(
         str(people.alice.id), project_id, dataflow_docs.person(str(people.dave.id), "edit"),
@@ -319,7 +360,7 @@ def test_a_copy_brings_a_collection_whole_with_its_downloaded_photos(client, peo
     cached[people.alice].parent.mkdir(parents=True)
     cached[people.alice].write_bytes(b"a photo alice's Curio had downloaded")
     project_id = _create(client, alice, [_node("load")])
-    _list(client, alice, project_id, dataset["id"])
+    _listed(client, alice, project_id, dataset["id"])
 
     _copy(client, people, project_id, "bob")
 
