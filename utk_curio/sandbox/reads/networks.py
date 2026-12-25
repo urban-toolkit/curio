@@ -1144,7 +1144,7 @@ class _ByKinds:
         """The numbers of the places of the kinds asked: those the first check
         ``found`` and those that ``cameUp`` since; of them all, how many are
         ``mended``, ``left`` as asked, ``notMended``, the first with ``why``
-        each, by the fix it takes, and ``waiting``, the node's code being
+        each, by the fix it takes now, and ``waiting``, the node's code being
         ``full`` or not; and of the entries of ``left``, by their places in it,
         those that name no problem a check found (``unfit``) and, for the next
         call, each other one with the ids its lines have now (``stay``): once
@@ -1152,7 +1152,7 @@ class _ByKinds:
         gone."""
         ids, whys = [line.id for line in self.lines], {**self._why, **self._aside}
         left = sum(left for *_, left in self._places)
-        why = [{**_fix_of(problem, ids), **whys[key]} for key, problem, left in self._places if not left and key in whys]
+        why = [{**whys[key], **_fix_of(problem, ids)} for key, problem, left in self._places if not left and key in whys]
         return {
             "found": self._first, "cameUp": self._came_up, "mended": self._first + self._came_up - len(self._places),
             "left": left, "notMended": len(why), "why": why[:NOT_MENDED_NAMED],

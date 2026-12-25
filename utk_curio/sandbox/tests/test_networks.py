@@ -2120,6 +2120,25 @@ def test_a_place_that_does_not_fit_stays_with_its_reason_and_the_others_are_mend
         {**_split("a10", "across"), "why": "several-pieces", "id": "across", "pieces": 2}]
 
 
+def test_a_place_that_does_not_fit_is_named_by_the_ids_its_lines_have_when_the_call_stops(tmp_path, monkeypatch):
+    """The line of two pieces is looked at before the cut that gives the part
+    of the street it crosses an id of its own. A call that leaves it by the
+    ids of its reason finds the place."""
+    from utk_curio.sandbox.reads import networks
+
+    table = _table([_line((0, 0), (100, 0)), _pieces([(80, -20), (80, 20)], [(80, 30), (80, 60)]), _line((30, -20), (30, 20)),
+                    _line((50, -20), (50, 20))], crs=UTM)
+    monkeypatch.setattr(networks, "MOST_BY_KINDS", 1)
+
+    answer, settings, _out = _every(tmp_path, table, "crossing")
+
+    assert ([made["to"] for made in answer["fixes"]], _numbers(answer)) == (["s2"], [3, 0, 1, 0, 1, 1])
+    [why] = answer["byKinds"]["why"]
+    assert (why["why"], {why["line"], why["to"]}) == ("several-pieces", {"s1", "new-11"})
+    left, held = [[why["line"], why["to"]]], {"settings": settings, "circles": 1}
+    assert _numbers(_every(tmp_path, table, "crossing", left=left, editor=held)[0]) == [2, 0, 1, 1, 0, 0]
+
+
 def test_a_place_that_does_not_fit_in_a_round_and_is_gone_after_it_needed_no_fix(tmp_path):
     """The first line's end moves onto the street, and the second's, which was
     short of that one alone, is too far from it then."""
