@@ -28,6 +28,7 @@ from utk_curio.backend.app.packages.repositories import defaults as defaults_io
 from utk_curio.backend.app.packages.infrastructure import backend_runtime as packages_backend_runtime
 from utk_curio.backend.app.packages.application import libraries as packages_libraries
 from utk_curio.backend.app.packages.application import package_dependencies as packages_dependencies
+from utk_curio.backend.app.packages.application import seeding as packages_seeding
 from utk_curio.backend.app.packages.application import store_reads as packages_store_reads
 from utk_curio.backend.app.packages.domain.errors import PackageServiceError
 from utk_curio.backend.app.packages.application.seeding import BUILTIN_PACKAGE_ID
@@ -42,7 +43,8 @@ def prune_unreferenced_packages(
     """Delete user-store copies (and defaults entries) for unreferenced candidates.
 
     For each candidate dirName:
-      - Skip if it's the builtin (never prunable).
+      - Skip if it's the builtin (never prunable), or one the dataflows
+        Curio ships use (:func:`_used_by_curios`).
       - Scan all of the user's projects' lockfiles.
       - If no project references it, delete from user store AND remove from
         defaults. (Defaults exists explicitly to keep something seeded into
@@ -85,7 +87,7 @@ def prune_unreferenced_packages(
     if not candidates:
         return {"pruned": set(), "removedFromDefaults": set()}
 
-    referenced = packages_in_use(user_key, candidates)
+    referenced = packages_in_use(user_key, candidates) | _used_by_curios(candidates)
 
     unreferenced = candidates - referenced
     needs = packages_dependencies.needs_of_each(packages_store_reads._locked_store_index(user_key))
@@ -147,6 +149,16 @@ def prune_unreferenced_packages(
                 user_key, set().union(*(pruned_libraries[dn] for dn in pruned)),
             )
     return {"pruned": pruned, "removedFromDefaults": removed_from_defaults}
+
+
+def _used_by_curios(candidates: set[str]) -> set[str]:
+    """Those of *candidates* the dataflows Curio ships use, on a Curio that has
+    them: an account runs their nodes with its own copies of the packages
+    (``seeding._plan_seed``)."""
+    if not packages_seeding.CURIO_SEED_EXAMPLES:
+        return set()
+    used = set(packages_seeding.example_dep_package_ids())
+    return {dn for dn in candidates if dn.split("@", 1)[0] in used}
 
 
 def dataflow_packages(spec, installed_majors) -> set[str]:

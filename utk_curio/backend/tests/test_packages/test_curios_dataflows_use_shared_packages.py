@@ -1,4 +1,4 @@
-"""Every package and model Curio's dataflows use is in the shared catalog.
+"""Every package and model Curio's dataflows use is in the shared catalog, and stays in each account.
 
 Curio's account owns the dataflows it ships, and everyone else opens them as
 another account's (#1868). A node saved from such a dataflow as a package node
@@ -9,6 +9,8 @@ from the shared catalog. Nobody can ask Curio's account."""
 from __future__ import annotations
 
 import json
+
+import pytest
 
 from utk_curio.backend.app.datasets.domain.code_refs import model_ids_in_code
 from utk_curio.backend.app.packages.repositories.catalog_dir import catalog_root
@@ -61,3 +63,35 @@ def test_an_account_has_every_package_curios_dataflows_declare(client, user_and_
     declared = {name.partition("@")[0] for each in shipped_dataflows()
                 for name in json.loads(each.path.read_text(encoding="utf-8"))["dataflow"].get("packages") or []}
     assert len(declared) >= 5 and declared <= held, sorted(declared - held)
+
+
+@pytest.mark.parametrize("ships", [True, False], ids=["with-examples", "without"])
+def test_removing_one_from_ones_own_dataflow_leaves_it_in_the_account(
+    client, user_and_token, tmp_curio, monkeypatch, ships,
+):
+    """The removal takes a package no dataflow of the account uses off the
+    account, and Curio's are none of the account's."""
+    from utk_curio.backend.app.packages.application import seeding
+
+    monkeypatch.setattr(seeding, "CURIO_SEED_EXAMPLES", True)
+    _user, token = user_and_token
+    signed_in = {"Authorization": f"Bearer {token}"}
+
+    def held() -> set:
+        listed = client.get("/api/packages", headers=signed_in)
+        assert listed.status_code == 200, listed.get_data(as_text=True)
+        return {each["dirName"] for each in listed.get_json()["packages"]}
+
+    package = "curio.weather@1"  # which no other package needs
+    assert package in held()
+    made =client.post("/api/projects", json={"name": "Mine", "outputs": [], "spec": {"dataflow": {
+        "name": "Mine", "nodes": [], "edges": [], "packages": [package],
+    }}}, headers=signed_in)
+    assert made.status_code == 201, made.get_data(as_text=True)
+    monkeypatch.setattr(seeding, "CURIO_SEED_EXAMPLES", ships)
+
+    removed = client.delete(f"/api/packages/projects/{made.get_json()['id']}/{package}", headers=signed_in)
+
+    assert removed.status_code == 200, removed.get_data(as_text=True)
+    assert package not in removed.get_json()["packages"]
+    assert (package in held(), removed.get_json()["pruned"]) == (ships, [] if ships else [package])
