@@ -11,24 +11,24 @@ import {
   matchesSelection,
   removeHandCategory,
   type DataflowCategories,
+  type DataflowOwner,
 } from "../../utils/dataflowCategories";
 
-const item = (categories: DataflowCategories) => ({ categories });
+const item = (categories: DataflowCategories, owner?: DataflowOwner) => ({ categories, owner });
 
 const USE_CASE = item({
   source: "use_case",
   auto: { tags: ["Autark", "Vega-Lite"], data_type: ["Rasters"] },
   hand: { city: ["Milan"], topic: ["Heat and climate"], complexity: ["Advanced"] },
-});
-const TEST = item({ source: "test", auto: { tags: ["Autark"] }, hand: { complexity: ["Beginner"] } });
-const MINE = item({ source: null, auto: { tags: ["Pandas"] }, hand: { tags: ["autark", "Flood"] } });
+}, "curio");
+const TEST = item({ source: "test", auto: { tags: ["Autark"] }, hand: { complexity: ["Beginner"] } }, "curio");
+const MINE = item({ source: null, auto: { tags: ["Pandas"] }, hand: { tags: ["autark", "Flood"] } }, "you");
 const ALL = [USE_CASE, TEST, MINE];
 
 describe("facetValues", () => {
-  test("source is labelled, and only the account's own are Yours", () => {
+  test("source is labelled, and the account's own have none", () => {
     expect(facetValues(USE_CASE.categories, "source")).toEqual(["Use cases"]);
-    expect(facetValues(USE_CASE.categories, "owner")).toEqual([]);
-    expect(facetValues(MINE.categories, "owner")).toEqual(["yours"]);
+    expect(facetValues(MINE.categories, "source")).toEqual([]);
   });
 
   test("tags join the automatic and the hand-set ones, once each", () => {
@@ -41,7 +41,7 @@ describe("facetValues", () => {
 
   test("a response without categories has none", () => {
     expect(facetValues(undefined, "tags")).toEqual([]);
-    expect(facetValues(undefined, "owner")).toEqual(["yours"]);
+    expect(facetValues(undefined, "source")).toEqual([]);
   });
 
   test("search sees every label", () => {
@@ -51,10 +51,37 @@ describe("facetValues", () => {
   });
 });
 
+describe("whose a dataflow is", () => {
+  test("is what the server says, never read off its source", () => {
+    expect(matchesSelection(USE_CASE, { owner: "curio" })).toBe(true);
+    expect(matchesSelection(USE_CASE, { owner: "you" })).toBe(false);
+    expect(matchesSelection(MINE, { owner: "you" })).toBe(true);
+    expect(matchesSelection(MINE, { owner: "curio" })).toBe(false);
+    // A dataflow of the account's own that names a source is still its own.
+    expect(matchesSelection(item({ source: "example" }, "you"), { owner: "you" })).toBe(true);
+    expect(matchesSelection(item({ source: null }, "curio"), { owner: "curio" })).toBe(true);
+  });
+
+  test("is the account's in an answer that names no owner", () => {
+    expect(matchesSelection(item({ source: "example" }), { owner: "you" })).toBe(true);
+    expect(matchesSelection({}, { owner: "you" })).toBe(true);
+  });
+
+  test("counts Curio's before the account's, however many each has, and follows the other sections", () => {
+    expect(facetEntries(ALL, "owner", {})).toEqual([
+      { value: "curio", count: 2 },
+      { value: "you", count: 1 },
+    ]);
+    expect(facetEntries([MINE, MINE, MINE, TEST], "owner", {}).map((e) => e.value)).toEqual(["curio", "you"]);
+    expect(facetEntries(ALL, "owner", { source: "Tests", owner: "you" })).toEqual([{ value: "curio", count: 1 }]);
+  });
+});
+
 describe("selection", () => {
   test("sections combine", () => {
     expect(matchesSelection(USE_CASE, { tags: "Autark", city: "Milan" })).toBe(true);
     expect(matchesSelection(TEST, { tags: "Autark", city: "Milan" })).toBe(false);
+    expect(matchesSelection(USE_CASE, { tags: "Autark", owner: "you" })).toBe(false);
   });
 
   test("counts follow the other sections, not their own", () => {

@@ -51,6 +51,17 @@ describe("visibleRailSections", () => {
     ];
     expect(visibleRailSections(sections).map((s) => s.key)).toEqual(["format"]);
   });
+
+  it("keeps the empty rows of a section that asks for them: whose the items are", () => {
+    const sections: CatalogRailSection[] = [
+      { key: "owner", label: "By user", keepsEmpty: true, entries: [row("Curio", 73), row("Ana (you)", 0)] },
+      { key: "format", label: "By format", entries: [row("JSON", 0), row("CSV", 2)] },
+    ];
+    expect(visibleRailSections(sections).map((s) => s.entries.map((e) => e.label))).toEqual([
+      ["Curio", "Ana (you)"],
+      ["CSV"],
+    ]);
+  });
 });
 
 describe("CatalogRail", () => {

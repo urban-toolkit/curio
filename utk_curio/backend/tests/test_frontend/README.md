@@ -678,6 +678,8 @@ test_frontend/
   test_guest_flag.py          # ALLOW_GUEST_LOGIN toggle
   test_no_project_menu.py     # File-menu UI in --no-project mode (CURIO_E2E_STACK=no-project)
   test_share_link.py          # share URL: owner creates, second context visits read-only
+  test_curios_dataflows_e2e.py # the gallery by user, and a change to one of Curio's dataflows kept in a copy: an
+                              # account's, and a hosted guest's in the account it creates
   test_shared_guest_workspace.py  # guest workspace shared across browser contexts
   test_examples.py            # structural drift check on docs/examples (no browser)
   test_dataset_palette.py     # computed dataset shows in the dataset palette and persists
