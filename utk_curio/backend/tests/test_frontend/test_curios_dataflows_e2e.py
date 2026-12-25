@@ -104,11 +104,14 @@ def _opened_copy(page, of: str) -> str:
 
 
 def _curios_bars(backend: str) -> str:
-    """A dataflow of Curio's whose node computes the bars its chart draws."""
+    """A dataflow of Curio's whose node computes the bars its chart draws,
+    with one name in its row and on its canvas, as a shipped one has."""
     guest = api_json(f"{backend}/api/auth/signin/guest", "", method="POST", payload={})
+    spec = _spec_of_bars()
+    spec["dataflow"]["name"] = BARS
     return api_json(
         f"{backend}/api/testing/stub-project", "", method="POST",
-        payload={"username": guest["user"]["username"], "name": BARS, "spec": _spec_of_bars()},
+        payload={"username": guest["user"]["username"], "name": BARS, "spec": spec},
     )["id"]
 
 
